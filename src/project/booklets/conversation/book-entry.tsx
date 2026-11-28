@@ -68,6 +68,7 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
   const [consent, setConsent] = useState(false);
   const [entry, setEntry] = useState<BookletEntry | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [pendingStart, setPendingStart] =
@@ -95,8 +96,12 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
       (value) => {
         setEntry(value);
         setLoadFailed(false);
+        setRetrying(false);
       },
-      () => setLoadFailed(true),
+      () => {
+        setLoadFailed(true);
+        setRetrying(false);
+      },
     );
   }
   useEffect(() => {
@@ -348,9 +353,16 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
             {loadFailed && (
               <>
                 <Notice tone="error" title={t("mb99fbb363d5b")} />
-                <Button variant="outline" onClick={loadEntry}>
+                <SubmitButton
+                  variant="outline"
+                  pending={retrying}
+                  onClick={() => {
+                    setRetrying(true);
+                    loadEntry();
+                  }}
+                >
                   {t("md8b8392e2c54")}
-                </Button>
+                </SubmitButton>
               </>
             )}
             {entry && !pack && (
