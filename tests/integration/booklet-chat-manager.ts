@@ -291,6 +291,30 @@ async function tick(db: Db, selected?: AiJob) {
     curious: copy("Curiosity", "الفضول"),
     friends: copy("Friendship", "الصداقة"),
   };
+  if (state.step === "revision" && reply?.kind === "answer" && reply.text) {
+    // Book re-edit prototype: the owner's free-text change becomes a new
+    // version locally (a new outline, layout and finished-book manifest).
+    // How the real Manager applies it is pending sign-off.
+    state.answers.changes = reply.text;
+    await localRevision(db, p, "outline", {
+      kind: "outline",
+      summary: `${demo?.summary ?? "A little dragon learns that sharing makes the sky brighter."} Updated with your note: “${reply.text}”.`,
+      beats: [{ id: "b1" }, { id: "b2" }, { id: "b3" }],
+    });
+    if (pace > 0) await new Promise((resolve) => setTimeout(resolve, pace));
+    await deliverLocalBook(
+      db,
+      await repo.getProduction(productionId),
+      current,
+      reply.text,
+    );
+    await states.updateOne(
+      { _id: productionId },
+      { $set: { step: "done", requestId: null, answers: state.answers } },
+    );
+    console.log(`Applied a change for ${productionId.slice(0, 12)}`);
+    return;
+  }
   if (state.step === "revision") {
     // The real allocation/quote owns scope and credits. The offline preview can
     // collect feedback, but must not manufacture an out-of-scope creative result.
@@ -787,7 +811,13 @@ async function localAsset(
 
 // In the disposable browser fixture, the production gateway's completion is
 // represented by a published manifest. Real completion has separate MCP coverage.
-async function deliverLocalBook(db: Db, p: ProductionV2, job: AiJob) {
+async function deliverLocalBook(
+  db: Db,
+  p: ProductionV2,
+  job: AiJob,
+  // A re-edit prototype change, shown on the first story page.
+  change?: string,
+) {
   const config = p.creativeConfigSnapshot;
   const subjects = structuredClone(p.subjects);
   const book = subjects.find((subject) => subject.id === "book")!;
@@ -832,11 +862,15 @@ async function deliverLocalBook(db: Db, p: ProductionV2, job: AiJob) {
     canvas: config.canvas,
     direction: p.brief.language.direction,
     pages: pageRows.map((page, index) => {
-      const text = illustratedDemo
+      const base = illustratedDemo
         ? demoStory(p.brief.language.tag).pages[
             Math.max(0, index - Number(config.includeCover)) % 4
           ]
         : `The stars lit up the valley on page ${index + 1}.`;
+      const text =
+        change && index === Number(config.includeCover)
+          ? `${base} ${change}`
+          : base;
       return {
         ...page,
         panels:
