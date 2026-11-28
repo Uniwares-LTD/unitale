@@ -10,6 +10,8 @@ import { toast } from "@/components/toast";
 import { bookletViewSchema, type BookletView } from "../application-contract";
 import { BookletActions } from "../booklet-actions";
 import { BookletHistoryPanel } from "../booklet-history";
+import { RevisionGates } from "../revision-gates";
+import { NewVersionForm } from "../new-version";
 import { Info } from "lucide-react";
 import {
   Dialog,
@@ -25,6 +27,7 @@ export function BookDetails({
   refreshConversation,
   open,
   onOpenChange,
+  focus = null,
 }: {
   productionId: string;
   runId: string | null;
@@ -32,6 +35,8 @@ export function BookDetails({
   refreshConversation: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The library's "Start a new version" link scrolls to that section. */
+  focus?: "version" | null;
 }) {
   const t = useTranslations("ui");
   const [view, setView] = useState<BookletView | null>(null);
@@ -62,6 +67,13 @@ export function BookDetails({
       live = false;
     };
   }, [load, open, refreshKey]);
+  const ready = !!view;
+  useEffect(() => {
+    if (open && ready && focus === "version")
+      document
+        .getElementById("new-version")
+        ?.scrollIntoView({ block: "start" });
+  }, [open, ready, focus]);
 
   const kinds: Record<string, string> = {
     concept: t("m54287be80625"),
@@ -135,6 +147,7 @@ export function BookDetails({
                   })}
                 </p>
               )}
+              <RevisionGates view={view} />
               <BookletActions
                 view={view}
                 refresh={refresh}
@@ -144,6 +157,9 @@ export function BookDetails({
                   toast.confirm(t("m32fdaaa65269"));
                 }}
               />
+              {view.newVersion && (
+                <NewVersionForm productionId={view.productionId} />
+              )}
               <BookletHistoryPanel
                 view={view}
                 currentRunId={runId}

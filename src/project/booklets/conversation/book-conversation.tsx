@@ -92,14 +92,19 @@ export function BookConversation({
   const [unread, setUnread] = useState(false);
   const [completionReady, setCompletionReady] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  // The library's "Make changes" link opens Book details once, then drops
-  // the hint so a reload or Back does not open it again.
+  const [detailsFocus, setDetailsFocus] = useState<"version" | null>(null);
+  // The library's "Edit pages" and "Start a new version" links open Book
+  // details once, then drop the hint so a reload or Back does not reopen it.
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (url.searchParams.get("details") !== "changes") return;
+    const hint = url.searchParams.get("details");
+    if (!hint || !["changes", "pages", "version"].includes(hint)) return;
     url.searchParams.delete("details");
     window.history.replaceState(window.history.state, "", url);
-    queueMicrotask(() => setDetailsOpen(true));
+    queueMicrotask(() => {
+      setDetailsFocus(hint === "version" ? "version" : null);
+      setDetailsOpen(true);
+    });
   }, []);
   // The draft survives while the agent works and across turns until sent.
   const [draft, setDraft] = useState("");
@@ -496,7 +501,11 @@ export function BookConversation({
           refreshKey={`${data.runId}:${data.activity}:${data.completed}:${data.turns.length}`}
           refreshConversation={() => void refresh()}
           open={detailsOpen}
-          onOpenChange={setDetailsOpen}
+          onOpenChange={(value) => {
+            setDetailsOpen(value);
+            if (!value) setDetailsFocus(null);
+          }}
+          focus={detailsFocus}
         />
       </div>
 

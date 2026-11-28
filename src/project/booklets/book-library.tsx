@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
-import { BookOpen, Pencil, Plus, Search, X } from "lucide-react";
+import { BookOpen, CopyPlus, Pencil, Plus, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ResultImage } from "@/components/media-fallback";
@@ -123,17 +123,28 @@ export async function BookLibrary({
                 </div>
               </Link>
               {book.completed && (
-                // The same Book details → Request changes flow as the book page.
-                <Link
-                  href={`/books/${encodeURIComponent(book.id)}?details=changes`}
-                  className="flex min-h-11 items-center gap-2 border-t border-border/60 px-4 text-supporting text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset min-[600px]:px-5"
-                >
-                  <Pencil aria-hidden="true" className="size-4" />
-                  {t("m3566cb095669")}
-                  <span className="sr-only">
-                    : <bdi>{book.title}</bdi>
-                  </span>
-                </Link>
+                // R06: two distinct paths into Book details. Page edits keep
+                // the locked story; a new version is paid and keeps this book.
+                <div className="flex flex-wrap border-t border-border/60">
+                  {(
+                    [
+                      ["pages", Pencil, t("md5c7795879e8")],
+                      ["version", CopyPlus, t("ma83d593f65b9")],
+                    ] as const
+                  ).map(([hint, Icon, label]) => (
+                    <Link
+                      key={hint}
+                      href={`/books/${encodeURIComponent(book.id)}?details=${hint}`}
+                      className="flex min-h-11 flex-1 items-center gap-2 px-4 text-supporting whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset min-[600px]:px-5"
+                    >
+                      <Icon aria-hidden="true" className="size-4" />
+                      {label}
+                      <span className="sr-only">
+                        : <bdi>{book.title}</bdi>
+                      </span>
+                    </Link>
+                  ))}
+                </div>
               )}
             </li>
           ))}
