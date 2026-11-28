@@ -839,11 +839,12 @@ test("booklet application facade", async (t) => {
           change: "Make the dragon blue.",
         };
         const paidBefore = await charges(db);
-        const next = await app.command(id, command);
+        type Ref = { productionId: string };
+        const next = (await app.command(id, command)) as Ref;
         assert.notEqual(next.productionId, id);
         // A same-key retry resumes the same successor, never a second one.
         assert.equal(
-          (await app.command(id, command)).productionId,
+          ((await app.command(id, command)) as Ref).productionId,
           next.productionId,
         );
         const successor = await app.view(next.productionId);
@@ -858,7 +859,9 @@ test("booklet application facade", async (t) => {
           kind: "versions",
         });
         assert.deepEqual(
-          versions.items.map((v) => v.productionId).sort(),
+          versions.items
+            .map((v) => ("productionId" in v ? v.productionId : ""))
+            .sort(),
           [id, next.productionId].sort(),
         );
         // The predecessor is no longer the latest version.

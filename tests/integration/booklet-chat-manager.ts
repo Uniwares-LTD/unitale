@@ -292,27 +292,28 @@ async function tick(db: Db, selected?: AiJob) {
     friends: copy("Friendship", "الصداقة"),
   };
   if (state.step === "revision" && reply?.kind === "answer" && reply.text) {
-    // Book re-edit prototype: the owner's free-text change becomes a new
-    // version locally (a new outline, layout and finished-book manifest).
-    // How the real Manager applies it is pending sign-off.
+    // R06 page edit: the owner's note applies only to the pages this
+    // revision paid for, under the locked story, style and references (no
+    // outline or reference writes). How the real Manager does it is pending.
     state.answers.changes = reply.text;
-    await localRevision(db, p, "outline", {
-      kind: "outline",
-      summary: `${demo?.summary ?? "A little dragon learns that sharing makes the sky brighter."} Updated with your note: “${reply.text}”.`,
-      beats: [{ id: "b1" }, { id: "b2" }, { id: "b3" }],
-    });
+    const pages = (
+      await db
+        .collection<{ subjectId: string | null }>("consumptionAllocations")
+        .find({ chargeId: p.revisionChargeId, revoked: false })
+        .toArray()
+    ).flatMap((row) => (row.subjectId ? [row.subjectId] : []));
     if (pace > 0) await new Promise((resolve) => setTimeout(resolve, pace));
     await deliverLocalBook(
       db,
       await repo.getProduction(productionId),
       current,
-      reply.text,
+      { text: reply.text, pages: new Set(pages) },
     );
     await states.updateOne(
       { _id: productionId },
       { $set: { step: "done", requestId: null, answers: state.answers } },
     );
-    console.log(`Applied a change for ${productionId.slice(0, 12)}`);
+    console.log(`Applied a page edit for ${productionId.slice(0, 12)}`);
     return;
   }
   if (state.step === "revision") {
@@ -815,8 +816,8 @@ async function deliverLocalBook(
   db: Db,
   p: ProductionV2,
   job: AiJob,
-  // A re-edit prototype change, shown on the first story page.
-  change?: string,
+  // An R06 page edit, shown on the pages it paid for.
+  change?: { text: string; pages: Set<string> },
 ) {
   const config = p.creativeConfigSnapshot;
   const subjects = structuredClone(p.subjects);
@@ -867,10 +868,7 @@ async function deliverLocalBook(
             Math.max(0, index - Number(config.includeCover)) % 4
           ]
         : `The stars lit up the valley on page ${index + 1}.`;
-      const text =
-        change && index === Number(config.includeCover)
-          ? `${base} ${change}`
-          : base;
+      const text = change?.pages.has(page.id) ? `${base} ${change.text}` : base;
       return {
         ...page,
         panels:
