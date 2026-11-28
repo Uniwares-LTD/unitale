@@ -717,7 +717,12 @@
     "m32fdaaa65269": "Work on your book has started. Follow it in the conversation.",
     "m693036881436": "Credits open in a new tab. Your idea stays here, and your balance updates when you come back.",
     "m3b7ea51793e9": "Clear search",
-    "ma43eb39b6d6a": "Several of your books are still in progress. Finish or review one of them, then try again."
+    "ma43eb39b6d6a": "Several of your books are still in progress. Finish or review one of them, then try again.",
+    "m575534c91da9": "Want something different? Describe a change, and you’ll see its price before anything is charged.",
+    "md94d3886f640": "Describe a change to your book",
+    "m90dd4c8a6b77": "You need {missing} more credits for this change.",
+    "ma44e0f91a667": "Credits open in a new tab. Your change stays here, and the price is checked again when you come back.",
+    "mff76fcbf962e": "Changes can’t be made to this book right now."
   },
   "locale": {
     "heading": "Language and region",
