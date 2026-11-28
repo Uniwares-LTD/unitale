@@ -68,7 +68,7 @@ export function RevisionGates({ view }: { view: BookletView }) {
           </li>
         ))}
       </ol>
-      {view.stages.story && (
+      {of("story")?.locked && (
         <p className="text-supporting text-muted-foreground">
           {t("m966d5124ef3d")}
         </p>

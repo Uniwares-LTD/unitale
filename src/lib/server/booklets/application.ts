@@ -559,10 +559,10 @@ export function bookletApplication(
       const stage = (
         category === "reference" ? "references" : category
       ) as Parameters<typeof bookletStageLocked>[1];
+      // Per-subject allowances before any subject exists: one item's worth.
+      const found = p.subjects.filter((s) => kinds[category]?.includes(s.kind));
       const subjects =
-        allowance.unit === "subject"
-          ? p.subjects.filter((s) => kinds[category]?.includes(s.kind))
-          : [null];
+        allowance.unit === "subject" && found.length ? found : [null];
       const included = subjects.reduce((sum, subject) => {
         const count = used.filter(
           (u) =>
