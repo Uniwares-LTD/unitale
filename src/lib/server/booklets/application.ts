@@ -22,6 +22,7 @@ import {
   bookletIdeaStartCommandSchema,
   type BookletPackagePage,
   type BookletPackageSummary,
+  type BookletStartCommand,
   type BookletRetryResult,
   type BookletRevisionQuote,
   type BookletRunReference,
@@ -52,7 +53,7 @@ import {
 import { readSettings } from "../settings";
 import { accessPermitsSession, accountAccess } from "../store/access";
 import { readWallet } from "../store/credits";
-import { readDefaultBookletPackage, reeditReopensStory } from "./settings";
+import { readDefaultBookletPackage } from "./settings";
 
 // Trusted application settings on the existing `bookletWorkflowPolicies` row.
 // Capacity is immutable per execution profile revision; retry defaults affect
@@ -490,12 +491,7 @@ export function bookletApplication(
         const category = allowance.category as keyof typeof kinds;
         if (!(category in kinds) || order!.locks.includes(category)) continue;
         const lock = category === "reference" ? "references" : category;
-        if (
-          lock !== "page" &&
-          p.stageLocks[lock] &&
-          !reeditReopensStory(p, category)
-        )
-          continue;
+        if (lock !== "page" && p.stageLocks[lock]) continue;
         const subjects = p.subjects
           .filter((s) =>
             (kinds[category] as readonly string[]).includes(s.kind),
@@ -517,6 +513,247 @@ export function bookletApplication(
       retry,
       revisions,
     };
+  }
+
+  /** R06 gates for Book details: open/locked per category and what the
+   * order's frozen package still includes. Display only; every quote and
+   * start rechecks the same locks and allowances. */
+  async function revisionGates(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+  ): Promise<BookletView["gates"]> {
+    const order = await db
+      .collection<{
+        _id: string;
+        value: { terms: ConsumptionTerms };
+        locks: string[];
+      }>("consumptionOrders")
+      .findOne({ _id: p.orderId, "value.ownerId": actor.uid });
+    if (!order) return [];
+    const used = await db
+      .collection<{ category: string; subjectId: string | null }>(
+        "consumptionAllocations",
+      )
+      .find(
+        {
+          orderId: order._id,
+          "funding.kind": "included",
+          revoked: false,
+        },
+        { projection: { category: 1, subjectId: 1 } },
+      )
+      .toArray();
+    const kinds: Record<string, readonly string[]> = {
+      style: ["style-sample"],
+      reference: ["character", "location"],
+      page: ["page"],
+    };
+    const closed =
+      p.lifecycleState === "closed" ||
+      (p.expiresAt !== null && p.expiresAt <= new Date());
+    const gates: BookletView["gates"] = [];
+    for (const allowance of order.value.terms.allowances) {
+      const category = allowance.category;
+      if (!["story", "style", "reference", "page"].includes(category))
+        continue;
+      const stage = category === "reference" ? "references" : category;
+      const subjects =
+        allowance.unit === "subject"
+          ? p.subjects.filter((s) => kinds[category]?.includes(s.kind))
+          : [null];
+      const included = subjects.reduce((sum, subject) => {
+        const count = used.filter(
+          (u) =>
+            u.category === category &&
+            (subject === null || u.subjectId === subject.id),
+        ).length;
+        return sum + Math.max(0, allowance.included - count);
+      }, 0);
+      gates.push({
+        category: category as BookletView["gates"][number]["category"],
+        locked:
+          closed ||
+          order.locks.includes(category) ||
+          (stage !== "page" &&
+            Boolean(p.stageLocks[stage as keyof typeof p.stageLocks])),
+        included,
+        extraCredits: allowance.extraCredits,
+      });
+    }
+    return gates;
+  }
+
+  /** Resumable: book → queued order → v2 production → paid start → Run.
+   * A successor (R06 new version) joins the existing book and records its
+   * predecessor; the predecessor production is never changed. */
+  async function beginProduction(
+    input: BookletStartCommand,
+    successor?: { bookletId: string; sourceProductionId: string },
+  ): Promise<BookletRunReference> {
+    const bookletId =
+      successor?.bookletId ??
+      fingerprint([actor.uid, "booklet-start-book", input.key]);
+      const productionId = fingerprint([
+        actor.uid,
+        "booklet-start-production",
+        input.key,
+      ]);
+      // First attempt only: reject a stale/changed quote or an oversized brief
+      // before creating the owned book, so refusals leave no empty booklet.
+      // Resumes skip this; the queued order already froze the accepted terms.
+      if (
+        !(await db
+          .collection("consumptionOrders")
+          .findOne(
+            { "value.ownerId": actor.uid, "value.idempotencyKey": input.key },
+            { projection: { _id: 1 } },
+          ))
+      ) {
+        const item = await bookletPackageSummary(db, input.catalogId);
+        if (!item?.available) throw unavailable();
+        if (
+          item.revision !== input.revision ||
+          item.quoteHash !== input.quoteHash
+        )
+          throw bookletConflict("The package changed. Review the quote again.");
+        if (item.credits !== input.acceptedCredits)
+          throw bookletConflict("The price changed. Review the quote again.");
+        const publication = await publishedCatalog(db, input.catalogId);
+        if (publication?.definition.kind !== "consumption") throw unavailable();
+        validateBrief(
+          bookletPackageFrom(
+            publication.definition.fields,
+            publication.definition.terms,
+          ),
+          input.brief,
+        );
+        // Refuse before anything is created: a refusal after the draft exists
+        // keeps the request (pending), but a closed page would orphan it.
+        if (!(await readSettings(db)).settings.runs.enabled)
+          // "Unavailable", not a price conflict: the quote itself is still valid.
+          throw new AppError(
+            "BOOKLET_UNAVAILABLE",
+            "Runs are disabled. Try again later.",
+            409,
+          );
+        // The paid start rechecks atomically; this only avoids an unpaid draft.
+        if (
+          (await readWallet(db, actor.uid, { actor })).available <
+          input.acceptedCredits
+        )
+          throw new AppError(
+            "INSUFFICIENT_CREDITS",
+            "There are not enough available credits.",
+            409,
+          );
+      }
+      if (!successor)
+        await base.createBook({
+          id: bookletId,
+          title: input.title,
+          key: input.key,
+        });
+      const order: OrderRow = await queueConsumption(
+        db,
+        actor,
+        {
+          key: input.key,
+          targetId: productionId,
+          catalogId: input.catalogId,
+          revision: input.revision,
+          quoteHash: input.quoteHash,
+          inputHash: fingerprint({
+            title: input.title,
+            brief: input.brief,
+            acceptedCredits: input.acceptedCredits,
+          }),
+        },
+        types,
+        async (session, row) => {
+          if (!bookletTerms(row.value.terms)) throw unavailable();
+          if (row.value.terms.credits !== input.acceptedCredits)
+            throw bookletConflict("The price changed. Review the quote again.");
+          const book = await db.collection("bookletBooks").findOne(
+            {
+              _id: bookletId as never,
+              ownerId: actor.uid,
+              "deletion.deletedAt": null,
+            },
+            { session },
+          );
+          if (!book) throw bookletMissing();
+          const pack = bookletPackageFrom(row.fields, row.value.terms);
+          const config = await configuration(
+            db,
+            pack.executionProfileId,
+            pack.executionProfileRevision,
+            session,
+          );
+          validatePackageCapacity(pack, config.capacity);
+          validateBrief(pack, input.brief);
+        },
+      );
+      const runKey = flowKey(startFlow(order.value.id));
+      const prior = await existingRun(runKey, productionId);
+      if (prior) return prior;
+      const existing = await db.collection("bookletProductions").findOne(
+        { _id: productionId as never, ownerId: actor.uid },
+        {
+          projection: {
+            documentVersion: 1,
+            bookletId: 1,
+            orderId: 1,
+            lifecycleState: 1,
+          },
+        },
+      );
+      if (!existing) {
+        const pack = bookletPackageFrom(order.fields, order.value.terms);
+        const config = await configuration(
+          db,
+          pack.executionProfileId,
+          pack.executionProfileRevision,
+        );
+        await repo.createProduction(
+          {
+            id: productionId,
+            bookletId,
+            orderId: order.value.id,
+            brief: input.brief,
+            capacity: config.capacity,
+            key: input.key,
+            ...(successor
+              ? { sourceProductionId: successor.sourceProductionId }
+              : {}),
+          },
+          config.retryDefaults,
+        );
+      } else if (
+        existing.documentVersion !== 2 ||
+        existing.bookletId !== bookletId ||
+        existing.orderId !== order.value.id
+      )
+        throw bookletConflict("Production creation changed.");
+      // The book, order and draft now exist. Any refusal from here on keeps
+      // this exact request (BOOKLET_START_PENDING): editing would create a new
+      // key and leave this draft unpaid and orphaned. Nothing is charged
+      // before the paid start succeeds.
+      if (
+        (existing?.lifecycleState ?? "draft") === "draft" &&
+        !(await readSettings(db)).settings.runs.enabled
+      )
+        throw pending(
+          "Runs are disabled. Your book is saved; try again later.",
+        );
+      let workflowId: string;
+      try {
+        ({ workflowId } = await lifecycle.start(productionId));
+      } catch (error) {
+        if (error instanceof AppError && error.status < 500)
+          throw pending(error.message);
+        throw error;
+      }
+      // Paid and saved: enqueue reports a refusal as BOOKLET_START_PENDING.
+      return enqueue(productionId, runKey, workflowId, null);
   }
 
   async function continueWith(
@@ -825,170 +1062,7 @@ export function bookletApplication(
     /** Resumable: book → queued order → v2 production → paid start → Run. */
     async start(raw: unknown): Promise<BookletRunReference> {
       requireModule("booklets");
-      const input = bookletStartCommandSchema.parse(raw);
-      const bookletId = fingerprint([
-        actor.uid,
-        "booklet-start-book",
-        input.key,
-      ]);
-      const productionId = fingerprint([
-        actor.uid,
-        "booklet-start-production",
-        input.key,
-      ]);
-      // First attempt only: reject a stale/changed quote or an oversized brief
-      // before creating the owned book, so refusals leave no empty booklet.
-      // Resumes skip this; the queued order already froze the accepted terms.
-      if (
-        !(await db
-          .collection("consumptionOrders")
-          .findOne(
-            { "value.ownerId": actor.uid, "value.idempotencyKey": input.key },
-            { projection: { _id: 1 } },
-          ))
-      ) {
-        const item = await bookletPackageSummary(db, input.catalogId);
-        if (!item?.available) throw unavailable();
-        if (
-          item.revision !== input.revision ||
-          item.quoteHash !== input.quoteHash
-        )
-          throw bookletConflict("The package changed. Review the quote again.");
-        if (item.credits !== input.acceptedCredits)
-          throw bookletConflict("The price changed. Review the quote again.");
-        const publication = await publishedCatalog(db, input.catalogId);
-        if (publication?.definition.kind !== "consumption") throw unavailable();
-        validateBrief(
-          bookletPackageFrom(
-            publication.definition.fields,
-            publication.definition.terms,
-          ),
-          input.brief,
-        );
-        // Refuse before anything is created: a refusal after the draft exists
-        // keeps the request (pending), but a closed page would orphan it.
-        if (!(await readSettings(db)).settings.runs.enabled)
-          // "Unavailable", not a price conflict: the quote itself is still valid.
-          throw new AppError(
-            "BOOKLET_UNAVAILABLE",
-            "Runs are disabled. Try again later.",
-            409,
-          );
-        // The paid start rechecks atomically; this only avoids an unpaid draft.
-        if (
-          (await readWallet(db, actor.uid, { actor })).available <
-          input.acceptedCredits
-        )
-          throw new AppError(
-            "INSUFFICIENT_CREDITS",
-            "There are not enough available credits.",
-            409,
-          );
-      }
-      await base.createBook({
-        id: bookletId,
-        title: input.title,
-        key: input.key,
-      });
-      const order: OrderRow = await queueConsumption(
-        db,
-        actor,
-        {
-          key: input.key,
-          targetId: productionId,
-          catalogId: input.catalogId,
-          revision: input.revision,
-          quoteHash: input.quoteHash,
-          inputHash: fingerprint({
-            title: input.title,
-            brief: input.brief,
-            acceptedCredits: input.acceptedCredits,
-          }),
-        },
-        types,
-        async (session, row) => {
-          if (!bookletTerms(row.value.terms)) throw unavailable();
-          if (row.value.terms.credits !== input.acceptedCredits)
-            throw bookletConflict("The price changed. Review the quote again.");
-          const book = await db.collection("bookletBooks").findOne(
-            {
-              _id: bookletId as never,
-              ownerId: actor.uid,
-              "deletion.deletedAt": null,
-            },
-            { session },
-          );
-          if (!book) throw bookletMissing();
-          const pack = bookletPackageFrom(row.fields, row.value.terms);
-          const config = await configuration(
-            db,
-            pack.executionProfileId,
-            pack.executionProfileRevision,
-            session,
-          );
-          validatePackageCapacity(pack, config.capacity);
-          validateBrief(pack, input.brief);
-        },
-      );
-      const runKey = flowKey(startFlow(order.value.id));
-      const prior = await existingRun(runKey, productionId);
-      if (prior) return prior;
-      const existing = await db.collection("bookletProductions").findOne(
-        { _id: productionId as never, ownerId: actor.uid },
-        {
-          projection: {
-            documentVersion: 1,
-            bookletId: 1,
-            orderId: 1,
-            lifecycleState: 1,
-          },
-        },
-      );
-      if (!existing) {
-        const pack = bookletPackageFrom(order.fields, order.value.terms);
-        const config = await configuration(
-          db,
-          pack.executionProfileId,
-          pack.executionProfileRevision,
-        );
-        await repo.createProduction(
-          {
-            id: productionId,
-            bookletId,
-            orderId: order.value.id,
-            brief: input.brief,
-            capacity: config.capacity,
-            key: input.key,
-          },
-          config.retryDefaults,
-        );
-      } else if (
-        existing.documentVersion !== 2 ||
-        existing.bookletId !== bookletId ||
-        existing.orderId !== order.value.id
-      )
-        throw bookletConflict("Production creation changed.");
-      // The book, order and draft now exist. Any refusal from here on keeps
-      // this exact request (BOOKLET_START_PENDING): editing would create a new
-      // key and leave this draft unpaid and orphaned. Nothing is charged
-      // before the paid start succeeds.
-      if (
-        (existing?.lifecycleState ?? "draft") === "draft" &&
-        !(await readSettings(db)).settings.runs.enabled
-      )
-        throw pending(
-          "Runs are disabled. Your book is saved; try again later.",
-        );
-      let workflowId: string;
-      try {
-        ({ workflowId } = await lifecycle.start(productionId));
-      } catch (error) {
-        if (error instanceof AppError && error.status < 500)
-          throw pending(error.message);
-        throw error;
-      }
-      // Paid and saved: enqueue reports a refusal as BOOKLET_START_PENDING.
-      return enqueue(productionId, runKey, workflowId, null);
+      return beginProduction(bookletStartCommandSchema.parse(raw));
     },
 
     /** Allowlisted owned view: saved progress and selected (accepted) results. */
@@ -1057,6 +1131,8 @@ export function bookletApplication(
           ).length,
           total: config.storyPages + Number(config.includeCover),
         },
+        gates: await revisionGates(p),
+        newVersion: p.lifecycleState === "completed",
         actions,
         subjects: p.subjects.map((s) => ({
           id: s.id,
@@ -1251,6 +1327,53 @@ export function bookletApplication(
             command.acceptedCredits,
           );
           return enqueue(productionId, runKey, workflowId, null);
+        }
+        case "start-version": {
+          // R06: locked story/style/references change only in a new paid
+          // version. The finished book stays as it is, as the predecessor.
+          const p = await repo.getProduction(productionId);
+          const book = await db
+            .collection<{ title: string; currentProductionId: string | null }>(
+              "bookletBooks",
+            )
+            .findOne(
+              {
+                _id: p.bookletId as never,
+                ownerId: actor.uid,
+                "deletion.deletedAt": null,
+              },
+              { projection: { title: 1, currentProductionId: 1 } },
+            );
+          if (!book) throw bookletMissing();
+          const successorId = fingerprint([
+            actor.uid,
+            "booklet-start-production",
+            command.key,
+          ]);
+          // Only the latest finished version; a same-key retry resumes.
+          if (
+            p.lifecycleState !== "completed" ||
+            ![productionId, successorId].includes(book.currentProductionId!)
+          )
+            throw bookletConflict(
+              "Only the latest finished version can start a new version.",
+            );
+          return beginProduction(
+            {
+              action: "start",
+              key: command.key,
+              catalogId: command.catalogId,
+              revision: command.revision,
+              quoteHash: command.quoteHash,
+              acceptedCredits: command.acceptedCredits,
+              title: book.title,
+              brief: {
+                ...p.brief,
+                idea: `${p.brief.idea}\n\n${command.change}`,
+              },
+            },
+            { bookletId: p.bookletId, sourceProductionId: productionId },
+          );
         }
         case "retry": {
           await repo.authorizeRetry(productionId, {

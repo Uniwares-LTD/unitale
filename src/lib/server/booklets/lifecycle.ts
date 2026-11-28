@@ -16,7 +16,6 @@ import { readEvidence } from "../execution/measurements";
 import type { ExecutionMeasurement } from "../../contracts/execution-measurements";
 import { bookletMedia } from "./media";
 import { resolveReusedSource } from "./guards";
-import { reeditReopensStory } from "./settings";
 import {
   startConsumption,
   continueConsumption,
@@ -101,7 +100,7 @@ export async function createBookletServiceIndexes(db: Db) {
 }
 
 export function validateBookletRevisionScope(
-  p: Pick<ProductionDocument, "version" | "stageLocks" | "lifecycleState"> & {
+  p: Pick<ProductionDocument, "version" | "stageLocks"> & {
     subjects: readonly { id: string; kind: string }[];
   },
   value: RevisionRequest,
@@ -109,11 +108,9 @@ export function validateBookletRevisionScope(
   if (p.version !== value.expectedVersion)
     throw bookletConflict("Production changed; refresh the revision quote.");
   const lock = value.category === "reference" ? "references" : value.category;
-  if (
-    lock !== "page" &&
-    p.stageLocks[lock] &&
-    !reeditReopensStory(p, value.category)
-  )
+  // R06: Story, Style and References lock at their first downstream
+  // generation; only page edits remain, under the locked sources.
+  if (lock !== "page" && p.stageLocks[lock])
     throw bookletConflict(
       "This revision stage is locked. Start a new paid production.",
     );
