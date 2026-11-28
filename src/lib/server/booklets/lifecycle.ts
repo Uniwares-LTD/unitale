@@ -99,8 +99,20 @@ export async function createBookletServiceIndexes(db: Db) {
     );
 }
 
+/** R06: Story, Style and References lock at their first downstream
+ * generation, and always on a finished book; only page edits remain. */
+export function bookletStageLocked(
+  p: Pick<ProductionDocument, "stageLocks" | "lifecycleState">,
+  lock: "story" | "style" | "references" | "page",
+) {
+  return (
+    lock !== "page" &&
+    (Boolean(p.stageLocks[lock]) || p.lifecycleState === "completed")
+  );
+}
+
 export function validateBookletRevisionScope(
-  p: Pick<ProductionDocument, "version" | "stageLocks"> & {
+  p: Pick<ProductionDocument, "version" | "stageLocks" | "lifecycleState"> & {
     subjects: readonly { id: string; kind: string }[];
   },
   value: RevisionRequest,
@@ -108,9 +120,7 @@ export function validateBookletRevisionScope(
   if (p.version !== value.expectedVersion)
     throw bookletConflict("Production changed; refresh the revision quote.");
   const lock = value.category === "reference" ? "references" : value.category;
-  // R06: Story, Style and References lock at their first downstream
-  // generation; only page edits remain, under the locked sources.
-  if (lock !== "page" && p.stageLocks[lock])
+  if (bookletStageLocked(p, lock))
     throw bookletConflict(
       "This revision stage is locked. Start a new paid production.",
     );

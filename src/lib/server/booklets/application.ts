@@ -43,6 +43,7 @@ import { creativeFieldsSchema, id } from "./documents";
 import { bookletRepository } from "./repository";
 import { bookletRepositoryV2 } from "./repository-v2";
 import { bookletLifecycleV2 } from "./lifecycle-v2";
+import { bookletStageLocked } from "./lifecycle";
 import { enqueueBookletRun } from "./runs";
 import { bookletMedia } from "./media";
 import {
@@ -491,7 +492,7 @@ export function bookletApplication(
         const category = allowance.category as keyof typeof kinds;
         if (!(category in kinds) || order!.locks.includes(category)) continue;
         const lock = category === "reference" ? "references" : category;
-        if (lock !== "page" && p.stageLocks[lock]) continue;
+        if (bookletStageLocked(p, lock)) continue;
         const subjects = p.subjects
           .filter((s) =>
             (kinds[category] as readonly string[]).includes(s.kind),
@@ -555,7 +556,9 @@ export function bookletApplication(
       const category = allowance.category;
       if (!["story", "style", "reference", "page"].includes(category))
         continue;
-      const stage = category === "reference" ? "references" : category;
+      const stage = (
+        category === "reference" ? "references" : category
+      ) as Parameters<typeof bookletStageLocked>[1];
       const subjects =
         allowance.unit === "subject"
           ? p.subjects.filter((s) => kinds[category]?.includes(s.kind))
@@ -573,8 +576,7 @@ export function bookletApplication(
         locked:
           closed ||
           order.locks.includes(category) ||
-          (stage !== "page" &&
-            Boolean(p.stageLocks[stage as keyof typeof p.stageLocks])),
+          bookletStageLocked(p, stage),
         included,
         extraCredits: allowance.extraCredits,
       });

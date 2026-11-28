@@ -785,6 +785,32 @@ test("booklet application facade", async (t) => {
           /stage is locked|Refresh the revision quote/,
         );
         assert.deepEqual([await jobs(db), await charges(db)], before);
+        // Finished alone locks them, even with no recorded stage lock.
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              stageLocks: { story: null, style: null, references: null },
+            },
+          },
+        );
+        const bare = await app.view(id);
+        assert.deepEqual(
+          bare.actions.revisions.map((r) => r.category),
+          ["page"],
+        );
+        assert.deepEqual(
+          bare.gates.filter((g) => g.locked).map((g) => g.category),
+          ["story", "style", "reference"],
+        );
+        await assert.rejects(
+          app.command(id, {
+            action: "quote-revision",
+            ...scope,
+            expectedVersion: bare.version,
+          }),
+          /stage is locked/,
+        );
       },
     );
 
