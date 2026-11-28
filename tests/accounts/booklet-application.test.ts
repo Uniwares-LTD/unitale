@@ -383,7 +383,11 @@ test("booklet application facade", async (t) => {
         };
         // A stale quote or price is refused before anything is created.
         await assert.rejects(
-          app.startIdea({ ...command, key: randomUUID(), quoteHash: "0".repeat(64) }),
+          app.startIdea({
+            ...command,
+            key: randomUUID(),
+            quoteHash: "0".repeat(64),
+          }),
           /package changed/,
         );
         await assert.rejects(
@@ -701,6 +705,92 @@ test("booklet application facade", async (t) => {
           app.command(id, { action: "continue", key: randomUUID() }),
           /Only unfinished production can continue/,
         );
+      },
+    );
+
+    await t.test(
+      "re-edit prototype: a finished book takes repeat paid Story changes",
+      async () => {
+        // 30 credits: 20 start the book, 10 remain for changes.
+        const { db, catalog, app } = await fixture(30);
+        const started = await app.start(start(catalog));
+        const id = started.productionId;
+        let runId = started.runId;
+        // Delivered, with story/style/references locked by page pictures.
+        const finish = async () => {
+          await settle(db, runId, "succeeded");
+          const lock = {
+            operationId: "pictures",
+            lockedAt: new Date(),
+            sourceRevisionIds: [],
+          };
+          await db.collection("bookletProductions").updateOne(
+            { _id: id as never },
+            {
+              $set: {
+                lifecycleState: "completed",
+                "stageLocks.story": lock,
+                "stageLocks.style": lock,
+                "stageLocks.references": lock,
+              },
+            },
+          );
+        };
+        const change = async () => {
+          const view = await app.view(id);
+          assert.ok(view.actions.revisions.some((r) => r.category === "story"));
+          const scope = {
+            requestId: randomUUID(),
+            expectedVersion: view.version,
+            category: "story" as const,
+            subjects: [],
+          };
+          const quote = (await app.command(id, {
+            action: "quote-revision",
+            ...scope,
+          })) as {
+            quoteHash: string;
+            credits: number;
+            availableCredits: number;
+          };
+          const run = app.command(id, {
+            action: "start-revision",
+            ...scope,
+            quoteHash: quote.quoteHash,
+            acceptedCredits: quote.credits,
+          });
+          return { quote, run };
+        };
+        await finish();
+        // First change uses the included round; later ones cost 5 each.
+        for (const [credits, available] of [
+          [0, 10],
+          [5, 10],
+          [5, 5],
+        ]) {
+          const { quote, run } = await change();
+          assert.deepEqual(
+            [quote.credits, quote.availableCredits],
+            [credits, available],
+          );
+          runId = ((await run) as { runId: string }).runId;
+          await finish();
+        }
+        // Not enough credits: the real wallet check refuses before any Run.
+        const before = await jobs(db);
+        const { quote, run } = await change();
+        assert.deepEqual([quote.credits, quote.availableCredits], [5, 0]);
+        await assert.rejects(run, /not enough available credits/);
+        assert.equal(await jobs(db), before);
+        // An unfinished book keeps its Story lock.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: id as never },
+            { $set: { lifecycleState: "in-progress" } },
+          );
+        const view = await app.view(id);
+        assert.ok(!view.actions.revisions.some((r) => r.category === "story"));
       },
     );
 

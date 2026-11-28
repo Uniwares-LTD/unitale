@@ -136,6 +136,7 @@ export const bookletRevisionQuoteSchema = z.object({
   quoteHash: z.string(),
   credits: z.number(),
   units: z.number(),
+  availableCredits: z.number(),
 });
 export const bookletRetryResultSchema = z.object({
   authorized: z.literal(true),

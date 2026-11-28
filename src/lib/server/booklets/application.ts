@@ -52,7 +52,7 @@ import {
 import { readSettings } from "../settings";
 import { accessPermitsSession, accountAccess } from "../store/access";
 import { readWallet } from "../store/credits";
-import { readDefaultBookletPackage } from "./settings";
+import { readDefaultBookletPackage, reeditReopensStory } from "./settings";
 
 // Trusted application settings on the existing `bookletWorkflowPolicies` row.
 // Capacity is immutable per execution profile revision; retry defaults affect
@@ -490,7 +490,12 @@ export function bookletApplication(
         const category = allowance.category as keyof typeof kinds;
         if (!(category in kinds) || order!.locks.includes(category)) continue;
         const lock = category === "reference" ? "references" : category;
-        if (lock !== "page" && p.stageLocks[lock]) continue;
+        if (
+          lock !== "page" &&
+          p.stageLocks[lock] &&
+          !reeditReopensStory(p, category)
+        )
+          continue;
         const subjects = p.subjects
           .filter((s) =>
             (kinds[category] as readonly string[]).includes(s.kind),
@@ -1227,6 +1232,9 @@ export function bookletApplication(
             quoteHash: quote.hash,
             credits: quote.credits,
             units: quote.units.length,
+            // The balance beside the price, so a short wallet shows before Confirm.
+            availableCredits: (await readWallet(db, actor.uid, { actor }))
+              .available,
           };
         }
         case "start-revision": {
@@ -1296,7 +1304,12 @@ export function bookletApplication(
           .toArray(),
         nativeDecisions(asked.map((a) => a.human)),
         latestRun(productionId),
-        lateReplies(db, actor.uid, productionId, asked.map((a) => a.human.requestId)),
+        lateReplies(
+          db,
+          actor.uid,
+          productionId,
+          asked.map((a) => a.human.requestId),
+        ),
       ]);
       const statusOf = new Map(jobs.map((j) => [j._id, j.status]));
       const turns = asked.map(({ human, createdAt }) => {
@@ -1307,13 +1320,21 @@ export function bookletApplication(
         );
         const decision = matches.length === 1 ? matches[0] : undefined;
         const response = confirmedHumanResponse(decision);
-        const checked = response.status === "submitted" ? checkReply(human.turn!, response.response) : null;
+        const checked =
+          response.status === "submitted"
+            ? checkReply(human.turn!, response.response)
+            : null;
         const lateText = late.get(human.requestId);
         // Text typed after expiry (on Continue) is this question's answer.
         const answered = checked?.ok
           ? checked.reply
           : lateText !== undefined
-            ? { version: 1 as const, kind: "answer" as const, choices: [], text: lateText }
+            ? {
+                version: 1 as const,
+                kind: "answer" as const,
+                choices: [],
+                text: lateText,
+              }
             : null;
         const active = activeStatuses.includes(statusOf.get(human.runId) ?? "");
         let status: BookletConversation["turns"][number]["status"];
@@ -1327,9 +1348,13 @@ export function bookletApplication(
           (decision.form?.expiration_time ?? Infinity) * 1000 < Date.now()
         )
           status = "expired";
-        else if (latest?._id === human.runId && ["submitting", "unknown"].includes(decision.status))
+        else if (
+          latest?._id === human.runId &&
+          ["submitting", "unknown"].includes(decision.status)
+        )
           status = "confirming";
-        else status = decision.status === "pending" && active ? "open" : "closed";
+        else
+          status = decision.status === "pending" && active ? "open" : "closed";
         return {
           requestId: human.requestId,
           createdAt: createdAt.toISOString(),
@@ -1345,7 +1370,13 @@ export function bookletApplication(
         !confirming &&
         !turns.some((t) => t.status === "open" || t.status === "preparing");
       let activity: BookletConversation["activity"] = null;
-      if (confirming || (latest && ["unknown", "needs-review", "settlement-blocked"].includes(latest.status)))
+      if (
+        confirming ||
+        (latest &&
+          ["unknown", "needs-review", "settlement-blocked"].includes(
+            latest.status,
+          ))
+      )
         activity = "confirming";
       else if (turns.some((turn) => turn.status === "preparing"))
         activity = "preparing-question";
@@ -1353,34 +1384,62 @@ export function bookletApplication(
         if (latest.applicationWait) activity = "retry";
         else if (latest.status === "queued") activity = "queued";
         else {
-          const work = await db.collection<{ service: string }>("bookletWork").findOne({
-            ownerId: actor.uid,
-            productionId,
-            runId: latest._id,
-            status: "dispatching",
-          }, { sort: { updatedAt: -1 }, projection: { service: 1 } });
+          const work = await db
+            .collection<{ service: string }>("bookletWork")
+            .findOne(
+              {
+                ownerId: actor.uid,
+                productionId,
+                runId: latest._id,
+                status: "dispatching",
+              },
+              { sort: { updatedAt: -1 }, projection: { service: 1 } },
+            );
           const activities = new Map<string, BookletConversation["activity"]>([
-            ["story-planner", "story"], ["manuscript", "story"],
-            ["art-director", "art"], ["page-composer", "layout"],
-            ["image-executor", "images"], ["quality-reviewer", "review"],
+            ["story-planner", "story"],
+            ["manuscript", "story"],
+            ["art-director", "art"],
+            ["page-composer", "layout"],
+            ["image-executor", "images"],
+            ["quality-reviewer", "review"],
           ]);
           activity = activities.get(work?.service ?? "") ?? "working";
         }
       }
       let reader: BookletConversation["reader"] = null;
       if (p.currentManifestRevisionId) {
-        const manifest = await repo.getRevision(productionId, p.currentManifestRevisionId);
+        const manifest = await repo.getRevision(
+          productionId,
+          p.currentManifestRevisionId,
+        );
         if (manifest.content.kind === "book-manifest") {
-          const cover = p.subjects.find((subject) => subject.pageRole === "cover")?.id;
-          const layoutIds = new Set(p.subjects.flatMap((subject) =>
-            subject.artifacts.filter((artifact) => artifact.kind === "book-layout").map((artifact) => artifact.id),
-          ));
-          const layoutSource = manifest.sources.find((source) => layoutIds.has(source.artifactId));
-          const layout = layoutSource ? (await repo.getRevision(productionId, layoutSource.revisionId)).content : null;
-          const lettering = new Map(layout?.kind === "book-layout" ? layout.pages.map((page) => [
-            page.id,
-            page.panels.flatMap((panel) => panel.lettering.map((span) => span.text)),
-          ]) : []);
+          const cover = p.subjects.find(
+            (subject) => subject.pageRole === "cover",
+          )?.id;
+          const layoutIds = new Set(
+            p.subjects.flatMap((subject) =>
+              subject.artifacts
+                .filter((artifact) => artifact.kind === "book-layout")
+                .map((artifact) => artifact.id),
+            ),
+          );
+          const layoutSource = manifest.sources.find((source) =>
+            layoutIds.has(source.artifactId),
+          );
+          const layout = layoutSource
+            ? (await repo.getRevision(productionId, layoutSource.revisionId))
+                .content
+            : null;
+          const lettering = new Map(
+            layout?.kind === "book-layout"
+              ? layout.pages.map((page) => [
+                  page.id,
+                  page.panels.flatMap((panel) =>
+                    panel.lettering.map((span) => span.text),
+                  ),
+                ])
+              : [],
+          );
           reader = {
             direction: p.brief.language.direction,
             width: p.creativeConfigSnapshot.canvas.width,
@@ -1457,14 +1516,19 @@ export function bookletApplication(
   }
 
   function isStale(
-    p: { subjects: { artifacts: { id: string; currentRevisionId: string | null }[] }[] },
+    p: {
+      subjects: {
+        artifacts: { id: string; currentRevisionId: string | null }[];
+      }[];
+    },
     targets: { artifactId: string; revisionId: string }[],
   ) {
     return targets.some(
       (t) =>
         !p.subjects.some((s) =>
           s.artifacts.some(
-            (a) => a.id === t.artifactId && a.currentRevisionId === t.revisionId,
+            (a) =>
+              a.id === t.artifactId && a.currentRevisionId === t.revisionId,
           ),
         ),
     );
