@@ -9,6 +9,7 @@ import {
   BookOpen,
   Check,
   Columns2,
+  CopyPlus,
   Download,
   File,
   Pencil,
@@ -57,7 +58,7 @@ export function ConversationReader({
   direction: "ltr" | "rtl";
   hasCover?: boolean;
   autoOpen?: boolean;
-  onRequestChanges?: () => void;
+  onRequestChanges?: (path: "pages" | "version") => void;
 }) {
   const t = useTranslations("ui");
   const [index, setIndex] = useState(0);
@@ -297,20 +298,29 @@ export function ConversationReader({
                   </Button>
                 ))}
               </div>
-              {onRequestChanges && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="min-h-11"
-                  onClick={() => {
-                    setOpen(false);
-                    requestAnimationFrame(onRequestChanges);
-                  }}
-                >
-                  <Pencil aria-hidden="true" />
-                  {t("m3566cb095669")}
-                </Button>
-              )}
+              {/* R06: a finished book offers page edits under the locked
+                  story, or a paid new version that keeps this one. */}
+              {onRequestChanges &&
+                (
+                  [
+                    ["pages", Pencil, t("md5c7795879e8")],
+                    ["version", CopyPlus, t("ma83d593f65b9")],
+                  ] as const
+                ).map(([path, Icon, label]) => (
+                  <Button
+                    key={path}
+                    type="button"
+                    variant="ghost"
+                    className="min-h-11"
+                    onClick={() => {
+                      setOpen(false);
+                      requestAnimationFrame(() => onRequestChanges(path));
+                    }}
+                  >
+                    <Icon aria-hidden="true" />
+                    {label}
+                  </Button>
+                ))}
             </div>
           </div>
         </DialogContent>
