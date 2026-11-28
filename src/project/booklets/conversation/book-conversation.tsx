@@ -661,7 +661,11 @@ export function BookConversation({
               tone={expired ? "warning" : "info"}
               title={expired ? t("m28220663726d") : t("md49bc7868bc1")}
             >
-              {expired && <p>{t("m1a313d9b59e5")}</p>}
+              {expired && (
+                // The alert balances short text on phones, which breaks this
+                // one sentence oddly; wrap it like the wider layouts do.
+                <p className="text-pretty">{t("m1a313d9b59e5")}</p>
+              )}
               <Button
                 asChild
                 variant="outline"
