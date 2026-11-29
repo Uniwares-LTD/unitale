@@ -113,7 +113,7 @@ export function ConversationReader({
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches
     ) {
       setTurn({ forward: delta > 0, from: visible, to });
-      turnTimer.current = setTimeout(() => setTurn(null), 700);
+      turnTimer.current = setTimeout(() => setTurn(null), 950);
     } else setTurn(null);
     setIndex(next);
   };
@@ -270,11 +270,20 @@ export function ConversationReader({
                 />
               )}
               {turning && (
+                // The leaf's shadow on the pages below, darkest as it crosses the fold.
+                <span
+                  key={`shadow-${turning.from[0]}-${turning.to[0]}`}
+                  aria-hidden="true"
+                  data-unitale-turn-shadow
+                  className="pointer-events-none absolute inset-0 z-[15] opacity-0"
+                />
+              )}
+              {turning && (
                 <div
                   key={`${turning.from[0]}-${turning.to[0]}`}
                   aria-hidden="true"
                   inert
-                  data-unitale-leaf
+                  data-unitale-leaf={leafOnRight ? "right" : "left"}
                   className="pointer-events-none absolute inset-y-0 z-20 w-1/2 [transform-style:preserve-3d]"
                   style={
                     {
