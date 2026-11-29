@@ -500,7 +500,7 @@ export function BookConversation({
           // below speaks its text, since a region added already filled is
           // often silent.
           <li>
-            <AgentMessage name={agentName} working large>
+            <AgentMessage name={agentName} working>
               <WaitRow
                 steps={bookSteps(data.activity)}
                 artwork={
