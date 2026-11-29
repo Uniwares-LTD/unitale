@@ -148,7 +148,9 @@ const adminFields: Record<string, string> = {
   creditsPerCurrencyUnit: "Credits per currency unit",
   settings: "Settings",
   externalMcpMappings:
-    "External MCP mappings (source ? destination provider IDs)",
+    "External MCP mappings (source → destination provider IDs)",
+  builtinToolCredentials:
+    "Built-in tool credentials (provider ID → Dify credential name)",
 };
 
 export function adminStateLabel(value: string | number | null | undefined) {

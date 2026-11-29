@@ -47,6 +47,7 @@ import {
 } from "./documents-v2";
 import { bookletMedia, type BookletAsset } from "./media";
 import type { AiJob } from "../ai/jobs";
+import { isLiveManagerJob, liveManagerStatuses } from "./live-run";
 import { bookletWorkUsageV2, bookletNativeCostsV2, bookletRunBoundsV2 } from "./usage-v2";
 import { requireCorrectionFindingV2 } from "./guards";
 
@@ -264,7 +265,7 @@ export function bookletRepositoryV2(
         {
           _id: runId,
           uid: actor.uid,
-          status: { $in: ["running", "paused"] },
+          status: { $in: [...liveManagerStatuses] },
           cancelRequested: false,
           "run.target.adapter": "booklet",
           "run.target.version": "2",
@@ -285,9 +286,8 @@ export function bookletRepositoryV2(
         { session },
       );
       if (
-        !job?.runId ||
-        (job.execution &&
-          !["running", "paused"].includes(job.execution.status)) ||
+        !job ||
+        !isLiveManagerJob(job) ||
         !flow ||
         holderId !== job._id ||
         job.run?.answerer
