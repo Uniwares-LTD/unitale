@@ -172,6 +172,21 @@ export type ReplyProblem =
   | "choose-one"
   | "choose-some";
 
+// A page-edit's text answers the first new turn of its revision Run that takes
+// free text. A turn that doesn't (a choice, style or approval) is skipped and
+// remembered, so the text waits for one that does instead of being dropped.
+export function heldChangeReply(
+  held: { text: string; known: Set<string> },
+  open: { requestId: string; turn: BookletTurn },
+): BookletReply | null {
+  if (held.known.has(open.requestId)) return null;
+  const reply = { version: 1, kind: "answer", choices: [], text: held.text };
+  const checked = checkReply(open.turn, reply);
+  if (checked.ok) return checked.reply;
+  held.known.add(open.requestId);
+  return null;
+}
+
 // Validates a reply against the turn it answers.
 export function checkReply(
   turn: BookletTurn,

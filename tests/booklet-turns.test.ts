@@ -4,6 +4,7 @@ import {
   bookletTurnSchema,
   checkReply,
   encodeReply,
+  heldChangeReply,
   readTurn,
   turnReferences,
   type BookletTurn,
@@ -99,4 +100,15 @@ test("encoded replies fit the raw-v1 response and turns round-trip from form con
   assert.equal(readTurn(form + "\n```booklet-turn\n" + JSON.stringify(t) + "\n```"), null);
   assert.equal(readTurn("```booklet-turn\n{not json}\n```"), null);
   assert.equal(readTurn("no turn"), null);
+});
+
+test("a page edit's text waits for a turn that takes free text", () => {
+  const held = { text: "Make the fox orange.", known: new Set(["old"]) };
+  const choiceOnly = { requestId: "first", turn: turn(question("single", false)) };
+  const typed = { requestId: "second", turn: turn(question("text")) };
+  assert.equal(heldChangeReply(held, { ...typed, requestId: "old" }), null);
+  // A choice-only turn rejects the text, so it is kept, not dropped.
+  assert.equal(heldChangeReply(held, choiceOnly), null);
+  assert.ok(held.known.has("first"));
+  assert.deepEqual(heldChangeReply(held, typed), answer([], "Make the fox orange."));
 });

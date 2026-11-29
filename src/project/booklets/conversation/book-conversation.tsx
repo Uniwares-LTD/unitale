@@ -42,6 +42,7 @@ import {
 } from "../application-contract";
 import {
   checkReply,
+  heldChangeReply,
   encodeReply,
   type BookletReply,
   type BookletTurn,
@@ -260,15 +261,12 @@ export function BookConversation({
   // same authentic reply the person would send.
   useEffect(() => {
     const held = heldChange.current;
-    if (!held || !open || held.known.has(open.requestId) || sending) return;
-    const reply: BookletReply = {
-      version: 1,
-      kind: "answer",
-      choices: [],
-      text: held.text,
-    };
+    if (!held || !open || sending) return;
+    // Cleared only once a turn accepts the text, so it is never lost.
+    const reply = heldChangeReply(held, open);
+    if (!reply) return;
     heldChange.current = null;
-    if (checkReply(open.turn, reply).ok) void sendReply(open, reply);
+    void sendReply(open, reply);
   });
   useEffect(() => {
     if (change === "started" && data.state === "in-progress")
