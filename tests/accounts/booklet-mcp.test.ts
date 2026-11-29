@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
 import { validateBookletSuiteV2 } from "../../src/lib/server/booklets/suite-v2";
+import { inspectDifyWorkflow } from "../../src/lib/server/runs/dify-capabilities";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { Binary } from "mongodb";
 import sharp from "sharp";
@@ -26,6 +27,13 @@ function suiteFixture() {
   };
   return { suite, workflowId, graph };
 }
+test("the Manager registers with no browser inputs, as booklet Runs send none", () => {
+  const { graph } = suiteFixture();
+  const inspected = inspectDifyWorkflow(graph, "raw-v1");
+  assert.deepEqual(inspected.inputs, []);
+  assert.deepEqual(inspected.legacyInputs, []);
+  assert.equal(inspected.contextInputName, "context");
+});
 test("suite bindings match the actual Manager child-tool nodes", () => {
   const { suite, workflowId, graph } = suiteFixture();
   assert.deepEqual(validateBookletSuiteV2(suite, { workflowId, graph }), suite);
