@@ -627,8 +627,9 @@ also shows these internal collections:
 - Policy provisioning (issue #21) is that trusted writer:
   **Administration → Booklets → Provision workflow policy**
   (`src/lib/server/booklets/provisioning.ts`).
-  - **Input:** an administrator supplies only the orchestrator ID and revision, the
-    capacity, the retry defaults and the reviewer `{id, revision}`.
+  - **Input:** an administrator supplies only the orchestrator ID, the capacity, the
+    retry defaults and the reviewer `{id, revision}`. Preview reports the orchestrator
+    revision and a suite fingerprint, and apply must repeat both.
   - **Readback:** it requires an enabled, environment-owned raw-v1 registration whose
     current Dify publication is the registered one. It reads `managerGraph` from that
     publication, and each child's app, publication and Workflow Tool through the
@@ -636,12 +637,16 @@ also shows these internal collections:
     suffix, and they must satisfy any pinned built-in tool credentials. It also reads
     `providerPackages` from the installed plugins and sets `reviewer.publicationId` to
     the Quality Reviewer publication.
-  - **Writes:** it validates the suite, sets the existing `definition.domainAdapter` to
-    `booklet`/`2` (a new orchestrator revision with an `orchestratorVersions`
+  - **Writes:** it validates the suite, adds `definition.domainAdapter`
+    `booklet`/`2` if absent (a new orchestrator revision with an `orchestratorVersions`
     snapshot), and inserts the row once. It also writes a
     `booklet-workflow-policy-provisioned` audit event.
-  - **Refusals:** a repeat for the same orchestrator revision, and a different capacity
-    for an existing profile revision. Re-registering the Manager drops the adapter, so
+  - **Refusals:** preview and apply refuse the same cases:
+    - a repeat for the same orchestrator revision
+    - a different capacity for an existing profile revision
+    - another enabled booklet Manager that already serves the profile at its current
+      revision. Booklet configuration needs exactly one, so disable the old Manager
+      first. Re-registering the Manager drops the adapter, so
     its package becomes unavailable until it is provisioned again.
   - The row shape is unchanged, so the JSON example and both diagrams are unaffected.
 

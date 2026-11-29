@@ -353,6 +353,8 @@ function PolicyCard({ policy }: { policy: Policy }) {
 const provisioned = z.object({
   applied: z.boolean(),
   orchestratorId: z.string(),
+  revision: z.number(),
+  suiteFingerprint: z.string(),
   configurationRevision: z.number(),
   bindsAdapter: z.boolean(),
   profile: z.object({ id: z.string(), revision: z.number() }),
@@ -372,68 +374,87 @@ const provisioned = z.object({
     publicationId: z.string(),
   }),
 });
+type Provisioned = z.infer<typeof provisioned>;
 const settingsExample = `{
   "capacity": { "id": "…", "revision": 1, "maxStoryPages": 8, "coverSupported": true, "maxCharacters": 4, "maxLocations": 4, "maxPanelsPerPage": 4, "maxStyleSamples": 2, "canvases": [{ "width": 1024, "height": 1024, "mime": "image/png" }], "languages": [{ "tag": "en", "direction": "ltr" }] },
   "retryDefaults": { "paidLlm": 1, "paidImage": 0, "nonPaid": 2 },
   "reviewer": { "id": "…", "revision": 1 }
 }`;
+// Known refusals. Anything else after Provision may have committed.
+const knownCodes = [
+  "BOOKLET_PROVISIONING",
+  "FORBIDDEN",
+  "UNAUTHENTICATED",
+  "ACCOUNT_CHANGED",
+  "INVALID_INPUT",
+  "DIFY_TOOL_CREDENTIAL_MISMATCH",
+  "DIFY_TOOL_CREDENTIAL_REQUIRED",
+  "DIFY_ENVIRONMENT_OWNERSHIP",
+];
+type ProvisionErrors = { orchestrator?: string; settings?: string };
 
 function ProvisionCard() {
   const router = useRouter();
   const [orchestratorId, setOrchestratorId] = useState("");
-  const [revision, setRevision] = useState("");
   const [settings, setSettings] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [errors, setErrors] = useState<ProvisionErrors>({});
+  const [notice, setNotice] = useState<{
+    title: string;
+    body: string;
+    unknown: boolean;
+  } | null>(null);
   const [preview, setPreview] = useState<{
     key: string;
-    result: z.infer<typeof provisioned>;
+    result: Provisioned;
   } | null>(null);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<"preview" | "apply" | null>(null);
   const id = (key: string) => `provision-${key}`;
 
-  function body() {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(settings);
-    } catch {
-      return null;
-    }
-    const expectedRevision = Number(revision);
-    if (
-      !orchestratorId.trim() ||
-      !/^\d+$/.test(revision.trim()) ||
-      expectedRevision < 1 ||
-      !parsed ||
-      typeof parsed !== "object" ||
-      Array.isArray(parsed)
-    )
-      return null;
-    return {
-      orchestratorId: orchestratorId.trim(),
-      expectedRevision,
-      ...(parsed as Record<string, unknown>),
-    };
+  const found: ProvisionErrors = {};
+  if (!orchestratorId.trim())
+    found.orchestrator = "Enter the registered Manager’s orchestrator ID.";
+  let value: unknown = null;
+  try {
+    value = JSON.parse(settings);
+  } catch {
+    value = null;
   }
-  const current = body();
-  const key = current ? JSON.stringify(current) : "";
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    found.settings =
+      "Enter a JSON object with capacity, retryDefaults and reviewer.";
+  const body = {
+    orchestratorId: orchestratorId.trim(),
+    ...((value ?? {}) as Record<string, unknown>),
+  };
+  const key = Object.keys(found).length ? "" : JSON.stringify(body);
+  const shown = preview && preview.key === key ? preview.result : null;
 
   async function run(apply: boolean) {
     if (pending) return;
-    if (!current) {
-      setError(
-        "Enter the orchestrator ID, its current revision and valid settings JSON.",
-      );
-      document.getElementById(id("orchestrator"))?.focus();
+    if (!key) {
+      setErrors(found);
+      document
+        .getElementById(id(found.orchestrator ? "orchestrator" : "settings"))
+        ?.focus();
       return;
     }
-    setPending(true);
-    setError(null);
+    if (apply && !shown) return;
+    setPending(apply ? "apply" : "preview");
+    setErrors({});
     setNotice(null);
     try {
       const result = await api("/api/admin/booklets/provision", provisioned, {
         method: "POST",
-        body: { ...current, apply },
+        timeoutMs: 120000,
+        body:
+          apply && shown
+            ? {
+                ...body,
+                expectedRevision: shown.revision,
+                expectedSuite: shown.suiteFingerprint,
+                apply: true,
+              }
+            : { ...body, apply: false },
       });
       if (apply) {
         setPreview(null);
@@ -442,19 +463,32 @@ function ProvisionCard() {
       } else setPreview({ key, result });
     } catch (cause) {
       setPreview(null);
+      const known =
+        cause instanceof ApiError && knownCodes.includes(cause.code);
       setNotice(
-        cause instanceof ApiError
-          ? cause.message
+        known
+          ? {
+              title: apply ? "Not provisioned" : "Preview didn’t pass",
+              body: (cause as ApiError).message,
+              unknown: false,
+            }
           : apply
-            ? "Provisioning couldn’t be confirmed. Reload this page to check the policies before trying again."
-            : "The preview couldn’t be completed. Try again.",
+            ? {
+                title: "Outcome unknown",
+                body: "Provisioning couldn’t be confirmed. Reload this page and check the policies before trying again.",
+                unknown: true,
+              }
+            : {
+                title: "Preview couldn’t complete",
+                body: "Dify or the server didn’t respond in time. Try the preview again.",
+                unknown: false,
+              },
       );
     } finally {
-      setPending(false);
+      setPending(null);
     }
   }
 
-  const shown = preview?.key === key ? preview.result : null;
   return (
     <Card className="shadow-none">
       <CardHeader>
@@ -464,13 +498,17 @@ function ProvisionCard() {
         <CardDescription>
           Reads the registered Manager and its six specialist publications back
           from Dify, checks them and binds them to an execution profile. Preview
-          first; provisioning writes once and can’t be edited.
+          first; provisioning writes once and can’t be edited. Disable any
+          earlier Manager for the same profile first.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {notice && (
-          <Notice tone="error" title="Not provisioned">
-            {notice}
+          <Notice
+            tone={notice.unknown ? "warning" : "error"}
+            title={notice.title}
+          >
+            {notice.body}
           </Notice>
         )}
         <form
@@ -481,43 +519,32 @@ function ProvisionCard() {
             void run(false);
           }}
         >
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Field className="sm:col-span-2" data-invalid={Boolean(error)}>
-              <FieldLabel htmlFor={id("orchestrator")}>
-                Orchestrator ID
-              </FieldLabel>
-              <Input
-                id={id("orchestrator")}
-                dir="ltr"
-                value={orchestratorId}
-                readOnly={pending}
-                maxLength={128}
-                aria-invalid={Boolean(error)}
-                aria-describedby={`${id("orchestrator")}-help${error ? ` ${id("error")}` : ""}`}
-                onChange={(event) => {
-                  setOrchestratorId(event.target.value);
-                  setError(null);
-                }}
-              />
-              <FieldDescription id={`${id("orchestrator")}-help`}>
-                The registered Manager, for example dify-&lt;app ID&gt;.
-              </FieldDescription>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor={id("revision")}>Current revision</FieldLabel>
-              <Input
-                id={id("revision")}
-                inputMode="numeric"
-                value={revision}
-                readOnly={pending}
-                onChange={(event) => {
-                  setRevision(event.target.value);
-                  setError(null);
-                }}
-              />
-            </Field>
-          </div>
-          <Field data-invalid={Boolean(error)}>
+          <Field data-invalid={Boolean(errors.orchestrator)}>
+            <FieldLabel htmlFor={id("orchestrator")}>
+              Orchestrator ID
+            </FieldLabel>
+            <Input
+              id={id("orchestrator")}
+              dir="ltr"
+              value={orchestratorId}
+              readOnly={Boolean(pending)}
+              maxLength={128}
+              aria-invalid={Boolean(errors.orchestrator)}
+              aria-describedby={`${id("orchestrator")}-help${errors.orchestrator ? ` ${id("orchestrator")}-error` : ""}`}
+              onChange={(event) => {
+                setOrchestratorId(event.target.value);
+                setErrors((old) => ({ ...old, orchestrator: undefined }));
+                setNotice(null);
+              }}
+            />
+            <FieldDescription id={`${id("orchestrator")}-help`}>
+              The registered Manager: dify- followed by its Dify app ID.
+            </FieldDescription>
+            <FieldError id={`${id("orchestrator")}-error`}>
+              {errors.orchestrator}
+            </FieldError>
+          </Field>
+          <Field data-invalid={Boolean(errors.settings)}>
             <FieldLabel htmlFor={id("settings")}>
               Capacity, retry defaults and reviewer policy (JSON)
             </FieldLabel>
@@ -527,27 +554,35 @@ function ProvisionCard() {
               className="min-h-48 font-mono text-xs"
               value={settings}
               placeholder={settingsExample}
-              readOnly={pending}
-              aria-describedby={`${id("settings")}-help${error ? ` ${id("error")}` : ""}`}
+              readOnly={Boolean(pending)}
+              aria-invalid={Boolean(errors.settings)}
+              aria-describedby={`${id("settings")}-help${errors.settings ? ` ${id("settings")}-error` : ""}`}
               onChange={(event) => {
                 setSettings(event.target.value);
-                setError(null);
+                setErrors((old) => ({ ...old, settings: undefined }));
+                setNotice(null);
               }}
             />
             <FieldDescription id={`${id("settings")}-help`}>
               Capacity is fixed for its profile revision. The reviewer
-              publication comes from Dify.
+              publication and everything else come from Dify.
             </FieldDescription>
-            <FieldError id={id("error")}>{error}</FieldError>
+            <FieldError id={`${id("settings")}-error`}>
+              {errors.settings}
+            </FieldError>
           </Field>
           <div className="flex flex-wrap gap-3">
-            <SubmitButton pending={pending && !shown} variant="outline">
+            <SubmitButton
+              pending={pending === "preview"}
+              disabled={pending === "apply"}
+              variant="outline"
+            >
               Preview
             </SubmitButton>
             <Button
               type="button"
-              disabled={!shown || pending}
-              aria-busy={(pending && Boolean(shown)) || undefined}
+              disabled={!shown || Boolean(pending)}
+              aria-busy={pending === "apply" || undefined}
               onClick={() => void run(true)}
             >
               Provision
@@ -556,29 +591,41 @@ function ProvisionCard() {
         </form>
         {shown && (
           <Notice tone="info" title="Preview passed">
-            <dl className="grid gap-1 text-sm">
+            <dl className="grid gap-2 text-sm">
               <div>
-                Orchestrator configuration {shown.configurationRevision}
-                {shown.bindsAdapter ? " (binds the booklet adapter)" : ""} ·
-                profile <span dir="ltr">{shown.profile.id}</span> revision{" "}
-                {shown.profile.revision}
+                <dt className="text-muted-foreground">Orchestrator</dt>
+                <dd>
+                  Revision {shown.revision}, configuration{" "}
+                  {shown.configurationRevision}
+                  {shown.bindsAdapter ? " (binds the booklet adapter)" : ""}
+                </dd>
               </div>
               <div>
-                Manager publication{" "}
-                <span dir="ltr" className="font-mono text-xs">
+                <dt className="text-muted-foreground">Profile</dt>
+                <dd>
+                  <span dir="ltr">{shown.profile.id}</span> · revision{" "}
+                  {shown.profile.revision}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Manager publication</dt>
+                <dd dir="ltr" className="font-mono text-xs">
                   {shown.managerWorkflowId}
-                </span>
+                </dd>
               </div>
               {Object.entries(shown.children).map(([role, child]) => (
                 <div key={role}>
-                  {role}:{" "}
-                  <span dir="ltr" className="font-mono text-xs">
+                  <dt className="text-muted-foreground">{role}</dt>
+                  <dd dir="ltr" className="font-mono text-xs">
                     {child.toolName} · {child.workflowId}
-                  </span>
+                  </dd>
                 </div>
               ))}
-              <div dir="ltr" className="font-mono text-xs">
-                {shown.providerPackages.join(" · ")}
+              <div>
+                <dt className="text-muted-foreground">Plugin packages</dt>
+                <dd dir="ltr" className="font-mono text-xs">
+                  {shown.providerPackages.join(" · ")}
+                </dd>
               </div>
             </dl>
           </Notice>

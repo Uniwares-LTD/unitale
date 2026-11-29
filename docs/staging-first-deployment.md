@@ -204,8 +204,8 @@ Target hostname: `unitale-staging.uniwares.co.uk`.
      this environment and register the copy in Administration → Orchestrators. The copy
      gets `app:unitale-staging`, `feature:booklet`, `contract:v2` and `role:manager`. The
      app issues the execution key
-   - in Administration → Booklets, **Provision workflow policy** (preview, then
-     Provision). Then publish the booklet package in Commerce and select it as the
+   - in Administration → Booklets, **Provision workflow policy** for orchestrator
+     `dify-<Manager copy app ID>` (preview, then Provision). Then publish the booklet package in Commerce and select it as the
      default package
    - read back identities, tool bindings and permissions, including both image nodes'
      `credential_id` in the published Image Executor version that the suite records

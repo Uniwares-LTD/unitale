@@ -92,14 +92,12 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
   try {
     const db = client.db("provisioning");
     const actor = { uid: "admin", auth_time: Math.floor(Date.now() / 1000) };
-    await db
-      .collection<Document & { _id: string }>("accountAccess")
-      .insertOne({
-        _id: actor.uid,
-        role: "admin",
-        status: "active",
-        notBefore: 0,
-      });
+    await db.collection<Document & { _id: string }>("accountAccess").insertOne({
+      _id: actor.uid,
+      role: "admin",
+      status: "active",
+      notBefore: 0,
+    });
     const f = suiteFixture();
     let managerPublication = f.managerWorkflowId;
     let childSuffix = "[staging]";
@@ -182,23 +180,44 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
       failureCharging: null,
       recovery: null,
     });
-    await db
-      .collection("orchestrators")
-      .insertOne({
-        _id: definition.id as never,
-        revision: 1,
-        definition,
-        validated: true,
-        updatedAt: new Date(),
-      });
+    await db.collection("orchestrators").insertOne({
+      _id: definition.id as never,
+      revision: 1,
+      definition,
+      validated: true,
+      updatedAt: new Date(),
+    });
     await ownFixtureApp(f.managerAppId, db, env);
     const input = {
       orchestratorId: definition.id,
-      expectedRevision: 1,
       capacity,
       retryDefaults: { paidLlm: 1, paidImage: 0, nonPaid: 2 },
       reviewer: { id: "review-policy", revision: 1 },
     };
+    const refused = (pattern: RegExp) => (error: unknown) =>
+      error instanceof AppError &&
+      error.code === "BOOKLET_PROVISIONING" &&
+      pattern.test(error.message);
+    const preview = (over: Record<string, unknown> = {}) =>
+      provisionBookletPolicy(db, actor, { ...input, ...over }, request, env);
+    const apply = async (over: Record<string, unknown> = {}) => {
+      const seen = await preview(over);
+      return provisionBookletPolicy(
+        db,
+        actor,
+        {
+          ...input,
+          ...over,
+          expectedRevision: seen.revision,
+          expectedSuite: seen.suiteFingerprint,
+          apply: true,
+        },
+        request,
+        env,
+      );
+    };
+    const count = () =>
+      db.collection("bookletWorkflowPolicies").countDocuments();
 
     await t.test(
       "a non-administrator cannot trigger any Dify read",
@@ -221,25 +240,18 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
     await t.test(
       "preview returns the read-back suite without writing",
       async () => {
-        const preview = await provisionBookletPolicy(
-          db,
-          actor,
-          input,
-          request,
-          env,
-        );
-        assert.equal(preview.applied, false);
-        assert.equal(preview.bindsAdapter, true);
-        assert.equal(preview.configurationRevision, 2);
-        assert.deepEqual(preview.children, f.children);
+        const seen = await preview();
+        assert.equal(seen.applied, false);
+        assert.equal(seen.revision, 1);
+        assert.match(seen.suiteFingerprint, /^[a-f0-9]{64}$/);
+        assert.equal(seen.bindsAdapter, true);
+        assert.equal(seen.configurationRevision, 2);
+        assert.deepEqual(seen.children, f.children);
         assert.equal(
-          preview.reviewer.publicationId,
+          seen.reviewer.publicationId,
           f.children["quality-reviewer"].workflowId,
         );
-        assert.equal(
-          await db.collection("bookletWorkflowPolicies").countDocuments(),
-          0,
-        );
+        assert.equal(await count(), 0);
         assert.equal(
           (await db
             .collection("orchestrators")
@@ -250,7 +262,7 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
     );
 
     await t.test(
-      "pinned image credentials, environment names and the registered publication are enforced",
+      "pinned image credentials, environment names, publications and the previewed suite are enforced",
       async () => {
         const settings = bootstrapSettings();
         settings.runs.builtinToolCredentials = [
@@ -261,49 +273,40 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
           .insertOne({ _id: "base", settings });
         imageCredential = randomUUID();
         await assert.rejects(
-          provisionBookletPolicy(db, actor, input, request, env),
+          preview(),
           failure("DIFY_TOOL_CREDENTIAL_MISMATCH"),
         );
         imageCredential = f.credentialId;
         childSuffix = "[production]";
-        await assert.rejects(
-          provisionBookletPolicy(db, actor, input, request, env),
-          failure("BOOKLET_PROVISIONING"),
-        );
+        await assert.rejects(preview(), refused(/named for this environment/));
         childSuffix = "[staging]";
         managerPublication = randomUUID();
-        await assert.rejects(
-          provisionBookletPolicy(db, actor, input, request, env),
-          failure("BOOKLET_PROVISIONING"),
-        );
+        await assert.rejects(preview(), refused(/not the registered version/));
         managerPublication = f.managerWorkflowId;
         await assert.rejects(
-          provisionBookletPolicy(
-            db,
-            actor,
-            { ...input, expectedRevision: 2 },
-            request,
-            env,
-          ),
-          failure("BOOKLET_PROVISIONING"),
+          preview({ expectedRevision: 2 }),
+          refused(/changed/),
         );
-        assert.equal(
-          await db.collection("bookletWorkflowPolicies").countDocuments(),
-          0,
+        await assert.rejects(
+          preview({ apply: true }),
+          refused(/Preview before/),
         );
+        await assert.rejects(
+          preview({
+            expectedRevision: 1,
+            expectedSuite: "0".repeat(64),
+            apply: true,
+          }),
+          refused(/Dify changed since the preview/),
+        );
+        assert.equal(await count(), 0);
       },
     );
 
     await t.test(
       "apply binds the booklet adapter and inserts one validated policy",
       async () => {
-        const applied = await provisionBookletPolicy(
-          db,
-          actor,
-          { ...input, apply: true },
-          request,
-          env,
-        );
+        const applied = await apply();
         assert.equal(applied.applied, true);
         const record = await db
           .collection("orchestrators")
@@ -350,28 +353,9 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
     );
 
     await t.test(
-      "repeats and changed capacity for the same profile revision are refused",
+      "repeats and a changed capacity for one profile revision are refused",
       async () => {
-        await assert.rejects(
-          provisionBookletPolicy(
-            db,
-            actor,
-            { ...input, apply: true },
-            request,
-            env,
-          ),
-          failure("BOOKLET_PROVISIONING"),
-        );
-        await assert.rejects(
-          provisionBookletPolicy(
-            db,
-            actor,
-            { ...input, expectedRevision: 2, apply: true },
-            request,
-            env,
-          ),
-          failure("BOOKLET_PROVISIONING"),
-        );
+        await assert.rejects(preview(), refused(/already has a policy/));
         await db
           .collection("orchestrators")
           .updateOne(
@@ -379,24 +363,69 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
             { $set: { revision: 3 } },
           );
         await assert.rejects(
-          provisionBookletPolicy(
-            db,
-            actor,
-            {
-              ...input,
-              expectedRevision: 3,
-              capacity: { ...capacity, maxStoryPages: 4 },
-              apply: true,
-            },
-            request,
-            env,
-          ),
-          failure("BOOKLET_PROVISIONING"),
+          preview({ capacity: { ...capacity, maxStoryPages: 4 } }),
+          refused(/different capacity/),
+        );
+        assert.equal(await count(), 1);
+      },
+    );
+
+    await t.test(
+      "an already bound Manager gains a second profile without a revision bump",
+      async () => {
+        const second = { capacity: { ...capacity, id: "profile-two" } };
+        const seen = await preview(second);
+        assert.equal(seen.bindsAdapter, false);
+        assert.equal(seen.configurationRevision, 3);
+        await apply(second);
+        assert.equal(
+          (await db
+            .collection("orchestrators")
+            .findOne({ _id: definition.id as never }))!.revision,
+          3,
         );
         assert.equal(
-          await db.collection("bookletWorkflowPolicies").countDocuments(),
+          await db.collection("orchestratorVersions").countDocuments(),
           1,
         );
+        assert.equal(await count(), 2);
+      },
+    );
+
+    await t.test(
+      "another enabled Manager serving the profile blocks provisioning until disabled",
+      async () => {
+        const other = orchestratorSchema.parse({
+          ...definition,
+          id: "dify-other",
+          domainAdapter: { id: "booklet", version: "2" },
+        });
+        await db.collection("orchestrators").insertOne({
+          _id: other.id as never,
+          revision: 1,
+          definition: other,
+          validated: true,
+          updatedAt: new Date(),
+        });
+        const third = { capacity: { ...capacity, id: "profile-three" } };
+        await db.collection("bookletWorkflowPolicies").insertOne({
+          profileId: "profile-three",
+          profileRevision: 1,
+          orchestratorId: other.id,
+          configurationRevision: 1,
+          capacity: third.capacity,
+        });
+        await assert.rejects(
+          preview(third),
+          refused(/Another enabled Manager/),
+        );
+        await db
+          .collection("orchestrators")
+          .updateOne(
+            { _id: other.id as never },
+            { $set: { "definition.enabled": false } },
+          );
+        assert.equal((await preview(third)).applied, false);
       },
     );
   } finally {

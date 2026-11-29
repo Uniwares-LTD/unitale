@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { Db, Document } from "mongodb";
+import type { ClientSession, Db, Document } from "mongodb";
 import { AppError } from "../../auth-policy";
 import { fingerprint } from "../foundation/canonical";
 import { accessTransaction } from "../store/access";
@@ -33,7 +33,12 @@ const adapter = { id: "booklet", version: "2" } as const;
 
 export const bookletProvisionSchema = z.strictObject({
   orchestratorId: z.string().min(1).max(128),
-  expectedRevision: z.number().int().positive(),
+  // Preview reports both; apply must repeat them exactly.
+  expectedRevision: z.number().int().positive().optional(),
+  expectedSuite: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   capacity: bookletPolicyDefaultsSchema.shape.capacity,
   retryDefaults: bookletPolicyDefaultsSchema.shape.retryDefaults,
   reviewer: z.strictObject({
@@ -42,6 +47,78 @@ export const bookletProvisionSchema = z.strictObject({
   }),
   apply: z.boolean().default(false),
 });
+
+type Policy = {
+  profileId: string;
+  profileRevision: number;
+  orchestratorId: string;
+  configurationRevision: number;
+  capacity: unknown;
+};
+
+/** Refusals shared by preview and apply, so a passed preview predicts apply. */
+async function refusals(db: Db, policy: Policy, session?: ClientSession) {
+  const policies = db.collection<Document>("bookletWorkflowPolicies");
+  const sameProfile = await policies
+    .find(
+      { profileId: policy.profileId, profileRevision: policy.profileRevision },
+      { session, limit: 100 },
+    )
+    .toArray();
+  if (
+    sameProfile.some(
+      (row) =>
+        row.orchestratorId === policy.orchestratorId &&
+        row.configurationRevision === policy.configurationRevision,
+    )
+  )
+    throw conflict(
+      "This orchestrator revision already has a policy for this profile.",
+    );
+  // Capacity is immutable per execution profile revision.
+  if (
+    sameProfile.some(
+      (row) =>
+        fingerprint(z.json().parse(row.capacity ?? null)) !==
+        fingerprint(z.json().parse(policy.capacity)),
+    )
+  )
+    throw conflict(
+      "This profile revision already has a different capacity. Use a new profile revision.",
+    );
+  // Booklet configuration needs exactly one current Manager per profile.
+  const others = sameProfile.filter(
+    (row) => row.orchestratorId !== policy.orchestratorId,
+  );
+  if (others.length) {
+    const live = await db
+      .collection<OrchestratorRecord>("orchestrators")
+      .find(
+        {
+          _id: { $in: others.map((row) => String(row.orchestratorId)) },
+          validated: true,
+          lifecycle: { $ne: "unregistered" },
+          "definition.enabled": true,
+          "definition.domainAdapter.id": adapter.id,
+          "definition.domainAdapter.version": adapter.version,
+        },
+        { session, projection: { revision: 1 } },
+      )
+      .toArray();
+    if (
+      live.some((o) =>
+        others.some(
+          (row) =>
+            row.orchestratorId === o._id &&
+            row.configurationRevision === o.revision,
+        ),
+      )
+    )
+      throw conflict(
+        "Another enabled Manager already serves this profile revision. Disable it first.",
+      );
+  }
+}
 
 const conflict = (message: string) =>
   new AppError("BOOKLET_PROVISIONING", message, 409);
@@ -91,8 +168,13 @@ export async function provisionBookletPolicy(
     throw conflict(
       "Choose an enabled, registered raw-v1 orchestrator without required inputs.",
     );
-  if (record.revision !== input.expectedRevision)
-    throw conflict("The orchestrator changed. Reload and try again.");
+  if (
+    input.expectedRevision !== undefined &&
+    record.revision !== input.expectedRevision
+  )
+    throw conflict("The orchestrator changed. Preview again.");
+  if (input.apply && (!input.expectedRevision || !input.expectedSuite))
+    throw conflict("Preview before provisioning.");
   if (
     d.domainAdapter &&
     (d.domainAdapter.id !== adapter.id ||
@@ -160,6 +242,14 @@ export async function provisionBookletPolicy(
     };
   }
 
+  // The Manager must not have been republished while its children were read.
+  const after = published.parse(
+    await request(`/apps/${d.appId}/workflows/publish`, { management: true }),
+  );
+  if (after.id !== manager.id)
+    throw conflict(
+      "The Manager was republished during provisioning. Preview again.",
+    );
   const plugins = z
     .object({
       plugins: z.array(
@@ -202,8 +292,18 @@ export async function provisionBookletPolicy(
     capacity: input.capacity,
     retryDefaults: input.retryDefaults,
   };
+  const suiteFingerprint = fingerprint(
+    z.json().parse({ suite, reviewer, nextRevision }),
+  );
+  if (input.apply && input.expectedSuite !== suiteFingerprint)
+    throw conflict(
+      "Dify changed since the preview. Preview again before provisioning.",
+    );
+  await refusals(db, policy);
   const summary = {
     orchestratorId: record._id,
+    revision: record.revision,
+    suiteFingerprint,
     configurationRevision: nextRevision,
     bindsAdapter: !d.domainAdapter,
     profile: { id: policy.profileId, revision: policy.profileRevision },
@@ -229,38 +329,9 @@ export async function provisionBookletPolicy(
         fingerprint(z.json().parse(current.definition)) !==
           fingerprint(z.json().parse(d))
       )
-        throw conflict("The orchestrator changed. Reload and try again.");
+        throw conflict("The orchestrator changed. Preview again.");
+      await refusals(db, policy, session);
       const policies = db.collection<Document>("bookletWorkflowPolicies");
-      const sameProfile = await policies
-        .find(
-          {
-            profileId: policy.profileId,
-            profileRevision: policy.profileRevision,
-          },
-          { session, limit: 50 },
-        )
-        .toArray();
-      if (
-        sameProfile.some(
-          (row) =>
-            row.orchestratorId === policy.orchestratorId &&
-            row.configurationRevision === policy.configurationRevision,
-        )
-      )
-        throw conflict(
-          "This orchestrator revision already has a policy for this profile.",
-        );
-      // Capacity is immutable per execution profile revision.
-      if (
-        sameProfile.some(
-          (row) =>
-            fingerprint(z.json().parse(row.capacity ?? null)) !==
-            fingerprint(z.json().parse(policy.capacity)),
-        )
-      )
-        throw conflict(
-          "This profile revision already has a different capacity. Use a new profile revision.",
-        );
       if (!d.domainAdapter) {
         await db
           .collection<Document & { _id: string }>("orchestratorVersions")
