@@ -1,13 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-} from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslations } from "next-intl";
 import {
   ArrowLeft,
@@ -27,6 +21,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { ArtworkViewer, downloadHref, type Artwork } from "./artwork-viewer";
+import { PAGE_TURN_MS, PageCurl } from "./page-curl";
 import { readerRange, readerStep } from "./reader-position";
 
 export function ConversationReader({
@@ -112,7 +107,7 @@ export function ConversationReader({
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches
     ) {
       setTurn({ forward: delta > 0, from: visible, to });
-      turnTimer.current = setTimeout(() => setTurn(null), 950);
+      turnTimer.current = setTimeout(() => setTurn(null), PAGE_TURN_MS + 50);
     } else setTurn(null);
     setIndex(next);
   };
@@ -142,14 +137,13 @@ export function ConversationReader({
     : false;
   const pageClass = "flex min-w-0 flex-col gap-1 px-5 pt-5 sm:px-7 sm:pt-7";
   // A still copy of a page for the leaf; the live page returns when it lands.
-  const leafFace = (pageIndex: number, back: boolean) => {
+  const leafFace = (pageIndex: number) => {
     const page = pages[pageIndex];
     return (
       <div
         data-unitale-leaf-face
         dir={direction}
-        className={`${pageClass} absolute inset-0 overflow-hidden [backface-visibility:hidden]`}
-        style={back ? { transform: "rotateY(180deg)" } : undefined}
+        className={`${pageClass} absolute inset-0 overflow-hidden`}
       >
         <div className="flex min-h-[24svh] grow basis-0 items-center justify-center">
           {/* eslint-disable-next-line @next/next/no-img-element -- a momentary copy of the page's own picture */}
@@ -269,40 +263,16 @@ export function ConversationReader({
                 />
               )}
               {turning && (
-                // The leaf's shadow on the pages below, darkest as it crosses the fold.
-                <span
-                  key={`shadow-${turning.from[0]}-${turning.to[0]}`}
-                  aria-hidden="true"
-                  data-unitale-turn-shadow
-                  className="pointer-events-none absolute inset-0 z-[15] opacity-0"
-                />
-              )}
-              {turning && (
-                <div
+                <PageCurl
                   key={`${turning.from[0]}-${turning.to[0]}`}
-                  aria-hidden="true"
-                  inert
-                  data-unitale-leaf={leafOnRight ? "right" : "left"}
-                  className="pointer-events-none absolute inset-y-0 z-20 w-1/2 [transform-style:preserve-3d]"
-                  style={
-                    {
-                      [leafOnRight ? "right" : "left"]: 0,
-                      transformOrigin: leafOnRight
-                        ? "left center"
-                        : "right center",
-                      "--unitale-turn": leafOnRight ? "-180deg" : "180deg",
-                    } as CSSProperties
-                  }
-                >
-                  {leafFace(
+                  side={leafOnRight ? "right" : "left"}
+                  front={leafFace(
                     turning.forward ? turning.from[1] : turning.from[0],
-                    false,
                   )}
-                  {leafFace(
+                  back={leafFace(
                     turning.forward ? turning.to[0] : turning.to[1],
-                    true,
                   )}
-                </div>
+                />
               )}
               {shown.map((pageIndex) => {
                 const page = pages[pageIndex];
