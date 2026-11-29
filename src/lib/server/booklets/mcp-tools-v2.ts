@@ -9,6 +9,7 @@ import { database } from "../mongo";
 import { authorizedRun } from "../runs/capabilities";
 import { fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict, bookletMissing } from "./context";
+import { isLiveManagerJob, liveManagerStatuses } from "./live-run";
 import { bookletRepositoryV2 } from "./repository-v2";
 import { registerBookletWorkV2, bookletReferencesV2Schema } from "./work-v2";
 import {
@@ -72,17 +73,17 @@ export function createBookletMcpToolsV2(
           _id: authorized._id,
           uid: actor.uid,
           cancelRequested: false,
-          status: { $in: ["running", "paused"] },
+          status: { $in: [...liveManagerStatuses] },
           "run.target.adapter": "booklet",
           "run.target.version": "2",
         },
         { session },
       );
       if (
-        !job?.runId ||
+        !job ||
+        !isLiveManagerJob(job) ||
         !job.run?.target ||
-        job.run.answerer ||
-        (job.execution && !["running", "paused"].includes(job.execution.status))
+        job.run.answerer
       )
         throw bookletMissing();
       const production = await c.owned(job.run.target.id, session, 2);
@@ -534,7 +535,7 @@ export function createBookletMcpToolsV2(
     ),
     tool(
       "lease",
-      "Refresh the Run-owned mutation fence atomically. Acquire, renew and release hold no lease between tool calls; every write checks its fence independently.",
+      "Refresh the Run-owned mutation fence atomically. Not needed before writes: every write checks its own fence. Holds no lease between calls and always returns leaseHeld:false.",
       async (raw, s) => {
         const request = z
           .strictObject({
