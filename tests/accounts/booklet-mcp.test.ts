@@ -1435,6 +1435,14 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           assert.equal((await invoke("record_evidence", { key: "secret", content: { text: v2Token } })).isError, true);
           const after = await db.collection("bookletProductions").findOne({ _id: production._id as never });
           assert.equal(after!.fenceCounter, before!.fenceCounter);
+          // A later logical Run on the same production records its own diagnostics.
+          await db.collection("aiJobs").updateOne({ _id: "run-v2" as never }, { $set: { "run.logicalId": "logical-v2-next" } });
+          try {
+            const next = await successful("record_evidence", request);
+            assert.notEqual(next.id, receipt.id);
+          } finally {
+            await db.collection("aiJobs").updateOne({ _id: "run-v2" as never }, { $set: { "run.logicalId": "logical-v2" } });
+          }
         });
         await t.test("v2 transfer resumes immutable chunks without altering the production fence", async () => {
           const content = Buffer.from(JSON.stringify({ text: "exact e\u0301 \ud83d\ude00\n".repeat(1600) }));

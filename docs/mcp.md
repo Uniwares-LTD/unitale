@@ -499,8 +499,9 @@ through the existing atomic receipt path. It cannot fabricate execution or cover
 `booklet_record_evidence_v2` accepts `{key,content}` and returns `{id,sha256,bytes,kind:"trace"}`.
 It retains redacted diagnostic JSON (at most 1 MiB) in the existing execution-evidence
 store, keyed by production, Run and key. An exact retry returns the same receipt; other
-content under the same key conflicts. It changes no fence and cannot supply producer,
-usage, quality or approval evidence.
+redacted content under the same key conflicts. It changes no fence and cannot supply
+producer, usage, quality or approval evidence. Like v1 diagnostics, records stay held by
+their operation and are not removed by raw-log retention.
 `booklet_read_document_v2` additionally exposes owned production/checkpoint/revision/work/assessment DTOs
 under `extension:booklets:read`. Its existing `{kind,id,cursor?}` request returns whole
 small JSON values or bounded typed sections, array pages and decoded text fragments.

@@ -564,7 +564,8 @@ export function createBookletMcpToolsV2(
         return retainEvidence(s.db, s.actor.uid, {
           id: fingerprint(["booklet-evidence-v2", s.production._id, runId, request.key]),
           runId,
-          operationId: `booklet-diagnostics:${s.production._id}`,
+          // One operation per production and logical Run: an operation binds to a single Run.
+          operationId: fingerprint(["booklet-diagnostics-v2", s.production._id, runId]),
           kind: "trace",
           payload: request.content,
           secrets: [s.secret],
