@@ -61,6 +61,38 @@ of one to four pages; Manager at most 64 actions; checkpoint 64 KiB and context 
 bounds fail explicitly without truncation. Grouping and capacity are initial workflow
 choices, not permanent product or application schema restrictions.
 
+## Authoring rules from staging acceptance
+
+The first staging journey (#21) found defects that the local checks didn't catch. Apply
+these rules to any change to the Manager, a specialist or the booklet tools:
+
+- **No required public Start inputs on the Manager.** Booklet Runs start with
+  `inputs: {}`. Policy provisioning and the storefront refuse a Manager with a required
+  public input (#51). Intent and the brief come from `booklet_context_v2` and the
+  production document. The test "the Manager registers with no browser inputs" in
+  `tests/accounts/booklet-mcp.test.ts` checks this.
+- **Every offered action must make observable progress.** The Manager looped between
+  `read_document` and `lease`. `lease` never holds anything and always returns
+  `leaseHeld: false`, which the model read as a lease it still needed (#53). Don't offer
+  an action whose result can't change the facts the model decides on. Keep the
+  prompt's action list, the `decide` output enum and `guard` `ACTIONS` identical.
+- **Runs last longer than two minutes.** The AI worker follows a Dify run in bounded
+  120-second stream attempts and marks the job `unknown` between them. A tool or
+  repository guard that admits only `running` or `paused` fails every real Run at
+  about +120 s (#53). Use `isLiveManagerJob` (`src/lib/server/booklets/live-run.ts`)
+  in any v2 path that checks the Manager job. A source-scan test in
+  `tests/accounts/booklet-mcp.test.ts` refuses a hard-coded `["running", "paused"]` job
+  filter in the v2 booklet server modules.
+- **Republishing a specialist needs a Workflow Tool re-sync.** After a publish, Dify
+  shows the specialist's Workflow Tool as `synced: false`, and it keeps running the
+  previous version until the tool is saved again. Check `synced` after every specialist
+  publish.
+- **Dify 1.17.1 rejects environment variables in draft sync.** Change them through
+  `POST /apps/{id}/workflows/draft/environment-variables`, then publish.
+- **Run the whole native package suite.** `tests/booklet-compat/*.test.ts` covers the
+  package's Code nodes and Start inputs. Run it with `tests/accounts/booklet-mcp.test.ts`
+  for every package change. #51 skipped it and left a stale expectation on `main`.
+
 ## Verification
 
 From the repository root with Node 24 and locked dependencies:

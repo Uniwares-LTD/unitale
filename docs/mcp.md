@@ -267,6 +267,18 @@ never trust a model-supplied UID or Run ID. New writes must include transactiona
 idempotency, ownership, approval and durable operation evidence.
 OAuth, arbitrary remote plugins, and an admin catalog are outside this version.
 
+A Run-scoped tool must stay usable for the whole provider run, not only its first
+stream. The AI worker follows a Dify run in bounded 120-second stream attempts and
+marks the job `unknown` between them while the run continues. `authorizedRun`
+admits that state. A project check that also requires the job to be `running` or
+`paused` refuses every call after about two minutes. Booklet v2 uses
+`isLiveManagerJob` for this (staging #21, PR #53). Test any new Run-scoped write with
+the job set to `unknown`.
+
+A tool's failure reaches Dify only as "Tool execution failed. Request ID: …". The
+handler logs the request ID and outcome but not the cause. Reproduce the call in a
+test, or read the owning Run's record, to find it.
+
 ## Operations, verification and troubleshooting
 
 `npm run test:mcp` uses the official client over a local HTTP fixture, synthetic

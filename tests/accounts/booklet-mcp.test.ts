@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
@@ -45,6 +45,18 @@ test("the Manager cannot choose a lease step; writes carry their own fence", () 
   assert.throws(() => runNativeCode("manager", "guard", { context: "{}", decision: {
     action: "lease", request_json: JSON.stringify({ action: "acquire", fence: 0 }), reason: "test" } }),
     /Unsupported Manager action/);
+});
+test("v2 booklet server modules check Manager jobs through isLiveManagerJob", () => {
+  // A job filter admitting only running/paused refuses every Run during the worker's
+  // between-stream "unknown" window (staging #21, PR #53).
+  const dir = "src/lib/server/booklets";
+  const files = readdirSync(dir).filter((name) => /-v2\.ts$/.test(name));
+  assert.ok(files.includes("mcp-tools-v2.ts") && files.includes("repository-v2.ts"));
+  for (const name of files) {
+    const source = readFileSync(resolve(dir, name), "utf8");
+    assert.doesNotMatch(source, /status:\s*\{\s*\$in:\s*\[\s*"running",\s*"paused"\s*\]\s*\}/, name);
+    assert.doesNotMatch(source, /\[\s*"running",\s*"paused"\s*\]\.includes\(\s*job\.status\s*\)/, name);
+  }
 });
 test("suite bindings match the actual Manager child-tool nodes", () => {
   const { suite, workflowId, graph } = suiteFixture();
