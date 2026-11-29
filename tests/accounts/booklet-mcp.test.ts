@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
 import { validateBookletSuiteV2 } from "../../src/lib/server/booklets/suite-v2";
+import { inspectDifyWorkflow } from "../../src/lib/server/runs/dify-capabilities";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { Binary } from "mongodb";
 import sharp from "sharp";
@@ -26,6 +27,25 @@ function suiteFixture() {
   };
   return { suite, workflowId, graph };
 }
+test("the Manager registers with no browser inputs, as booklet Runs send none", () => {
+  const { graph } = suiteFixture();
+  const inspected = inspectDifyWorkflow(graph, "raw-v1");
+  assert.deepEqual(inspected.inputs, []);
+  assert.deepEqual(inspected.legacyInputs, []);
+  assert.equal(inspected.contextInputName, "context");
+});
+test("the Manager cannot choose a lease step; writes carry their own fence", () => {
+  const { graph } = suiteFixture();
+  const node = (id: string) => graph.nodes.find((n) => n.id === id)!.data as Record<string, any>;
+  const actions: string[] = node("decide").structured_output.schema.properties.action.enum;
+  assert.ok(actions.includes("request_human") && !actions.includes("lease"));
+  assert.match(node("guard").code, /^ACTIONS = \[(?![^\]]*"lease")[^\]]*\]$/m);
+  const prompt = JSON.stringify(node("decide").prompt_template);
+  assert.doesNotMatch(prompt, /Reacquire short leases|Allowed actions:[^\n]*\blease\b/);
+  assert.throws(() => runNativeCode("manager", "guard", { context: "{}", decision: {
+    action: "lease", request_json: JSON.stringify({ action: "acquire", fence: 0 }), reason: "test" } }),
+    /Unsupported Manager action/);
+});
 test("suite bindings match the actual Manager child-tool nodes", () => {
   const { suite, workflowId, graph } = suiteFixture();
   assert.deepEqual(validateBookletSuiteV2(suite, { workflowId, graph }), suite);
@@ -3269,6 +3289,31 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const largeRead = await successful("read_document", { kind: "checkpoint", id: production._id });
           assert.equal(largeRead.complete, false);
           assert.ok(largeRead.sections.some((section: { key: string; cursor?: string }) => section.key === "state" && section.cursor));
+        });
+        await t.test("a live Run between worker stream attempts keeps its tools; unobserved or ended Runs do not", async () => {
+          const saved = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run-v2" }))!;
+          assert.ok(saved.execution && ["running", "paused"].includes(saved.execution.status));
+          try {
+            // The worker marks a dispatched job "unknown" until its next poll after a 120 s stream attempt.
+            await db.collection("aiJobs").updateOne({ _id: "run-v2" as never }, { $set: { status: "unknown" } });
+            const facts = await successful("context", {});
+            const written = await successful("checkpoint", { expectedVersion: facts.checkpointVersion,
+              fence: facts.fence, state: { step: "between-stream-attempts" } });
+            assert.equal(written.checkpointVersion, facts.checkpointVersion + 1);
+            // Repository writes check the Manager through activeManager.
+            const refreshed = await successful("lease", { action: "acquire", fence: written.fence });
+            assert.equal(refreshed.fence, written.fence + 1);
+            await db.collection("aiJobs").updateOne({ _id: "run-v2" as never }, { $set: { execution: null } });
+            assert.equal((await invoke("lease", { action: "acquire", fence: refreshed.fence })).isError, true);
+            assert.equal((await invoke("context", {})).isError, true);
+            await db.collection("aiJobs").updateOne({ _id: "run-v2" as never },
+              { $set: { execution: { ...saved.execution!, status: "failed" } } });
+            assert.equal((await invoke("context", {})).isError, true);
+          } finally {
+            await db.collection("aiJobs").updateOne({ _id: "run-v2" as never },
+              { $set: { status: saved.status, execution: saved.execution } });
+          }
+          assert.ok(await successful("context", {}));
         });
         await t.test("explicit selected-manifest completion verifies structure, original bytes and full review history", async () => {
           // Page metadata still isolates completion; layout is now the actual

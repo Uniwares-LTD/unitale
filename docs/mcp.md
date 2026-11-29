@@ -414,7 +414,9 @@ through `booklet_begin_work_v2`.
 Each accepts private `runContext` plus a bounded JSON-string `request` and returns
 an explicit `result` object. They require an owned native v2 Manager Run and its current
 prepaid workflow/job binding, use atomic version/fence checks and leave no lease across
-calls. Exact retries replay existing receipts. Initial atomic checkpoints accept fence
+calls. A Run between the worker's stream attempts (`unknown` with a provider run ID
+and a last observed running or paused execution) still counts as owned and live. The
+Manager does not use `booklet_lease_v2`; every write carries its own fence. Exact retries replay existing receipts. Initial atomic checkpoints accept fence
 zero. The core catalog version is unchanged; these project-extension contracts are
 versioned in their names. Dispatch accepts registered creative text, image generation,
 all six review modes and unpaid preparation with bounded owned original references. Paid work checks

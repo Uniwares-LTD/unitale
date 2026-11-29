@@ -259,7 +259,7 @@ test("Manager private Start is recognized by existing Run capability inspection"
   const inspected = inspectDifyWorkflow(graph, "raw-v1");
   assert.equal(inspected.contextInputName, "context");
   assert.equal(inspected.contextInput, true);
-  assert.deepEqual(inspected.inputs.map(field => field.name), ["request"]);
+  assert.deepEqual(inspected.inputs.map(field => field.name), []);
   assert.deepEqual(inspected.privateTools, ["booklet_save_revision_v2"]);
 });
 
