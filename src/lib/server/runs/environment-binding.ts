@@ -453,11 +453,49 @@ export async function tagOwnedApp(
     body: { tag_ids: [tag.id], target_id: appId, type: "app" },
   });
 }
+/** Resolve a configured credential name to exactly one Dify credential ID. Reads names and IDs only. */
+async function toolCredentialId(
+  pin: { provider: string; credential: string },
+  request: typeof difyJson,
+) {
+  let listed: { id: string; name: string }[];
+  try {
+    listed = z
+      .array(z.object({ id: z.uuid(), name: z.string() }))
+      .max(1000)
+      .parse(
+        await request(
+          `/workspaces/current/tool-provider/builtin/${pin.provider}/credentials`,
+          { management: true },
+        ),
+      );
+  } catch (error) {
+    // Keep retryable transport outcomes; only rejections and bad shapes mean setup is needed.
+    if (
+      error instanceof AppError &&
+      error.code !== "DIFY_REJECTED" &&
+      error.code !== "DIFY_INVALID_RESPONSE"
+    )
+      throw error;
+    throw fail(
+      "DIFY_TOOL_CREDENTIAL_REQUIRED",
+      `The ${pin.provider} tool credentials could not be read. Check the provider is installed in this workspace.`,
+    );
+  }
+  const matches = listed.filter((c) => c.name === pin.credential);
+  if (matches.length !== 1)
+    throw fail(
+      "DIFY_TOOL_CREDENTIAL_REQUIRED",
+      `Create exactly one ${pin.provider} credential named ${pin.credential} in Dify before copying or registration.`,
+    );
+  return matches[0].id;
+}
 export async function bindEnvironmentGraph(
   graph: unknown,
   binding: WorkflowBinding,
   db: Db,
   rewrite: boolean,
+  request?: typeof difyJson,
 ) {
   const copy = z
     .object({
@@ -472,10 +510,33 @@ export async function bindEnvironmentGraph(
   const stored = await db
     .collection<Document & { _id: string }>("baseSettings")
     .findOne({ _id: "base" });
-  const mappings = stored
-    ? baseSettingsSchema.parse(stored.settings).runs.externalMcpMappings
-    : [];
+  const runs = stored ? baseSettingsSchema.parse(stored.settings).runs : null;
+  const mappings = runs?.externalMcpMappings ?? [];
+  const pins = runs?.builtinToolCredentials ?? [];
+  const credentialIds = new Map<string, string>();
   for (const node of copy.nodes) {
+    const pin =
+      node.data.type === "tool" && node.data.provider_type === "builtin"
+        ? pins.find((p) => p.provider === node.data.provider_id)
+        : undefined;
+    if (pin) {
+      if (!request)
+        throw fail(
+          "DIFY_TOOL_CREDENTIAL_REQUIRED",
+          `Node ${node.id} needs its configured tool credential, which could not be checked.`,
+        );
+      let id = credentialIds.get(pin.provider);
+      if (!id) {
+        id = await toolCredentialId(pin, request);
+        credentialIds.set(pin.provider, id);
+      }
+      if (rewrite) node.data.credential_id = id;
+      else if (node.data.credential_id !== id)
+        throw fail(
+          "DIFY_TOOL_CREDENTIAL_MISMATCH",
+          `Node ${node.id} does not use the configured ${pin.credential} credential. Bind and publish this environment’s draft, then select the new version.`,
+        );
+    }
     if (node.data.type !== "tool" || node.data.provider_type !== "mcp")
       continue;
     const own = tools.some((t) => t.name === node.data.tool_name);

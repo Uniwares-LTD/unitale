@@ -20,6 +20,12 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
 
 ### Changes
 
+- Optional **Built-in tool credentials** setting (Application settings → Runs) pins a
+  built-in tool provider to one named Dify credential. Copying writes the credential
+  ID into matching tool nodes, and registration refuses nodes bound to another
+  credential. Empty by default, so nothing changes until a project configures it.
+  Deployment messages in `vps.sh` now name the project instead of Unibase.
+
 - Google sign-in with real Firebase now uses the popup on the project's default
   `<projectId>.firebaseapp.com` auth domain in every environment, so deployed hosts no
   longer need a Google OAuth JavaScript origin or redirect URI. Only the Auth Emulator
@@ -90,6 +96,10 @@ Popup sign-in: deployed environments need only the app hostname in Firebase
 authorized domains. Existing per-host OAuth origin/redirect entries can stay; remove
 them after the fallback proxy is retired. The deployed CSP `frame-src` gains the exact
 `https://<projectId>.firebaseapp.com` origin.
+
+Built-in tool credentials: no action. To pin a provider, create the named credential
+on that provider in Dify, add the mapping, then copy or re-register the affected apps.
+Apps registered before the mapping keep working until re-registered.
 
 Handbook sync: after merging, derived projects run `npm run handbook:sync` from a
 reviewed Handbook snapshot at or after 127dfa4. Set `agentsSessionContract` or
