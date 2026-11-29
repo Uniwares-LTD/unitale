@@ -81,13 +81,13 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   repository guard that admits only `running` or `paused` fails every real Run at
   about +120 s (#53). Use `isLiveManagerJob` (`src/lib/server/booklets/live-run.ts`)
   in any v2 path that checks the Manager job. A source-scan test in
-  `tests/accounts/booklet-mcp.test.ts` refuses a hard-coded `["running", "paused"]` job
-  filter in the v2 booklet server modules.
-- **Republishing a specialist needs a Workflow Tool re-sync.** After a publish, Dify
-  shows the specialist's Workflow Tool as `synced: false`, and it keeps running the
-  previous version until the tool is saved again. Check `synced` after every specialist
-  publish.
-- **Dify 1.17.1 rejects environment variables in draft sync.** Change them through
+  `tests/accounts/booklet-mcp.test.ts` catches the literal `["running", "paused"]` job
+  filter in the v2 booklet server modules. It is a tripwire, not a full check.
+- **Republishing a specialist needs a Workflow Tool re-sync.** Observed in staging
+  #21: after a publish, Dify showed each specialist's Workflow Tool as `synced: false`,
+  and re-saving the tool restored `true`. Treat an unsynced tool as possibly running the
+  previous version, and check `synced` after every specialist publish.
+- **Dify 1.17.1 rejected environment variables in draft sync** (staging #21). Change them through
   `POST /apps/{id}/workflows/draft/environment-variables`, then publish.
 - **Run the whole native package suite.** `tests/booklet-compat/*.test.ts` covers the
   package's Code nodes and Start inputs. Run it with `tests/accounts/booklet-mcp.test.ts`
