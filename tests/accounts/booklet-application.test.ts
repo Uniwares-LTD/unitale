@@ -1341,6 +1341,46 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
+      "resume delivers a late reply committed with the continuation",
+      async () => {
+        const { db, catalog, app } = await fixture();
+        const started = await app.start(start(catalog));
+        await settle(db, started.runId, "failed");
+        // A Manager that reads late replies, as the live one does.
+        await db.collection("orchestrators").updateOne(
+          {},
+          {
+            $set: {
+              "definition.inputs": ["late_reply_for", "late_reply"].map(
+                (name) => ({ name, kind: "text", required: false }),
+              ),
+            },
+          },
+        );
+        // Committed with its late reply, but its Run start was refused.
+        const late = { requestId: randomUUID(), text: "Make the fox orange." };
+        await bookletLifecycleV2(db, owner).continue(
+          started.productionId,
+          randomUUID(),
+          late,
+        );
+        const resumed = await app.command(started.productionId, {
+          action: "resume",
+        });
+        const job = await db
+          .collection("aiJobs")
+          .findOne(
+            { "run.logicalId": (resumed as { runId: string }).runId },
+            { sort: { createdAt: -1, _id: -1 } },
+          );
+        assert.deepEqual(job?.inputs, {
+          late_reply_for: late.requestId,
+          late_reply: late.text,
+        });
+      },
+    );
+
+    await t.test(
       "resume finds a Run admitted under any key and never duplicates it",
       async () => {
         const { db, catalog, app } = await fixture();

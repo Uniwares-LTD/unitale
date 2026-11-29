@@ -14,6 +14,7 @@ import {
   File,
   Pencil,
 } from "lucide-react";
+import { useGuardedNavigation } from "@/components/leave-guard";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -62,6 +63,8 @@ export function ConversationReader({
   onRequestChanges?: (path: "pages" | "version") => void;
 }) {
   const t = useTranslations("ui");
+  // An unsent answer or change request warns before leaving, as elsewhere.
+  const guarded = useGuardedNavigation();
   const [index, setIndex] = useState(0);
   const [open, setOpen] = useState(false);
   const [spread, setSpread] = useState(false);
@@ -352,7 +355,9 @@ export function ConversationReader({
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Button asChild variant="link" className="min-h-11 px-0">
-                <Link href="/books">{t("m1ad84286274b")}</Link>
+                <Link href="/books" onNavigate={guarded("/books")}>
+                  {t("m1ad84286274b")}
+                </Link>
               </Button>
               {/* The shown page's picture, named so nobody expects the whole
                   book; an open spread offers each of its two pages. */}

@@ -9,6 +9,7 @@ import { database } from "../mongo";
 import { authorizedRun } from "../runs/capabilities";
 import { fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict, bookletMissing } from "./context";
+import { isLiveManagerJob, liveManagerStatuses } from "./live-run";
 import { bookletRepositoryV2 } from "./repository-v2";
 import { registerBookletWorkV2, bookletReferencesV2Schema } from "./work-v2";
 import {
@@ -28,6 +29,7 @@ import { downloadProviderImage } from "../runs/provider-images";
 import { parseDifyConfig } from "../../config/dify";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readBookletSuiteV2 } from "./suite-v2";
+import { retainEvidence } from "../execution/measurements";
 import { bookletNativeCostsV2, bookletWorkUsageV2, bookletRunBoundsV2 } from "./usage-v2";
 import {
   bookletContentV2Schema,
@@ -71,17 +73,17 @@ export function createBookletMcpToolsV2(
           _id: authorized._id,
           uid: actor.uid,
           cancelRequested: false,
-          status: { $in: ["running", "paused"] },
+          status: { $in: [...liveManagerStatuses] },
           "run.target.adapter": "booklet",
           "run.target.version": "2",
         },
         { session },
       );
       if (
-        !job?.runId ||
+        !job ||
+        !isLiveManagerJob(job) ||
         !job.run?.target ||
-        job.run.answerer ||
-        (job.execution && !["running", "paused"].includes(job.execution.status))
+        job.run.answerer
       )
         throw bookletMissing();
       const production = await c.owned(job.run.target.id, session, 2);
@@ -533,7 +535,7 @@ export function createBookletMcpToolsV2(
     ),
     tool(
       "lease",
-      "Refresh the Run-owned mutation fence atomically. Acquire, renew and release hold no lease between tool calls; every write checks its fence independently.",
+      "Refresh the Run-owned mutation fence atomically. Not needed before writes: every write checks its own fence. Holds no lease between calls and always returns leaseHeld:false.",
       async (raw, s) => {
         const request = z
           .strictObject({
@@ -546,6 +548,29 @@ export function createBookletMcpToolsV2(
           atomicMutations: true,
         }).refreshFence(s.production._id, m);
         return { ...receipt, leaseHeld: false };
+      },
+    ),
+    tool(
+      "record_evidence",
+      "Retain redacted diagnostic JSON under a Manager key. Returns an evidence reference only; it never establishes provider usage, cost, success, quality or approval.",
+      async (raw, s) => {
+        const request = z
+          .strictObject({
+            key: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/),
+            content: z.json(),
+          })
+          .parse(raw);
+        const runId = s.job.run!.logicalId;
+        // Exact retries return the same receipt; a different body under one key conflicts.
+        return retainEvidence(s.db, s.actor.uid, {
+          id: fingerprint(["booklet-evidence-v2", s.production._id, runId, request.key]),
+          runId,
+          // One operation per production and logical Run: an operation binds to a single Run.
+          operationId: fingerprint(["booklet-diagnostics-v2", s.production._id, runId]),
+          kind: "trace",
+          payload: request.content,
+          secrets: [s.secret],
+        });
       },
     ),
     tool(

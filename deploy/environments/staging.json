@@ -9,11 +9,16 @@
     "AUTH_MODE": "firebase",
     "FIREBASE_PROJECT_ID": "uniwares-base",
     "MONGODB_DATABASE": "unitale_staging",
-    "DIFY_MODE": "disabled",
+    "DIFY_MODE": "live",
     "PAYMENTS_MODE": "disabled",
-    "MCP_ENABLED": "false",
+    "MCP_ENABLED": "true",
     "ASSET_STORE": "mongo",
-    "DIAGNOSTICS_ENABLED": "false"
+    "DIAGNOSTICS_ENABLED": "false",
+    "DIFY_BASE_URL": "https://dify.uniwares.co.uk/v1",
+    "DIFY_CONSOLE_URL": "https://dify.uniwares.co.uk/console/api",
+    "DIFY_WORKSPACE_ID": "ffac910f-2786-490e-90d8-07243d49741b",
+    "MCP_CLIENTS_JSON": "[{\"id\":\"dify\",\"tokenEnv\":\"MCP_TOKEN_DIFY\",\"permissions\":[\"server:read\",\"extension:booklets:read\",\"extension:booklets:write\"]}]",
+    "RUN_MCP_CLIENT_ID": "dify"
   },
   "deployment": {
     "imageRepository": "ghcr.io/uniwares-ltd/unitale",

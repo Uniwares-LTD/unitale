@@ -507,6 +507,15 @@ for existing drafts. Text and image writes resolve non-revoked allocations throu
 this identity while still requiring the current active Run. Continuing does not
 create allocations or charges and cannot reset an image allocation's repair budget.
 
+Production's nullable `pendingLateReply` (`flowId`, `requestId`, `text`) keeps text
+the owner typed after the last question expired. Continuation admission sets it in
+the same transaction that commits the flow (or clears it when the continuation has
+no late reply). When that flow's Run start is refused, Resume sends it to the
+Manager as `late_reply_for` and `late_reply`; it applies only while `flowId` matches
+the flow being resumed and is replaced by the next continuation. It defaults to null
+for existing productions, so no migration is needed. The text is user content and
+lives with the production, as `brief` does.
+
 `bookletReviewRequests` stores exact targets, group hash, presentation hash, Run,
 optional reuse source and applied decision identity. The returned bounded native
 form must be used unchanged. It uses the existing summary cards (up to 20 targets,
@@ -624,6 +633,31 @@ also shows these internal collections:
   repaired). Row `_id` may be an ObjectId or a string. Each edit writes a
   `booklet-retry-defaults-updated` audit event; capacity, suite, provider and reviewer
   fields are never changed there.
+- Policy provisioning (issue #21) is that trusted writer:
+  **Administration → Booklets → Provision workflow policy**
+  (`src/lib/server/booklets/provisioning.ts`).
+  - **Input:** an administrator supplies only the orchestrator ID, the capacity, the
+    retry defaults and the reviewer `{id, revision}`. Preview reports the orchestrator
+    revision and a suite fingerprint, and apply must repeat both.
+  - **Readback:** it requires an enabled, environment-owned raw-v1 registration whose
+    current Dify publication is the registered one. It reads `managerGraph` from that
+    publication, and each child's app, publication and Workflow Tool through the
+    Manager's `child-<role>` nodes. Child app names must end with the environment
+    suffix, and they must satisfy any pinned built-in tool credentials. It also reads
+    `providerPackages` from the installed plugins and sets `reviewer.publicationId` to
+    the Quality Reviewer publication.
+  - **Writes:** it validates the suite, adds `definition.domainAdapter`
+    `booklet`/`2` if absent (a new orchestrator revision with an `orchestratorVersions`
+    snapshot), and inserts the row once. It also writes a
+    `booklet-workflow-policy-provisioned` audit event.
+  - **Refusals:** preview and apply refuse the same cases:
+    - a repeat for the same orchestrator revision
+    - a different capacity for an existing profile revision
+    - another enabled booklet Manager that already serves the profile at its current
+      revision. Booklet configuration needs exactly one, so disable the old Manager
+      first. Re-registering the Manager drops the adapter, so
+    its package becomes unavailable until it is provisioned again.
+  - The row shape is unchanged, so the JSON example and both diagrams are unaffected.
 
 These records are not customer orders, creative revisions or provider measurements.
 Interrupted transfers survive continuation; no TTL erases unresolved work. Image and
