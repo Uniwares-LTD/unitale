@@ -274,6 +274,14 @@ the readback in #21.
 - **Preflight configuration mismatch after registration:** bootstrap refuses a different revision. Use the reviewed operator configuration update or the approved-plan path, never a rebuilt bootstrap.
 - **`update-app-config` interrupted:** inspect, then run the same tool with `--recover --apply` before retrying.
 - **Terraform plan shows deletion or drift:** do not apply. Resolve it with the tunnel owner.
+- **Preview refuses "Choose an enabled, registered raw-v1 orchestrator without required inputs":** the Manager has a required public Start input. Fix the package (see #51), republish the source, copy and register again.
+- **Activating `execution_ready`:**
+  1. Set the variable through Dify's `POST /apps/{id}/workflows/draft/environment-variables`, because draft sync rejected it in staging #21, then publish each specialist.
+  2. Re-save each specialist's Workflow Tool until it reports `synced: true`. An unsynced tool may still run the previous version.
+  3. Set the Manager copy's draft the same way, without publishing it. Re-register the copy, switching the version picker from the preselected current version to **Saved draft — publish if changed**. Check that the registered workflow ID changed before provisioning.
+  4. Provision the policy again. New publications retire the previous row.
+- **A booklet Run stops at about two minutes with "Tool execution failed":** the worker's 120-second stream attempt ended and a booklet check refused the `unknown` window. Fixed by #53. Inspect the Dify run's node executions before retrying, then continue the same booklet; continuing doesn't charge a new credit.
+- **The Manager repeats one or two actions without progress:** read each decision's `reason` in the Dify run. Stop the Run, then fix the prompt and action set rather than retrying (see #53).
 
 ## Related workstream
 
