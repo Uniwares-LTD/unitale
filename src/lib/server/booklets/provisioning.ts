@@ -1,0 +1,300 @@
+import "server-only";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { Db, Document } from "mongodb";
+import { AppError } from "../../auth-policy";
+import { fingerprint } from "../foundation/canonical";
+import { accessTransaction } from "../store/access";
+import { requireModule } from "../modules";
+import type { OrchestratorRecord } from "../runs/orchestrators";
+import { difyJson } from "../runs/dify-console-client";
+import {
+  assertRunEnvironment,
+  bindEnvironmentGraph,
+  environmentIdentity,
+  verifyAppOwnership,
+} from "../runs/environment-binding";
+import { bookletPolicyDefaultsSchema } from "./application";
+import { id } from "./documents";
+import { validateBookletSuiteV2 } from "./suite-v2";
+
+type Actor = { uid: string; auth_time: number };
+type Env = Record<string, string | undefined>;
+const roles = [
+  "story-planner",
+  "manuscript",
+  "art-director",
+  "page-composer",
+  "image-executor",
+  "quality-reviewer",
+] as const;
+const requiredPlugins = ["langgenius/openai", "langgenius/openai_tool"];
+const adapter = { id: "booklet", version: "2" } as const;
+
+export const bookletProvisionSchema = z.strictObject({
+  orchestratorId: z.string().min(1).max(128),
+  expectedRevision: z.number().int().positive(),
+  capacity: bookletPolicyDefaultsSchema.shape.capacity,
+  retryDefaults: bookletPolicyDefaultsSchema.shape.retryDefaults,
+  reviewer: z.strictObject({
+    id,
+    revision: z.number().int().positive(),
+  }),
+  apply: z.boolean().default(false),
+});
+
+const conflict = (message: string) =>
+  new AppError("BOOKLET_PROVISIONING", message, 409);
+const published = z.object({
+  id: z.uuid(),
+  graph: z.object({
+    nodes: z.array(
+      z.object({ id: z.string(), data: z.record(z.string(), z.unknown()) }),
+    ),
+  }),
+});
+
+/**
+ * Trusted provisioning of one booklet workflow policy (model.md,
+ * `bookletWorkflowPolicies`). Everything except capacity, retry defaults and the
+ * reviewer policy identity is read back from Dify and checked; nothing comes from
+ * a workflow or the browser. Preview by default; apply binds the registered
+ * environment-owned Manager to the booklet v2 adapter and inserts the policy once.
+ */
+export async function provisionBookletPolicy(
+  db: Db,
+  actor: Actor,
+  raw: unknown,
+  request: typeof difyJson = difyJson,
+  env: Env = process.env,
+) {
+  requireModule("booklets");
+  const input = bookletProvisionSchema.parse(raw);
+  // Administrator check before any Dify read.
+  await accessTransaction(db, actor.uid, async () => {}, actor.auth_time);
+  const orchestrators = db.collection<OrchestratorRecord>("orchestrators");
+  const record = await orchestrators.findOne({ _id: input.orchestratorId });
+  const d = record?.definition;
+  if (
+    !record ||
+    !d ||
+    !record.validated ||
+    record.lifecycle === "unregistered" ||
+    record.availability === "missing" ||
+    !d.enabled ||
+    !d.appId ||
+    !d.workflowId ||
+    d.responseMode !== "raw-v1" ||
+    (d.legacyInputs?.length ?? 0) > 0 ||
+    d.inputs.some((field) => field.required)
+  )
+    throw conflict(
+      "Choose an enabled, registered raw-v1 orchestrator without required inputs.",
+    );
+  if (record.revision !== input.expectedRevision)
+    throw conflict("The orchestrator changed. Reload and try again.");
+  if (
+    d.domainAdapter &&
+    (d.domainAdapter.id !== adapter.id ||
+      d.domainAdapter.version !== adapter.version)
+  )
+    throw conflict("This orchestrator is bound to another domain adapter.");
+  assertRunEnvironment(d.environmentBinding, env);
+  await verifyAppOwnership(d.appId, db, request, env);
+  const { environment } = environmentIdentity(env);
+
+  const manager = published.parse(
+    await request(`/apps/${d.appId}/workflows/publish`, { management: true }),
+  );
+  if (manager.id !== d.workflowId)
+    throw conflict(
+      "Dify's current Manager publication is not the registered version. Register it again first.",
+    );
+
+  const children: Record<string, Record<string, string>> = {};
+  for (const role of roles) {
+    const node = manager.graph.nodes.find((n) => n.id === `child-${role}`);
+    const providerId = String(node?.data.provider_id ?? "");
+    const toolName = String(node?.data.tool_name ?? "");
+    if (node?.data.provider_type !== "workflow" || !providerId || !toolName)
+      throw conflict(`The Manager has no Workflow Tool node for ${role}.`);
+    const tool = z
+      .object({ name: z.string(), workflow_app_id: z.uuid() })
+      .parse(
+        await request(
+          `/workspaces/current/tool-provider/workflow/get?workflow_tool_id=${encodeURIComponent(providerId)}`,
+          { management: true },
+        ),
+      );
+    if (tool.name !== toolName)
+      throw conflict(
+        `The ${role} Workflow Tool name differs from the Manager.`,
+      );
+    const app = z
+      .object({ name: z.string(), mode: z.string() })
+      .parse(
+        await request(`/apps/${tool.workflow_app_id}`, { management: true }),
+      );
+    if (app.mode !== "workflow" || !app.name.endsWith(`[${environment}]`))
+      throw conflict(
+        `The ${role} app must be a workflow named for this environment.`,
+      );
+    const child = published.parse(
+      await request(`/apps/${tool.workflow_app_id}/workflows/publish`, {
+        management: true,
+      }),
+    );
+    // Pinned built-in tool credentials (Application settings) also bind children.
+    await bindEnvironmentGraph(
+      child.graph,
+      d.environmentBinding!,
+      db,
+      false,
+      request,
+    );
+    children[role] = {
+      appId: tool.workflow_app_id,
+      workflowId: child.id,
+      providerId,
+      toolName,
+    };
+  }
+
+  const plugins = z
+    .object({
+      plugins: z.array(
+        z.object({
+          plugin_id: z.string(),
+          plugin_unique_identifier: z.string(),
+        }),
+      ),
+    })
+    .parse(
+      await request("/workspaces/current/plugin/list?page=1&page_size=100", {
+        management: true,
+      }),
+    );
+  const providerPackages = requiredPlugins.map((pluginId) => {
+    const found = plugins.plugins.filter((p) => p.plugin_id === pluginId);
+    if (found.length !== 1)
+      throw conflict(
+        `Install exactly one ${pluginId} plugin in this workspace.`,
+      );
+    return found[0].plugin_unique_identifier;
+  });
+  const suite = validateBookletSuiteV2(
+    { managerWorkflowId: manager.id, providerPackages, children },
+    { workflowId: manager.id, graph: manager.graph },
+  );
+  const reviewer = {
+    ...input.reviewer,
+    publicationId: suite.children["quality-reviewer"].workflowId,
+  };
+  const nextRevision = d.domainAdapter ? record.revision : record.revision + 1;
+  const policy = {
+    profileId: input.capacity.id,
+    profileRevision: input.capacity.revision,
+    orchestratorId: record._id,
+    configurationRevision: nextRevision,
+    suite,
+    managerGraph: manager.graph,
+    reviewer,
+    capacity: input.capacity,
+    retryDefaults: input.retryDefaults,
+  };
+  const summary = {
+    orchestratorId: record._id,
+    configurationRevision: nextRevision,
+    bindsAdapter: !d.domainAdapter,
+    profile: { id: policy.profileId, revision: policy.profileRevision },
+    managerWorkflowId: manager.id,
+    children: suite.children,
+    providerPackages,
+    reviewer,
+    applied: false,
+  };
+  if (!input.apply) return summary;
+
+  await accessTransaction(
+    db,
+    actor.uid,
+    async (session) => {
+      const current = await orchestrators.findOne(
+        { _id: record._id },
+        { session },
+      );
+      if (
+        !current ||
+        current.revision !== record.revision ||
+        fingerprint(z.json().parse(current.definition)) !==
+          fingerprint(z.json().parse(d))
+      )
+        throw conflict("The orchestrator changed. Reload and try again.");
+      const policies = db.collection<Document>("bookletWorkflowPolicies");
+      const sameProfile = await policies
+        .find(
+          {
+            profileId: policy.profileId,
+            profileRevision: policy.profileRevision,
+          },
+          { session, limit: 50 },
+        )
+        .toArray();
+      if (
+        sameProfile.some(
+          (row) =>
+            row.orchestratorId === policy.orchestratorId &&
+            row.configurationRevision === policy.configurationRevision,
+        )
+      )
+        throw conflict(
+          "This orchestrator revision already has a policy for this profile.",
+        );
+      // Capacity is immutable per execution profile revision.
+      if (
+        sameProfile.some(
+          (row) =>
+            fingerprint(z.json().parse(row.capacity ?? null)) !==
+            fingerprint(z.json().parse(policy.capacity)),
+        )
+      )
+        throw conflict(
+          "This profile revision already has a different capacity. Use a new profile revision.",
+        );
+      if (!d.domainAdapter) {
+        await db
+          .collection<Document & { _id: string }>("orchestratorVersions")
+          .insertOne({ ...current, _id: randomUUID() } as never, { session });
+        await orchestrators.updateOne(
+          { _id: record._id, revision: record.revision },
+          {
+            $set: {
+              definition: { ...d, domainAdapter: adapter },
+              revision: nextRevision,
+              updatedAt: new Date(),
+            },
+          },
+          { session },
+        );
+      }
+      await policies.insertOne({ ...policy }, { session });
+      await db.collection("auditEvents").insertOne(
+        {
+          event: "booklet-workflow-policy-provisioned",
+          actorUid: actor.uid,
+          target: record._id,
+          next: {
+            configurationRevision: nextRevision,
+            profileId: policy.profileId,
+            profileRevision: policy.profileRevision,
+            managerWorkflowId: manager.id,
+          },
+          timestamp: new Date(),
+        },
+        { session },
+      );
+    },
+    actor.auth_time,
+  );
+  return { ...summary, applied: true };
+}

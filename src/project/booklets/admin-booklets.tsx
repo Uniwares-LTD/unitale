@@ -2,6 +2,7 @@
 
 // Administration copy is English/LTR by design (no locale catalogs).
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { z } from "zod";
 import { api, ApiError } from "@/lib/client/api";
 import type { bookletAdminView } from "@/lib/server/booklets/admin";
@@ -24,6 +25,8 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Button } from "@/components/ui/button";
 import { bookletIdSchema } from "./contracts";
 import {
   Table,
@@ -347,14 +350,253 @@ function PolicyCard({ policy }: { policy: Policy }) {
   );
 }
 
+const provisioned = z.object({
+  applied: z.boolean(),
+  orchestratorId: z.string(),
+  configurationRevision: z.number(),
+  bindsAdapter: z.boolean(),
+  profile: z.object({ id: z.string(), revision: z.number() }),
+  managerWorkflowId: z.string(),
+  children: z.record(
+    z.string(),
+    z.object({
+      appId: z.string(),
+      workflowId: z.string(),
+      toolName: z.string(),
+    }),
+  ),
+  providerPackages: z.array(z.string()),
+  reviewer: z.object({
+    id: z.string(),
+    revision: z.number(),
+    publicationId: z.string(),
+  }),
+});
+const settingsExample = `{
+  "capacity": { "id": "…", "revision": 1, "maxStoryPages": 8, "coverSupported": true, "maxCharacters": 4, "maxLocations": 4, "maxPanelsPerPage": 4, "maxStyleSamples": 2, "canvases": [{ "width": 1024, "height": 1024, "mime": "image/png" }], "languages": [{ "tag": "en", "direction": "ltr" }] },
+  "retryDefaults": { "paidLlm": 1, "paidImage": 0, "nonPaid": 2 },
+  "reviewer": { "id": "…", "revision": 1 }
+}`;
+
+function ProvisionCard() {
+  const router = useRouter();
+  const [orchestratorId, setOrchestratorId] = useState("");
+  const [revision, setRevision] = useState("");
+  const [settings, setSettings] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{
+    key: string;
+    result: z.infer<typeof provisioned>;
+  } | null>(null);
+  const [pending, setPending] = useState(false);
+  const id = (key: string) => `provision-${key}`;
+
+  function body() {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(settings);
+    } catch {
+      return null;
+    }
+    const expectedRevision = Number(revision);
+    if (
+      !orchestratorId.trim() ||
+      !/^\d+$/.test(revision.trim()) ||
+      expectedRevision < 1 ||
+      !parsed ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed)
+    )
+      return null;
+    return {
+      orchestratorId: orchestratorId.trim(),
+      expectedRevision,
+      ...(parsed as Record<string, unknown>),
+    };
+  }
+  const current = body();
+  const key = current ? JSON.stringify(current) : "";
+
+  async function run(apply: boolean) {
+    if (pending) return;
+    if (!current) {
+      setError(
+        "Enter the orchestrator ID, its current revision and valid settings JSON.",
+      );
+      document.getElementById(id("orchestrator"))?.focus();
+      return;
+    }
+    setPending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api("/api/admin/booklets/provision", provisioned, {
+        method: "POST",
+        body: { ...current, apply },
+      });
+      if (apply) {
+        setPreview(null);
+        toast.confirm("Workflow policy provisioned.");
+        router.refresh();
+      } else setPreview({ key, result });
+    } catch (cause) {
+      setPreview(null);
+      setNotice(
+        cause instanceof ApiError
+          ? cause.message
+          : apply
+            ? "Provisioning couldn’t be confirmed. Reload this page to check the policies before trying again."
+            : "The preview couldn’t be completed. Try again.",
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const shown = preview?.key === key ? preview.result : null;
+  return (
+    <Card className="shadow-none">
+      <CardHeader>
+        <CardTitle role="heading" aria-level={2}>
+          Provision workflow policy
+        </CardTitle>
+        <CardDescription>
+          Reads the registered Manager and its six specialist publications back
+          from Dify, checks them and binds them to an execution profile. Preview
+          first; provisioning writes once and can’t be edited.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {notice && (
+          <Notice tone="error" title="Not provisioned">
+            {notice}
+          </Notice>
+        )}
+        <form
+          noValidate
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void run(false);
+          }}
+        >
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field className="sm:col-span-2" data-invalid={Boolean(error)}>
+              <FieldLabel htmlFor={id("orchestrator")}>
+                Orchestrator ID
+              </FieldLabel>
+              <Input
+                id={id("orchestrator")}
+                dir="ltr"
+                value={orchestratorId}
+                readOnly={pending}
+                maxLength={128}
+                aria-invalid={Boolean(error)}
+                aria-describedby={`${id("orchestrator")}-help${error ? ` ${id("error")}` : ""}`}
+                onChange={(event) => {
+                  setOrchestratorId(event.target.value);
+                  setError(null);
+                }}
+              />
+              <FieldDescription id={`${id("orchestrator")}-help`}>
+                The registered Manager, for example dify-&lt;app ID&gt;.
+              </FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={id("revision")}>Current revision</FieldLabel>
+              <Input
+                id={id("revision")}
+                inputMode="numeric"
+                value={revision}
+                readOnly={pending}
+                onChange={(event) => {
+                  setRevision(event.target.value);
+                  setError(null);
+                }}
+              />
+            </Field>
+          </div>
+          <Field data-invalid={Boolean(error)}>
+            <FieldLabel htmlFor={id("settings")}>
+              Capacity, retry defaults and reviewer policy (JSON)
+            </FieldLabel>
+            <Textarea
+              id={id("settings")}
+              dir="ltr"
+              className="min-h-48 font-mono text-xs"
+              value={settings}
+              placeholder={settingsExample}
+              readOnly={pending}
+              aria-describedby={`${id("settings")}-help${error ? ` ${id("error")}` : ""}`}
+              onChange={(event) => {
+                setSettings(event.target.value);
+                setError(null);
+              }}
+            />
+            <FieldDescription id={`${id("settings")}-help`}>
+              Capacity is fixed for its profile revision. The reviewer
+              publication comes from Dify.
+            </FieldDescription>
+            <FieldError id={id("error")}>{error}</FieldError>
+          </Field>
+          <div className="flex flex-wrap gap-3">
+            <SubmitButton pending={pending && !shown} variant="outline">
+              Preview
+            </SubmitButton>
+            <Button
+              type="button"
+              disabled={!shown || pending}
+              aria-busy={(pending && Boolean(shown)) || undefined}
+              onClick={() => void run(true)}
+            >
+              Provision
+            </Button>
+          </div>
+        </form>
+        {shown && (
+          <Notice tone="info" title="Preview passed">
+            <dl className="grid gap-1 text-sm">
+              <div>
+                Orchestrator configuration {shown.configurationRevision}
+                {shown.bindsAdapter ? " (binds the booklet adapter)" : ""} ·
+                profile <span dir="ltr">{shown.profile.id}</span> revision{" "}
+                {shown.profile.revision}
+              </div>
+              <div>
+                Manager publication{" "}
+                <span dir="ltr" className="font-mono text-xs">
+                  {shown.managerWorkflowId}
+                </span>
+              </div>
+              {Object.entries(shown.children).map(([role, child]) => (
+                <div key={role}>
+                  {role}:{" "}
+                  <span dir="ltr" className="font-mono text-xs">
+                    {child.toolName} · {child.workflowId}
+                  </span>
+                </div>
+              ))}
+              <div dir="ltr" className="font-mono text-xs">
+                {shown.providerPackages.join(" · ")}
+              </div>
+            </dl>
+          </Notice>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export function AdminBooklets({ initial }: { initial: View }) {
   return (
     <div className="page-stack">
       <DefaultPackageCard initial={initial.defaultPackage} />
+      <ProvisionCard />
       {initial.policies.length === 0 ? (
         <EmptyState
           title="No booklet bindings"
-          description="Trusted provisioning creates workflow policy bindings. Booklets cannot start until one exists with capacity and retry defaults."
+          description="Provision a workflow policy above. Booklets cannot start until one exists with capacity and retry defaults."
         />
       ) : (
         initial.policies.map((policy) => (

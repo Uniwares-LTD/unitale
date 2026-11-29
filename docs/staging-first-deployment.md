@@ -195,10 +195,18 @@ Target hostname: `unitale-staging.uniwares.co.uk`.
    - sync Dify MCP to the deployed origin
    - in Administration → Application settings → Runs, set **Built-in tool credentials** to
      `[{"provider":"langgenius/openai_tool/openai","credential":"Unitale staging"}]`
-   - import and publish the six specialists directly through the Dify console API. Before
+   - import and publish the six specialists directly through the Dify console API, as
+     `Unitale: <role> [staging]` with tags `app:unitale`, `feature:booklet`, `contract:v2`,
+     `role:<slug>` and `env:staging`, each exposed as its Workflow Tool. Before
      publishing the Image Executor, a draft update writes the `Unitale staging` credential
-     ID into its two `gpt_image_2_*` tool nodes. Then register the Manager through
-     Unitale's import journal. The app issues the execution key
+     ID into its two `gpt_image_2_*` tool nodes
+   - import the Manager source with the six Workflow Tool IDs, publish it, then copy it for
+     this environment and register the copy in Administration → Orchestrators. The copy
+     gets `app:unitale-staging`, `feature:booklet`, `contract:v2` and `role:manager`. The
+     app issues the execution key
+   - in Administration → Booklets, **Provision workflow policy** (preview, then
+     Provision). Then publish the booklet package in Commerce and select it as the
+     default package
    - read back identities, tool bindings and permissions, including both image nodes'
      `credential_id` in the published Image Executor version that the suite records
    - record revisions, digest and bindings in #21 and the [delivery map](features/booklet-generation/implementation-plan.md#issue-10-deliverables-and-dependency-map)

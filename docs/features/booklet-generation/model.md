@@ -624,6 +624,26 @@ also shows these internal collections:
   repaired). Row `_id` may be an ObjectId or a string. Each edit writes a
   `booklet-retry-defaults-updated` audit event; capacity, suite, provider and reviewer
   fields are never changed there.
+- Policy provisioning (issue #21) is that trusted writer:
+  **Administration → Booklets → Provision workflow policy**
+  (`src/lib/server/booklets/provisioning.ts`).
+  - **Input:** an administrator supplies only the orchestrator ID and revision, the
+    capacity, the retry defaults and the reviewer `{id, revision}`.
+  - **Readback:** it requires an enabled, environment-owned raw-v1 registration whose
+    current Dify publication is the registered one. It reads `managerGraph` from that
+    publication, and each child's app, publication and Workflow Tool through the
+    Manager's `child-<role>` nodes. Child app names must end with the environment
+    suffix, and they must satisfy any pinned built-in tool credentials. It also reads
+    `providerPackages` from the installed plugins and sets `reviewer.publicationId` to
+    the Quality Reviewer publication.
+  - **Writes:** it validates the suite, sets the existing `definition.domainAdapter` to
+    `booklet`/`2` (a new orchestrator revision with an `orchestratorVersions`
+    snapshot), and inserts the row once. It also writes a
+    `booklet-workflow-policy-provisioned` audit event.
+  - **Refusals:** a repeat for the same orchestrator revision, and a different capacity
+    for an existing profile revision. Re-registering the Manager drops the adapter, so
+    its package becomes unavailable until it is provisioned again.
+  - The row shape is unchanged, so the JSON example and both diagrams are unaffected.
 
 These records are not customer orders, creative revisions or provider measurements.
 Interrupted transfers survive continuation; no TTL erases unresolved work. Image and
