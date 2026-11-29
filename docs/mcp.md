@@ -563,23 +563,23 @@ active, owned booklet orchestrator Run without a persona can use these tools.
 No browser upload route, parallel REST tools, provider dispatch or production
 workflow registration is introduced.
 
-| Tool (all prefixed `booklet_`, suffixed `_v1`) | Behavior |
-| --- | --- |
-| `context` | Small production/version/lease summary |
-| `read_document` | Hash-bound JSON or original-image chunks for production, revision, operation, review form, evidence or asset |
-| `lease` | Acquire, renew or release a versioned mutation lease owned by this Run attempt |
-| `index` | Add stable subjects and embedded artifact responsibilities |
-| `begin_generation` | Authorize an image operation and enforce stage locks and source prerequisites |
-| `transfer` | Open immutable metadata or send one base64 chunk |
-| `retain_original` | Verify and retain an uploaded generated original for its authorized operation |
-| `save_revision` | Validate transferred typed content and atomically append a revision/advance its pointer |
-| `request_review` | Prepare exact-revision Human Input; retrieve the unchanged form with `read_document` |
-| `apply_decision` | Apply an existing authenticated human answer; never manufacture one |
-| `record_evidence` | Retain redacted diagnostics, without provider-measurement authority |
-| `record_quality` | Apply trusted measured reviewer evidence under a server-owned publication binding |
-| `sources` | Hash-bound JSON chunks describing exact original/source identities for generation or review |
-| `reconcile_generation` | Inspect trusted execution evidence to resolve an existing operation, without replay |
-| `complete` | Verify the accepted manifest, required quality and original bytes |
+| Tool (all prefixed `booklet_`, suffixed `_v1`) | Behavior                                                                                                     |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `context`                                      | Small production/version/lease summary                                                                       |
+| `read_document`                                | Hash-bound JSON or original-image chunks for production, revision, operation, review form, evidence or asset |
+| `lease`                                        | Acquire, renew or release a versioned mutation lease owned by this Run attempt                               |
+| `index`                                        | Add stable subjects and embedded artifact responsibilities                                                   |
+| `begin_generation`                             | Authorize an image operation and enforce stage locks and source prerequisites                                |
+| `transfer`                                     | Open immutable metadata or send one base64 chunk                                                             |
+| `retain_original`                              | Verify and retain an uploaded generated original for its authorized operation                                |
+| `save_revision`                                | Validate transferred typed content and atomically append a revision/advance its pointer                      |
+| `request_review`                               | Prepare exact-revision Human Input; retrieve the unchanged form with `read_document`                         |
+| `apply_decision`                               | Apply an existing authenticated human answer; never manufacture one                                          |
+| `record_evidence`                              | Retain redacted diagnostics, without provider-measurement authority                                          |
+| `record_quality`                               | Apply trusted measured reviewer evidence under a server-owned publication binding                            |
+| `sources`                                      | Hash-bound JSON chunks describing exact original/source identities for generation or review                  |
+| `reconcile_generation`                         | Inspect trusted execution evidence to resolve an existing operation, without replay                          |
+| `complete`                                     | Verify the accepted manifest, required quality and original bytes                                            |
 
 `context`, `read_document` and `sources` require read permission; the others require
 write permission. Results use `result`, except chunk reads, whose structured output
