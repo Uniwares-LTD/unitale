@@ -93,12 +93,11 @@ Target hostname: `unitale-staging.uniwares.co.uk`.
    `%USERPROFILE%\.config\unitale\unitale\staging\staging-dify-management.txt`, using one of:
    - **Reuse the shared key** (default): copy
      `%USERPROFILE%\.config\unibase\ai-staging\staging-dify-management.txt` unchanged.
-   - **Dedicated key**: in `https://dify.uniwares.co.uk`, as workspace owner, create a
-     workspace management/console API credential and save it under the same name.
+   - **Dedicated key**: superseded. Phase C (2026-11-28) keeps the shared key.
 
-   Do **not** create the Manager app or its execution key in the console. Unitale imports
-   the specialists and Manager through its own import journal and issues its own
-   execution key ([credentials.ts](../src/lib/server/runs/credentials.ts)). A console-created
+   Do **not** create the Manager app or its execution key in the console. The agent imports and
+   publishes the six specialists directly. Only the Manager goes through Unitale's import
+   journal, and the app issues its execution key ([credentials.ts](../src/lib/server/runs/credentials.ts)). A console-created
    app would not be adopted. The helper generates the MCP token and the encryption key.
    Persona completion stays disabled.
 
@@ -156,8 +155,7 @@ Target hostname: `unitale-staging.uniwares.co.uk`.
 
    **Line endings.** Every file sent from Windows must use LF. The policy checksum and
    SSH secrets failed on CRLF in this rollout. Python `write_text` on Windows writes
-   CRLF, so write with `newline="
-"`. Single-line secrets, such as keys and tokens,
+   CRLF, so write with `newline="\n"`. Single-line secrets, such as keys and tokens,
    carry no trailing CR or LF.
 
 3. Say "Gate 1 done". Stay for about 10 minutes: the agent pushes `_staging`, and the first
@@ -166,22 +164,32 @@ Target hostname: `unitale-staging.uniwares.co.uk`.
 
 ### Agent phase B — unattended
 
-| Step | Action                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Mechanism                      |
-| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| B1   | Create `_staging` from merged `main`. The push runs **Release**. If it stops at the private-package check, wait for the switch, then rerun **only the `release` job**. On `blocked-migrations` or `blocked-recovery`, stop and report the plan ID ([data operations](deployment.md#reusable-data-operations)). Never full-rerun                                                                                                                                                                                                                                                                                                                    | Existing workflow              |
-| B2   | Confirm readiness reports the commit, run **Check deployment**, check DNS, tunnel ingress and the authorized domain, and compare against the P0 discovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Existing workflows, read token |
-| B3   | AI preparation:<br>• Unitale PR setting `DIFY_MODE`, `MCP_ENABLED`, Dify endpoints and workspace, `RUN_MCP_CLIENT_ID` and `MCP_CLIENTS_JSON`. The `dify` client gets only `server:read`, `extension:booklets:read` and `extension:booklets:write`; merge<br>• new control bundle from that commit<br>• root-only private input with `DIFY_MANAGEMENT_KEY`, `DIFY_CREDENTIAL_ENCRYPTION_KEY` and `MCP_TOKEN_DIFY` from the protected files<br>• `run-ai.sh` that stages the files the same way and runs `update-app-config.py --project unitale --expected-revision <installed> --bundle … --sha256 … --private-input …` as preview, then `APPLY=1` | PR, local                      |
+| Step | Action                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Mechanism                      |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| B1   | Create `_staging` from merged `main`. The push runs **Release**. If it stops at the private-package check, wait for the switch, then rerun **only the `release` job**. On `blocked-migrations` or `blocked-recovery`, stop and report the plan ID ([data operations](deployment.md#reusable-data-operations)). Never full-rerun                                                                                                                                                                                                                                                                                                                                                    | Existing workflow              |
+| B2   | Confirm readiness reports the commit, run **Check deployment**, check DNS, tunnel ingress and the authorized domain, and compare against the P0 discovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Existing workflows, read token |
+| B3   | AI preparation:<br>• Unitale PR setting `DIFY_MODE`, `MCP_ENABLED`, Dify endpoints and workspace, `RUN_MCP_CLIENT_ID` and `MCP_CLIENTS_JSON`. The `dify` client gets only `server:read`, `extension:booklets:read` and `extension:booklets:write`; merge<br>• new control bundle from that commit<br>• root-only private input with `DIFY_MANAGEMENT_KEY`, `DIFY_CREDENTIAL_ENCRYPTION_KEY` and `MCP_TOKEN_DIFY` from the protected files<br>• `run-ai.sh` that stages the files into `/root/unitale-ai-install` the same way and runs `update-app-config.py --project unitale --expected-revision <installed> --bundle … --sha256 … --private-input …` as preview, then `APPLY=1` | PR, local                      |
 
 ### Gate 2 — operator, end
 
-1. Copy the B3 package and private input as in Gate 1, then run `run-ai.sh` (preview, then `APPLY=1`) in the trusted root session. Say "AI installed".
+1. Copy the B3 package and private input as in Gate 1, then in the trusted root session:
+
+   ```bash
+   bash /home/uniwares-ops-admin/unitale-ai-package/run-ai.sh   # preview
+   APPLY=1 bash /root/unitale-ai-install/run-ai.sh             # after review
+   ```
+
+   The preview moves the package into `/root/unitale-ai-install`, separate from Gate 1's
+   `/root/unitale-install`. Say "AI installed".
+
 2. Wait while the agent runs these (about 30 minutes):
    - promote the AI commit to `_staging` (Release plus Check)
    - sync Dify MCP to the deployed origin
    - in Administration → Application settings → Runs, set **Built-in tool credentials** to
      `[{"provider":"langgenius/openai_tool/openai","credential":"Unitale staging"}]`
-   - import and publish the six specialists, writing the `Unitale staging` credential ID
-     into the Image Executor's two `gpt_image_2_*` tool nodes; then the Manager, through
+   - import and publish the six specialists directly through the Dify console API. Before
+     publishing the Image Executor, a draft update writes the `Unitale staging` credential
+     ID into its two `gpt_image_2_*` tool nodes. Then register the Manager through
      Unitale's import journal. The app issues the execution key
    - read back identities, tool bindings and permissions, including both image nodes'
      `credential_id` in the published Image Executor version that the suite records
@@ -215,15 +223,17 @@ credential separation is accepted:
 
 Dify 1.17.1 uses a tool node's `credential_id` at run time and fails if that credential
 was deleted, instead of falling back to the default. Unibase #83 (imported in #45) binds
-it for copied and registered apps. The specialists are imported directly, so Gate 2
-writes it into the Image Executor and reads it back. The suite pins that exact,
-immutable publication.
+it for copied and registered apps. The Built-in tool credentials setting covers later
+copies and registrations; it does not change the directly imported specialists. The specialists are imported directly, so Gate 2
+writes it into the Image Executor and reads it back. The suite records that exact
+publication ID, and Dify publications are not edited in place.
 
 The OpenAI budget limit caps image spend only. Keep the US$20 acceptance total with the
 app's Run accounting, which records text and image usage. Stop before a step would
 exceed it.
 
-The unused `openai-unitale-staging` model-provider credential can be removed after acceptance.
+After acceptance, the unused Dify model-provider credential `openai-unitale-staging` can be
+removed. It is not the secure-channel entry `App / openai-unitale-staging`.
 
 Stop if a Unibase app changes behavior. Record the credential names (never values) and
 the readback in #21.
@@ -241,8 +251,9 @@ the readback in #21.
 
 - **First release stops at the data-operation report:** the controller must include
   [infrastructure#19](https://github.com/Uniwares-LTD/infrastructure/pull/19), which
-  allows a project's first deployment without a current release. Rerun only the
-  release job after it is installed.
+  allows a project's first deployment without a current release. The owner installs
+  it as root from an Infrastructure controller package (done for this rollout at
+  Infrastructure `4ca5e6d`). Then rerun only the release job.
 - **Unknown or interrupted operation:** read the original run and host state first. Plan-bound operations use `npm.cmd run deploy:ops -- status staging --plan-id <ID>`, or the [Data operations](https://github.com/Uniwares-LTD/unitale/actions/workflows/data-operations.yml) `status` action from a workstation without restricted transport. Never replay bootstrap or retry an uncertain write ([operations](https://github.com/Uniwares-LTD/infrastructure/blob/main/docs/operations.md#prepare-approve-apply-inspect)).
 - **Helper "Prior provider operation recorded":** inspect that marker's resource before removing it or retrying.
 - **Preflight configuration mismatch after registration:** bootstrap refuses a different revision. Use the reviewed operator configuration update or the approved-plan path, never a rebuilt bootstrap.
