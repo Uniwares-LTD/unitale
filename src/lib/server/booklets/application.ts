@@ -525,7 +525,7 @@ export function bookletApplication(
     if (prior) return prior;
     const inputs = lateReply ? await lateInputs(productionId, lateReply) : {};
     const predecessorId = successorOf(await latestRun(productionId));
-    const workflowId = await lifecycle.continue(productionId, key);
+    const workflowId = await lifecycle.continue(productionId, key, lateReply);
     return enqueue(productionId, runKey, workflowId, predecessorId, inputs);
   }
 
@@ -601,7 +601,16 @@ export function bookletApplication(
       flowId === startFlow(p.orderId) || revision
         ? null
         : successorOf(await latestRun(productionId));
-    return enqueue(productionId, flowKey(flowId), flowId, predecessorId);
+    // A late reply committed with this flow still answers its question.
+    const late =
+      p.pendingLateReply?.flowId === flowId ? p.pendingLateReply : null;
+    return enqueue(
+      productionId,
+      flowKey(flowId),
+      flowId,
+      predecessorId,
+      late ? { late_reply_for: late.requestId, late_reply: late.text } : {},
+    );
   }
 
   function revisionRequest(
