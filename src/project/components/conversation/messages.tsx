@@ -12,24 +12,17 @@ import { cn } from "@/lib/utils";
 
 const mascot = "/images/unitale-mascot-face.svg";
 
-// `working` bobs and glows; it is still under reduced motion. `large` is the
-// waiting slot, where the mascot is the main sign that the book is being made.
-function MascotFace({
-  working,
-  large,
-}: {
-  working?: boolean;
-  large?: boolean;
-}) {
+// `working` bobs and glows at the same size; it is still under reduced motion.
+function MascotFace({ working }: { working?: boolean }) {
   return (
     <Image
       data-unitale-mascot={working ? "working" : undefined}
       src={mascot}
       alt=""
       aria-hidden="true"
-      width={large ? 56 : 28}
-      height={large ? 56 : 28}
-      className={cn("shrink-0", large ? "size-14" : "size-7")}
+      width={28}
+      height={28}
+      className="size-7 shrink-0"
     />
   );
 }
@@ -43,20 +36,17 @@ function MascotFace({
 export function AgentMessage({
   name,
   working = false,
-  large = false,
   children,
 }: {
   name: string;
   /** The agent is working on, or still streaming, this turn: the mascot glows. */
   working?: boolean;
-  /** A bigger mascot for the waiting slot. */
-  large?: boolean;
   children: ReactNode;
 }) {
   return (
     <div>
-      <div className={cn("mb-2 flex items-center", large ? "gap-3" : "gap-2")}>
-        <MascotFace working={working} large={large} />
+      <div className="mb-2 flex items-center gap-2">
+        <MascotFace working={working} />
         <span className="text-caption text-muted-foreground">
           <bdi>{name}</bdi>
         </span>

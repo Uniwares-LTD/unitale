@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
 import { useTranslations } from "next-intl";
 import {
   ArrowLeft,
@@ -87,8 +93,30 @@ export function ConversationReader({
     }
   }, [autoOpen]);
   const visible = readerRange(current, pages.length, twoUp, hasCover);
-  const move = (delta: -1 | 1) =>
-    setIndex(readerStep(current, pages.length, twoUp, delta, hasCover));
+  // A page being turned between two open spreads: the pages it uncovers sit
+  // underneath while the leaf shows the old page on its front, the new on its back.
+  const [turn, setTurn] = useState<{
+    forward: boolean;
+    from: number[];
+    to: number[];
+  } | null>(null);
+  const turnTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(turnTimer.current), []);
+  const move = (delta: -1 | 1) => {
+    const next = readerStep(current, pages.length, twoUp, delta, hasCover);
+    const to = readerRange(next, pages.length, twoUp, hasCover);
+    clearTimeout(turnTimer.current);
+    if (
+      visible.length === 2 &&
+      to.length === 2 &&
+      to[0] !== visible[0] &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      setTurn({ forward: delta > 0, from: visible, to });
+      turnTimer.current = setTimeout(() => setTurn(null), 700);
+    } else setTurn(null);
+    setIndex(next);
+  };
   function onKeyDown(event: KeyboardEvent) {
     if (!event.currentTarget.contains(event.target as Node)) return;
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -103,6 +131,45 @@ export function ConversationReader({
   if (!pages.length) return null;
   // An open book: two pages on one sheet. The cover and a last odd page stay alone.
   const pair = twoUp && visible.length > 1;
+  const turning = pair && turn ? turn : null;
+  const shown = turning
+    ? turning.forward
+      ? [turning.from[0], turning.to[1]]
+      : [turning.to[0], turning.from[1]]
+    : visible;
+  // The turning leaf covers the half it lifts from and hinges on the fold.
+  const leafOnRight = turning
+    ? turning.forward === (direction === "ltr")
+    : false;
+  const pageClass = "flex min-w-0 flex-col gap-1 px-5 pt-5 sm:px-7 sm:pt-7";
+  // A still copy of a page for the leaf; the live page returns when it lands.
+  const leafFace = (pageIndex: number, back: boolean) => {
+    const page = pages[pageIndex];
+    return (
+      <div
+        data-unitale-leaf-face
+        dir={direction}
+        className={`${pageClass} absolute inset-0 overflow-hidden [backface-visibility:hidden]`}
+        style={back ? { transform: "rotateY(180deg)" } : undefined}
+      >
+        <div className="flex min-h-[24svh] grow basis-0 items-center justify-center">
+          {/* eslint-disable-next-line @next/next/no-img-element -- a momentary copy of the page's own picture */}
+          <img
+            src={page.src}
+            alt=""
+            className="h-full max-h-[60svh] w-auto max-w-full rounded-(--x-unitale-radius-media) shadow-sm"
+          />
+        </div>
+        <div className="space-y-3 px-1 py-4 text-reading sm:px-2">
+          {page.text.map((line, i) => (
+            <p key={i} className="whitespace-pre-wrap">
+              {line}
+            </p>
+          ))}
+        </div>
+      </div>
+    );
+  };
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 rounded-(--x-unitale-radius-card) bg-muted/20 px-5 py-4">
       <div className="space-y-1">
@@ -190,7 +257,7 @@ export function ConversationReader({
               data-unitale-spread={pair ? "" : undefined}
               className={
                 pair
-                  ? "relative mx-auto grid w-full max-w-4xl flex-1 grid-cols-2 overflow-hidden rounded-(--x-unitale-radius-media) bg-card shadow-(--x-unitale-shadow-raised)"
+                  ? "relative mx-auto grid w-full max-w-4xl flex-1 grid-cols-2 rounded-(--x-unitale-radius-media)"
                   : "mx-auto flex w-full max-w-xl flex-1 flex-col"
               }
             >
@@ -199,10 +266,37 @@ export function ConversationReader({
                 <span
                   aria-hidden="true"
                   data-unitale-spine
-                  className="pointer-events-none absolute inset-y-0 inset-x-0 z-10 mx-auto w-20"
+                  className="pointer-events-none absolute inset-y-0 inset-x-0 z-10 mx-auto w-28"
                 />
               )}
-              {visible.map((pageIndex) => {
+              {turning && (
+                <div
+                  key={`${turning.from[0]}-${turning.to[0]}`}
+                  aria-hidden="true"
+                  inert
+                  data-unitale-leaf
+                  className="pointer-events-none absolute inset-y-0 z-20 w-1/2 [transform-style:preserve-3d]"
+                  style={
+                    {
+                      [leafOnRight ? "right" : "left"]: 0,
+                      transformOrigin: leafOnRight
+                        ? "left center"
+                        : "right center",
+                      "--unitale-turn": leafOnRight ? "-180deg" : "180deg",
+                    } as CSSProperties
+                  }
+                >
+                  {leafFace(
+                    turning.forward ? turning.from[1] : turning.from[0],
+                    false,
+                  )}
+                  {leafFace(
+                    turning.forward ? turning.to[0] : turning.to[1],
+                    true,
+                  )}
+                </div>
+              )}
+              {shown.map((pageIndex) => {
                 const page = pages[pageIndex];
                 const { text, ...art } = page;
                 return (
@@ -210,7 +304,7 @@ export function ConversationReader({
                     key={page.src + pageIndex}
                     className={
                       pair
-                        ? "flex min-w-0 flex-col gap-1 px-5 pt-5 sm:px-7 sm:pt-7"
+                        ? pageClass
                         : "flex min-w-0 flex-1 flex-col overflow-hidden rounded-(--x-unitale-radius-media) bg-card p-3 shadow-sm sm:p-4"
                     }
                   >
