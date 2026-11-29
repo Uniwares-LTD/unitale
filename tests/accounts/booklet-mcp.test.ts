@@ -113,6 +113,13 @@ function runNativeCode(role: string, id: string, args: Record<string, unknown>) 
   return JSON.parse(executed.stdout);
 }
 
+test("every Manager MCP node names a catalog tool", () => {
+  const { graph } = suiteFixture();
+  const catalog = new Set(bookletMcpToolsV2.map((t) => t.name));
+  const used = graph.nodes.filter((n) => n.data.type === "tool" && n.data.provider_type === "mcp").map((n) => String(n.data.tool_name));
+  assert.ok(used.length > 0);
+  assert.deepEqual(used.filter((name) => !catalog.has(name)), []);
+});
 test("booklet catalog registration validates package fields and honors module admission", () => {
   const fields = Object.fromEntries(Object.entries(example.collections.bookletProductions[0].creativeConfigSnapshot)
     .filter(([key]) => !["id", "revision"].includes(key)));
@@ -1412,6 +1419,31 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         assert.equal(pendingWork.resultAvailable, false);
         assert.equal(pendingWork.retryable, false);
         assert.equal((await invoke("reconcile_work", { callId: "call-v2", executionLocator: { runId: "forged" } })).isError, true);
+        await t.test("v2 diagnostic evidence is redacted, keyed, replay-safe and grants no authority", async () => {
+          const before = await db.collection("bookletProductions").findOne({ _id: production._id as never });
+          const request = { key: "manager:attempt-1", content: { note: "retry", apiKey: "hidden-value", nested: ["Bearer abc.def"] } };
+          const receipt = await successful("record_evidence", request);
+          assert.equal(receipt.kind, "trace");
+          assert.match(receipt.sha256, /^[a-f0-9]{64}$/);
+          assert.deepEqual(await successful("record_evidence", request), receipt);
+          const stored = JSON.stringify(await readEvidence(db, "owner", receipt.id));
+          assert.ok(stored.includes("retry"));
+          assert.ok(!stored.includes("hidden-value") && !stored.includes("abc.def"));
+          assert.equal((await invoke("record_evidence", { ...request, content: { note: "changed" } })).isError, true);
+          assert.equal((await invoke("record_evidence", { key: "bad key", content: {} })).isError, true);
+          assert.equal((await invoke("record_evidence", { key: "k", content: {}, extra: 1 })).isError, true);
+          assert.equal((await invoke("record_evidence", { key: "secret", content: { text: v2Token } })).isError, true);
+          const after = await db.collection("bookletProductions").findOne({ _id: production._id as never });
+          assert.equal(after!.fenceCounter, before!.fenceCounter);
+          // A later logical Run on the same production records its own diagnostics.
+          await db.collection("aiJobs").updateOne({ _id: "run-v2" as never }, { $set: { "run.logicalId": "logical-v2-next" } });
+          try {
+            const next = await successful("record_evidence", request);
+            assert.notEqual(next.id, receipt.id);
+          } finally {
+            await db.collection("aiJobs").updateOne({ _id: "run-v2" as never }, { $set: { "run.logicalId": "logical-v2" } });
+          }
+        });
         await t.test("v2 transfer resumes immutable chunks without altering the production fence", async () => {
           const content = Buffer.from(JSON.stringify({ text: "exact e\u0301 \ud83d\ude00\n".repeat(1600) }));
           const metadata = { action: "open", key: "large-v2-revision", kind: "revision",

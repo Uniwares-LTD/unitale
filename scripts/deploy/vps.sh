@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Only fixed Unibase paths and Compose projects are managed. Never source env files.
+# Only this project's fixed paths and Compose projects are managed. Never source env files.
 set -Eeuo pipefail
 set +x
 umask 077
@@ -33,15 +33,15 @@ if [[ -n "${UNIWARES_OPERATION_LOCK_FD:-}" ]]; then
   python3 "$script_dir/verify-operation-lock.py" "$UNIWARES_OPERATION_LOCK_FD" "$state/operation.lock"
 else
   exec 9>"$state/operation.lock"
-  flock -w 300 9 || { echo 'Unibase operation already running' >&2; exit 1; }
+  flock -w 300 9 || { echo "$slug operation already running" >&2; exit 1; }
   export UNIWARES_OPERATION_LOCK_FD=9
 fi
 if [[ "$action" == setup ]]; then
   install -d -m 0700 "$base/releases" "$config/$target" "$config/$target/docker"
-  echo 'Unibase directories ready; existing host services unchanged'
+  echo "$slug directories ready; existing host services unchanged"
   exit 0
 fi
-[[ -d "$base/releases" ]] || { echo 'Run Unibase setup first' >&2; exit 1; }
+[[ -d "$base/releases" ]] || { echo "Run $slug setup first" >&2; exit 1; }
 if [[ "$action" == deploy || "$action" == rollback ]]; then
 # Infrastructure owns the image lock and policy. Re-enter with both verified
 # descriptors so direct and dispatcher operations follow the same lock ordering.
@@ -128,7 +128,7 @@ else
   python3 "$script_dir/check-tracked.py" "$config" "$target"
   values=$(python3 "$script_dir/config.py" "$config" "$target")
   mapfile -t settings <<< "$values"
-  [[ "$image" == "${settings[3]}@"* ]] || { echo 'Image repository does not match Unibase configuration' >&2; exit 1; }
+  [[ "$image" == "${settings[3]}@"* ]] || { echo 'Image repository does not match project configuration' >&2; exit 1; }
   candidate=$(mktemp -d "$base/releases/$commit.XXXXXXXX")
   cp "$script_dir/../../deploy/compose.yml" "$candidate/compose.yml"
   cp "$config/$target/runtime.env" "$candidate/runtime.env"

@@ -2,7 +2,10 @@ import { z } from "zod";
 import { mcpLimitsSchema } from "./mcp-limits";
 import { publicConfigSchema } from "../config/public";
 import { aiPricingSchema } from "../config/ai-pricing";
-import { externalMcpMappingSchema } from "./environment-binding";
+import {
+  builtinToolCredentialSchema,
+  externalMcpMappingSchema,
+} from "./environment-binding";
 
 /** Upper bound for one managed file; each account still has its own quota. */
 export const MAX_FILE_BYTES = 1024 * 1024 * 1024;
@@ -40,6 +43,10 @@ export const baseSettingsSchema = z
       enabled: z.boolean(),
       externalMcpMappings: z
         .array(externalMcpMappingSchema)
+        .max(50)
+        .default([]),
+      builtinToolCredentials: z
+        .array(builtinToolCredentialSchema)
         .max(50)
         .default([]),
       pricing: aiPricingSchema,
@@ -92,6 +99,15 @@ export const baseSettingsSchema = z
         code: "custom",
         message: "External MCP source mappings must be unique.",
         path: ["runs", "externalMcpMappings"],
+      });
+    if (
+      new Set(value.runs.builtinToolCredentials.map((m) => m.provider)).size !==
+      value.runs.builtinToolCredentials.length
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Built-in tool credential providers must be unique.",
+        path: ["runs", "builtinToolCredentials"],
       });
   });
 export type BaseSettings = z.infer<typeof baseSettingsSchema>;

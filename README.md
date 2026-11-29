@@ -176,6 +176,14 @@ they contain no credentials. Unmapped nodes block copying/registration. Copied s
 variables start empty; configure destination resources in Dify before registering
 an app marked Setup required. See [MCP environment binding](docs/mcp.md#environment-owned-dify-apps).
 
+Application settings → Runs → Built-in tool credentials optionally pins a built-in
+tool provider to one named Dify credential, for example
+`{ "provider": "langgenius/openai_tool/openai", "credential": "Project staging" }`.
+Copying writes that credential's ID into every matching tool node, and registration
+refuses a node bound to any other credential. Only the name is stored; create the
+credential on that provider in Dify first. Leave the list empty to keep Dify's default
+credential. See [pinned tool credentials](docs/mcp.md#pinned-built-in-tool-credentials).
+
 ## Personas and saved artifacts
 
 Personas answer workflow questions through a shared OpenAI-compatible Chat

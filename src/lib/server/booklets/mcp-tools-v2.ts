@@ -28,6 +28,7 @@ import { downloadProviderImage } from "../runs/provider-images";
 import { parseDifyConfig } from "../../config/dify";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readBookletSuiteV2 } from "./suite-v2";
+import { retainEvidence } from "../execution/measurements";
 import { bookletNativeCostsV2, bookletWorkUsageV2, bookletRunBoundsV2 } from "./usage-v2";
 import {
   bookletContentV2Schema,
@@ -546,6 +547,29 @@ export function createBookletMcpToolsV2(
           atomicMutations: true,
         }).refreshFence(s.production._id, m);
         return { ...receipt, leaseHeld: false };
+      },
+    ),
+    tool(
+      "record_evidence",
+      "Retain redacted diagnostic JSON under a Manager key. Returns an evidence reference only; it never establishes provider usage, cost, success, quality or approval.",
+      async (raw, s) => {
+        const request = z
+          .strictObject({
+            key: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/),
+            content: z.json(),
+          })
+          .parse(raw);
+        const runId = s.job.run!.logicalId;
+        // Exact retries return the same receipt; a different body under one key conflicts.
+        return retainEvidence(s.db, s.actor.uid, {
+          id: fingerprint(["booklet-evidence-v2", s.production._id, runId, request.key]),
+          runId,
+          // One operation per production and logical Run: an operation binds to a single Run.
+          operationId: fingerprint(["booklet-diagnostics-v2", s.production._id, runId]),
+          kind: "trace",
+          payload: request.content,
+          secrets: [s.secret],
+        });
       },
     ),
     tool(

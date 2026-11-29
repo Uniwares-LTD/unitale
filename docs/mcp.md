@@ -28,6 +28,26 @@ Third-party MCP nodes require destination mappings in Application settings. Miss
 knowledge bases, builtin-tool authorization and secret variables block registration;
 configure the destination and resume. No models or workflow tools are invoked.
 
+### Pinned built-in tool credentials
+
+Several projects can share one Dify workspace while each tool's spend goes to its own
+provider account. Application settings → Runs → Built-in tool credentials maps a
+built-in provider ID (for example `langgenius/openai_tool/openai`) to a credential
+name on that provider. Names are stored; credential values never pass through the app.
+
+- **Copy and draft binding:** each matching `builtin` tool node gets `credential_id`
+  set to the one credential with that name. Dify's export omits `credential_id`, so
+  copies are always rebound, including copies of already pinned versions.
+- **Registration:** a matching node with any other `credential_id`, a missing name or a
+  duplicate name blocks registration, so registered apps never fall back to the
+  provider's default credential. Apps registered before the mapping keep their binding
+  until they are copied or re-registered.
+- **Unset providers:** nodes keep Dify's default credential, as before.
+
+Dify 1.17.1 honours a tool node's `credential_id` at run time. A deleted credential
+makes that tool fail instead of using the default. This pins `tool` nodes only; tools
+inside Agent nodes and LLM nodes still use the workspace's default credentials.
+
 `environmentMcpSetups` leases/journals provider setup and retains provider UUIDs to
 detect replacement/collision. App imports retain the creation journal; unknown imports
 are never repeated. Registration snapshots environment/endpoint identity with the
@@ -374,7 +394,6 @@ result and reject changed payloads. A timeout cannot undo a committed save; call
 retry the same operation key to reconcile it. No arbitrary URL/image fetch or raw
 query endpoint is added.
 
-
 ## Project selection and shared limits
 
 MCP is an optional project module and remains runtime-disabled until configured.
@@ -477,6 +496,12 @@ unresolved retention gap; no redispatch or provider renewal machinery is added.
 It derives policy/Reviewer identities from the originating Run's server configuration,
 matches an exact retained native proposal, and returns `{assessmentId,complete,fence}`
 through the existing atomic receipt path. It cannot fabricate execution or coverage.
+`booklet_record_evidence_v2` accepts `{key,content}` and returns `{id,sha256,bytes,kind:"trace"}`.
+It retains redacted diagnostic JSON (at most 1 MiB) in the existing execution-evidence
+store, keyed by production, Run and key. An exact retry returns the same receipt; other
+redacted content under the same key conflicts. It changes no fence and cannot supply
+producer, usage, quality or approval evidence. Like v1 diagnostics, records stay held by
+their operation and are not removed by raw-log retention.
 `booklet_read_document_v2` additionally exposes owned production/checkpoint/revision/work/assessment DTOs
 under `extension:booklets:read`. Its existing `{kind,id,cursor?}` request returns whole
 small JSON values or bounded typed sections, array pages and decoded text fragments.
@@ -544,23 +569,23 @@ active, owned booklet orchestrator Run without a persona can use these tools.
 No browser upload route, parallel REST tools, provider dispatch or production
 workflow registration is introduced.
 
-| Tool (all prefixed `booklet_`, suffixed `_v1`) | Behavior |
-| --- | --- |
-| `context` | Small production/version/lease summary |
-| `read_document` | Hash-bound JSON or original-image chunks for production, revision, operation, review form, evidence or asset |
-| `lease` | Acquire, renew or release a versioned mutation lease owned by this Run attempt |
-| `index` | Add stable subjects and embedded artifact responsibilities |
-| `begin_generation` | Authorize an image operation and enforce stage locks and source prerequisites |
-| `transfer` | Open immutable metadata or send one base64 chunk |
-| `retain_original` | Verify and retain an uploaded generated original for its authorized operation |
-| `save_revision` | Validate transferred typed content and atomically append a revision/advance its pointer |
-| `request_review` | Prepare exact-revision Human Input; retrieve the unchanged form with `read_document` |
-| `apply_decision` | Apply an existing authenticated human answer; never manufacture one |
-| `record_evidence` | Retain redacted diagnostics, without provider-measurement authority |
-| `record_quality` | Apply trusted measured reviewer evidence under a server-owned publication binding |
-| `sources` | Hash-bound JSON chunks describing exact original/source identities for generation or review |
-| `reconcile_generation` | Inspect trusted execution evidence to resolve an existing operation, without replay |
-| `complete` | Verify the accepted manifest, required quality and original bytes |
+| Tool (all prefixed `booklet_`, suffixed `_v1`) | Behavior                                                                                                     |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `context`                                      | Small production/version/lease summary                                                                       |
+| `read_document`                                | Hash-bound JSON or original-image chunks for production, revision, operation, review form, evidence or asset |
+| `lease`                                        | Acquire, renew or release a versioned mutation lease owned by this Run attempt                               |
+| `index`                                        | Add stable subjects and embedded artifact responsibilities                                                   |
+| `begin_generation`                             | Authorize an image operation and enforce stage locks and source prerequisites                                |
+| `transfer`                                     | Open immutable metadata or send one base64 chunk                                                             |
+| `retain_original`                              | Verify and retain an uploaded generated original for its authorized operation                                |
+| `save_revision`                                | Validate transferred typed content and atomically append a revision/advance its pointer                      |
+| `request_review`                               | Prepare exact-revision Human Input; retrieve the unchanged form with `read_document`                         |
+| `apply_decision`                               | Apply an existing authenticated human answer; never manufacture one                                          |
+| `record_evidence`                              | Retain redacted diagnostics, without provider-measurement authority                                          |
+| `record_quality`                               | Apply trusted measured reviewer evidence under a server-owned publication binding                            |
+| `sources`                                      | Hash-bound JSON chunks describing exact original/source identities for generation or review                  |
+| `reconcile_generation`                         | Inspect trusted execution evidence to resolve an existing operation, without replay                          |
+| `complete`                                     | Verify the accepted manifest, required quality and original bytes                                            |
 
 `context`, `read_document` and `sources` require read permission; the others require
 write permission. Results use `result`, except chunk reads, whose structured output
