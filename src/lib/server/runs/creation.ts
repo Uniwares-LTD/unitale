@@ -39,6 +39,15 @@ type Creation = {
   source?: { appId: string; workflowId: string };
   tagged?: boolean;
 };
+/** Dify's secret-free export drops tool nodes' credential_id; compare versions the same way. */
+function exportedGraph(graph: unknown) {
+  const copy = structuredClone(graph) as {
+    nodes?: { data?: Record<string, unknown> }[];
+  };
+  for (const node of copy?.nodes ?? [])
+    if (node.data?.type === "tool") delete node.data.credential_id;
+  return copy;
+}
 // Journal the irreversible import before sending it. A lost import response must
 // never turn a Retry into a second app. Once appId is known, Retry resumes setup.
 export async function createDifyOrchestrator(
@@ -87,7 +96,7 @@ export async function createDifyOrchestrator(
     >["dsl"];
     if (
       fingerprint(z.json().parse(dsl.workflow.graph)) !==
-      fingerprint(z.json().parse(version.graph))
+      fingerprint(z.json().parse(exportedGraph(version.graph)))
     )
       throw new AppError(
         "DIFY_COPY_CHANGED",
@@ -247,6 +256,7 @@ export async function createDifyOrchestrator(
         binding,
         db,
         true,
+        creationRequest,
       )) as typeof dsl.workflow.graph;
       graphHash = fingerprint(z.json().parse(dsl.workflow.graph));
       await checkpoint({ started: true, graphHash });

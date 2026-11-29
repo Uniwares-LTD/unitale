@@ -404,14 +404,20 @@ export async function registerDifyOrchestrator(
     if (selection) {
       workflow = await selectedWorkflowVersion(appId, selection, request);
       binding = await prepareBinding(workflow.graph);
-      await bindEnvironmentGraph(workflow.graph, binding, db, false);
+      await bindEnvironmentGraph(workflow.graph, binding, db, false, request);
       await verifyDestinationResources(workflow, request);
     } else {
       let draft = draftSchema.parse(
         await request(`/apps/${appId}/workflows/draft`, { management: true }),
       );
       binding = await prepareBinding(draft.graph);
-      const bound = await bindEnvironmentGraph(draft.graph, binding, db, true);
+      const bound = await bindEnvironmentGraph(
+        draft.graph,
+        binding,
+        db,
+        true,
+        request,
+      );
       if (
         fingerprint(z.json().parse(bound)) !==
         fingerprint(z.json().parse(draft.graph))
@@ -495,7 +501,7 @@ export async function registerDifyOrchestrator(
         409,
       );
     const fit = inspectDifyWorkflow(workflow.graph, responseMode);
-    await bindEnvironmentGraph(workflow.graph, binding, db, false);
+    await bindEnvironmentGraph(workflow.graph, binding, db, false, request);
     await verifyAppOwnership(appId, db, request, env);
     await verifyMcpTools(fit.mcpTools, request);
     await stage("Connecting app key");

@@ -18,6 +18,14 @@ export const externalMcpMappingSchema = z.strictObject({
   source: z.string().min(1).max(128),
   destination: z.string().min(1).max(128),
 });
+/** Pins a built-in tool provider's nodes to one named Dify credential. Names only, never values. */
+export const builtinToolCredentialSchema = z.strictObject({
+  provider: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+){0,2}$/)
+    .max(128),
+  credential: z.string().trim().min(1).max(128),
+});
 export const workflowProvenanceSchema = z.strictObject({
   appId: z.uuid(),
   workflowId: z.uuid(),

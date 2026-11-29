@@ -28,6 +28,26 @@ Third-party MCP nodes require destination mappings in Application settings. Miss
 knowledge bases, builtin-tool authorization and secret variables block registration;
 configure the destination and resume. No models or workflow tools are invoked.
 
+### Pinned built-in tool credentials
+
+Several projects can share one Dify workspace while each tool's spend goes to its own
+provider account. Application settings → Runs → Built-in tool credentials maps a
+built-in provider ID (for example `langgenius/openai_tool/openai`) to a credential
+name on that provider. Names are stored; credential values never pass through the app.
+
+- **Copy and draft binding:** each matching `builtin` tool node gets `credential_id`
+  set to the one credential with that name. Dify's export omits `credential_id`, so
+  copies are always rebound, including copies of already pinned versions.
+- **Registration:** a matching node with any other `credential_id`, a missing name or a
+  duplicate name blocks registration, so registered apps never fall back to the
+  provider's default credential. Apps registered before the mapping keep their binding
+  until they are copied or re-registered.
+- **Unset providers:** nodes keep Dify's default credential, as before.
+
+Dify 1.17.1 honours a tool node's `credential_id` at run time. A deleted credential
+makes that tool fail instead of using the default. This pins `tool` nodes only; tools
+inside Agent nodes and LLM nodes still use the workspace's default credentials.
+
 `environmentMcpSetups` leases/journals provider setup and retains provider UUIDs to
 detect replacement/collision. App imports retain the creation journal; unknown imports
 are never repeated. Registration snapshots environment/endpoint identity with the
@@ -373,7 +393,6 @@ Transactional `productOperations` records make identical retries return the firs
 result and reject changed payloads. A timeout cannot undo a committed save; callers
 retry the same operation key to reconcile it. No arbitrary URL/image fetch or raw
 query endpoint is added.
-
 
 ## Project selection and shared limits
 
