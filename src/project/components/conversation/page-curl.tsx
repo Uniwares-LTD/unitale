@@ -178,7 +178,7 @@ export function PageCurl({
       aria-hidden="true"
       inert
       data-unitale-curl
-      className="pointer-events-none absolute inset-0 z-20"
+      className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
     >
       <div
         ref={frontEl}
