@@ -463,8 +463,16 @@ function ProvisionCard() {
       } else setPreview({ key, result });
     } catch (cause) {
       setPreview(null);
+      // A preview writes nothing, so every server refusal is shown as given.
       const known =
-        cause instanceof ApiError && knownCodes.includes(cause.code);
+        cause instanceof ApiError &&
+        (knownCodes.includes(cause.code) ||
+          (!apply &&
+            ![
+              "SERVICE_UNAVAILABLE",
+              "INVALID_RESPONSE",
+              "REQUEST_FAILED",
+            ].includes(cause.code)));
       setNotice(
         known
           ? {
@@ -534,7 +542,8 @@ function ProvisionCard() {
               onChange={(event) => {
                 setOrchestratorId(event.target.value);
                 setErrors((old) => ({ ...old, orchestrator: undefined }));
-                setNotice(null);
+                // An unknown outcome stays until a reload or a new preview.
+                setNotice((old) => (old?.unknown ? old : null));
               }}
             />
             <FieldDescription id={`${id("orchestrator")}-help`}>
@@ -560,7 +569,8 @@ function ProvisionCard() {
               onChange={(event) => {
                 setSettings(event.target.value);
                 setErrors((old) => ({ ...old, settings: undefined }));
-                setNotice(null);
+                // An unknown outcome stays until a reload or a new preview.
+                setNotice((old) => (old?.unknown ? old : null));
               }}
             />
             <FieldDescription id={`${id("settings")}-help`}>
