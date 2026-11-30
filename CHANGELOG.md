@@ -20,16 +20,15 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
 
 ### Changes
 
-- Show Sign in and Create an account as tabs on the account form, with full-width
-  actions and a Continue with Google button that uses Google's standard "G" logo
-  and its required light and dark button colours.
-
 - Optional **Built-in tool credentials** setting (Application settings → Runs) pins a
   built-in tool provider to one named Dify credential. Copying writes the credential
   ID into matching tool nodes, and registration refuses nodes bound to another
   credential. Empty by default, so nothing changes until a project configures it.
   Deployment messages in `vps.sh` now name the project instead of Unibase.
 
+- Confirmation and info toasts close on their own again. Production CSS minifies
+  `--toast-confirmation-duration: 6000ms` to `6s`, and the timer only read `ms`, so
+  those toasts stayed until dismissed. The timer now accepts `ms` and `s`.
 - Google sign-in with real Firebase now uses the popup on the project's default
   `<projectId>.firebaseapp.com` auth domain in every environment, so deployed hosts no
   longer need a Google OAuth JavaScript origin or redirect URI. Only the Auth Emulator
@@ -41,6 +40,12 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
 - Adopt Handbook 127dfa4: AGENTS.md now carries the Handbook session contract (start
   reads, skill routing, reply headings, authority), Claude startup routing injects the
   full communication guide by default, and `handbook:check` lists every start read.
+
+- Show Sign in and Create an account as tabs on the account form, with full-width
+  actions and a Continue with Google button that uses Google's standard "G" logo
+  and its required light and dark button colours.
+  The password field has a Show password button (eye icon, on the end side in
+  both directions) that keeps the typed text and reports its state with aria-pressed.
 
 - Test that a missing activation gate leaves the current release running. Release
   shell tests now require Bash 4 or later, matching the shell script they exercise.
