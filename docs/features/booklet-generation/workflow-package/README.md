@@ -87,6 +87,11 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   #21: after a publish, Dify showed each specialist's Workflow Tool as `synced: false`,
   and re-saving the tool restored `true`. Treat an unsynced tool as possibly running the
   previous version, and check `synced` after every specialist publish.
+- **A Human Input pause arrives without its form.** The worker records the decision
+  with only its token. The form is fetched from Dify and stored when something views
+  the decision. The booklet conversation now loads pending forms itself. Before that,
+  every question stayed `preparing` in staging #21. Tests that write `form` straight
+  into `runDecisions` skip this path, so pass a `loadDecisionForm` stub instead.
 - **Dify 1.17.1 rejected environment variables in draft sync** (staging #21). Change them through
   `POST /apps/{id}/workflows/draft/environment-variables`, then publish.
 - **Run the whole native package suite.** `tests/booklet-compat/*.test.ts` covers the
