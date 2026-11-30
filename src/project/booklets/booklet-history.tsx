@@ -40,10 +40,8 @@ export function BookletHistoryPanel({
   const [failed, setFailed] = useState<Partial<Record<Kind, string>>>({});
   const [loading, setLoading] = useState<Kind | null>(null);
   const [artifactId, setArtifactId] = useState("");
-  const subjectName = subjectNames(
-    view.subjects,
-    t("mfa8d84566676"),
-    (page) => t("ma15000000001", { page }),
+  const subjectName = subjectNames(view.subjects, t("mfa8d84566676"), (page) =>
+    t("ma15000000001", { page }),
   );
   const artifacts = view.subjects.flatMap((s) =>
     s.artifacts.map((a) => ({ id: a.id, subject: s, kind: a.kind })),
