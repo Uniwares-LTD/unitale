@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
@@ -45,6 +45,18 @@ test("the Manager cannot choose a lease step; writes carry their own fence", () 
   assert.throws(() => runNativeCode("manager", "guard", { context: "{}", decision: {
     action: "lease", request_json: JSON.stringify({ action: "acquire", fence: 0 }), reason: "test" } }),
     /Unsupported Manager action/);
+});
+test("v2 booklet server modules check Manager jobs through isLiveManagerJob", () => {
+  // A job filter admitting only running/paused refuses every Run during the worker's
+  // between-stream "unknown" window (staging #21, PR #53).
+  const dir = "src/lib/server/booklets";
+  const files = readdirSync(dir).filter((name) => /-v2\.ts$/.test(name));
+  assert.ok(files.includes("mcp-tools-v2.ts") && files.includes("repository-v2.ts"));
+  for (const name of files) {
+    const source = readFileSync(resolve(dir, name), "utf8");
+    assert.doesNotMatch(source, /status:\s*\{\s*\$in:\s*\[\s*"running",\s*"paused"\s*\]\s*\}/, name);
+    assert.doesNotMatch(source, /\[\s*"running",\s*"paused"\s*\]\.includes\(\s*job\.status\s*\)/, name);
+  }
 });
 test("suite bindings match the actual Manager child-tool nodes", () => {
   const { suite, workflowId, graph } = suiteFixture();
@@ -2350,17 +2362,36 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           await db.collection("aiJobs").updateOne({ _id: "run-v2" as never }, { $set: {
             "run.orchestrator.responseMode": "raw-v1", leaseUntil: new Date(Date.now() + 180000) } });
           const parent = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run-v2" }))!;
-          const app = bookletApplication(db, { uid: "owner", authTime: 1 }, { types: [] });
+          // The worker records the pause without its form. The conversation loads it,
+          // as the generic decision view does with the provider's form endpoint.
+          const loaded: string[] = [];
+          const app = bookletApplication(db, { uid: "owner", authTime: 1 }, { types: [],
+            loadDecisionForm: async (decision, job) => {
+              loaded.push(`${job._id}:${decision.token}`);
+              if (decision.token !== token) return; // Stale rows have no fetchable form.
+              await db.collection("runDecisions").updateOne({ _id: decision._id as never }, { $set: { form: {
+                form_content: human.formContent + "\n{{#$output.response#}}",
+                inputs: [{ type: "paragraph", output_variable_name: "response" }],
+                user_actions: [{ id: "continue", title: "Continue" }], resolved_default_values: {},
+              } } });
+            } });
+          const token = "synthetic-turn-token";
+          // Older formless pauses (for example from ended attempts) must not crowd out the live one.
+          const stale = Array.from({ length: 6 }, (_, i) => ({ _id: `stale-pause-${i}`, uid: "owner", jobId: parent._id,
+            logicalId: parent.run!.logicalId, nodeId: "human", title: "Earlier pause", token: `stale-${i}`,
+            status: "pending", createdAt: new Date(Date.UTC(2020, 0, 1 + i)) }));
+          await db.collection("runDecisions").insertMany(stale as never[]);
           const before = await app.conversation(production._id);
           assert.deepEqual(before.turns.map((x) => [x.status, x.reply]), [["preparing", null]]);
-          const token = "synthetic-turn-token";
+          loaded.length = 0;
           await persistAiEvent(db, parent, { type: "decision", nodeId: "human", title: "Booklet conversation", token });
-          await db.collection("runDecisions").updateOne({ jobId: parent._id, token }, { $set: { form: {
-            form_content: human.formContent + "\n{{#$output.response#}}",
-            inputs: [{ type: "paragraph", output_variable_name: "response" }],
-            user_actions: [{ id: "continue", title: "Continue" }], resolved_default_values: {},
-          } } });
+          assert.equal((await db.collection("runDecisions").findOne({ jobId: parent._id, token }))!.form, undefined);
           assert.equal((await app.conversation(production._id)).turns[0].status, "open");
+          assert.equal(loaded[0], `${parent._id}:${token}`); // Newest first, within the bound of five.
+          await db.collection("runDecisions").deleteMany({ _id: { $in: stale.map((s) => s._id) } as never });
+          loaded.length = 0;
+          await app.conversation(production._id);
+          assert.deepEqual(loaded, []); // A stored form is never fetched again.
           const reply = { version: 1 as const, kind: "approve" as const, target };
           const command = { action: "reply" as const, key: randomUUID(), requestId: human.requestId, reply };
           await assert.rejects(app.command(production._id, { ...command,
