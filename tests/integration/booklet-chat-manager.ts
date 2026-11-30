@@ -291,6 +291,31 @@ async function tick(db: Db, selected?: AiJob) {
     curious: copy("Curiosity", "الفضول"),
     friends: copy("Friendship", "الصداقة"),
   };
+  if (state.step === "revision" && reply?.kind === "answer" && reply.text) {
+    // R06 page edit: the owner's note applies only to the pages this
+    // revision paid for, under the locked story, style and references (no
+    // outline or reference writes). How the real Manager does it is pending.
+    state.answers.changes = reply.text;
+    const pages = (
+      await db
+        .collection<{ subjectId: string | null }>("consumptionAllocations")
+        .find({ chargeId: p.revisionChargeId, revoked: false })
+        .toArray()
+    ).flatMap((row) => (row.subjectId ? [row.subjectId] : []));
+    if (pace > 0) await new Promise((resolve) => setTimeout(resolve, pace));
+    await deliverLocalBook(
+      db,
+      await repo.getProduction(productionId),
+      current,
+      { text: reply.text, pages: new Set(pages) },
+    );
+    await states.updateOne(
+      { _id: productionId },
+      { $set: { step: "done", requestId: null, answers: state.answers } },
+    );
+    console.log(`Applied a page edit for ${productionId.slice(0, 12)}`);
+    return;
+  }
   if (state.step === "revision") {
     // The real allocation/quote owns scope and credits. The offline preview can
     // collect feedback, but must not manufacture an out-of-scope creative result.
@@ -787,7 +812,13 @@ async function localAsset(
 
 // In the disposable browser fixture, the production gateway's completion is
 // represented by a published manifest. Real completion has separate MCP coverage.
-async function deliverLocalBook(db: Db, p: ProductionV2, job: AiJob) {
+async function deliverLocalBook(
+  db: Db,
+  p: ProductionV2,
+  job: AiJob,
+  // An R06 page edit, shown on the pages it paid for.
+  change?: { text: string; pages: Set<string> },
+) {
   const config = p.creativeConfigSnapshot;
   const subjects = structuredClone(p.subjects);
   const book = subjects.find((subject) => subject.id === "book")!;
@@ -832,11 +863,12 @@ async function deliverLocalBook(db: Db, p: ProductionV2, job: AiJob) {
     canvas: config.canvas,
     direction: p.brief.language.direction,
     pages: pageRows.map((page, index) => {
-      const text = illustratedDemo
+      const base = illustratedDemo
         ? demoStory(p.brief.language.tag).pages[
             Math.max(0, index - Number(config.includeCover)) % 4
           ]
         : `The stars lit up the valley on page ${index + 1}.`;
+      const text = change?.pages.has(page.id) ? `${base} ${change.text}` : base;
       return {
         ...page,
         panels:

@@ -75,6 +75,17 @@ export const bookletProductionCommandSchema = z.discriminatedUnion("action", [
   }),
   // Starts the saved committed step that has no Run yet (idempotent by flow).
   z.strictObject({ action: z.literal("resume") }),
+  // R06: a finished book's locked story/style/references change only in a new
+  // paid version (a successor production); the finished book is kept.
+  z.strictObject({
+    action: z.literal("start-version"),
+    key,
+    catalogId: id,
+    revision: positive,
+    quoteHash: hash,
+    acceptedCredits: positive,
+    change: z.string().trim().min(1).max(2000),
+  }),
   // The owner's typed reply to one conversation turn (checked against it).
   z.strictObject({
     action: z.literal("reply"),
@@ -136,6 +147,7 @@ export const bookletRevisionQuoteSchema = z.object({
   quoteHash: z.string(),
   credits: z.number(),
   units: z.number(),
+  availableCredits: z.number(),
 });
 export const bookletRetryResultSchema = z.object({
   authorized: z.literal(true),
@@ -159,6 +171,19 @@ export const bookletViewSchema = z.object({
     references: z.boolean(),
   }),
   pages: z.object({ accepted: z.number(), total: z.number() }),
+  // R06 revision gates, read from the order's frozen package allowances.
+  // `included` is what remains free; `extraCredits` prices each further one
+  // (null: none can be bought).
+  gates: z.array(
+    z.object({
+      category: z.enum(["story", "style", "reference", "page"]),
+      locked: z.boolean(),
+      included: z.number(),
+      extraCredits: z.number().nullable(),
+    }),
+  ),
+  // A finished book can start a new paid version (kept as its predecessor).
+  newVersion: z.boolean(),
   // Server-computed eligibility; commands still recheck everything.
   actions: z.object({
     running: z.boolean(),

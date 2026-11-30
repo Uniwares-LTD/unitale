@@ -558,6 +558,8 @@ test("booklet application facade", async (t) => {
           "bookletId",
           "completed",
           "expiresAt",
+          "gates",
+          "newVersion",
           "pages",
           "predecessorId",
           "productionId",
@@ -705,6 +707,207 @@ test("booklet application facade", async (t) => {
           app.command(id, { action: "continue", key: randomUUID() }),
           /Only unfinished production can continue/,
         );
+      },
+    );
+
+    // R06 revision gates on a finished book (story/style/references locked by
+    // page pictures). Fixture package: Story 1 included then 5; page 0 then 3.
+    async function finishedBook(credits: number) {
+      const { db, catalog, app } = await fixture(credits);
+      const started = await app.start(start(catalog));
+      const id = started.productionId;
+      await settle(db, started.runId, "succeeded");
+      const lock = {
+        operationId: "pictures",
+        lockedAt: new Date(),
+        sourceRevisionIds: [],
+      };
+      const page = (sid: string, role: "cover" | "story") => ({
+        id: sid,
+        kind: "page",
+        label: sid,
+        pageRole: role,
+        artifacts: [],
+      });
+      await db.collection("bookletProductions").updateOne(
+        { _id: id as never },
+        {
+          $set: {
+            lifecycleState: "completed",
+            "stageLocks.story": lock,
+            "stageLocks.style": lock,
+            "stageLocks.references": lock,
+            subjects: [page("cover", "cover"), page("page-1", "story")],
+          },
+        },
+      );
+      return { db, catalog, app, id };
+    }
+
+    await t.test(
+      "R06: a finished book refuses an in-place Story revision",
+      async () => {
+        const { db, app, id } = await finishedBook(30);
+        const view = await app.view(id);
+        assert.deepEqual(
+          view.actions.revisions.map((r) => r.category),
+          ["page"],
+        );
+        assert.deepEqual(
+          view.gates.map((g) => [g.category, g.locked]),
+          [
+            ["story", true],
+            ["style", true],
+            ["reference", true],
+            ["page", false],
+          ],
+        );
+        assert.equal(view.newVersion, true);
+        const scope = {
+          requestId: randomUUID(),
+          expectedVersion: view.version,
+          category: "story" as const,
+          subjects: [],
+        };
+        await assert.rejects(
+          app.command(id, { action: "quote-revision", ...scope }),
+          /stage is locked/,
+        );
+        // No quote exists, so a start is refused before any charge or Run.
+        const before = [await jobs(db), await charges(db)];
+        await assert.rejects(
+          app.command(id, {
+            action: "start-revision",
+            ...scope,
+            quoteHash: "0".repeat(64),
+            acceptedCredits: 0,
+          }),
+          /stage is locked|Refresh the revision quote/,
+        );
+        assert.deepEqual([await jobs(db), await charges(db)], before);
+        // Finished alone locks them, even with no recorded stage lock.
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              stageLocks: { story: null, style: null, references: null },
+            },
+          },
+        );
+        const bare = await app.view(id);
+        assert.deepEqual(
+          bare.actions.revisions.map((r) => r.category),
+          ["page"],
+        );
+        assert.deepEqual(
+          bare.gates.filter((g) => g.locked).map((g) => g.category),
+          ["story", "style", "reference"],
+        );
+        await assert.rejects(
+          app.command(id, {
+            action: "quote-revision",
+            ...scope,
+            expectedVersion: bare.version,
+          }),
+          /stage is locked/,
+        );
+      },
+    );
+
+    await t.test(
+      "R06: a finished book accepts a page revision within budget",
+      async () => {
+        // 26 credits: 20 start the book, 6 pay for two page edits at 3.
+        const { db, app, id } = await finishedBook(26);
+        const view = await app.view(id);
+        const scope = {
+          requestId: randomUUID(),
+          expectedVersion: view.version,
+          category: "page" as const,
+          subjects: ["page-1"],
+        };
+        const quote = (await app.command(id, {
+          action: "quote-revision",
+          ...scope,
+        })) as { quoteHash: string; credits: number; availableCredits: number };
+        assert.deepEqual([quote.credits, quote.availableCredits], [3, 6]);
+        const run = (await app.command(id, {
+          action: "start-revision",
+          ...scope,
+          quoteHash: quote.quoteHash,
+          acceptedCredits: quote.credits,
+        })) as { productionId: string };
+        assert.equal(run.productionId, id);
+        const p = await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never });
+        // The page edit runs under the still-locked sources.
+        assert.equal(p!.lifecycleState, "in-progress");
+        assert.equal(p!.stageLocks.story.operationId, "pictures");
+        assert.equal(p!.stageLocks.references.operationId, "pictures");
+      },
+    );
+
+    await t.test(
+      "R06: a new version creates a successor and keeps the finished book",
+      async () => {
+        const { db, catalog, app, id } = await finishedBook(40);
+        const before = await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never });
+        const command = {
+          action: "start-version",
+          key: randomUUID(),
+          catalogId: catalog.id,
+          revision: catalog.revision,
+          quoteHash: catalog.hash,
+          acceptedCredits: 20,
+          change: "Make the dragon blue.",
+        };
+        const paidBefore = await charges(db);
+        type Ref = { productionId: string };
+        const next = (await app.command(id, command)) as Ref;
+        assert.notEqual(next.productionId, id);
+        // A same-key retry resumes the same successor, never a second one.
+        assert.equal(
+          ((await app.command(id, command)) as Ref).productionId,
+          next.productionId,
+        );
+        const successor = await app.view(next.productionId);
+        assert.equal(successor.predecessorId, id);
+        assert.equal(successor.bookletId, before!.bookletId);
+        const after = await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never });
+        assert.equal(after!.lifecycleState, "completed");
+        assert.equal(after!.version, before!.version);
+        const versions = await app.history(next.productionId, {
+          kind: "versions",
+        });
+        assert.deepEqual(
+          versions.items
+            .map((v) => ("productionId" in v ? v.productionId : ""))
+            .sort(),
+          [id, next.productionId].sort(),
+        );
+        // The predecessor is no longer the latest version.
+        await assert.rejects(
+          app.command(id, { ...command, key: randomUUID() }),
+          /latest finished version/,
+        );
+        // Paid: the new version holds its own start charge.
+        assert.equal(await charges(db), paidBefore + 1);
+        // The library opens the new version once it is paid for. While its
+        // paid start has not succeeded (a draft), the finished book stays.
+        const listed = async () => (await app.picker()).rows.map((r) => r.id);
+        assert.deepEqual(await listed(), [next.productionId]);
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: next.productionId as never },
+            { $set: { lifecycleState: "draft" } },
+          );
+        assert.deepEqual(await listed(), [id]);
       },
     );
 

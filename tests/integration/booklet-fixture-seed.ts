@@ -38,7 +38,10 @@ const execution = {
   maxElapsedSeconds: 3600,
   spendingCeiling: { amountMinor: 100, currency: "USD" },
 };
-const allowances = [
+// PLACEHOLDER R06 allowances for the local default package only. The real
+// free and extra-credit numbers are pending Sina; the UI reads whatever the
+// published package says and never hard-codes these.
+const placeholderAllowances = [
   { category: "story", unit: "request", included: 1, extraCredits: 5 },
   { category: "style", unit: "subject", included: 1, extraCredits: 3 },
   { category: "reference", unit: "subject", included: 1, extraCredits: 3 },
@@ -57,7 +60,7 @@ function pack(
       productType: "booklet",
       productSchemaVersion: 1,
       credits,
-      allowances,
+      allowances: placeholderAllowances,
       entitlementDays: null,
     },
     fields: {

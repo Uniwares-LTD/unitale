@@ -42,6 +42,7 @@ import {
 } from "../application-contract";
 import {
   checkReply,
+  heldChangeReply,
   encodeReply,
   type BookletReply,
   type BookletTurn,
@@ -54,6 +55,7 @@ import {
   useBookArtworkLabels,
 } from "./turn-parts";
 import { BookDetails } from "./book-details";
+import { BookChangeDock } from "./change-dock";
 import Link from "next/link";
 import { Library } from "lucide-react";
 
@@ -91,19 +93,29 @@ export function BookConversation({
   const [unread, setUnread] = useState(false);
   const [completionReady, setCompletionReady] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  // The library's "Make changes" link opens Book details once, then drops
-  // the hint so a reload or Back does not open it again.
+  const [detailsFocus, setDetailsFocus] = useState<"version" | null>(null);
+  // The library's "Edit pages" and "Start a new version" links open Book
+  // details once, then drop the hint so a reload or Back does not reopen it.
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (url.searchParams.get("details") !== "changes") return;
+    const hint = url.searchParams.get("details");
+    if (!hint || !["changes", "pages", "version"].includes(hint)) return;
     url.searchParams.delete("details");
     window.history.replaceState(window.history.state, "", url);
-    queueMicrotask(() => setDetailsOpen(true));
+    queueMicrotask(() => {
+      setDetailsFocus(hint === "version" ? "version" : null);
+      setDetailsOpen(true);
+    });
   }, []);
   // The draft survives while the agent works and across turns until sent.
   const [draft, setDraft] = useState("");
   const [reviewDrafts, setReviewDrafts] = useState<ReviewDrafts>({});
   const pendingReply = useRef<PendingReply | null>(null);
+  // Re-edit prototype: the confirmed change waits for the Manager's first new
+  // question; the reader opens again once the new version is delivered.
+  const heldChange = useRef<{ text: string; known: Set<string> } | null>(null);
+  const [change, setChange] = useState<"started" | "running" | null>(null);
+  const [reopenReader, setReopenReader] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [retryAvailable, setRetryAvailable] = useState(false);
   const pinned = useRef(true);
@@ -244,6 +256,33 @@ export function BookConversation({
     refreshing.current = read;
     return read;
   }, [initial.productionId, clearSubmittedDraft]);
+
+  // The change's text answers the first question of its revision Run, the
+  // same authentic reply the person would send.
+  useEffect(() => {
+    const held = heldChange.current;
+    if (!held || !open || sending) return;
+    // Cleared only once a turn accepts the text, so it is never lost.
+    const reply = heldChangeReply(held, open);
+    if (!reply) return;
+    heldChange.current = null;
+    void sendReply(open, reply);
+  });
+  useEffect(() => {
+    if (change === "started" && data.state === "in-progress")
+      queueMicrotask(() => setChange("running"));
+    else if (
+      change === "running" &&
+      data.state === "completed" &&
+      !data.working &&
+      !open
+    ) {
+      queueMicrotask(() => {
+        setChange(null);
+        setReopenReader(true);
+      });
+    }
+  }, [change, data.state, data.working, open]);
 
   const openId = open?.requestId;
   useEffect(() => {
@@ -460,7 +499,11 @@ export function BookConversation({
           refreshKey={`${data.runId}:${data.activity}:${data.completed}:${data.turns.length}`}
           refreshConversation={() => void refresh()}
           open={detailsOpen}
-          onOpenChange={setDetailsOpen}
+          onOpenChange={(value) => {
+            setDetailsOpen(value);
+            if (!value) setDetailsFocus(null);
+          }}
+          focus={detailsFocus}
         />
       </div>
 
@@ -528,12 +571,16 @@ export function BookConversation({
               direction={reader.direction}
               hasCover={!!cover}
               autoOpen={
-                data.completed &&
-                !initial.completed &&
-                completionReady &&
-                !unread
+                (data.completed &&
+                  !initial.completed &&
+                  completionReady &&
+                  !unread) ||
+                reopenReader
               }
-              onRequestChanges={() => setDetailsOpen(true)}
+              onRequestChanges={(path) => {
+                setDetailsFocus(path === "version" ? "version" : null);
+                setDetailsOpen(true);
+              }}
               pageLabel={(index) =>
                 reader.pages[index].cover
                   ? t("mfa8d84566676")
@@ -670,6 +717,24 @@ export function BookConversation({
               }}
             />
           </div>
+        )}
+        {data.completed && !open && !working && !confirming && (
+          <BookChangeDock
+            productionId={data.productionId}
+            draft={draft}
+            setDraft={setDraft}
+            onStarted={(text) => {
+              heldChange.current = {
+                text,
+                known: new Set(data.turns.map((turn) => turn.requestId)),
+              };
+              setReopenReader(false);
+              setChange("started");
+              pinned.current = true;
+              setAwaiting(true);
+              void refresh();
+            }}
+          />
         )}
         {(!data.completed || open || working || confirming) &&
           (!paused || expired) && (
