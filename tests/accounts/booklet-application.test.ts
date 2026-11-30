@@ -897,6 +897,17 @@ test("booklet application facade", async (t) => {
         );
         // Paid: the new version holds its own start charge.
         assert.equal(await charges(db), paidBefore + 1);
+        // The library opens the new version once it is paid for. While its
+        // paid start has not succeeded (a draft), the finished book stays.
+        const listed = async () => (await app.picker()).rows.map((r) => r.id);
+        assert.deepEqual(await listed(), [next.productionId]);
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: next.productionId as never },
+            { $set: { lifecycleState: "draft" } },
+          );
+        assert.deepEqual(await listed(), [id]);
       },
     );
 

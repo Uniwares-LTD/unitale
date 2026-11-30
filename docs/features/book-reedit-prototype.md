@@ -10,11 +10,11 @@ prototype. It must not reach staging or production without sign-off.
 Book details opens with **What you can still change**, three plain stages read
 from the server's view (`gates`):
 
-| Stage | Category | Opens / locks |
-| --- | --- | --- |
-| Before pictures (Gate 1) | Story, Style | Story locks at the first reference generation; Style at the first character/location sheet |
-| Before pages (Gate 2) | Characters and places | Lock at the first page or cover generation |
-| Page edits | Pages | Open until the entitlement expires or the book closes |
+| Stage                    | Category              | Opens / locks                                                                              |
+| ------------------------ | --------------------- | ------------------------------------------------------------------------------------------ |
+| Before pictures (Gate 1) | Story, Style          | Story locks at the first reference generation; Style at the first character/location sheet |
+| Before pages (Gate 2)    | Characters and places | Lock at the first page or cover generation                                                 |
+| Page edits               | Pages                 | Open until the entitlement expires or the book closes                                      |
 
 Each open category shows the included changes left and the extra price
 ("then 2 credits each"), or that no extra changes can be bought. Locked ones
@@ -53,6 +53,9 @@ Too few credits shows how many are missing and a `/credits` link (both paths).
   finished version, reuses the paid start path with the existing book and the
   predecessor id, and keeps the predecessor unchanged. A same-key retry resumes
   the same successor.
+- The successor becomes the book's current production before its paid start.
+  Until that start succeeds, the library (`picker`) keeps listing the finished
+  version it came from, so a failed start never hides the book.
 - Booklet model, schema and persistence are unchanged (`sourceProductionId`
   already existed); only the public view and command contract gain additive
   fields.
@@ -65,12 +68,12 @@ Only the local default package (`tests/integration/booklet-fixture-seed.ts`,
 `placeholderAllowances`) has these numbers. The UI shows whatever the published
 package says.
 
-| Category | Unit | Included | Extra credits |
-| --- | --- | --- | --- |
-| Story | request | 1 | 5 |
-| Style | per style sample | 1 | 3 |
-| Characters and places | per reference | 1 | 3 |
-| Pages | per page | 2 | 2 |
+| Category              | Unit             | Included | Extra credits |
+| --------------------- | ---------------- | -------- | ------------- |
+| Story                 | request          | 1        | 5             |
+| Style                 | per style sample | 1        | 3             |
+| Characters and places | per reference    | 1        | 3             |
+| Pages                 | per page         | 2        | 2             |
 
 ## Decisions for Sina
 
