@@ -21,4 +21,3 @@ export function pictureDisposition(name: string | null, mime: string) {
   const ascii = file.replace(/[^\x20-\x7e]/g, "_").replace(/%/g, "_");
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 }
-

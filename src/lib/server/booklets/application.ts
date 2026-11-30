@@ -36,7 +36,11 @@ import {
 } from "../../../project/booklets/application-contract";
 import { checkReply } from "../../../project/booklets/turn-contract";
 import { humanRequestV2Schema } from "./documents-v2";
-import { submitAuthorizedDecision, type Decision } from "../runs/service";
+import {
+  decisionView,
+  submitAuthorizedDecision,
+  type Decision,
+} from "../runs/service";
 import { AppError } from "../../auth-policy";
 import { bookletConflict, bookletMissing } from "./context";
 import { creativeFieldsSchema, id } from "./documents";
@@ -262,12 +266,19 @@ export async function bookletPackageSummary(
 export function bookletApplication(
   db: Db,
   actor: CreditActor,
-  options: { types: readonly ProductType[] },
+  options: {
+    types: readonly ProductType[];
+    /** Fetches and stores a pending decision's native form (tests stub the provider). */
+    loadDecisionForm?: (decision: Decision, job: AiJob) => Promise<unknown>;
+  },
 ) {
   const base = bookletRepository(db, actor);
   const repo = bookletRepositoryV2(db, actor);
   const lifecycle = bookletLifecycleV2(db, actor);
   const types = options.types;
+  const loadDecisionForm =
+    options.loadDecisionForm ??
+    ((decision: Decision, job: AiJob) => decisionView(decision, job, db));
 
   function validateBrief(
     pack: BookletPackage,
@@ -1429,6 +1440,7 @@ export function bookletApplication(
       if (!book) throw bookletMissing();
       const asked = await humanRequests(productionId);
       const runIds = [...new Set(asked.map((a) => a.human.runId))];
+      await loadPendingForms(runIds);
       const [jobs, decisions, latest, late] = await Promise.all([
         aiJobs(db)
           .find(
@@ -1633,6 +1645,43 @@ export function bookletApplication(
 
   // Native decisions are matched exactly as `human_response` matches them:
   // the original Manager Run, the native `human` node and the exact form.
+  /**
+   * The worker records a Human Input pause without its form; only a decision view
+   * fetches and stores it. Load forms for pending Manager questions on live Runs, so
+   * a turn can match its native form instead of staying "preparing" (staging #21).
+   */
+  async function loadPendingForms(runIds: string[]) {
+    if (!runIds.length) return;
+    // Only live Runs: ended Runs keep formless pending rows that must not crowd them out.
+    const live = await aiJobs(db)
+      .find({
+        _id: { $in: runIds },
+        uid: actor.uid,
+        status: { $in: activeStatuses as AiJob["status"][] },
+      })
+      .toArray();
+    if (!live.length) return;
+    const pending = await db
+      .collection<Decision>("runDecisions")
+      .find({
+        uid: actor.uid,
+        nodeId: "human",
+        jobId: { $in: live.map((job) => job._id) },
+        status: "pending",
+        form: { $exists: false },
+      })
+      .sort({ createdAt: -1 })
+      .limit(5)
+      .toArray();
+    await Promise.all(
+      pending.map((decision) =>
+        // A failed fetch leaves the turn "preparing"; the client keeps polling it.
+        loadDecisionForm(decision, live.find((job) => job._id === decision.jobId)!)
+          .catch(() => undefined),
+      ),
+    );
+  }
+
   function nativeDecisions(humans: { runId: string; formContent: string }[]) {
     if (!humans.length) return Promise.resolve([] as Decision[]);
     return db

@@ -37,7 +37,11 @@ import {
 } from "./application-contract";
 
 type Revision = BookletView["actions"]["revisions"][number];
-type Subject = { id: string; label: string; pageRole: "cover" | "story" | null };
+type Subject = {
+  id: string;
+  label: string;
+  pageRole: "cover" | "story" | null;
+};
 
 /** Readable subject names: the server label can be an internal id, so pages
  * are named by their place among the story pages. */
@@ -92,10 +96,8 @@ export function BookletActions({
   const scope = JSON.stringify([category, [...subjects].sort(), view.version]);
   const busy = pending !== null;
   // Number pages from the whole book, not only the parts this change offers.
-  const subjectName = subjectNames(
-    view.subjects,
-    t("mfa8d84566676"),
-    (page) => t("ma15000000001", { page }),
+  const subjectName = subjectNames(view.subjects, t("mfa8d84566676"), (page) =>
+    t("ma15000000001", { page }),
   );
   // A finished book offers only "Request changes"; its own legend says so.
   const onlyRevisions =
