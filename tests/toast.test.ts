@@ -25,3 +25,21 @@ test("a confirmation restarts its full duration after a pause", (t) => {
   t.mock.timers.tick(1);
   assert.equal(expire.mock.callCount(), 1);
 });
+
+test("a confirmation expires whether the duration is written in ms or s", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const duration of ["6000ms", "6s", " 6s "]) {
+    const expire = t.mock.fn();
+    scheduleToastExpiry(false, duration, expire);
+    t.mock.timers.tick(5999);
+    assert.equal(expire.mock.callCount(), 0, duration);
+    t.mock.timers.tick(1);
+    assert.equal(expire.mock.callCount(), 1, duration);
+  }
+  for (const duration of ["0ms", "0s", "", "6", "auto", "-1s"]) {
+    assert.equal(
+      scheduleToastExpiry(false, duration, () => {}),
+      undefined,
+    );
+  }
+});
