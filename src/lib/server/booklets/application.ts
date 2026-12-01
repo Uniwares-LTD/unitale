@@ -22,6 +22,7 @@ import {
   bookletIdeaStartCommandSchema,
   type BookletPackagePage,
   type BookletPackageSummary,
+  type BookletStartCommand,
   type BookletRetryResult,
   type BookletRevisionQuote,
   type BookletRunReference,
@@ -31,6 +32,7 @@ import {
   type BookletEntry,
   type BookletReplyResult,
   bookletHistoryKinds,
+  bookletBusyMessage,
 } from "../../../project/booklets/application-contract";
 import { checkReply } from "../../../project/booklets/turn-contract";
 import { humanRequestV2Schema } from "./documents-v2";
@@ -45,9 +47,14 @@ import { creativeFieldsSchema, id } from "./documents";
 import { bookletRepository } from "./repository";
 import { bookletRepositoryV2 } from "./repository-v2";
 import { bookletLifecycleV2 } from "./lifecycle-v2";
+import { bookletStageLocked } from "./lifecycle";
 import { enqueueBookletRun } from "./runs";
 import { bookletMedia } from "./media";
-import { confirmedHumanResponse, readBookletDocumentV2 } from "./read-v2";
+import {
+  confirmedHumanResponse,
+  lateReplies,
+  readBookletDocumentV2,
+} from "./read-v2";
 import { readSettings } from "../settings";
 import { accessPermitsSession, accountAccess } from "../store/access";
 import { readWallet } from "../store/credits";
@@ -335,6 +342,7 @@ export function bookletApplication(
     runKey: string,
     workflowId: string,
     predecessorId: string | null,
+    inputs: Record<string, string> = {},
   ): Promise<BookletRunReference> {
     try {
       const p = await repo.getProduction(productionId);
@@ -348,7 +356,7 @@ export function bookletApplication(
         workflowId,
         orchestratorId: config.orchestratorId,
         configurationRevision: config.configurationRevision,
-        inputs: {},
+        inputs,
         predecessorId,
       });
       return { productionId, runId: run.id };
@@ -357,7 +365,11 @@ export function bookletApplication(
       // resume it. A new key would be refused while this flow stays active.
       if (error instanceof AppError && error.status < 500)
         throw pending(
-          "This step is saved, but it couldn’t start yet. Try again.",
+          // The per-account cap counts books paused for the owner's review,
+          // so this refusal lasts until one of them finishes.
+          error.code === "AI_CONCURRENCY_LIMIT"
+            ? bookletBusyMessage
+            : "This step is saved, but it couldn’t start yet. Try again.",
         );
       throw error;
     }
@@ -491,7 +503,7 @@ export function bookletApplication(
         const category = allowance.category as keyof typeof kinds;
         if (!(category in kinds) || order!.locks.includes(category)) continue;
         const lock = category === "reference" ? "references" : category;
-        if (lock !== "page" && p.stageLocks[lock]) continue;
+        if (bookletStageLocked(p, lock)) continue;
         const subjects = p.subjects
           .filter((s) =>
             (kinds[category] as readonly string[]).includes(s.kind),
@@ -515,17 +527,300 @@ export function bookletApplication(
     };
   }
 
+  /** R06 gates for Book details: open/locked per category and what the
+   * order's frozen package still includes. Display only; every quote and
+   * start rechecks the same locks and allowances. */
+  async function revisionGates(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+  ): Promise<BookletView["gates"]> {
+    const order = await db
+      .collection<{
+        _id: string;
+        value: { terms: ConsumptionTerms };
+        locks: string[];
+      }>("consumptionOrders")
+      .findOne({ _id: p.orderId, "value.ownerId": actor.uid });
+    if (!order) return [];
+    const used = await db
+      .collection<{ category: string; subjectId: string | null }>(
+        "consumptionAllocations",
+      )
+      .find(
+        {
+          orderId: order._id,
+          "funding.kind": "included",
+          revoked: false,
+        },
+        { projection: { category: 1, subjectId: 1 } },
+      )
+      .toArray();
+    const kinds: Record<string, readonly string[]> = {
+      style: ["style-sample"],
+      reference: ["character", "location"],
+      page: ["page"],
+    };
+    const closed =
+      p.lifecycleState === "closed" ||
+      (p.expiresAt !== null && p.expiresAt <= new Date());
+    const gates: BookletView["gates"] = [];
+    for (const allowance of order.value.terms.allowances) {
+      const category = allowance.category;
+      if (!["story", "style", "reference", "page"].includes(category)) continue;
+      const stage = (
+        category === "reference" ? "references" : category
+      ) as Parameters<typeof bookletStageLocked>[1];
+      // Per-subject allowances before any subject exists: one item's worth.
+      const found = p.subjects.filter((s) => kinds[category]?.includes(s.kind));
+      const subjects =
+        allowance.unit === "subject" && found.length ? found : [null];
+      const included = subjects.reduce((sum, subject) => {
+        const count = used.filter(
+          (u) =>
+            u.category === category &&
+            (subject === null || u.subjectId === subject.id),
+        ).length;
+        return sum + Math.max(0, allowance.included - count);
+      }, 0);
+      gates.push({
+        category: category as BookletView["gates"][number]["category"],
+        locked:
+          closed ||
+          order.locks.includes(category) ||
+          bookletStageLocked(p, stage),
+        included,
+        extraCredits: allowance.extraCredits,
+      });
+    }
+    return gates;
+  }
+
+  /** Resumable: book → queued order → v2 production → paid start → Run.
+   * A successor (R06 new version) joins the existing book and records its
+   * predecessor; the predecessor production is never changed. */
+  async function beginProduction(
+    input: BookletStartCommand,
+    successor?: { bookletId: string; sourceProductionId: string },
+  ): Promise<BookletRunReference> {
+    const bookletId =
+      successor?.bookletId ??
+      fingerprint([actor.uid, "booklet-start-book", input.key]);
+    const productionId = fingerprint([
+      actor.uid,
+      "booklet-start-production",
+      input.key,
+    ]);
+    // First attempt only: reject a stale/changed quote or an oversized brief
+    // before creating the owned book, so refusals leave no empty booklet.
+    // Resumes skip this; the queued order already froze the accepted terms.
+    if (
+      !(await db
+        .collection("consumptionOrders")
+        .findOne(
+          { "value.ownerId": actor.uid, "value.idempotencyKey": input.key },
+          { projection: { _id: 1 } },
+        ))
+    ) {
+      const item = await bookletPackageSummary(db, input.catalogId);
+      if (!item?.available) throw unavailable();
+      if (
+        item.revision !== input.revision ||
+        item.quoteHash !== input.quoteHash
+      )
+        throw bookletConflict("The package changed. Review the quote again.");
+      if (item.credits !== input.acceptedCredits)
+        throw bookletConflict("The price changed. Review the quote again.");
+      const publication = await publishedCatalog(db, input.catalogId);
+      if (publication?.definition.kind !== "consumption") throw unavailable();
+      validateBrief(
+        bookletPackageFrom(
+          publication.definition.fields,
+          publication.definition.terms,
+        ),
+        input.brief,
+      );
+      // Refuse before anything is created: a refusal after the draft exists
+      // keeps the request (pending), but a closed page would orphan it.
+      if (!(await readSettings(db)).settings.runs.enabled)
+        // "Unavailable", not a price conflict: the quote itself is still valid.
+        throw new AppError(
+          "BOOKLET_UNAVAILABLE",
+          "Runs are disabled. Try again later.",
+          409,
+        );
+      // The paid start rechecks atomically; this only avoids an unpaid draft.
+      if (
+        (await readWallet(db, actor.uid, { actor })).available <
+        input.acceptedCredits
+      )
+        throw new AppError(
+          "INSUFFICIENT_CREDITS",
+          "There are not enough available credits.",
+          409,
+        );
+    }
+    if (!successor)
+      await base.createBook({
+        id: bookletId,
+        title: input.title,
+        key: input.key,
+      });
+    const order: OrderRow = await queueConsumption(
+      db,
+      actor,
+      {
+        key: input.key,
+        targetId: productionId,
+        catalogId: input.catalogId,
+        revision: input.revision,
+        quoteHash: input.quoteHash,
+        inputHash: fingerprint({
+          title: input.title,
+          brief: input.brief,
+          acceptedCredits: input.acceptedCredits,
+        }),
+      },
+      types,
+      async (session, row) => {
+        if (!bookletTerms(row.value.terms)) throw unavailable();
+        if (row.value.terms.credits !== input.acceptedCredits)
+          throw bookletConflict("The price changed. Review the quote again.");
+        const book = await db.collection("bookletBooks").findOne(
+          {
+            _id: bookletId as never,
+            ownerId: actor.uid,
+            "deletion.deletedAt": null,
+          },
+          { session },
+        );
+        if (!book) throw bookletMissing();
+        const pack = bookletPackageFrom(row.fields, row.value.terms);
+        const config = await configuration(
+          db,
+          pack.executionProfileId,
+          pack.executionProfileRevision,
+          session,
+        );
+        validatePackageCapacity(pack, config.capacity);
+        validateBrief(pack, input.brief);
+      },
+    );
+    const runKey = flowKey(startFlow(order.value.id));
+    const prior = await existingRun(runKey, productionId);
+    if (prior) return prior;
+    const existing = await db.collection("bookletProductions").findOne(
+      { _id: productionId as never, ownerId: actor.uid },
+      {
+        projection: {
+          documentVersion: 1,
+          bookletId: 1,
+          orderId: 1,
+          lifecycleState: 1,
+        },
+      },
+    );
+    if (!existing) {
+      const pack = bookletPackageFrom(order.fields, order.value.terms);
+      const config = await configuration(
+        db,
+        pack.executionProfileId,
+        pack.executionProfileRevision,
+      );
+      await repo.createProduction(
+        {
+          id: productionId,
+          bookletId,
+          orderId: order.value.id,
+          brief: input.brief,
+          capacity: config.capacity,
+          key: input.key,
+          ...(successor
+            ? { sourceProductionId: successor.sourceProductionId }
+            : {}),
+        },
+        config.retryDefaults,
+      );
+    } else if (
+      existing.documentVersion !== 2 ||
+      existing.bookletId !== bookletId ||
+      existing.orderId !== order.value.id
+    )
+      throw bookletConflict("Production creation changed.");
+    // The book, order and draft now exist. Any refusal from here on keeps
+    // this exact request (BOOKLET_START_PENDING): editing would create a new
+    // key and leave this draft unpaid and orphaned. Nothing is charged
+    // before the paid start succeeds.
+    if (
+      (existing?.lifecycleState ?? "draft") === "draft" &&
+      !(await readSettings(db)).settings.runs.enabled
+    )
+      throw pending("Runs are disabled. Your book is saved; try again later.");
+    let workflowId: string;
+    try {
+      ({ workflowId } = await lifecycle.start(productionId));
+    } catch (error) {
+      if (error instanceof AppError && error.status < 500)
+        throw pending(error.message);
+      throw error;
+    }
+    // Paid and saved: enqueue reports a refusal as BOOKLET_START_PENDING.
+    return enqueue(productionId, runKey, workflowId, null);
+  }
+
   async function continueWith(
     productionId: string,
     key: string,
+    lateReply?: { requestId: string; text: string },
   ): Promise<BookletRunReference> {
     const p = await repo.getProduction(productionId);
     const runKey = flowKey(fingerprint([p.orderId, "continue", key]));
     const prior = await existingRun(runKey, productionId);
     if (prior) return prior;
+    const inputs = lateReply ? await lateInputs(productionId, lateReply) : {};
     const predecessorId = successorOf(await latestRun(productionId));
-    const workflowId = await lifecycle.continue(productionId, key);
-    return enqueue(productionId, runKey, workflowId, predecessorId);
+    const workflowId = await lifecycle.continue(productionId, key, lateReply);
+    return enqueue(productionId, runKey, workflowId, predecessorId, inputs);
+  }
+
+  /** A late reply answers only the last question, and only once it expired. */
+  async function lateInputs(
+    productionId: string,
+    late: { requestId: string; text: string },
+  ) {
+    const human = (await humanRequests(productionId)).at(-1)?.human;
+    if (human?.requestId !== late.requestId)
+      throw bookletConflict("Only the latest question can take a late reply.");
+    const matches = (await nativeDecisions([human])).filter(
+      (d) =>
+        d.jobId === human.runId &&
+        d.form?.form_content === human.formContent + placeholder,
+    );
+    const decision = matches.length === 1 ? matches[0] : undefined;
+    if (
+      !decision ||
+      confirmedHumanResponse(decision).status === "submitted" ||
+      !(
+        decision.status === "expired" ||
+        (decision.form?.expiration_time ?? Infinity) * 1000 < Date.now()
+      )
+    )
+      throw bookletConflict("This question can still be answered directly.");
+    // Refuse before any flow is saved when the Manager can't receive it.
+    const p = await repo.getProduction(productionId);
+    const config = await configuration(
+      db,
+      p.creativeConfigSnapshot.executionProfileId,
+      p.creativeConfigSnapshot.executionProfileRevision,
+    );
+    const manager = await db
+      .collection<OrchestratorRecord>("orchestrators")
+      .findOne(
+        { _id: config.orchestratorId, revision: config.configurationRevision },
+        { projection: { "definition.inputs": 1 } },
+      );
+    const names = manager?.definition.inputs.map((field) => field.name) ?? [];
+    if (!lateInputNames.every((name) => names.includes(name)))
+      throw bookletConflict("This Manager can't read a late reply yet.");
+    return { late_reply_for: late.requestId, late_reply: late.text };
   }
 
   /** Enqueues the order's committed flow that has no Run (start, continuation
@@ -558,7 +853,16 @@ export function bookletApplication(
       flowId === startFlow(p.orderId) || revision
         ? null
         : successorOf(await latestRun(productionId));
-    return enqueue(productionId, flowKey(flowId), flowId, predecessorId);
+    // A late reply committed with this flow still answers its question.
+    const late =
+      p.pendingLateReply?.flowId === flowId ? p.pendingLateReply : null;
+    return enqueue(
+      productionId,
+      flowKey(flowId),
+      flowId,
+      predecessorId,
+      late ? { late_reply_for: late.requestId, late_reply: late.text } : {},
+    );
   }
 
   function revisionRequest(
@@ -657,10 +961,36 @@ export function bookletApplication(
             .toArray()
         ).map((p) => p._id),
       );
+      // R06: a new version becomes the book's current production before its
+      // paid start. Until then the finished version it came from stays listed.
+      const unpaid = page
+        .map((b) => b.currentProductionId!)
+        .filter((id) => !started.has(id));
+      const kept = new Map(
+        unpaid.length
+          ? (
+              await db
+                .collection<{ _id: string; sourceProductionId: string }>(
+                  "bookletProductions",
+                )
+                .find(
+                  {
+                    _id: { $in: unpaid },
+                    ownerId: actor.uid,
+                    sourceProductionId: { $type: "string" },
+                  },
+                  { projection: { sourceProductionId: 1 } },
+                )
+                .toArray()
+            ).map((p) => [p._id, p.sourceProductionId])
+          : [],
+      );
       return {
-        rows: page
-          .filter((b) => started.has(b.currentProductionId!))
-          .map((b) => ({ id: b.currentProductionId!, title: b.title })),
+        rows: page.flatMap((b) => {
+          const current = b.currentProductionId!;
+          const id = started.has(current) ? current : kept.get(current);
+          return id ? [{ id, title: b.title }] : [];
+        }),
         next:
           books.length > pageLimit
             ? encodeCursor(scope, page.at(-1)!._id)
@@ -777,165 +1107,7 @@ export function bookletApplication(
     /** Resumable: book → queued order → v2 production → paid start → Run. */
     async start(raw: unknown): Promise<BookletRunReference> {
       requireModule("booklets");
-      const input = bookletStartCommandSchema.parse(raw);
-      const bookletId = fingerprint([
-        actor.uid,
-        "booklet-start-book",
-        input.key,
-      ]);
-      const productionId = fingerprint([
-        actor.uid,
-        "booklet-start-production",
-        input.key,
-      ]);
-      // First attempt only: reject a stale/changed quote or an oversized brief
-      // before creating the owned book, so refusals leave no empty booklet.
-      // Resumes skip this; the queued order already froze the accepted terms.
-      if (
-        !(await db
-          .collection("consumptionOrders")
-          .findOne(
-            { "value.ownerId": actor.uid, "value.idempotencyKey": input.key },
-            { projection: { _id: 1 } },
-          ))
-      ) {
-        const item = await bookletPackageSummary(db, input.catalogId);
-        if (!item?.available) throw unavailable();
-        if (
-          item.revision !== input.revision ||
-          item.quoteHash !== input.quoteHash
-        )
-          throw bookletConflict("The package changed. Review the quote again.");
-        if (item.credits !== input.acceptedCredits)
-          throw bookletConflict("The price changed. Review the quote again.");
-        const publication = await publishedCatalog(db, input.catalogId);
-        if (publication?.definition.kind !== "consumption") throw unavailable();
-        validateBrief(
-          bookletPackageFrom(
-            publication.definition.fields,
-            publication.definition.terms,
-          ),
-          input.brief,
-        );
-        // Refuse before anything is created: a refusal after the draft exists
-        // keeps the request (pending), but a closed page would orphan it.
-        if (!(await readSettings(db)).settings.runs.enabled)
-          throw bookletConflict("Runs are disabled. Try again later.");
-        // The paid start rechecks atomically; this only avoids an unpaid draft.
-        if (
-          (await readWallet(db, actor.uid, { actor })).available <
-          input.acceptedCredits
-        )
-          throw new AppError(
-            "INSUFFICIENT_CREDITS",
-            "There are not enough available credits.",
-            409,
-          );
-      }
-      await base.createBook({
-        id: bookletId,
-        title: input.title,
-        key: input.key,
-      });
-      const order: OrderRow = await queueConsumption(
-        db,
-        actor,
-        {
-          key: input.key,
-          targetId: productionId,
-          catalogId: input.catalogId,
-          revision: input.revision,
-          quoteHash: input.quoteHash,
-          inputHash: fingerprint({
-            title: input.title,
-            brief: input.brief,
-            acceptedCredits: input.acceptedCredits,
-          }),
-        },
-        types,
-        async (session, row) => {
-          if (!bookletTerms(row.value.terms)) throw unavailable();
-          if (row.value.terms.credits !== input.acceptedCredits)
-            throw bookletConflict("The price changed. Review the quote again.");
-          const book = await db.collection("bookletBooks").findOne(
-            {
-              _id: bookletId as never,
-              ownerId: actor.uid,
-              "deletion.deletedAt": null,
-            },
-            { session },
-          );
-          if (!book) throw bookletMissing();
-          const pack = bookletPackageFrom(row.fields, row.value.terms);
-          const config = await configuration(
-            db,
-            pack.executionProfileId,
-            pack.executionProfileRevision,
-            session,
-          );
-          validatePackageCapacity(pack, config.capacity);
-          validateBrief(pack, input.brief);
-        },
-      );
-      const runKey = flowKey(startFlow(order.value.id));
-      const prior = await existingRun(runKey, productionId);
-      if (prior) return prior;
-      const existing = await db.collection("bookletProductions").findOne(
-        { _id: productionId as never, ownerId: actor.uid },
-        {
-          projection: {
-            documentVersion: 1,
-            bookletId: 1,
-            orderId: 1,
-            lifecycleState: 1,
-          },
-        },
-      );
-      if (!existing) {
-        const pack = bookletPackageFrom(order.fields, order.value.terms);
-        const config = await configuration(
-          db,
-          pack.executionProfileId,
-          pack.executionProfileRevision,
-        );
-        await repo.createProduction(
-          {
-            id: productionId,
-            bookletId,
-            orderId: order.value.id,
-            brief: input.brief,
-            capacity: config.capacity,
-            key: input.key,
-          },
-          config.retryDefaults,
-        );
-      } else if (
-        existing.documentVersion !== 2 ||
-        existing.bookletId !== bookletId ||
-        existing.orderId !== order.value.id
-      )
-        throw bookletConflict("Production creation changed.");
-      // The book, order and draft now exist. Any refusal from here on keeps
-      // this exact request (BOOKLET_START_PENDING): editing would create a new
-      // key and leave this draft unpaid and orphaned. Nothing is charged
-      // before the paid start succeeds.
-      if (
-        (existing?.lifecycleState ?? "draft") === "draft" &&
-        !(await readSettings(db)).settings.runs.enabled
-      )
-        throw pending(
-          "Runs are disabled. Your book is saved; try again later.",
-        );
-      let workflowId: string;
-      try {
-        ({ workflowId } = await lifecycle.start(productionId));
-      } catch (error) {
-        if (error instanceof AppError && error.status < 500)
-          throw pending(error.message);
-        throw error;
-      }
-      // Paid and saved: enqueue reports a refusal as BOOKLET_START_PENDING.
-      return enqueue(productionId, runKey, workflowId, null);
+      return beginProduction(bookletStartCommandSchema.parse(raw));
     },
 
     /** Allowlisted owned view: saved progress and selected (accepted) results. */
@@ -1004,6 +1176,8 @@ export function bookletApplication(
           ).length,
           total: config.storyPages + Number(config.includeCover),
         },
+        gates: await revisionGates(p),
+        newVersion: p.lifecycleState === "completed",
         actions,
         subjects: p.subjects.map((s) => ({
           id: s.id,
@@ -1179,6 +1353,9 @@ export function bookletApplication(
             quoteHash: quote.hash,
             credits: quote.credits,
             units: quote.units.length,
+            // The balance beside the price, so a short wallet shows before Confirm.
+            availableCredits: (await readWallet(db, actor.uid, { actor }))
+              .available,
           };
         }
         case "start-revision": {
@@ -1195,6 +1372,53 @@ export function bookletApplication(
             command.acceptedCredits,
           );
           return enqueue(productionId, runKey, workflowId, null);
+        }
+        case "start-version": {
+          // R06: locked story/style/references change only in a new paid
+          // version. The finished book stays as it is, as the predecessor.
+          const p = await repo.getProduction(productionId);
+          const book = await db
+            .collection<{ title: string; currentProductionId: string | null }>(
+              "bookletBooks",
+            )
+            .findOne(
+              {
+                _id: p.bookletId as never,
+                ownerId: actor.uid,
+                "deletion.deletedAt": null,
+              },
+              { projection: { title: 1, currentProductionId: 1 } },
+            );
+          if (!book) throw bookletMissing();
+          const successorId = fingerprint([
+            actor.uid,
+            "booklet-start-production",
+            command.key,
+          ]);
+          // Only the latest finished version; a same-key retry resumes.
+          if (
+            p.lifecycleState !== "completed" ||
+            ![productionId, successorId].includes(book.currentProductionId!)
+          )
+            throw bookletConflict(
+              "Only the latest finished version can start a new version.",
+            );
+          return beginProduction(
+            {
+              action: "start",
+              key: command.key,
+              catalogId: command.catalogId,
+              revision: command.revision,
+              quoteHash: command.quoteHash,
+              acceptedCredits: command.acceptedCredits,
+              title: book.title,
+              brief: {
+                ...p.brief,
+                idea: `${p.brief.idea}\n\n${command.change}`,
+              },
+            },
+            { bookletId: p.bookletId, sourceProductionId: productionId },
+          );
         }
         case "retry": {
           await repo.authorizeRetry(productionId, {
@@ -1217,7 +1441,7 @@ export function bookletApplication(
           };
         }
         case "continue":
-          return continueWith(productionId, command.key);
+          return continueWith(productionId, command.key, command.lateReply);
         case "resume":
           return resumeFlow(productionId);
         case "reply":
@@ -1240,7 +1464,7 @@ export function bookletApplication(
       const asked = await humanRequests(productionId);
       const runIds = [...new Set(asked.map((a) => a.human.runId))];
       await loadPendingForms(runIds);
-      const [jobs, decisions, latest] = await Promise.all([
+      const [jobs, decisions, latest, late] = await Promise.all([
         aiJobs(db)
           .find(
             { _id: { $in: runIds }, uid: actor.uid },
@@ -1249,6 +1473,12 @@ export function bookletApplication(
           .toArray(),
         nativeDecisions(asked.map((a) => a.human)),
         latestRun(productionId),
+        lateReplies(
+          db,
+          actor.uid,
+          productionId,
+          asked.map((a) => a.human.requestId),
+        ),
       ]);
       const statusOf = new Map(jobs.map((j) => [j._id, j.status]));
       const turns = asked.map(({ human, createdAt }) => {
@@ -1259,8 +1489,22 @@ export function bookletApplication(
         );
         const decision = matches.length === 1 ? matches[0] : undefined;
         const response = confirmedHumanResponse(decision);
-        const checked = response.status === "submitted" ? checkReply(human.turn!, response.response) : null;
-        const answered = checked?.ok ? checked.reply : null;
+        const checked =
+          response.status === "submitted"
+            ? checkReply(human.turn!, response.response)
+            : null;
+        const lateText = late.get(human.requestId);
+        // Text typed after expiry (on Continue) is this question's answer.
+        const answered = checked?.ok
+          ? checked.reply
+          : lateText !== undefined
+            ? {
+                version: 1 as const,
+                kind: "answer" as const,
+                choices: [],
+                text: lateText,
+              }
+            : null;
         const active = activeStatuses.includes(statusOf.get(human.runId) ?? "");
         let status: BookletConversation["turns"][number]["status"];
         if (answered) status = "answered";
@@ -1273,9 +1517,13 @@ export function bookletApplication(
           (decision.form?.expiration_time ?? Infinity) * 1000 < Date.now()
         )
           status = "expired";
-        else if (latest?._id === human.runId && ["submitting", "unknown"].includes(decision.status))
+        else if (
+          latest?._id === human.runId &&
+          ["submitting", "unknown"].includes(decision.status)
+        )
           status = "confirming";
-        else status = decision.status === "pending" && active ? "open" : "closed";
+        else
+          status = decision.status === "pending" && active ? "open" : "closed";
         return {
           requestId: human.requestId,
           createdAt: createdAt.toISOString(),
@@ -1291,7 +1539,13 @@ export function bookletApplication(
         !confirming &&
         !turns.some((t) => t.status === "open" || t.status === "preparing");
       let activity: BookletConversation["activity"] = null;
-      if (confirming || (latest && ["unknown", "needs-review", "settlement-blocked"].includes(latest.status)))
+      if (
+        confirming ||
+        (latest &&
+          ["unknown", "needs-review", "settlement-blocked"].includes(
+            latest.status,
+          ))
+      )
         activity = "confirming";
       else if (turns.some((turn) => turn.status === "preparing"))
         activity = "preparing-question";
@@ -1299,34 +1553,62 @@ export function bookletApplication(
         if (latest.applicationWait) activity = "retry";
         else if (latest.status === "queued") activity = "queued";
         else {
-          const work = await db.collection<{ service: string }>("bookletWork").findOne({
-            ownerId: actor.uid,
-            productionId,
-            runId: latest._id,
-            status: "dispatching",
-          }, { sort: { updatedAt: -1 }, projection: { service: 1 } });
+          const work = await db
+            .collection<{ service: string }>("bookletWork")
+            .findOne(
+              {
+                ownerId: actor.uid,
+                productionId,
+                runId: latest._id,
+                status: "dispatching",
+              },
+              { sort: { updatedAt: -1 }, projection: { service: 1 } },
+            );
           const activities = new Map<string, BookletConversation["activity"]>([
-            ["story-planner", "story"], ["manuscript", "story"],
-            ["art-director", "art"], ["page-composer", "layout"],
-            ["image-executor", "images"], ["quality-reviewer", "review"],
+            ["story-planner", "story"],
+            ["manuscript", "story"],
+            ["art-director", "art"],
+            ["page-composer", "layout"],
+            ["image-executor", "images"],
+            ["quality-reviewer", "review"],
           ]);
           activity = activities.get(work?.service ?? "") ?? "working";
         }
       }
       let reader: BookletConversation["reader"] = null;
       if (p.currentManifestRevisionId) {
-        const manifest = await repo.getRevision(productionId, p.currentManifestRevisionId);
+        const manifest = await repo.getRevision(
+          productionId,
+          p.currentManifestRevisionId,
+        );
         if (manifest.content.kind === "book-manifest") {
-          const cover = p.subjects.find((subject) => subject.pageRole === "cover")?.id;
-          const layoutIds = new Set(p.subjects.flatMap((subject) =>
-            subject.artifacts.filter((artifact) => artifact.kind === "book-layout").map((artifact) => artifact.id),
-          ));
-          const layoutSource = manifest.sources.find((source) => layoutIds.has(source.artifactId));
-          const layout = layoutSource ? (await repo.getRevision(productionId, layoutSource.revisionId)).content : null;
-          const lettering = new Map(layout?.kind === "book-layout" ? layout.pages.map((page) => [
-            page.id,
-            page.panels.flatMap((panel) => panel.lettering.map((span) => span.text)),
-          ]) : []);
+          const cover = p.subjects.find(
+            (subject) => subject.pageRole === "cover",
+          )?.id;
+          const layoutIds = new Set(
+            p.subjects.flatMap((subject) =>
+              subject.artifacts
+                .filter((artifact) => artifact.kind === "book-layout")
+                .map((artifact) => artifact.id),
+            ),
+          );
+          const layoutSource = manifest.sources.find((source) =>
+            layoutIds.has(source.artifactId),
+          );
+          const layout = layoutSource
+            ? (await repo.getRevision(productionId, layoutSource.revisionId))
+                .content
+            : null;
+          const lettering = new Map(
+            layout?.kind === "book-layout"
+              ? layout.pages.map((page) => [
+                  page.id,
+                  page.panels.flatMap((panel) =>
+                    panel.lettering.map((span) => span.text),
+                  ),
+                ])
+              : [],
+          );
           reader = {
             direction: p.brief.language.direction,
             width: p.creativeConfigSnapshot.canvas.width,
@@ -1343,6 +1625,7 @@ export function bookletApplication(
         productionId,
         title: book.title,
         idea: p.brief.idea,
+        language: p.brief.language.tag,
         state: p.lifecycleState,
         working,
         activity,
@@ -1416,8 +1699,10 @@ export function bookletApplication(
     await Promise.all(
       pending.map((decision) =>
         // A failed fetch leaves the turn "preparing"; the client keeps polling it.
-        loadDecisionForm(decision, live.find((job) => job._id === decision.jobId)!)
-          .catch(() => undefined),
+        loadDecisionForm(
+          decision,
+          live.find((job) => job._id === decision.jobId)!,
+        ).catch(() => undefined),
       ),
     );
   }
@@ -1439,14 +1724,19 @@ export function bookletApplication(
   }
 
   function isStale(
-    p: { subjects: { artifacts: { id: string; currentRevisionId: string | null }[] }[] },
+    p: {
+      subjects: {
+        artifacts: { id: string; currentRevisionId: string | null }[];
+      }[];
+    },
     targets: { artifactId: string; revisionId: string }[],
   ) {
     return targets.some(
       (t) =>
         !p.subjects.some((s) =>
           s.artifacts.some(
-            (a) => a.id === t.artifactId && a.currentRevisionId === t.revisionId,
+            (a) =>
+              a.id === t.artifactId && a.currentRevisionId === t.revisionId,
           ),
         ),
     );
@@ -1496,6 +1786,9 @@ export function bookletApplication(
 
 // The native Human Input appends this placeholder to the retained form body.
 const placeholder = "\n{{#$output.response#}}";
+// Optional Manager inputs (paragraph text) that carry a reply typed after its
+// question expired; see continueWith.
+const lateInputNames = ["late_reply_for", "late_reply"];
 const activeStatuses: string[] = ["queued", "dispatching", "running", "paused"];
 // The conversational entry collects only the idea. The brief still requires an
 // audience, so it carries this fixed marker and the Manager asks the owner.

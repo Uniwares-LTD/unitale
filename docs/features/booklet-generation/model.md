@@ -507,6 +507,24 @@ for existing drafts. Text and image writes resolve non-revoked allocations throu
 this identity while still requiring the current active Run. Continuing does not
 create allocations or charges and cannot reset an image allocation's repair budget.
 
+Production's optional `pendingLateReply` (`flowId`, `requestId`, `text`) keeps text
+the owner typed after the last question expired. Continuation admission sets it in
+the same transaction that commits the flow (or removes it when the continuation has
+no late reply). When that flow's Run start is refused, Resume sends it to the
+Manager as `late_reply_for` and `late_reply`; it applies only while `flowId` matches
+the flow being resumed. The transaction that admits that flow's Run removes it: the
+Run's inputs carry the reply from then on. The field is absent otherwise, with no
+default, so no migration is needed. Earlier `null` values stay readable. Keep it that
+way: releases before this field reject any production that contains it, even as
+`null`, so after an application rollback they cannot open a book whose late reply is
+still waiting for its Run. The text is user content and lives with the production,
+as `brief` does.
+
+A new version must name the book's current production as its source.
+`createProduction` checks this in the transaction that creates the draft and updates
+`currentProductionId`, so overlapping requests with different keys create one draft
+and one charge. A refused request may leave its queued order, which is never charged.
+
 `bookletReviewRequests` stores exact targets, group hash, presentation hash, Run,
 optional reuse source and applied decision identity. The returned bounded native
 form must be used unchanged. It uses the existing summary cards (up to 20 targets,

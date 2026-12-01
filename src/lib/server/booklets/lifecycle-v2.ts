@@ -66,10 +66,15 @@ export function bookletLifecycleV2(
         },
       );
     },
-    async continue(productionId: string, requestId: string) {
+    async continue(
+      productionId: string,
+      requestId: string,
+      lateReply?: { requestId: string; text: string },
+    ) {
       id.parse(requestId);
       const p = await owned(productionId);
-      await releasePrevious(productionId, p.orderId, fingerprint([p.orderId, "continue", requestId]));
+      const flowId = fingerprint([p.orderId, "continue", requestId]);
+      await releasePrevious(productionId, p.orderId, flowId);
       return continueConsumption(
         db,
         actor,
@@ -84,6 +89,9 @@ export function bookletLifecycleV2(
             (live.expiresAt && live.expiresAt <= now())
           )
             throw bookletConflict("Only unfinished production can continue.");
+          // Saved with the flow, so a resume after a refused start keeps it.
+          if (lateReply) live.pendingLateReply = { flowId, ...lateReply };
+          else delete live.pendingLateReply;
           await c.save(live, live.version, session);
         },
       );

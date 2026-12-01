@@ -18,6 +18,7 @@ export const documents = [
     fields: [
       "_id / documentVersion / ownerId / bookletId / orderId",
       "sourceProductionId? / revisionChargeId? / lifecycleState",
+      "pendingLateReply? {flowId, requestId, text}",
       "version / fenceCounter / createdAt / updatedAt / expiresAt?",
       "v2 only: creationHash / retryPolicy {paidLlm, paidImage, nonPaid}",
       "v2 only: checkpointVersion / checkpoint (opaque JSON <= 64 KiB)",

@@ -383,7 +383,11 @@ test("booklet application facade", async (t) => {
         };
         // A stale quote or price is refused before anything is created.
         await assert.rejects(
-          app.startIdea({ ...command, key: randomUUID(), quoteHash: "0".repeat(64) }),
+          app.startIdea({
+            ...command,
+            key: randomUUID(),
+            quoteHash: "0".repeat(64),
+          }),
           /package changed/,
         );
         await assert.rejects(
@@ -554,6 +558,8 @@ test("booklet application facade", async (t) => {
           "bookletId",
           "completed",
           "expiresAt",
+          "gates",
+          "newVersion",
           "pages",
           "predecessorId",
           "productionId",
@@ -701,6 +707,285 @@ test("booklet application facade", async (t) => {
           app.command(id, { action: "continue", key: randomUUID() }),
           /Only unfinished production can continue/,
         );
+      },
+    );
+
+    // R06 revision gates on a finished book (story/style/references locked by
+    // page pictures). Fixture package: Story 1 included then 5; page 0 then 3.
+    async function finishedBook(credits: number) {
+      const { db, catalog, app } = await fixture(credits);
+      const started = await app.start(start(catalog));
+      const id = started.productionId;
+      await settle(db, started.runId, "succeeded");
+      const lock = {
+        operationId: "pictures",
+        lockedAt: new Date(),
+        sourceRevisionIds: [],
+      };
+      const page = (sid: string, role: "cover" | "story") => ({
+        id: sid,
+        kind: "page",
+        label: sid,
+        pageRole: role,
+        artifacts: [],
+      });
+      await db.collection("bookletProductions").updateOne(
+        { _id: id as never },
+        {
+          $set: {
+            lifecycleState: "completed",
+            "stageLocks.story": lock,
+            "stageLocks.style": lock,
+            "stageLocks.references": lock,
+            subjects: [page("cover", "cover"), page("page-1", "story")],
+          },
+        },
+      );
+      return { db, catalog, app, id };
+    }
+
+    await t.test(
+      "R06: a finished book refuses an in-place Story revision",
+      async () => {
+        const { db, app, id } = await finishedBook(30);
+        const view = await app.view(id);
+        assert.deepEqual(
+          view.actions.revisions.map((r) => r.category),
+          ["page"],
+        );
+        assert.deepEqual(
+          view.gates.map((g) => [g.category, g.locked]),
+          [
+            ["story", true],
+            ["style", true],
+            ["reference", true],
+            ["page", false],
+          ],
+        );
+        assert.equal(view.newVersion, true);
+        const scope = {
+          requestId: randomUUID(),
+          expectedVersion: view.version,
+          category: "story" as const,
+          subjects: [],
+        };
+        await assert.rejects(
+          app.command(id, { action: "quote-revision", ...scope }),
+          /stage is locked/,
+        );
+        // No quote exists, so a start is refused before any charge or Run.
+        const before = [await jobs(db), await charges(db)];
+        await assert.rejects(
+          app.command(id, {
+            action: "start-revision",
+            ...scope,
+            quoteHash: "0".repeat(64),
+            acceptedCredits: 0,
+          }),
+          /stage is locked|Refresh the revision quote/,
+        );
+        assert.deepEqual([await jobs(db), await charges(db)], before);
+        // Finished alone locks them, even with no recorded stage lock.
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              stageLocks: { story: null, style: null, references: null },
+            },
+          },
+        );
+        const bare = await app.view(id);
+        assert.deepEqual(
+          bare.actions.revisions.map((r) => r.category),
+          ["page"],
+        );
+        assert.deepEqual(
+          bare.gates.filter((g) => g.locked).map((g) => g.category),
+          ["story", "style", "reference"],
+        );
+        await assert.rejects(
+          app.command(id, {
+            action: "quote-revision",
+            ...scope,
+            expectedVersion: bare.version,
+          }),
+          /stage is locked/,
+        );
+      },
+    );
+
+    await t.test(
+      "R06: a finished book accepts a page revision within budget",
+      async () => {
+        // 26 credits: 20 start the book, 6 pay for two page edits at 3.
+        const { db, app, id } = await finishedBook(26);
+        const view = await app.view(id);
+        const scope = {
+          requestId: randomUUID(),
+          expectedVersion: view.version,
+          category: "page" as const,
+          subjects: ["page-1"],
+        };
+        const quote = (await app.command(id, {
+          action: "quote-revision",
+          ...scope,
+        })) as { quoteHash: string; credits: number; availableCredits: number };
+        assert.deepEqual([quote.credits, quote.availableCredits], [3, 6]);
+        const run = (await app.command(id, {
+          action: "start-revision",
+          ...scope,
+          quoteHash: quote.quoteHash,
+          acceptedCredits: quote.credits,
+        })) as { productionId: string };
+        assert.equal(run.productionId, id);
+        const p = await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never });
+        // The page edit runs under the still-locked sources.
+        assert.equal(p!.lifecycleState, "in-progress");
+        assert.equal(p!.stageLocks.story.operationId, "pictures");
+        assert.equal(p!.stageLocks.references.operationId, "pictures");
+      },
+    );
+
+    await t.test(
+      "R06: a new version creates a successor and keeps the finished book",
+      async () => {
+        const { db, catalog, app, id } = await finishedBook(40);
+        const before = await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never });
+        const command = {
+          action: "start-version",
+          key: randomUUID(),
+          catalogId: catalog.id,
+          revision: catalog.revision,
+          quoteHash: catalog.hash,
+          acceptedCredits: 20,
+          change: "Make the dragon blue.",
+        };
+        const paidBefore = await charges(db);
+        type Ref = { productionId: string };
+        const next = (await app.command(id, command)) as Ref;
+        assert.notEqual(next.productionId, id);
+        // A same-key retry resumes the same successor, never a second one.
+        assert.equal(
+          ((await app.command(id, command)) as Ref).productionId,
+          next.productionId,
+        );
+        const successor = await app.view(next.productionId);
+        assert.equal(successor.predecessorId, id);
+        assert.equal(successor.bookletId, before!.bookletId);
+        const after = await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never });
+        assert.equal(after!.lifecycleState, "completed");
+        assert.equal(after!.version, before!.version);
+        const versions = await app.history(next.productionId, {
+          kind: "versions",
+        });
+        assert.deepEqual(
+          versions.items
+            .map((v) => ("productionId" in v ? v.productionId : ""))
+            .sort(),
+          [id, next.productionId].sort(),
+        );
+        // The predecessor is no longer the latest version.
+        await assert.rejects(
+          app.command(id, { ...command, key: randomUUID() }),
+          /latest finished version/,
+        );
+        // Paid: the new version holds its own start charge.
+        assert.equal(await charges(db), paidBefore + 1);
+        // The library opens the new version once it is paid for. While its
+        // paid start has not succeeded (a draft), the finished book stays.
+        const listed = async () => (await app.picker()).rows.map((r) => r.id);
+        assert.deepEqual(await listed(), [next.productionId]);
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: next.productionId as never },
+            { $set: { lifecycleState: "draft" } },
+          );
+        assert.deepEqual(await listed(), [id]);
+      },
+    );
+
+    await t.test(
+      "R06: overlapping new versions with different keys charge only once",
+      // Fails instead of hanging if a request never reaches the gate below.
+      { timeout: 30_000 },
+      async () => {
+        const { db, catalog, app, id } = await finishedBook(60);
+        const command = (key: string) => ({
+          action: "start-version",
+          key,
+          catalogId: catalog.id,
+          revision: catalog.revision,
+          quoteHash: catalog.hash,
+          acceptedCredits: 20,
+          change: "Make the dragon blue.",
+        });
+        // Holds both requests just after the latest-version check, before
+        // either one creates its draft.
+        let waiting = 0;
+        let open!: () => void;
+        const bothChecked = new Promise<void>((resolve) => (open = resolve));
+        const bound = (target: object, key: PropertyKey) => {
+          const value = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        };
+        const gated = new Proxy(db, {
+          get(target, key) {
+            if (key !== "collection") return bound(target, key);
+            return (name: string) => {
+              const rows = target.collection(name);
+              if (name !== "bookletBooks") return rows;
+              return new Proxy(rows, {
+                get(books, method) {
+                  if (method !== "findOne") return bound(books, method);
+                  return async (...args: Parameters<typeof books.findOne>) => {
+                    const row = await books.findOne(...args);
+                    const projection = args[1]?.projection;
+                    if (projection?.title && projection.currentProductionId) {
+                      if (++waiting === 2) open();
+                      await bothChecked;
+                    }
+                    return row;
+                  };
+                },
+              });
+            };
+          },
+        });
+        const racing = bookletApplication(gated, owner, { types });
+        const paidBefore = await charges(db);
+        const keys = [randomUUID(), randomUUID()];
+        const results = await Promise.allSettled(
+          keys.map((key) => racing.command(id, command(key))),
+        );
+        assert.equal(waiting, 2);
+        assert.equal(await charges(db), paidBefore + 1);
+        assert.equal(
+          await db
+            .collection("bookletProductions")
+            .countDocuments({ sourceProductionId: id }),
+          1,
+        );
+        const won = results.findIndex((r) => r.status === "fulfilled");
+        const lost = results[1 - won];
+        assert.ok(won >= 0 && lost.status === "rejected");
+        assert.match(String(lost.reason), /latest finished version/);
+        // The winner's retry resumes its version; the other key stays refused.
+        assert.deepEqual(
+          await app.command(id, command(keys[won])),
+          (results[won] as PromiseFulfilledResult<unknown>).value,
+        );
+        await assert.rejects(
+          app.command(id, command(keys[1 - won])),
+          /latest finished version/,
+        );
+        assert.equal(await charges(db), paidBefore + 1);
       },
     );
 
@@ -1145,6 +1430,114 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
+      "resume delivers a late reply committed with the continuation",
+      async () => {
+        const { db, catalog, app } = await fixture();
+        const started = await app.start(start(catalog));
+        await settle(db, started.runId, "failed");
+        // A Manager that declares the optional late-reply inputs.
+        await db.collection("orchestrators").updateOne(
+          {},
+          {
+            $set: {
+              "definition.inputs": ["late_reply_for", "late_reply"].map(
+                (name) => ({ name, kind: "text", required: false }),
+              ),
+            },
+          },
+        );
+        // Committed with its late reply, but its Run start was refused.
+        const late = { requestId: randomUUID(), text: "Make the fox orange." };
+        await bookletLifecycleV2(db, owner).continue(
+          started.productionId,
+          randomUUID(),
+          late,
+        );
+        const resumed = await app.command(started.productionId, {
+          action: "resume",
+        });
+        const job = await db
+          .collection("aiJobs")
+          .findOne(
+            { "run.logicalId": (resumed as { runId: string }).runId },
+            { sort: { createdAt: -1, _id: -1 } },
+          );
+        assert.deepEqual(job?.inputs, {
+          late_reply_for: late.requestId,
+          late_reply: late.text,
+        });
+      },
+    );
+
+    await t.test(
+      "pendingLateReply is saved only while a late reply is pending",
+      async () => {
+        // The previous release rejects unknown production fields, so ordinary
+        // writes must not add this one or a rollback could not read the book.
+        const { db, catalog, app } = await fixture();
+        const { productionId, runId } = await app.start(start(catalog));
+        const lifecycle = bookletLifecycleV2(db, owner);
+        const raw = () =>
+          db
+            .collection("bookletProductions")
+            .findOne({ _id: productionId as never });
+        // Created, then saved by the paid start.
+        assert.equal("pendingLateReply" in (await raw())!, false);
+        await settle(db, runId, "failed");
+        await db.collection("orchestrators").updateOne(
+          {},
+          {
+            $set: {
+              "definition.inputs": ["late_reply_for", "late_reply"].map(
+                (name) => ({ name, kind: "text", required: false }),
+              ),
+            },
+          },
+        );
+        const late = { requestId: randomUUID(), text: "Make the fox orange." };
+        const flowId = await lifecycle.continue(
+          productionId,
+          randomUUID(),
+          late,
+        );
+        assert.deepEqual((await raw())!.pendingLateReply, { flowId, ...late });
+        const resumed = (await app.command(productionId, {
+          action: "resume",
+        })) as { runId: string };
+        // The admitted Run carries the reply, so the book's copy is removed.
+        assert.equal("pendingLateReply" in (await raw())!, false);
+        const job = await db
+          .collection("aiJobs")
+          .findOne({ "run.logicalId": resumed.runId, status: "queued" });
+        assert.deepEqual(job?.inputs, {
+          late_reply_for: late.requestId,
+          late_reply: late.text,
+        });
+        // A repeated resume finds the same Run without that copy.
+        assert.deepEqual(
+          await app.command(productionId, { action: "resume" }),
+          resumed,
+        );
+        await settle(db, resumed.runId, "failed");
+        // Records saved earlier with an empty value stay readable.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: productionId as never },
+            { $set: { pendingLateReply: null } },
+          );
+        assert.equal(
+          (await bookletRepositoryV2(db, owner).getProduction(productionId))
+            .pendingLateReply,
+          null,
+        );
+        // The next continuation without a late reply removes it.
+        await lifecycle.continue(productionId, randomUUID());
+        assert.equal("pendingLateReply" in (await raw())!, false);
+      },
+    );
+
+    await t.test(
       "resume finds a Run admitted under any key and never duplicates it",
       async () => {
         const { db, catalog, app } = await fixture();
@@ -1289,7 +1682,7 @@ test("booklet application facade", async (t) => {
           await assert.rejects(
             app.start(command),
             (error: unknown) =>
-              (error as { code?: string }).code === "BOOKLET_CONFLICT" &&
+              (error as { code?: string }).code === "BOOKLET_UNAVAILABLE" &&
               /Runs are disabled/.test((error as Error).message),
           );
           assert.equal(await db.collection("bookletBooks").countDocuments(), 0);
