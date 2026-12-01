@@ -912,6 +912,84 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
+      "R06: overlapping new versions with different keys charge only once",
+      // Fails instead of hanging if a request never reaches the gate below.
+      { timeout: 30_000 },
+      async () => {
+        const { db, catalog, app, id } = await finishedBook(60);
+        const command = (key: string) => ({
+          action: "start-version",
+          key,
+          catalogId: catalog.id,
+          revision: catalog.revision,
+          quoteHash: catalog.hash,
+          acceptedCredits: 20,
+          change: "Make the dragon blue.",
+        });
+        // Holds both requests just after the latest-version check, before
+        // either one creates its draft.
+        let waiting = 0;
+        let open!: () => void;
+        const bothChecked = new Promise<void>((resolve) => (open = resolve));
+        const bound = (target: object, key: PropertyKey) => {
+          const value = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        };
+        const gated = new Proxy(db, {
+          get(target, key) {
+            if (key !== "collection") return bound(target, key);
+            return (name: string) => {
+              const rows = target.collection(name);
+              if (name !== "bookletBooks") return rows;
+              return new Proxy(rows, {
+                get(books, method) {
+                  if (method !== "findOne") return bound(books, method);
+                  return async (...args: Parameters<typeof books.findOne>) => {
+                    const row = await books.findOne(...args);
+                    const projection = args[1]?.projection;
+                    if (projection?.title && projection.currentProductionId) {
+                      if (++waiting === 2) open();
+                      await bothChecked;
+                    }
+                    return row;
+                  };
+                },
+              });
+            };
+          },
+        });
+        const racing = bookletApplication(gated, owner, { types });
+        const paidBefore = await charges(db);
+        const keys = [randomUUID(), randomUUID()];
+        const results = await Promise.allSettled(
+          keys.map((key) => racing.command(id, command(key))),
+        );
+        assert.equal(waiting, 2);
+        assert.equal(await charges(db), paidBefore + 1);
+        assert.equal(
+          await db
+            .collection("bookletProductions")
+            .countDocuments({ sourceProductionId: id }),
+          1,
+        );
+        const won = results.findIndex((r) => r.status === "fulfilled");
+        const lost = results[1 - won];
+        assert.ok(won >= 0 && lost.status === "rejected");
+        assert.match(String(lost.reason), /latest finished version/);
+        // The winner's retry resumes its version; the other key stays refused.
+        assert.deepEqual(
+          await app.command(id, command(keys[won])),
+          (results[won] as PromiseFulfilledResult<unknown>).value,
+        );
+        await assert.rejects(
+          app.command(id, command(keys[1 - won])),
+          /latest finished version/,
+        );
+        assert.equal(await charges(db), paidBefore + 1);
+      },
+    );
+
+    await t.test(
       "owned history pages beyond one page and rejects foreign cursors",
       async () => {
         const { db, catalog, app } = await fixture();
@@ -1357,7 +1435,7 @@ test("booklet application facade", async (t) => {
         const { db, catalog, app } = await fixture();
         const started = await app.start(start(catalog));
         await settle(db, started.runId, "failed");
-        // A Manager that reads late replies, as the live one does.
+        // A Manager that declares the optional late-reply inputs.
         await db.collection("orchestrators").updateOne(
           {},
           {
@@ -1388,6 +1466,74 @@ test("booklet application facade", async (t) => {
           late_reply_for: late.requestId,
           late_reply: late.text,
         });
+      },
+    );
+
+    await t.test(
+      "pendingLateReply is saved only while a late reply is pending",
+      async () => {
+        // The previous release rejects unknown production fields, so ordinary
+        // writes must not add this one or a rollback could not read the book.
+        const { db, catalog, app } = await fixture();
+        const { productionId, runId } = await app.start(start(catalog));
+        const lifecycle = bookletLifecycleV2(db, owner);
+        const raw = () =>
+          db
+            .collection("bookletProductions")
+            .findOne({ _id: productionId as never });
+        // Created, then saved by the paid start.
+        assert.equal("pendingLateReply" in (await raw())!, false);
+        await settle(db, runId, "failed");
+        await db.collection("orchestrators").updateOne(
+          {},
+          {
+            $set: {
+              "definition.inputs": ["late_reply_for", "late_reply"].map(
+                (name) => ({ name, kind: "text", required: false }),
+              ),
+            },
+          },
+        );
+        const late = { requestId: randomUUID(), text: "Make the fox orange." };
+        const flowId = await lifecycle.continue(
+          productionId,
+          randomUUID(),
+          late,
+        );
+        assert.deepEqual((await raw())!.pendingLateReply, { flowId, ...late });
+        const resumed = (await app.command(productionId, {
+          action: "resume",
+        })) as { runId: string };
+        // The admitted Run carries the reply, so the book's copy is removed.
+        assert.equal("pendingLateReply" in (await raw())!, false);
+        const job = await db
+          .collection("aiJobs")
+          .findOne({ "run.logicalId": resumed.runId, status: "queued" });
+        assert.deepEqual(job?.inputs, {
+          late_reply_for: late.requestId,
+          late_reply: late.text,
+        });
+        // A repeated resume finds the same Run without that copy.
+        assert.deepEqual(
+          await app.command(productionId, { action: "resume" }),
+          resumed,
+        );
+        await settle(db, resumed.runId, "failed");
+        // Records saved earlier with an empty value stay readable.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: productionId as never },
+            { $set: { pendingLateReply: null } },
+          );
+        assert.equal(
+          (await bookletRepositoryV2(db, owner).getProduction(productionId))
+            .pendingLateReply,
+          null,
+        );
+        // The next continuation without a late reply removes it.
+        await lifecycle.continue(productionId, randomUUID());
+        assert.equal("pendingLateReply" in (await raw())!, false);
       },
     );
 

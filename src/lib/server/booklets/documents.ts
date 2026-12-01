@@ -107,7 +107,8 @@ export const productionDocumentSchema = z.strictObject({
   sourceProductionId: id.nullable(),
   revisionChargeId: id.nullable().default(null),
   // Text typed after the last question expired, kept with the continuation flow
-  // it was committed with so resuming that flow still delivers it.
+  // it was committed with so resuming that flow still delivers it. Absent
+  // otherwise, with no default: a release without this field rejects it.
   pendingLateReply: z
     .strictObject({
       flowId: z.string().regex(/^[a-f0-9]{64}$/),
@@ -115,7 +116,7 @@ export const productionDocumentSchema = z.strictObject({
       text: z.string().min(1).max(2000),
     })
     .nullable()
-    .default(null),
+    .optional(),
   brief: briefSchema,
   creativeConfigSnapshot: creativeSnapshotSchema,
   lifecycleState: z.enum(["draft", "in-progress", "completed", "closed"]),

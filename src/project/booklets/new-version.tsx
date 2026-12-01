@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ExternalLink } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
@@ -68,6 +68,16 @@ export function useNewVersion(productionId: string) {
       setQuoting(false);
     }
   }
+
+  // Back from buying credits in the other tab: price and balance again.
+  useEffect(() => {
+    if (!quote || missing <= 0 || quoting || starting) return;
+    const onVisible = () => {
+      if (!document.hidden) void review(quote.change);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  });
 
   async function start() {
     if (!quote) return;
@@ -150,6 +160,9 @@ export function NewVersionQuote({
               <ExternalLink aria-hidden="true" />
             </a>
           </Button>
+          <p className="text-center text-supporting text-muted-foreground">
+            {t("ma44e0f91a667")}
+          </p>
         </>
       ) : (
         <div className="flex flex-wrap gap-2">
