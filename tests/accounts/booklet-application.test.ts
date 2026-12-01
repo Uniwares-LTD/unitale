@@ -912,6 +912,84 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
+      "R06: overlapping new versions with different keys charge only once",
+      // Fails instead of hanging if a request never reaches the gate below.
+      { timeout: 30_000 },
+      async () => {
+        const { db, catalog, app, id } = await finishedBook(60);
+        const command = (key: string) => ({
+          action: "start-version",
+          key,
+          catalogId: catalog.id,
+          revision: catalog.revision,
+          quoteHash: catalog.hash,
+          acceptedCredits: 20,
+          change: "Make the dragon blue.",
+        });
+        // Holds both requests just after the latest-version check, before
+        // either one creates its draft.
+        let waiting = 0;
+        let open!: () => void;
+        const bothChecked = new Promise<void>((resolve) => (open = resolve));
+        const bound = (target: object, key: PropertyKey) => {
+          const value = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        };
+        const gated = new Proxy(db, {
+          get(target, key) {
+            if (key !== "collection") return bound(target, key);
+            return (name: string) => {
+              const rows = target.collection(name);
+              if (name !== "bookletBooks") return rows;
+              return new Proxy(rows, {
+                get(books, method) {
+                  if (method !== "findOne") return bound(books, method);
+                  return async (...args: Parameters<typeof books.findOne>) => {
+                    const row = await books.findOne(...args);
+                    const projection = args[1]?.projection;
+                    if (projection?.title && projection.currentProductionId) {
+                      if (++waiting === 2) open();
+                      await bothChecked;
+                    }
+                    return row;
+                  };
+                },
+              });
+            };
+          },
+        });
+        const racing = bookletApplication(gated, owner, { types });
+        const paidBefore = await charges(db);
+        const keys = [randomUUID(), randomUUID()];
+        const results = await Promise.allSettled(
+          keys.map((key) => racing.command(id, command(key))),
+        );
+        assert.equal(waiting, 2);
+        assert.equal(await charges(db), paidBefore + 1);
+        assert.equal(
+          await db
+            .collection("bookletProductions")
+            .countDocuments({ sourceProductionId: id }),
+          1,
+        );
+        const won = results.findIndex((r) => r.status === "fulfilled");
+        const lost = results[1 - won];
+        assert.ok(won >= 0 && lost.status === "rejected");
+        assert.match(String(lost.reason), /latest finished version/);
+        // The winner's retry resumes its version; the other key stays refused.
+        assert.deepEqual(
+          await app.command(id, command(keys[won])),
+          (results[won] as PromiseFulfilledResult<unknown>).value,
+        );
+        await assert.rejects(
+          app.command(id, command(keys[1 - won])),
+          /latest finished version/,
+        );
+        assert.equal(await charges(db), paidBefore + 1);
+      },
+    );
+
+    await t.test(
       "owned history pages beyond one page and rejects foreign cursors",
       async () => {
         const { db, catalog, app } = await fixture();

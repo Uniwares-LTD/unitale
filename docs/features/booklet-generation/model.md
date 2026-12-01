@@ -520,6 +520,11 @@ way: releases before this field reject any production that contains it, even as
 still waiting for its Run. The text is user content and lives with the production,
 as `brief` does.
 
+A new version must name the book's current production as its source.
+`createProduction` checks this in the transaction that creates the draft and updates
+`currentProductionId`, so overlapping requests with different keys create one draft
+and one charge. A refused request may leave its queued order, which is never charged.
+
 `bookletReviewRequests` stores exact targets, group hash, presentation hash, Run,
 optional reuse source and applied decision identity. The returned bounded native
 form must be used unchanged. It uses the existing summary cards (up to 20 targets,
