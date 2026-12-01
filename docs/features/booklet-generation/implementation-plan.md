@@ -1462,8 +1462,9 @@ existing components, and new components are reusable. See
   successor Run carries those two inputs, the conversation shows the expired turn
   as answered with the typed text, and the `human_response` read returns it as
   `submitted` with `late: true`. The real Manager DSL still needs those start
-  variables and prompt logic (owner decision). Model unaffected: it reuses existing
-  Run inputs and adds no collection, field or index.
+  variables and prompt logic (owner decision). It adds one optional production
+  field, `pendingLateReply`, kept only until the Run is admitted (see the model
+  guide); it reuses existing Run inputs and adds no collection or index.
 - **Default package**: the `bookletSettings` row (see the model guide), read with the
   balance through `GET /api/booklets?section=default`. This preview predates the
   10C.2 editor.

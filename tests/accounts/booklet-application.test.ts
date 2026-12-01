@@ -1357,7 +1357,7 @@ test("booklet application facade", async (t) => {
         const { db, catalog, app } = await fixture();
         const started = await app.start(start(catalog));
         await settle(db, started.runId, "failed");
-        // A Manager that reads late replies, as the live one does.
+        // A Manager that declares the optional late-reply inputs.
         await db.collection("orchestrators").updateOne(
           {},
           {
@@ -1388,6 +1388,74 @@ test("booklet application facade", async (t) => {
           late_reply_for: late.requestId,
           late_reply: late.text,
         });
+      },
+    );
+
+    await t.test(
+      "pendingLateReply is saved only while a late reply is pending",
+      async () => {
+        // The previous release rejects unknown production fields, so ordinary
+        // writes must not add this one or a rollback could not read the book.
+        const { db, catalog, app } = await fixture();
+        const { productionId, runId } = await app.start(start(catalog));
+        const lifecycle = bookletLifecycleV2(db, owner);
+        const raw = () =>
+          db
+            .collection("bookletProductions")
+            .findOne({ _id: productionId as never });
+        // Created, then saved by the paid start.
+        assert.equal("pendingLateReply" in (await raw())!, false);
+        await settle(db, runId, "failed");
+        await db.collection("orchestrators").updateOne(
+          {},
+          {
+            $set: {
+              "definition.inputs": ["late_reply_for", "late_reply"].map(
+                (name) => ({ name, kind: "text", required: false }),
+              ),
+            },
+          },
+        );
+        const late = { requestId: randomUUID(), text: "Make the fox orange." };
+        const flowId = await lifecycle.continue(
+          productionId,
+          randomUUID(),
+          late,
+        );
+        assert.deepEqual((await raw())!.pendingLateReply, { flowId, ...late });
+        const resumed = (await app.command(productionId, {
+          action: "resume",
+        })) as { runId: string };
+        // The admitted Run carries the reply, so the book's copy is removed.
+        assert.equal("pendingLateReply" in (await raw())!, false);
+        const job = await db
+          .collection("aiJobs")
+          .findOne({ "run.logicalId": resumed.runId, status: "queued" });
+        assert.deepEqual(job?.inputs, {
+          late_reply_for: late.requestId,
+          late_reply: late.text,
+        });
+        // A repeated resume finds the same Run without that copy.
+        assert.deepEqual(
+          await app.command(productionId, { action: "resume" }),
+          resumed,
+        );
+        await settle(db, resumed.runId, "failed");
+        // Records saved earlier with an empty value stay readable.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: productionId as never },
+            { $set: { pendingLateReply: null } },
+          );
+        assert.equal(
+          (await bookletRepositoryV2(db, owner).getProduction(productionId))
+            .pendingLateReply,
+          null,
+        );
+        // The next continuation without a late reply removes it.
+        await lifecycle.continue(productionId, randomUUID());
+        assert.equal("pendingLateReply" in (await raw())!, false);
       },
     );
 

@@ -60,7 +60,6 @@
         "orderId": "order_external_001",
         "sourceProductionId": null,
         "revisionChargeId": null,
-        "pendingLateReply": null,
         "brief": {
           "idea": "A child follows a lantern trail.",
           "audience": "Ages 6 to 8",
@@ -551,7 +550,6 @@
       "orderId": "order_external_001",
       "sourceProductionId": null,
       "revisionChargeId": null,
-      "pendingLateReply": null,
       "brief": {
         "idea": "A child follows a lantern trail.",
         "audience": "Ages 6 to 8",

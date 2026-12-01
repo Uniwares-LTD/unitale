@@ -90,7 +90,8 @@ export function bookletLifecycleV2(
           )
             throw bookletConflict("Only unfinished production can continue.");
           // Saved with the flow, so a resume after a refused start keeps it.
-          live.pendingLateReply = lateReply ? { flowId, ...lateReply } : null;
+          if (lateReply) live.pendingLateReply = { flowId, ...lateReply };
+          else delete live.pendingLateReply;
           await c.save(live, live.version, session);
         },
       );
