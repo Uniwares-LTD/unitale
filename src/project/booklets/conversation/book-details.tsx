@@ -139,7 +139,8 @@ export function BookDetails({
           )}
           {view && (
             <>
-              {!view.completed && (
+              {/* Counts final page pictures, not approvals; zero says nothing. */}
+              {!view.completed && view.pages.accepted > 0 && (
                 <p className="text-supporting text-muted-foreground">
                   {t("m82f68bf17e33", {
                     accepted: view.pages.accepted,
