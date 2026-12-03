@@ -68,6 +68,7 @@ const adminStates: Record<string, string> = {
   "mcp-request": "Mcp request",
   "mcp-tool": "Mcp tool",
   "server-error": "Server error",
+  "request-cancelled": "Request cancelled",
   "browser-error": "Browser error",
   "unhandled-rejection": "Unhandled rejection",
   "route-error": "Route error",

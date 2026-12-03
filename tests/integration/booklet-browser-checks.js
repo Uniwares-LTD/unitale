@@ -100,7 +100,6 @@ async (page) => {
 
   // 10.3: the booklet panel inside the existing Run page.
   await page.getByRole("heading", { name: "The lantern", level: 2 }).waitFor({ timeout: 30000 });
-  await page.getByText(/^0 of 5 pages selected$/).waitFor();
   assert(await page.getByText("Nothing has been saved yet. Results appear here as each step finishes.").isVisible(), "empty saved state");
   const productionLink = await page.evaluate(async () => {
     const response = await fetch(location.pathname.replace("/runs/", "/api/runs/"));

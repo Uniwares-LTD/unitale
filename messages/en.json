@@ -619,7 +619,7 @@
     "m391e8b97689b": "Books aren’t available right now. Please try again later.",
     "m2625981f6078": "{pages} story pages and a cover, illustrated for your idea.",
     "me047ec3372f2": "{pages} story pages, illustrated for your idea.",
-    "mcc1d89950812": "Uses {credits} credits. You have {available}.",
+    "mcc1d89950812": "Uses {credits, plural, one {# credit} other {# credits}}. You have {available}.",
     "me079e4adcff9": "Your book is saved but hasn’t started yet. Try again shortly.",
     "m589bd2ada19a": "Review the latest quote before starting again.",
     "m06db853045c4": "You need {missing} more credits to start this book.",
