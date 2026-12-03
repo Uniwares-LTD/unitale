@@ -1829,14 +1829,12 @@ test("the same journey works in all four modes through the real tools", async (t
           ["restarted-again", "restarted"],
           ["restarted-clean", "clean"],
         ])
-          await db
-            .collection("bookletProductions")
-            .insertOne({
-              _id: id,
-              ownerId: who,
-              orderId: "order-" + id,
-              sourceProductionId: source,
-            } as never);
+          await db.collection("bookletProductions").insertOne({
+            _id: id,
+            ownerId: who,
+            orderId: "order-" + id,
+            sourceProductionId: source,
+          } as never);
         assert.deepEqual(
           await Promise.all(
             ["restarted", "restarted-again", "restarted-clean"].map((id) =>
