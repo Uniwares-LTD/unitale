@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { MongoClient, type Document } from "mongodb";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
-import { runtimeRecord } from "../../src/lib/log-policy";
+import { requestErrorOutcome, runtimeRecord } from "../../src/lib/log-policy";
 import {
   createRuntimeIndexes,
   writeRuntimeRecord,
@@ -151,6 +151,26 @@ test("admin reports retain sanitized runtime records and permanent audit with st
     await db
       .collection<Document & { _id: string }>("accountAccess")
       .insertOne({ _id: "suspended", role: "member", status: "suspended" });
+    // A cancelled page render (499, warn) stays visible in runtime logs but does
+    // not add to the 24-hour error count; a real server error (500) does.
+    const cancelled = requestErrorOutcome(
+      new Error("The destination stream closed early."),
+      "render",
+    );
+    for (let i = 0; i < 3; i++)
+      await writeRuntimeRecord(
+        db,
+        runtimeRecord(cancelled.event, { status: cancelled.status }),
+        500,
+      );
+    assert.equal(
+      await db.collection("runtimeLogs").countDocuments({
+        event: "request-cancelled",
+        status: 499,
+        severity: "warn",
+      }),
+      3,
+    );
     const dashboard = await readDashboard(db, actor);
     assert.deepEqual(dashboard, {
       profiles: 1,
