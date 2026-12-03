@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { runtimeRecord } from "../src/lib/log-policy";
+import { requestErrorOutcome, runtimeRecord } from "../src/lib/log-policy";
 import { RuntimeWriter } from "../src/lib/runtime-writer";
 
 test("runtime logs allowlist fields and derive severity without raw payloads", () => {
@@ -39,6 +39,33 @@ test("runtime logs allowlist fields and derive severity without raw payloads", (
     "requestId" in runtimeRecord("request", { requestId: "attacker-value" }),
     false,
   );
+});
+test("only a cancelled render stream leaves the server error count", () => {
+  const cancelled = new Error("The destination stream closed early.");
+  const outcome = requestErrorOutcome(cancelled, "render");
+  const record = runtimeRecord(outcome.event, { status: outcome.status });
+  assert.equal(record.event, "request-cancelled");
+  assert.equal(record.status, 499);
+  assert.equal(record.severity, "warn");
+  assert.equal(JSON.stringify(record).includes("destination"), false);
+
+  for (const [error, routeType] of [
+    [cancelled, "route"],
+    [cancelled, "action"],
+    [cancelled, "proxy"],
+    [new Error("The destination stream errored while writing data."), "render"],
+    [new Error("Query failed: The destination stream closed early."), "render"],
+    [new Error("aborted"), "render"],
+    ["The destination stream closed early.", "render"],
+    [undefined, "render"],
+  ] as const) {
+    const real = requestErrorOutcome(error, routeType);
+    assert.deepEqual(real, { event: "server-error", status: 500 });
+    assert.equal(
+      runtimeRecord(real.event, { status: real.status }).severity,
+      "error",
+    );
+  }
 });
 test("runtime delivery is bounded, drops excess and tolerates failed writes", async () => {
   const finishes: (() => void)[] = [];

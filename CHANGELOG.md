@@ -20,6 +20,12 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
 
 ### Changes
 
+- Page renders that the browser cancels ("The destination stream closed early.") are
+  now logged as `request-cancelled` with status 499 and `warn` severity, not as
+  `server-error` with status 500. They stay visible in runtime logs but no longer
+  add to the 24-hour error count. All other errors, including failed stream writes,
+  stay 500.
+
 - Optional **Built-in tool credentials** setting (Application settings → Runs) pins a
   built-in tool provider to one named Dify credential. Copying writes the credential
   ID into matching tool nodes, and registration refuses nodes bound to another
