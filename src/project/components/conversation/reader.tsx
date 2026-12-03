@@ -274,8 +274,9 @@ export function ConversationReader({
           {/* A pointer shortcut for the visible button below; keyboard and
               screen reader users use that button. */}
           <div
-            // A phone held sideways keeps the last line clear of the strip below.
-            className={`flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-muted/15 p-4 sm:px-8 sm:py-5 ${short ? "pb-6 sm:pb-6" : ""}`}
+            // A phone held sideways keeps the last line clear of the strip
+            // below and, with the header hidden, the pages clear of the close button.
+            className={`flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-muted/15 ${short ? `pt-4 pb-6 ${bare ? "px-16" : "px-4 sm:px-8"}` : "p-4 sm:px-8 sm:py-5"}`}
             dir={direction}
             onClick={(event) => {
               // Taps on a picture open it; other controls keep their own job.

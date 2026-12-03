@@ -1132,7 +1132,7 @@ test("booklet application facade", async (t) => {
         const paid = await charges(db);
         await assert.rejects(
           app.command(id, version()),
-          /Finish the page edit/,
+          /Wait until the work in progress/,
         );
         assert.equal(await charges(db), paid);
 

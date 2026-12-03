@@ -1512,9 +1512,7 @@ export function bookletApplication(
             book.currentProductionId === productionId &&
             (await changeLocks(p, book.currentProductionId)).version === "busy"
           )
-            throw bookletConflict(
-              "Finish the page edit before starting a new version.",
-            );
+            throw bookletConflict(busyBookMessage);
           // Only the latest finished version; a same-key retry resumes.
           if (
             p.lifecycleState !== "completed" ||

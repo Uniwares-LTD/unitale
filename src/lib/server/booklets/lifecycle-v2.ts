@@ -111,7 +111,7 @@ export function bookletLifecycleV2(
               );
             if (source?.lifecycleState !== "completed")
               throw bookletConflict(
-                "Finish the page edit before starting a new version.",
+                "Wait until the work in progress on this book finishes.",
               );
             // Write the book, as a page edit's start does, so the two
             // transactions conflict instead of both committing.

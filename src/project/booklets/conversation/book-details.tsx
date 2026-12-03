@@ -154,7 +154,13 @@ export function BookDetails({
               {/* #41: closed changes stay visible, disabled, with the reason. */}
               <RevisionGates
                 view={view}
-                pagesLocked={view.locks.pages ? t("m4023863988ff") : null}
+                pagesLocked={
+                  view.locks.pages === "busy"
+                    ? t("mba170f4811a0")
+                    : view.locks.pages
+                      ? t("m4023863988ff")
+                      : null
+                }
               />
               <BookletActions
                 view={view}
