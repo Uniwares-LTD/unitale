@@ -457,16 +457,28 @@ export function bookletApplication(
       );
     }
     if (newer) return { pages: "newer-version", version: "newer-version" };
-    return {
-      pages: null,
-      // A finished book back in progress is running a page edit.
-      version:
-        p.lifecycleState === "in-progress" && p.currentManifestRevisionId
-          ? "busy"
-          : null,
-    };
+    // A finished book back in progress is running a page edit, and any Run
+    // still working (or a saved step not yet started) is work on it too.
+    let working = false;
+    if (p.currentManifestRevisionId) {
+      const latest =
+        p.lifecycleState === "in-progress" ? null : await latestRun(p._id);
+      working =
+        p.lifecycleState === "in-progress" ||
+        (latest !== null &&
+          latest.status !== "succeeded" &&
+          !canStartNewAttempt(latest)) ||
+        (await unboundFlow(p.orderId)) !== null;
+    }
+    return working
+      ? { pages: "busy", version: "busy" }
+      : { pages: null, version: null };
   }
   const newerVersionMessage = "Only the latest finished version can be edited.";
+  const busyBookMessage =
+    "Wait until the work in progress on this book finishes.";
+  const lockMessage = (lock: BookletChangeLocks["pages"]) =>
+    lock === "busy" ? busyBookMessage : newerVersionMessage;
 
   // T1: the book is called by its approved story title once the outline is
   // accepted (or the story stage is locked); until then, by its idea text.
@@ -1422,10 +1434,10 @@ export function bookletApplication(
       switch (command.action) {
         case "quote-revision": {
           const p = await repo.getProduction(productionId);
-          if (
-            (await changeLocks(p, (await bookOf(p)).currentProductionId)).pages
-          )
-            throw bookletConflict(newerVersionMessage);
+          const lock = (
+            await changeLocks(p, (await bookOf(p)).currentProductionId)
+          ).pages;
+          if (lock) throw bookletConflict(lockMessage(lock));
           const quote = await lifecycle.quoteRevision(
             productionId,
             revisionRequest(command),
@@ -1446,13 +1458,25 @@ export function bookletApplication(
           );
           const prior = await existingRun(runKey, productionId);
           if (prior) return prior;
-          // After the replay check, so a same-key retry still resumes. The
+          // After the replay checks, so a same-key retry still resumes (also
+          // one whose step is saved but whose Run has not started). The
           // lifecycle transaction rechecks the latest version.
-          const p = await repo.getProduction(productionId);
-          if (
-            (await changeLocks(p, (await bookOf(p)).currentProductionId)).pages
-          )
-            throw bookletConflict(newerVersionMessage);
+          const saved = await db
+            .collection<{ _id: string }>("consumptionWorkflows")
+            .findOne(
+              {
+                _id: fingerprint([orderId, "revision", command.requestId]),
+                uid: actor.uid,
+              },
+              { projection: { _id: 1 } },
+            );
+          if (!saved) {
+            const p = await repo.getProduction(productionId);
+            const lock = (
+              await changeLocks(p, (await bookOf(p)).currentProductionId)
+            ).pages;
+            if (lock) throw bookletConflict(lockMessage(lock));
+          }
           const workflowId = await lifecycle.startRevision(
             productionId,
             revisionRequest(command),
@@ -1483,11 +1507,10 @@ export function bookletApplication(
             "booklet-start-production",
             command.key,
           ]);
-          // A page edit on this finished book is running (#41).
+          // A page edit or other work on this finished book is running (#41).
           if (
-            p.lifecycleState === "in-progress" &&
-            p.currentManifestRevisionId &&
-            book.currentProductionId === productionId
+            book.currentProductionId === productionId &&
+            (await changeLocks(p, book.currentProductionId)).version === "busy"
           )
             throw bookletConflict(
               "Finish the page edit before starting a new version.",

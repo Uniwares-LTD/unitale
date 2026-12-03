@@ -168,6 +168,7 @@ export function BookDetails({
               {(view.newVersion || (view.completed && view.locks.version)) && (
                 <NewVersionForm
                   productionId={view.productionId}
+                  closed={view.locks.version === "newer-version"}
                   locked={
                     view.locks.version === "newer-version"
                       ? t("m4023863988ff")

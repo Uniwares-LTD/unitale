@@ -178,7 +178,9 @@ export function BookChangeDock({
   }
 
   // #41: an older version keeps its controls, disabled, with the reason.
-  const locked = offered?.view.locks.pages === "newer-version";
+  // An older version is closed for good; a busy book only until its work ends.
+  const lock = offered?.view.locks.pages ?? null;
+  const locked = lock !== null;
   if (!offered || (!locked && !offered.page && !offered.view.newVersion))
     return null;
   const problemText: Record<Problem, string> = {
@@ -245,11 +247,13 @@ export function BookChangeDock({
         id="book-change-hint"
         className="text-supporting text-muted-foreground"
       >
-        {locked
+        {lock === "newer-version"
           ? t("m4023863988ff")
-          : editing
-            ? t("m8095a559649e")
-            : t("m2c9e3a1c3aee")}
+          : lock === "busy"
+            ? t("mba170f4811a0")
+            : editing
+              ? t("m8095a559649e")
+              : t("m2c9e3a1c3aee")}
       </p>
       {editing && offered.page && (
         <FieldSet>
@@ -341,34 +345,36 @@ export function BookChangeDock({
           )}
         </div>
       ) : null}
-      <Composer
-        id="book-change"
-        size="dock"
-        value={draft}
-        onChange={(value) => {
-          setDraft(value);
-          // A different change needs its own price.
-          if (quote && !unsent) setQuote(null);
-          if (version.quote) version.setQuote(null);
-        }}
-        onSend={() => void review()}
-        canSend={
-          !!text &&
-          !quoting &&
-          !version.quoting &&
-          !busy &&
-          !priced &&
-          (!editing || pages.length > 0)
-        }
-        pending={quoting || version.quoting}
-        readOnly={busy || !!unsent}
-        disabled={locked}
-        maxLength={2000}
-        label={editing ? t("m41055a5775ec") : t("m4b6fb10a0c65")}
-        describedBy="book-change-hint"
-        sendLabel={t("m070a6c308a8f")}
-        placeholder={editing ? t("m41055a5775ec") : t("m4b6fb10a0c65")}
-      />
+      {lock !== "newer-version" && (
+        <Composer
+          id="book-change"
+          size="dock"
+          value={draft}
+          onChange={(value) => {
+            setDraft(value);
+            // A different change needs its own price.
+            if (quote && !unsent) setQuote(null);
+            if (version.quote) version.setQuote(null);
+          }}
+          onSend={() => void review()}
+          canSend={
+            !!text &&
+            !quoting &&
+            !version.quoting &&
+            !busy &&
+            !priced &&
+            (!editing || pages.length > 0)
+          }
+          pending={quoting || version.quoting}
+          readOnly={busy || !!unsent}
+          disabled={locked}
+          maxLength={2000}
+          label={editing ? t("m41055a5775ec") : t("m4b6fb10a0c65")}
+          describedBy="book-change-hint"
+          sendLabel={t("m070a6c308a8f")}
+          placeholder={editing ? t("m41055a5775ec") : t("m4b6fb10a0c65")}
+        />
+      )}
     </ConversationDock>
   );
 }

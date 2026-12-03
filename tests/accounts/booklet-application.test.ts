@@ -1101,8 +1101,25 @@ test("booklet application facade", async (t) => {
             { $set: { currentManifestRevisionId: "manifest-1" } },
           );
         const editing = await app.view(id);
-        assert.deepEqual(editing.locks, { pages: null, version: "busy" });
+        assert.deepEqual(editing.locks, { pages: "busy", version: "busy" });
         assert.equal(editing.newVersion, false);
+        assert.deepEqual(editing.actions.revisions, []);
+        // Another page edit is refused in plain words, before any charge...
+        const another = { ...scope, requestId: randomUUID() };
+        await assert.rejects(
+          app.command(id, { action: "quote-revision", ...another }),
+          (error: unknown) =>
+            (error as { code?: string }).code === "BOOKLET_CONFLICT" &&
+            /Wait until the work in progress/.test((error as Error).message),
+        );
+        await assert.rejects(
+          app.command(id, { ...edit, ...another }),
+          (error: unknown) =>
+            (error as { code?: string }).code === "BOOKLET_CONFLICT" &&
+            /Wait until the work in progress/.test((error as Error).message),
+        );
+        // ...while a same-key retry of the running edit still resumes it.
+        assert.deepEqual(await app.command(id, edit), editRun);
         const version = (key = randomUUID()) => ({
           action: "start-version",
           key,

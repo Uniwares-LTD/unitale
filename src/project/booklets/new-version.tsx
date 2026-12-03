@@ -192,10 +192,13 @@ export function NewVersionQuote({
 export function NewVersionForm({
   productionId,
   locked = null,
+  closed = false,
 }: {
   productionId: string;
   /** #41: the reason a new version cannot start now; the form stays disabled. */
   locked?: string | null;
+  /** #41: closed for good (an older version): the reason without the input. */
+  closed?: boolean;
 }) {
   const t = useTranslations("ui");
   const state = useNewVersion(productionId);
@@ -218,25 +221,27 @@ export function NewVersionForm({
       </p>
       {state.problem && <Notice tone="error" title={state.problem} />}
       {!locked && <NewVersionQuote state={state} />}
-      <Composer
-        id="new-version-change"
-        size="entry"
-        value={draft}
-        onChange={(value) => {
-          setDraft(value);
-          if (state.quote) state.setQuote(null);
-        }}
-        onSend={() => void state.review(text)}
-        canSend={!locked && !!text && !state.quoting && !state.quote}
-        pending={state.quoting}
-        readOnly={state.starting}
-        disabled={!!locked}
-        maxLength={2000}
-        label={t("m4b6fb10a0c65")}
-        describedBy="new-version-hint"
-        sendLabel={t("m070a6c308a8f")}
-        placeholder={t("m4b6fb10a0c65")}
-      />
+      {!(locked && closed) && (
+        <Composer
+          id="new-version-change"
+          size="entry"
+          value={draft}
+          onChange={(value) => {
+            setDraft(value);
+            if (state.quote) state.setQuote(null);
+          }}
+          onSend={() => void state.review(text)}
+          canSend={!locked && !!text && !state.quoting && !state.quote}
+          pending={state.quoting}
+          readOnly={state.starting}
+          disabled={!!locked}
+          maxLength={2000}
+          label={t("m4b6fb10a0c65")}
+          describedBy="new-version-hint"
+          sendLabel={t("m070a6c308a8f")}
+          placeholder={t("m4b6fb10a0c65")}
+        />
+      )}
     </section>
   );
 }
