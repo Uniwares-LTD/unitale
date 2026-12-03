@@ -254,7 +254,7 @@ example `placeholder-review`, or `placeholder-reference` when a real creative or
 uses a placeholder as a reference, D3), the
 two modes, the settings version and `simulated`. The row is never edited. Older calls
 have no row and count as Real (D8). Any fake call marks its book version, even if its
-part was discarded, and a version that reuses its work inherits the mark. A fake result also needs its
+part was discarded, and a version started from it (`sourceProductionId`) or reusing its work inherits the mark. A fake result also needs its
 saved `resultPayload`, no `resultObservation`, and only `simulated:<row id>` as
 evidence, so it can never look like an observed provider result. Existing work,
 assessment, revision and asset shapes are unchanged. The example and both diagrams

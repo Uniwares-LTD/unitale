@@ -320,6 +320,26 @@ export async function evidenceStatus(
   const owned = { ownerId, productionId };
   if (await origins(db).findOne({ ...owned, simulated: true }, { session }))
     return "contains-fake";
+  // A new version started from a fake version inherits its mark (D8).
+  const production = await db
+    .collection<{ _id: string; sourceProductionId?: string | null }>(
+      "bookletProductions",
+    )
+    .findOne(
+      { _id: productionId, ownerId },
+      { session, projection: { sourceProductionId: 1 } },
+    );
+  if (
+    production?.sourceProductionId &&
+    (await evidenceStatus(
+      db,
+      ownerId,
+      production.sourceProductionId,
+      session,
+      seen,
+    )) === "contains-fake"
+  )
+    return "contains-fake";
   // Reused parts keep the version they came from, including through its own reuse.
   const reused = await db
     .collection<RevisionV2>("bookletRevisions")

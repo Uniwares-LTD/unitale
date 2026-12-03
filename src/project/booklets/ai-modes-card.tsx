@@ -301,8 +301,8 @@ export function AiModesCard({
             <>
               <p className="text-sm text-muted-foreground">
                 These book versions can’t be used as quality evidence. Neither
-                can any version that reuses their parts. Up to 20 are shown,
-                newest first.
+                can any version started from them or reusing their parts. Up to
+                20 are shown, newest first.
               </p>
               <Table>
                 <TableHeader>

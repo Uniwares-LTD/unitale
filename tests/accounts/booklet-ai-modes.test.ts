@@ -1822,6 +1822,29 @@ test("the same journey works in all four modes through the real tools", async (t
             "no-fake",
           ],
         );
+        // D8: "Start a new version" makes everything again, reusing nothing,
+        // yet a version started from fake work stays marked.
+        for (const [id, source] of [
+          ["restarted", "first"],
+          ["restarted-again", "restarted"],
+          ["restarted-clean", "clean"],
+        ])
+          await db
+            .collection("bookletProductions")
+            .insertOne({
+              _id: id,
+              ownerId: who,
+              orderId: "order-" + id,
+              sourceProductionId: source,
+            } as never);
+        assert.deepEqual(
+          await Promise.all(
+            ["restarted", "restarted-again", "restarted-clean"].map((id) =>
+              evidenceStatus(db, who, id),
+            ),
+          ),
+          ["contains-fake", "contains-fake", "no-fake"],
+        );
         assert.deepEqual(
           [...(await fakeProductions(db, who, ["second", "third", "clean"]))],
           ["second", "third"],
