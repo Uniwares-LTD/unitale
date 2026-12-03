@@ -608,11 +608,6 @@ export function bookletRepositoryV2(
             throw bookletConflict(
               "Only the latest finished version can start a new version.",
             );
-          // #41: a page edit that started after the caller's check wins.
-          if (source.lifecycleState !== "completed")
-            throw bookletConflict(
-              "Finish the page edit before starting a new version.",
-            );
         }
         // Source ownership was checked with the mixed reader above. V1 validation
         // supplies order/package/brief checks without interpreting a v2 predecessor.
