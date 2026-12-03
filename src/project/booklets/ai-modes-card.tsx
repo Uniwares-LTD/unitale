@@ -44,13 +44,7 @@ const modes = z.object({
 });
 const savedModes: z.ZodType<AiModesAdminView> = z.object({
   modes: modes.nullable(),
-  reason: z.enum([
-    "production",
-    "saved",
-    "default",
-    "invalid",
-    "environment",
-  ]),
+  reason: z.enum(["production", "saved", "default", "invalid", "environment"]),
   fakeAllowed: z.boolean(),
   version: z.string(),
   stored: modes.nullable(),
