@@ -10,18 +10,18 @@ authorizes a deployment, a Dify change, a migration, a published package or AI s
 
 ## Creator journey (#41, section 3)
 
-| Item | Decision | When |
-| --- | --- | --- |
-| `T1` book title | Use the approved outline's story title. Fall back to the idea text until one exists. | Before launch |
-| `L1` phone Library frame | `/books` uses the full app header with account, credits and language. | Before launch |
-| Page edit and new version at once | Block one while the other is in progress. Only the latest finished version can be edited or start a new version. | Before launch |
-| `U2` Back with a dialog open | Back closes the Reader or Book details dialog. | Before launch |
-| `R4` landscape phone Book View | Hide the header and footer on short landscape screens, with a tap to show them. No new layout. | Before launch |
-| `L4` Library status | Book cards distinguish "needs your answer" from "working". | Before launch |
-| `R3` whole-book PDF | Deferred. Per-picture downloads remain. | After launch |
-| Tier 2 extras | The 3D mascot and the photo and voice composer buttons are deferred. Sync the accepted dark-mode border tokens back to `unitale-design`. | After launch / before launch |
-| Unpaid new version after a reload | Not needed now. Behaviour stays as it is. | Not planned |
-| Stale prototype document | `docs/features/book-reedit-prototype.md` is not on `main`. The item is dropped. | Closed |
+| Item                              | Decision                                                                                                                                 | When                         |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `T1` book title                   | Use the approved outline's story title. Fall back to the idea text until one exists.                                                     | Before launch                |
+| `L1` phone Library frame          | `/books` uses the full app header with account, credits and language.                                                                    | Before launch                |
+| Page edit and new version at once | Block one while the other is in progress. Only the latest finished version can be edited or start a new version.                         | Before launch                |
+| `U2` Back with a dialog open      | Back closes the Reader or Book details dialog.                                                                                           | Before launch                |
+| `R4` landscape phone Book View    | Hide the header and footer on short landscape screens, with a tap to show them. No new layout.                                           | Before launch                |
+| `L4` Library status               | Book cards distinguish "needs your answer" from "working".                                                                               | Before launch                |
+| `R3` whole-book PDF               | Deferred. Per-picture downloads remain.                                                                                                  | After launch                 |
+| Tier 2 extras                     | The 3D mascot and the photo and voice composer buttons are deferred. Sync the accepted dark-mode border tokens back to `unitale-design`. | After launch / before launch |
+| Unpaid new version after a reload | Not needed now. Behaviour stays as it is.                                                                                                | Not planned                  |
+| Stale prototype document          | `docs/features/book-reedit-prototype.md` is not on `main`. The item is dropped.                                                          | Closed                       |
 
 Dify Manager prompt alignment is a live check on staging, not a decision. It stays open on #41.
 
@@ -37,12 +37,12 @@ Dify Manager prompt alignment is a live check on staging, not a decision. It sta
 
 Starting revision values, accepted for now and to be replaced by the result of #64:
 
-| Stage | Included | Extra price |
-| --- | --- | --- |
-| Story | 2 revision rounds | 1 credit per round |
-| Style | 1 change | 2 credits per affected style sample |
-| Character or location | 1 change each | 2 credits per reference image |
-| Page | 3 page edits | 2 credits per page |
+| Stage                 | Included          | Extra price                         |
+| --------------------- | ----------------- | ----------------------------------- |
+| Story                 | 2 revision rounds | 1 credit per round                  |
+| Style                 | 1 change          | 2 credits per affected style sample |
+| Character or location | 1 change each     | 2 credits per reference image       |
+| Page                  | 3 page edits      | 2 credits per page                  |
 
 The extra prices assume one credit is worth about US$0.05. That figure comes from the
 example credit pack in the [payments guide](../../payments.md) and is not a decision.
@@ -54,20 +54,20 @@ and the [R01 rule](prd.md#r01--configurable-creation) of no predefined launch pa
 Issue #59's decision card proposed D1–D12. The rows in bold differ from its
 recommendations. D8 and D12 include changes made after the code check below.
 
-| ID | Decision |
-| --- | --- |
-| **D1** | **Keep the Manager's real `decide` call for now.** Replacing it with fixed rules is revisited only if its measured cost matters. |
-| **D2** | Not needed, because D1 keeps the real call. |
-| D3 | Real creative calls and real picture edits may use placeholders as references. Placeholders never go to the Reviewer. |
-| **D4** | **A missing setting means Real/Real**, which is today's behaviour. Staging does not pause for a missing setting. The card's pause while the new Manager is re-registered still applies. |
-| D5 | Production ignores a saved Fake setting, uses Real and warns administrators. |
-| D6 | Any active administrator can change the switches. |
-| D7 | The Fake warning shows at the top of `/admin/booklets`. |
-| **D8** | **A part with no mode record counts as Real.** A book version counts as containing fake work once any fake part was used in it, permanently, and a new version started from it inherits that. No rule restricts real reviews of older pictures. Books made before mode records exist are not acceptance or cost evidence on an environment that has run `DIFY_MODE=fake`. |
-| D9 | A review that includes both real and fake pictures gets one synthetic pass for the whole call. |
-| D10 | Placeholder download names start with `TEST-`. |
-| D11 | The Manager's internal counts and timing may differ in Fake. Customer credits, charges and limits stay identical. |
-| **D12** | **No rollback block is built.** Mode records are stored in their own collection, apart from existing records, so that an older release can still open every book. The limit is noted in the staging runbook. |
+| ID      | Decision                                                                                                                                                                                                                                                                                                                                                                  |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **D1**  | **Keep the Manager's real `decide` call for now.** Replacing it with fixed rules is revisited only if its measured cost matters.                                                                                                                                                                                                                                          |
+| **D2**  | Not needed, because D1 keeps the real call.                                                                                                                                                                                                                                                                                                                               |
+| D3      | Real creative calls and real picture edits may use placeholders as references. Placeholders never go to the Reviewer.                                                                                                                                                                                                                                                     |
+| **D4**  | **A missing setting means Real/Real**, which is today's behaviour. Staging does not pause for a missing setting. The card's pause while the new Manager is re-registered still applies.                                                                                                                                                                                   |
+| D5      | Production ignores a saved Fake setting, uses Real and warns administrators.                                                                                                                                                                                                                                                                                              |
+| D6      | Any active administrator can change the switches.                                                                                                                                                                                                                                                                                                                         |
+| D7      | The Fake warning shows at the top of `/admin/booklets`.                                                                                                                                                                                                                                                                                                                   |
+| **D8**  | **A part with no mode record counts as Real.** A book version counts as containing fake work once any fake part was used in it, permanently, and a new version started from it inherits that. No rule restricts real reviews of older pictures. Books made before mode records exist are not acceptance or cost evidence on an environment that has run `DIFY_MODE=fake`. |
+| D9      | A review that includes both real and fake pictures gets one synthetic pass for the whole call.                                                                                                                                                                                                                                                                            |
+| D10     | Placeholder download names start with `TEST-`.                                                                                                                                                                                                                                                                                                                            |
+| D11     | The Manager's internal counts and timing may differ in Fake. Customer credits, charges and limits stay identical.                                                                                                                                                                                                                                                         |
+| **D12** | **No rollback block is built.** Mode records are stored in their own collection, apart from existing records, so that an older release can still open every book. The limit is noted in the staging runbook.                                                                                                                                                              |
 
 ### Consequences
 
