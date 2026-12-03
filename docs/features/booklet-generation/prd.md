@@ -254,3 +254,7 @@ permission to invent launch configuration.
 The [readiness register](workflow-design.md#implementation-readiness-audit) maps each
 A01-A22 resolution to its contract and required proof. Selected design decisions do
 not establish runtime compatibility or authorize implementation.
+
+The [pre-launch decisions](prelaunch-decisions.md) record the creator-journey choices,
+starting revision values and Real/Fake test-mode decisions accepted on 2026-12-03
+(issues #41 and #59). Launch package sizes and prices stay open in issue #64.
