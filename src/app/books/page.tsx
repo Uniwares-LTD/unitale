@@ -46,6 +46,8 @@ export default async function Page({
     const cover = conversation.reader?.pages[0];
     books.push({
       ...row,
+      // T1: the approved story title once one exists, else the idea text.
+      title: conversation.title,
       completed: conversation.completed,
       paused: conversationPaused(conversation),
       cover: cover

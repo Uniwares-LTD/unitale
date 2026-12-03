@@ -990,6 +990,85 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
+      "T1: the approved story title replaces the idea text",
+      async () => {
+        const { db, app, id } = await finishedBook(30);
+        const p = await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never });
+        const concept = {
+          _id: "rev-concept" as never,
+          documentVersion: 2,
+          ownerId: owner.uid,
+          productionId: id,
+          artifactId: "concept",
+          subjectId: "book",
+          kind: "concept",
+          ordinal: 1,
+          content: {
+            kind: "concept",
+            title: "The Lighthouse Fox",
+            premise: "A fox keeps a lighthouse.",
+            audience: "Children",
+            tone: "Warm",
+            constraints: [],
+          },
+          sources: [],
+          assets: [],
+          provenance: { operationId: "op", runId: "run", evidenceIds: [] },
+          contentHash: "a".repeat(64),
+          createdAt: new Date(),
+        };
+        await db.collection("bookletRevisions").insertOne(concept);
+        const book = (outline: string | null) => ({
+          id: "book",
+          kind: "book",
+          label: "Book",
+          pageRole: null,
+          artifacts: [
+            {
+              id: "concept",
+              kind: "concept",
+              currentRevisionId: "rev-concept",
+              acceptedRevisionId: "rev-concept",
+            },
+            {
+              id: "outline",
+              kind: "outline",
+              currentRevisionId: outline,
+              acceptedRevisionId: outline,
+            },
+          ],
+        });
+        // An accepted concept alone is not an approved story yet.
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              "stageLocks.story": null,
+              subjects: [book(null), ...p!.subjects],
+            },
+          },
+        );
+        assert.equal((await app.view(id)).title, "The lantern");
+        assert.equal((await app.conversation(id)).title, "The lantern");
+        // Once the outline is accepted, the story title names the book.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: id as never },
+            { $set: { subjects: [book("rev-outline"), ...p!.subjects] } },
+          );
+        assert.equal((await app.view(id)).title, "The Lighthouse Fox");
+        assert.equal((await app.conversation(id)).title, "The Lighthouse Fox");
+        // The stored title (library search) is unchanged.
+        assert.deepEqual((await app.picker()).rows, [
+          { id, title: "The lantern" },
+        ]);
+      },
+    );
+
+    await t.test(
       "owned history pages beyond one page and rejects foreign cursors",
       async () => {
         const { db, catalog, app } = await fixture();

@@ -413,6 +413,29 @@ export function bookletApplication(
     );
   }
 
+  // T1: the book is called by its approved story title once the outline is
+  // accepted (or the story stage is locked); until then, by its idea text.
+  async function displayTitle(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+    stored: string,
+  ) {
+    const artifacts = p.subjects
+      .filter((s) => s.kind === "book")
+      .flatMap((s) => s.artifacts);
+    const concept = artifacts.find((a) => a.kind === "concept");
+    const approved =
+      Boolean(p.stageLocks.story) ||
+      artifacts.some((a) => a.kind === "outline" && a.acceptedRevisionId);
+    if (!concept?.acceptedRevisionId || !approved) return stored;
+    const { content } = await repo.getRevision(
+      p._id,
+      concept.acceptedRevisionId,
+    );
+    return content.kind === "concept" && content.title.trim()
+      ? content.title.trim()
+      : stored;
+  }
+
   /** Advisory eligibility for the UI. Commands remain authoritative. */
   async function availableActions(
     p: Awaited<ReturnType<typeof repo.getProduction>>,
@@ -1157,7 +1180,7 @@ export function bookletApplication(
       return {
         productionId,
         bookletId: p.bookletId,
-        title: book.title,
+        title: await displayTitle(p, book.title),
         state: p.lifecycleState,
         version: p.version,
         expiresAt: p.expiresAt?.toISOString() ?? null,
@@ -1623,7 +1646,7 @@ export function bookletApplication(
       }
       return {
         productionId,
-        title: book.title,
+        title: await displayTitle(p, book.title),
         idea: p.brief.idea,
         language: p.brief.language.tag,
         state: p.lifecycleState,
