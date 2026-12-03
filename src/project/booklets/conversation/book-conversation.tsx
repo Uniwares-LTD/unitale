@@ -474,8 +474,9 @@ export function BookConversation({
   }
 
   return (
-    // The focused frame supplies Back and the theme toggle; the page owns its h1.
-    <div className="mx-auto flex min-h-[calc(100svh-6rem)] w-full max-w-3xl flex-col">
+    // The full app header (h-20) and the main padding (py-10, sm:py-12) sit
+    // around the page; the page owns its h1.
+    <div className="mx-auto flex min-h-[calc(100svh-10rem)] w-full max-w-3xl flex-col sm:min-h-[calc(100svh-11rem)]">
       <h1
         dir="auto"
         className="mb-2 font-heading text-section-title [overflow-wrap:anywhere]"
