@@ -42,8 +42,8 @@ to Fake, the app finishes the specialist step itself at dispatch:
    `executionLocator {simulatedCallId}` for a simulated review and to retain a placeholder
    output without `nativeFile`.
 
-The manifest hash and size are updated. `packageVersion` stays `0.2.0` until the
-maintainers approve a number (the spec proposes `0.3.0`). Nothing is imported into Dify or
+The manifest hash and size are updated, and `packageVersion` is `0.3.0` because the
+Manager's context and dispatch contract changed. Nothing is imported into Dify or
 published; `tests/accounts/booklet-ai-modes.test.ts` runs the real Code nodes for both paths.
 
 ## Configuration and limits
