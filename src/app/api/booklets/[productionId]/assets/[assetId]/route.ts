@@ -25,6 +25,7 @@ export async function GET(
         "Content-Disposition": pictureDisposition(
           new URL(request.url).searchParams.get("download"),
           original.mime,
+          original.simulated,
         ),
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",

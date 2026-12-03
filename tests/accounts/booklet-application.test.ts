@@ -563,12 +563,14 @@ test("booklet application facade", async (t) => {
           "pages",
           "predecessorId",
           "productionId",
+          "simulated",
           "stages",
           "state",
           "subjects",
           "title",
           "version",
         ]);
+        assert.equal(view.simulated, false);
         assert.equal(JSON.stringify(view).includes("lantern learns"), false);
         assert.deepEqual(view.pages, { accepted: 1, total: 5 });
         assert.equal(view.state, "in-progress");

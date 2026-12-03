@@ -48,6 +48,7 @@ export default async function Page({
       ...row,
       completed: conversation.completed,
       paused: conversationPaused(conversation),
+      simulated: conversation.simulated,
       cover: cover
         ? `/api/booklets/${encodeURIComponent(row.id)}/assets/${encodeURIComponent(cover.assetId)}`
         : null,

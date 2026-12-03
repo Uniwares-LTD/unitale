@@ -37,6 +37,9 @@ import {
   bookletAssessmentV2Schema,
 } from "../../../project/booklets/contracts-v2";
 import { assetIdentitySchema } from "../../../project/booklets/contracts";
+import { readAiModes } from "./ai-modes";
+import { hasTrustedResult, readCallOrigin } from "./call-origins";
+import { renderPlaceholder } from "./placeholder";
 
 const count = z.number().int().nonnegative().safe();
 const input = z.strictObject({
@@ -174,8 +177,11 @@ export function createBookletMcpToolsV2(
       "context",
       "Read owned Manager facts and configured suite identity. Follow document references for complete bodies; dispatch remains gated by application safeguards.",
       async (raw, s) => {
-        z.strictObject({}).parse(raw);
+        const { aiModeProtocol } = z
+          .strictObject({ aiModeProtocol: z.literal(1).optional() })
+          .parse(raw);
         const binding = await readBookletSuiteV2(s.db, s.production, s.job);
+        const aiModes = await readAiModes(s.db);
         const owned = { ownerId: s.actor.uid, productionId: s.production._id };
         const currentIds = s.production.subjects.flatMap((subject) =>
           subject.artifacts.flatMap((artifact) =>
@@ -474,8 +480,13 @@ export function createBookletMcpToolsV2(
         const costs = await bookletNativeCostsV2(s.db, s.production);
         const execution = await bookletRunBoundsV2(s.db, s.production);
         const textLimit = s.production.creativeConfigSnapshot.execution.maxTextCalls;
-        const canDispatch = s.production.lifecycleState === "in-progress" && workAttempts.paidLlm < textLimit && !costs.overCeiling && !execution.overLimit;
-        const canDispatchImage = s.production.lifecycleState === "in-progress" && workAttempts.paidImage < s.production.creativeConfigSnapshot.execution.maxImageCalls &&
+        // The next AI step would be refused, so pause instead of reasoning about it.
+        const modes = aiModes.modes;
+        const blocked = (mode: "text" | "image") =>
+          !modes || (modes[mode] === "fake" && aiModeProtocol !== 1);
+        const withinBounds = s.production.lifecycleState === "in-progress" && workAttempts.paidLlm < textLimit && !costs.overCeiling && !execution.overLimit;
+        const canDispatch = withinBounds && !blocked("text");
+        const canDispatchImage = !blocked("image") && s.production.lifecycleState === "in-progress" && workAttempts.paidImage < s.production.creativeConfigSnapshot.execution.maxImageCalls &&
           !costs.overCeiling && !execution.overLimit;
         const facts = {
           productionId: s.production._id,
@@ -512,6 +523,8 @@ export function createBookletMcpToolsV2(
           assessmentsComplete: assessmentFacts.length === assessments.length,
           manifestReview,
           acceptanceReview,
+          // Each dispatch rechecks the modes; this read never decides a source.
+          ...(aiModeProtocol ? { aiModes: { protocol: aiModeProtocol, modes } } : {}),
           corrections: correctionFacts,
           correctionsComplete:
             workFacts.length === work.length &&
@@ -519,7 +532,7 @@ export function createBookletMcpToolsV2(
           usage: {
             canDispatch,
             canDispatchImage,
-            reason: canDispatch ? null : "production_usage_bound_reached",
+            reason: canDispatch ? null : withinBounds ? "ai_modes_unavailable" : "production_usage_bound_reached",
             workAttempts,
             costs,
             execution,
@@ -579,25 +592,35 @@ export function createBookletMcpToolsV2(
       async (raw, s) => {
         const request = z.strictObject({
           assessment: bookletAssessmentV2Schema,
-          executionLocator: z.strictObject({
-            runId: id,
-            nodeId: z.literal("child-quality-reviewer"),
-            executionId: id,
-          }),
+          executionLocator: z.union([
+            z.strictObject({
+              runId: id,
+              nodeId: z.literal("child-quality-reviewer"),
+              executionId: id,
+            }),
+            // A simulated review has no native execution, only its own call.
+            z.strictObject({ simulatedCallId: id }),
+          ]),
           fence: count,
         }).parse(raw);
+        const locator = request.executionLocator;
         const candidates = await s.db.collection<WorkV2>("bookletWork").find({
           ownerId: s.actor.uid, productionId: s.production._id,
           service: "quality-reviewer", status: { $in: ["succeeded", "partial"] },
-          "resultObservation.runId": request.executionLocator.runId,
-          "resultObservation.nodeId": request.executionLocator.nodeId,
-          "resultObservation.executionId": request.executionLocator.executionId,
+          ...("simulatedCallId" in locator ? { callId: locator.simulatedCallId } : {
+            "resultObservation.runId": locator.runId,
+            "resultObservation.nodeId": locator.nodeId,
+            "resultObservation.executionId": locator.executionId,
+          }),
         }).limit(2).toArray();
         if (candidates.length !== 1 || candidates[0].requestPayload === undefined)
           throw bookletConflict("An unambiguous retained Reviewer execution is required.");
         const work = candidates[0];
+        const simulated = (await readCallOrigin(s.db, work))?.simulated ?? false;
+        if (simulated !== "simulatedCallId" in locator)
+          throw bookletConflict("The review locator differs from its recorded source.");
         const parent = await s.db.collection<AiJob>("aiJobs").findOne({
-          _id: work.runId, uid: s.actor.uid, runId: request.executionLocator.runId,
+          _id: work.runId, uid: s.actor.uid, ...("simulatedCallId" in locator ? {} : { runId: locator.runId }),
           "run.target.adapter": "booklet", "run.target.version": "2", "run.target.id": s.production._id,
         });
         if (!parent) throw bookletMissing();
@@ -667,18 +690,23 @@ export function createBookletMcpToolsV2(
     ),
     tool(
       "retain_original",
-      "Retain one exact observed native image output using the restricted Dify downloader and existing original-byte store. Storage retries never regenerate.",
+      "Retain one exact observed native image output using the restricted Dify downloader and existing original-byte store, or draw one simulated output's labelled placeholder. Storage retries never regenerate.",
       async (raw, s) => {
-        const request = z.strictObject({ callId: id, outputKey: id, nativeFile: z.json(), fence: count }).parse(raw);
+        const request = z.strictObject({ callId: id, outputKey: id, nativeFile: z.json().optional(), fence: count }).parse(raw);
         const repo = bookletRepositoryV2(s.db, s.actor, undefined, { atomicMutations: true });
         const work = await repo.getWork(s.production._id, request.callId);
         const result = z.object({ items: z.array(z.object({ outputs: z.array(z.object({
-          outputKey: id, nativeFile: z.json(),
+          outputKey: id, nativeFile: z.json().optional(),
+          placeholder: z.strictObject({ version: z.literal(1), output: count }).optional(),
         })) })).length(1) }).safeParse(work.resultPayload);
+        const simulated = (await readCallOrigin(s.db, work))?.simulated ?? false;
         const selected = result.success ? result.data.items[0].outputs.filter((output) => output.outputKey === request.outputKey) : [];
         if (work.service !== "image-executor" || work.operation !== "generate" || work.category !== "paidImage" ||
-          !["succeeded", "partial"].includes(work.status) || !work.resultObservation || selected.length !== 1 ||
-          fingerprint(selected[0].nativeFile) !== fingerprint(request.nativeFile))
+          !["succeeded", "partial"].includes(work.status) || !await hasTrustedResult(s.db, work) || selected.length !== 1 ||
+          (simulated
+            ? request.nativeFile !== undefined || !selected[0].placeholder
+            : request.nativeFile === undefined || selected[0].nativeFile === undefined ||
+              fingerprint(selected[0].nativeFile) !== fingerprint(request.nativeFile)))
           throw bookletConflict("Retain only the exact observed native image output.");
         const m = await mutation(s, "refreshFence", request, request.fence);
         const receipt = await repo.refreshFence(s.production._id, m);
@@ -688,18 +716,27 @@ export function createBookletMcpToolsV2(
           _id: assetId as never, ownerId: s.actor.uid, productionId: s.production._id, state: "ready", originalAssetId: null,
         });
         if (prior) return { asset: (await media.read(s.production._id, assetId)).asset, fence: receipt.fence };
-        const file = z.object({ type: z.literal("image"), transfer_method: z.literal("tool_file"),
-          related_id: z.string().uuid(), url: z.string().max(2048),
-        }).parse(request.nativeFile);
-        const config = parseDifyConfig(process.env);
-        if (config.mode !== "live") throw bookletConflict("Native original download configuration is unavailable.");
-        const bytes = await downloadProviderImage(file, config.baseUrl, 8 * 1024 * 1024);
-        s.signal.throwIfAborted();
         const payload = z.object({ items: z.array(z.object({ input: z.object({ prepared: z.object({
-          settings: z.object({ format: z.enum(["png", "jpeg", "webp"]) }),
+          settings: z.object({ format: z.enum(["png", "jpeg", "webp"]),
+            canvas: z.object({ width: z.number().int().positive(), height: z.number().int().positive() }).optional(),
+          }),
         }) }) })).length(1) }).parse(work.requestPayload);
+        const { format, canvas } = payload.items[0].input.prepared.settings;
+        let bytes: Buffer;
+        if (simulated) {
+          if (!canvas) throw bookletConflict("The prepared picture size is unavailable.");
+          bytes = await renderPlaceholder({ callId: work.callId, output: selected[0].placeholder!.output, ...canvas, format });
+        } else {
+          const file = z.object({ type: z.literal("image"), transfer_method: z.literal("tool_file"),
+            related_id: z.string().uuid(), url: z.string().max(2048),
+          }).parse(request.nativeFile);
+          const config = parseDifyConfig(process.env);
+          if (config.mode !== "live") throw bookletConflict("Native original download configuration is unavailable.");
+          bytes = await downloadProviderImage(file, config.baseUrl, 8 * 1024 * 1024);
+        }
+        s.signal.throwIfAborted();
         const asset = await media.retainOriginal(s.production._id, { operationId: work.callId,
-          outputKey: request.outputKey, mime: `image/${payload.items[0].input.prepared.settings.format}`,
+          outputKey: request.outputKey, mime: `image/${format}`,
           sha256: createHash("sha256").update(bytes).digest("hex"),
         }, bytes);
         return { asset, fence: receipt.fence };
@@ -1005,6 +1042,8 @@ export function createBookletMcpToolsV2(
           }), z.strictObject({
             action: z.literal("dispatch"), callId: id,
             requestHash: z.string().regex(/^[a-f0-9]{64}$/), fence: count,
+            // Only a Manager that skips the provider for a simulated step sends this.
+            aiModeProtocol: z.literal(1).optional(),
           })])
           .parse(raw);
         if (request.action === "dispatch") {
@@ -1020,7 +1059,15 @@ export function createBookletMcpToolsV2(
           const m = await mutation(s, "dispatchWork", request, request.fence);
           const receipt = await repo.dispatchWork(s.production._id, {
             ...m, callId: request.callId, requestHash: request.requestHash,
+            ...(request.aiModeProtocol ? { aiModeProtocol: request.aiModeProtocol } : {}),
           });
+          // Read what dispatch saved, so a repeat after a switch answers the same.
+          if ((await readCallOrigin(s.db, work))?.simulated) {
+            const saved = await repo.getWork(s.production._id, request.callId);
+            if (!await hasTrustedResult(s.db, saved)) throw bookletConflict("The simulated result is unavailable.");
+            return { callId: request.callId, requestHash: request.requestHash, status: saved.status,
+              simulated: true, result: saved.resultPayload, fence: receipt.fence };
+          }
           return { callId: request.callId, requestHash: request.requestHash, status: "dispatching", fence: receipt.fence };
         }
         const {

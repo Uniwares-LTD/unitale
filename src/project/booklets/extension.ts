@@ -15,6 +15,7 @@ export const bookletsExtension = defineExtension({
       "bookletAssessments",
       "bookletAcceptances",
       "bookletSettings",
+      "bookletCallOrigins",
     ],
   },
   // The conversation entry and pages use Unibase's focused frame (Back and

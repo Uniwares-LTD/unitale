@@ -853,6 +853,20 @@
         "observed_review_v2"
       ]
     },
+    "callOrigin": {
+      "_id": "92c1939ac13a288367bdc3f3ab5c6bc3921b879a285ab9e36c0f31829e7a7d0e",
+      "ownerId": "owner_demo",
+      "productionId": "production_v2_example",
+      "callId": "review_v2_example",
+      "requestHash": "d7c47e951891055ee5818b5b6e52bc4b386e8fd4ebc67c09faca5602f11aeac7",
+      "source": "real",
+      "reason": "mode",
+      "textMode": "real",
+      "imageMode": "real",
+      "modeVersion": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "simulated": false,
+      "createdAt": "2026-11-07T09:00:00.000Z"
+    },
     "acceptance": {
       "documentVersion": 2,
       "ownerId": "owner_demo",

@@ -247,6 +247,19 @@ review-request/runDecisions fields are reused for human correlation; no new huma
 response collection or fabricated decision is introduced. No workflow is activated.
 The existing v1 service descriptions below retain their version-1 scope.
 
+Issue 59 (local only; decisions D1-D12 approved) adds `bookletCallOrigins` and the
+index-only migration `booklets:0005-call-origins`. Each specialist call gets one row,
+written in its dispatch transaction: `source` (`real` or `fake`), why it was chosen (for
+example `placeholder-review`, or `placeholder-reference` when a real creative or edit call
+uses a placeholder as a reference, D3), the
+two modes, the settings version and `simulated`. The row is never edited. Older calls
+have no row and count as Real (D8). Any fake call marks its book version, even if its
+part was discarded, and a version that reuses its work inherits the mark. A fake result also needs its
+saved `resultPayload`, no `resultObservation`, and only `simulated:<row id>` as
+evidence, so it can never look like an observed provider result. Existing work,
+assessment, revision and asset shapes are unchanged. The example and both diagrams
+include the new row.
+
 ## Outcome
 
 The accepted model uses a **production document with an embedded content index**.
@@ -623,6 +636,14 @@ also shows these internal collections:
   Orders already saved keep their accepted terms. The row has no creative, order or
   billing state. Its shape is unchanged, and it remains outside both Mermaid
   diagrams and the booklet document example.
+  Issue 59 (local only) adds a second row, `{_id: "ai-modes", text, image, updatedAt}`,
+  with `real` or `fake` for each mode. `src/lib/server/booklets/ai-modes.ts` applies it
+  to the next specialist call. Production always uses Real and refuses to save Fake.
+  A missing row means Real/Real (D4). Fake is allowed only when the original `APP_ENV`
+  is exactly `local` or `staging`. A saved Fake in an unknown environment, or an invalid
+  row, stops new AI calls. Any active admin can change it; stale edits fail, and each change is
+  saved with a `booklet-ai-modes-updated` audit event. Like the default package row, it
+  holds no creative, order or billing state, so it stays outside the diagrams and example.
 - `bookletWorkflowPolicies`: a unique execution profile/revision and orchestrator/
   configuration-revision binding to `reviewer {id, revision, publicationId}`.
   Trusted T19/T20 integration owns publication verification and immutable provisioning;

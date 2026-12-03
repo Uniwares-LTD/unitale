@@ -2303,3 +2303,18 @@ unchanged. Existing local user books are preserved; sample books are additive.
 Physical phones, assistive-technology acceptance and live Dify/staging remain separate
 checks. No push, PR update, deployment or live provider activation is authorized by
 this local preview request.
+
+## Issue 59 AI test modes — local slices, 2026-12-01
+
+Parham asked for the app part to be built locally with the recommended D1-D12 answers
+while the seniors decide. It is not approved, released or connected to Dify.
+
+- **Built:** admin switches with history, per-call source records, sample text,
+  labelled placeholder pictures, synthetic review passes, creator and admin badges,
+  and `TEST-` picture file names. Credits, orders and package limits are unchanged.
+- **Interim rules to confirm:** staging refuses Fake until the D12 rollback block
+  exists. Where Fake is allowed, a picture with no source record cannot get a real
+  review (D8).
+- **Not built:** the Manager package change (D1 and protocol 1), so the published
+  Manager cannot run a book in a Fake mode. The D12 block and any staging proof are
+  also outstanding.

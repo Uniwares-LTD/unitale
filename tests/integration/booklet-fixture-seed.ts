@@ -239,6 +239,18 @@ async function main() {
           { $set: { catalogId: catalog._id, updatedAt: new Date() } },
           { upsert: true },
         );
+      // Fixtures save Real/Real explicitly, the same as a missing row (D4).
+      await db.collection("bookletSettings").updateOne(
+        { _id: "ai-modes" as never },
+        {
+          $setOnInsert: {
+            text: "real",
+            image: "real",
+            updatedAt: new Date(),
+          },
+        },
+        { upsert: true },
+      );
       console.log(
         "Prepared Mina demo package selected; existing terms unchanged.",
       );

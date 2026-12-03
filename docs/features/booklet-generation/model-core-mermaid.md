@@ -17,6 +17,7 @@ flowchart TB
   Work_attempt["Work attempt<br/>I: 07 bookletWork storage; dispatch integration pending 09<br/>_id / documentVersion 2 / ownerId / productionId / callId / runId<br/>actionKey / requestHash / service / operation / category<br/>requestPayload? {exact meaningful JSON, max 256 KiB}<br/>resultPayload? {exact observed JSON, max 1 MiB}"]
   Scoped_assessment["Scoped assessment<br/>I: 07 bookletAssessments; trusted observer wiring pending 09<br/>_id / documentVersion 2 / ownerId / productionId / callId<br/>policyBinding / reviewerBinding / createdAt / evidenceIds[]<br/>assessment {mode, targetHash, requestHash?, sources[],<br/>  disposition, coverage, findings[], limitations[]}"]
   Manager_acceptance["Manager acceptance<br/>I: bookletAcceptances; locally verified Manager gateway<br/>_id / documentVersion 2 / ownerId / productionId / runId<br/>revisionId / contentHash / targetIds[] / assetIds[]<br/>evidenceIds[] / createdAt<br/>Atomic acceptedRevisionId selection; distinct from human/quality policy"]
+  Call_origin["Call origin<br/>I: issue 59 bookletCallOrigins; local only, awaiting D1-D12<br/>_id / ownerId / productionId / callId / requestHash<br/>source (real or fake) / simulated / modeVersion / createdAt<br/>reason / textMode? / imageMode? (null for native Prepare)<br/>One per dispatched call; no row means unknown, never Real"]
   Operation["Operation<br/>I: bookletGenerations; image admission<br/>_id / documentVersion / ownerId / productionId / runId<br/>artifactId / state / createdAt / revisionId? / repairRoot?<br/>sources[] {artifactId, revisionId, sha256}<br/>revisionAllocationId? (one output root per allocation/artifact)"]
   Quality_review["Quality review<br/>I: bookletQualityReviews<br/>_id / ownerId / productionId<br/>value {schemaVersion, id, operationId, productionId, createdAt,<br/>  target {artifactId, revisionId, sha256}, asset {assetId, sha256},<br/>  sources[] {artifactId, revisionId, sha256},"]
   Original_asset_receipt["Original asset receipt<br/>I: bookletAssets; originals and derivatives<br/>_id / documentVersion / ownerId / productionId / operationId<br/>outputKey / inputHash / sha256 / bytes / mime / width / height<br/>state: staging or ready / originalAssetId? / createdAt<br/>storage {kind: mongo} or {kind: object, object {storeId, key, versionId?}}"]
@@ -26,6 +27,7 @@ flowchart TB
   Scoped_assessment -->|"observed callId and exact review scope"| Work_attempt
   Manager_acceptance -->|"exact owned revision and contentHash"| Artifact_revision
   Manager_acceptance -->|"accepted pointer updated atomically"| Production
+  Call_origin -->|"records each call's Real or Fake source"| Production
   Booklet -->|"currentProductionId; one booklet has many productions"| Production
   Production -->|"subjects[].artifacts[] current and accepted revision IDs"| Artifact_revision
   Artifact_revision -->|"productionId plus embedded artifactId and subjectId"| Production

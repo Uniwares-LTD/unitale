@@ -11,6 +11,7 @@ import { bookletViewSchema, type BookletView } from "../application-contract";
 import { BookletActions } from "../booklet-actions";
 import { BookletHistoryPanel } from "../booklet-history";
 import { RevisionGates } from "../revision-gates";
+import { TestBadge } from "../test-badge";
 import { NewVersionForm } from "../new-version";
 import { Info } from "lucide-react";
 import {
@@ -139,6 +140,7 @@ export function BookDetails({
           )}
           {view && (
             <>
+              {view.simulated && <TestBadge book />}
               {!view.completed && (
                 <p className="text-supporting text-muted-foreground">
                   {t("m82f68bf17e33", {

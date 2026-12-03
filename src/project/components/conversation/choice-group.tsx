@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { ResultImage } from "@/components/media-fallback";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -10,6 +11,8 @@ export type ChoiceOption = {
   label: string;
   /** Optional artwork, e.g. an illustration style sample. */
   image?: { src: string };
+  /** Optional mark under the label, e.g. that this option is a test. */
+  badge?: ReactNode;
 };
 
 /**
@@ -108,6 +111,9 @@ export function ChoiceGroup({
                 <bdi lang={lang} className={cn(option.image && "px-3 py-2")}>
                   {option.label}
                 </bdi>
+                {option.badge && (
+                  <span className="px-3 pb-2">{option.badge}</span>
+                )}
               </Button>
             );
             return (

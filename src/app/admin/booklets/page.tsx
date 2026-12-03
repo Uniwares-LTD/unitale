@@ -16,7 +16,7 @@ export default async function Page() {
     <div className="page-stack">
       <PageHeader
         title="Booklets"
-        description="Choose the package for new conversations and manage retry defaults for new productions."
+        description="Set AI test modes, choose the package for new conversations and manage retry defaults for new productions."
       />
       <AdminBooklets initial={initial} />
     </div>
