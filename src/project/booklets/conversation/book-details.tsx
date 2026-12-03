@@ -13,6 +13,7 @@ import { BookletHistoryPanel } from "../booklet-history";
 import { RevisionGates } from "../revision-gates";
 import { NewVersionForm } from "../new-version";
 import { Info } from "lucide-react";
+import { useDialogHistory } from "@/project/components/conversation/use-dialog-history";
 import {
   Dialog,
   DialogContent,
@@ -39,6 +40,8 @@ export function BookDetails({
   focus?: "version" | null;
 }) {
   const t = useTranslations("ui");
+  // Back closes Book details instead of leaving the book (#41 U2).
+  useDialogHistory(open, () => onOpenChange(false));
   const [view, setView] = useState<BookletView | null>(null);
   const [failed, setFailed] = useState(false);
   const load = useCallback(

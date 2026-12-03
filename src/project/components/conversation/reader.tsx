@@ -25,6 +25,7 @@ import {
 import { ArtworkViewer, downloadHref, type Artwork } from "./artwork-viewer";
 import { PAGE_TURN_MS, PageCurl } from "./page-curl";
 import { readerRange, readerStep } from "./reader-position";
+import { useDialogHistory } from "./use-dialog-history";
 
 export function ConversationReader({
   title,
@@ -70,6 +71,8 @@ export function ConversationReader({
   const guarded = useGuardedNavigation();
   const [index, setIndex] = useState(0);
   const [open, setOpen] = useState(false);
+  // Back closes the open reader instead of leaving the book (#41 U2).
+  const dialogHistory = useDialogHistory(open, () => setOpen(false));
   const [spread, setSpread] = useState(false);
   const [wide, setWide] = useState(false);
   useEffect(() => {
@@ -399,6 +402,8 @@ export function ConversationReader({
                       changeLocks?.[path] ? "reader-change-lock" : undefined
                     }
                     onClick={() => {
+                      // Book details takes over the reader's Back entry.
+                      dialogHistory.handOff();
                       setOpen(false);
                       requestAnimationFrame(() => onRequestChanges(path));
                     }}
