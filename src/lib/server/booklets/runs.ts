@@ -158,6 +158,10 @@ export async function enqueueBookletRun(
         (live.expiresAt && live.expiresAt <= new Date())
       )
         throw bookletConflict("Paid workflow admission changed.");
+      // The Run's inputs now carry the reply. Releases before this field can't
+      // read a book that holds it, so keep it only until the Run is admitted.
+      if (live.pendingLateReply?.flowId === input.workflowId)
+        delete live.pendingLateReply;
       await c.save(live, live.version, session);
     },
   );

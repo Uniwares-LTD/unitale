@@ -22,6 +22,7 @@ import { bookletContext, bookletConflict, bookletMissing } from "./context";
 import {
   id,
   mutationSchema,
+  type BookDocument,
   type Mutation,
   type ProductionDocument,
   subjectInputSchema,
@@ -592,7 +593,21 @@ export function bookletRepositoryV2(
           )
             throw bookletMissing();
           storedProductionSchema.parse(source);
-          await base.getBook(source.bookletId);
+          // Checked in this transaction: overlapping requests can all pass an
+          // earlier check, but only one may replace the current version.
+          const book = await db.collection<BookDocument>("bookletBooks").findOne(
+            {
+              _id: source.bookletId,
+              ownerId: actor.uid,
+              "deletion.deletedAt": null,
+            },
+            { session },
+          );
+          if (!book) throw bookletMissing();
+          if (book.currentProductionId !== source._id)
+            throw bookletConflict(
+              "Only the latest finished version can start a new version.",
+            );
         }
         // Source ownership was checked with the mixed reader above. V1 validation
         // supplies order/package/brief checks without interpreting a v2 predecessor.

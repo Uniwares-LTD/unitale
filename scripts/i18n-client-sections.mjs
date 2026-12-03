@@ -61,10 +61,19 @@ const common = new Set([
   ...keys("src/app/layout.tsx"),
   ...keys("src/app/error.tsx"),
 ]);
-const routes = all.map((file) => ({
-  route: file.slice(7).replace(/\/page\.tsx$/, "") || "/",
-  keys: [...new Set([...common, ...keys(file)])].sort(),
-}));
+// clientMessages() takes the first matching route, so the order must not depend
+// on the file system: shallower routes first, static segments before dynamic
+// ones ("/runs/new" before "/runs/[id]"), then by name.
+const order = (route) => [route.split("/").length, route.replaceAll("[", "~")];
+const routes = all
+  .map((file) => ({
+    route: file.slice(7).replace(/\/page\.tsx$/, "") || "/",
+    keys: [...new Set([...common, ...keys(file)])].sort(),
+  }))
+  .sort((a, b) => {
+    const [x, y] = [order(a.route), order(b.route)];
+    return x[0] - y[0] || (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0);
+  });
 const output =
   JSON.stringify({ common: [...common].sort(), routes }, null, 2) + "\n";
 if (process.argv.includes("--check")) {
