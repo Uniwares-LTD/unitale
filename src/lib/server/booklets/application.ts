@@ -480,6 +480,66 @@ export function bookletApplication(
   const lockMessage = (lock: BookletChangeLocks["pages"]) =>
     lock === "busy" ? busyBookMessage : newerVersionMessage;
 
+  // T1: match books whose approved story title fits the picker search query.
+  async function matchingTitleBookletIds(pattern: string): Promise<string[]> {
+    const revs = await db
+      .collection<{ _id: string; productionId: string }>("bookletRevisions")
+      .find(
+        {
+          ownerId: actor.uid,
+          kind: "concept",
+          "content.title": { $regex: pattern, $options: "i" },
+        },
+        { projection: { _id: 1, productionId: 1 } },
+      )
+      .toArray();
+    if (!revs.length) return [];
+    const matchedRevIds = new Set(revs.map((r) => r._id));
+    const prods = await db
+      .collection<{
+        _id: string;
+        bookletId: string;
+        stageLocks?: { story?: unknown };
+        subjects?: {
+          kind: string;
+          artifacts: { kind: string; acceptedRevisionId?: string | null }[];
+        }[];
+      }>("bookletProductions")
+      .find(
+        {
+          _id: { $in: [...new Set(revs.map((r) => r.productionId))] },
+          ownerId: actor.uid,
+          lifecycleState: { $ne: "draft" },
+        },
+        { projection: { bookletId: 1, stageLocks: 1, subjects: 1 } },
+      )
+      .toArray();
+    return [
+      ...new Set(
+        prods
+          .filter((p) => {
+            const artifacts = (p.subjects ?? [])
+              .filter((s) => s.kind === "book")
+              .flatMap((s) => s.artifacts);
+            const concept = artifacts.find((a) => a.kind === "concept");
+            const approved =
+              Boolean(p.stageLocks?.story) ||
+              artifacts.some(
+                (a) => a.kind === "outline" && a.acceptedRevisionId,
+              );
+            return (
+              approved &&
+              Boolean(
+                concept?.acceptedRevisionId &&
+                  matchedRevIds.has(concept.acceptedRevisionId),
+              )
+            );
+          })
+          .map((p) => p.bookletId),
+      ),
+    ];
+  }
+
   // T1: the book is called by its approved story title once the outline is
   // accepted (or the story stage is locked); until then, by its idea text.
   async function displayTitle(
@@ -1008,6 +1068,10 @@ export function bookletApplication(
       const search = input(z.string().trim().max(80), raw.search ?? "");
       const scope = fingerprint([actor.uid, "booklet-picker", search]);
       const after = decodeCursor(raw.cursor, scope);
+      const pattern = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const matchedBookletIds = search
+        ? await matchingTitleBookletIds(pattern)
+        : [];
       const books = await db
         .collection<{
           _id: string;
@@ -1020,12 +1084,14 @@ export function bookletApplication(
             "deletion.deletedAt": null,
             currentProductionId: { $ne: null },
             ...(search
-              ? {
-                  title: {
-                    $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-                    $options: "i",
-                  },
-                }
+              ? matchedBookletIds.length
+                ? {
+                    $or: [
+                      { title: { $regex: pattern, $options: "i" } },
+                      { _id: { $in: matchedBookletIds } },
+                    ],
+                  }
+                : { title: { $regex: pattern, $options: "i" } }
               : {}),
             ...(after ? { _id: { $gt: after } } : {}),
           },

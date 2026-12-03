@@ -330,6 +330,36 @@ test("booklet application facade", async (t) => {
           next: null,
         });
         assert.deepEqual((await app.picker({ search: "lant" })).rows.length, 1);
+        // Searching by approved story title (T1) finds the book even when the stored idea differs.
+        await db.collection("bookletRevisions").insertOne({
+          _id: "rev-concept-t1",
+          ownerId: owner.uid,
+          productionId: result.productionId,
+          kind: "concept",
+          content: { kind: "concept", title: "Starlight Fox" },
+        } as never);
+        await db
+          .collection<{ _id: string }>("bookletProductions")
+          .updateOne(
+            { _id: result.productionId, ownerId: owner.uid },
+          {
+            $set: {
+              "stageLocks.story": "locked",
+              subjects: [
+                {
+                  kind: "book",
+                  artifacts: [
+                    { kind: "concept", acceptedRevisionId: "rev-concept-t1" },
+                  ],
+                },
+              ],
+            },
+          },
+        );
+        assert.equal(
+          (await app.picker({ search: "Starlight" })).rows.length,
+          1,
+        );
         assert.deepEqual((await app.picker({ search: "(.*" })).rows, []);
         assert.deepEqual(
           (await bookletApplication(db, stranger, { types }).picker()).rows,
