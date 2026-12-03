@@ -84,6 +84,20 @@ export function ConversationReader({
   }, []);
   // Two pages side by side are too small to read on a phone.
   const twoUp = spread && wide;
+  // #41 R4: a phone on its side leaves little height, so the header and
+  // footer hide until a tap on the page (not on its picture) shows them.
+  const [short, setShort] = useState(false);
+  const [controls, setControls] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia(
+      "(orientation: landscape) and (max-height: 500px)",
+    );
+    const update = () => setShort(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const bare = short && !controls;
   const position = useRef(0);
   const openedPath = useRef("");
   const current = Math.max(0, Math.min(index, pages.length - 1));
@@ -188,6 +202,7 @@ export function ConversationReader({
           if (value) {
             position.current = window.scrollY;
             openedPath.current = window.location.pathname;
+            setControls(false);
           }
           setOpen(value);
         }}
@@ -212,7 +227,9 @@ export function ConversationReader({
         >
           {/* Wide screens: title and view choice share one row, leaving the
               pages more height. */}
-          <div className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-3 border-b border-border/60 px-5 pt-5 pb-4 pe-16 sm:px-8 sm:pe-16">
+          <div
+            className={`flex shrink-0 flex-wrap items-center gap-x-6 gap-y-3 border-b border-border/60 px-5 pt-5 pb-4 pe-16 sm:px-8 sm:pe-16${bare ? " hidden" : ""}`}
+          >
             <div className="flex min-h-11 min-w-0 flex-1 basis-60 items-center">
               <DialogTitle className="min-w-0 font-heading text-section-title [overflow-wrap:anywhere]">
                 <bdi>{title}</bdi>
@@ -252,9 +269,19 @@ export function ConversationReader({
               </div>
             </div>
           </div>
+          {/* A pointer shortcut for the visible button below; keyboard and
+              screen reader users use that button. */}
           <div
             className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-muted/15 p-4 sm:px-8 sm:py-5"
             dir={direction}
+            onClick={(event) => {
+              // Taps on a picture open it; other controls keep their own job.
+              if (
+                short &&
+                !(event.target as Element).closest("button, a, input")
+              )
+                setControls((value) => !value);
+            }}
           >
             <div
               data-unitale-spread={pair ? "" : undefined}
@@ -323,7 +350,22 @@ export function ConversationReader({
               })}
             </div>
           </div>
-          <div className="shrink-0 space-y-3 border-t border-border/60 px-4 py-4 sm:px-8">
+          {/* Announced when the controls hide; the button shows them again. */}
+          <div aria-live="polite" className="contents">
+            {bare && (
+              <Button
+                type="button"
+                variant="outline"
+                className="absolute inset-x-0 bottom-2 mx-auto min-h-11 w-fit rounded-full bg-card/90"
+                onClick={() => setControls(true)}
+              >
+                {t("m092f7abfeb87")}
+              </Button>
+            )}
+          </div>
+          <div
+            className={`shrink-0 space-y-3 border-t border-border/60 px-4 py-4 sm:px-8${bare ? " hidden" : ""}`}
+          >
             <div className="flex items-center justify-between gap-2">
               <Button
                 type="button"
