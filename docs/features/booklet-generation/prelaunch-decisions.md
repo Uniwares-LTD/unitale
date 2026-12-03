@@ -22,7 +22,7 @@ authorizes a deployment, a Dify change, a migration, a published package or AI s
 | Tier 2 extras                     | The 3D mascot and the photo and voice composer buttons are deferred.                                                                                                                              | After launch  |
 | Dark-mode border tokens           | Sync the accepted tokens back to `unitale-design`.                                                                                                                                                | Before launch |
 | Unpaid new version after a reload | Not needed now. Behaviour stays as it is.                                                                                                                                                         | Not planned   |
-| Stale prototype status line       | Open. [The re-edit prototype document](../book-reedit-prototype.md) still says "local prototype only", although the work is on `main`. It needs new wording from Sina.                            | Open          |
+| Stale prototype status line       | [The re-edit prototype document](../book-reedit-prototype.md) now says the work is on `main` and approved for staging testing, and not approved for production without sign-off.                  | Done          |
 
 Dify Manager prompt alignment is a live check on staging, not a decision. It stays open on #41.
 
