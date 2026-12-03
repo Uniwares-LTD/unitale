@@ -151,19 +151,11 @@ export function BookDetails({
                   })}
                 </p>
               )}
-              {/* #41: say why changes are closed instead of only hiding them. */}
-              {(view.locks.pages || view.locks.version) && (
-                <Notice
-                  tone="info"
-                  title={
-                    view.locks.pages === "newer-version" ||
-                    view.locks.version === "newer-version"
-                      ? t("m4023863988ff")
-                      : t("mba170f4811a0")
-                  }
-                />
-              )}
-              <RevisionGates view={view} />
+              {/* #41: closed changes stay visible, disabled, with the reason. */}
+              <RevisionGates
+                view={view}
+                pagesLocked={view.locks.pages ? t("m4023863988ff") : null}
+              />
               <BookletActions
                 view={view}
                 refresh={refresh}
@@ -173,8 +165,17 @@ export function BookDetails({
                   toast.confirm(t("m32fdaaa65269"));
                 }}
               />
-              {view.newVersion && (
-                <NewVersionForm productionId={view.productionId} />
+              {(view.newVersion || (view.completed && view.locks.version)) && (
+                <NewVersionForm
+                  productionId={view.productionId}
+                  locked={
+                    view.locks.version === "newer-version"
+                      ? t("m4023863988ff")
+                      : view.locks.version === "busy"
+                        ? t("mba170f4811a0")
+                        : null
+                  }
+                />
               )}
               <BookletHistoryPanel
                 view={view}

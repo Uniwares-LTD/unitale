@@ -189,7 +189,14 @@ export function NewVersionQuote({
 }
 
 /** Book details: start a new version of a finished book. */
-export function NewVersionForm({ productionId }: { productionId: string }) {
+export function NewVersionForm({
+  productionId,
+  locked = null,
+}: {
+  productionId: string;
+  /** #41: the reason a new version cannot start now; the form stays disabled. */
+  locked?: string | null;
+}) {
   const t = useTranslations("ui");
   const state = useNewVersion(productionId);
   const [draft, setDraft] = useState("");
@@ -207,10 +214,10 @@ export function NewVersionForm({ productionId }: { productionId: string }) {
         id="new-version-hint"
         className="text-supporting text-muted-foreground"
       >
-        {t("m2c9e3a1c3aee")}
+        {locked ?? t("m2c9e3a1c3aee")}
       </p>
       {state.problem && <Notice tone="error" title={state.problem} />}
-      <NewVersionQuote state={state} />
+      {!locked && <NewVersionQuote state={state} />}
       <Composer
         id="new-version-change"
         size="entry"
@@ -220,9 +227,10 @@ export function NewVersionForm({ productionId }: { productionId: string }) {
           if (state.quote) state.setQuote(null);
         }}
         onSend={() => void state.review(text)}
-        canSend={!!text && !state.quoting && !state.quote}
+        canSend={!locked && !!text && !state.quoting && !state.quote}
         pending={state.quoting}
         readOnly={state.starting}
+        disabled={!!locked}
         maxLength={2000}
         label={t("m4b6fb10a0c65")}
         describedBy="new-version-hint"

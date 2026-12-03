@@ -177,14 +177,10 @@ export function BookChangeDock({
     }
   }
 
-  // #41: an older version says why it cannot change instead of vanishing.
-  if (offered?.view.locks.pages === "newer-version")
-    return (
-      <ConversationDock>
-        <Notice tone="info" title={t("m4023863988ff")} />
-      </ConversationDock>
-    );
-  if (!offered || (!offered.page && !offered.view.newVersion)) return null;
+  // #41: an older version keeps its controls, disabled, with the reason.
+  const locked = offered?.view.locks.pages === "newer-version";
+  if (!offered || (!locked && !offered.page && !offered.view.newVersion))
+    return null;
   const problemText: Record<Problem, string> = {
     unavailable: t("mff76fcbf962e"),
     failed: t("m9541df23241a"),
@@ -202,7 +198,7 @@ export function BookChangeDock({
     ? problem && problemText[problem]
     : version.problem;
   const priced = editing ? !!quote : !!version.quote;
-  const busy = starting || version.starting;
+  const busy = locked || starting || version.starting;
   const choose = (next: "pages" | "version") => {
     setMode(next);
     setQuote(null);
@@ -218,11 +214,12 @@ export function BookChangeDock({
         aria-label={t("mcb5d9f987803")}
         className="flex flex-wrap gap-2"
       >
-        {offered.page && (
+        {(offered.page || locked) && (
           <Button
             type="button"
-            variant={editing ? "default" : "outline"}
-            aria-pressed={editing}
+            variant={editing && !locked ? "default" : "outline"}
+            aria-pressed={editing && !locked}
+            aria-describedby="book-change-hint"
             disabled={busy || !!unsent}
             className="min-h-(--control-touch-sm) rounded-full"
             onClick={() => choose("pages")}
@@ -230,11 +227,12 @@ export function BookChangeDock({
             {t("md5c7795879e8")}
           </Button>
         )}
-        {offered.view.newVersion && (
+        {(offered.view.newVersion || locked) && (
           <Button
             type="button"
-            variant={editing ? "outline" : "default"}
-            aria-pressed={!editing}
+            variant={editing || locked ? "outline" : "default"}
+            aria-pressed={!editing && !locked}
+            aria-describedby="book-change-hint"
             disabled={busy || !!unsent}
             className="min-h-(--control-touch-sm) rounded-full"
             onClick={() => choose("version")}
@@ -247,7 +245,11 @@ export function BookChangeDock({
         id="book-change-hint"
         className="text-supporting text-muted-foreground"
       >
-        {editing ? t("m8095a559649e") : t("m2c9e3a1c3aee")}
+        {locked
+          ? t("m4023863988ff")
+          : editing
+            ? t("m8095a559649e")
+            : t("m2c9e3a1c3aee")}
       </p>
       {editing && offered.page && (
         <FieldSet>
@@ -277,7 +279,7 @@ export function BookChangeDock({
         </FieldSet>
       )}
       {shownProblem && <Notice tone="error" title={shownProblem} />}
-      {!editing && <NewVersionQuote state={version} />}
+      {!editing && !locked && <NewVersionQuote state={version} />}
       {editing && quote ? (
         <div className="space-y-3" role="status">
           <p className="text-body font-medium">
@@ -360,6 +362,7 @@ export function BookChangeDock({
         }
         pending={quoting || version.quoting}
         readOnly={busy || !!unsent}
+        disabled={locked}
         maxLength={2000}
         label={editing ? t("m41055a5775ec") : t("m4b6fb10a0c65")}
         describedBy="book-change-hint"
