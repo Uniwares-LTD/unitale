@@ -10,18 +10,18 @@ authorizes a deployment, a Dify change, a migration, a published package or AI s
 
 ## Creator journey (#41, section 3)
 
-| Item                              | Decision                                                                                                                                 | When                         |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `T1` book title                   | Use the approved outline's story title. Fall back to the idea text until one exists.                                                     | Before launch                |
-| `L1` phone Library frame          | `/books` uses the full app header with account, credits and language.                                                                    | Before launch                |
-| Page edit and new version at once | Block one while the other is in progress. Only the latest finished version can be edited or start a new version.                         | Before launch                |
-| `U2` Back with a dialog open      | Back closes the Reader or Book details dialog.                                                                                           | Before launch                |
-| `R4` landscape phone Book View    | Hide the header and footer on short landscape screens, with a tap to show them. No new layout.                                           | Before launch                |
-| `L4` Library status               | Book cards distinguish "needs your answer" from "working".                                                                               | Before launch                |
-| `R3` whole-book PDF               | Deferred. Per-picture downloads remain.                                                                                                  | After launch                 |
-| Tier 2 extras                     | The 3D mascot and the photo and voice composer buttons are deferred. Sync the accepted dark-mode border tokens back to `unitale-design`. | After launch / before launch |
-| Unpaid new version after a reload | Not needed now. Behaviour stays as it is.                                                                                                | Not planned                  |
-| Stale prototype document          | `docs/features/book-reedit-prototype.md` is not on `main`. The item is dropped.                                                          | Closed                       |
+| Item                              | Decision                                                                                                                                                               | When                         |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `T1` book title                   | Use the approved outline's story title. Fall back to the idea text until one exists.                                                                                   | Before launch                |
+| `L1` phone Library frame          | `/books` uses the full app header with account, credits and language.                                                                                                  | Before launch                |
+| Page edit and new version at once | Block one while the other is in progress. Only the latest finished version can be edited or start a new version.                                                       | Before launch                |
+| `U2` Back with a dialog open      | Back closes the Reader or Book details dialog.                                                                                                                         | Before launch                |
+| `R4` landscape phone Book View    | Hide the header and footer on short landscape screens, with a tap to show them. No new layout.                                                                         | Before launch                |
+| `L4` Library status               | Book cards distinguish "needs your answer" from "working".                                                                                                             | Before launch                |
+| `R3` whole-book PDF               | Deferred. Per-picture downloads remain.                                                                                                                                | After launch                 |
+| Tier 2 extras                     | The 3D mascot and the photo and voice composer buttons are deferred. Sync the accepted dark-mode border tokens back to `unitale-design`.                               | After launch / before launch |
+| Unpaid new version after a reload | Not needed now. Behaviour stays as it is.                                                                                                                              | Not planned                  |
+| Stale prototype status line       | Open. [The re-edit prototype document](../book-reedit-prototype.md) still says "local prototype only", although the work is on `main`. It needs new wording from Sina. | Open                         |
 
 Dify Manager prompt alignment is a live check on staging, not a decision. It stays open on #41.
 
@@ -86,7 +86,7 @@ recommendations. D8 and D12 include changes made after the code check below.
 - **Books with fake parts are not evidence** for staging acceptance (#21, checkpoint 12)
   or for cost measurement (#64). The D8 version flag identifies them.
 
-### Checked against the code at `a72fbae`
+### Checked against the code at `12e88c8`
 
 - `decide` is a model node inside the Manager workflow
   ([workflow.yaml](workflow-package/manager/workflow.yaml)), separate from the
