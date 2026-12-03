@@ -10,25 +10,26 @@ authorizes a deployment, a Dify change, a migration, a published package or AI s
 
 ## Creator journey (#41, section 3)
 
-| Item                              | Decision                                                                                                                                                               | When                         |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `T1` book title                   | Use the approved outline's story title. Fall back to the idea text until one exists.                                                                                   | Before launch                |
-| `L1` phone Library frame          | `/books` uses the full app header with account, credits and language.                                                                                                  | Before launch                |
-| Page edit and new version at once | Block one while the other is in progress. Only the latest finished version can be edited or start a new version.                                                       | Before launch                |
-| `U2` Back with a dialog open      | Back closes the Reader or Book details dialog.                                                                                                                         | Before launch                |
-| `R4` landscape phone Book View    | Hide the header and footer on short landscape screens, with a tap to show them. No new layout.                                                                         | Before launch                |
-| `L4` Library status               | Book cards distinguish "needs your answer" from "working".                                                                                                             | Before launch                |
-| `R3` whole-book PDF               | Deferred. Per-picture downloads remain.                                                                                                                                | After launch                 |
-| Tier 2 extras                     | The 3D mascot and the photo and voice composer buttons are deferred. Sync the accepted dark-mode border tokens back to `unitale-design`.                               | After launch / before launch |
-| Unpaid new version after a reload | Not needed now. Behaviour stays as it is.                                                                                                                              | Not planned                  |
-| Stale prototype status line       | Open. [The re-edit prototype document](../book-reedit-prototype.md) still says "local prototype only", although the work is on `main`. It needs new wording from Sina. | Open                         |
+| Item                              | Decision                                                                                                                                                                                            | When          |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `T1` book title                   | Use the approved outline's story title. Fall back to the idea text until one exists.                                                                                                                | Before launch |
+| `L1` phone Library frame          | `/books` uses the full app header with account, credits and language.                                                                                                                               | Before launch |
+| Page edit and new version at once | Block one while the other is in progress. Only the latest finished version can be edited or start a new version.                                                                                    | Before launch |
+| `U2` Back with a dialog open      | Back closes the Reader or Book details dialog.                                                                                                                                                      | Before launch |
+| `R4` landscape phone Book View    | Hide the header and footer on short landscape screens, with a tap to show them. No new layout.                                                                                                      | Before launch |
+| `L4` Library status               | Book cards distinguish "needs your answer" from "working".                                                                                                                                          | Before launch |
+| `R3` whole-book PDF               | Deferred past launch, not removed. The [R13 requirement](prd.md#r13--delivery) stands, and the PDF remains task T23 in the [delivery plan](implementation-plan.md). Per-picture downloads remain. | After launch  |
+| Tier 2 extras                     | The 3D mascot and the photo and voice composer buttons are deferred.                                                                                                                                | After launch  |
+| Dark-mode border tokens           | Sync the accepted tokens back to `unitale-design`.                                                                                                                                                  | Before launch |
+| Unpaid new version after a reload | Not needed now. Behaviour stays as it is.                                                                                                                                                           | Not planned   |
+| Stale prototype status line       | Open. [The re-edit prototype document](../book-reedit-prototype.md) still says "local prototype only", although the work is on `main`. It needs new wording from Sina.                              | Open          |
 
 Dify Manager prompt alignment is a live check on staging, not a decision. It stays open on #41.
 
 ## Packages, revisions and credits (#41, section 2)
 
-- The number of launch packages, their sizes and their prices are not decided. Issue #64
-  proposes them.
+- The number of launch packages, their sizes, their prices and the price of a new version
+  are not decided. Issue #64 proposes them.
 - Only the latest finished version can start a new version.
 - A failed production keeps its charge until an administrator refunds it, and a retry
   never charges twice. This is the existing [R12 rule](prd.md#r12--consumption); manual
@@ -49,15 +50,21 @@ example credit pack in the [payments guide](../../payments.md) and is not a deci
 These numbers are administrator values to enter in a package. They are not code defaults,
 and the [R01 rule](prd.md#r01--configurable-creation) of no predefined launch packages stands.
 
+The [re-edit prototype document](../book-reedit-prototype.md) lists four "Decisions for
+Sina". This record answers the first (the table above) and the third (latest version
+only). The second, the new-version price, waits on #64, and the fourth stays open. The
+placeholder allowances in that document are fixture numbers, not the accepted values.
+
 ## Real and Fake test modes (#59, D1–D12)
 
-Issue #59's decision card proposed D1–D12. The rows in bold differ from its
-recommendations. D8 and D12 include changes made after the code check below.
+Issue #59's decision card proposed D1–D12. The four rows in bold differ from its
+recommendations. The code check behind D8 and D12 is in the
+[decision comment on #59](https://github.com/Uniwares-LTD/unitale/issues/59#issuecomment-7368049778).
 
 | ID      | Decision                                                                                                                                                                                                                                                                                                                                                                  |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **D1**  | **Keep the Manager's real `decide` call for now.** Replacing it with fixed rules is revisited only if its measured cost matters.                                                                                                                                                                                                                                          |
-| **D2**  | Not needed, because D1 keeps the real call.                                                                                                                                                                                                                                                                                                                               |
+| D2      | Not needed, because D1 keeps the real call.                                                                                                                                                                                                                                                                                                                               |
 | D3      | Real creative calls and real picture edits may use placeholders as references. Placeholders never go to the Reviewer.                                                                                                                                                                                                                                                     |
 | **D4**  | **A missing setting means Real/Real**, which is today's behaviour. Staging does not pause for a missing setting. The card's pause while the new Manager is re-registered still applies.                                                                                                                                                                                   |
 | D5      | Production ignores a saved Fake setting, uses Real and warns administrators.                                                                                                                                                                                                                                                                                              |
@@ -67,13 +74,13 @@ recommendations. D8 and D12 include changes made after the code check below.
 | D9      | A review that includes both real and fake pictures gets one synthetic pass for the whole call.                                                                                                                                                                                                                                                                            |
 | D10     | Placeholder download names start with `TEST-`.                                                                                                                                                                                                                                                                                                                            |
 | D11     | The Manager's internal counts and timing may differ in Fake. Customer credits, charges and limits stay identical.                                                                                                                                                                                                                                                         |
-| **D12** | **No rollback block is built.** Mode records are stored in their own collection, apart from existing records, so that an older release can still open every book. The limit is noted in the staging runbook.                                                                                                                                                              |
+| **D12** | **No rollback block is built.** Mode records go in their own collection, apart from existing records, with the aim that an older release still opens every book. This is not yet verified. The limit is to be noted in the staging runbook.                                                                                                                               |
 
 ### Consequences
 
 - **A fully fake book still pays for the Manager's text calls.** Issue #59's acceptance
-  line "no text or image provider calls" must be reworded to cover specialist and image
-  calls only. The Manager's cost per book has not been measured.
+  line was reworded to "no specialist or image provider calls". The Manager's cost per
+  book has not been measured.
 - **The real Manager is exercised in every test book.** This covers the part with the
   most staging risk. It also means the fixed fake text must be plausible enough for the
   Manager to accept. The existing limit of 64 actions per Run bounds a book that does not converge.
@@ -81,34 +88,28 @@ recommendations. D8 and D12 include changes made after the code check below.
 - **A new Manager version is still needed**, so that it uses the app's fake result
   where it would otherwise call a specialist.
 - **Fake labels can disappear after a rollback on staging.** An older release shows fake
-  parts without their badge. Placeholder pictures stay visibly marked. Production never
-  holds fake records.
+  parts without their badge. Placeholder pictures stay visibly marked. Production is
+  meant never to use Fake (D5).
 - **Books with fake parts are not evidence** for staging acceptance (#21, checkpoint 12)
   or for cost measurement (#64). The D8 version flag identifies them.
 
-### Checked against the code at `12e88c8`
+### Constraints behind D8 and D12
 
-- `decide` is a model node inside the Manager workflow
-  ([workflow.yaml](workflow-package/manager/workflow.yaml)), separate from the
-  `app-begin_work` tool call that the app approves. D1 therefore needs no app change.
-- Work, production, revision, assessment and acceptance records are validated with strict
-  schemas ([documents-v2.ts](../../../src/lib/server/booklets/documents-v2.ts)), which
-  reject unknown fields. A mode field added to any of them would make an older release
-  reject the record. This is why D12 keeps mode records in their own collection.
-- Booklet settings are rows keyed by identifier
-  ([settings.ts](../../../src/lib/server/booklets/settings.ts)), and a missing row
-  already reads as "not set". A new switches row is invisible to an older release, and D4 fits.
-- Several configuration readers treat a missing `APP_ENV` as `local`. The Fake check
-  must read the original value, as the decision card says.
-- `DIFY_MODE=fake` is accepted in every environment
-  ([dify.ts](../../../src/lib/config/dify.ts)), so an existing book with no mode record
-  is not proven Real. This is why D8 excludes older books from evidence.
+- **Stored records reject unknown fields.** Work, assessment and acceptance records use
+  strict schemas in [documents-v2.ts](../../../src/lib/server/booklets/documents-v2.ts),
+  and production and revision records inherit them from
+  [documents.ts](../../../src/lib/server/booklets/documents.ts). A mode field added to
+  any of them would make an older release reject the record, so D12 keeps mode records
+  in their own collection.
+- **`DIFY_MODE=fake` is accepted in every environment**
+  ([dify.ts](../../../src/lib/config/dify.ts)). An existing book with no mode record is
+  therefore not proven Real, so D8 excludes older books from evidence.
+- **Several configuration readers treat a missing `APP_ENV` as `local`.** The Fake check
+  must read the original value.
 
-Not checked: D3, D5, D6, D7 and D9–D11, which are accepted from the decision card
-without a code check; whether an older release really opens every book under D12; how
-the Manager behaves with fixed fake text; the live Dify versions; and the staging
-settings. Of the creator-journey items, only `T1` and `L1` were located in the code.
-No tests were run.
+D3, D5–D7 and D9–D11 are accepted from the decision card without a code check. How the
+Manager behaves with fixed fake text, the live Dify versions and the staging settings
+are not verified.
 
 ### Alternatives considered
 
