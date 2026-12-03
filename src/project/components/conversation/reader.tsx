@@ -350,13 +350,17 @@ export function ConversationReader({
               })}
             </div>
           </div>
-          {/* Announced when the controls hide; the button shows them again. */}
-          <div aria-live="polite" className="contents">
+          {/* Announced when the controls hide; the button shows them again.
+              It sits in its own strip below the pages, never over the words. */}
+          <div
+            aria-live="polite"
+            className={bare ? "flex shrink-0 justify-center py-1" : "contents"}
+          >
             {bare && (
               <Button
                 type="button"
                 variant="outline"
-                className="absolute inset-x-0 bottom-2 mx-auto min-h-11 w-fit rounded-full bg-card/90"
+                className="min-h-11 rounded-full bg-card/90"
                 onClick={() => setControls(true)}
               >
                 {t("m092f7abfeb87")}
