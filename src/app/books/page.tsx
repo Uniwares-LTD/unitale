@@ -6,7 +6,7 @@ import { moduleEnabled } from "@/lib/project";
 import { pageSession } from "@/lib/server/session";
 import { requestBookletApplication } from "@/lib/server/booklets/application-request";
 import { BookLibrary } from "@/project/booklets/book-library";
-import { conversationPaused } from "@/project/booklets/application-contract";
+import { libraryStatus } from "@/project/booklets/application-contract";
 
 /** Bounds one library render to 10 picker pages (200 books). */
 const maxPages = 10;
@@ -49,7 +49,7 @@ export default async function Page({
       // T1: the approved story title once one exists, else the idea text.
       title: conversation.title,
       completed: conversation.completed,
-      paused: conversationPaused(conversation),
+      status: libraryStatus(conversation),
       cover: cover
         ? `/api/booklets/${encodeURIComponent(row.id)}/assets/${encodeURIComponent(cover.assetId)}`
         : null,

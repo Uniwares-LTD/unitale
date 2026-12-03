@@ -1,9 +1,20 @@
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
-import { BookOpen, CopyPlus, Pencil, Plus, Search, X } from "lucide-react";
+import {
+  BookOpen,
+  CopyPlus,
+  LoaderCircle,
+  MessageCircleQuestion,
+  Pencil,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ResultImage } from "@/components/media-fallback";
+import { StatusBadge } from "@/components/status-badge";
+import type { BookletLibraryStatus } from "./application-contract";
 
 export async function BookLibrary({
   books,
@@ -14,8 +25,8 @@ export async function BookLibrary({
     id: string;
     title: string;
     completed: boolean;
-    /** Expired or stopped: the card says so instead of "In progress". */
-    paused: boolean;
+    /** Needs an answer, working, ready, paused (expired or stopped) or in progress. */
+    status: BookletLibraryStatus;
     cover: string | null;
   }[];
   search: string;
@@ -100,13 +111,25 @@ export async function BookLibrary({
                   )}
                 </div>
                 <div className="min-w-0 flex-1 space-y-1 p-4 min-[600px]:space-y-2 min-[600px]:p-5">
-                  <p className="text-caption text-muted-foreground">
-                    {book.completed
-                      ? t("me87c89d0003f")
-                      : book.paused
-                        ? t("me159b06187d3")
-                        : t("mc1f88e9d6c41")}
-                  </p>
+                  {/* L4: a question waiting for the owner and work in progress
+                      are told apart by text and icon, not colour alone. */}
+                  {book.status === "needs-answer" ? (
+                    <StatusBadge tone="info" icon={MessageCircleQuestion}>
+                      {t("m84ec74aa1a91")}
+                    </StatusBadge>
+                  ) : book.status === "working" ? (
+                    <StatusBadge tone="neutral" icon={LoaderCircle}>
+                      {t("ma92f0449a9f7")}
+                    </StatusBadge>
+                  ) : (
+                    <p className="text-caption text-muted-foreground">
+                      {book.status === "ready"
+                        ? t("me87c89d0003f")
+                        : book.status === "paused"
+                          ? t("me159b06187d3")
+                          : t("mc1f88e9d6c41")}
+                    </p>
+                  )}
                   <h2
                     dir="auto"
                     className="font-heading text-card-title [overflow-wrap:anywhere]"
@@ -114,11 +137,15 @@ export async function BookLibrary({
                     {book.title}
                   </h2>
                   <p className="pt-1 text-supporting text-primary min-[600px]:pt-2">
-                    {book.completed
-                      ? t("m920487473fe6")
-                      : book.paused
-                        ? t("mf7a90ea11a44")
-                        : t("mb82ec4ab9b03")}
+                    {book.status === "needs-answer"
+                      ? t("ma1afd234b854")
+                      : book.status === "working"
+                        ? t("md1636c646e66")
+                        : book.status === "ready"
+                          ? t("m920487473fe6")
+                          : book.status === "paused"
+                            ? t("mf7a90ea11a44")
+                            : t("mb82ec4ab9b03")}
                   </p>
                 </div>
               </Link>

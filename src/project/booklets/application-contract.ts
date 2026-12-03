@@ -378,6 +378,29 @@ export function conversationPaused(c: BookletConversation) {
     !c.turns.some((t) => t.status === "open" || t.status === "preparing")
   );
 }
+/**
+ * The Library card status (#41 L4): a question waiting for the owner comes
+ * first, then a paused book, then work in progress (including a page edit on
+ * a finished book), then a finished book.
+ */
+export type BookletLibraryStatus =
+  | "needs-answer"
+  | "working"
+  | "ready"
+  | "paused"
+  | "in-progress";
+export function libraryStatus(c: BookletConversation): BookletLibraryStatus {
+  if (c.turns.some((t) => t.status === "open")) return "needs-answer";
+  // An expired question pauses the book even while its job still runs.
+  if (conversationPaused(c)) return "paused";
+  if (
+    c.working ||
+    c.activity !== null ||
+    c.turns.some((t) => t.status === "preparing" || t.status === "confirming")
+  )
+    return "working";
+  return c.completed ? "ready" : "in-progress";
+}
 export const bookletReplyResultSchema = z.object({
   status: z.enum(["submitting", "submitted"]),
 });
