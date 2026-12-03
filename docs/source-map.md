@@ -24,6 +24,9 @@ and the adapter; the table does not require unrelated suites for every task.
 
 ## Components
 
+- [Pre-launch decisions](features/booklet-generation/prelaunch-decisions.md) own the
+  accepted MVP creator-journey choices, starting revision values and Real/Fake
+  test-mode decisions (issues #41, #59 and #64).
 - [Booklet requirements](features/booklet-generation/prd.md) and
   [delivery plan](features/booklet-generation/implementation-plan.md) own the accepted
   product contract and cross-repository dependencies. Its
