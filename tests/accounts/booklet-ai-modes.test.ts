@@ -1849,6 +1849,17 @@ test("the same journey works in all four modes through the real tools", async (t
         );
         assert.deepEqual(
           [
+            ...(await fakeProductions(
+              db,
+              who,
+              ["second", "third", "clean"],
+              true,
+            )),
+          ].sort(),
+          ["clean", "second", "third"],
+        );
+        assert.deepEqual(
+          [
             ...(await fakeParts(db, who, {
               revisionIds: ["text-real", "reused-again", "text-old"],
               assetIds: ["fake-copy", "real-original"],

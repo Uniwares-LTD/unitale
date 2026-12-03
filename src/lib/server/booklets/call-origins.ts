@@ -287,10 +287,12 @@ export async function fakeProductions(
   db: Db,
   ownerId: string,
   productionIds: string[],
+  legacyFakeMode = process.env.DIFY_MODE === "fake",
 ) {
   const fake = new Set<string>();
-  if (!productionIds.length || !(await hasSimulatedCalls(db, ownerId)))
-    return fake;
+  if (!productionIds.length) return fake;
+  if (legacyFakeMode) return new Set(productionIds);
+  if (!(await hasSimulatedCalls(db, ownerId))) return fake;
   for (const productionId of productionIds)
     if ((await evidenceStatus(db, ownerId, productionId)) === "contains-fake")
       fake.add(productionId);
