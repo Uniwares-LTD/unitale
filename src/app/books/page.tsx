@@ -50,6 +50,7 @@ export default async function Page({
       title: conversation.title,
       completed: conversation.completed,
       status: libraryStatus(conversation),
+      locks: conversation.locks,
       cover: cover
         ? `/api/booklets/${encodeURIComponent(row.id)}/assets/${encodeURIComponent(cover.assetId)}`
         : null,

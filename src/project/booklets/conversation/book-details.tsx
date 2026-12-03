@@ -148,6 +148,18 @@ export function BookDetails({
                   })}
                 </p>
               )}
+              {/* #41: say why changes are closed instead of only hiding them. */}
+              {(view.locks.pages || view.locks.version) && (
+                <Notice
+                  tone="info"
+                  title={
+                    view.locks.pages === "newer-version" ||
+                    view.locks.version === "newer-version"
+                      ? t("m4023863988ff")
+                      : t("mba170f4811a0")
+                  }
+                />
+              )}
               <RevisionGates view={view} />
               <BookletActions
                 view={view}

@@ -41,6 +41,7 @@ export function ConversationReader({
   direction,
   autoOpen = false,
   onRequestChanges,
+  changeLocks,
   hasCover = true,
 }: {
   title: string;
@@ -61,6 +62,8 @@ export function ConversationReader({
   hasCover?: boolean;
   autoOpen?: boolean;
   onRequestChanges?: (path: "pages" | "version") => void;
+  /** Why each change path is closed now (#41); null or absent: open. */
+  changeLocks?: Record<"pages" | "version", "newer-version" | "busy" | null>;
 }) {
   const t = useTranslations("ui");
   // An unsent answer or change request warns before leaving, as elsewhere.
@@ -390,6 +393,11 @@ export function ConversationReader({
                     type="button"
                     variant="ghost"
                     className="min-h-11"
+                    // #41: shown but closed, with the reason below.
+                    disabled={!!changeLocks?.[path]}
+                    aria-describedby={
+                      changeLocks?.[path] ? "reader-change-lock" : undefined
+                    }
                     onClick={() => {
                       setOpen(false);
                       requestAnimationFrame(() => onRequestChanges(path));
@@ -400,6 +408,18 @@ export function ConversationReader({
                   </Button>
                 ))}
             </div>
+            {onRequestChanges &&
+              (changeLocks?.pages || changeLocks?.version) && (
+                <p
+                  id="reader-change-lock"
+                  className="text-caption text-muted-foreground"
+                >
+                  {changeLocks.pages === "newer-version" ||
+                  changeLocks.version === "newer-version"
+                    ? t("m4023863988ff")
+                    : t("mba170f4811a0")}
+                </p>
+              )}
           </div>
         </DialogContent>
       </Dialog>

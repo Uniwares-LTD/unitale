@@ -177,6 +177,13 @@ export function BookChangeDock({
     }
   }
 
+  // #41: an older version says why it cannot change instead of vanishing.
+  if (offered?.view.locks.pages === "newer-version")
+    return (
+      <ConversationDock>
+        <Notice tone="info" title={t("m4023863988ff")} />
+      </ConversationDock>
+    );
   if (!offered || (!offered.page && !offered.view.newVersion)) return null;
   const problemText: Record<Problem, string> = {
     unavailable: t("mff76fcbf962e"),

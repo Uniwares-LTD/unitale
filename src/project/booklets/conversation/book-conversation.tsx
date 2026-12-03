@@ -582,6 +582,7 @@ export function BookConversation({
                 setDetailsFocus(path === "version" ? "version" : null);
                 setDetailsOpen(true);
               }}
+              changeLocks={data.locks}
               pageLabel={(index) =>
                 reader.pages[index].cover
                   ? t("mfa8d84566676")

@@ -154,6 +154,17 @@ export const bookletRetryResultSchema = z.object({
   // Null when the active Manager resumes from its own retry wait.
   continued: bookletRunReferenceSchema.nullable(),
 });
+// Why a version cannot start a page edit or a new version right now (#41):
+// a newer version of the book has started, or the other change is running.
+// Null: allowed (other rules, such as allowances, still apply).
+export const bookletChangeLockSchema = z
+  .enum(["newer-version", "busy"])
+  .nullable();
+export const bookletChangeLocksSchema = z.object({
+  pages: bookletChangeLockSchema,
+  version: bookletChangeLockSchema,
+});
+export type BookletChangeLocks = z.infer<typeof bookletChangeLocksSchema>;
 // Owned production view: status, saved progress, selected (accepted) results and
 // owned original URLs only. No brief, prompts, work, checkpoints or audit data.
 export const bookletViewSchema = z.object({
@@ -184,6 +195,7 @@ export const bookletViewSchema = z.object({
   ),
   // A finished book can start a new paid version (kept as its predecessor).
   newVersion: z.boolean(),
+  locks: bookletChangeLocksSchema,
   // Server-computed eligibility; commands still recheck everything.
   actions: z.object({
     running: z.boolean(),
@@ -336,6 +348,7 @@ export const bookletConversationSchema = z.object({
     .nullable(),
   runId: z.string().nullable(),
   completed: z.boolean(),
+  locks: bookletChangeLocksSchema,
   reader: z
     .object({
       direction: z.enum(["ltr", "rtl"]),
@@ -384,11 +397,7 @@ export function conversationPaused(c: BookletConversation) {
  * a finished book), then a finished book.
  */
 export type BookletLibraryStatus =
-  | "needs-answer"
-  | "working"
-  | "ready"
-  | "paused"
-  | "in-progress";
+  "needs-answer" | "working" | "ready" | "paused" | "in-progress";
 export function libraryStatus(c: BookletConversation): BookletLibraryStatus {
   if (c.turns.some((t) => t.status === "open")) return "needs-answer";
   // An expired question pauses the book even while its job still runs.

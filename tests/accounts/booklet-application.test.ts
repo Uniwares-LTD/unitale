@@ -559,6 +559,7 @@ test("booklet application facade", async (t) => {
           "completed",
           "expiresAt",
           "gates",
+          "locks",
           "newVersion",
           "pages",
           "predecessorId",
@@ -1065,6 +1066,130 @@ test("booklet application facade", async (t) => {
         assert.deepEqual((await app.picker()).rows, [
           { id, title: "The lantern" },
         ]);
+      },
+    );
+
+    await t.test(
+      "#41: a page edit and a new version never run at once",
+      async () => {
+        const { db, catalog, app, id } = await finishedBook(80);
+        const fresh = await app.view(id);
+        assert.deepEqual(fresh.locks, { pages: null, version: null });
+        assert.equal((await app.conversation(id)).locks.version, null);
+        const scope = {
+          requestId: randomUUID(),
+          expectedVersion: fresh.version,
+          category: "page" as const,
+          subjects: ["page-1"],
+        };
+        const quote = (await app.command(id, {
+          action: "quote-revision",
+          ...scope,
+        })) as { quoteHash: string; credits: number };
+        const edit = {
+          action: "start-revision" as const,
+          ...scope,
+          quoteHash: quote.quoteHash,
+          acceptedCredits: quote.credits,
+        };
+        const editRun = await app.command(id, edit);
+        // The finished book is back in progress for the page edit.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: id as never },
+            { $set: { currentManifestRevisionId: "manifest-1" } },
+          );
+        const editing = await app.view(id);
+        assert.deepEqual(editing.locks, { pages: null, version: "busy" });
+        assert.equal(editing.newVersion, false);
+        const version = (key = randomUUID()) => ({
+          action: "start-version",
+          key,
+          catalogId: catalog.id,
+          revision: catalog.revision,
+          quoteHash: catalog.hash,
+          acceptedCredits: 20,
+          change: "Make the dragon blue.",
+        });
+        const paid = await charges(db);
+        await assert.rejects(
+          app.command(id, version()),
+          /Finish the page edit/,
+        );
+        assert.equal(await charges(db), paid);
+
+        // The page edit finishes; a new version starts and locks this one.
+        // (The synthetic manifest above has no revision, so it is cleared.)
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              lifecycleState: "completed",
+              currentManifestRevisionId: null,
+            },
+          },
+        );
+        const next = (await app.command(id, version())) as {
+          productionId: string;
+        };
+        const old = await app.view(id);
+        assert.deepEqual(old.locks, {
+          pages: "newer-version",
+          version: "newer-version",
+        });
+        assert.equal(old.newVersion, false);
+        assert.deepEqual(old.actions.revisions, []);
+        assert.equal((await app.conversation(id)).locks.pages, "newer-version");
+        const later = { ...scope, requestId: randomUUID() };
+        await assert.rejects(
+          app.command(id, {
+            action: "quote-revision",
+            ...later,
+            expectedVersion: old.version,
+          }),
+          /latest finished version can be edited/,
+        );
+        const before = [await jobs(db), await charges(db)];
+        await assert.rejects(
+          app.command(id, {
+            ...edit,
+            ...later,
+            expectedVersion: old.version,
+          }),
+          /latest finished version can be edited/,
+        );
+        // The paying transaction rechecks the latest version on its own.
+        await settle(db, (editRun as { runId: string }).runId, "succeeded");
+        const lifecycle = bookletLifecycleV2(db, owner);
+        const request = {
+          requestId: later.requestId,
+          expectedVersion: old.version,
+          category: "page" as const,
+          subjects: ["page-1"],
+          inputHash: fingerprint({ category: "page", subjects: ["page-1"] }),
+        };
+        const direct = await lifecycle.quoteRevision(id, request);
+        await assert.rejects(
+          lifecycle.startRevision(id, request, direct.hash, direct.credits),
+          /latest finished version can be edited/,
+        );
+        assert.deepEqual([await jobs(db), await charges(db)], before);
+        // A same-key retry of the earlier page edit still resumes its Run.
+        assert.deepEqual(await app.command(id, edit), editRun);
+        // The new version itself is open to change.
+        assert.equal((await app.view(next.productionId)).locks.pages, null);
+        // An unpaid (draft) newer version does not lock this one.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: next.productionId as never },
+            { $set: { lifecycleState: "draft" } },
+          );
+        assert.deepEqual((await app.view(id)).locks, {
+          pages: null,
+          version: null,
+        });
       },
     );
 

@@ -1,5 +1,5 @@
 import "server-only";
-import type { Db } from "mongodb";
+import type { ClientSession, Db } from "mongodb";
 import type { CreditActor } from "../store/credit-types";
 import { fingerprint } from "../foundation/canonical";
 import {
@@ -42,6 +42,43 @@ export function bookletLifecycleV2(
       // unbound predecessors remain busy; no provider call or new queue is used.
       await finishConsumptionWorkflow(db, actor, orderId, order.activeWorkflow);
   }
+  // #41: in the paying transaction, only the book's latest version (or one
+  // whose newer version is still an unpaid draft) may start a page edit.
+  // Writing the book makes an overlapping new-version start conflict.
+  async function latestVersion(
+    live: { _id: string; bookletId: string },
+    session: ClientSession,
+  ) {
+    const books = db.collection<{
+      _id: string;
+      currentProductionId: string | null;
+    }>("bookletBooks");
+    const book = await books.findOne(
+      { _id: live.bookletId, ownerId: actor.uid, "deletion.deletedAt": null },
+      { session, projection: { currentProductionId: 1 } },
+    );
+    let latest = book?.currentProductionId === live._id;
+    if (book?.currentProductionId && !latest) {
+      const current = await db
+        .collection<{ lifecycleState: string; sourceProductionId?: string }>(
+          "bookletProductions",
+        )
+        .findOne(
+          { _id: book.currentProductionId as never, ownerId: actor.uid },
+          { session, projection: { lifecycleState: 1, sourceProductionId: 1 } },
+        );
+      latest =
+        current?.lifecycleState === "draft" &&
+        current.sourceProductionId === live._id;
+    }
+    if (!book || !latest)
+      throw bookletConflict("Only the latest finished version can be edited.");
+    await books.updateOne(
+      { _id: live.bookletId, ownerId: actor.uid },
+      { $set: { updatedAt: now() } },
+      { session },
+    );
+  }
   return {
     async start(productionId: string) {
       const p = await owned(productionId);
@@ -54,6 +91,19 @@ export function bookletLifecycleV2(
           const live = await c.owned(productionId, session, 2);
           if (live.lifecycleState !== "draft")
             throw bookletConflict("Production already started.");
+          // #41: a new version never starts while a page edit on its source runs.
+          if (live.sourceProductionId) {
+            const source = await db
+              .collection<{ lifecycleState: string }>("bookletProductions")
+              .findOne(
+                { _id: live.sourceProductionId as never, ownerId: actor.uid },
+                { session, projection: { lifecycleState: 1 } },
+              );
+            if (source?.lifecycleState !== "completed")
+              throw bookletConflict(
+                "Finish the page edit before starting a new version.",
+              );
+          }
           live.lifecycleState = "in-progress";
           live.expiresAt =
             order.value.terms.entitlementDays === null
@@ -138,6 +188,7 @@ export function bookletLifecycleV2(
           const live = await c.owned(productionId, session, 2);
           await c.entitled(live, session);
           validateBookletRevisionScope(live, value);
+          await latestVersion(live, session);
           live.revisionChargeId = fingerprint([
             live.orderId,
             "revision",

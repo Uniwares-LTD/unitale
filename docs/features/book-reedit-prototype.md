@@ -47,8 +47,20 @@ Too few credits shows how many are missing and a `/credits` link (both paths).
   unknown outcome never clears them.
 - `view()` adds `gates` (lock and remaining included revisions per category,
   from the order's frozen allowances and `consumptionAllocations`) and
-  `newVersion` (true for a completed book). Display only; quotes and starts
-  recheck everything.
+  `newVersion` (true for a completed book that is not running a page edit and
+  has no started newer version). Display only; quotes and starts recheck
+  everything.
+- `view()` and `conversation()` add `locks` (#41, 2026-12-03): for `pages` and
+  `version`, `"newer-version"` once a newer version of the book has started
+  (an unpaid draft successor does not count), `"busy"` for `version` while a
+  page edit on the finished book runs, otherwise null. Page-edit quotes and
+  starts are refused on an older version (after the same-key replay check),
+  and a new version is refused while a page edit runs. The paying transactions
+  recheck both: a page edit rechecks the latest version and writes the book,
+  so an overlapping new-version start conflicts; a new version rechecks that
+  its source is still finished, and its paid start rechecks that again. The
+  Library, Reader, Book details and change dock show closed paths with the
+  reason instead of hiding them silently.
 - `start-version` is a production command. It accepts only the book's latest
   finished version, reuses the paid start path with the existing book and the
   predecessor id, and keeps the predecessor unchanged. A same-key retry resumes

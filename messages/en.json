@@ -744,7 +744,9 @@
     "m84ec74aa1a91": "Needs your answer",
     "ma92f0449a9f7": "Working",
     "ma1afd234b854": "Answer now",
-    "md1636c646e66": "See progress"
+    "md1636c646e66": "See progress",
+    "m4023863988ff": "Only the latest version of a book can be changed. Open the newest version.",
+    "mba170f4811a0": "Wait until the work in progress on this book finishes."
   },
   "locale": {
     "heading": "Language and region",

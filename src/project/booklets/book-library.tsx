@@ -14,7 +14,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ResultImage } from "@/components/media-fallback";
 import { StatusBadge } from "@/components/status-badge";
-import type { BookletLibraryStatus } from "./application-contract";
+import type {
+  BookletChangeLocks,
+  BookletLibraryStatus,
+} from "./application-contract";
 
 export async function BookLibrary({
   books,
@@ -27,6 +30,8 @@ export async function BookLibrary({
     completed: boolean;
     /** Needs an answer, working, ready, paused (expired or stopped) or in progress. */
     status: BookletLibraryStatus;
+    /** Why "Edit pages" or "Start a new version" is closed now (#41). */
+    locks: BookletChangeLocks;
     cover: string | null;
   }[];
   search: string;
@@ -152,25 +157,58 @@ export async function BookLibrary({
               {book.completed && (
                 // R06: two distinct paths into Book details. Page edits keep
                 // the locked story; a new version is paid and keeps this book.
-                <div className="flex flex-wrap border-t border-border/60">
-                  {(
-                    [
-                      ["pages", Pencil, t("md5c7795879e8")],
-                      ["version", CopyPlus, t("ma83d593f65b9")],
-                    ] as const
-                  ).map(([hint, Icon, label]) => (
-                    <Link
-                      key={hint}
-                      href={`/books/${encodeURIComponent(book.id)}?details=${hint}`}
-                      className="flex min-h-11 flex-1 items-center gap-2 px-4 text-supporting whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset min-[600px]:px-5"
+                <div className="border-t border-border/60">
+                  <div className="flex flex-wrap">
+                    {(
+                      [
+                        ["pages", Pencil, t("md5c7795879e8")],
+                        ["version", CopyPlus, t("ma83d593f65b9")],
+                      ] as const
+                    ).map(([hint, Icon, label]) => {
+                      const className =
+                        "flex min-h-11 flex-1 items-center gap-2 px-4 text-supporting whitespace-nowrap text-muted-foreground outline-none min-[600px]:px-5";
+                      const content = (
+                        <>
+                          <Icon aria-hidden="true" className="size-4" />
+                          {label}
+                          <span className="sr-only">
+                            : <bdi>{book.title}</bdi>
+                          </span>
+                        </>
+                      );
+                      // #41: a closed path stays visible, with its reason.
+                      return book.locks[hint] ? (
+                        <span
+                          key={hint}
+                          role="link"
+                          aria-disabled="true"
+                          aria-describedby={`book-lock-${book.id}`}
+                          className={`${className} opacity-50`}
+                        >
+                          {content}
+                        </span>
+                      ) : (
+                        <Link
+                          key={hint}
+                          href={`/books/${encodeURIComponent(book.id)}?details=${hint}`}
+                          className={`${className} hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset`}
+                        >
+                          {content}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                  {(book.locks.pages || book.locks.version) && (
+                    <p
+                      id={`book-lock-${book.id}`}
+                      className="px-4 pb-3 text-caption text-muted-foreground min-[600px]:px-5"
                     >
-                      <Icon aria-hidden="true" className="size-4" />
-                      {label}
-                      <span className="sr-only">
-                        : <bdi>{book.title}</bdi>
-                      </span>
-                    </Link>
-                  ))}
+                      {book.locks.pages === "newer-version" ||
+                      book.locks.version === "newer-version"
+                        ? t("m4023863988ff")
+                        : t("mba170f4811a0")}
+                    </p>
+                  )}
                 </div>
               )}
             </li>
