@@ -103,6 +103,15 @@ export function bookletLifecycleV2(
               throw bookletConflict(
                 "Finish the page edit before starting a new version.",
               );
+            // Write the book, as a page edit's start does, so the two
+            // transactions conflict instead of both committing.
+            await db
+              .collection<{ _id: string }>("bookletBooks")
+              .updateOne(
+                { _id: live.bookletId, ownerId: actor.uid },
+                { $set: { updatedAt: now() } },
+                { session },
+              );
           }
           live.lifecycleState = "in-progress";
           live.expiresAt =
