@@ -49,14 +49,14 @@ export function RevisionGates({
                 const locked = gate.locked || !!reason;
                 return (
                   <li key={category} data-gate={category}>
-                    <p className="flex items-center gap-2 font-medium">
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-medium">
                       {locked ? (
                         <Lock aria-hidden="true" className="size-4" />
                       ) : (
                         <LockOpen aria-hidden="true" className="size-4" />
                       )}
                       {label[category]}
-                      <span className="text-supporting font-normal text-muted-foreground">
+                      <span className="text-supporting font-normal whitespace-nowrap text-muted-foreground">
                         · {locked ? t("ma424e33d9093") : t("med077f3d8125")}
                       </span>
                     </p>

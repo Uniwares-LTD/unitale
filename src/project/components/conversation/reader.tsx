@@ -228,7 +228,9 @@ export function ConversationReader({
           {/* Wide screens: title and view choice share one row, leaving the
               pages more height. */}
           <div
-            className={`flex shrink-0 flex-wrap items-center gap-x-6 gap-y-3 border-b border-border/60 px-5 pt-5 pb-4 pe-16 sm:px-8 sm:pe-16${bare ? " hidden" : ""}`}
+            // The end padding clears the dialog's close button at every width.
+            // Keep a space before ${...}: Tailwind only finds whole class names.
+            className={`flex shrink-0 flex-wrap items-center gap-x-6 gap-y-3 border-b border-border/60 ps-5 pe-16 pt-5 pb-4 sm:ps-8 ${bare ? "hidden" : ""}`}
           >
             <div className="flex min-h-11 min-w-0 flex-1 basis-60 items-center">
               <DialogTitle className="min-w-0 font-heading text-section-title [overflow-wrap:anywhere]">
@@ -272,7 +274,8 @@ export function ConversationReader({
           {/* A pointer shortcut for the visible button below; keyboard and
               screen reader users use that button. */}
           <div
-            className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-muted/15 p-4 sm:px-8 sm:py-5"
+            // A phone held sideways keeps the last line clear of the strip below.
+            className={`flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-muted/15 p-4 sm:px-8 sm:py-5 ${short ? "pb-6 sm:pb-6" : ""}`}
             dir={direction}
             onClick={(event) => {
               // Taps on a picture open it; other controls keep their own job.
@@ -368,7 +371,7 @@ export function ConversationReader({
             )}
           </div>
           <div
-            className={`shrink-0 space-y-3 border-t border-border/60 px-4 py-4 sm:px-8${bare ? " hidden" : ""}`}
+            className={`shrink-0 space-y-3 border-t border-border/60 px-4 py-4 sm:px-8 ${bare ? "hidden" : ""}`}
           >
             <div className="flex items-center justify-between gap-2">
               <Button
