@@ -25,7 +25,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { Notice, SubmitButton } from "@/components/page-patterns";
+import { SubmitButton } from "@/components/page-patterns";
+import { TransientNotice } from "@/components/transient-notice";
 
 type Json = z.infer<ReturnType<typeof z.json>>;
 function errorMessage(e: unknown) {
@@ -301,7 +302,13 @@ export function BaseSettingsEditor({
         />
         <SubmitButton pending={busy}>Save settings</SubmitButton>
       </form>
-      {message && <Notice tone={message.tone} title={message.text} />}
+      {message && (
+        <TransientNotice
+          resetKey={message}
+          tone={message.tone}
+          title={message.text}
+        />
+      )}
       <Card>
         <CardHeader>
           <CardTitle>Configuration status</CardTitle>
