@@ -5,6 +5,7 @@ import { resolvePageCover } from "../src/lib/page-cover";
 import {
   accountDetailsUpdateSchema,
   appearanceUpdateSchema,
+  themeOnlyAppearanceUpdateSchema,
   profileSchema,
   profileUpdateSchema,
 } from "../src/lib/contracts/profile";
@@ -107,5 +108,21 @@ test("account and appearance updates reject fields from the other section", () =
     { theme: "dark", style: "glass", displayName: "Name" },
   ]) {
     assert.equal(appearanceUpdateSchema.safeParse(input).success, false);
+  }
+  for (const theme of ["light", "dark", "system"] as const) {
+    assert.deepEqual(themeOnlyAppearanceUpdateSchema.parse({ theme }), {
+      theme,
+    });
+  }
+  for (const input of [
+    {},
+    { theme: "invalid" },
+    { theme: "light", style: "glass" },
+    { theme: "dark", displayName: "Name" },
+  ]) {
+    assert.equal(
+      themeOnlyAppearanceUpdateSchema.safeParse(input).success,
+      false,
+    );
   }
 });
