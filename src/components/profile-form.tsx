@@ -1,7 +1,8 @@
 "use client";
 import { useTranslations } from "next-intl";
 
-import { Notice, SubmitButton } from "./page-patterns";
+import { SubmitButton } from "./page-patterns";
+import { TransientNotice } from "./transient-notice";
 import { toast } from "./toast";
 import { useLeaveGuard } from "./leave-guard";
 import { useActionState, useRef, useState } from "react";
@@ -61,7 +62,8 @@ export function ProfileForm({ profile }: { profile: Profile }) {
         {pending ? translate("m23e39291d613") : translate("m0c8209e72ec8")}
       </SubmitButton>
       {state.message && (
-        <Notice
+        <TransientNotice
+          resetKey={state}
           tone={state.saved ? "success" : "error"}
           title={state.message}
         />

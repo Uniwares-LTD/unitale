@@ -2,7 +2,8 @@
 import { AdminStateLabel as StateLabel } from "./admin-state-label";
 import { adminStateLabel } from "@/lib/admin-labels";
 
-import { Notice, SubmitButton } from "./page-patterns";
+import { SubmitButton } from "./page-patterns";
+import { TransientNotice } from "./transient-notice";
 import { useActionState, useId, useRef, useState } from "react";
 import { changeUser } from "@/app/admin/users/actions";
 import { Button } from "./ui/button";
@@ -184,7 +185,8 @@ function ChangeForm({
             </AlertDialogContent>
           </AlertDialog>
           {state.message && (
-            <Notice
+            <TransientNotice
+              resetKey={state}
               tone={state.saved ? "success" : "error"}
               title={state.message}
             />

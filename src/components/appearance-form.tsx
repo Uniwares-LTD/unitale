@@ -6,7 +6,8 @@ import { useActionState, useRef, useState, useSyncExternalStore } from "react";
 import { useTheme } from "next-themes";
 import { saveAppearance } from "@/app/account/actions";
 import type { Profile } from "@/lib/contracts/profile";
-import { Notice, SubmitButton } from "./page-patterns";
+import { SubmitButton } from "./page-patterns";
+import { TransientNotice } from "./transient-notice";
 import { useLeaveGuard } from "./leave-guard";
 import { useStyle } from "./style-provider";
 import { StylePreference } from "./style-preference";
@@ -118,7 +119,8 @@ export function AppearanceForm({ profile }: { profile: Profile }) {
         {pending ? translate("m23e39291d613") : translate("m089e57e38f93")}
       </SubmitButton>
       {state.message && (
-        <Notice
+        <TransientNotice
+          resetKey={state}
           tone={state.saved ? "success" : "error"}
           title={state.message}
         />
