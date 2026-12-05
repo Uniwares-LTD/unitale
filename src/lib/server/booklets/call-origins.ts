@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import type { ClientSession, Db } from "mongodb";
+import type { AiJob } from "../ai/jobs";
 import { fingerprint } from "../foundation/canonical";
 import { aiModeSchema, requireAiModes, type AiModes } from "./ai-modes";
 import { bookletConflict } from "./context";
@@ -287,12 +288,14 @@ export async function fakeProductions(
   db: Db,
   ownerId: string,
   productionIds: string[],
-  legacyFakeMode = process.env.DIFY_MODE === "fake",
 ) {
   const fake = new Set<string>();
   if (!productionIds.length) return fake;
-  if (legacyFakeMode) return new Set(productionIds);
-  if (!(await hasSimulatedCalls(db, ownerId))) return fake;
+  if (
+    !(await hasSimulatedCalls(db, ownerId)) &&
+    !(await hasFakeProviderRun(db, ownerId))
+  )
+    return fake;
   for (const productionId of productionIds)
     if ((await evidenceStatus(db, ownerId, productionId)) === "contains-fake")
       fake.add(productionId);
@@ -303,6 +306,26 @@ async function hasSimulatedCalls(db: Db, ownerId: string) {
   return !!(await origins(db).findOne(
     { ownerId, simulated: true },
     { projection: { _id: 1 } },
+  ));
+}
+
+/** D8 caveat: books made with `DIFY_MODE=fake`, including those made before
+ * source records existed, ran on the fake provider. Each Run saved that mode
+ * in its binding, so read it there, never from the current environment. */
+async function hasFakeProviderRun(
+  db: Db,
+  ownerId: string,
+  productionId?: string,
+  session?: ClientSession,
+) {
+  return !!(await db.collection<AiJob>("aiJobs").findOne(
+    {
+      uid: ownerId,
+      "run.target.adapter": "booklet",
+      ...(productionId ? { "run.target.id": productionId } : {}),
+      "binding.mode": "fake",
+    },
+    { session, projection: { _id: 1 } },
   ));
 }
 
@@ -320,7 +343,10 @@ export async function evidenceStatus(
   if (seen.has(productionId)) return "no-fake";
   seen.add(productionId);
   const owned = { ownerId, productionId };
-  if (await origins(db).findOne({ ...owned, simulated: true }, { session }))
+  if (
+    (await origins(db).findOne({ ...owned, simulated: true }, { session })) ||
+    (await hasFakeProviderRun(db, ownerId, productionId, session))
+  )
     return "contains-fake";
   // A new version started from a fake version inherits its mark (D8).
   const production = await db

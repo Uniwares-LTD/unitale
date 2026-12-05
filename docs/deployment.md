@@ -726,6 +726,9 @@ the shared admin key in routine workflows.
   `npm run deploy:ops -- rollback staging`. Rollback selects the retained image and
   its private configuration snapshot; it never restores a database. A protected
   host-runtime update retains its separate predecessor for explicit operator recovery.
+  Before rolling back past the Issue 59 AI test modes, follow
+  [Roll back after AI test modes](staging-first-deployment.md#roll-back-after-ai-test-modes):
+  Manager 0.3.0 must go back to 0.2.0 first, and fake parts lose their badges.
 - Manual recovery: `npm run deploy:ops -- backup staging` prepares an approval plan.
   Restore requires `npm run deploy:ops -- restore staging --backup-id SNAPSHOT --destination DATABASE`
   with an exact full restic snapshot and explicit database. Use the approved configured

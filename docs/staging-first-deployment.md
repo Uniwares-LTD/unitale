@@ -262,6 +262,35 @@ the readback in #21.
   shared key, within the cap recorded by Run accounting. Unibase staging still passes
   **Check Unibase deployment**.
 
+## Roll back after AI test modes
+
+Issue 59 adds Real/Fake switches for Text AI and Image AI. No rollback block exists
+(decision D12), so Rollback can still select an app release from before them. Know the
+limits first:
+
+- **Badges disappear.** An older release does not read the separate source records, so
+  fake text, pictures and reviews show without their Test badge. Placeholder pictures
+  keep the label drawn on them. That an older release still opens every such book is
+  not verified.
+- **Manager 0.3.0 needs this app release or later.** Manager package 0.3.0 sends
+  `aiModeProtocol: 1` to both `booklet_context_v2` and `booklet_begin_work_v2`
+  dispatch. Earlier releases accept no fields in `context` and no extra field in
+  dispatch, so every booklet Run fails there, Real/Real included.
+
+Publish Manager 0.3.0 only after this app release is serving: a failed candidate
+restores the previous image automatically, and that image rejects 0.3.0.
+
+If Manager 0.3.0 is published, roll the Manager back before or with the app. These steps
+are not rehearsed:
+
+1. In Administration → Booklets, set Text AI and Image AI to **Real**, so Manager 0.2.0
+   is not paused by a Fake mode while the newer app still runs.
+2. Replace the Manager copy's draft with the package 0.2.0 source
+   (`manager/workflow.yaml` at `main` commit `0801e92`, before Issue 59), keeping its
+   six Workflow Tool IDs. Re-register the copy and provision the policy again, as in
+   steps 3-4 of **Activating `execution_ready`** under Troubleshooting.
+3. Run Rollback, then check one Real/Real book.
+
 ## Troubleshooting
 
 - **First release stops at the data-operation report:** the controller must include

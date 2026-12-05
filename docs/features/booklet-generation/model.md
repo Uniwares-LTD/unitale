@@ -248,13 +248,18 @@ response collection or fabricated decision is introduced. No workflow is activat
 The existing v1 service descriptions below retain their version-1 scope.
 
 Issue 59 (local only; decisions D1-D12 approved) adds `bookletCallOrigins` and the
-index-only migration `booklets:0005-call-origins`. Each specialist call gets one row,
-written in its dispatch transaction: `source` (`real` or `fake`), why it was chosen (for
-example `placeholder-review`, or `placeholder-reference` when a real creative or edit call
-uses a placeholder as a reference, D3), the
+index-only migration `booklets:0005-call-origins`. Each dispatched call, specialist or
+native Prepare, gets one row, written in its dispatch transaction: `source` (`real` or
+`fake`), why it was chosen (for example `placeholder-review`, `native-prepare` for
+Prepare, which uses no AI model and so stores null modes, or `placeholder-reference`
+when a real creative or edit call uses a placeholder as a reference, D3), the
 two modes, the settings version and `simulated`. The row is never edited. Older calls
 have no row and count as Real (D8). Any fake call marks its book version, even if its
-part was discarded, and a version started from it (`sourceProductionId`) or reusing its work inherits the mark. A fake result also needs its
+part was discarded, and a version started from it (`sourceProductionId`) or reusing its work inherits the mark.
+A version is also marked when any of its Runs was saved with the fake provider: the
+existing Run record's `binding.mode` is `fake` (from `DIFY_MODE=fake`) for an `aiJobs`
+row whose `run.target` is this booklet production. This covers books made before
+source records existed, and it does not depend on the current environment. A fake result also needs its
 saved `resultPayload`, no `resultObservation`, and only `simulated:<row id>` as
 evidence, so it can never look like an observed provider result. Existing work,
 assessment, revision and asset shapes are unchanged. The example and both diagrams

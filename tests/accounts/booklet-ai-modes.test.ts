@@ -1849,17 +1849,6 @@ test("the same journey works in all four modes through the real tools", async (t
         );
         assert.deepEqual(
           [
-            ...(await fakeProductions(
-              db,
-              who,
-              ["second", "third", "clean"],
-              true,
-            )),
-          ].sort(),
-          ["clean", "second", "third"],
-        );
-        assert.deepEqual(
-          [
             ...(await fakeParts(db, who, {
               revisionIds: ["text-real", "reused-again", "text-old"],
               assetIds: ["fake-copy", "real-original"],
@@ -1876,6 +1865,50 @@ test("the same journey works in all four modes through the real tools", async (t
           ).size,
           0,
         );
+      },
+    );
+
+    await t.test(
+      "versions made on the fake provider stay marked from their saved Run, whatever the environment says now",
+      async () => {
+        const who = "legacy-runs";
+        // Older books have no source records; only the Run's binding remains.
+        const run = (productionId: string, mode: "fake" | "live") =>
+          db.collection("aiJobs").insertOne({
+            _id: `legacy-${productionId}`,
+            uid: who,
+            binding: { mode },
+            run: {
+              target: { adapter: "booklet", version: "2", id: productionId },
+            },
+          } as never);
+        await run("legacy-fake", "fake");
+        await run("legacy-live", "live");
+        await db.collection("bookletProductions").insertOne({
+          _id: "legacy-restarted",
+          ownerId: who,
+          orderId: "order-legacy-restarted",
+          sourceProductionId: "legacy-fake",
+        } as never);
+        const ids = ["legacy-fake", "legacy-live", "legacy-restarted"];
+        const previous = process.env.DIFY_MODE;
+        try {
+          for (const mode of ["live", "fake", undefined]) {
+            if (mode) process.env.DIFY_MODE = mode;
+            else delete process.env.DIFY_MODE;
+            assert.deepEqual(
+              [...(await fakeProductions(db, who, ids))].sort(),
+              ["legacy-fake", "legacy-restarted"],
+            );
+          }
+          assert.equal(
+            (await fakeProductions(db, "another-owner", ids)).size,
+            0,
+          );
+        } finally {
+          if (previous === undefined) delete process.env.DIFY_MODE;
+          else process.env.DIFY_MODE = previous;
+        }
       },
     );
 
