@@ -969,6 +969,11 @@ test("the same journey works in all four modes through the real tools", async (t
     )!;
     await fakeRunMigration.run(db);
     await fakeRunMigration.run(db);
+    // Release activation needs a declared phase and a passing verifier.
+    for (const declared of [migration, fakeRunMigration]) {
+      assert.equal(declared.releasePhase, "before-release");
+      await declared.verify!(db);
+    }
     await db.collection("accountAccess").insertOne({
       _id: admin.uid as never,
       role: "admin",
