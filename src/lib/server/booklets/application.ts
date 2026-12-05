@@ -27,6 +27,7 @@ import {
   type BookletRevisionQuote,
   type BookletRunReference,
   type BookletView,
+  type BookletChangeLocks,
   type BookletHistory,
   type BookletConversation,
   type BookletEntry,
@@ -413,9 +414,159 @@ export function bookletApplication(
     );
   }
 
+  /** The owned live book of a production, with its current version. */
+  async function bookOf(p: Awaited<ReturnType<typeof repo.getProduction>>) {
+    const book = await db
+      .collection<{
+        _id: string;
+        title: string;
+        currentProductionId: string | null;
+      }>("bookletBooks")
+      .findOne(
+        { _id: p.bookletId, ownerId: actor.uid, "deletion.deletedAt": null },
+        { projection: { title: 1, currentProductionId: 1 } },
+      );
+    if (!book) throw bookletMissing();
+    return book;
+  }
+
+  // #41: only the latest version can change, and a page edit and a new
+  // version never run at once. A newer version still unpaid (a draft) does
+  // not count; the picker keeps listing this version until it starts.
+  async function changeLocks(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+    currentProductionId: string | null,
+  ): Promise<BookletChangeLocks> {
+    let newer = false;
+    if (currentProductionId !== p._id) {
+      const current = currentProductionId
+        ? await db
+            .collection<{
+              _id: string;
+              lifecycleState: string;
+              sourceProductionId?: string | null;
+            }>("bookletProductions")
+            .findOne(
+              { _id: currentProductionId, ownerId: actor.uid },
+              { projection: { lifecycleState: 1, sourceProductionId: 1 } },
+            )
+        : null;
+      newer = !(
+        current?.lifecycleState === "draft" &&
+        current.sourceProductionId === p._id
+      );
+    }
+    if (newer) return { pages: "newer-version", version: "newer-version" };
+    // A finished book back in progress is running a page edit, and any Run
+    // still working (or a saved step not yet started) is work on it too.
+    let working = false;
+    if (p.currentManifestRevisionId) {
+      const latest =
+        p.lifecycleState === "in-progress" ? null : await latestRun(p._id);
+      working =
+        p.lifecycleState === "in-progress" ||
+        (latest !== null &&
+          latest.status !== "succeeded" &&
+          !canStartNewAttempt(latest)) ||
+        (await unboundFlow(p.orderId)) !== null;
+    }
+    return working
+      ? { pages: "busy", version: "busy" }
+      : { pages: null, version: null };
+  }
+  const newerVersionMessage = "Only the latest finished version can be edited.";
+  const busyBookMessage =
+    "Wait until the work in progress on this book finishes.";
+  const lockMessage = (lock: BookletChangeLocks["pages"]) =>
+    lock === "busy" ? busyBookMessage : newerVersionMessage;
+
+  // T1: match books whose approved story title fits the picker search query.
+  async function matchingTitleBookletIds(pattern: string): Promise<string[]> {
+    const revs = await db
+      .collection<{ _id: string; productionId: string }>("bookletRevisions")
+      .find(
+        {
+          ownerId: actor.uid,
+          kind: "concept",
+          "content.title": { $regex: pattern, $options: "i" },
+        },
+        { projection: { _id: 1, productionId: 1 } },
+      )
+      .toArray();
+    if (!revs.length) return [];
+    const matchedRevIds = new Set(revs.map((r) => r._id));
+    const prods = await db
+      .collection<{
+        _id: string;
+        bookletId: string;
+        stageLocks?: { story?: unknown };
+        subjects?: {
+          kind: string;
+          artifacts: { kind: string; acceptedRevisionId?: string | null }[];
+        }[];
+      }>("bookletProductions")
+      .find(
+        {
+          _id: { $in: [...new Set(revs.map((r) => r.productionId))] },
+          ownerId: actor.uid,
+          lifecycleState: { $ne: "draft" },
+        },
+        { projection: { bookletId: 1, stageLocks: 1, subjects: 1 } },
+      )
+      .toArray();
+    return [
+      ...new Set(
+        prods
+          .filter((p) => {
+            const artifacts = (p.subjects ?? [])
+              .filter((s) => s.kind === "book")
+              .flatMap((s) => s.artifacts);
+            const concept = artifacts.find((a) => a.kind === "concept");
+            const approved =
+              Boolean(p.stageLocks?.story) ||
+              artifacts.some(
+                (a) => a.kind === "outline" && a.acceptedRevisionId,
+              );
+            return (
+              approved &&
+              Boolean(
+                concept?.acceptedRevisionId &&
+                  matchedRevIds.has(concept.acceptedRevisionId),
+              )
+            );
+          })
+          .map((p) => p.bookletId),
+      ),
+    ];
+  }
+
+  // T1: the book is called by its approved story title once the outline is
+  // accepted (or the story stage is locked); until then, by its idea text.
+  async function displayTitle(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+    stored: string,
+  ) {
+    const artifacts = p.subjects
+      .filter((s) => s.kind === "book")
+      .flatMap((s) => s.artifacts);
+    const concept = artifacts.find((a) => a.kind === "concept");
+    const approved =
+      Boolean(p.stageLocks.story) ||
+      artifacts.some((a) => a.kind === "outline" && a.acceptedRevisionId);
+    if (!concept?.acceptedRevisionId || !approved) return stored;
+    const { content } = await repo.getRevision(
+      p._id,
+      concept.acceptedRevisionId,
+    );
+    return content.kind === "concept" && content.title.trim()
+      ? content.title.trim()
+      : stored;
+  }
+
   /** Advisory eligibility for the UI. Commands remain authoritative. */
   async function availableActions(
     p: Awaited<ReturnType<typeof repo.getProduction>>,
+    locks: BookletChangeLocks,
   ): Promise<BookletView["actions"]> {
     const latest = await latestRun(p._id);
     const terminal =
@@ -480,6 +631,7 @@ export function bookletApplication(
     if (
       !running &&
       !resume &&
+      locks.pages === null &&
       (p.lifecycleState === "in-progress" ||
         p.lifecycleState === "completed") &&
       !(p.expiresAt && p.expiresAt <= new Date())
@@ -916,6 +1068,10 @@ export function bookletApplication(
       const search = input(z.string().trim().max(80), raw.search ?? "");
       const scope = fingerprint([actor.uid, "booklet-picker", search]);
       const after = decodeCursor(raw.cursor, scope);
+      const pattern = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const matchedBookletIds = search
+        ? await matchingTitleBookletIds(pattern)
+        : [];
       const books = await db
         .collection<{
           _id: string;
@@ -928,12 +1084,14 @@ export function bookletApplication(
             "deletion.deletedAt": null,
             currentProductionId: { $ne: null },
             ...(search
-              ? {
-                  title: {
-                    $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-                    $options: "i",
-                  },
-                }
+              ? matchedBookletIds.length
+                ? {
+                    $or: [
+                      { title: { $regex: pattern, $options: "i" } },
+                      { _id: { $in: matchedBookletIds } },
+                    ],
+                  }
+                : { title: { $regex: pattern, $options: "i" } }
               : {}),
             ...(after ? { _id: { $gt: after } } : {}),
           },
@@ -1115,13 +1273,8 @@ export function bookletApplication(
       requireModule("booklets");
       pathId(productionId);
       const p = await repo.getProduction(productionId);
-      const book = await db
-        .collection<{ _id: string; title: string }>("bookletBooks")
-        .findOne(
-          { _id: p.bookletId, ownerId: actor.uid, "deletion.deletedAt": null },
-          { projection: { title: 1 } },
-        );
-      if (!book) throw bookletMissing();
+      const book = await bookOf(p);
+      const locks = await changeLocks(p, book.currentProductionId);
       const accepted = p.subjects.flatMap((s) =>
         s.artifacts.flatMap((a) =>
           a.acceptedRevisionId ? [a.acceptedRevisionId] : [],
@@ -1153,11 +1306,11 @@ export function bookletApplication(
         `/api/booklets/${encodeURIComponent(productionId)}/assets/${encodeURIComponent(assetId)}`;
       const config = p.creativeConfigSnapshot;
       const pages = p.subjects.filter((s) => s.kind === "page");
-      const actions = await availableActions(p);
+      const actions = await availableActions(p, locks);
       return {
         productionId,
         bookletId: p.bookletId,
-        title: book.title,
+        title: await displayTitle(p, book.title),
         state: p.lifecycleState,
         version: p.version,
         expiresAt: p.expiresAt?.toISOString() ?? null,
@@ -1177,7 +1330,8 @@ export function bookletApplication(
           total: config.storyPages + Number(config.includeCover),
         },
         gates: await revisionGates(p),
-        newVersion: p.lifecycleState === "completed",
+        newVersion: p.lifecycleState === "completed" && locks.version === null,
+        locks,
         actions,
         subjects: p.subjects.map((s) => ({
           id: s.id,
@@ -1345,6 +1499,11 @@ export function bookletApplication(
       await repo.getProduction(productionId);
       switch (command.action) {
         case "quote-revision": {
+          const p = await repo.getProduction(productionId);
+          const lock = (
+            await changeLocks(p, (await bookOf(p)).currentProductionId)
+          ).pages;
+          if (lock) throw bookletConflict(lockMessage(lock));
           const quote = await lifecycle.quoteRevision(
             productionId,
             revisionRequest(command),
@@ -1365,6 +1524,25 @@ export function bookletApplication(
           );
           const prior = await existingRun(runKey, productionId);
           if (prior) return prior;
+          // After the replay checks, so a same-key retry still resumes (also
+          // one whose step is saved but whose Run has not started). The
+          // lifecycle transaction rechecks the latest version.
+          const saved = await db
+            .collection<{ _id: string }>("consumptionWorkflows")
+            .findOne(
+              {
+                _id: fingerprint([orderId, "revision", command.requestId]),
+                uid: actor.uid,
+              },
+              { projection: { _id: 1 } },
+            );
+          if (!saved) {
+            const p = await repo.getProduction(productionId);
+            const lock = (
+              await changeLocks(p, (await bookOf(p)).currentProductionId)
+            ).pages;
+            if (lock) throw bookletConflict(lockMessage(lock));
+          }
           const workflowId = await lifecycle.startRevision(
             productionId,
             revisionRequest(command),
@@ -1395,6 +1573,12 @@ export function bookletApplication(
             "booklet-start-production",
             command.key,
           ]);
+          // A page edit or other work on this finished book is running (#41).
+          if (
+            book.currentProductionId === productionId &&
+            (await changeLocks(p, book.currentProductionId)).version === "busy"
+          )
+            throw bookletConflict(busyBookMessage);
           // Only the latest finished version; a same-key retry resumes.
           if (
             p.lifecycleState !== "completed" ||
@@ -1454,13 +1638,7 @@ export function bookletApplication(
       requireModule("booklets");
       pathId(productionId);
       const p = await repo.getProduction(productionId);
-      const book = await db
-        .collection<{ _id: string; title: string }>("bookletBooks")
-        .findOne(
-          { _id: p.bookletId, ownerId: actor.uid, "deletion.deletedAt": null },
-          { projection: { title: 1 } },
-        );
-      if (!book) throw bookletMissing();
+      const book = await bookOf(p);
       const asked = await humanRequests(productionId);
       const runIds = [...new Set(asked.map((a) => a.human.runId))];
       await loadPendingForms(runIds);
@@ -1623,7 +1801,7 @@ export function bookletApplication(
       }
       return {
         productionId,
-        title: book.title,
+        title: await displayTitle(p, book.title),
         idea: p.brief.idea,
         language: p.brief.language.tag,
         state: p.lifecycleState,
@@ -1631,6 +1809,7 @@ export function bookletApplication(
         activity,
         runId: latest?.run?.logicalId ?? null,
         completed: p.currentManifestRevisionId !== null,
+        locks: await changeLocks(p, book.currentProductionId),
         reader,
         turns,
       };

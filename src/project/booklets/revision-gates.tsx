@@ -9,7 +9,14 @@ type Gate = BookletView["gates"][number];
 /** R06 revision gates in plain words: each stage says whether it is open or
  * locked and what changes the package still includes. The server decides;
  * this only shows its view. */
-export function RevisionGates({ view }: { view: BookletView }) {
+export function RevisionGates({
+  view,
+  pagesLocked = null,
+}: {
+  view: BookletView;
+  /** #41: why page changes are closed on this version (an older one). */
+  pagesLocked?: string | null;
+}) {
   const t = useTranslations("ui");
   const of = (category: Gate["category"]) =>
     view.gates.find((g) => g.category === category);
@@ -38,21 +45,27 @@ export function RevisionGates({ view }: { view: BookletView }) {
               {group.categories.map((category) => {
                 const gate = of(category);
                 if (!gate) return null;
+                const reason = category === "page" ? pagesLocked : null;
+                const locked = gate.locked || !!reason;
                 return (
                   <li key={category} data-gate={category}>
-                    <p className="flex items-center gap-2 font-medium">
-                      {gate.locked ? (
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-medium">
+                      {locked ? (
                         <Lock aria-hidden="true" className="size-4" />
                       ) : (
                         <LockOpen aria-hidden="true" className="size-4" />
                       )}
                       {label[category]}
-                      <span className="text-supporting font-normal text-muted-foreground">
-                        ·{" "}
-                        {gate.locked ? t("ma424e33d9093") : t("med077f3d8125")}
+                      <span className="text-supporting font-normal whitespace-nowrap text-muted-foreground">
+                        · {locked ? t("ma424e33d9093") : t("med077f3d8125")}
                       </span>
                     </p>
-                    {!gate.locked && (
+                    {reason && (
+                      <p className="text-supporting text-muted-foreground">
+                        {reason}
+                      </p>
+                    )}
+                    {!locked && (
                       <p className="text-supporting text-muted-foreground">
                         {t("mf9cb8cfb4283", { count: gate.included })}
                         {" · "}

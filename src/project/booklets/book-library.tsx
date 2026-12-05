@@ -1,9 +1,23 @@
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
-import { BookOpen, CopyPlus, Pencil, Plus, Search, X } from "lucide-react";
+import {
+  BookOpen,
+  CopyPlus,
+  LoaderCircle,
+  MessageCircleQuestion,
+  Pencil,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ResultImage } from "@/components/media-fallback";
+import { StatusBadge } from "@/components/status-badge";
+import type {
+  BookletChangeLocks,
+  BookletLibraryStatus,
+} from "./application-contract";
 
 export async function BookLibrary({
   books,
@@ -14,8 +28,10 @@ export async function BookLibrary({
     id: string;
     title: string;
     completed: boolean;
-    /** Expired or stopped: the card says so instead of "In progress". */
-    paused: boolean;
+    /** Needs an answer, working, ready, paused (expired or stopped) or in progress. */
+    status: BookletLibraryStatus;
+    /** Why "Edit pages" or "Start a new version" is closed now (#41). */
+    locks: BookletChangeLocks;
     cover: string | null;
   }[];
   search: string;
@@ -100,13 +116,25 @@ export async function BookLibrary({
                   )}
                 </div>
                 <div className="min-w-0 flex-1 space-y-1 p-4 min-[600px]:space-y-2 min-[600px]:p-5">
-                  <p className="text-caption text-muted-foreground">
-                    {book.completed
-                      ? t("me87c89d0003f")
-                      : book.paused
-                        ? t("me159b06187d3")
-                        : t("mc1f88e9d6c41")}
-                  </p>
+                  {/* L4: a question waiting for the owner and work in progress
+                      are told apart by text and icon, not colour alone. */}
+                  {book.status === "needs-answer" ? (
+                    <StatusBadge tone="info" icon={MessageCircleQuestion}>
+                      {t("m84ec74aa1a91")}
+                    </StatusBadge>
+                  ) : book.status === "working" ? (
+                    <StatusBadge tone="neutral" icon={LoaderCircle}>
+                      {t("ma92f0449a9f7")}
+                    </StatusBadge>
+                  ) : (
+                    <p className="text-caption text-muted-foreground">
+                      {book.status === "ready"
+                        ? t("me87c89d0003f")
+                        : book.status === "paused"
+                          ? t("me159b06187d3")
+                          : t("mc1f88e9d6c41")}
+                    </p>
+                  )}
                   <h2
                     dir="auto"
                     className="font-heading text-card-title [overflow-wrap:anywhere]"
@@ -114,36 +142,73 @@ export async function BookLibrary({
                     {book.title}
                   </h2>
                   <p className="pt-1 text-supporting text-primary min-[600px]:pt-2">
-                    {book.completed
-                      ? t("m920487473fe6")
-                      : book.paused
-                        ? t("mf7a90ea11a44")
-                        : t("mb82ec4ab9b03")}
+                    {book.status === "needs-answer"
+                      ? t("ma1afd234b854")
+                      : book.status === "working"
+                        ? t("md1636c646e66")
+                        : book.status === "ready"
+                          ? t("m920487473fe6")
+                          : book.status === "paused"
+                            ? t("mf7a90ea11a44")
+                            : t("mb82ec4ab9b03")}
                   </p>
                 </div>
               </Link>
               {book.completed && (
                 // R06: two distinct paths into Book details. Page edits keep
                 // the locked story; a new version is paid and keeps this book.
-                <div className="flex flex-wrap border-t border-border/60">
-                  {(
-                    [
-                      ["pages", Pencil, t("md5c7795879e8")],
-                      ["version", CopyPlus, t("ma83d593f65b9")],
-                    ] as const
-                  ).map(([hint, Icon, label]) => (
-                    <Link
-                      key={hint}
-                      href={`/books/${encodeURIComponent(book.id)}?details=${hint}`}
-                      className="flex min-h-11 flex-1 items-center gap-2 px-4 text-supporting whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset min-[600px]:px-5"
+                <div className="border-t border-border/60">
+                  <div className="flex flex-wrap">
+                    {(
+                      [
+                        ["pages", Pencil, t("md5c7795879e8")],
+                        ["version", CopyPlus, t("ma83d593f65b9")],
+                      ] as const
+                    ).map(([hint, Icon, label]) => {
+                      const className =
+                        "flex min-h-11 flex-1 items-center gap-2 px-4 text-supporting whitespace-nowrap text-muted-foreground outline-none min-[600px]:px-5";
+                      const content = (
+                        <>
+                          <Icon aria-hidden="true" className="size-4" />
+                          {label}
+                          <span className="sr-only">
+                            : <bdi>{book.title}</bdi>
+                          </span>
+                        </>
+                      );
+                      // #41: a closed path stays visible, with its reason.
+                      return book.locks[hint] ? (
+                        <span
+                          key={hint}
+                          role="link"
+                          aria-disabled="true"
+                          aria-describedby={`book-lock-${book.id}`}
+                          className={`${className} opacity-50`}
+                        >
+                          {content}
+                        </span>
+                      ) : (
+                        <Link
+                          key={hint}
+                          href={`/books/${encodeURIComponent(book.id)}?details=${hint}`}
+                          className={`${className} hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset`}
+                        >
+                          {content}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                  {(book.locks.pages || book.locks.version) && (
+                    <p
+                      id={`book-lock-${book.id}`}
+                      className="px-4 pb-3 text-caption text-muted-foreground min-[600px]:px-5"
                     >
-                      <Icon aria-hidden="true" className="size-4" />
-                      {label}
-                      <span className="sr-only">
-                        : <bdi>{book.title}</bdi>
-                      </span>
-                    </Link>
-                  ))}
+                      {book.locks.pages === "newer-version" ||
+                      book.locks.version === "newer-version"
+                        ? t("m4023863988ff")
+                        : t("mba170f4811a0")}
+                    </p>
+                  )}
                 </div>
               )}
             </li>
