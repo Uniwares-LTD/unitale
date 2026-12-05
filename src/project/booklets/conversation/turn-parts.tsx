@@ -9,6 +9,7 @@ import {
   type ArtworkLabels,
 } from "@/project/components/conversation/artwork-viewer";
 import { wordGroups } from "@/project/components/conversation/prose-reveal";
+import { TestBadge } from "../test-badge";
 import type {
   BookletReply,
   BookletTurn,
@@ -41,9 +42,12 @@ export function TurnParts({
   turn,
   revealCount,
   lang,
+  simulatedParts,
 }: {
   productionId: string;
   turn: BookletTurn;
+  /** Revision and picture IDs the server marked as simulated. */
+  simulatedParts: readonly string[];
   revealCount?: number;
   /** The book's language, so screen readers voice the agent text in it. */
   lang?: string;
@@ -70,6 +74,13 @@ export function TurnParts({
         productionId={productionId}
         part={part}
         artwork={artwork}
+        simulated={
+          ("target" in part &&
+            simulatedParts.includes(part.target.revisionId)) ||
+          ("assetId" in part &&
+            part.assetId !== null &&
+            simulatedParts.includes(part.assetId))
+        }
       />,
     );
   }
@@ -84,11 +95,14 @@ function Part({
   productionId,
   part,
   artwork,
+  simulated,
 }: {
   productionId: string;
   part: BookletTurnPart;
   artwork: ArtworkLabels;
+  simulated: boolean;
 }) {
+  const badge = simulated && <TestBadge />;
   switch (part.type) {
     case "prose":
       return (
@@ -102,6 +116,7 @@ function Part({
       return (
         <Card className={reviewCard}>
           <CardHeader>
+            {badge}
             <CardTitle dir="auto" className={cardTitle}>
               {part.title}
             </CardTitle>
@@ -126,6 +141,7 @@ function Part({
       return (
         <Card className={reviewCard}>
           <CardHeader>
+            {badge}
             <CardTitle dir="auto" className={cardTitle}>
               {part.title}
             </CardTitle>
@@ -154,6 +170,7 @@ function Part({
               />
             )}
             <div className={part.assetId ? undefined : "sm:col-span-2"}>
+              {badge}
               <CardTitle dir="auto" className={cardTitle}>
                 {part.name}
               </CardTitle>
@@ -166,16 +183,19 @@ function Part({
       );
     case "image":
       return (
-        <ArtworkViewer
-          image={{
-            src: assetUrl(productionId, part.assetId),
-            alt: part.alt,
-            width: 640,
-            height: 640,
-          }}
-          labels={artwork}
-          className="mx-auto w-full [&_img]:max-h-[65svh]"
-        />
+        <div className="space-y-2">
+          {badge}
+          <ArtworkViewer
+            image={{
+              src: assetUrl(productionId, part.assetId),
+              alt: part.alt,
+              width: 640,
+              height: 640,
+            }}
+            labels={artwork}
+            className="mx-auto w-full [&_img]:max-h-[65svh]"
+          />
+        </div>
       );
     case "question":
     case "styles":

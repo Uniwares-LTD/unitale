@@ -176,6 +176,8 @@ export const bookletViewSchema = z.object({
   expiresAt: z.string().nullable(),
   completed: z.boolean(),
   predecessorId: z.string().nullable(),
+  // Any part of this version was made without real AI (staging/local tests).
+  simulated: z.boolean(),
   stages: z.object({
     story: z.boolean(),
     style: z.boolean(),
@@ -267,6 +269,7 @@ export const bookletHistorySchema = z.discriminatedUnion("kind", [
         state: z.string(),
         current: z.boolean(),
         predecessor: z.boolean(),
+        simulated: z.boolean(),
         createdAt: z.string().nullable(),
       }),
     ),
@@ -280,6 +283,7 @@ export const bookletHistorySchema = z.discriminatedUnion("kind", [
         ordinal: z.number(),
         selected: z.boolean(),
         current: z.boolean(),
+        simulated: z.boolean(),
         createdAt: z.string(),
       }),
     ),
@@ -348,6 +352,10 @@ export const bookletConversationSchema = z.object({
     .nullable(),
   runId: z.string().nullable(),
   completed: z.boolean(),
+  // Any part of this version was made without real AI (staging/local tests).
+  simulated: z.boolean(),
+  // The simulated revisions and pictures that the turns below show.
+  simulatedParts: z.array(z.string()),
   locks: bookletChangeLocksSchema,
   reader: z
     .object({
@@ -359,6 +367,8 @@ export const bookletConversationSchema = z.object({
           z.object({
             assetId: id,
             cover: z.boolean(),
+            // The page's picture or its words are simulated.
+            simulated: z.boolean(),
             text: z.array(z.string()),
           }),
         )

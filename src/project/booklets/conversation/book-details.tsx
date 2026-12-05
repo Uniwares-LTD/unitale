@@ -11,6 +11,7 @@ import { bookletViewSchema, type BookletView } from "../application-contract";
 import { BookletActions } from "../booklet-actions";
 import { BookletHistoryPanel } from "../booklet-history";
 import { RevisionGates } from "../revision-gates";
+import { TestBadge } from "../test-badge";
 import { NewVersionForm } from "../new-version";
 import { Info } from "lucide-react";
 import { useDialogHistory } from "@/project/components/conversation/use-dialog-history";
@@ -142,6 +143,7 @@ export function BookDetails({
           )}
           {view && (
             <>
+              {view.simulated && <TestBadge book />}
               {/* Counts final page pictures, not approvals; zero says nothing. */}
               {!view.completed && view.pages.accepted > 0 && (
                 <p className="text-supporting text-muted-foreground">

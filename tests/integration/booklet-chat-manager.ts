@@ -12,11 +12,20 @@ import { demoStory } from "./booklet-demo-story";
 import { readFile } from "node:fs/promises";
 import { Binary, MongoClient, type Db } from "mongodb";
 import { fixtureDatabasePrefix } from "./project-fixture.mjs";
+import { readAiModes } from "../../src/lib/server/booklets/ai-modes";
+import {
+  readCallOrigin,
+  recordCallOrigin,
+} from "../../src/lib/server/booklets/call-origins";
+import { renderPlaceholder } from "../../src/lib/server/booklets/placeholder";
 import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
 import { bookletRepositoryV2 } from "../../src/lib/server/booklets/repository-v2";
 import { persistAiEvent, type AiJob } from "../../src/lib/server/ai/jobs";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
-import type { ProductionV2 } from "../../src/lib/server/booklets/documents-v2";
+import type {
+  ProductionV2,
+  WorkV2,
+} from "../../src/lib/server/booklets/documents-v2";
 import type { Decision } from "../../src/lib/server/runs/service";
 import {
   bookletReplySchema,
@@ -27,6 +36,8 @@ import {
 const uri = process.argv[2] ?? "";
 if (!/^mongodb:\/\/(127\.0\.0\.1|localhost):\d+\//.test(uri))
   throw new Error("Pass the fixture's loopback MongoDB URI.");
+// This script serves only the local fixture, so it follows the local mode rules.
+process.env.APP_ENV = "local";
 const lease = "local-scripted-manager";
 const illustratedDemo = process.env.UNITALE_DEMO_STORYBOOK === "1";
 // Local preview switches, both off by default so existing tests keep their timing.
@@ -443,9 +454,13 @@ async function tick(db: Db, selected?: AiJob) {
     const baseSummary =
       demo?.summary ??
       "A little dragon learns that sharing makes the sky brighter.";
-    const summary = change
-      ? `${baseSummary} Updated with your note: “${change}”.`
-      : baseSummary;
+    const summary = await sampleText(
+      db,
+      p,
+      change
+        ? `${baseSummary} Updated with your note: “${change}”.`
+        : baseSummary,
+    );
     await localRevision(db, p, "outline", {
       kind: "outline",
       summary,
@@ -742,6 +757,60 @@ const current2Maybe = (
   p.subjects.flatMap((s) => s.artifacts).find((a) => a.id === id)
     ?.currentRevisionId ?? null;
 
+// Follows the admin AI switches with the app's own mode and source-record code.
+// "Real" is still this script's fixture content: it never calls a provider. It
+// does not use dispatch, so it cannot prove that Fake blocks a provider call.
+async function localCall(
+  db: Db,
+  p: Pick<ProductionV2, "_id" | "ownerId">,
+  callId: string,
+  service: "story-planner" | "image-executor",
+) {
+  const call = { ownerId: p.ownerId, productionId: p._id, callId };
+  const saved = await readCallOrigin(db, call);
+  if (saved) return saved.source;
+  return db.client.withSession((session) =>
+    session.withTransaction(async () => {
+      const origin = await recordCallOrigin(
+        db,
+        {
+          ...call,
+          service,
+          operation: service === "image-executor" ? "generate" : "write",
+          requestHash: fingerprint([callId]),
+        } as WorkV2,
+        await readAiModes(db, session),
+        1,
+        session,
+      );
+      // The admin totals group calls by service.
+      await db.collection("bookletWork").insertOne(
+        {
+          ...call,
+          service,
+          actionKey: callId,
+          retryOrdinal: 0,
+          status: "succeeded",
+          updatedAt: new Date(),
+        },
+        { session },
+      );
+      return origin.source;
+    }),
+  );
+}
+
+async function sampleText(
+  db: Db,
+  p: Pick<ProductionV2, "brief">,
+  text: string,
+) {
+  if ((await readAiModes(db)).modes?.text !== "fake") return text;
+  return p.brief.language.tag.startsWith("ar")
+    ? `نص تجريبي: ${text}`
+    : `TEST SAMPLE: ${text}`;
+}
+
 type LocalAsset = { assetId: string; sha256: string };
 type LocalSource = {
   artifactId: string;
@@ -758,7 +827,13 @@ async function localAsset(
 ): Promise<LocalAsset> {
   const pageNumber = Number(key.match(/local-page-(\d+)/)?.[1] ?? 0);
   const filename = pageNumber ? `page-${Math.min(pageNumber, 4)}` : "cover";
-  const image = await readFile(
+  const width = illustratedDemo ? 1024 : p.creativeConfigSnapshot.canvas.width;
+  const height = illustratedDemo
+    ? 1536
+    : p.creativeConfigSnapshot.canvas.height;
+  const callId = "local-image-" + randomUUID();
+  const fake = (await localCall(db, p, callId, "image-executor")) === "fake";
+  const original = await readFile(
     new URL(
       illustratedDemo
         ? `./fixtures/mina/${filename}.webp`
@@ -766,6 +841,15 @@ async function localAsset(
       import.meta.url,
     ),
   );
+  const image = fake
+    ? await renderPlaceholder({
+        callId,
+        output: 0,
+        width,
+        height,
+        format: "webp",
+      })
+    : original;
   const sha256 = createHash("sha256").update(image).digest("hex");
   const assetId = fingerprint([p._id, key, sha256]);
   const createdAt = new Date();
@@ -776,14 +860,14 @@ async function localAsset(
         documentVersion: 1,
         ownerId: p.ownerId,
         productionId: p._id,
-        operationId: "local-preview",
+        operationId: callId,
         outputKey: key,
         inputHash: fingerprint([key]),
         sha256,
         bytes: image.length,
-        mime: illustratedDemo ? "image/webp" : "image/png",
-        width: illustratedDemo ? 1024 : p.creativeConfigSnapshot.canvas.width,
-        height: illustratedDemo ? 1536 : p.creativeConfigSnapshot.canvas.height,
+        mime: fake || illustratedDemo ? "image/webp" : "image/png",
+        width,
+        height,
         state: "ready",
         storage: { kind: "mongo" },
         sourceRevisions: [],
@@ -858,6 +942,7 @@ async function deliverLocalBook(
   await db
     .collection("bookletProductions")
     .updateOne({ _id: p._id as never }, { $set: { subjects } });
+  const mark = await sampleText(db, p, "");
   const layout = await localRevision(db, { ...p, subjects }, "local-layout", {
     kind: "book-layout",
     canvas: config.canvas,
@@ -868,7 +953,9 @@ async function deliverLocalBook(
             Math.max(0, index - Number(config.includeCover)) % 4
           ]
         : `The stars lit up the valley on page ${index + 1}.`;
-      const text = change?.pages.has(page.id) ? `${base} ${change.text}` : base;
+      const text = change?.pages.has(page.id)
+        ? `${mark}${base} ${change.text}`
+        : mark + base;
       return {
         ...page,
         panels:
@@ -966,6 +1053,9 @@ async function localRevision(
       .collection("bookletRevisions")
       .countDocuments({ productionId: p._id, artifactId })) + 1;
   const _id = fingerprint([p._id, artifactId, "local", ordinal]);
+  const operationId = "local-" + artifactId + "-" + ordinal;
+  // Pictures and the manifest get their source from the parts they use.
+  if (!assets.length) await localCall(db, p, operationId, "story-planner");
   await db.collection("bookletRevisions").insertOne({
     _id: _id as never,
     documentVersion: 2,
@@ -979,7 +1069,7 @@ async function localRevision(
     sources,
     assets,
     provenance: {
-      operationId: "local-" + artifactId + "-" + ordinal,
+      operationId,
       runId: "local-preview",
       evidenceIds: [],
     },

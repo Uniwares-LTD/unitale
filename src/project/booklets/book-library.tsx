@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { TestBadge } from "./test-badge";
 import { ResultImage } from "@/components/media-fallback";
 import { StatusBadge } from "@/components/status-badge";
 import type {
@@ -33,6 +34,8 @@ export async function BookLibrary({
     /** Why "Edit pages" or "Start a new version" is closed now (#41). */
     locks: BookletChangeLocks;
     cover: string | null;
+    /** Any part of the book was made without real AI. */
+    simulated: boolean;
   }[];
   search: string;
   /** Page count for "More books"; null when everything is shown. */
@@ -135,6 +138,7 @@ export async function BookLibrary({
                           : t("mc1f88e9d6c41")}
                     </p>
                   )}
+                  {book.simulated && <TestBadge book />}
                   <h2
                     dir="auto"
                     className="font-heading text-card-title [overflow-wrap:anywhere]"

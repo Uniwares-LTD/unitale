@@ -82,6 +82,10 @@ and the adapter; the table does not require unrelated suites for every task.
   through `book-details.tsx`, `booklet-actions.tsx` and `booklet-history.tsx`.
   Booklet administration is `src/app/admin/booklets`, `src/app/api/admin/booklets`
   and `src/lib/server/booklets/admin.ts`.
+  Issue 59's AI test modes (local only) are in the same folder: `ai-modes.ts` (the
+  setting), `call-origins.ts` (each call's source), `fake-results.ts` and
+  `placeholder.ts`, tested by `tests/accounts/booklet-ai-modes.test.ts`. Their screens
+  are `src/project/booklets/ai-modes-card.tsx` (admin) and `test-badge.tsx` (creator).
   The default conversation package setting is in `src/lib/server/booklets/settings.ts`.
   The conversation turn/reply contract is `src/project/booklets/turn-contract.ts`
   (tested by `tests/booklet-turns.test.ts`); `repository-v2.ts` `requestHuman` binds it.

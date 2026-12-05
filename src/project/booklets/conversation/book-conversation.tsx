@@ -54,6 +54,7 @@ import {
   assetUrl,
   useBookArtworkLabels,
 } from "./turn-parts";
+import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
 import { BookChangeDock } from "./change-dock";
 import Link from "next/link";
@@ -483,6 +484,11 @@ export function BookConversation({
       >
         {data.title}
       </h1>
+      {data.simulated && (
+        <div className="mb-2">
+          <TestBadge book />
+        </div>
+      )}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
         <Button
           asChild
@@ -524,6 +530,7 @@ export function BookConversation({
                 productionId={data.productionId}
                 turn={turn.turn}
                 lang={data.language}
+                simulatedParts={data.simulatedParts}
                 revealCount={
                   revealTurn?.requestId === turn.requestId && revealing
                     ? count
@@ -615,6 +622,7 @@ export function BookConversation({
                 width: reader.width,
                 height: reader.height,
                 text: page.text,
+                badge: page.simulated ? <TestBadge /> : undefined,
               }))}
             />
           </li>
@@ -743,6 +751,7 @@ export function BookConversation({
             <ReplyDock
               key={open?.requestId ?? (expired ? "late" : "none")}
               productionId={data.productionId}
+              simulatedParts={data.simulatedParts}
               language={data.language}
               turn={revealing ? null : open}
               working={working || revealing || confirming}
@@ -782,6 +791,7 @@ function keyFor(requestId: string) {
 
 function ReplyDock({
   productionId,
+  simulatedParts,
   language,
   turn,
   working,
@@ -797,6 +807,7 @@ function ReplyDock({
   refocusRef,
 }: {
   productionId: string;
+  simulatedParts: readonly string[];
   language: string;
   turn: Turn | null;
   working: boolean;
@@ -950,6 +961,11 @@ function ReplyDock({
                   id: o.id,
                   label: o.label,
                   image: { src: assetUrl(productionId, o.assetId) },
+                  badge:
+                    simulatedParts.includes(o.assetId) ||
+                    simulatedParts.includes(o.target.revisionId) ? (
+                      <TestBadge />
+                    ) : undefined,
                 }))
               : interaction.options
           }

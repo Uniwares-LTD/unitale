@@ -131,6 +131,17 @@ export const documents = [
     ],
   },
   {
+    name: "Call origin",
+    group: "lifecycle",
+    status: "I: issue 59 bookletCallOrigins; local only, D1-D12 decided",
+    fields: [
+      "_id / ownerId / productionId / callId / requestHash",
+      "source (real or fake) / simulated / modeVersion / createdAt",
+      "reason / textMode? / imageMode? (null for native Prepare)",
+      "One per dispatched call, Prepare included; no row counts as Real (D8)",
+    ],
+  },
+  {
     name: "Repository write receipt",
     group: "core",
     status: "I: T14 bookletRepositoryWrites",
@@ -521,6 +532,7 @@ export const relationships = [
     "exact owned revision and contentHash",
   ],
   ["Manager acceptance", "Production", "accepted pointer updated atomically"],
+  ["Call origin", "Production", "records each call's Real or Fake source"],
   ["MCP transfer", "Production", "owned productionId"],
   ["MCP transfer part", "MCP transfer", "transferId"],
   [

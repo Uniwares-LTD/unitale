@@ -35,7 +35,10 @@ import {
   bookletHistoryKinds,
   bookletBusyMessage,
 } from "../../../project/booklets/application-contract";
-import { checkReply } from "../../../project/booklets/turn-contract";
+import {
+  checkReply,
+  turnReferences,
+} from "../../../project/booklets/turn-contract";
 import { humanRequestV2Schema } from "./documents-v2";
 import {
   decisionView,
@@ -56,6 +59,7 @@ import {
   lateReplies,
   readBookletDocumentV2,
 } from "./read-v2";
+import { assetSource, fakeParts, fakeProductions } from "./call-origins";
 import { readSettings } from "../settings";
 import { accessPermitsSession, accountAccess } from "../store/access";
 import { readWallet } from "../store/credits";
@@ -1308,6 +1312,9 @@ export function bookletApplication(
       const pages = p.subjects.filter((s) => s.kind === "page");
       const actions = await availableActions(p, locks);
       return {
+        simulated: (await fakeProductions(db, actor.uid, [productionId])).has(
+          productionId,
+        ),
         productionId,
         bookletId: p.bookletId,
         title: await displayTitle(p, book.title),
@@ -1436,10 +1443,16 @@ export function bookletApplication(
           }[];
           cursor: string | null;
         };
+        const fake = await fakeProductions(
+          db,
+          actor.uid,
+          page.items.map((item) => item.productionId),
+        );
         return {
           kind,
           items: page.items.map((item) => ({
             productionId: item.productionId,
+            simulated: fake.has(item.productionId),
             state: item.state,
             current: item.productionId === productionId,
             predecessor: item.productionId === p.sourceProductionId,
@@ -1457,10 +1470,14 @@ export function bookletApplication(
         items: { revisionId: string; ordinal: number; createdAt: string }[];
         cursor: string | null;
       };
+      const fake = await fakeParts(db, actor.uid, {
+        revisionIds: page.items.map((item) => item.revisionId),
+      });
       return {
         kind,
         items: page.items.map((item) => ({
           revisionId: item.revisionId,
+          simulated: fake.has(item.revisionId),
           ordinal: item.ordinal,
           selected: item.revisionId === artifact.acceptedRevisionId,
           current: item.revisionId === artifact.currentRevisionId,
@@ -1480,7 +1497,12 @@ export function bookletApplication(
       }).read(productionId, assetId);
       if (!["image/png", "image/jpeg", "image/webp"].includes(asset.mime))
         throw bookletMissing();
-      return { mime: asset.mime, sha256: asset.sha256, bytes };
+      return {
+        mime: asset.mime,
+        sha256: asset.sha256,
+        bytes,
+        simulated: (await assetSource(db, actor.uid, assetId)) === "fake",
+      };
     },
 
     async command(
@@ -1787,6 +1809,10 @@ export function bookletApplication(
                 ])
               : [],
           );
+          const fake = await fakeParts(db, actor.uid, {
+            revisionIds: layoutSource ? [layoutSource.revisionId] : [],
+            assetIds: manifest.content.pages.map((page) => page.assetId),
+          });
           reader = {
             direction: p.brief.language.direction,
             width: p.creativeConfigSnapshot.canvas.width,
@@ -1794,12 +1820,25 @@ export function bookletApplication(
             pages: manifest.content.pages.map((page) => ({
               assetId: page.assetId,
               cover: page.pageId === cover,
+              simulated:
+                fake.has(page.assetId) ||
+                (!!lettering.get(page.pageId)?.length &&
+                  fake.has(layoutSource?.revisionId ?? "")),
               text: lettering.get(page.pageId) ?? [],
             })),
           };
         }
       }
+      const references = turns.flatMap(({ turn }) => turnReferences(turn));
+      const simulatedParts = await fakeParts(db, actor.uid, {
+        revisionIds: references.map(({ target }) => target.revisionId),
+        assetIds: references.flatMap(({ assetId }) => assetId ?? []),
+      });
       return {
+        simulated: (await fakeProductions(db, actor.uid, [productionId])).has(
+          productionId,
+        ),
+        simulatedParts: [...simulatedParts],
         productionId,
         title: await displayTitle(p, book.title),
         idea: p.brief.idea,

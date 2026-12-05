@@ -19,4 +19,13 @@ test("picture downloads keep the real file type and a safe name", () => {
     /filename\*=UTF-8''%D9%85.*\.jpg$/,
   );
   assert.match(pictureDisposition("x", "image/x-unknown"), /filename="x"/);
+  // Simulated pictures always carry the mark, also when shown inline.
+  assert.match(
+    pictureDisposition("Mina – Page 1", "image/png", true),
+    /^attachment; filename="TEST-Mina _ Page 1\.png"; filename\*=UTF-8''TEST-/,
+  );
+  assert.match(
+    pictureDisposition(null, "image/webp", true),
+    /^inline; filename="TEST-placeholder\.webp"/,
+  );
 });

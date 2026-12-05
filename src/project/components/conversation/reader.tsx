@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useTranslations } from "next-intl";
 import {
   ArrowLeft,
@@ -58,7 +64,11 @@ export function ConversationReader({
   downloadPageLabel: (index: number) => string;
   /** Says why Book view is missing on a narrow screen. */
   narrowNote: string;
-  pages: readonly (Artwork & { text: readonly string[] })[];
+  pages: readonly (Artwork & {
+    text: readonly string[];
+    /** Optional mark above the page, e.g. that it is a test. */
+    badge?: ReactNode;
+  })[];
   direction: "ltr" | "rtl";
   hasCover?: boolean;
   autoOpen?: boolean;
@@ -169,6 +179,7 @@ export function ConversationReader({
         dir={direction}
         className={`${pageClass} absolute inset-0 overflow-hidden`}
       >
+        {page.badge && <div className="pb-2">{page.badge}</div>}
         <div className="flex min-h-[24svh] grow basis-0 items-center justify-center">
           {/* eslint-disable-next-line @next/next/no-img-element -- a momentary copy of the page's own picture */}
           <img
@@ -317,7 +328,7 @@ export function ConversationReader({
               )}
               {shown.map((pageIndex) => {
                 const page = pages[pageIndex];
-                const { text, ...art } = page;
+                const { text, badge, ...art } = page;
                 return (
                   <article
                     key={page.src + pageIndex}
@@ -327,6 +338,7 @@ export function ConversationReader({
                         : "flex min-w-0 flex-1 flex-col overflow-hidden rounded-(--x-unitale-radius-media) bg-card p-3 shadow-sm sm:p-4"
                     }
                   >
+                    {badge && <div className="pb-2">{badge}</div>}
                     <ArtworkViewer
                       image={art}
                       labels={{

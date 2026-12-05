@@ -15,6 +15,7 @@ export const bookletsExtension = defineExtension({
       "bookletAssessments",
       "bookletAcceptances",
       "bookletSettings",
+      "bookletCallOrigins",
     ],
   },
   // Only the new-book entry uses Unibase's focused frame (Back and theme

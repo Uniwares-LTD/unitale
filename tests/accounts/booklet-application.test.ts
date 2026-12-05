@@ -592,12 +592,15 @@ test("booklet application facade", async (t) => {
           "pages",
           "predecessorId",
           "productionId",
+          "simulated",
           "stages",
           "state",
           "subjects",
           "title",
           "version",
         ]);
+        // This suite runs on the fake provider, so its Runs mark the book (D8).
+        assert.equal(view.simulated, true);
         assert.equal(JSON.stringify(view).includes("lantern learns"), false);
         assert.deepEqual(view.pages, { accepted: 1, total: 5 });
         assert.equal(view.state, "in-progress");
