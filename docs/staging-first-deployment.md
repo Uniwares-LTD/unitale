@@ -308,9 +308,74 @@ are not rehearsed:
   1. Set the variable through Dify's `POST /apps/{id}/workflows/draft/environment-variables`, because draft sync rejected it in staging #21, then publish each specialist.
   2. Re-save each specialist's Workflow Tool until it reports `synced: true`. An unsynced tool may still run the previous version.
   3. Set the Manager copy's draft the same way, without publishing it. Re-register the copy, switching the version picker from the preselected current version to **Saved draft — publish if changed**. Check that the registered workflow ID changed before provisioning.
-  4. Provision the policy again. New publications retire the previous row.
+  4. Provision the policy again with the settings in
+     [Staging booklet policy settings](#staging-booklet-policy-settings). New publications
+     retire the previous row. Re-registering detaches the Manager from Booklets, so Booklets
+     stay unavailable until this step passes.
 - **A booklet Run stops at about two minutes with "Tool execution failed":** the worker's 120-second stream attempt ended and a booklet check refused the `unknown` window. Fixed by #53. Inspect the Dify run's node executions before retrying, then continue the same booklet; continuing doesn't charge a new credit.
 - **The Manager repeats one or two actions without progress:** read each decision's `reason` in the Dify run. Stop the Run, then fix the prompt and action set rather than retrying (see #53).
+
+## Staging booklet policy settings
+
+Administration → Booklets → **Provision workflow policy** needs the orchestrator ID and the
+settings of the current policy, repeated exactly: capacity is fixed per profile revision.
+The policy card shows only part of the capacity, so the full values are kept here.
+
+- Orchestrator ID: `dify-0bdd3f84-ffbc-487f-b6d9-fa47aa427f9a` (Dify app
+  "Unitale: Booklet Manager [staging]").
+- Settings, read from the stored policy row (configuration 9) on 2026-12-05. The card omits
+  `maxPanelsPerPage`, `maxStyleSamples` and `canvases`, and the form placeholder defaults
+  (4 and 2) differ from them. If you need them again, read the row read-only on the host
+  (see below):
+
+```json
+{
+  "capacity": {
+    "id": "unitale-staging-acceptance",
+    "revision": 1,
+    "maxStoryPages": 4,
+    "coverSupported": true,
+    "maxCharacters": 2,
+    "maxLocations": 2,
+    "maxPanelsPerPage": 1,
+    "maxStyleSamples": 1,
+    "canvases": [{ "width": 1024, "height": 1024, "mime": "image/png" }],
+    "languages": [{ "tag": "en", "direction": "ltr" }]
+  },
+  "retryDefaults": { "paidLlm": 1, "paidImage": 0, "nonPaid": 2 },
+  "reviewer": { "id": "unitale-quality-default", "revision": 1 }
+}
+```
+
+Update this block in the same change as any new profile revision, retry default or
+reviewer policy.
+
+Last provisioned on 2026-12-05 for Manager package 0.3.0 (#59): Preview and Provision
+passed with orchestrator revision 10, configuration revision 11, Manager workflow
+`40c77b8d-c723-403d-805b-fac9c35e1c75`, suite fingerprint
+`7be1ec3fdd5dd0e6ae31f3a6f9c890e6a8058d3335b5df1e4660387b99301cbb` and reviewer
+publication `4722b0d3-51f9-4fd8-8dba-757a1c83cdfc`.
+
+To read the stored settings, run this in a root session on srv1. It only reads and
+prints no connection string:
+
+```bash
+C=$(docker ps --format '{{.Names}}' | grep -E '^unitale-staging-app-[0-9]+$' | head -n1); echo "container: $C"
+docker exec -i "$C" sh -c 'cd /app 2>/dev/null; node -' <<'EOF'
+const { MongoClient } = require("mongodb");
+(async () => {
+  const c = new MongoClient(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+  await c.connect();
+  const db = c.db(process.env.MONGODB_DATABASE || "unitale_staging");
+  const rows = await db.collection("bookletWorkflowPolicies")
+    .find({ profileId: "unitale-staging-acceptance", profileRevision: 1 },
+          { projection: { _id: 0, orchestratorId: 1, configurationRevision: 1, capacity: 1, retryDefaults: 1, reviewer: 1 } })
+    .sort({ configurationRevision: -1 }).limit(1).toArray();
+  console.log(JSON.stringify(rows[0], null, 2));
+  await c.close();
+})().catch((e) => { console.error("read failed:", e.message.replace(/mongodb(\+srv)?:\/\/\S+/g, "[uri]")); process.exit(1); });
+EOF
+```
 
 ## Related workstream
 
