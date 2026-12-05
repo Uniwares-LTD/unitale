@@ -1918,19 +1918,23 @@ test("the same journey works in all four modes through the real tools", async (t
             { productionId: "legacy-fake", calls: 0, fakeRuns: 1 },
           );
           assert.ok(!listed.some((row) => row.productionId === "legacy-live"));
-          // The lookup is served by the partial index of fake Runs only.
-          const plan = JSON.stringify(
-            await db
+          // Both lookups (owner, and owner plus version) win on the partial
+          // index of fake Runs only.
+          for (const target of [{}, { "run.target.id": "legacy-fake" }]) {
+            const explained = await db
               .collection("aiJobs")
               .find({
                 uid: who,
                 "run.target.adapter": "booklet",
-                "run.target.id": "legacy-fake",
+                ...target,
                 "binding.mode": "fake",
               })
-              .explain(),
-          );
-          assert.match(plan, /booklet_fake_runs/);
+              .explain();
+            assert.match(
+              JSON.stringify(explained.queryPlanner.winningPlan),
+              /booklet_fake_runs/,
+            );
+          }
         } finally {
           if (previous === undefined) delete process.env.DIFY_MODE;
           else process.env.DIFY_MODE = previous;

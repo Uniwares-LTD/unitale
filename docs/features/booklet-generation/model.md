@@ -261,7 +261,8 @@ existing Run record's `binding.mode` is `fake` (from `DIFY_MODE=fake`) for an `a
 row whose `run.target` is this booklet production. This covers books made before
 source records existed, and it does not depend on the current environment. The
 index-only migration `booklets:0006-fake-runs` adds the partial `aiJobs` index
-`booklet_fake_runs` (`uid`, `run.target.id`, `createdAt`; only `binding.mode: fake`)
+`booklet_fake_runs` (`uid`, `run.target.id`, `createdAt`; only booklet Runs with
+`binding.mode: fake`)
 for that lookup; the `aiJobs` shape is unchanged. The admin summary lists versions
 excluded by simulated calls or by fake-provider Runs. A fake result also needs its
 saved `resultPayload`, no `resultObservation`, and only `simulated:<row id>` as
@@ -446,18 +447,18 @@ new mutations; committed idempotent retries remain readable with authorization.
 
 ### Implemented and remaining decisions
 
-| ID | Status |
-| --- | --- |
-| D01/D02 | Implemented embedded identities and per-subject responsibilities; no separate artifacts collection |
-| D03 | Implemented immutable revisions, transactional ordinals and canonical hashVersion 1 over content/identity/sources/assets |
-| D04 | Implemented package counts, strict payload validation and BSON size ceilings; raw evidence remains external |
-| D05 | Implemented paid start/continuation/revision reopening and manifest completion; new productions are drafts |
-| D06 | Implemented production version, lease/fence, rollback and replay receipts |
+| ID      | Status                                                                                                                                       |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| D01/D02 | Implemented embedded identities and per-subject responsibilities; no separate artifacts collection                                           |
+| D03     | Implemented immutable revisions, transactional ordinals and canonical hashVersion 1 over content/identity/sources/assets                     |
+| D04     | Implemented package counts, strict payload validation and BSON size ceilings; raw evidence remains external                                  |
+| D05     | Implemented paid start/continuation/revision reopening and manifest completion; new productions are drafts                                   |
+| D06     | Implemented production version, lease/fence, rollback and replay receipts                                                                    |
 | D07/D08 | Implemented exact human approvals, explicit reuse acceptance, generation locks and bounded repair admission; workflow scheduling remains T20 |
-| D09 | Implemented owned order association and frozen creative snapshot; no Unibase changes |
-| D10 | Implemented original-byte verification, durable retention/attachment and approved source routing |
-| D11 | Implemented owner scope and rejection of deleted books; delete/recovery/cleanup services remain later work |
-| D12 | Implemented manifest checks and evidence-bound completion; MCP exposure remains T17 |
+| D09     | Implemented owned order association and frozen creative snapshot; no Unibase changes                                                         |
+| D10     | Implemented original-byte verification, durable retention/attachment and approved source routing                                             |
+| D11     | Implemented owner scope and rejection of deleted books; delete/recovery/cleanup services remain later work                                   |
+| D12     | Implemented manifest checks and evidence-bound completion; MCP exposure remains T17                                                          |
 
 Same-production dependencies are the default. A new paid production can reference its declared source production only after a persisted exact-revision human reuse approval. Reused content is copied into an empty matching responsibility with the same stable subject identity; the source remains immutable. V1 aggregate character
 and location payloads are rejected by persistence; individual description and roster
@@ -660,7 +661,7 @@ also shows these internal collections:
   by the private booklet facade (`src/lib/server/booklets/application.ts`):
   `capacity` (an `executionCapacitySchema` value whose `id/revision` must equal
   `profileId/profileRevision`; immutable per profile revision) and `retryDefaults
-  {paidLlm, paidImage, nonPaid}` (integers 0-10, all required). Creation resolves
+{paidLlm, paidImage, nonPaid}` (integers 0-10, all required). Creation resolves
   exactly one enabled, validated booklet v2 orchestrator at its current revision with
   a row for the frozen profile; absent, duplicate or mismatched rows make the package
   unavailable, and nothing is inferred. New productions snapshot `retryDefaults` into
@@ -695,7 +696,7 @@ also shows these internal collections:
     - another enabled booklet Manager that already serves the profile at its current
       revision. Booklet configuration needs exactly one, so disable the old Manager
       first. Re-registering the Manager drops the adapter, so
-    its package becomes unavailable until it is provisioned again.
+      its package becomes unavailable until it is provisioned again.
   - The row shape is unchanged, so the JSON example and both diagrams are unaffected.
 
 These records are not customer orders, creative revisions or provider measurements.

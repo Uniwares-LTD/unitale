@@ -55,7 +55,10 @@ export async function createFakeRunIndexes(db: Db) {
     { uid: 1, "run.target.id": 1, createdAt: -1 },
     {
       name: "booklet_fake_runs",
-      partialFilterExpression: { "binding.mode": "fake" },
+      partialFilterExpression: {
+        "binding.mode": "fake",
+        "run.target.adapter": "booklet",
+      },
     },
   );
 }
@@ -493,45 +496,66 @@ export async function simulatedSummary(db: Db, session?: ClientSession) {
       { session },
     )
     .toArray();
-  const merged = new Map<
-    string,
-    { productionId: string; calls: number; fakeRuns: number; latest: number }
-  >();
+  type Row = {
+    ownerId: string;
+    productionId: string;
+    calls: number;
+    fakeRuns: number;
+    latest: number;
+  };
+  const merged = new Map<string, Row>();
   const key = (id: { ownerId: string; productionId: string }) =>
     `${id.ownerId}\u0000${id.productionId}`;
-  for (const row of books)
-    merged.set(key(row._id), {
-      productionId: row._id.productionId,
-      calls: row.calls,
-      fakeRuns: 0,
-      latest: row.latest?.getTime() ?? 0,
-    });
+  const entry = (id: { ownerId: string; productionId: string }) => {
+    let row = merged.get(key(id));
+    if (!row)
+      merged.set(key(id), (row = { ...id, calls: 0, fakeRuns: 0, latest: 0 }));
+    return row;
+  };
+  for (const row of books) {
+    const listed = entry(row._id);
+    listed.calls = row.calls;
+    listed.latest = Math.max(listed.latest, row.latest?.getTime() ?? 0);
+  }
   for (const row of runs) {
-    const entry = merged.get(key(row._id));
-    const latest = row.latest?.getTime() ?? 0;
-    if (entry) {
-      entry.fakeRuns = row.runs;
-      entry.latest = Math.max(entry.latest, latest);
-    } else
-      merged.set(key(row._id), {
-        productionId: row._id.productionId,
-        calls: 0,
-        fakeRuns: row.runs,
-        latest,
-      });
+    const listed = entry(row._id);
+    listed.fakeRuns = row.runs;
+    listed.latest = Math.max(listed.latest, row.latest?.getTime() ?? 0);
+  }
+  const shown = [...merged.values()]
+    .sort(
+      (a, b) =>
+        b.latest - a.latest ||
+        a.ownerId.localeCompare(b.ownerId) ||
+        a.productionId.localeCompare(b.productionId),
+    )
+    .slice(0, 20);
+  // Each source was cut to 20 before merging, so fill in a count the other
+  // source left out for a version that is shown.
+  for (const row of shown) {
+    const owned = { ownerId: row.ownerId, productionId: row.productionId };
+    if (!row.calls)
+      row.calls = await origins(db).countDocuments(
+        { ...owned, simulated: true },
+        { session },
+      );
+    if (!row.fakeRuns)
+      row.fakeRuns = await db.collection<AiJob>("aiJobs").countDocuments(
+        {
+          uid: row.ownerId,
+          "run.target.adapter": "booklet",
+          "run.target.id": row.productionId,
+          "binding.mode": "fake",
+        },
+        { session },
+      );
   }
   return {
     ...counts,
-    books: [...merged.values()]
-      .sort(
-        (a, b) =>
-          b.latest - a.latest || a.productionId.localeCompare(b.productionId),
-      )
-      .slice(0, 20)
-      .map(({ productionId, calls, fakeRuns }) => ({
-        productionId,
-        calls,
-        fakeRuns,
-      })),
+    books: shown.map(({ productionId, calls, fakeRuns }) => ({
+      productionId,
+      calls,
+      fakeRuns,
+    })),
   };
 }
