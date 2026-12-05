@@ -338,10 +338,8 @@ test("booklet application facade", async (t) => {
           kind: "concept",
           content: { kind: "concept", title: "Starlight Fox" },
         } as never);
-        await db
-          .collection<{ _id: string }>("bookletProductions")
-          .updateOne(
-            { _id: result.productionId, ownerId: owner.uid },
+        await db.collection<{ _id: string }>("bookletProductions").updateOne(
+          { _id: result.productionId, ownerId: owner.uid },
           {
             $set: {
               "stageLocks.story": "locked",
@@ -1237,6 +1235,150 @@ test("booklet application facade", async (t) => {
           pages: null,
           version: null,
         });
+      },
+    );
+
+    await t.test(
+      "#41: a paid new-version start rechecks that no page edit runs",
+      // Fails instead of hanging if a request never reaches the gate below.
+      { timeout: 30_000 },
+      async () => {
+        const { db, catalog, app, id } = await finishedBook(80);
+        // Holds one start-version request just after its application-level
+        // checks (which still see the finished book), so only the paying
+        // transaction can notice a page edit that starts meanwhile.
+        const bound = (target: object, key: PropertyKey) => {
+          const value = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        };
+        function gatedRequest(command: object) {
+          let reached!: () => void;
+          const atGate = new Promise<void>((resolve) => (reached = resolve));
+          let release!: () => void;
+          const released = new Promise<void>((resolve) => (release = resolve));
+          let armed = true;
+          const gated = new Proxy(db, {
+            get(target, key) {
+              if (key !== "collection") return bound(target, key);
+              return (name: string) => {
+                const rows = target.collection(name);
+                if (name !== "bookletBooks") return rows;
+                return new Proxy(rows, {
+                  get(books, method) {
+                    if (method !== "findOne") return bound(books, method);
+                    return async (
+                      ...args: Parameters<typeof books.findOne>
+                    ) => {
+                      const row = await books.findOne(...args);
+                      const projection = args[1]?.projection;
+                      if (
+                        armed &&
+                        projection?.title &&
+                        projection.currentProductionId
+                      ) {
+                        armed = false;
+                        reached();
+                        await released;
+                      }
+                      return row;
+                    };
+                  },
+                });
+              };
+            },
+          });
+          const result = bookletApplication(gated, owner, { types }).command(
+            id,
+            command,
+          );
+          return { result, atGate, release };
+        }
+        async function startPageEdit() {
+          const scope = {
+            requestId: randomUUID(),
+            expectedVersion: (await app.view(id)).version,
+            category: "page" as const,
+            subjects: ["page-1"],
+          };
+          const quote = (await app.command(id, {
+            action: "quote-revision",
+            ...scope,
+          })) as { quoteHash: string; credits: number };
+          const run = (await app.command(id, {
+            action: "start-revision",
+            ...scope,
+            quoteHash: quote.quoteHash,
+            acceptedCredits: quote.credits,
+          })) as { runId: string };
+          const source = await db
+            .collection("bookletProductions")
+            .findOne({ _id: id as never });
+          assert.equal(source!.lifecycleState, "in-progress");
+          return run;
+        }
+        const money = async () => [
+          await charges(db),
+          await jobs(db),
+          await db.collection("creditLedger").countDocuments(),
+          // Balances only: the refused paid start may touch the wallet's
+          // revision without moving any credit.
+          await db
+            .collection("creditWallets")
+            .find({}, { projection: { balance: 1, reserved: 1, debt: 1 } })
+            .toArray(),
+        ];
+        const refusedPending = (error: unknown) =>
+          (error as { code?: string }).code === "BOOKLET_START_PENDING" &&
+          /Wait until the work in progress/.test((error as Error).message);
+        const version = {
+          action: "start-version",
+          key: randomUUID(),
+          catalogId: catalog.id,
+          revision: catalog.revision,
+          quoteHash: catalog.hash,
+          acceptedCredits: 20,
+          change: "Make the dragon blue.",
+        };
+        const successorId = fingerprint([
+          owner.uid,
+          "booklet-start-production",
+          version.key,
+        ]);
+        const successor = () =>
+          db
+            .collection("bookletProductions")
+            .findOne({ _id: successorId as never });
+
+        // First attempt: a page edit starts after the checks; the draft is
+        // saved but its paid start is refused, so it stays unpaid.
+        const first = gatedRequest(version);
+        await first.atGate;
+        const edit = await startPageEdit();
+        let before = await money();
+        first.release();
+        await assert.rejects(first.result, refusedPending);
+        assert.deepEqual(await money(), before);
+        assert.equal((await successor())!.lifecycleState, "draft");
+        assert.equal((await successor())!.sourceProductionId, id);
+
+        // The page edit finishes. An unpaid successor draft exists, a second
+        // page edit starts, and the same-key retry is refused the same way.
+        await settle(db, edit.runId, "succeeded");
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: id as never },
+            { $set: { lifecycleState: "completed" } },
+          );
+        const retry = gatedRequest(version);
+        await retry.atGate;
+        await startPageEdit();
+        before = await money();
+        retry.release();
+        await assert.rejects(retry.result, refusedPending);
+        // Nothing is charged and the successor stays an unpaid draft.
+        assert.deepEqual(await money(), before);
+        assert.equal((await successor())!.lifecycleState, "draft");
       },
     );
 
