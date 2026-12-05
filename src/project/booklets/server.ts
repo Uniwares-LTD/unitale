@@ -14,6 +14,7 @@ import {
   createFakeRunIndexes,
 } from "../../lib/server/booklets/call-origins";
 import { creativeFieldsSchema } from "../../lib/server/booklets/documents";
+import { verifyIndexes } from "../../lib/server/migration-verifiers";
 async function indexes(db: Parameters<typeof createBookletIndexes>[0]) {
   await createBookletIndexes(db);
   await createBookletServiceIndexes(db);
@@ -63,12 +64,36 @@ export const bookletsServerExtension = defineServerExtension({
       id: "booklets:0005-call-origins",
       description:
         "Add indexes for Real or Fake call records without converting or labelling older work.",
+      releasePhase: "before-release",
+      verify: verifyIndexes([
+        {
+          collection: "bookletCallOrigins",
+          key: { ownerId: 1, productionId: 1, callId: 1 },
+        },
+        {
+          collection: "bookletCallOrigins",
+          key: { simulated: 1, createdAt: -1 },
+        },
+        { collection: "bookletCallOrigins", key: { ownerId: 1, simulated: 1 } },
+      ]),
       run: createCallOriginIndexes,
     },
     {
       id: "booklets:0006-fake-runs",
       description:
         "Add a partial index of booklet Runs made on the fake provider, without converting records.",
+      releasePhase: "before-release",
+      verify: verifyIndexes([
+        {
+          collection: "aiJobs",
+          name: "booklet_fake_runs",
+          key: { uid: 1, "run.target.id": 1, createdAt: -1 },
+          partialFilterExpression: {
+            "binding.mode": "fake",
+            "run.target.adapter": "booklet",
+          },
+        },
+      ]),
       run: createFakeRunIndexes,
     },
   ],
