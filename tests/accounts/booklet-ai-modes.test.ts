@@ -964,6 +964,11 @@ test("the same journey works in all four modes through the real tools", async (t
     )!;
     await migration.run(db);
     await migration.run(db);
+    const fakeRunMigration = bookletsServerExtension.migrations!.find(
+      (m) => m.id === "booklets:0006-fake-runs",
+    )!;
+    await fakeRunMigration.run(db);
+    await fakeRunMigration.run(db);
     await db.collection("accountAccess").insertOne({
       _id: admin.uid as never,
       role: "admin",
@@ -1877,6 +1882,7 @@ test("the same journey works in all four modes through the real tools", async (t
           db.collection("aiJobs").insertOne({
             _id: `legacy-${productionId}`,
             uid: who,
+            createdAt: new Date(),
             binding: { mode },
             run: {
               target: { adapter: "booklet", version: "2", id: productionId },
@@ -1905,6 +1911,26 @@ test("the same journey works in all four modes through the real tools", async (t
             (await fakeProductions(db, "another-owner", ids)).size,
             0,
           );
+          // The admin list shows versions excluded only by a fake-provider Run.
+          const listed = (await bookletAdminView(db, admin)).simulated.books;
+          assert.deepEqual(
+            listed.find((row) => row.productionId === "legacy-fake"),
+            { productionId: "legacy-fake", calls: 0, fakeRuns: 1 },
+          );
+          assert.ok(!listed.some((row) => row.productionId === "legacy-live"));
+          // The lookup is served by the partial index of fake Runs only.
+          const plan = JSON.stringify(
+            await db
+              .collection("aiJobs")
+              .find({
+                uid: who,
+                "run.target.adapter": "booklet",
+                "run.target.id": "legacy-fake",
+                "binding.mode": "fake",
+              })
+              .explain(),
+          );
+          assert.match(plan, /booklet_fake_runs/);
         } finally {
           if (previous === undefined) delete process.env.DIFY_MODE;
           else process.env.DIFY_MODE = previous;

@@ -259,7 +259,11 @@ part was discarded, and a version started from it (`sourceProductionId`) or reus
 A version is also marked when any of its Runs was saved with the fake provider: the
 existing Run record's `binding.mode` is `fake` (from `DIFY_MODE=fake`) for an `aiJobs`
 row whose `run.target` is this booklet production. This covers books made before
-source records existed, and it does not depend on the current environment. A fake result also needs its
+source records existed, and it does not depend on the current environment. The
+index-only migration `booklets:0006-fake-runs` adds the partial `aiJobs` index
+`booklet_fake_runs` (`uid`, `run.target.id`, `createdAt`; only `binding.mode: fake`)
+for that lookup; the `aiJobs` shape is unchanged. The admin summary lists versions
+excluded by simulated calls or by fake-provider Runs. A fake result also needs its
 saved `resultPayload`, no `resultObservation`, and only `simulated:<row id>` as
 evidence, so it can never look like an observed provider result. Existing work,
 assessment, revision and asset shapes are unchanged. The example and both diagrams

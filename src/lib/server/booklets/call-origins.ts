@@ -48,6 +48,18 @@ export async function createCallOriginIndexes(db: Db) {
   await origins(db).createIndex({ ownerId: 1, simulated: 1 });
 }
 
+/** Only booklet Runs made with `DIFY_MODE=fake` are indexed, so the D8 lookup
+ * for an owner or a version stays one small read on Real-only data. */
+export async function createFakeRunIndexes(db: Db) {
+  await db.collection("aiJobs").createIndex(
+    { uid: 1, "run.target.id": 1, createdAt: -1 },
+    {
+      name: "booklet_fake_runs",
+      partialFilterExpression: { "binding.mode": "fake" },
+    },
+  );
+}
+
 export async function readCallOrigin(
   db: Db,
   call: CallIdentity,
@@ -438,6 +450,7 @@ export async function simulatedSummary(db: Db, session?: ClientSession) {
     .aggregate<{
       _id: { ownerId: string; productionId: string };
       calls: number;
+      latest: Date;
     }>(
       [
         { $match: { simulated: true } },
@@ -454,11 +467,71 @@ export async function simulatedSummary(db: Db, session?: ClientSession) {
       { session },
     )
     .toArray();
-  return {
-    ...counts,
-    books: books.map((row) => ({
+  // D8: versions made on the fake provider are excluded too, even with no
+  // simulated call records.
+  const runs = await db
+    .collection<AiJob>("aiJobs")
+    .aggregate<{
+      _id: { ownerId: string; productionId: string };
+      runs: number;
+      latest: Date;
+    }>(
+      [
+        {
+          $match: { "binding.mode": "fake", "run.target.adapter": "booklet" },
+        },
+        {
+          $group: {
+            _id: { ownerId: "$uid", productionId: "$run.target.id" },
+            runs: { $sum: 1 },
+            latest: { $max: "$createdAt" },
+          },
+        },
+        { $sort: { latest: -1, _id: 1 } },
+        { $limit: 20 },
+      ],
+      { session },
+    )
+    .toArray();
+  const merged = new Map<
+    string,
+    { productionId: string; calls: number; fakeRuns: number; latest: number }
+  >();
+  const key = (id: { ownerId: string; productionId: string }) =>
+    `${id.ownerId}\u0000${id.productionId}`;
+  for (const row of books)
+    merged.set(key(row._id), {
       productionId: row._id.productionId,
       calls: row.calls,
-    })),
+      fakeRuns: 0,
+      latest: row.latest?.getTime() ?? 0,
+    });
+  for (const row of runs) {
+    const entry = merged.get(key(row._id));
+    const latest = row.latest?.getTime() ?? 0;
+    if (entry) {
+      entry.fakeRuns = row.runs;
+      entry.latest = Math.max(entry.latest, latest);
+    } else
+      merged.set(key(row._id), {
+        productionId: row._id.productionId,
+        calls: 0,
+        fakeRuns: row.runs,
+        latest,
+      });
+  }
+  return {
+    ...counts,
+    books: [...merged.values()]
+      .sort(
+        (a, b) =>
+          b.latest - a.latest || a.productionId.localeCompare(b.productionId),
+      )
+      .slice(0, 20)
+      .map(({ productionId, calls, fakeRuns }) => ({
+        productionId,
+        calls,
+        fakeRuns,
+      })),
   };
 }

@@ -309,6 +309,7 @@ export function AiModesCard({
                   <TableRow>
                     <TableHead>Production</TableHead>
                     <TableHead>Simulated calls</TableHead>
+                    <TableHead>Fake-provider Runs</TableHead>
                     <TableHead>Evidence</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -319,6 +320,7 @@ export function AiModesCard({
                         {row.productionId.slice(0, 16)}
                       </TableCell>
                       <TableCell>{row.calls}</TableCell>
+                      <TableCell>{row.fakeRuns}</TableCell>
                       <TableCell>
                         <StatusBadge tone="warning">
                           Test/Fake: excluded
