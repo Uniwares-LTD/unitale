@@ -15,6 +15,7 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
 import { Notice } from "./page-patterns";
+import { TransientNotice } from "./transient-notice";
 import {
   Select,
   SelectContent,
@@ -274,7 +275,13 @@ export function AdminCleanup({ defaultDays }: { defaultDays: number }) {
           )}
         </div>
       )}
-      {message && <Notice tone={message.tone} title={message.text} />}
+      {message && (
+        <TransientNotice
+          resetKey={message}
+          tone={message.tone}
+          title={message.text}
+        />
+      )}
     </div>
   );
 }
@@ -398,7 +405,13 @@ export function PaymentReview({ enabled }: { enabled: boolean }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      {message && <Notice tone={message.tone} title={message.text} />}
+      {message && (
+        <TransientNotice
+          resetKey={message}
+          tone={message.tone}
+          title={message.text}
+        />
+      )}
     </div>
   );
 }

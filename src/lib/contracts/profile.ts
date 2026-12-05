@@ -16,6 +16,9 @@ export const accountDetailsUpdateSchema = profileUpdateSchema.pick({
 export const appearanceUpdateSchema = profileUpdateSchema
   .pick({ theme: true, style: true })
   .required();
+export const themeOnlyAppearanceUpdateSchema = profileUpdateSchema.pick({
+  theme: true,
+});
 
 export const profileSchema = profileUpdateSchema.extend({
   style: stylePreferenceSchema.default("default"),

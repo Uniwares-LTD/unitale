@@ -7,7 +7,7 @@ import { api, ApiError } from "@/lib/client/api";
 import { Button } from "./ui/button";
 import { FieldLabel } from "./ui/field";
 import { Textarea } from "./ui/textarea";
-import { Notice } from "./page-patterns";
+import { TransientNotice } from "./transient-notice";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -132,7 +132,13 @@ export function AiResolution({
           </AlertDialogContent>
         </AlertDialog>
       </div>
-      {message && <Notice tone={message.tone} title={message.text} />}
+      {message && (
+        <TransientNotice
+          resetKey={message}
+          tone={message.tone}
+          title={message.text}
+        />
+      )}
     </div>
   );
 }

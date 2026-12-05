@@ -5,6 +5,7 @@ import { z } from "zod";
 import { api } from "@/lib/client/api";
 import { notificationPreferencesSchema } from "@/lib/contracts/notifications";
 import { Notice } from "./page-patterns";
+import { TransientNotice } from "./transient-notice";
 import { Checkbox } from "./ui/checkbox";
 import { FieldLabel } from "./ui/field";
 import {
@@ -71,7 +72,7 @@ export function NotificationSettings({ initial }: { initial: Preferences }) {
           ))}
         </fieldset>
         {result === "saved" && (
-          <Notice tone="success" title={translate("m33f6f7953fde")} />
+          <TransientNotice tone="success" title={translate("m33f6f7953fde")} />
         )}
         {result === "failed" && (
           <Notice tone="error" title={translate("me6c5c7ec5c6b")} />

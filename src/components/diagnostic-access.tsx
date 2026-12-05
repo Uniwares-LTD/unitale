@@ -15,6 +15,7 @@ import {
 } from "@/lib/contracts/diagnostics";
 import { DateLabel } from "./localized-value";
 import { Notice, SubmitButton } from "./page-patterns";
+import { TransientNotice } from "./transient-notice";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
 import { Copy, Check } from "lucide-react";
@@ -323,7 +324,13 @@ export function DiagnosticAccess({
             </SubmitButton>
           </form>
         )}
-        {message && <Notice tone={message.tone} title={message.text} />}
+        {message && (
+          <TransientNotice
+            resetKey={message}
+            tone={message.tone}
+            title={message.text}
+          />
+        )}
         {created && (
           <Dialog
             open
