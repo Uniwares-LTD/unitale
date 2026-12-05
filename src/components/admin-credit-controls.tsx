@@ -1,7 +1,8 @@
 "use client";
 
 import { formatAdminNumber } from "@/lib/admin-labels";
-import { Notice, SubmitButton } from "./page-patterns";
+import { SubmitButton } from "./page-patterns";
+import { TransientNotice } from "./transient-notice";
 import { useActionState, useId, useRef, useState } from "react";
 import { adjustUserCredits } from "@/app/admin/users/credit-actions";
 import { Button } from "./ui/button";
@@ -216,7 +217,8 @@ export function AdminCreditControls({
             </AlertDialogContent>
           </AlertDialog>
           {state.message && (
-            <Notice
+            <TransientNotice
+              resetKey={state}
               tone={state.saved ? "success" : "error"}
               title={state.message}
             />
