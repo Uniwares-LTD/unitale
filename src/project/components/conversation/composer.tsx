@@ -174,12 +174,14 @@ export function Composer({
       dir={dir}
       className={cn(
         "border border-input shadow-none",
+        // #41: a disabled field is a calm muted surface, not the input fill.
+        "has-[textarea:disabled]:border-border has-[textarea:disabled]:bg-muted/40",
         "has-[textarea:focus-visible]:outline-(length:--x-unitale-focus-width) has-[textarea:focus-visible]:outline-offset-(--x-unitale-focus-offset) has-[textarea:focus-visible]:outline-ring has-[textarea:focus-visible]:outline-solid",
         // Entry is a raised surface; the dock composer is an inset field inside
         // the ConversationDock surface.
         size === "entry"
           ? "rounded-(--x-unitale-radius-dialog) bg-card p-4 text-card-foreground shadow-(--x-unitale-shadow-raised) sm:p-6"
-          : "rounded-(--x-unitale-radius-card) bg-background p-1.5 ps-3",
+          : "rounded-(--x-unitale-radius-card) bg-background p-1.5 ps-2",
         className,
       )}
     >
@@ -206,10 +208,13 @@ export function Composer({
           className={cn(
             // The composer surface carries the border and focus indication.
             "resize-none border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent",
+            // Disabled keeps the surface above and a readable placeholder.
+            "disabled:bg-transparent disabled:opacity-100 disabled:placeholder:text-muted-foreground dark:disabled:bg-transparent",
             // Override the large field's own spacing; its 1rem text is the field role.
+            // A little inline room keeps a first Arabic glyph from clipping.
             size === "entry"
-              ? "max-h-56 data-[size=lg]:px-0"
-              : "max-h-36 data-[size=lg]:min-h-(--control-touch-sm) data-[size=lg]:px-0 data-[size=lg]:py-2.5",
+              ? "max-h-56 data-[size=lg]:px-1"
+              : "max-h-36 data-[size=lg]:min-h-(--control-touch-sm) data-[size=lg]:px-1 data-[size=lg]:py-2.5",
           )}
         />
         {size === "dock" && action}
