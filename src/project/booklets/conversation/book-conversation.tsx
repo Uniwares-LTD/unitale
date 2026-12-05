@@ -54,6 +54,7 @@ import {
   assetUrl,
   useBookArtworkLabels,
 } from "./turn-parts";
+import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
 import { BookChangeDock } from "./change-dock";
 import Link from "next/link";
@@ -474,14 +475,20 @@ export function BookConversation({
   }
 
   return (
-    // The focused frame supplies Back and the theme toggle; the page owns its h1.
-    <div className="mx-auto flex min-h-[calc(100svh-6rem)] w-full max-w-3xl flex-col">
+    // The full app header (h-20) and the main padding (py-10, sm:py-12) sit
+    // around the page; the page owns its h1.
+    <div className="mx-auto flex min-h-[calc(100svh-10rem)] w-full max-w-3xl flex-col sm:min-h-[calc(100svh-11rem)]">
       <h1
         dir="auto"
         className="mb-2 font-heading text-section-title [overflow-wrap:anywhere]"
       >
         {data.title}
       </h1>
+      {data.simulated && (
+        <div className="mb-2">
+          <TestBadge book />
+        </div>
+      )}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
         <Button
           asChild
@@ -523,6 +530,7 @@ export function BookConversation({
                 productionId={data.productionId}
                 turn={turn.turn}
                 lang={data.language}
+                simulatedParts={data.simulatedParts}
                 revealCount={
                   revealTurn?.requestId === turn.requestId && revealing
                     ? count
@@ -581,6 +589,7 @@ export function BookConversation({
                 setDetailsFocus(path === "version" ? "version" : null);
                 setDetailsOpen(true);
               }}
+              changeLocks={data.locks}
               pageLabel={(index) =>
                 reader.pages[index].cover
                   ? t("mfa8d84566676")
@@ -613,6 +622,7 @@ export function BookConversation({
                 width: reader.width,
                 height: reader.height,
                 text: page.text,
+                badge: page.simulated ? <TestBadge /> : undefined,
               }))}
             />
           </li>
@@ -741,6 +751,7 @@ export function BookConversation({
             <ReplyDock
               key={open?.requestId ?? (expired ? "late" : "none")}
               productionId={data.productionId}
+              simulatedParts={data.simulatedParts}
               language={data.language}
               turn={revealing ? null : open}
               working={working || revealing || confirming}
@@ -780,6 +791,7 @@ function keyFor(requestId: string) {
 
 function ReplyDock({
   productionId,
+  simulatedParts,
   language,
   turn,
   working,
@@ -795,6 +807,7 @@ function ReplyDock({
   refocusRef,
 }: {
   productionId: string;
+  simulatedParts: readonly string[];
   language: string;
   turn: Turn | null;
   working: boolean;
@@ -948,6 +961,11 @@ function ReplyDock({
                   id: o.id,
                   label: o.label,
                   image: { src: assetUrl(productionId, o.assetId) },
+                  badge:
+                    simulatedParts.includes(o.assetId) ||
+                    simulatedParts.includes(o.target.revisionId) ? (
+                      <TestBadge />
+                    ) : undefined,
                 }))
               : interaction.options
           }

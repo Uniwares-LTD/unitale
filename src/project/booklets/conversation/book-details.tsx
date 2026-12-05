@@ -11,8 +11,10 @@ import { bookletViewSchema, type BookletView } from "../application-contract";
 import { BookletActions } from "../booklet-actions";
 import { BookletHistoryPanel } from "../booklet-history";
 import { RevisionGates } from "../revision-gates";
+import { TestBadge } from "../test-badge";
 import { NewVersionForm } from "../new-version";
 import { Info } from "lucide-react";
+import { useDialogHistory } from "@/project/components/conversation/use-dialog-history";
 import {
   Dialog,
   DialogContent,
@@ -39,6 +41,8 @@ export function BookDetails({
   focus?: "version" | null;
 }) {
   const t = useTranslations("ui");
+  // Back closes Book details instead of leaving the book (#41 U2).
+  useDialogHistory(open, () => onOpenChange(false));
   const [view, setView] = useState<BookletView | null>(null);
   const [failed, setFailed] = useState(false);
   const load = useCallback(
@@ -139,6 +143,7 @@ export function BookDetails({
           )}
           {view && (
             <>
+              {view.simulated && <TestBadge book />}
               {/* Counts final page pictures, not approvals; zero says nothing. */}
               {!view.completed && view.pages.accepted > 0 && (
                 <p className="text-supporting text-muted-foreground">
@@ -148,7 +153,17 @@ export function BookDetails({
                   })}
                 </p>
               )}
-              <RevisionGates view={view} />
+              {/* #41: closed changes stay visible, disabled, with the reason. */}
+              <RevisionGates
+                view={view}
+                pagesLocked={
+                  view.locks.pages === "busy"
+                    ? t("mba170f4811a0")
+                    : view.locks.pages
+                      ? t("m4023863988ff")
+                      : null
+                }
+              />
               <BookletActions
                 view={view}
                 refresh={refresh}
@@ -158,8 +173,18 @@ export function BookDetails({
                   toast.confirm(t("m32fdaaa65269"));
                 }}
               />
-              {view.newVersion && (
-                <NewVersionForm productionId={view.productionId} />
+              {(view.newVersion || (view.completed && view.locks.version)) && (
+                <NewVersionForm
+                  productionId={view.productionId}
+                  closed={view.locks.version === "newer-version"}
+                  locked={
+                    view.locks.version === "newer-version"
+                      ? t("m4023863988ff")
+                      : view.locks.version === "busy"
+                        ? t("mba170f4811a0")
+                        : null
+                  }
+                />
               )}
               <BookletHistoryPanel
                 view={view}

@@ -27,6 +27,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
+import { AiModesCard } from "./ai-modes-card";
 import { bookletIdSchema } from "./contracts";
 import {
   Table,
@@ -675,6 +676,7 @@ function ProvisionCard() {
 export function AdminBooklets({ initial }: { initial: View }) {
   return (
     <div className="page-stack">
+      <AiModesCard initial={initial.aiModes} simulated={initial.simulated} />
       <DefaultPackageCard initial={initial.defaultPackage} />
       <ProvisionCard />
       {initial.policies.length === 0 ? (

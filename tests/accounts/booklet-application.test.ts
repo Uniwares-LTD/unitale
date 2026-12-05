@@ -330,6 +330,34 @@ test("booklet application facade", async (t) => {
           next: null,
         });
         assert.deepEqual((await app.picker({ search: "lant" })).rows.length, 1);
+        // Searching by approved story title (T1) finds the book even when the stored idea differs.
+        await db.collection("bookletRevisions").insertOne({
+          _id: "rev-concept-t1",
+          ownerId: owner.uid,
+          productionId: result.productionId,
+          kind: "concept",
+          content: { kind: "concept", title: "Starlight Fox" },
+        } as never);
+        await db.collection<{ _id: string }>("bookletProductions").updateOne(
+          { _id: result.productionId, ownerId: owner.uid },
+          {
+            $set: {
+              "stageLocks.story": "locked",
+              subjects: [
+                {
+                  kind: "book",
+                  artifacts: [
+                    { kind: "concept", acceptedRevisionId: "rev-concept-t1" },
+                  ],
+                },
+              ],
+            },
+          },
+        );
+        assert.equal(
+          (await app.picker({ search: "Starlight" })).rows.length,
+          1,
+        );
         assert.deepEqual((await app.picker({ search: "(.*" })).rows, []);
         assert.deepEqual(
           (await bookletApplication(db, stranger, { types }).picker()).rows,
@@ -559,16 +587,20 @@ test("booklet application facade", async (t) => {
           "completed",
           "expiresAt",
           "gates",
+          "locks",
           "newVersion",
           "pages",
           "predecessorId",
           "productionId",
+          "simulated",
           "stages",
           "state",
           "subjects",
           "title",
           "version",
         ]);
+        // This suite runs on the fake provider, so its Runs mark the book (D8).
+        assert.equal(view.simulated, true);
         assert.equal(JSON.stringify(view).includes("lantern learns"), false);
         assert.deepEqual(view.pages, { accepted: 1, total: 5 });
         assert.equal(view.state, "in-progress");
@@ -986,6 +1018,370 @@ test("booklet application facade", async (t) => {
           /latest finished version/,
         );
         assert.equal(await charges(db), paidBefore + 1);
+      },
+    );
+
+    await t.test(
+      "T1: the approved story title replaces the idea text",
+      async () => {
+        const { db, app, id } = await finishedBook(30);
+        const p = await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never });
+        const concept = {
+          _id: "rev-concept" as never,
+          documentVersion: 2,
+          ownerId: owner.uid,
+          productionId: id,
+          artifactId: "concept",
+          subjectId: "book",
+          kind: "concept",
+          ordinal: 1,
+          content: {
+            kind: "concept",
+            title: "The Lighthouse Fox",
+            premise: "A fox keeps a lighthouse.",
+            audience: "Children",
+            tone: "Warm",
+            constraints: [],
+          },
+          sources: [],
+          assets: [],
+          provenance: { operationId: "op", runId: "run", evidenceIds: [] },
+          contentHash: "a".repeat(64),
+          createdAt: new Date(),
+        };
+        await db.collection("bookletRevisions").insertOne(concept);
+        const book = (outline: string | null) => ({
+          id: "book",
+          kind: "book",
+          label: "Book",
+          pageRole: null,
+          artifacts: [
+            {
+              id: "concept",
+              kind: "concept",
+              currentRevisionId: "rev-concept",
+              acceptedRevisionId: "rev-concept",
+            },
+            {
+              id: "outline",
+              kind: "outline",
+              currentRevisionId: outline,
+              acceptedRevisionId: outline,
+            },
+          ],
+        });
+        // An accepted concept alone is not an approved story yet.
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              "stageLocks.story": null,
+              subjects: [book(null), ...p!.subjects],
+            },
+          },
+        );
+        assert.equal((await app.view(id)).title, "The lantern");
+        assert.equal((await app.conversation(id)).title, "The lantern");
+        // Once the outline is accepted, the story title names the book.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: id as never },
+            { $set: { subjects: [book("rev-outline"), ...p!.subjects] } },
+          );
+        assert.equal((await app.view(id)).title, "The Lighthouse Fox");
+        assert.equal((await app.conversation(id)).title, "The Lighthouse Fox");
+        // The stored title (library search) is unchanged.
+        assert.deepEqual((await app.picker()).rows, [
+          { id, title: "The lantern" },
+        ]);
+      },
+    );
+
+    await t.test(
+      "#41: a page edit and a new version never run at once",
+      async () => {
+        const { db, catalog, app, id } = await finishedBook(80);
+        const fresh = await app.view(id);
+        assert.deepEqual(fresh.locks, { pages: null, version: null });
+        assert.equal((await app.conversation(id)).locks.version, null);
+        const scope = {
+          requestId: randomUUID(),
+          expectedVersion: fresh.version,
+          category: "page" as const,
+          subjects: ["page-1"],
+        };
+        const quote = (await app.command(id, {
+          action: "quote-revision",
+          ...scope,
+        })) as { quoteHash: string; credits: number };
+        const edit = {
+          action: "start-revision" as const,
+          ...scope,
+          quoteHash: quote.quoteHash,
+          acceptedCredits: quote.credits,
+        };
+        const editRun = await app.command(id, edit);
+        // The finished book is back in progress for the page edit.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: id as never },
+            { $set: { currentManifestRevisionId: "manifest-1" } },
+          );
+        const editing = await app.view(id);
+        assert.deepEqual(editing.locks, { pages: "busy", version: "busy" });
+        assert.equal(editing.newVersion, false);
+        assert.deepEqual(editing.actions.revisions, []);
+        // Another page edit is refused in plain words, before any charge...
+        const another = { ...scope, requestId: randomUUID() };
+        await assert.rejects(
+          app.command(id, { action: "quote-revision", ...another }),
+          (error: unknown) =>
+            (error as { code?: string }).code === "BOOKLET_CONFLICT" &&
+            /Wait until the work in progress/.test((error as Error).message),
+        );
+        await assert.rejects(
+          app.command(id, { ...edit, ...another }),
+          (error: unknown) =>
+            (error as { code?: string }).code === "BOOKLET_CONFLICT" &&
+            /Wait until the work in progress/.test((error as Error).message),
+        );
+        // ...while a same-key retry of the running edit still resumes it.
+        assert.deepEqual(await app.command(id, edit), editRun);
+        const version = (key = randomUUID()) => ({
+          action: "start-version",
+          key,
+          catalogId: catalog.id,
+          revision: catalog.revision,
+          quoteHash: catalog.hash,
+          acceptedCredits: 20,
+          change: "Make the dragon blue.",
+        });
+        const paid = await charges(db);
+        await assert.rejects(
+          app.command(id, version()),
+          /Wait until the work in progress/,
+        );
+        assert.equal(await charges(db), paid);
+
+        // The page edit finishes; a new version starts and locks this one.
+        // (The synthetic manifest above has no revision, so it is cleared.)
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              lifecycleState: "completed",
+              currentManifestRevisionId: null,
+            },
+          },
+        );
+        const next = (await app.command(id, version())) as {
+          productionId: string;
+        };
+        const old = await app.view(id);
+        assert.deepEqual(old.locks, {
+          pages: "newer-version",
+          version: "newer-version",
+        });
+        assert.equal(old.newVersion, false);
+        assert.deepEqual(old.actions.revisions, []);
+        assert.equal((await app.conversation(id)).locks.pages, "newer-version");
+        const later = { ...scope, requestId: randomUUID() };
+        await assert.rejects(
+          app.command(id, {
+            action: "quote-revision",
+            ...later,
+            expectedVersion: old.version,
+          }),
+          /latest finished version can be edited/,
+        );
+        const before = [await jobs(db), await charges(db)];
+        await assert.rejects(
+          app.command(id, {
+            ...edit,
+            ...later,
+            expectedVersion: old.version,
+          }),
+          /latest finished version can be edited/,
+        );
+        // The paying transaction rechecks the latest version on its own.
+        await settle(db, (editRun as { runId: string }).runId, "succeeded");
+        const lifecycle = bookletLifecycleV2(db, owner);
+        const request = {
+          requestId: later.requestId,
+          expectedVersion: old.version,
+          category: "page" as const,
+          subjects: ["page-1"],
+          inputHash: fingerprint({ category: "page", subjects: ["page-1"] }),
+        };
+        const direct = await lifecycle.quoteRevision(id, request);
+        await assert.rejects(
+          lifecycle.startRevision(id, request, direct.hash, direct.credits),
+          /latest finished version can be edited/,
+        );
+        assert.deepEqual([await jobs(db), await charges(db)], before);
+        // A same-key retry of the earlier page edit still resumes its Run.
+        assert.deepEqual(await app.command(id, edit), editRun);
+        // The new version itself is open to change.
+        assert.equal((await app.view(next.productionId)).locks.pages, null);
+        // An unpaid (draft) newer version does not lock this one.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: next.productionId as never },
+            { $set: { lifecycleState: "draft" } },
+          );
+        assert.deepEqual((await app.view(id)).locks, {
+          pages: null,
+          version: null,
+        });
+      },
+    );
+
+    await t.test(
+      "#41: a paid new-version start rechecks that no page edit runs",
+      // Fails instead of hanging if a request never reaches the gate below.
+      { timeout: 30_000 },
+      async () => {
+        const { db, catalog, app, id } = await finishedBook(80);
+        // Holds one start-version request just after its application-level
+        // checks (which still see the finished book), so only the paying
+        // transaction can notice a page edit that starts meanwhile.
+        const bound = (target: object, key: PropertyKey) => {
+          const value = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        };
+        function gatedRequest(command: object) {
+          let reached!: () => void;
+          const atGate = new Promise<void>((resolve) => (reached = resolve));
+          let release!: () => void;
+          const released = new Promise<void>((resolve) => (release = resolve));
+          let armed = true;
+          const gated = new Proxy(db, {
+            get(target, key) {
+              if (key !== "collection") return bound(target, key);
+              return (name: string) => {
+                const rows = target.collection(name);
+                if (name !== "bookletBooks") return rows;
+                return new Proxy(rows, {
+                  get(books, method) {
+                    if (method !== "findOne") return bound(books, method);
+                    return async (
+                      ...args: Parameters<typeof books.findOne>
+                    ) => {
+                      const row = await books.findOne(...args);
+                      const projection = args[1]?.projection;
+                      if (
+                        armed &&
+                        projection?.title &&
+                        projection.currentProductionId
+                      ) {
+                        armed = false;
+                        reached();
+                        await released;
+                      }
+                      return row;
+                    };
+                  },
+                });
+              };
+            },
+          });
+          const result = bookletApplication(gated, owner, { types }).command(
+            id,
+            command,
+          );
+          return { result, atGate, release };
+        }
+        async function startPageEdit() {
+          const scope = {
+            requestId: randomUUID(),
+            expectedVersion: (await app.view(id)).version,
+            category: "page" as const,
+            subjects: ["page-1"],
+          };
+          const quote = (await app.command(id, {
+            action: "quote-revision",
+            ...scope,
+          })) as { quoteHash: string; credits: number };
+          const run = (await app.command(id, {
+            action: "start-revision",
+            ...scope,
+            quoteHash: quote.quoteHash,
+            acceptedCredits: quote.credits,
+          })) as { runId: string };
+          const source = await db
+            .collection("bookletProductions")
+            .findOne({ _id: id as never });
+          assert.equal(source!.lifecycleState, "in-progress");
+          return run;
+        }
+        const money = async () => [
+          await charges(db),
+          await jobs(db),
+          await db.collection("creditLedger").countDocuments(),
+          // Balances only: the refused paid start may touch the wallet's
+          // revision without moving any credit.
+          await db
+            .collection("creditWallets")
+            .find({}, { projection: { balance: 1, reserved: 1, debt: 1 } })
+            .toArray(),
+        ];
+        const refusedPending = (error: unknown) =>
+          (error as { code?: string }).code === "BOOKLET_START_PENDING" &&
+          /Wait until the work in progress/.test((error as Error).message);
+        const version = {
+          action: "start-version",
+          key: randomUUID(),
+          catalogId: catalog.id,
+          revision: catalog.revision,
+          quoteHash: catalog.hash,
+          acceptedCredits: 20,
+          change: "Make the dragon blue.",
+        };
+        const successorId = fingerprint([
+          owner.uid,
+          "booklet-start-production",
+          version.key,
+        ]);
+        const successor = () =>
+          db
+            .collection("bookletProductions")
+            .findOne({ _id: successorId as never });
+
+        // First attempt: a page edit starts after the checks; the draft is
+        // saved but its paid start is refused, so it stays unpaid.
+        const first = gatedRequest(version);
+        await first.atGate;
+        const edit = await startPageEdit();
+        let before = await money();
+        first.release();
+        await assert.rejects(first.result, refusedPending);
+        assert.deepEqual(await money(), before);
+        assert.equal((await successor())!.lifecycleState, "draft");
+        assert.equal((await successor())!.sourceProductionId, id);
+
+        // The page edit finishes. An unpaid successor draft exists, a second
+        // page edit starts, and the same-key retry is refused the same way.
+        await settle(db, edit.runId, "succeeded");
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: id as never },
+            { $set: { lifecycleState: "completed" } },
+          );
+        const retry = gatedRequest(version);
+        await retry.atGate;
+        await startPageEdit();
+        before = await money();
+        retry.release();
+        await assert.rejects(retry.result, refusedPending);
+        // Nothing is charged and the successor stays an unpaid draft.
+        assert.deepEqual(await money(), before);
+        assert.equal((await successor())!.lifecycleState, "draft");
       },
     );
 

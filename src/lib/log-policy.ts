@@ -25,6 +25,19 @@ export function runtimeRecord(event: DiagnosticEvent, input: unknown = {}) {
           : ("info" as const),
   };
 }
+// React reports a client disconnect as a plain Error with this exact message. A
+// failed write uses a different message and stays a server error. The error is only
+// compared, never recorded; an unknown or reworded error also stays a server error.
+export function requestErrorOutcome(
+  error: unknown,
+  routeType: string,
+): { event: DiagnosticEvent; status: number } {
+  return routeType === "render" &&
+    error instanceof Error &&
+    error.message === "The destination stream closed early."
+    ? { event: "request-cancelled", status: 499 }
+    : { event: "server-error", status: 500 };
+}
 export type RuntimeRecord = ReturnType<typeof runtimeRecord>;
 
 function safeMcpFields(fields: Record<string, unknown>) {

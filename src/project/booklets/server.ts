@@ -9,6 +9,10 @@ import { bookletMcpToolsV2 } from "../../lib/server/booklets/mcp-tools-v2";
 import { createBookletMcpIndexes } from "../../lib/server/booklets/mcp-transfers";
 import { createBookletV2Indexes } from "../../lib/server/booklets/repository-v2";
 import { reconcileOneBookletWorkV2 } from "../../lib/server/booklets/reconcile-v2";
+import {
+  createCallOriginIndexes,
+  createFakeRunIndexes,
+} from "../../lib/server/booklets/call-origins";
 import { creativeFieldsSchema } from "../../lib/server/booklets/documents";
 async function indexes(db: Parameters<typeof createBookletIndexes>[0]) {
   await createBookletIndexes(db);
@@ -18,11 +22,15 @@ async function indexes(db: Parameters<typeof createBookletIndexes>[0]) {
 export const bookletsServerExtension = defineServerExtension({
   module: "booklets",
   reconcile: reconcileOneBookletWorkV2,
-  productTypes: [{ id: "booklet", schemaVersion: 1, fields: creativeFieldsSchema }],
+  productTypes: [
+    { id: "booklet", schemaVersion: 1, fields: creativeFieldsSchema },
+  ],
   indexes: async (db) => {
     await indexes(db);
     await createBookletMcpIndexes(db);
     await createBookletV2Indexes(db);
+    await createCallOriginIndexes(db);
+    await createFakeRunIndexes(db);
   },
   domainAdapters: [bookletDomain, bookletDomainV2],
   mcpTools: [...bookletMcpTools, ...bookletMcpToolsV2],
@@ -50,6 +58,18 @@ export const bookletsServerExtension = defineServerExtension({
       description:
         "Add v2 Manager work, assessment and acceptance indexes without converting records.",
       run: createBookletV2Indexes,
+    },
+    {
+      id: "booklets:0005-call-origins",
+      description:
+        "Add indexes for Real or Fake call records without converting or labelling older work.",
+      run: createCallOriginIndexes,
+    },
+    {
+      id: "booklets:0006-fake-runs",
+      description:
+        "Add a partial index of booklet Runs made on the fake provider, without converting records.",
+      run: createFakeRunIndexes,
     },
   ],
 });

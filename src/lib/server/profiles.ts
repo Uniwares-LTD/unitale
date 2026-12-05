@@ -6,11 +6,13 @@ import {
   profileSchema,
   accountDetailsUpdateSchema,
   appearanceUpdateSchema,
+  themeOnlyAppearanceUpdateSchema,
   type ProfileUpdate,
   profileUpdateSchema,
   type Profile,
 } from "../contracts/profile";
 import { AppError } from "../auth-policy";
+import { project } from "../project";
 import { database } from "./mongo";
 import { requireSession } from "./session";
 
@@ -71,11 +73,15 @@ export async function updateMyAccountDetails(input: unknown) {
 }
 
 export async function updateMyAppearance(input: unknown) {
-  const parsed = appearanceUpdateSchema.safeParse(input);
+  const parsed = (
+    project.theme ? themeOnlyAppearanceUpdateSchema : appearanceUpdateSchema
+  ).safeParse(input);
   if (!parsed.success)
     throw new AppError(
       "INVALID_INPUT",
-      "Choose a valid color mode and design style.",
+      project.theme
+        ? "Choose a valid color mode."
+        : "Choose a valid color mode and design style.",
     );
   return persistProfileFields(parsed.data);
 }

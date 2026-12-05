@@ -18,6 +18,7 @@ import {
   type BookletHistory,
   type BookletView,
 } from "./application-contract";
+import { TestBadge } from "./test-badge";
 import { subjectNames } from "./booklet-actions";
 
 type Kind = BookletHistory["kind"];
@@ -140,7 +141,8 @@ export function BookletHistoryPanel({
                         <DateLabel value={item.createdAt} />
                       ) : (
                         t("mdd167905de0d")
-                      )}
+                      )}{" "}
+                      {item.simulated && <TestBadge book />}
                     </span>
                     <span className="text-muted-foreground">
                       {item.current
@@ -158,7 +160,8 @@ export function BookletHistoryPanel({
                 >
                   <span>
                     {t("m98c71b667959", { number: item.ordinal })} ·{" "}
-                    <DateLabel value={item.createdAt} />
+                    <DateLabel value={item.createdAt} />{" "}
+                    {item.simulated && <TestBadge />}
                   </span>
                   <span className="text-muted-foreground">
                     {item.selected

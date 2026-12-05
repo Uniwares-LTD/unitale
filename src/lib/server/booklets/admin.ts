@@ -11,6 +11,8 @@ import {
 } from "./application";
 import { id } from "./documents";
 import { bookletSettings, defaultBookletPackageId } from "./settings";
+import { aiModesAdminView } from "./ai-modes";
+import { simulatedSummary } from "./call-origins";
 
 type Actor = { uid: string; auth_time: number };
 const retryDefaults = bookletPolicyDefaultsSchema.shape.retryDefaults;
@@ -54,6 +56,8 @@ export async function bookletAdminView(db: Db, actor: Actor) {
         ? await bookletPackageSummary(db, setting.catalogId, session)
         : null;
       return {
+        aiModes: await aiModesAdminView(db, session),
+        simulated: await simulatedSummary(db, session),
         defaultPackage: {
           catalogId: setting?.catalogId ?? null,
           version: defaultPackageVersion(setting),

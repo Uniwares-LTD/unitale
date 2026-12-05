@@ -30,9 +30,12 @@ export async function register() {
   }
 }
 
-// Do not forward the caught Error, request URL, headers or framework payload.
+// The caught Error only selects the event. Do not forward it, or the request URL,
+// headers or framework payload.
 export const onRequestError: import("next").Instrumentation.onRequestError =
-  async () => {
+  async (error, _request, context) => {
+    const { requestErrorOutcome } = await import("./lib/log-policy");
     const { logOperation } = await import("./lib/server/log");
-    logOperation("server-error", undefined, 500);
+    const { event, status } = requestErrorOutcome(error, context.routeType);
+    logOperation(event, undefined, status);
   };

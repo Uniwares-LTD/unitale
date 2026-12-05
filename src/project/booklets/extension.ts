@@ -15,11 +15,13 @@ export const bookletsExtension = defineExtension({
       "bookletAssessments",
       "bookletAcceptances",
       "bookletSettings",
+      "bookletCallOrigins",
     ],
   },
-  // The conversation entry and pages use Unibase's focused frame (Back and
-  // theme only), as the Unitale chat header specifies.
-  focusedRoutes: ["/books"],
+  // Only the new-book entry uses Unibase's focused frame (Back and theme
+  // only). The Library and book pages keep the full app header with account,
+  // credits and language (#41 L1).
+  focusedRoutes: ["/books/new"],
   routes: [
     {
       href: "/books",

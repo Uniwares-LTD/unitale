@@ -1352,7 +1352,7 @@ The facade, commerce, media, history and recovery services from checkpoint 10 ar
 | Package | One admin-selected **default booklet package** is used by conversations; other packages and pickers are deferred. |
 | MVP scope | Text and generative-UI interactions only. **Deferred and documented:** voice input, photo/reference attachments, the 3D mascot (a static mascot face may identify the agent), PDF download and sharing, Library, Explore samples, the pricing page and checkout, and browse-menu items for deferred pages. |
 | Manager | The Dify Manager workflow is extended to emit conversational turns and approval requests; the workflow package is re-validated and its hashes refreshed. |
-| Page frame (2026-11-23) | The conversation pages use a **focused full-screen frame** like the prototype: no app sidebar or browsing header, only a compact chat header (back and theme). This needs a small reusable Unibase change that lets a page opt out of the shell frame. It follows the usual path: a Unibase branch and PR, adoption into Unitale `main`, then a merge into this branch. Publishing that change needs its own authorization. **Delivered 2026-11-23:** Uniwares-LTD/unibase#69 (`a590eef`, extension `focusedRoutes` and `ThemeToggle`) was adopted into Unitale `main` by #17 (`b702406`) and merged into this branch. The booklet extension declares `focusedRoutes: ["/books"]`, so the entry and conversation pages use it. |
+| Page frame (2026-11-23) | The conversation pages use a **focused full-screen frame** like the prototype: no app sidebar or browsing header, only a compact chat header (back and theme). This needs a small reusable Unibase change that lets a page opt out of the shell frame. It follows the usual path: a Unibase branch and PR, adoption into Unitale `main`, then a merge into this branch. Publishing that change needs its own authorization. **Delivered 2026-11-23:** Uniwares-LTD/unibase#69 (`a590eef`, extension `focusedRoutes` and `ThemeToggle`) was adopted into Unitale `main` by #17 (`b702406`) and merged into this branch. The booklet extension declared `focusedRoutes: ["/books"]`, so the entry and conversation pages used it. **Changed 2026-12-03 (#41 `L1`):** only `/books/new` stays focused (`focusedRoutes: ["/books/new"]`); the Library and book pages use the full app header with account, credits and language. |
 | Entry frame (confirmed 2026-11-23) | `/books/new` keeps the focused frame, including when returning from sign-in. |
 | Audience marker (2026-11-23) | Kept: an idea-only start records the fixed brief audience `audienceNotStated` ("Not stated yet; ask the owner."), and the Manager asks. `briefSchema` is unchanged. |
 | Start consent (2026-11-23) | Kept as an **inline consent card** with an explicit "Start my book" action that states the pages, price and balance. This is an accepted exception to the Unibase convention that paid actions confirm in an `AlertDialog`; it applies only to this card. |
@@ -2303,3 +2303,25 @@ unchanged. Existing local user books are preserved; sample books are additive.
 Physical phones, assistive-technology acceptance and live Dify/staging remain separate
 checks. No push, PR update, deployment or live provider activation is authorized by
 this local preview request.
+
+## Issue 59 AI test modes — local slices, 2026-12-01
+
+Parham asked for the app part to be built locally with the recommended D1-D12 answers
+while the seniors decide. Sina decided D1-D12 on 2026-12-03 (see
+[pre-launch decisions](prelaunch-decisions.md)); the rules below follow those decisions.
+The work is not released, published to Dify or proven on staging.
+
+- **Built:** admin switches with history, per-call source records, sample text,
+  labelled placeholder pictures, synthetic review passes, creator and admin badges,
+  and `TEST-` picture file names. Credits, orders and package limits are unchanged.
+  A book version is also marked when one of its Runs was saved with the fake provider
+  (`binding.mode` `fake`, from `DIFY_MODE=fake`), whatever the environment says later.
+- **Rules:** a missing setting means Real/Real (D4). Fake is allowed on local and
+  staging; production always uses Real. There is no rollback block (D12); the
+  [staging runbook](../../staging-first-deployment.md#roll-back-after-ai-test-modes)
+  notes the limit. A part or picture with no source record counts as Real and keeps
+  its real review (D8).
+- **Manager package 0.3.0 is built** in the repository. It keeps the real `decide`
+  call (D1 = C) and sends `aiModeProtocol: 1`, so it uses the app's simulated result
+  instead of calling a specialist. It is not imported into Dify, and the Manager
+  published there cannot yet run a book in a Fake mode.

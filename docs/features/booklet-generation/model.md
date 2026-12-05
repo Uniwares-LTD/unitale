@@ -247,6 +247,29 @@ review-request/runDecisions fields are reused for human correlation; no new huma
 response collection or fabricated decision is introduced. No workflow is activated.
 The existing v1 service descriptions below retain their version-1 scope.
 
+Issue 59 (local only; decisions D1-D12 approved) adds `bookletCallOrigins` and the
+index-only migration `booklets:0005-call-origins`. Each dispatched call, specialist or
+native Prepare, gets one row, written in its dispatch transaction: `source` (`real` or
+`fake`), why it was chosen (for example `placeholder-review`, `native-prepare` for
+Prepare, which uses no AI model and so stores null modes, or `placeholder-reference`
+when a real creative or edit call uses a placeholder as a reference, D3), the
+two modes, the settings version and `simulated`. The row is never edited. Older calls
+have no row and count as Real (D8). Any fake call marks its book version, even if its
+part was discarded, and a version started from it (`sourceProductionId`) or reusing its work inherits the mark.
+A version is also marked when any of its Runs was saved with the fake provider: the
+existing Run record's `binding.mode` is `fake` (from `DIFY_MODE=fake`) for an `aiJobs`
+row whose `run.target` is this booklet production. This covers books made before
+source records existed, and it does not depend on the current environment. The
+index-only migration `booklets:0006-fake-runs` adds the partial `aiJobs` index
+`booklet_fake_runs` (`uid`, `run.target.id`, `createdAt`; only booklet Runs with
+`binding.mode: fake`)
+for that lookup; the `aiJobs` shape is unchanged. The admin summary lists versions
+excluded by simulated calls or by fake-provider Runs. A fake result also needs its
+saved `resultPayload`, no `resultObservation`, and only `simulated:<row id>` as
+evidence, so it can never look like an observed provider result. Existing work,
+assessment, revision and asset shapes are unchanged. The example and both diagrams
+include the new row.
+
 ## Outcome
 
 The accepted model uses a **production document with an embedded content index**.
@@ -424,18 +447,18 @@ new mutations; committed idempotent retries remain readable with authorization.
 
 ### Implemented and remaining decisions
 
-| ID | Status |
-| --- | --- |
-| D01/D02 | Implemented embedded identities and per-subject responsibilities; no separate artifacts collection |
-| D03 | Implemented immutable revisions, transactional ordinals and canonical hashVersion 1 over content/identity/sources/assets |
-| D04 | Implemented package counts, strict payload validation and BSON size ceilings; raw evidence remains external |
-| D05 | Implemented paid start/continuation/revision reopening and manifest completion; new productions are drafts |
-| D06 | Implemented production version, lease/fence, rollback and replay receipts |
+| ID      | Status                                                                                                                                       |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| D01/D02 | Implemented embedded identities and per-subject responsibilities; no separate artifacts collection                                           |
+| D03     | Implemented immutable revisions, transactional ordinals and canonical hashVersion 1 over content/identity/sources/assets                     |
+| D04     | Implemented package counts, strict payload validation and BSON size ceilings; raw evidence remains external                                  |
+| D05     | Implemented paid start/continuation/revision reopening and manifest completion; new productions are drafts                                   |
+| D06     | Implemented production version, lease/fence, rollback and replay receipts                                                                    |
 | D07/D08 | Implemented exact human approvals, explicit reuse acceptance, generation locks and bounded repair admission; workflow scheduling remains T20 |
-| D09 | Implemented owned order association and frozen creative snapshot; no Unibase changes |
-| D10 | Implemented original-byte verification, durable retention/attachment and approved source routing |
-| D11 | Implemented owner scope and rejection of deleted books; delete/recovery/cleanup services remain later work |
-| D12 | Implemented manifest checks and evidence-bound completion; MCP exposure remains T17 |
+| D09     | Implemented owned order association and frozen creative snapshot; no Unibase changes                                                         |
+| D10     | Implemented original-byte verification, durable retention/attachment and approved source routing                                             |
+| D11     | Implemented owner scope and rejection of deleted books; delete/recovery/cleanup services remain later work                                   |
+| D12     | Implemented manifest checks and evidence-bound completion; MCP exposure remains T17                                                          |
 
 Same-production dependencies are the default. A new paid production can reference its declared source production only after a persisted exact-revision human reuse approval. Reused content is copied into an empty matching responsibility with the same stable subject identity; the source remains immutable. V1 aggregate character
 and location payloads are rejected by persistence; individual description and roster
@@ -623,6 +646,14 @@ also shows these internal collections:
   Orders already saved keep their accepted terms. The row has no creative, order or
   billing state. Its shape is unchanged, and it remains outside both Mermaid
   diagrams and the booklet document example.
+  Issue 59 (local only) adds a second row, `{_id: "ai-modes", text, image, updatedAt}`,
+  with `real` or `fake` for each mode. `src/lib/server/booklets/ai-modes.ts` applies it
+  to the next specialist call. Production always uses Real and refuses to save Fake.
+  A missing row means Real/Real (D4). Fake is allowed only when the original `APP_ENV`
+  is exactly `local` or `staging`. A saved Fake in an unknown environment, or an invalid
+  row, stops new AI calls. Any active admin can change it; stale edits fail, and each change is
+  saved with a `booklet-ai-modes-updated` audit event. Like the default package row, it
+  holds no creative, order or billing state, so it stays outside the diagrams and example.
 - `bookletWorkflowPolicies`: a unique execution profile/revision and orchestrator/
   configuration-revision binding to `reviewer {id, revision, publicationId}`.
   Trusted T19/T20 integration owns publication verification and immutable provisioning;
@@ -630,7 +661,7 @@ also shows these internal collections:
   by the private booklet facade (`src/lib/server/booklets/application.ts`):
   `capacity` (an `executionCapacitySchema` value whose `id/revision` must equal
   `profileId/profileRevision`; immutable per profile revision) and `retryDefaults
-  {paidLlm, paidImage, nonPaid}` (integers 0-10, all required). Creation resolves
+{paidLlm, paidImage, nonPaid}` (integers 0-10, all required). Creation resolves
   exactly one enabled, validated booklet v2 orchestrator at its current revision with
   a row for the frozen profile; absent, duplicate or mismatched rows make the package
   unavailable, and nothing is inferred. New productions snapshot `retryDefaults` into
@@ -665,7 +696,7 @@ also shows these internal collections:
     - another enabled booklet Manager that already serves the profile at its current
       revision. Booklet configuration needs exactly one, so disable the old Manager
       first. Re-registering the Manager drops the adapter, so
-    its package becomes unavailable until it is provisioned again.
+      its package becomes unavailable until it is provisioned again.
   - The row shape is unchanged, so the JSON example and both diagrams are unaffected.
 
 These records are not customer orders, creative revisions or provider measurements.

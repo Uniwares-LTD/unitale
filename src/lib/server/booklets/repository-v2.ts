@@ -51,6 +51,13 @@ import type { AiJob } from "../ai/jobs";
 import { isLiveManagerJob, liveManagerStatuses } from "./live-run";
 import { bookletWorkUsageV2, bookletNativeCostsV2, bookletRunBoundsV2 } from "./usage-v2";
 import { requireCorrectionFindingV2 } from "./guards";
+import { readAiModes } from "./ai-modes";
+import {
+  hasTrustedResult,
+  recordCallOrigin,
+  simulatedEvidenceId,
+} from "./call-origins";
+import { fakeResult } from "./fake-results";
 
 type CreateInput = Parameters<
   ReturnType<typeof bookletRepository>["createProduction"]
@@ -924,10 +931,18 @@ export function bookletRepositoryV2(
     },
     dispatchWork(
       productionId: string,
-      input: Mutation & { callId: string; requestHash: string },
+      input: Mutation & {
+        callId: string;
+        requestHash: string;
+        aiModeProtocol?: 1;
+      },
     ) {
       const value = mutationInput
-        .extend({ callId: id, requestHash: z.string().regex(/^[a-f0-9]{64}$/) })
+        .extend({
+          callId: id,
+          requestHash: z.string().regex(/^[a-f0-9]{64}$/),
+          aiModeProtocol: z.literal(1).optional(),
+        })
         .parse(input);
       return mutate(
         productionId,
@@ -1018,6 +1033,24 @@ export function bookletRepositoryV2(
               };
             }
           }
+          // Each dispatch reads the modes, so a switch applies to the next step
+          // even mid-book. One that began before the switch may keep the old mode.
+          // The source is saved with the dispatch and never changes afterwards.
+          const origin = await recordCallOrigin(
+            db,
+            row,
+            await readAiModes(db, session),
+            value.aiModeProtocol,
+            session,
+          );
+          const simulated = origin.simulated
+            ? {
+                resultPayload: workV2Schema.shape.resultPayload.parse(
+                  fakeResult(row, p),
+                ),
+                evidenceIds: [simulatedEvidenceId(row)],
+              }
+            : null;
           const result = await work.updateOne(
             {
               ownerId: actor.uid,
@@ -1028,7 +1061,8 @@ export function bookletRepositoryV2(
             },
             {
               $set: {
-                status: "dispatching",
+                status: simulated ? "succeeded" : "dispatching",
+                ...simulated,
                 ...(p.lifecycleState === "in-progress"
                   ? { runId: value.holderId }
                   : {}),
@@ -1218,7 +1252,7 @@ export function bookletRepositoryV2(
               )
               .flatMap((result) => result.proposals);
             if (
-              !observed.resultObservation ||
+              !(await hasTrustedResult(db, observed, session)) ||
               matches.length !== 1 ||
               fingerprint(matches[0].content) !== fingerprint(value.assessment)
             )
@@ -1690,7 +1724,8 @@ export function bookletRepositoryV2(
             );
             const observed = raw ? workV2Schema.parse(raw) : null;
             if (
-              !observed?.resultObservation ||
+              !observed ||
+              !(await hasTrustedResult(db, observed, session)) ||
               (image
                 ? observed.category !== "paidImage" || observed.service !== "image-executor" || observed.operation !== "generate"
                 : observed.category !== "paidLlm" || ![

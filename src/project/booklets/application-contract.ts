@@ -154,6 +154,17 @@ export const bookletRetryResultSchema = z.object({
   // Null when the active Manager resumes from its own retry wait.
   continued: bookletRunReferenceSchema.nullable(),
 });
+// Why a version cannot start a page edit or a new version right now (#41):
+// a newer version of the book has started, or the other change is running.
+// Null: allowed (other rules, such as allowances, still apply).
+export const bookletChangeLockSchema = z
+  .enum(["newer-version", "busy"])
+  .nullable();
+export const bookletChangeLocksSchema = z.object({
+  pages: bookletChangeLockSchema,
+  version: bookletChangeLockSchema,
+});
+export type BookletChangeLocks = z.infer<typeof bookletChangeLocksSchema>;
 // Owned production view: status, saved progress, selected (accepted) results and
 // owned original URLs only. No brief, prompts, work, checkpoints or audit data.
 export const bookletViewSchema = z.object({
@@ -165,6 +176,8 @@ export const bookletViewSchema = z.object({
   expiresAt: z.string().nullable(),
   completed: z.boolean(),
   predecessorId: z.string().nullable(),
+  // Any part of this version was made without real AI (staging/local tests).
+  simulated: z.boolean(),
   stages: z.object({
     story: z.boolean(),
     style: z.boolean(),
@@ -184,6 +197,7 @@ export const bookletViewSchema = z.object({
   ),
   // A finished book can start a new paid version (kept as its predecessor).
   newVersion: z.boolean(),
+  locks: bookletChangeLocksSchema,
   // Server-computed eligibility; commands still recheck everything.
   actions: z.object({
     running: z.boolean(),
@@ -255,6 +269,7 @@ export const bookletHistorySchema = z.discriminatedUnion("kind", [
         state: z.string(),
         current: z.boolean(),
         predecessor: z.boolean(),
+        simulated: z.boolean(),
         createdAt: z.string().nullable(),
       }),
     ),
@@ -268,6 +283,7 @@ export const bookletHistorySchema = z.discriminatedUnion("kind", [
         ordinal: z.number(),
         selected: z.boolean(),
         current: z.boolean(),
+        simulated: z.boolean(),
         createdAt: z.string(),
       }),
     ),
@@ -336,6 +352,11 @@ export const bookletConversationSchema = z.object({
     .nullable(),
   runId: z.string().nullable(),
   completed: z.boolean(),
+  // Any part of this version was made without real AI (staging/local tests).
+  simulated: z.boolean(),
+  // The simulated revisions and pictures that the turns below show.
+  simulatedParts: z.array(z.string()),
+  locks: bookletChangeLocksSchema,
   reader: z
     .object({
       direction: z.enum(["ltr", "rtl"]),
@@ -346,6 +367,8 @@ export const bookletConversationSchema = z.object({
           z.object({
             assetId: id,
             cover: z.boolean(),
+            // The page's picture or its words are simulated.
+            simulated: z.boolean(),
             text: z.array(z.string()),
           }),
         )
@@ -377,6 +400,25 @@ export function conversationPaused(c: BookletConversation) {
     c.activity === null &&
     !c.turns.some((t) => t.status === "open" || t.status === "preparing")
   );
+}
+/**
+ * The Library card status (#41 L4): a question waiting for the owner comes
+ * first, then a paused book, then work in progress (including a page edit on
+ * a finished book), then a finished book.
+ */
+export type BookletLibraryStatus =
+  "needs-answer" | "working" | "ready" | "paused" | "in-progress";
+export function libraryStatus(c: BookletConversation): BookletLibraryStatus {
+  if (c.turns.some((t) => t.status === "open")) return "needs-answer";
+  // An expired question pauses the book even while its job still runs.
+  if (conversationPaused(c)) return "paused";
+  if (
+    c.working ||
+    c.activity !== null ||
+    c.turns.some((t) => t.status === "preparing" || t.status === "confirming")
+  )
+    return "working";
+  return c.completed ? "ready" : "in-progress";
 }
 export const bookletReplyResultSchema = z.object({
   status: z.enum(["submitting", "submitted"]),

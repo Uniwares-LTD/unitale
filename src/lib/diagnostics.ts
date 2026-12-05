@@ -14,6 +14,7 @@ export const events = [
   "mcp-request",
   "mcp-tool",
   "server-error",
+  "request-cancelled",
   "browser-error",
   "unhandled-rejection",
   "route-error",

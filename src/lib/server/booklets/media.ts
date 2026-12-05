@@ -17,6 +17,7 @@ import { id } from "./documents";
 import type { Generation } from "./lifecycle";
 import type { WorkV2 } from "./documents-v2";
 import { resolveReusedSource } from "./guards";
+import { hasTrustedResult } from "./call-origins";
 
 const digest = (bytes: Buffer) =>
   createHash("sha256").update(bytes).digest("hex");
@@ -283,7 +284,7 @@ export function bookletMedia(
             canvas: z.object({ width: z.number().int().positive(), height: z.number().int().positive() }),
           }),
         }) }) })).length(1) }).safeParse(work?.requestPayload);
-        if (!work?.resultObservation || !result.success || !request.success ||
+        if (!work || !(await hasTrustedResult(db, work, s)) || !result.success || !request.success ||
           result.data.items[0].outputs.length > request.data.items[0].input.prepared.settings.count ||
           (!originalAssetId && result.data.items[0].outputs.filter((output) => output.outputKey === input.outputKey).length !== 1))
           throw bookletConflict("An observed image output is required for original retention.");

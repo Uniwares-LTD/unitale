@@ -186,6 +186,10 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
     throw new Error("Unexpected network request");
   });
   const db = database();
+  // These cases cover real dispatch; save Real/Real explicitly.
+  await db.collection("bookletSettings").insertOne({
+    _id: "ai-modes" as never, text: "real", image: "real", updatedAt: new Date(),
+  });
   const config = parseMcpConfig(
     {
       MCP_ENABLED: "true",
@@ -3379,6 +3383,12 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const asset = { ...oldAsset!, _id: "completion-original", operationId: "completion-fixture", outputKey: "completion-original",
             inputHash: sha(bytes), sha256: sha(bytes), bytes: bytes.length, width: 8, height: 8, attachments: [] };
           await db.collection<BookletAsset>("bookletAssets").insertOne(asset);
+          // A real picture always has this record; without it, review stops.
+          await db.collection("bookletCallOrigins").insertOne({
+            _id: fingerprint([asset.ownerId, production._id, asset.operationId, "origin"]) as never,
+            ownerId: asset.ownerId, productionId: production._id, callId: asset.operationId, requestHash: fingerprint("completion-fixture"),
+            source: "real", reason: "mode", textMode: "real", imageMode: "real", modeVersion: "fixture", simulated: false, createdAt: new Date(),
+          });
           await db.collection("bookletAssetBytes").insertOne({ _id: fingerprint([asset._id, 0]) as never,
             assetId: asset._id, index: 0, sha256: asset.sha256, bytes: new Binary(bytes) });
           const page = revisionV2Schema.parse({ ...revision, _id: "completion-page", artifactId: "whole-page-image", subjectId: "page-v2",

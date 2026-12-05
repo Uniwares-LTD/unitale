@@ -105,7 +105,7 @@ workflow:
           tool_parameters:
             request:
               type: constant
-              value: "{}"
+              value: '{"aiModeProtocol":1}'
             runContext:
               type: variable
               value:
@@ -282,7 +282,7 @@ workflow:
                 Action payloads follow integration-handoff.md. Child request_json is the complete child envelope; MCP payloads contain only that operation's arguments.
                 record_acceptance supplies contentHash and exact targetIds/assetIds. complete supplies manifestRevisionId for the explicitly selected immutable manifest. Read that revision before selecting it; context.manifestReview supplies compact coverage for that exact revision across all owned assessments, independently of the recent preview.
                 Read the exact selected revision before other artifact acceptance. context.acceptanceReview resolves its stored individual/grouped pass outside the preview. reviewedRevisionId identifies what was actually reviewed; an unchanged revalidation may inherit its ancestor's body review. Reuse that review only when your assessment of replacement context requires no fresh review; otherwise review the new revision. Inherited evidence does not claim inspection of new context.
-                record_assessment.executionLocator is {runId,nodeId:"child-quality-reviewer",executionId} from the retained work's resultObservation. Read that work document first; do not invent policy bindings or execution identities.
+                record_assessment.executionLocator is {runId,nodeId:"child-quality-reviewer",executionId} from the retained work's resultObservation. Test/Fake work (lastResult.simulated is true, or the work has no resultObservation and a simulated: evidence id) has no native run: use executionLocator {simulatedCallId:callId}, and retain an output that carries placeholder instead of nativeFile by omitting nativeFile. Never invent native IDs. Read that work document first; do not invent policy bindings or execution identities.
 
                 Allowed actions: read_document, index, begin_work, transfer, retain_original, save_revision, request_human, record_evidence, record_assessment, sources, reconcile_work, record_acceptance, complete, story-planner, manuscript, art-director, page-composer, image-executor, quality-reviewer, wait, pause
                 Child JSON: {contractVersion:2, invocationId, callId, service, operation, intent:"create"|"revise", items:[{itemId,input,targetId?,targetIds?,baseline?,feedback?}], sources:[{artifactId,revisionId,contentHash,content}], references:[{assetId,sha256,bytes,nativeFileId}], constraints:{...}}.
@@ -293,7 +293,7 @@ workflow:
                 Save each selected original separately: save_revision.content is {kind:"reference" or "page-image",asset:{assetId,sha256}}, taking assetId from retain_original.asset.id. Supply assets:[that same identity] and the originating Generate work's exact sources/evidence. Files are observed outputs, not text proposals. Replaying the same original/artifact reuses its revision; another returned original may be a separate candidate without another Generate.
                 Revalidate unchanged content with save_revision.revalidatedFrom identifying the retained revision. Omit content to reuse its body server-side; keep assets unchanged and supply replacement dependency sources. Use retained producer evidence when your policy permits reuse. If requesting new review, supply sources in order: retained revision identity, then replacement sources; use that recorded review's evidence. Revalidation creates immutable lineage and does not generate or accept content.
                 Reviewer item input: targetIds, targetHash (exact content/request/manifest hash), referencePositions, continuityPairs where applicable; image_request includes prepared; whole_book includes pageIds; correction includes before,after,findings,visual where applicable.
-                MCP request JSON fields: read_document {kind,id,cursor?}; index {subjects,artifacts,fence}; begin_work {action:"register",childRequest:complete_child_envelope,requestHash,targets,retryOf?,correction?,fence}; transfer {action,key,...bounded parts}; retain_original {callId,outputKey,nativeFile,fence}; save_revision {artifactId,content,sources,assets,evidence,mutationKey,fence,revalidatedFrom?}; request_human {question,targets,responseContract,presentation,turn,fence}; record_evidence {key,content}; record_assessment {assessment,executionLocator,fence}; sources {sources,references}; reconcile_work {callId,executionLocator?}; record_acceptance {revisionId,contentHash,targetIds,assetIds,sources,evidence,fence}; complete {manifestRevisionId,fence}.
+                MCP request JSON fields: read_document {kind,id,cursor?}; index {subjects,artifacts,fence}; begin_work {action:"register",childRequest:complete_child_envelope,requestHash,targets,retryOf?,correction?,fence}; transfer {action,key,...bounded parts}; retain_original {callId,outputKey,nativeFile?,fence}; save_revision {artifactId,content,sources,assets,evidence,mutationKey,fence,revalidatedFrom?}; request_human {question,targets,responseContract,presentation,turn,fence}; record_evidence {key,content}; record_assessment {assessment,executionLocator,fence}; sources {sources,references}; reconcile_work {callId,executionLocator?}; record_acceptance {revisionId,contentHash,targetIds,assetIds,sources,evidence,fence}; complete {manifestRevisionId,fence}.
                 begin_work registration supplies the actual complete childRequest, not just its hash. The app derives call/service/operation/sources/category and normalized action identity from it; never supply an actionKey or retry category. Retry changes invocation/call/item carriers only; preserve the meaningful requested operation and identify retryOf.
                 Use context.fence and returned mutation keys/IDs, never invent current versions. read_document kinds cover production (the brief and configuration, via context.productionDocument), revision, history, work, assessment, human_response and execution; respect returned cursors. A pending authentic response stays pending.
             - id: input
@@ -500,7 +500,7 @@ workflow:
                 checkpoint = {"expectedVersion": c["checkpointVersion"], "fence": c["fence"], "state": {**c.get("checkpoint", {}), "pending": pending}}
                 if len(canonical(checkpoint).encode("utf-8")) > 65536:
                     raise ValueError("Checkpoint capacity exceeded; transfer data first")
-                return {"action": action, "request": canonical(request), "checkpoint": canonical(checkpoint), "paid": "yes" if paid else "no", "dispatchChild": "yes" if action in SERVICES else "no", "dispatch": canonical({"action": "dispatch", "callId": request.get("callId"), "requestHash": request_hash, "fence": c["fence"]}), "sources": canonical({"sources": [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in request.get("sources", [])], "references": request.get("references", [])}), "reason": d["reason"], "waitForm": wait_form}
+                return {"action": action, "request": canonical(request), "checkpoint": canonical(checkpoint), "paid": "yes" if paid else "no", "dispatchChild": "yes" if action in SERVICES else "no", "dispatch": canonical({"action": "dispatch", "callId": request.get("callId"), "requestHash": request_hash, "fence": c["fence"], "aiModeProtocol": 1}), "sources": canonical({"sources": [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in request.get("sources", [])], "references": request.get("references", [])}), "reason": d["reason"], "waitForm": wait_form}
           variables:
             - variable: context
               value_selector:
@@ -1593,9 +1593,16 @@ workflow:
             def main(raw, request):
                 observed = unpack(raw)
                 call = json.loads(request)
-                if observed.get("callId") != call["callId"] or observed.get("requestHash") != call["requestHash"] or observed.get("status") != "dispatching":
+                if observed.get("callId") != call["callId"] or observed.get("requestHash") != call["requestHash"]:
                     raise ValueError("Dispatch not durably authorized/recorded")
-                return {"ok": True}
+                if observed.get("simulated") is True:
+                    # Test/Fake: the app finished this step itself; never call the specialist.
+                    if observed.get("status") not in ("succeeded", "partial", "failed") or not isinstance(observed.get("result"), dict):
+                        raise ValueError("Simulated result missing")
+                    return {"ok": True, "simulated": "yes"}
+                if observed.get("status") != "dispatching" or "simulated" in observed:
+                    raise ValueError("Dispatch not durably authorized/recorded")
+                return {"ok": True, "simulated": "no"}
           variables:
             - variable: raw
               value_selector:
@@ -1608,6 +1615,79 @@ workflow:
           outputs:
             ok:
               type: boolean
+            simulated:
+              type: string
+      - id: simulated
+        type: custom
+        position:
+          x: 1145
+          y: 1300
+        parentId: actions
+        extent: parent
+        data:
+          type: if-else
+          title: Simulated step
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          cases:
+            - case_id: "yes"
+              logical_operator: and
+              conditions:
+                - id: "yes"
+                  variable_selector:
+                    - dispatch-saved
+                    - simulated
+                  varType: string
+                  comparison_operator: is
+                  value: "yes"
+      - id: simulated-result
+        type: custom
+        position:
+          x: 1455
+          y: 1300
+        parentId: actions
+        extent: parent
+        data:
+          type: code
+          title: Use the app's simulated result
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          code_language: python3
+          code: |
+            import json
+            def unpack(raw):
+                if isinstance(raw, str):
+                    raw = json.loads(raw)
+                if isinstance(raw, list):
+                    if len(raw) != 1:
+                        raise ValueError("Expected one explicit tool result, not an ambiguous wrapper")
+                    raw = raw[0]
+                if isinstance(raw, dict) and "result" in raw and "simulated" not in raw:
+                    raw = raw["result"]
+                    if isinstance(raw, str):
+                        raw = json.loads(raw)
+                if not isinstance(raw, dict) or raw.get("error") or raw.get("isError") or raw.get("ok") is False:
+                    raise ValueError("Tool failed or result wrapper unsupported")
+                return raw
+
+            def main(raw):
+                observed = unpack(raw)
+                if observed.get("simulated") is not True or not isinstance(observed.get("result"), dict):
+                    raise ValueError("Simulated result missing")
+                # Same shape as a child result; consume still checks it against the retained work.
+                return {"json": [{**observed["result"], "simulated": True}]}
+          variables:
+            - variable: raw
+              value_selector:
+                - dispatch
+                - json
+          outputs:
+            json:
+              type: array[object]
       - id: service
         type: custom
         position:
@@ -1961,6 +2041,8 @@ workflow:
               - json
             - - child-quality-reviewer
               - json
+            - - simulated-result
+              - json
       - id: consume
         type: custom
         position:
@@ -2015,7 +2097,7 @@ workflow:
                     rows = [w for w in c.get("work", []) if w.get("callId") == r.get("callId") and w.get("requestHash") == pending.get("requestHash") and w.get("service") == action and w.get("operation") == r.get("operation")]
                     if pending.get("action") != action or pending.get("callId") != r.get("callId") or pending.get("invocationId") != r.get("invocationId") or len(rows) != 1 or rows[0].get("resultAvailable") is not True or rows[0].get("status") not in ("succeeded", "partial", "failed"):
                         raise ValueError("Child result not confirmed in retained work; reconcile before advancing")
-                    saved_result = {"document": {"kind": "work", "id": r["callId"]}, "requestHash": rows[0]["requestHash"], "status": rows[0]["status"]}
+                    saved_result = {"document": {"kind": "work", "id": r["callId"]}, "requestHash": rows[0]["requestHash"], "status": rows[0]["status"], **({"simulated": True} if result.get("simulated") is True else {})}
                 state = {**c.get("checkpoint", {}), "lastAction": action, "lastResult": saved_result, "pending": None}
                 if action == "request_human":
                     # Keep the small interaction available while later reads replace lastResult.
@@ -2514,7 +2596,7 @@ workflow:
           tool_parameters:
             request:
               type: constant
-              value: "{}"
+              value: '{"aiModeProtocol":1}'
             runContext:
               type: variable
               value:
@@ -2770,10 +2852,28 @@ workflow:
         target: dispatch-saved
         sourceHandle: source
         targetHandle: target
-      - id: dispatch-saved-source-service
+      - id: dispatch-saved-source-simulated
         type: custom
         source: dispatch-saved
+        target: simulated
+        sourceHandle: source
+        targetHandle: target
+      - id: simulated-yes-simulated-result
+        type: custom
+        source: simulated
+        target: simulated-result
+        sourceHandle: "yes"
+        targetHandle: target
+      - id: simulated-false-service
+        type: custom
+        source: simulated
         target: service
+        sourceHandle: "false"
+        targetHandle: target
+      - id: simulated-result-source-action-result
+        type: custom
+        source: simulated-result
+        target: action-result
         sourceHandle: source
         targetHandle: target
       - id: service-story-planner-child-story-planner

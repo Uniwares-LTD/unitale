@@ -19,6 +19,7 @@ const coreNames = new Set([
   "Work attempt",
   "Scoped assessment",
   "Manager acceptance",
+  "Call origin",
   "Original asset receipt",
   "Consumption order",
 ]);

@@ -511,6 +511,17 @@ unresolved retention gap; no redispatch or provider renewal machinery is added.
 It derives policy/Reviewer identities from the originating Run's server configuration,
 matches an exact retained native proposal, and returns `{assessmentId,complete,fence}`
 through the existing atomic receipt path. It cannot fabricate execution or coverage.
+Issue 59's AI test modes (local only; D1-D12 decided on 2026-12-03) extend four of these tools.
+`booklet_context_v2` and `booklet_begin_work_v2` dispatch accept an optional
+`aiModeProtocol: 1`. Context then also returns `aiModes`. When a call must be simulated,
+dispatch saves and returns `{status:"succeeded",simulated:true,result}` instead of
+`dispatching`, and the caller must not run the specialist. A caller without the protocol
+is refused before anything is saved. Manager package 0.3.0 sends it; the Manager
+published in Dify does not until 0.3.0 is imported. Earlier app releases reject the field
+in both tools, so Manager 0.3.0 needs this app release or later.
+`booklet_retain_original_v2` takes no `nativeFile` for a simulated output and draws a
+labelled placeholder. A simulated review uses
+`executionLocator:{simulatedCallId}`. Real calls keep their existing rules and responses.
 `booklet_record_evidence_v2` accepts `{key,content}` and returns `{id,sha256,bytes,kind:"trace"}`.
 It retains redacted diagnostic JSON (at most 1 MiB) in the existing execution-evidence
 store, keyed by production, Run and key. An exact retry returns the same receipt; other

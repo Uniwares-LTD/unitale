@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useTranslations } from "next-intl";
 import {
   ArrowLeft,
@@ -25,6 +31,7 @@ import {
 import { ArtworkViewer, downloadHref, type Artwork } from "./artwork-viewer";
 import { PAGE_TURN_MS, PageCurl } from "./page-curl";
 import { readerRange, readerStep } from "./reader-position";
+import { useDialogHistory } from "./use-dialog-history";
 
 export function ConversationReader({
   title,
@@ -41,6 +48,7 @@ export function ConversationReader({
   direction,
   autoOpen = false,
   onRequestChanges,
+  changeLocks,
   hasCover = true,
 }: {
   title: string;
@@ -56,17 +64,25 @@ export function ConversationReader({
   downloadPageLabel: (index: number) => string;
   /** Says why Book view is missing on a narrow screen. */
   narrowNote: string;
-  pages: readonly (Artwork & { text: readonly string[] })[];
+  pages: readonly (Artwork & {
+    text: readonly string[];
+    /** Optional mark above the page, e.g. that it is a test. */
+    badge?: ReactNode;
+  })[];
   direction: "ltr" | "rtl";
   hasCover?: boolean;
   autoOpen?: boolean;
   onRequestChanges?: (path: "pages" | "version") => void;
+  /** Why each change path is closed now (#41); null or absent: open. */
+  changeLocks?: Record<"pages" | "version", "newer-version" | "busy" | null>;
 }) {
   const t = useTranslations("ui");
   // An unsent answer or change request warns before leaving, as elsewhere.
   const guarded = useGuardedNavigation();
   const [index, setIndex] = useState(0);
   const [open, setOpen] = useState(false);
+  // Back closes the open reader instead of leaving the book (#41 U2).
+  const dialogHistory = useDialogHistory(open, () => setOpen(false));
   const [spread, setSpread] = useState(false);
   const [wide, setWide] = useState(false);
   useEffect(() => {
@@ -78,6 +94,20 @@ export function ConversationReader({
   }, []);
   // Two pages side by side are too small to read on a phone.
   const twoUp = spread && wide;
+  // #41 R4: a phone on its side leaves little height, so the header and
+  // footer hide until a tap on the page (not on its picture) shows them.
+  const [short, setShort] = useState(false);
+  const [controls, setControls] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia(
+      "(orientation: landscape) and (max-height: 500px)",
+    );
+    const update = () => setShort(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const bare = short && !controls;
   const position = useRef(0);
   const openedPath = useRef("");
   const current = Math.max(0, Math.min(index, pages.length - 1));
@@ -149,6 +179,7 @@ export function ConversationReader({
         dir={direction}
         className={`${pageClass} absolute inset-0 overflow-hidden`}
       >
+        {page.badge && <div className="pb-2">{page.badge}</div>}
         <div className="flex min-h-[24svh] grow basis-0 items-center justify-center">
           {/* eslint-disable-next-line @next/next/no-img-element -- a momentary copy of the page's own picture */}
           <img
@@ -182,6 +213,7 @@ export function ConversationReader({
           if (value) {
             position.current = window.scrollY;
             openedPath.current = window.location.pathname;
+            setControls(false);
           }
           setOpen(value);
         }}
@@ -206,7 +238,11 @@ export function ConversationReader({
         >
           {/* Wide screens: title and view choice share one row, leaving the
               pages more height. */}
-          <div className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-3 border-b border-border/60 px-5 pt-5 pb-4 pe-16 sm:px-8 sm:pe-16">
+          <div
+            // The end padding clears the dialog's close button at every width.
+            // Keep a space before ${...}: Tailwind only finds whole class names.
+            className={`flex shrink-0 flex-wrap items-center gap-x-6 gap-y-3 border-b border-border/60 ps-5 pe-16 pt-5 pb-4 sm:ps-8 ${bare ? "hidden" : ""}`}
+          >
             <div className="flex min-h-11 min-w-0 flex-1 basis-60 items-center">
               <DialogTitle className="min-w-0 font-heading text-section-title [overflow-wrap:anywhere]">
                 <bdi>{title}</bdi>
@@ -246,9 +282,21 @@ export function ConversationReader({
               </div>
             </div>
           </div>
+          {/* A pointer shortcut for the visible button below; keyboard and
+              screen reader users use that button. */}
           <div
-            className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-muted/15 p-4 sm:px-8 sm:py-5"
+            // A phone held sideways keeps the last line clear of the strip
+            // below and, with the header hidden, the pages clear of the close button.
+            className={`flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-muted/15 ${short ? `pt-4 pb-6 ${bare ? "px-16" : "px-4 sm:px-8"}` : "p-4 sm:px-8 sm:py-5"}`}
             dir={direction}
+            onClick={(event) => {
+              // Taps on a picture open it; other controls keep their own job.
+              if (
+                short &&
+                !(event.target as Element).closest("button, a, input")
+              )
+                setControls((value) => !value);
+            }}
           >
             <div
               data-unitale-spread={pair ? "" : undefined}
@@ -280,7 +328,7 @@ export function ConversationReader({
               )}
               {shown.map((pageIndex) => {
                 const page = pages[pageIndex];
-                const { text, ...art } = page;
+                const { text, badge, ...art } = page;
                 return (
                   <article
                     key={page.src + pageIndex}
@@ -290,6 +338,7 @@ export function ConversationReader({
                         : "flex min-w-0 flex-1 flex-col overflow-hidden rounded-(--x-unitale-radius-media) bg-card p-3 shadow-sm sm:p-4"
                     }
                   >
+                    {badge && <div className="pb-2">{badge}</div>}
                     <ArtworkViewer
                       image={art}
                       labels={{
@@ -317,7 +366,26 @@ export function ConversationReader({
               })}
             </div>
           </div>
-          <div className="shrink-0 space-y-3 border-t border-border/60 px-4 py-4 sm:px-8">
+          {/* Announced when the controls hide; the button shows them again.
+              It sits in its own strip below the pages, never over the words. */}
+          <div
+            aria-live="polite"
+            className={bare ? "flex shrink-0 justify-center py-1" : "contents"}
+          >
+            {bare && (
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11 rounded-full bg-card/90"
+                onClick={() => setControls(true)}
+              >
+                {t("m092f7abfeb87")}
+              </Button>
+            )}
+          </div>
+          <div
+            className={`shrink-0 space-y-3 border-t border-border/60 px-4 py-4 sm:px-8 ${bare ? "hidden" : ""}`}
+          >
             <div className="flex items-center justify-between gap-2">
               <Button
                 type="button"
@@ -390,7 +458,14 @@ export function ConversationReader({
                     type="button"
                     variant="ghost"
                     className="min-h-11"
+                    // #41: shown but closed, with the reason below.
+                    disabled={!!changeLocks?.[path]}
+                    aria-describedby={
+                      changeLocks?.[path] ? "reader-change-lock" : undefined
+                    }
                     onClick={() => {
+                      // Book details takes over the reader's Back entry.
+                      dialogHistory.handOff();
                       setOpen(false);
                       requestAnimationFrame(() => onRequestChanges(path));
                     }}
@@ -400,6 +475,18 @@ export function ConversationReader({
                   </Button>
                 ))}
             </div>
+            {onRequestChanges &&
+              (changeLocks?.pages || changeLocks?.version) && (
+                <p
+                  id="reader-change-lock"
+                  className="text-caption text-muted-foreground"
+                >
+                  {changeLocks.pages === "newer-version" ||
+                  changeLocks.version === "newer-version"
+                    ? t("m4023863988ff")
+                    : t("mba170f4811a0")}
+                </p>
+              )}
           </div>
         </DialogContent>
       </Dialog>

@@ -108,6 +108,10 @@ test("booklet repositories preserve embedded identities and transactional bounda
   let serial = 0;
   async function fixture() {
     const db = client.db("booklet_" + ++serial);
+    // These cases cover real dispatch; booklet-ai-modes.test.ts covers the rest.
+    await db.collection("bookletSettings").insertOne({
+      _id: "ai-modes" as never, text: "real", image: "real", updatedAt: new Date(),
+    });
     await createBookletIndexes(db);
     let time = new Date("2026-11-07T09:00:00Z");
     const now = () => time;
