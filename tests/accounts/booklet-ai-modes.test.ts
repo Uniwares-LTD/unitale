@@ -203,7 +203,7 @@ test("the Manager skips the specialist only when the app says the step is simula
       .filter((e) => e.source === source && e.sourceHandle === handle)
       .map((e) => e.target);
   assert.deepEqual(edge("dispatch-saved", "source"), ["simulated"]);
-  assert.deepEqual(edge("simulated", "yes"), ["simulated-result"]);
+  assert.deepEqual(edge("simulated", "simulated"), ["simulated-result"]);
   assert.deepEqual(edge("simulated", "false"), ["service"]);
   assert.deepEqual(edge("simulated-result", "source"), ["action-result"]);
   const node = (id: string) => graph.nodes.find((n) => n.id === id)!.data;
@@ -241,11 +241,11 @@ test("the Manager skips the specialist only when the app says the step is simula
   const fake = { ...real, status: "succeeded", simulated: true, result };
   assert.deepEqual(
     runNativeCode("manager", "dispatch-saved", { raw: wrap(real), request }),
-    { ok: true, simulated: "no" },
+    { ok: true, simulated: "real" },
   );
   assert.deepEqual(
     runNativeCode("manager", "dispatch-saved", { raw: wrap(fake), request }),
-    { ok: true, simulated: "yes" },
+    { ok: true, simulated: "simulated" },
   );
   assert.deepEqual(
     runNativeCode("manager", "simulated-result", { raw: wrap(fake) }),

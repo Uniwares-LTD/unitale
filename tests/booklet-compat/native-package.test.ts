@@ -375,6 +375,11 @@ test("seven readable native candidates preserve private bindings and disable nod
           ...node.data.cases.map((c: any) => c.case_id),
           "false",
         ]) {
+          // YAML 1.1 readers such as Dify's turn a bare yes/no into a boolean.
+          assert.ok(
+            !/^(y|yes|n|no|on|off)$/i.test(String(handle)),
+            `${role}/${node.id}: ambiguous branch ${handle}`,
+          );
           assert.ok(
             graph.edges.some(
               (e: any) => e.source === node.id && e.sourceHandle === handle,
@@ -397,7 +402,7 @@ test("native retry wait binds only a registered call and leaves retry authority 
   c.work[0].dispatchReady = false;
   const planned = guard("wait", { callId: r.callId }, c);
   assert.equal(planned.paid, "no");
-  assert.equal(planned.dispatchChild, "no");
+  assert.equal(planned.dispatchChild, "skip");
   assert.equal(JSON.parse(planned.checkpoint).state.pending.callId, r.callId);
   assert.equal(planned.waitForm, "Booklet retry wait " + hash(["booklet-retry-wait", r.callId]));
   assert.throws(() => guard("wait", { callId: "foreign" }, c), /owned registered retry/);
@@ -833,7 +838,7 @@ test("unpaid Prepare requires durable registration and checkpoints a retained wo
   c.usage.canDispatch = false;
   const planned = guard(r.service, r, c);
   assert.equal(planned.paid, "no");
-  assert.equal(planned.dispatchChild, "yes");
+  assert.equal(planned.dispatchChild, "dispatch");
   assert.equal(JSON.parse(planned.dispatch).callId, r.callId);
   c.checkpoint = JSON.parse(planned.checkpoint).state;
   const result = JSON.parse(run("image-executor", "validate", { request: JSON.stringify(r) }).result);
