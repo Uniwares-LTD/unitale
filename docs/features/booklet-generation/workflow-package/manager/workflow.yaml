@@ -2109,7 +2109,7 @@ workflow:
                     interaction = state.get("humanInteraction")
                     value = result.get("value")
                     if (isinstance(interaction, dict) and isinstance(value, dict) and interaction.get("requestId") == result.get("id")
-                        and value.get("status") == "submitted" and isinstance(value.get("response"), dict)):
+                        and value.get("status") == "submitted" and value.get("response") is not None):
                         state["humanInteraction"] = {**interaction, "response": value["response"]}
                 checkpoint = {"expectedVersion": version, "fence": c["fence"], "state": state}
                 if len(json.dumps(checkpoint, ensure_ascii=False).encode("utf-8")) > 65536:

@@ -1319,7 +1319,9 @@ test("Manager keeps the owner's answer in view while it reads another document",
     freeText: true,
   };
   const asked = { requestId: "request-1", part };
-  const response = { version: 1, kind: "answer", choices: [], text: "Mahan, my son" };
+  const reply = { version: 1, kind: "answer", choices: [], text: "Mahan, my son" };
+  // The app returns a typed reply as an encoded string; a late answer is an object.
+  const response = encodeReply(reply as any);
   const read = (document: any, checkpoint: any) =>
     JSON.parse(
       run("manager", "consume", {
@@ -1349,9 +1351,17 @@ test("Manager keeps the owner's answer in view while it reads another document",
   assert.equal(next.lastResult.kind, "production");
   assert.deepEqual(next.humanInteraction, { ...asked, response });
 
+  for (const other of [reply, "Legacy response"])
+    assert.deepEqual(
+      read(answer({ status: "submitted", response: other }), { humanInteraction: asked })
+        .humanInteraction,
+      { ...asked, response: other },
+    );
+
   // Only the submitted answer to the retained question is kept.
   for (const state of [
     read(answer({ status: "pending" }), { humanInteraction: asked }),
+    read(answer({ status: "stale", response: null }), { humanInteraction: asked }),
     read(answer({ status: "submitted", response }, "request-2"), {
       humanInteraction: asked,
     }),
