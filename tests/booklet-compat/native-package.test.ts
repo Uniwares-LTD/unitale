@@ -1308,6 +1308,62 @@ test("Manager sends a typed turn through the checkpoint fence and renders the re
   );
 });
 
+test("Manager keeps the owner's answer in view while it reads another document", () => {
+  // Staging run 57cecf51 re-read the answer and the production ten times, because
+  // each read replaced the only saved result.
+  const part = {
+    type: "question",
+    kind: "text",
+    prompt: "Who is this booklet for?",
+    options: [],
+    freeText: true,
+  };
+  const asked = { requestId: "request-1", part };
+  const response = { version: 1, kind: "answer", choices: [], text: "Mahan, my son" };
+  const read = (document: any, checkpoint: any) =>
+    JSON.parse(
+      run("manager", "consume", {
+        raw: [{ result: { ...document, path: [], type: "value", complete: true } }],
+        action: "read_document",
+        request: JSON.stringify({ kind: document.kind, id: document.id }),
+        context: JSON.stringify({ ...context(), checkpoint }),
+        version: 4,
+      }).checkpoint,
+    ).state;
+  const answer = (value: any, id = "request-1") => ({
+    kind: "human_response",
+    id,
+    value: { requestId: id, ...value },
+  });
+  const production = {
+    kind: "production",
+    id: "production-1",
+    value: { brief: { audience: "Not stated yet; ask the owner." } },
+  };
+
+  const answered = read(answer({ status: "submitted", response }), {
+    humanInteraction: asked,
+  });
+  assert.deepEqual(answered.humanInteraction, { ...asked, response });
+  const next = read(production, answered);
+  assert.equal(next.lastResult.kind, "production");
+  assert.deepEqual(next.humanInteraction, { ...asked, response });
+
+  // Only the submitted answer to the retained question is kept.
+  for (const state of [
+    read(answer({ status: "pending" }), { humanInteraction: asked }),
+    read(answer({ status: "submitted", response }, "request-2"), {
+      humanInteraction: asked,
+    }),
+  ])
+    assert.deepEqual(state.humanInteraction, asked);
+  assert.match(
+    apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data
+      .prompt_template[0].text,
+    /humanInteraction\.response is present, that interaction is answered/,
+  );
+});
+
 test("Manager checkpoints only the authenticated human read, preserving typed and legacy replies", () => {
   const target = {
     artifactId: "outline",
