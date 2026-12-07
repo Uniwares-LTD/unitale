@@ -114,6 +114,57 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   into `runDecisions` skip this path, so pass a `loadDecisionForm` stub instead.
 - **Dify 1.17.1 rejected environment variables in draft sync** (staging #21). Change them through
   `POST /apps/{id}/workflows/draft/environment-variables`, then publish.
+- **Never ask the model for something it cannot produce** (#64). The Manager model
+  cannot compute SHA-256 hashes, copy long source text exactly, or remember state from
+  an earlier Run. Staging run `8c494dd2` failed because registration needed a
+  `requestHash`. The workflow and app now derive anything mechanical: `guard` registers
+  new specialist work, the app fills cited sources and derives the hash, the loop variable
+  `carry` holds the completed request, and `recall` restores it after Continue. Before
+  adding a field the model must send, ask whether code could derive it from IDs the
+  model already has. Known open cases: Prepare `input.specification`/`style` and
+  revise `baseline` still need copied text.
+- **The prompt is the model's only contract** (#64). The model cannot read this
+  repository, so a prompt that points to `integration-handoff.md` or only names fields
+  makes it guess. Staging run `a4cabac7` sent `index` with invented fields and looped.
+  State every argument shape, allowed enum value and ID rule the app validates inline
+  in the `decide` prompt, and add a compat test that asserts the shape appears there,
+  like the `index` test in `native-package.test.ts`. When an MCP tool's schema changes,
+  change the prompt in the same PR. Say which kind of ID each field takes: staging run
+  `ff8c0300` put the artifact ID `book-concept` in a child item's `targetId`, which takes
+  a subject ID (`book`), and every registration was refused.
+- **A refused tool call must tell the model why** (#64). In Dify 1.17.1, an MCP tool that
+  returns an error still succeeds as a node, with output `{"data": []}` and only the tool's
+  text, and the `fail-branch` is not taken. The app's MCP handler used to send no reason
+  at all, so the model guessed again each turn. Now (#86) it appends `. Reason: …` for its
+  fixed refusal messages and schema-error paths, the `action-text` aggregator passes the
+  text on, and `consume` records `lastResult.refused` with that reason. `guard` stops a
+  Run that repeats a refused request unchanged. Never treat a tool reply without a
+  `result` wrapper as success, and keep new `AppError` messages free of values, so they
+  stay safe to show.
+- **Answers and reads are not progress** (#64, #84). The owner's answers stay in the
+  checkpoint and never rewrite the stored brief. Staging run `68a9db9e` re-read the
+  production every turn, waiting for the brief's audience placeholder to change. Tell
+  the model where each fact lives and that it will not change. `consume` marks a repeated
+  identical read `unchanged`, and a third identical root read pauses the Run.
+- **Every Manager turn is a paid text call.** The book's `maxTextCalls` (80 in staging)
+  counts Manager reasoning turns as well as specialist work. A loop of reads or refusals
+  uses up the allowance before any story exists, so stop loops in code rather than
+  trusting the model to break them.
+- **Keep the context call fast as history grows** (#64, #86). `booklet_context_v2` runs on
+  every turn under the MCP tool limit (10 seconds by default). Run `ff8c0300` slowed from 3
+  to 11 seconds because a query used only the `uid` prefix of an index and examined every
+  event the owner ever had. Filter context reads by fields with an existing index, and
+  check the query plan against a large seeded history.
+- **Quote every branch ID and enum-like scalar** (#64). Dify parses YAML 1.1 with
+  PyYAML, which reads plain `yes`, `no`, `on` and `off` as booleans; our tests parse YAML
+  1.2, which does not. A `case_id: yes` became `true` in Dify and the Manager refused to
+  start. The test "seven readable native candidates preserve private bindings and
+  disable node retries" rejects these words unquoted.
+- **Count Dify steps per turn.** Without `WORKFLOW_MAX_EXECUTION_STEPS` and
+  `WORKFLOW_MAX_EXECUTION_TIME`, Dify stops a Run at 500 steps or 1,200 seconds. A Manager
+  turn takes about 17 steps, so a Run ends after about 29 turns, well before the
+  64-turn `actions` loop. Each new node in the loop shortens a Run; the owner then needs
+  Continue.
 - **Run the whole native package suite.** `tests/booklet-compat/*.test.ts` covers the
   package's Code nodes and Start inputs. Run it with `tests/accounts/booklet-mcp.test.ts`
   for every package change. #51 skipped it and left a stale expectation on `main`.

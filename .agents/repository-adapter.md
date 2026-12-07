@@ -99,6 +99,10 @@ Use a separate read-only review of the final diff against the task contract.
 Fix actionable in-scope defects and report stale/missing evidence honestly.
 Source-aware sync installs the managed shared `reviewer` in `.claude/agents`;
 there is no consumer-owned reviewer role. Delegation needs session authorization.
+A delegated review brief must give the task's Handbook path and full revision; the
+reviewer stops without them. On Windows, set `BOOKLET_PYTHON` to a Python 3 executable
+for `tests/booklet-compat` (they fail with exit 9009 otherwise), and remove `MCP_*`
+variables from the shell before the account tests.
 Preserve proportional checks, no arbitrary retry limit and advisory quality policy
 when applying imported workflows.
 
