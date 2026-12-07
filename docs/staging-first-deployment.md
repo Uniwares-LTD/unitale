@@ -313,32 +313,35 @@ are not rehearsed:
      retire the previous row. Re-registering detaches the Manager from Booklets, so Booklets
      stay unavailable until this step passes.
 - **A booklet Run stops at about two minutes with "Tool execution failed":** the worker's 120-second stream attempt ended and a booklet check refused the `unknown` window. Fixed by #53. Inspect the Dify run's node executions before retrying, then continue the same booklet; continuing doesn't charge a new credit.
-- **Updating the Manager after a package change** (used for #64). The route is all scripted
-  and needs no Dify export or import in the UI:
-  1. Release the app change to `_staging` first. Dispatch **Check Unitale deployment** with
-     `--ref _staging -f environment=staging`; dispatched from `main` it fails with
-     "Release branch mismatch".
-  2. Replace the Manager copy's draft through the console API: `GET` then `POST
-/console/api/apps/{id}/workflows/draft`, with `Authorization: Bearer <management key>`
-     and `X-WORKSPACE-ID` (Dify answers 401 without it). Copy the draft's MCP and
-     Workflow Tool bindings into the new graph and send the previous draft `hash`. If
-     `execution_ready` is no longer `"true"` afterwards, restore it through
-     `POST …/workflows/draft/environment-variables`. Read the draft back and check that its
-     graph matches the package. Don't publish it.
-  3. Re-register the copy in Administration → Orchestrators with **Saved draft — publish if
-     changed**, and check that the workflow ID changed.
-  4. Provision the policy again with the
-     [Staging booklet policy settings](#staging-booklet-policy-settings).
-- **Runs stop after about 29 Manager turns:** staging's Dify sets only
+- **Updating the Manager after a package change** (used for #64). Each step changes
+  staging or Dify and needs explicit session authorization. No Dify export or import in
+  the UI is needed:
+  1. Release the app change to `_staging` first, then run the deployment check from that
+     branch. Dispatched from `main`, it fails with "Release branch mismatch":
+
+     ```sh
+     gh workflow run "Check Unitale deployment" --ref _staging -f environment=staging
+     ```
+
+  2. Replace the Manager copy's draft by hand through the console API (no repository script
+     does this): `GET`, then `POST /console/api/apps/{id}/workflows/draft`, with
+     `Authorization: Bearer <management key>` and `X-WORKSPACE-ID` (Dify answers 401
+     without it). Copy the draft's MCP and Workflow Tool bindings into the new graph and
+     send the previous draft `hash`. If `execution_ready` is no longer `"true"` afterwards,
+     restore it through `POST …/workflows/draft/environment-variables`. Read the draft back
+     and check that its graph matches the package. Don't publish it.
+  3. Re-register and provision as in steps 3-4 of **Activating `execution_ready`** above.
+- **Runs stop after about 25-29 Manager turns:** staging's Dify sets only
   `LOOP_NODE_MAX_COUNT=100` (read 2026-12-07). `WORKFLOW_MAX_EXECUTION_STEPS` and
   `WORKFLOW_MAX_EXECUTION_TIME` keep their defaults of 500 steps and 1,200 seconds, and one
-  Manager turn takes about 17 steps. The owner continues the booklet. Raising the limits
-  changes the Dify host and needs separate approval.
+  Manager turn takes roughly 17-20 steps. The owner continues the booklet. Raising the
+  limits changes the Dify host and needs separate approval.
 - **The Manager repeats a refused app action:** look at that turn's app tool node in the
   Dify run. Output `{"data": []}` with text `Tool execution failed. Request ID: …` means
-  the app refused the call. Since #86 the text ends with `. Reason: …`, which the model
-  also sees in `lastResult.refused`. If the model still guesses, the prompt is missing that
-  action's argument shape or ID rule (runs `a4cabac7` and `ff8c0300`, #64; see the package
+  the call failed. Since #86 a fixed refusal or schema error ends with `. Reason: …`, which
+  the model also sees in `lastResult.note`; no reason means a timeout or another failure.
+  If the model still guesses, the prompt is missing that action's argument shape or ID
+  rule (runs `a4cabac7` and `ff8c0300`, #64; see the package
   [authoring rules](features/booklet-generation/workflow-package/README.md#authoring-rules-from-staging-acceptance)).
 - **The context call times out** (`Tool execution timeout` on the `context` or
   `after-context` node): compare the node's duration across turns. Growth with every turn
