@@ -404,7 +404,19 @@ test("booklet repositories preserve embedded identities and transactional bounda
       };
       await assert.rejects(registerCorrection(copy), /exact selected baseline/);
       await assert.rejects(registerCorrection(f.revision, ["invented"]), /exact selected baseline/);
-      const corrected = await registerCorrection(f.revision);
+      // The Manager cites sources without content or hash; the app completes both from storage.
+      const full = corrective(f.revision);
+      const citedSource = Object.fromEntries(Object.entries(full.sources[0]).filter(([key]) => key !== "content"));
+      const registerCited = (sources: unknown[]) => registerBookletWorkV2(f.db, actor, p._id, jobId,
+        { ...mutation, key: "corrective-registration" }, { childRequest: { ...full, sources }, targets: ["story-v2"], correction });
+      await assert.rejects(registerCited([{ ...citedSource, contentHash: "0".repeat(64) }]), /does not match its stored revision/);
+      await assert.rejects(registerCited([{ ...citedSource, artifactId: "other-artifact" }]), /does not match its stored revision/);
+      await assert.rejects(registerBookletWorkV2(f.db, actor, p._id, jobId, { ...mutation, key: "corrective-registration" },
+        { childRequest: { ...full, sources: [citedSource] }, targets: ["story-v2"], correction, requestHash: "0".repeat(64) }), /hash differs/);
+      const corrected = await registerCited([citedSource]);
+      assert.equal(corrected.requestHash, fingerprint(full));
+      assert.deepEqual(corrected.childRequest.sources[0].content, f.revision.content);
+      assert.equal((await repo.getWork(p._id, "correct-creative")).requestHash, fingerprint(full));
       assert.equal((await repo.getWork(p._id, "correct-creative")).correction?.findingIds[0], originalFinding.id);
       mutation.expectedVersion = corrected.version;
       mutation.fence = corrected.fence!;

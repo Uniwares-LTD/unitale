@@ -59,6 +59,10 @@ workflow:
               var_type: string
               value_type: constant
               value: '{"status":"partial","reason":"action_bound_reached"}'
+            - label: carry
+              var_type: string
+              value_type: constant
+              value: ""
           break_conditions:
             - id: done
               variable_selector:
@@ -196,6 +200,23 @@ workflow:
           isInLoop: true
           loop_id: actions
           cases:
+            - case_id: carried
+              logical_operator: and
+              conditions:
+                - id: carried-route
+                  variable_selector:
+                    - facts
+                    - route
+                  varType: string
+                  comparison_operator: is
+                  value: reason
+                - id: carried-call
+                  variable_selector:
+                    - actions
+                    - carry
+                  varType: string
+                  comparison_operator: not empty
+                  value: ""
             - case_id: reason
               logical_operator: and
               conditions:
@@ -252,13 +273,13 @@ workflow:
                 Use the focused operations in the package specification. Context selection and source identities must be explicit. No fixed persona/counts.
                 Register new subject local keys through index and substitute returned IDs. Never fabricate persisted identities.
                 Transfer/save returned proposals as immutable revisions, then obtain independent text/specification review before record_acceptance/downstream use.
-                Prepare is unpaid. It produces a final request; a distinct Generate call keeps that prepared identity and exact hash. Register work via begin_work before every child action, including Prepare, so native observations can retain its exact result.
+                Prepare is unpaid. It produces a final request; a distinct Generate call keeps that prepared identity and exact hash. To start specialist work, including Prepare, choose that service as the action with its child request; the workflow registers it (the app completes source content and computes its hash) and dispatches it on the next turn without another decision.
                 Every image kind requires image_request pass on its exact prepared hash before Generate, and image review of actual returned original pixels afterward.
                 Only request corrections for confirmed findings, selecting the smallest target. Advisory or uncertain findings do not authorize regeneration.
                 Use correction root/family and durable counters: three text/request and one image correction after the initial attempt. Reviews do not consume corrections.
                 Never create a new root/candidate/call to reset an existing task's counter. Customer revisions use their own actual purchased allocation.
                 Unknown paid work is never replayed. Reconcile it through reconcile_work/read_document; use existing results and retain known outputs independently.
-                For a server-confirmed failed work item with retryable true, read its retained request. When its retryOrdinal is below retryPolicy[category] or retryAuthorized is true, register the same failed action with retryOf set to that callId and fresh call/invocation/item IDs, preserving meaningful inputs, sources, targets and funding. App admission enforces the allowance. Do not retry successful/partial siblings or count a technical retry as a quality correction. If the failed paid stage cannot be isolated or its outcome is unknown, pause for reconciliation instead.
+                For a server-confirmed failed work item with retryable true, read its retained request. When its retryOrdinal is below retryPolicy[category] or retryAuthorized is true, choose the same failed action again with registration.retryOf set to that callId and fresh call/invocation/item IDs, preserving meaningful inputs, sources, targets and funding. App admission enforces the allowance. Do not retry successful/partial siblings or count a technical retry as a quality correction. If the failed paid stage cannot be isolated or its outcome is unknown, pause for reconciliation instead.
                 A registered retry with dispatchReady false must use wait with {callId} until retryNotBefore. The application resumes this native technical wait automatically; do not ask the creator, poll with paid reasoning or repeat successful work. If this execution has ended, Continue can reuse the registered call after verified predecessor termination.
                 Keep call identity separate from output keys. Retain each original and save its individual revision; never use a display derivative as an original.
                 After source changes, inspect affected content. Revalidate unchanged bytes/content using a new immutable source-bound revision, otherwise revise the smallest affected artifact.
@@ -285,16 +306,16 @@ workflow:
                 record_assessment.executionLocator is {runId,nodeId:"child-quality-reviewer",executionId} from the retained work's resultObservation. Test/Fake work (lastResult.simulated is true, or the work has no resultObservation and a simulated: evidence id) has no native run: use executionLocator {simulatedCallId:callId}, and retain an output that carries placeholder instead of nativeFile by omitting nativeFile. Never invent native IDs. Read that work document first; do not invent policy bindings or execution identities.
 
                 Allowed actions: read_document, index, begin_work, transfer, retain_original, save_revision, request_human, record_evidence, record_assessment, sources, reconcile_work, record_acceptance, complete, story-planner, manuscript, art-director, page-composer, image-executor, quality-reviewer, wait, pause
-                Child JSON: {contractVersion:2, invocationId, callId, service, operation, intent:"create"|"revise", items:[{itemId,input,targetId?,targetIds?,baseline?,feedback?}], sources:[{artifactId,revisionId,contentHash,content}], references:[{assetId,sha256,bytes,nativeFileId}], constraints:{...}}.
+                Child JSON: {contractVersion:2, invocationId, callId, service, operation, intent:"create"|"revise", items:[{itemId,input,targetId?,targetIds?,baseline?,feedback?}], sources:[{artifactId,revisionId,contentHash}], references:[{assetId,sha256,bytes,nativeFileId}], constraints:{...}, registration:{targets,retryOf?,correction?}}. registration names the artifact IDs the work is for and is removed before dispatch.
                 Operations: story-planner concept/outline/cast/locations; manuscript write/reconcile_characters/reconcile_locations; art-director style/sample_spec/character_spec/location_spec; page-composer paginate/compose; image-executor prepare/generate; quality-reviewer text/specification/image_request/image/whole_book/correction.
-                Source content includes kind. Read immutable sources before dispatch; use their actual contentHash and exact content. Child native handles are rebound by the graph.
+                Read immutable sources before choosing work and cite their exact artifactId, revisionId and contentHash. Do not copy source content into sources or compute any hash: the app adds the stored content. Child native handles are rebound by the graph.
                 Image prepare input: specification and style equal selected source contents, imageKind, settings {mode,model,count,canvas:{width,height},quality,background,format}, lettering (exact layout spans for pages). Include selected book-layout for page preparation.
-                Image generate input: prepared (unchanged retained Prepare output, including its callId and requestHash). Give Generate a distinct callId; never rewrite prepared.callId to the Generate identity. Register paid requestHash over canonical child request excluding transient native reference IDs/URLs; do not hash only the prompt.
+                Image generate input: prepared (unchanged retained Prepare output, including its callId and requestHash). Give Generate a distinct callId; never rewrite prepared.callId to the Generate identity.
                 Save each selected original separately: save_revision.content is {kind:"reference" or "page-image",asset:{assetId,sha256}}, taking assetId from retain_original.asset.id. Supply assets:[that same identity] and the originating Generate work's exact sources/evidence. Files are observed outputs, not text proposals. Replaying the same original/artifact reuses its revision; another returned original may be a separate candidate without another Generate.
                 Revalidate unchanged content with save_revision.revalidatedFrom identifying the retained revision. Omit content to reuse its body server-side; keep assets unchanged and supply replacement dependency sources. Use retained producer evidence when your policy permits reuse. If requesting new review, supply sources in order: retained revision identity, then replacement sources; use that recorded review's evidence. Revalidation creates immutable lineage and does not generate or accept content.
                 Reviewer item input: targetIds, targetHash (exact content/request/manifest hash), referencePositions, continuityPairs where applicable; image_request includes prepared; whole_book includes pageIds; correction includes before,after,findings,visual where applicable.
-                MCP request JSON fields: read_document {kind,id,cursor?}; index {subjects,artifacts,fence}; begin_work {action:"register",childRequest:complete_child_envelope,requestHash,targets,retryOf?,correction?,fence}; transfer {action,key,...bounded parts}; retain_original {callId,outputKey,nativeFile?,fence}; save_revision {artifactId,content,sources,assets,evidence,mutationKey,fence,revalidatedFrom?}; request_human {question,targets,responseContract,presentation,turn,fence}; record_evidence {key,content}; record_assessment {assessment,executionLocator,fence}; sources {sources,references}; reconcile_work {callId,executionLocator?}; record_acceptance {revisionId,contentHash,targetIds,assetIds,sources,evidence,fence}; complete {manifestRevisionId,fence}.
-                begin_work registration supplies the actual complete childRequest, not just its hash. The app derives call/service/operation/sources/category and normalized action identity from it; never supply an actionKey or retry category. Retry changes invocation/call/item carriers only; preserve the meaningful requested operation and identify retryOf.
+                MCP request JSON fields: read_document {kind,id,cursor?}; index {subjects,artifacts,fence}; begin_work {action:"register",childRequest:complete_child_envelope,targets,retryOf?,correction?,fence}; transfer {action,key,...bounded parts}; retain_original {callId,outputKey,nativeFile?,fence}; save_revision {artifactId,content,sources,assets,evidence,mutationKey,fence,revalidatedFrom?}; request_human {question,targets,responseContract,presentation,turn,fence}; record_evidence {key,content}; record_assessment {assessment,executionLocator,fence}; sources {sources,references}; reconcile_work {callId,executionLocator?}; record_acceptance {revisionId,contentHash,targetIds,assetIds,sources,evidence,fence}; complete {manifestRevisionId,fence}.
+                Prefer choosing the specialist action over calling begin_work yourself; a begin_work registration supplies the complete childRequest and never a hash. To dispatch registered work after a Continue, choose its specialist action with the same callId and cited sources; the workflow recalls the stored request and dispatches it next turn. The app derives call/service/operation/sources/category and normalized action identity from it; never supply an actionKey or retry category. Retry changes invocation/call/item carriers only; preserve the meaningful requested operation and identify retryOf.
                 Use context.fence and returned mutation keys/IDs, never invent current versions. read_document kinds cover production (the brief and configuration, via context.productionDocument), revision, history, work, assessment, human_response and execution; respect returned cursors. A pending authentic response stays pending.
             - id: input
               role: user
@@ -410,6 +431,28 @@ workflow:
                     return isinstance(v, list) and any(private(x) for x in v)
                 if private(request):
                     raise ValueError("Model cannot supply private bindings")
+                if action in SERVICES and not any(w.get("callId") == request.get("callId") for w in c["work"]):
+                    # New specialist work is registered by the workflow, not the model: the app
+                    # completes source content and computes the hash; the next turn dispatches it.
+                    registration = request.pop("registration", None) or {}
+                    if not isinstance(registration, dict) or not isinstance(registration.get("targets"), list) or not registration["targets"]:
+                        raise ValueError("New specialist work needs registration.targets")
+                    request = {"action": "register", "childRequest": request, "targets": registration.get("targets"), "fence": c["fence"],
+                        **{k: registration[k] for k in ("retryOf", "correction") if registration.get(k)}}
+                    action = "begin_work"
+                elif action in SERVICES and any(isinstance(s, dict) and "content" not in s for s in request.get("sources", [])):
+                    # Registered work whose completed request was lost between Runs: recall the
+                    # app-completed request instead of copying sources; the next turn dispatches it.
+                    work = next(w for w in c["work"] if w.get("callId") == request.get("callId"))
+                    if work.get("status") != "registered" or work.get("service") != action:
+                        raise ValueError("Only registered, undispatched work can be dispatched; reconcile other work first")
+                    request = {"action": "recall", "callId": request["callId"], "fence": c["fence"]}
+                    action = "begin_work"
+                elif action in SERVICES:
+                    request.pop("registration", None)
+                if action == "begin_work" and request.get("action") == "register":
+                    # The app derives the hash from the completed payload; a model value is never trusted.
+                    request.pop("requestHash", None)
                 if action == "request_human":
                     turn = request.get("turn")
                     parts = turn.get("parts") if isinstance(turn, dict) else None
@@ -423,10 +466,6 @@ workflow:
                     child = request.get("childRequest")
                     if not isinstance(child, dict) or child.get("contractVersion") != 2 or child.get("service") not in SERVICES:
                         raise ValueError("Complete child request required for registration")
-                    meaningful_child = dict(child)
-                    meaningful_child["references"] = [{k: v for k, v in ref.items() if k not in ("nativeFileId", "url")} for ref in child.get("references", [])]
-                    if digest(meaningful_child) != request.get("requestHash"):
-                        raise ValueError("Registration hash differs from actual child request")
                 def trusted_pass(row):
                     return row.get("disposition") == "pass" and row.get("complete") is True and row.get("policyBinding") == c["policyBinding"] and row.get("reviewerBinding") == c["reviewerBinding"]
                 def passed(mode, target_hash, rows):
@@ -508,8 +547,8 @@ workflow:
                 - context
             - variable: decision
               value_selector:
-                - decide
-                - structured_output
+                - decision
+                - output
           outputs:
             action:
               type: string
@@ -529,6 +568,78 @@ workflow:
               type: string
             waitForm:
               type: string
+      - id: carried
+        type: custom
+        position:
+          x: -560
+          y: 450
+        parentId: actions
+        extent: parent
+        data:
+          type: code
+          title: carried
+          desc: Dispatches the specialist work registered in the previous turn without another reasoning call.
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          code_language: python3
+          code: |
+            import json
+            def main(carry, context):
+                child = json.loads(carry)
+                c = json.loads(context)
+                work = next((w for w in c["work"] if w.get("callId") == child.get("callId")), None)
+                if work and work.get("status") == "registered" and work.get("dispatchReady") is False and work.get("retryNotBefore"):
+                    return {"decision": {"action": "wait", "request_json": json.dumps({"callId": child["callId"]}), "reason": "Wait for the registered retry's backoff before dispatch."}}
+                # Pause, rather than fail the Run, when a dispatch gate guard enforces is closed now.
+                def pause(reason):
+                    return {"decision": {"action": "pause", "request_json": "{}", "reason": "Registered " + child["service"] + " work " + child["callId"] + " is not dispatched yet: " + reason}}
+                image = child["service"] == "image-executor"
+                if not (image and child.get("operation") == "prepare"):
+                    usage = c.get("usage") or {}
+                    if not (usage.get("canDispatchImage", usage.get("canDispatch")) if image else usage.get("canDispatch")):
+                        return pause("paid dispatch is currently blocked.")
+                    correction = (work or {}).get("correction")
+                    if correction:
+                        chain = next((x for x in c.get("corrections", []) if x.get("rootId") == correction.get("rootId") and x.get("family") == correction.get("family")), None)
+                        if not chain or chain["used"] >= min(chain["limit"], 1 if correction.get("family") == "image" else 3):
+                            return pause("its correction allowance is exhausted.")
+                preflight = (work or {}).get("preflight") or {}
+                if image and child.get("operation") == "generate" and not (preflight.get("disposition") == "pass" and preflight.get("complete") is True):
+                    return pause("Generate needs an exact independent preflight pass first.")
+                return {"decision": {"action": child["service"], "request_json": carry, "reason": "Dispatch the work registered in the previous turn, unchanged."}}
+          variables:
+            - variable: carry
+              value_selector:
+                - actions
+                - carry
+            - variable: context
+              value_selector:
+                - facts
+                - context
+          outputs:
+            decision:
+              type: object
+      - id: decision
+        type: custom
+        position:
+          x: -250
+          y: 290
+        parentId: actions
+        extent: parent
+        data:
+          type: variable-aggregator
+          title: decision
+          desc: The reasoning decision, or the carried dispatch.
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          output_type: object
+          variables:
+            - - decide
+              - structured_output
+            - - carried
+              - decision
       - id: before
         type: custom
         position:
@@ -2090,6 +2201,9 @@ workflow:
                 if c["checkpointVersion"] != version:
                     raise ValueError("Checkpoint changed during external work; reconcile before applying")
                 saved_result = result
+                if action == "begin_work":
+                    # The completed child request travels in the loop's carry, not in the checkpoint.
+                    saved_result = {k: v for k, v in result.items() if k != "childRequest"}
                 if action == "request_human":
                     saved_result = {"document": {"kind": "human_response", "id": result["requestId"]}, "presentationHash": result["presentationHash"]}
                 if action in SERVICES:
@@ -2123,7 +2237,14 @@ workflow:
                 checkpoint = {"expectedVersion": version, "fence": c["fence"], "state": state}
                 if len(json.dumps(checkpoint, ensure_ascii=False).encode("utf-8")) > 65536:
                     raise ValueError("Retain oversized result through trusted observation/transfer before checkpoint; do not truncate")
-                return {"checkpoint": json.dumps(checkpoint, ensure_ascii=False), "result": json.dumps({"status": "complete" if action == "complete" else "partial", "lastAction": action, "checkpointVersion": version + 1}), "done": action == "complete", "form": form}
+                # Carry newly registered specialist work, as the app completed it, to the next turn's dispatch.
+                carry = ""
+                if action == "begin_work" and r.get("action") in ("register", "recall"):
+                    child = result.get("childRequest")
+                    if result.get("status") != "registered" or not isinstance(child, dict) or child.get("service") not in SERVICES or child.get("callId") != result.get("callId"):
+                        raise ValueError("Registration did not return its completed child request")
+                    carry = json.dumps(child, ensure_ascii=False)
+                return {"checkpoint": json.dumps(checkpoint, ensure_ascii=False), "result": json.dumps({"status": "complete" if action == "complete" else "partial", "lastAction": action, "checkpointVersion": version + 1}), "done": action == "complete", "form": form, "carry": carry}
           variables:
             - variable: raw
               value_selector:
@@ -2153,6 +2274,8 @@ workflow:
             done:
               type: boolean
             form:
+              type: string
+            carry:
               type: string
       - id: after
         type: custom
@@ -2273,6 +2396,14 @@ workflow:
               value:
                 - consume
                 - done
+            - variable_selector:
+                - actions
+                - carry
+              input_type: variable
+              operation: over-write
+              value:
+                - consume
+                - carry
       - id: wait-or-repeat
         type: custom
         position:
@@ -2700,9 +2831,27 @@ workflow:
         target: gated
         sourceHandle: "false"
         targetHandle: target
-      - id: decide-source-guard
+      - id: decide-source-decision
         type: custom
         source: decide
+        target: decision
+        sourceHandle: source
+        targetHandle: target
+      - id: can-reason-carried-carried
+        type: custom
+        source: can-reason
+        target: carried
+        sourceHandle: carried
+        targetHandle: target
+      - id: carried-source-decision
+        type: custom
+        source: carried
+        target: decision
+        sourceHandle: source
+        targetHandle: target
+      - id: decision-source-guard
+        type: custom
+        source: decision
         target: guard
         sourceHandle: source
         targetHandle: target
