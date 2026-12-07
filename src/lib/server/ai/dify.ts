@@ -312,8 +312,9 @@ export function createDifyWorkflow(
           const envelope = z
             .object({
               event: z.string(),
-              workflow_run_id: id.optional(),
-              task_id: id.optional(),
+              // Dify sends null identities on errors raised before a run exists.
+              workflow_run_id: id.nullish(),
+              task_id: id.nullish(),
               data: z.unknown().optional(),
             })
             .parse(raw);
@@ -341,12 +342,23 @@ export function createDifyWorkflow(
             if (started.success) {
               await emit({
                 type: "execution",
-                execution: checked({ ...started.data, status: "running", outputs: null }, runId),
+                execution: checked(
+                  { ...started.data, status: "running", outputs: null },
+                  runId,
+                ),
               });
             }
           }
-          if (envelope.event === "error")
-            return { kind: "unknown", failure: "unavailable" };
+          if (envelope.event === "error") {
+            // Before any run identity, Dify's status is a refusal like an HTTP reply.
+            // An error that names a run is never a refusal: that run must be reconciled.
+            const refused = z
+              .object({ status: z.number().int().min(400).max(599) })
+              .safeParse(raw);
+            return !runId && !envelope.workflow_run_id && refused.success
+              ? httpFailure(new Response(null, refused.data), true)
+              : { kind: "unknown", failure: "unavailable" };
+          }
           if (
             nodeObservations &&
             ["node_finished", "node_retry"].includes(envelope.event)
@@ -441,14 +453,23 @@ export function createDifyWorkflow(
               .safeParse(envelope.data);
             if (node.success) {
               // Container metadata repeats child usage, not another billable call.
-              const container = ["loop", "iteration"].includes(node.data.node_type ?? "");
+              const container = ["loop", "iteration"].includes(
+                node.data.node_type ?? "",
+              );
               const reported = parseUsage(
-                container ? undefined : node.data.outputs?.usage ?? node.data.execution_metadata,
+                container
+                  ? undefined
+                  : (node.data.outputs?.usage ?? node.data.execution_metadata),
                 "node",
                 node.data.id,
               );
-              const elapsed = z.number().finite().nonnegative().safeParse(node.data.elapsed_time).data;
-              reported.elapsedMs = elapsed === undefined ? null : Math.round(elapsed * 1000);
+              const elapsed = z
+                .number()
+                .finite()
+                .nonnegative()
+                .safeParse(node.data.elapsed_time).data;
+              reported.elapsedMs =
+                elapsed === undefined ? null : Math.round(elapsed * 1000);
               await emit({ type: "usage", usage: reported });
             }
           }
