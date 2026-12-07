@@ -160,7 +160,8 @@ records that dispatching parent. Previously dispatched work remains non-replayab
 Dispatch usage/lock checks and trusted native outcome retention are locally verified
 in 09; hidden provider SDK attempts and incomplete costs remain accepted unknowns.
 Work may additionally retain `requestPayload`, the exact meaningful request JSON,
-capped at 256 KiB and verified against `requestHash`. Creative registration stores
+capped at 256 KiB. Registration derives `requestHash` from it after filling cited
+sources from their stored revisions; a supplied hash must match. Creative registration stores
 it in the same transaction as intent, excluding only renewable reference URLs/native
 file handles. Owned work reads expose it through the existing bounded typed reader.
 This preserves text and extension fields without diagnostic redaction, so restart

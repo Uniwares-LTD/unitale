@@ -422,7 +422,9 @@ the same strictly named `MCP_TOKEN_*` credentials and Run client selection.
 Checkpoint 09 now adds versioned project tools alongside the v1 catalog:
 `booklet_checkpoint_v2`, atomic fence refresh through `booklet_lease_v2`, and
 specialist registration and guarded text/image/preparation dispatch
-through `booklet_begin_work_v2`.
+through `booklet_begin_work_v2`. Registration accepts sources cited without `content`
+and an omitted `requestHash`: it fills content from the stored revisions, derives the
+hash and returns the completed `childRequest` for dispatch.
 Each accepts private `runContext` plus a bounded JSON-string `request` and returns
 an explicit `result` object. They require an owned native v2 Manager Run and its current
 prepaid workflow/job binding, use atomic version/fence checks and leave no lease across

@@ -153,7 +153,7 @@ reuse that artifact ID. A rejected batch rolls back its entries and fence togeth
 | read_document | kind,id,cursor? -> immutable body or bounded history page | existing chunked reads; add human_response/work/assessment/execution kinds |
 | lease | action,fence -> current Run-owned fence,leaseHeld:false | atomic gateway fence refresh; no held lease across calls |
 | index | subjects,artifacts,fence -> stable ID map | existing embedded production index |
-| begin_work | register: childRequest,requestHash,targets,retryOf?,correction?,fence; dispatch: callId,requestHash,fence -> callId,requestHash,status,fence | derive identity/category/sources from the complete validated child request; durable correction/usage checks |
+| begin_work | register: childRequest,requestHash?,targets,retryOf?,correction?,fence -> callId,requestHash,status,fence,childRequest; dispatch: callId,requestHash,fence -> callId,requestHash,status,fence | derive identity/category/sources from the complete validated child request; durable correction/usage checks |
 | transfer | action,key and bounded parts -> verified transfer receipt | existing transfer storage/integrity/capacity |
 | retain_original | callId,outputKey,nativeFile,fence -> {asset:{id,sha256,bytes,mime,width,height,...},fence} | existing restricted Dify downloader and original-media service; per-output identity |
 | save_revision | artifactId,content?,sources,assets,evidence,mutationKey,fence,revalidatedFrom? -> immutable revision | content required unless revalidatedFrom supplies the retained body; existing revision writer |
@@ -274,6 +274,19 @@ Active registration rechecks the owned native Manager Run and its actual consump
 workflow/job binding in the mutation transaction. Registration records intent only.
 Dispatch now rechecks that active binding, cancellation and native execution status;
 registered unsubmitted work binds to its actual dispatching parent on continuation.
+The Manager model never registers work or computes a hash itself (#64: staging run
+`8c494dd2` failed because the model could not supply a SHA-256). When it chooses a
+specialist with a call ID that has no work row, `guard` turns the choice into a
+`begin_work` registration, taking `targets`, `retryOf` and `correction` from the
+request's `registration` object. The model cites sources as `{artifactId,revisionId,
+contentHash}`. Registration fills each missing `content` from the stored revision
+(refusing a mismatched artifact or hash), derives `requestHash` from the completed
+request (a supplied hash must match) and returns that `childRequest`. `consume` keeps it
+in the loop variable `carry`, out of the 64 KiB checkpoint, and the next turn's
+`carried` step dispatches it unchanged without another reasoning call. A retry still in
+backoff becomes `wait` instead. A Run that ends between the two turns loses `carry`;
+dispatching that registered call then needs the model to repeat the exact request.
+
 The local project registry exposes `booklet_checkpoint_v2` and child registration/
 dispatch through `booklet_begin_work_v2`, using the candidate's JSON-string request
 carrier and explicit `result` wrapper. They require a current private native Manager

@@ -215,15 +215,17 @@ test("Manager resumes committed completion without reasoning or trusting stale c
 
 test("Manager registers the complete hash-bound child payload rather than a claimed identity", () => {
   const childRequest = request();
-  const registration = { action: "register", childRequest, requestHash: hash(childRequest), targets: ["target-1"], fence: 7 };
+  const registration = { action: "register", childRequest, targets: ["target-1"], fence: 7 };
   const planned = guard("begin_work", registration);
   assert.deepEqual(JSON.parse(planned.request), registration);
+  // The app derives the hash; a model-supplied one, right or wrong, is dropped.
+  for (const requestHash of [hash(childRequest), "0".repeat(64)])
+    assert.deepEqual(JSON.parse(guard("begin_work", { ...registration, requestHash }).request), registration);
   const pending = JSON.parse(planned.checkpoint).state.pending;
   assert.equal(pending.callId, childRequest.callId);
   assert.equal(pending.invocationId, childRequest.invocationId);
   assert.deepEqual(pending.itemIds, ["item-1"]);
   assert.throws(() => guard("begin_work", { ...registration, childRequest: undefined }), /Complete child request/);
-  assert.throws(() => guard("begin_work", { ...registration, requestHash: "0".repeat(64) }), /actual child request/);
   assert.throws(() => guard("begin_work", { ...registration, childRequest: { ...childRequest, constraints: { credentials: "private" } } }), /private bindings/);
 });
 test("Manager action branches use the fence confirmed by the pre-action checkpoint", () => {
@@ -831,9 +833,64 @@ test("deterministic Prepare preserves text and meaningful hash while Generate re
   );
 });
 
+test("the workflow registers new specialist work and dispatches the app-completed request next turn", () => {
+  // Staging run 8c494dd2 failed because the model had to register with a SHA-256 it cannot compute.
+  const content = { kind: "outline", text: "Once upon a time" };
+  const cited = { artifactId: "outline", revisionId: "outline-r1", contentHash: hash(content) };
+  const child = { ...request("manuscript", "write"), sources: [cited] };
+  // The model names the specialist with cited sources only: no content, no hash.
+  const registering = guard("manuscript", { ...child, registration: { targets: ["manuscript-1"] } });
+  assert.equal(registering.action, "begin_work");
+  assert.equal(registering.dispatchChild, "skip");
+  assert.deepEqual(JSON.parse(registering.request), {
+    action: "register", childRequest: child, targets: ["manuscript-1"], fence: 7,
+  });
+  // The app completes the source and returns the request it registered.
+  const completed = { ...child, sources: [{ ...cited, content }] };
+  const c = context();
+  const consumed = run("manager", "consume", {
+    raw: { result: { callId: "call-1", requestHash: hash(completed), status: "registered", fence: 8, childRequest: completed } },
+    action: "begin_work", request: registering.request, context: { result: c }, version: c.checkpointVersion,
+  });
+  assert.deepEqual(JSON.parse(consumed.carry), completed);
+  assert.equal(JSON.parse(consumed.checkpoint).state.lastResult.childRequest, undefined);
+  // Next turn: no reasoning call; the carried request dispatches under the app's hash.
+  register(completed, c);
+  const next = run("manager", "carried", { carry: consumed.carry, context: JSON.stringify(c) }).decision;
+  assert.equal(next.action, "manuscript");
+  const dispatched = run("manager", "guard", { context: JSON.stringify(c), decision: next });
+  assert.equal(dispatched.dispatchChild, "dispatch");
+  assert.equal(JSON.parse(dispatched.dispatch).requestHash, hash(completed));
+  // A registered retry still in backoff waits instead of failing the run.
+  Object.assign(c.work[0], { dispatchReady: false, retryNotBefore: "2026-12-07T12:00:00Z" });
+  const waiting = run("manager", "carried", { carry: consumed.carry, context: JSON.stringify(c) }).decision;
+  assert.deepEqual([waiting.action, JSON.parse(waiting.request_json)], ["wait", { callId: "call-1" }]);
+  // Any other result carries nothing, so the following turn reasons again.
+  assert.equal(run("manager", "consume", {
+    raw: { result: { kind: "production", id: "p", path: [], type: "value", value: {}, complete: true } },
+    action: "read_document", request: JSON.stringify({ kind: "production", id: "p" }), context: { result: c }, version: c.checkpointVersion,
+  }).carry, "");
+
+  // Wiring: can-reason sends a carried call to `carried`; both it and `decide` feed `guard`.
+  const graph = apps.manager.workflow.graph;
+  const to = (source: string, handle = "source") =>
+    graph.edges.filter((e: any) => e.source === source && e.sourceHandle === handle).map((e: any) => e.target);
+  const node = (id: string) => graph.nodes.find((n: any) => n.id === id).data;
+  assert.equal(node("can-reason").cases[0].case_id, "carried");
+  assert.deepEqual(to("can-reason", "carried"), ["carried"]);
+  assert.deepEqual([to("decide"), to("carried"), to("decision")], [["decision"], ["decision"], ["guard"]]);
+  assert.deepEqual(node("guard").variables.find((v: any) => v.variable === "decision").value_selector, ["decision", "output"]);
+  assert.ok(node("store").items.some((i: any) => i.variable_selector.join() === "actions,carry" && i.value.join() === "consume,carry"));
+  assert.ok(graph.nodes.find((n: any) => n.id === "actions").data.loop_variables.some((v: any) => v.label === "carry" && v.value === ""));
+});
+
 test("unpaid Prepare requires durable registration and checkpoints a retained work reference", () => {
   const r = imageRequest();
-  assert.throws(() => guard(r.service, r), /Unregistered/);
+  // Unregistered work becomes a workflow registration, never a direct dispatch.
+  assert.throws(() => guard(r.service, r), /registration\.targets/);
+  const registering = guard(r.service, { ...r, registration: { targets: ["target-1"] } });
+  assert.equal(registering.action, "begin_work");
+  assert.deepEqual(JSON.parse(registering.request).childRequest, r);
   const c = register(r);
   c.usage.canDispatch = false;
   const planned = guard(r.service, r, c);

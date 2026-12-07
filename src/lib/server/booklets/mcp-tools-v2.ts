@@ -1034,7 +1034,8 @@ export function createBookletMcpToolsV2(
           .discriminatedUnion("action", [z.strictObject({
             action: z.literal("register"),
             childRequest: z.json(),
-            requestHash: z.string().regex(/^[a-f0-9]{64}$/),
+            // Optional: the app completes cited sources and derives the hash itself.
+            requestHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
             targets: z.array(id).min(1),
             retryOf: id.nullable().optional(),
             correction: workRegistrationV2Schema.shape.correction,
@@ -1094,12 +1095,13 @@ export function createBookletMcpToolsV2(
           m,
           registration,
         );
-        const child = z.object({ callId: id }).parse(request.childRequest);
         return {
-          callId: child.callId,
-          requestHash: request.requestHash,
+          callId: receipt.childRequest.callId,
+          requestHash: receipt.requestHash,
           status: "registered",
           fence: receipt.fence,
+          // The Manager dispatches exactly this completed request.
+          childRequest: receipt.childRequest,
         };
       },
     ),

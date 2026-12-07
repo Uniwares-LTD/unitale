@@ -1224,6 +1224,8 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           requestHash: registration.requestHash,
           status: "registered",
           fence: 2,
+          // The completed request the Manager dispatches next.
+          childRequest,
         });
         assert.deepEqual(
           await successful("begin_work", registration),
@@ -1939,8 +1941,12 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           runCode("dispatch-saved", { raw: { result: allowed }, request: ready.dispatch });
           assert.deepEqual(await successful("begin_work", dispatchRequest), allowed);
           assert.equal((await invoke("begin_work", { ...dispatchRequest, fence: allowed.fence })).isError, true);
+          // An unknown call is never dispatched: it can only become a new registration.
           assert.throws(() => runCode("guard", { context: JSON.stringify(initial), decision: { action: "manuscript",
-            request_json: JSON.stringify({ ...childRequest, callId: "invented-retry" }), reason: "Do not replay" } }), /Unregistered/);
+            request_json: JSON.stringify({ ...childRequest, callId: "invented-retry" }), reason: "Do not replay" } }), /registration\.targets/);
+          assert.equal(runCode("guard", { context: JSON.stringify(initial), decision: { action: "manuscript",
+            request_json: JSON.stringify({ ...childRequest, callId: "invented-retry", registration: { targets: ["story-v2"] } }),
+            reason: "Register instead" } }).action, "begin_work");
           const dispatched = await successful("context", {});
           assert.throws(() => runCode("guard", { context: JSON.stringify(dispatched), decision: { action: "manuscript",
             request_json: JSON.stringify(childRequest), reason: "Lost dispatch reply must not replay" } }), /already dispatched/);
