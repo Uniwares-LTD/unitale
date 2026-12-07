@@ -1812,3 +1812,44 @@ test("image originals require a real handle and preflight binds the prepared tar
     request: JSON.stringify(review), execution_ready: "true",
   }).request, JSON.stringify(review));
 });
+
+test("an app refusal that Dify hides reaches the model, and an unchanged repeat stops", () => {
+  // Staging run a4cabac7 looped: index was refused, Dify returned {"data": []}, and the
+  // Manager stored it as a result, so the model kept re-reading the production.
+  const c = context();
+  const args = { subjects: [{ id: "book", kind: "book", label: "Book", pageRole: null }], artifacts: [], fence: 7 };
+  const sent = guard("index", args, c);
+  c.checkpoint = JSON.parse(sent.checkpoint).state;
+  const consumed = run("manager", "consume", {
+    raw: [{ data: [] }], action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+  });
+  const last = JSON.parse(consumed.checkpoint).state.lastResult;
+  assert.equal(last.refused, true);
+  assert.equal(last.action, "index");
+  assert.match(last.note, /refused this index request/);
+  assert.equal(consumed.carry, "");
+  c.checkpoint = JSON.parse(consumed.checkpoint).state;
+  assert.throws(() => guard("index", args, c), /refused this exact request/);
+  assert.equal(guard("index", { ...args, subjects: [{ ...args.subjects[0], label: "Ryan's book" }] }, c).action, "index");
+  // Adding a missing fence changes the request even though the hash ignores the fence value.
+  const unfenced: Record<string, unknown> = { ...args };
+  delete unfenced.fence;
+  const sentUnfenced = guard("index", unfenced, context());
+  const refusedUnfenced = context();
+  refusedUnfenced.checkpoint = JSON.parse(sentUnfenced.checkpoint).state;
+  refusedUnfenced.checkpoint = JSON.parse(run("manager", "consume", {
+    raw: [{ data: [] }], action: "index", request: sentUnfenced.request, context: { result: refusedUnfenced }, version: refusedUnfenced.checkpointVersion,
+  }).checkpoint).state;
+  assert.equal(guard("index", args, refusedUnfenced).action, "index");
+  // A refused request_human still fails the run rather than opening an empty Human Input form.
+  assert.throws(() => run("manager", "consume", {
+    raw: [{ data: [] }], action: "request_human", request: JSON.stringify({ question: "q" }), context: { result: c }, version: c.checkpointVersion,
+  }));
+  // A reply with an error key is not a hidden refusal and still fails.
+  assert.throws(() => run("manager", "consume", {
+    raw: [{ data: [], error: "x" }], action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+  }));
+  // The prompt states the index argument shape the app validates.
+  const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
+  assert.match(prompt, /index \{subjects:\[\{id,kind,label,pageRole\}\],artifacts:\[\{subjectId,artifactId,kind\}\],fence\}/);
+});

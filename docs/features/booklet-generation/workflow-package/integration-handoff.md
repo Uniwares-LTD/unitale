@@ -290,6 +290,17 @@ preflight gate that is closed becomes `pause`. A Run that ends between the two t
 sources, `guard` turns that into a read-only `begin_work` `recall` of the stored request,
 and the following turn dispatches it.
 
+Dify 1.17.1 returns an MCP tool error as a successful tool node whose output is only
+`{"data": []}` and text `Tool execution failed. Request ID: …`, without the app's reason
+(#64: staging run `a4cabac7` looped on re-reads after a refused `index`). Timeouts and
+oversized replies look the same, possibly after a write committed. `consume` records such
+a reply for an app action as `lastResult {refused:true, action, requestHash, requestKeys,
+note}`, so the model sees the refusal, and `guard` stops the Run if the next decision
+repeats that exact request with the same arguments. A refused `request_human` still fails
+the Run, so no empty Human Input form opens. The prompt
+states the `index` argument shape and subject responsibilities, because the model
+cannot read this handoff.
+
 The local project registry exposes `booklet_checkpoint_v2` and child registration/
 dispatch through `booklet_begin_work_v2`, using the candidate's JSON-string request
 carrier and explicit `result` wrapper. They require a current private native Manager
