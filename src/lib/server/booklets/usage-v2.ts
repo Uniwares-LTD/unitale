@@ -168,10 +168,14 @@ export async function bookletRunBoundsV2(
   const jobs = await db.collection<AiJob>("aiJobs").find({
     uid: production.ownerId,
     "run.target.adapter": "booklet", "run.target.version": "2", "run.target.id": production._id,
-  }, { session, projection: { _id: 1 } }).toArray();
+  }, { session, projection: { _id: 1, "run.logicalId": 1 } }).toArray();
   const owned = { uid: production.ownerId, jobId: { $in: jobs.map((job) => job._id) } };
   const stages = new Map<string, { jobId: string; elapsedMs: number | null }>();
-  for await (const row of db.collection("runEvents").find({ ...owned, "event.type": "stage" },
+  // The logical IDs select the existing {uid, logicalId} index. Without them this
+  // read examined every event the owner ever had, and the Manager's context call
+  // passed its 10-second tool limit (#64, staging run ff8c0300).
+  const logicalIds = jobs.flatMap((job) => (job.run?.logicalId ? [job.run.logicalId] : []));
+  for await (const row of db.collection("runEvents").find({ ...owned, logicalId: { $in: logicalIds }, "event.type": "stage" },
     { session, projection: { jobId: 1, "event.id": 1, "event.elapsedMs": 1 } })) {
     const key = JSON.stringify([row.jobId, row.event.id]);
     const prior = stages.get(key);
