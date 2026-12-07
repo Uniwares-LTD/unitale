@@ -297,7 +297,19 @@ oversized replies look the same, possibly after a write committed. `consume` rec
 a reply for an app action as `lastResult {refused:true, action, requestHash, requestKeys,
 note}`, so the model sees the refusal, and `guard` stops the Run if the next decision
 repeats that exact request with the same arguments. A refused `request_human` still fails
-the Run, so no empty Human Input form opens. The prompt
+the Run, so no empty Human Input form opens.
+
+The model re-read an unchanged production every turn in staging run `68a9db9e` (#64),
+waiting for the brief's audience placeholder to change after the owner answered.
+Answers stay in `checkpoint.humanInteraction` and never rewrite the brief, and the prompt
+now says so. `consume` marks a read whose whole reply equals the previous read's as
+`unchanged`, keeping its content; pages of one document differ, so they are never marked.
+A third identical root read (no cursor, path `[]`, offset 0) becomes `pause` with a
+readable reason. That pause, and any model-chosen `pause` or `wait`, clears the mark so a
+continued Run may read once more. A Run that ends at the usage or cancellation gate keeps
+the mark, so its next Run may need one more Continue. The
+context's bounded `work` facts leave out the Manager's own reasoning rows, which had
+filled all 16 places. The prompt
 states the `index` argument shape and subject responsibilities, because the model
 cannot read this handoff.
 
