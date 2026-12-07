@@ -1876,8 +1876,30 @@ test("an unchanged re-read is marked, and a third identical read pauses instead 
   assert.match(paused.reason, /kept re-reading an unchanged production/);
   // The saved checkpoint clears the mark, so a Continued Run may read once more.
   assert.equal(JSON.parse(paused.checkpoint).state.lastResult.unchanged, false);
-  // A different document, or a cursor, still reads normally.
+  // A different document still reads normally.
   assert.equal(guard("read_document", { kind: "checkpoint", id: "p" }, c).action, "read_document");
+  // A model-chosen pause clears the mark too, so the next Run may read again.
+  assert.equal(JSON.parse(guard("pause", {}, c).checkpoint).state.lastResult.unchanged, false);
+  // Pages of one document share its hash and path but are never "unchanged", and
+  // returning to page 1 afterwards still reads.
+  const paged = context();
+  const page = (offset: number, sections: string[]) => ({
+    kind: "work", id: "w", documentHash: "h2", path: [], type: "object", offset,
+    sections: sections.map((key) => ({ key, complete: true })), complete: false,
+  });
+  const readPage = (ctx: any, args: any, reply: any) => {
+    const sent = guard("read_document", args, ctx);
+    ctx.checkpoint = JSON.parse(sent.checkpoint).state;
+    ctx.checkpoint = JSON.parse(run("manager", "consume", {
+      raw: { result: reply }, action: "read_document", request: sent.request, context: { result: ctx }, version: ctx.checkpointVersion,
+    }).checkpoint).state;
+  };
+  readPage(paged, { kind: "work", id: "w" }, page(0, ["a"]));
+  readPage(paged, { kind: "work", id: "w", cursor: "c1" }, page(1, ["b"]));
+  assert.equal(paged.checkpoint.lastResult.unchanged, undefined);
+  readPage(paged, { kind: "work", id: "w", cursor: "c1" }, page(1, ["b"]));
+  assert.equal(paged.checkpoint.lastResult.unchanged, true);
+  assert.equal(guard("read_document", { kind: "work", id: "w" }, paged).action, "read_document");
   // The prompt says answers never rewrite the brief.
   const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
   assert.match(prompt, /Answers never rewrite the stored brief/);
