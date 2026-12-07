@@ -202,7 +202,9 @@ export function createBookletMcpToolsV2(
             .toArray(),
           s.db
             .collection<WorkV2 & { resultAvailable: boolean }>("bookletWork")
-            .find(owned, {
+            // The Manager's own reasoning rows would crowd specialist work out of
+            // these bounded facts (#64: staging run 68a9db9e showed only them).
+            .find({ ...owned, service: { $ne: "manager" } }, {
               projection: {
                 _id: 0,
                 callId: 1,

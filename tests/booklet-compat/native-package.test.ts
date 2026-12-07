@@ -1853,3 +1853,32 @@ test("an app refusal that Dify hides reaches the model, and an unchanged repeat 
   const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
   assert.match(prompt, /index \{subjects:\[\{id,kind,label,pageRole\}\],artifacts:\[\{subjectId,artifactId,kind\}\],fence\}/);
 });
+
+test("an unchanged re-read is marked, and a third identical read pauses instead of looping", () => {
+  // Staging run 68a9db9e re-read the production every turn, waiting for the brief to change.
+  const c = context();
+  const read = { kind: "production", id: "p" };
+  const doc = { kind: "production", id: "p", documentHash: "h1", path: [], type: "value", value: { brief: {} }, complete: true };
+  const consume = (ctx: any) => {
+    const sent = guard("read_document", read, ctx);
+    ctx.checkpoint = JSON.parse(sent.checkpoint).state;
+    return JSON.parse(run("manager", "consume", {
+      raw: { result: doc }, action: "read_document", request: sent.request, context: { result: ctx }, version: ctx.checkpointVersion,
+    }).checkpoint).state;
+  };
+  c.checkpoint = consume(c);
+  assert.equal(c.checkpoint.lastResult.unchanged, undefined);
+  c.checkpoint = consume(c);
+  assert.equal(c.checkpoint.lastResult.unchanged, true);
+  assert.deepEqual(c.checkpoint.lastResult.value, doc.value);
+  const paused = guard("read_document", read, c);
+  assert.equal(paused.action, "pause");
+  assert.match(paused.reason, /kept re-reading an unchanged production/);
+  // The saved checkpoint clears the mark, so a Continued Run may read once more.
+  assert.equal(JSON.parse(paused.checkpoint).state.lastResult.unchanged, false);
+  // A different document, or a cursor, still reads normally.
+  assert.equal(guard("read_document", { kind: "checkpoint", id: "p" }, c).action, "read_document");
+  // The prompt says answers never rewrite the brief.
+  const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
+  assert.match(prompt, /Answers never rewrite the stored brief/);
+});

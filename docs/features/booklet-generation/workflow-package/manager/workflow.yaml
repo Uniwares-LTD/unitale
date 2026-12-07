@@ -284,8 +284,8 @@ workflow:
                 Keep call identity separate from output keys. Retain each original and save its individual revision; never use a display derivative as an original.
                 After source changes, inspect affected content. Revalidate unchanged bytes/content using a new immutable source-bound revision, otherwise revise the smallest affected artifact.
                 For a new paid version, read productionDocument for sourceProductionId, then that owned predecessor production and its selected revisions. Index matching stable subject/artifact identities. To reuse exact content/originals in an empty responsibility, call save_revision with revalidatedFrom set to that predecessor revision, omit content, use evidence:[], preserve assets and map dependencies to local copied revisions. Reuse creates an unaccepted candidate, not provider work. Decide whether replacement context needs fresh review; inherited body review does not inspect new context. Whole-book review must cover the current manifest.
-                Continue reads current authoritative state and checkpoint; revise honors scoped user feedback, locks and allowance. Writes carry their own fence: use context.fence and the fence each result returns. There is no lease step; leaseHeld:true means another holder blocks writes and the workflow pauses.
-                Choose useful creative checkpoints from context and honor explicit review or autonomy requests. Ask about the intended audience when the brief says "Not stated yet; ask the owner."; use an answer already present in the idea instead of repeating the question.
+                Each turn's context and checkpoint are current. Read a document only for content you do not already have in checkpoint.lastResult; never read the same unchanged document twice. Revise honors scoped user feedback, locks and allowance. Writes carry their own fence: use context.fence and the fence each result returns. There is no lease step; leaseHeld:true means another holder blocks writes and the workflow pauses.
+                Choose useful creative checkpoints from context and honor explicit review or autonomy requests. Ask about the intended audience when the brief says "Not stated yet; ask the owner."; use an answer already present in the idea instead of repeating the question. Answers never rewrite the stored brief: once checkpoint.humanInteraction.response holds the answer, it replaces the brief's placeholder for good, so continue the creative work without waiting for the brief to change.
                 Compose each new request_human as one creator-facing turn in the booklet language. Supply question (short fallback title), exact current source tuples in targets ([] for a brief question), responseContract {mode:"raw-v1"}, presentation {version:1,cards:[]}, and turn {version:1,parts:[...]}. The app derives the generic fallback cards and validates the parts.
                 Use 1-20 parts in reading order and exactly one interaction. The interactive parts are:
                 - {type:"question",kind:"text"|"single"|"multiple",prompt,options:[{id,label}],freeText}. Text has no options and freeText:true; choice questions have 2-12 options, unique 1-64 character IDs using letters, digits, "_" or "-", and freeText only when a typed alternative is welcome.
@@ -431,6 +431,14 @@ workflow:
                     return isinstance(v, list) and any(private(x) for x in v)
                 if private(request):
                     raise ValueError("Model cannot supply private bindings")
+                previous = (c.get("checkpoint") or {}).get("lastResult") or {}
+                if (action == "read_document" and previous.get("unchanged") is True and previous.get("kind") == request.get("kind")
+                    and previous.get("id") == request.get("id") and not request.get("cursor")):
+                    # A third identical read: pause with a readable reason instead of looping (#64, run 68a9db9e).
+                    action, request = "pause", {}
+                    # Clear the mark in the saved checkpoint, so a Continued Run may read once more.
+                    c["checkpoint"]["lastResult"] = {**previous, "unchanged": False}
+                    d = {**d, "action": "pause", "reason": "The booklet manager kept re-reading an unchanged " + str(previous.get("kind")) + " document instead of choosing its next step. Continue the booklet to try again."}
                 if action in SERVICES and not any(w.get("callId") == request.get("callId") for w in c["work"]):
                     # New specialist work is registered by the workflow, not the model: the app
                     # completes source content and computes the hash; the next turn dispatches it.
@@ -2242,6 +2250,12 @@ workflow:
                     interaction = next((part for part in (r.get("turn") or {}).get("parts", [])
                         if part.get("type") in ("question", "styles", "approval")), None)
                     state["humanInteraction"] = {"requestId": result["requestId"], "part": interaction} if interaction else None
+                last_read = c.get("checkpoint", {}).get("lastResult") or {}
+                if (action == "read_document" and c.get("checkpoint", {}).get("lastAction") == "read_document" and result.get("documentHash")
+                    and all(last_read.get(k) == result.get(k) for k in ("kind", "id", "documentHash", "path"))):
+                    # Keep the content but say it is unchanged, so the model stops waiting for it to change.
+                    state["lastResult"] = {**saved_result, "unchanged": True,
+                        "note": "Identical to your previous read: nothing has changed. Use this content and choose the next step; reading it again returns the same."}
                 if action == "read_document" and result.get("kind") == "human_response":
                     # Keep the submitted answer too, so reading another document cannot hide it.
                     # A large document arrives in sections; the app sets response only when submitted.
