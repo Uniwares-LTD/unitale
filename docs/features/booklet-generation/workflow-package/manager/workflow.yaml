@@ -2106,11 +2106,20 @@ workflow:
                     state["humanInteraction"] = {"requestId": result["requestId"], "part": interaction} if interaction else None
                 if action == "read_document" and result.get("kind") == "human_response":
                     # Keep the submitted answer too, so reading another document cannot hide it.
+                    # A large document arrives in sections; the app sets response only when submitted.
                     interaction = state.get("humanInteraction")
-                    value = result.get("value")
-                    if (isinstance(interaction, dict) and isinstance(value, dict) and interaction.get("requestId") == result.get("id")
-                        and value.get("status") == "submitted" and value.get("response") is not None):
-                        state["humanInteraction"] = {**interaction, "response": value["response"]}
+                    path, value = result.get("path") or [], result.get("value")
+                    seen = {}
+                    if result.get("type") == "value" and path == [] and isinstance(value, dict):
+                        seen = value
+                    elif result.get("type") == "object" and path == []:
+                        seen = {s.get("key"): s.get("value") for s in result.get("sections") or []
+                            if isinstance(s, dict) and s.get("complete") is True}
+                    elif result.get("type") == "value" and path == ["response"]:
+                        seen = {"response": value}
+                    if (isinstance(interaction, dict) and interaction.get("requestId") == result.get("id")
+                        and seen.get("response") is not None and seen.get("status", "submitted") == "submitted"):
+                        state["humanInteraction"] = {**interaction, "response": seen["response"]}
                 checkpoint = {"expectedVersion": version, "fence": c["fence"], "state": state}
                 if len(json.dumps(checkpoint, ensure_ascii=False).encode("utf-8")) > 65536:
                     raise ValueError("Retain oversized result through trusted observation/transfer before checkpoint; do not truncate")

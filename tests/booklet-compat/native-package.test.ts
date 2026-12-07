@@ -1325,7 +1325,7 @@ test("Manager keeps the owner's answer in view while it reads another document",
   const read = (document: any, checkpoint: any) =>
     JSON.parse(
       run("manager", "consume", {
-        raw: [{ result: { ...document, path: [], type: "value", complete: true } }],
+        raw: [{ result: { path: [], type: "value", complete: true, ...document } }],
         action: "read_document",
         request: JSON.stringify({ kind: document.kind, id: document.id }),
         context: JSON.stringify({ ...context(), checkpoint }),
@@ -1358,6 +1358,28 @@ test("Manager keeps the owner's answer in view while it reads another document",
       { ...asked, response: other },
     );
 
+  // A document over the app's 8 KiB body bound arrives in sections; the
+  // response may be on a page without status, or read through its own cursor.
+  const sectioned = (sections: any[], id = "request-1") => ({
+    kind: "human_response",
+    id,
+    type: "object",
+    sections,
+    complete: false,
+  });
+  for (const document of [
+    sectioned([
+      { key: "response", complete: true, value: response },
+      { key: "status", complete: true, value: "submitted" },
+    ]),
+    sectioned([{ key: "response", complete: true, value: response }]),
+    { kind: "human_response", id: "request-1", path: ["response"], value: response },
+  ])
+    assert.deepEqual(read(document, { humanInteraction: asked }).humanInteraction, {
+      ...asked,
+      response,
+    });
+
   // Only the submitted answer to the retained question is kept.
   for (const state of [
     read(answer({ status: "pending" }), { humanInteraction: asked }),
@@ -1365,6 +1387,23 @@ test("Manager keeps the owner's answer in view while it reads another document",
     read(answer({ status: "submitted", response }, "request-2"), {
       humanInteraction: asked,
     }),
+    read(sectioned([{ key: "response", complete: false, cursor: "next" }]), {
+      humanInteraction: asked,
+    }),
+    read(
+      sectioned([
+        { key: "response", complete: true, value: null },
+        { key: "status", complete: true, value: "pending" },
+      ]),
+      { humanInteraction: asked },
+    ),
+    read(sectioned([{ key: "response", complete: true, value: response }], "request-2"), {
+      humanInteraction: asked,
+    }),
+    read(
+      { kind: "human_response", id: "request-1", path: ["turn"], value: { parts: [] } },
+      { humanInteraction: asked },
+    ),
   ])
     assert.deepEqual(state.humanInteraction, asked);
   assert.match(
