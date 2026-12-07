@@ -278,7 +278,8 @@ the job set to `unknown`.
 A tool's failure reaches Dify as "Tool execution failed. Request ID: …". When the cause
 is one of the application's fixed refusals (an `AppError` with HTTP 400, 404, 409 or 422)
 or a schema error, the handler appends ". Reason: <message>": the fixed message, or up to
-five argument paths with their schema messages. It never includes argument values, and
+five argument paths with their schema messages. It never includes argument values (key
+names from the request may appear), and
 drops a reason that contains the Run context. A calling workflow can then correct its
 request (#64). Other failures and timeouts carry no reason. The handler logs the request
 ID and outcome but not the cause; for those, reproduce the call in a test or read the

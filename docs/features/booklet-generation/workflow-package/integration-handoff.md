@@ -294,7 +294,7 @@ Dify 1.17.1 returns an MCP tool error as a successful tool node whose output is 
 `{"data": []}` and text `Tool execution failed. Request ID: …`. Since staging run
 `ff8c0300` (#64), the app's MCP handler appends `. Reason: <message>` for its own fixed
 conflict/validation messages (HTTP 400/404/409/422) and for argument paths from schema
-errors, never values or the Run context. The `action-text` aggregator passes the tool
+errors, never values (key names may appear) or the Run context. The `action-text` aggregator passes the tool
 text to `consume`, whose refusal note then quotes that reason. Before that, the reason was
 missing
 (#64: staging run `a4cabac7` looped on re-reads after a refused `index`). Timeouts and
