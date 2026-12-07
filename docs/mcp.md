@@ -275,9 +275,14 @@ admits that state. A project check that also requires the job to be `running` or
 `isLiveManagerJob` for this (staging #21, PR #53). Test any new Run-scoped write with
 the job set to `unknown`.
 
-A tool's failure reaches Dify only as "Tool execution failed. Request ID: …". The
-handler logs the request ID and outcome but not the cause. Reproduce the call in a
-test, or read the owning Run's record, to find it.
+A tool's failure reaches Dify as "Tool execution failed. Request ID: …". When the cause
+is one of the application's fixed refusals (an `AppError` with HTTP 400, 404, 409 or 422)
+or a schema error, the handler appends ". Reason: <message>": the fixed message, or up to
+five argument paths with their schema messages. It never includes argument values, and
+drops a reason that contains the Run context. A calling workflow can then correct its
+request (#64). Other failures and timeouts carry no reason. The handler logs the request
+ID and outcome but not the cause; for those, reproduce the call in a test or read the
+owning Run's record.
 
 ## Operations, verification and troubleshooting
 

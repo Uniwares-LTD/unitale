@@ -1218,6 +1218,11 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           requestHash: fingerprint(leakedRequest) });
         assert.equal(rejectedSecret.isError, true);
         assert.ok(!JSON.stringify(rejectedSecret).includes(v2Token));
+        // Refusals name their fixed reason, so the Manager can correct a request (#64).
+        assert.match(JSON.stringify(rejectedSecret), /Request ID: [^"]+\. Reason: [A-Z]/);
+        const guessed = await invoke("index", { subjects: [{ localKey: "ryan", kind: "character", name: "Ryan" }], artifacts: [], fence: saved.fence });
+        assert.equal(guessed.isError, true);
+        assert.match(JSON.stringify(guessed), /Reason: subjects\.0/);
         const registered = await successful("begin_work", registration);
         assert.deepEqual(registered, {
           callId: "call-v2",
@@ -1363,7 +1368,8 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         });
         await t.test("native execution bounds count unique steps and survive activity cleanup", async () => {
           const event = (id: string, native: string, elapsedMs: number, uid = "owner") => ({
-            _id: "bounds-" + id as never, uid, jobId: "run-v2", event: { type: "stage", id: native, elapsedMs },
+            // Live events carry their Run's logical ID, which selects the owner's event index.
+            _id: "bounds-" + id as never, uid, jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: native, elapsedMs },
           });
           const events = [event("start", "node-1", 0), event("finish", "node-1", 500), event("second", "node-2", 750), event("foreign", "foreign-node", 999999, "foreign")];
           await db.collection("runEvents").insertMany(events);

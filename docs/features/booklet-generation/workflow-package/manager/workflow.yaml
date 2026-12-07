@@ -306,7 +306,7 @@ workflow:
                 record_assessment.executionLocator is {runId,nodeId:"child-quality-reviewer",executionId} from the retained work's resultObservation. Test/Fake work (lastResult.simulated is true, or the work has no resultObservation and a simulated: evidence id) has no native run: use executionLocator {simulatedCallId:callId}, and retain an output that carries placeholder instead of nativeFile by omitting nativeFile. Never invent native IDs. Read that work document first; do not invent policy bindings or execution identities.
 
                 Allowed actions: read_document, index, begin_work, transfer, retain_original, save_revision, request_human, record_evidence, record_assessment, sources, reconcile_work, record_acceptance, complete, story-planner, manuscript, art-director, page-composer, image-executor, quality-reviewer, wait, pause
-                Child JSON: {contractVersion:2, invocationId, callId, service, operation, intent:"create"|"revise", items:[{itemId,input,targetId?,targetIds?,baseline?,feedback?}], sources:[{artifactId,revisionId,contentHash}], references:[{assetId,sha256,bytes,nativeFileId}], constraints:{...}, registration:{targets,retryOf?,correction?}}. registration names the artifact IDs the work is for and is removed before dispatch.
+                Child JSON: {contractVersion:2, invocationId, callId, service, operation, intent:"create"|"revise", items:[{itemId,input,targetId?,targetIds?,baseline?,feedback?}], sources:[{artifactId,revisionId,contentHash}], references:[{assetId,sha256,bytes,nativeFileId}], constraints:{...}, registration:{targets,retryOf?,correction?}}. registration names the artifact IDs the work is for and is removed before dispatch. Item targetId/targetIds name subject IDs, never artifact IDs: each must be the subject that holds a registration target (initial roster work may also name new subject IDs). Example: concept work for the book uses items[0].targetId "book" and registration.targets ["book-concept"].
                 Operations: story-planner concept/outline/cast/locations; manuscript write/reconcile_characters/reconcile_locations; art-director style/sample_spec/character_spec/location_spec; page-composer paginate/compose; image-executor prepare/generate; quality-reviewer text/specification/image_request/image/whole_book/correction.
                 Read immutable sources before choosing work and cite their exact artifactId, revisionId and contentHash. Do not copy source content into sources or compute any hash: the app adds the stored content. Child native handles are rebound by the graph.
                 Image prepare input: specification and style equal selected source contents, imageKind, settings {mode,model,count,canvas:{width,height},quality,background,format}, lettering (exact layout spans for pages). Include selected book-layout for page preparation.
@@ -2169,6 +2169,50 @@ workflow:
               - json
             - - simulated-result
               - json
+      - id: action-text
+        type: custom
+        position:
+          x: 525
+          y: 1650
+        parentId: actions
+        extent: parent
+        data:
+          type: variable-aggregator
+          title: action-text
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          output_type: string
+          variables:
+            - - app-read_document
+              - text
+            - - app-lease
+              - text
+            - - app-index
+              - text
+            - - app-begin_work
+              - text
+            - - app-transfer
+              - text
+            - - app-retain_original
+              - text
+            - - app-save_revision
+              - text
+            - - app-request_human
+              - text
+            - - app-record_evidence
+              - text
+            - - app-record_assessment
+              - text
+            - - app-sources
+              - text
+            - - app-reconcile_work
+              - text
+            - - app-record_acceptance
+              - text
+            - - app-complete
+              - text
       - id: consume
         type: custom
         position:
@@ -2210,7 +2254,7 @@ workflow:
                     raw = raw[0]
                 return isinstance(raw, dict) and "result" not in raw and raw.get("data") == [] and not set(raw) - {"data", "text", "files"}
 
-            def main(raw, action, request, context, version):
+            def main(raw, action, request, context, version, text=""):
                 r = json.loads(request)
                 c = unpack(context)
                 # A refused request_human still fails below: an empty Human Input form must never open.
@@ -2220,6 +2264,9 @@ workflow:
                     pending = c.get("checkpoint", {}).get("pending") or {}
                     if action == "begin_work" and r.get("action") == "recall":
                         note = ("Registered work " + str(r.get("callId")) + " could not be recalled for dispatch. Read its work document and reconcile it; do not choose it again unchanged.")
+                    elif isinstance(text, str) and ". Reason: " in text:
+                        note = ("The app refused this " + action + " request: " + text.split(". Reason: ", 1)[1][:500] + " "
+                            "Correct exactly that and send the request again, or pause. Do not repeat it unchanged.")
                     else:
                         note = ("The app refused this " + action + " request; the reason is not visible here. A refused write normally changes nothing; read the affected state if unsure. "
                             "Check every argument against its documented shape, IDs, fence and capacity, then send a corrected request or pause. Do not repeat it unchanged.")
@@ -2291,6 +2338,10 @@ workflow:
             - variable: raw
               value_selector:
                 - action-result
+                - output
+            - variable: text
+              value_selector:
+                - action-text
                 - output
             - variable: action
               value_selector:
@@ -3497,8 +3548,14 @@ workflow:
         sourceHandle: pause
         targetHandle: target
         type: custom
-      - id: action-result-source-after-context
+      - id: action-result-source-action-text
         source: action-result
+        target: action-text
+        sourceHandle: source
+        targetHandle: target
+        type: custom
+      - id: action-text-source-after-context
+        source: action-text
         target: after-context
         sourceHandle: source
         targetHandle: target

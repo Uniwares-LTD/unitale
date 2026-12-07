@@ -1845,6 +1845,17 @@ test("an app refusal that Dify hides reaches the model, and an unchanged repeat 
   assert.throws(() => run("manager", "consume", {
     raw: [{ data: [] }], action: "request_human", request: JSON.stringify({ question: "q" }), context: { result: c }, version: c.checkpointVersion,
   }));
+  // When the app names its reason, the note passes it on (#64, run ff8c0300).
+  const reasoned = run("manager", "consume", {
+    raw: [{ data: [] }], text: "Tool execution failed. Request ID: r1. Reason: Child subject escapes the registered artifact scope.",
+    action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+  });
+  assert.match(JSON.parse(reasoned.checkpoint).state.lastResult.note, /refused this index request: Child subject escapes the registered artifact scope\./);
+  const graph = apps.manager.workflow.graph;
+  assert.deepEqual(graph.edges.filter((e: any) => e.source === "action-result").map((e: any) => e.target), ["action-text"]);
+  assert.deepEqual(graph.edges.filter((e: any) => e.source === "action-text").map((e: any) => e.target), ["after-context"]);
+  const consumeNode = graph.nodes.find((n: any) => n.id === "consume").data;
+  assert.deepEqual(consumeNode.variables.find((v: any) => v.variable === "text").value_selector, ["action-text", "output"]);
   // A reply with an error key is not a hidden refusal and still fails.
   assert.throws(() => run("manager", "consume", {
     raw: [{ data: [], error: "x" }], action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
@@ -1852,6 +1863,7 @@ test("an app refusal that Dify hides reaches the model, and an unchanged repeat 
   // The prompt states the index argument shape the app validates.
   const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
   assert.match(prompt, /index \{subjects:\[\{id,kind,label,pageRole\}\],artifacts:\[\{subjectId,artifactId,kind\}\],fence\}/);
+  assert.match(prompt, /Item targetId\/targetIds name subject IDs, never artifact IDs/);
 });
 
 test("an unchanged re-read is marked, and a third identical read pauses instead of looping", () => {
