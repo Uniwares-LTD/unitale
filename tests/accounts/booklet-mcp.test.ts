@@ -1308,6 +1308,12 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         assert.equal(facts.fence, registered.fence);
         assert.equal(facts.usage.canDispatch, true);
         assert.equal(facts.usage.workAttempts.paidLlm, 0);
+        // The Manager's own reasoning rows never crowd specialist work out of the bounded facts.
+        const specialist = await db.collection("bookletWork").findOne({ productionId: production._id, callId: "call-v2" });
+        const managerRow = { ...specialist!, _id: "manager-turn-row" as never, callId: "manager-turn", actionKey: "manager-turn-action", service: "manager", operation: "reason", createdAt: new Date() };
+        await db.collection("bookletWork").insertOne(managerRow);
+        assert.deepEqual((await successful("context", {})).work.map((w: { callId: string }) => w.callId), ["call-v2"]);
+        await db.collection("bookletWork").deleteOne({ _id: "manager-turn-row" as never });
         await t.test("native cost facts preserve unknowns and never add a Run summary to its nodes", async () => {
           const native = (id: string, scope: "node" | "execution", price: string | null, currency = "USD") => ({
             _id: fingerprint(["cost-fixture", id]) as never, uid: "owner", jobId: "run-v2", runId: "native-v2",
