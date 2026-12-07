@@ -375,6 +375,11 @@ test("seven readable native candidates preserve private bindings and disable nod
           ...node.data.cases.map((c: any) => c.case_id),
           "false",
         ]) {
+          // YAML 1.1 readers such as Dify's turn a bare yes/no into a boolean.
+          assert.ok(
+            !/^(y|yes|n|no|on|off)$/i.test(String(handle)),
+            `${role}/${node.id}: ambiguous branch ${handle}`,
+          );
           assert.ok(
             graph.edges.some(
               (e: any) => e.source === node.id && e.sourceHandle === handle,
@@ -397,7 +402,7 @@ test("native retry wait binds only a registered call and leaves retry authority 
   c.work[0].dispatchReady = false;
   const planned = guard("wait", { callId: r.callId }, c);
   assert.equal(planned.paid, "no");
-  assert.equal(planned.dispatchChild, "no");
+  assert.equal(planned.dispatchChild, "skip");
   assert.equal(JSON.parse(planned.checkpoint).state.pending.callId, r.callId);
   assert.equal(planned.waitForm, "Booklet retry wait " + hash(["booklet-retry-wait", r.callId]));
   assert.throws(() => guard("wait", { callId: "foreign" }, c), /owned registered retry/);
@@ -833,7 +838,7 @@ test("unpaid Prepare requires durable registration and checkpoints a retained wo
   c.usage.canDispatch = false;
   const planned = guard(r.service, r, c);
   assert.equal(planned.paid, "no");
-  assert.equal(planned.dispatchChild, "yes");
+  assert.equal(planned.dispatchChild, "dispatch");
   assert.equal(JSON.parse(planned.dispatch).callId, r.callId);
   c.checkpoint = JSON.parse(planned.checkpoint).state;
   const result = JSON.parse(run("image-executor", "validate", { request: JSON.stringify(r) }).result);
@@ -1300,6 +1305,111 @@ test("Manager sends a typed turn through the checkpoint fence and renders the re
         turn: { version: 1, parts: [question] },
       }),
     /derives conversational fallback cards/,
+  );
+});
+
+test("Manager keeps the owner's answer in view while it reads another document", () => {
+  // Staging run 57cecf51 re-read the answer and the production ten times, because
+  // each read replaced the only saved result.
+  const part = {
+    type: "question",
+    kind: "text",
+    prompt: "Who is this booklet for?",
+    options: [],
+    freeText: true,
+  };
+  const asked = { requestId: "request-1", part };
+  const reply = { version: 1, kind: "answer", choices: [], text: "Mahan, my son" };
+  // The app returns a typed reply as an encoded string; a late answer is an object.
+  const response = encodeReply(reply as any);
+  const read = (document: any, checkpoint: any) =>
+    JSON.parse(
+      run("manager", "consume", {
+        raw: [{ result: { path: [], type: "value", complete: true, ...document } }],
+        action: "read_document",
+        request: JSON.stringify({ kind: document.kind, id: document.id }),
+        context: JSON.stringify({ ...context(), checkpoint }),
+        version: 4,
+      }).checkpoint,
+    ).state;
+  const answer = (value: any, id = "request-1") => ({
+    kind: "human_response",
+    id,
+    value: { requestId: id, ...value },
+  });
+  const production = {
+    kind: "production",
+    id: "production-1",
+    value: { brief: { audience: "Not stated yet; ask the owner." } },
+  };
+
+  const answered = read(answer({ status: "submitted", response }), {
+    humanInteraction: asked,
+  });
+  assert.deepEqual(answered.humanInteraction, { ...asked, response });
+  const next = read(production, answered);
+  assert.equal(next.lastResult.kind, "production");
+  assert.deepEqual(next.humanInteraction, { ...asked, response });
+
+  for (const other of [reply, "Legacy response"])
+    assert.deepEqual(
+      read(answer({ status: "submitted", response: other }), { humanInteraction: asked })
+        .humanInteraction,
+      { ...asked, response: other },
+    );
+
+  // A document over the app's 8 KiB body bound arrives in sections; the
+  // response may be on a page without status, or read through its own cursor.
+  const sectioned = (sections: any[], id = "request-1") => ({
+    kind: "human_response",
+    id,
+    type: "object",
+    sections,
+    complete: false,
+  });
+  for (const document of [
+    sectioned([
+      { key: "response", complete: true, value: response },
+      { key: "status", complete: true, value: "submitted" },
+    ]),
+    sectioned([{ key: "response", complete: true, value: response }]),
+    { kind: "human_response", id: "request-1", path: ["response"], value: response },
+  ])
+    assert.deepEqual(read(document, { humanInteraction: asked }).humanInteraction, {
+      ...asked,
+      response,
+    });
+
+  // Only the submitted answer to the retained question is kept.
+  for (const state of [
+    read(answer({ status: "pending" }), { humanInteraction: asked }),
+    read(answer({ status: "stale", response: null }), { humanInteraction: asked }),
+    read(answer({ status: "submitted", response }, "request-2"), {
+      humanInteraction: asked,
+    }),
+    read(sectioned([{ key: "response", complete: false, cursor: "next" }]), {
+      humanInteraction: asked,
+    }),
+    read(
+      sectioned([
+        { key: "response", complete: true, value: null },
+        { key: "status", complete: true, value: "pending" },
+      ]),
+      { humanInteraction: asked },
+    ),
+    read(sectioned([{ key: "response", complete: true, value: response }], "request-2"), {
+      humanInteraction: asked,
+    }),
+    read(
+      { kind: "human_response", id: "request-1", path: ["turn"], value: { parts: [] } },
+      { humanInteraction: asked },
+    ),
+  ])
+    assert.deepEqual(state.humanInteraction, asked);
+  assert.match(
+    apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data
+      .prompt_template[0].text,
+    /humanInteraction\.response is present, that interaction is answered/,
   );
 });
 

@@ -1,9 +1,10 @@
 # Book changes after delivery (R06 prototype)
 
-Status: **local prototype only** on `feature/book-reedit-prototype`. It follows
-[PRD R06 — Revision gates](booklet-generation/prd.md#r06--revision-gates), which
-replaced the earlier "unlimited free-text Story changes on finished books"
-prototype. It must not reach staging or production without sign-off.
+Status: **on `main` and approved for staging testing** (PR #44). It is not approved for
+production: a production release needs Sina's sign-off and published package values.
+It follows [PRD R06 — Revision gates](booklet-generation/prd.md#r06--revision-gates),
+which replaced the earlier "unlimited free-text Story changes on finished books"
+prototype.
 
 ## What a person sees
 
@@ -82,7 +83,8 @@ Too few credits shows how many are missing and a `/credits` link (both paths).
 
 Only the local default package (`tests/integration/booklet-fixture-seed.ts`,
 `placeholderAllowances`) has these numbers. The UI shows whatever the published
-package says.
+package says. They are test values. The starting values accepted for launch are in the
+[pre-launch decisions](booklet-generation/prelaunch-decisions.md#packages-revisions-and-credits-41-section-2).
 
 | Category              | Unit             | Included | Extra credits |
 | --------------------- | ---------------- | -------- | ------------- |
@@ -93,10 +95,15 @@ package says.
 
 ## Decisions for Sina
 
-1. The real included and extra-credit numbers per category.
-2. The price of a new version: today the default package's full price.
-   Should it be discounted, or reuse approved references from the predecessor?
-3. Whether a new version may start from an older version, not just the latest.
-4. How the real Dify Manager applies a page edit under locked sources, and
+Items 1 and 3 were answered on 2026-12-03 in the
+[pre-launch decisions](booklet-generation/prelaunch-decisions.md). Items 2 and 4 are open.
+
+1. **Answered.** The real included and extra-credit numbers per category: starting
+   values are accepted until issue #64 replaces them.
+2. **Open, waits on issue #64.** The price of a new version: today the default
+   package's full price. Should it be discounted, or reuse approved references from
+   the predecessor?
+3. **Answered.** A new version may start only from the latest finished version.
+4. **Open.** How the real Dify Manager applies a page edit under locked sources, and
    whether the library should list each version separately (today it shows
    the book's latest version).

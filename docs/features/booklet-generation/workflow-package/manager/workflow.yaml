@@ -272,7 +272,7 @@ workflow:
                 - {type:"approval",target,subject} to approve or request changes to one exact current revision. Name the artifact in subject.
                 Optional parts: {type:"prose",text}, {type:"overview",target,title,facts:[{label,value}]}, {type:"synopsis",target,title,body}, {type:"character"|"location",target,name,description,assetId} (assetId may be null), {type:"image",target,assetId,alt}, and at most one {type:"milestone",label} (a section label, never a progress claim).
                 Every part target is {artifactId,revisionId,contentHash} from the current revision and must occur in targets. Every assetId must be retained on that revision. Keep labels, titles and subjects within 160 characters, prompts and fact values within 500, facts within 1-12 entries, synopsis within 6000, prose within 4000, descriptions within 2000 and alt text within 300.
-                After Human Input, read human_response using the retained requestId. Follow bounded section/page cursors for status and response. For a sectioned read use checkpoint.humanInteraction only when its requestId matches the response, so you need not fetch duplicated presentation text to identify the interaction. Use only the authenticated response under status:"submitted"; pending, expired or stale responses do not authorize progress.
+                After Human Input, read human_response using the retained requestId. Follow bounded section/page cursors for status and response. For a sectioned read use checkpoint.humanInteraction only when its requestId matches the response, so you need not fetch duplicated presentation text to identify the interaction. Use only the authenticated response under status:"submitted"; pending, expired or stale responses do not authorize progress. Once checkpoint.humanInteraction.response is present, that interaction is answered: act on that response, treat an audience answer as replacing the brief's "Not stated yet; ask the owner.", and do not read or ask it again.
                 For a stored turn, parse the response string as version-1 JSON: {version:1,kind:"answer",choices:[offered IDs],text}, {version:1,kind:"approve",target}, or {version:1,kind:"changes",target,text}. An answer must match the turn's interaction. Approval and changes must name the exact approval target; changes carry feedback, never approval. Treat malformed or mismatched replies as unusable. When the retained request has no turn, use the authenticated legacy raw response. Never use the native form output as authentication or synthesize financial consent.
                 Whole-book review uses windows of at most four actual pages plus explicit cross-window recurring-subject comparisons. Complete only with full actual-pixel coverage.
                 App owns structural/product/authentication/funding/fencing/counter checks; you own creative sequence, quality and human policy. No child app callbacks.
@@ -500,7 +500,7 @@ workflow:
                 checkpoint = {"expectedVersion": c["checkpointVersion"], "fence": c["fence"], "state": {**c.get("checkpoint", {}), "pending": pending}}
                 if len(canonical(checkpoint).encode("utf-8")) > 65536:
                     raise ValueError("Checkpoint capacity exceeded; transfer data first")
-                return {"action": action, "request": canonical(request), "checkpoint": canonical(checkpoint), "paid": "yes" if paid else "no", "dispatchChild": "yes" if action in SERVICES else "no", "dispatch": canonical({"action": "dispatch", "callId": request.get("callId"), "requestHash": request_hash, "fence": c["fence"], "aiModeProtocol": 1}), "sources": canonical({"sources": [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in request.get("sources", [])], "references": request.get("references", [])}), "reason": d["reason"], "waitForm": wait_form}
+                return {"action": action, "request": canonical(request), "checkpoint": canonical(checkpoint), "paid": "yes" if paid else "no", "dispatchChild": "dispatch" if action in SERVICES else "skip", "dispatch": canonical({"action": "dispatch", "callId": request.get("callId"), "requestHash": request_hash, "fence": c["fence"], "aiModeProtocol": 1}), "sources": canonical({"sources": [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in request.get("sources", [])], "references": request.get("references", [])}), "reason": d["reason"], "waitForm": wait_form}
           variables:
             - variable: context
               value_selector:
@@ -1511,16 +1511,16 @@ workflow:
           isInLoop: true
           loop_id: actions
           cases:
-            - case_id: "yes"
+            - case_id: dispatch
               logical_operator: and
               conditions:
-                - id: "yes"
+                - id: dispatch
                   variable_selector:
                     - guard
                     - dispatchChild
                   varType: string
                   comparison_operator: is
-                  value: "yes"
+                  value: dispatch
       - id: dispatch
         type: custom
         position:
@@ -1599,10 +1599,10 @@ workflow:
                     # Test/Fake: the app finished this step itself; never call the specialist.
                     if observed.get("status") not in ("succeeded", "partial", "failed") or not isinstance(observed.get("result"), dict):
                         raise ValueError("Simulated result missing")
-                    return {"ok": True, "simulated": "yes"}
+                    return {"ok": True, "simulated": "simulated"}
                 if observed.get("status") != "dispatching" or "simulated" in observed:
                     raise ValueError("Dispatch not durably authorized/recorded")
-                return {"ok": True, "simulated": "no"}
+                return {"ok": True, "simulated": "real"}
           variables:
             - variable: raw
               value_selector:
@@ -1632,16 +1632,16 @@ workflow:
           isInLoop: true
           loop_id: actions
           cases:
-            - case_id: "yes"
+            - case_id: simulated
               logical_operator: and
               conditions:
-                - id: "yes"
+                - id: simulated
                   variable_selector:
                     - dispatch-saved
                     - simulated
                   varType: string
                   comparison_operator: is
-                  value: "yes"
+                  value: simulated
       - id: simulated-result
         type: custom
         position:
@@ -2104,6 +2104,22 @@ workflow:
                     interaction = next((part for part in (r.get("turn") or {}).get("parts", [])
                         if part.get("type") in ("question", "styles", "approval")), None)
                     state["humanInteraction"] = {"requestId": result["requestId"], "part": interaction} if interaction else None
+                if action == "read_document" and result.get("kind") == "human_response":
+                    # Keep the submitted answer too, so reading another document cannot hide it.
+                    # A large document arrives in sections; the app sets response only when submitted.
+                    interaction = state.get("humanInteraction")
+                    path, value = result.get("path") or [], result.get("value")
+                    seen = {}
+                    if result.get("type") == "value" and path == [] and isinstance(value, dict):
+                        seen = value
+                    elif result.get("type") == "object" and path == []:
+                        seen = {s.get("key"): s.get("value") for s in result.get("sections") or []
+                            if isinstance(s, dict) and s.get("complete") is True}
+                    elif result.get("type") == "value" and path == ["response"]:
+                        seen = {"response": value}
+                    if (isinstance(interaction, dict) and interaction.get("requestId") == result.get("id")
+                        and seen.get("response") is not None and seen.get("status", "submitted") == "submitted"):
+                        state["humanInteraction"] = {**interaction, "response": seen["response"]}
                 checkpoint = {"expectedVersion": version, "fence": c["fence"], "state": state}
                 if len(json.dumps(checkpoint, ensure_ascii=False).encode("utf-8")) > 65536:
                     raise ValueError("Retain oversized result through trusted observation/transfer before checkpoint; do not truncate")
@@ -2838,7 +2854,7 @@ workflow:
         type: custom
         source: paid
         target: dispatch
-        sourceHandle: "yes"
+        sourceHandle: dispatch
         targetHandle: target
       - id: paid-false-service
         type: custom
@@ -2862,7 +2878,7 @@ workflow:
         type: custom
         source: simulated
         target: simulated-result
-        sourceHandle: "yes"
+        sourceHandle: simulated
         targetHandle: target
       - id: simulated-false-service
         type: custom

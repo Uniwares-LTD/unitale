@@ -2645,7 +2645,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const planned = runNativeCode("manager", "guard", { context: JSON.stringify(facts), decision: {
             action: child.service, request_json: JSON.stringify(child), reason: "Prepare the selected image without payment" } });
           assert.equal(planned.paid, "no");
-          assert.equal(planned.dispatchChild, "yes");
+          assert.equal(planned.dispatchChild, "dispatch");
           const intent = await successful("checkpoint", JSON.parse(planned.checkpoint));
           const ready = runNativeCode("manager", "saved", { raw: { result: intent }, context: JSON.stringify(facts),
             request: planned.request, dispatch: planned.dispatch, action: child.service });
