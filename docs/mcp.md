@@ -424,7 +424,8 @@ Checkpoint 09 now adds versioned project tools alongside the v1 catalog:
 specialist registration and guarded text/image/preparation dispatch
 through `booklet_begin_work_v2`. Registration accepts sources cited without `content`
 and an omitted `requestHash`: it fills content from the stored revisions, derives the
-hash and returns the completed `childRequest` for dispatch.
+hash and returns the completed `childRequest` for dispatch. A read-only `recall` returns
+that stored request again for registered, undispatched work.
 Each accepts private `runContext` plus a bounded JSON-string `request` and returns
 an explicit `result` object. They require an owned native v2 Manager Run and its current
 prepaid workflow/job binding, use atomic version/fence checks and leave no lease across

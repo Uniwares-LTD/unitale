@@ -1045,8 +1045,25 @@ export function createBookletMcpToolsV2(
             requestHash: z.string().regex(/^[a-f0-9]{64}$/), fence: count,
             // Only a Manager that skips the provider for a simulated step sends this.
             aiModeProtocol: z.literal(1).optional(),
+          }), z.strictObject({
+            // Read-only: return registered work's stored, app-completed request, so a
+            // Manager that lost it between Runs dispatches it without copying sources.
+            action: z.literal("recall"), callId: id, fence: count,
           })])
           .parse(raw);
+        if (request.action === "recall") {
+          const repo = bookletRepositoryV2(s.db, s.actor);
+          const work = await repo.getWork(s.production._id, request.callId);
+          if (work.status !== "registered" || work.requestPayload === undefined)
+            throw bookletConflict("Only registered, undispatched work can be recalled.");
+          return {
+            callId: work.callId,
+            requestHash: work.requestHash,
+            status: "registered",
+            fence: request.fence,
+            childRequest: work.requestPayload,
+          };
+        }
         if (request.action === "dispatch") {
           await readBookletSuiteV2(s.db, s.production, s.job);
           const repo = bookletRepositoryV2(s.db, s.actor, undefined, { atomicMutations: true });

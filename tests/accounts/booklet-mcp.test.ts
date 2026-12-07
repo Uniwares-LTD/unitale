@@ -1231,6 +1231,12 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           await successful("begin_work", registration),
           registered,
         );
+        // A Manager that lost the completed request recalls it read-only; the fence does not move.
+        assert.deepEqual(
+          await successful("begin_work", { action: "recall", callId: "call-v2", fence: 2 }),
+          registered,
+        );
+        assert.equal((await invoke("begin_work", { action: "recall", callId: "unknown-call", fence: 2 })).isError, true);
         assert.deepEqual(await successful("checkpoint", checkpoint), saved);
         assert.equal(
           await db

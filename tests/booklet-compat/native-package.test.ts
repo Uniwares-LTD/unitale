@@ -865,6 +865,24 @@ test("the workflow registers new specialist work and dispatches the app-complete
   Object.assign(c.work[0], { dispatchReady: false, retryNotBefore: "2026-12-07T12:00:00Z" });
   const waiting = run("manager", "carried", { carry: consumed.carry, context: JSON.stringify(c) }).decision;
   assert.deepEqual([waiting.action, JSON.parse(waiting.request_json)], ["wait", { callId: "call-1" }]);
+  // A closed dispatch gate on the carried turn pauses instead of failing the run.
+  Object.assign(c.work[0], { service: "manuscript", dispatchReady: true, retryNotBefore: null });
+  c.usage.canDispatch = false;
+  const paused = run("manager", "carried", { carry: consumed.carry, context: JSON.stringify(c) }).decision;
+  assert.equal(paused.action, "pause");
+  assert.match(paused.reason, /paid dispatch is currently blocked/);
+  c.usage.canDispatch = true;
+  // After a Continue the carry is gone: choosing the registered call with cited sources
+  // recalls the app-completed request rather than requiring copied content.
+  const recalling = guard("manuscript", child, c);
+  assert.equal(recalling.action, "begin_work");
+  assert.deepEqual(JSON.parse(recalling.request), { action: "recall", callId: "call-1", fence: 7 });
+  assert.deepEqual(JSON.parse(run("manager", "consume", {
+    raw: { result: { callId: "call-1", requestHash: hash(completed), status: "registered", fence: 7, childRequest: completed } },
+    action: "begin_work", request: recalling.request, context: { result: c }, version: c.checkpointVersion,
+  }).carry), completed);
+  c.work[0].status = "dispatching";
+  assert.throws(() => guard("manuscript", child, c), /Only registered, undispatched work/);
   // Any other result carries nothing, so the following turn reasons again.
   assert.equal(run("manager", "consume", {
     raw: { result: { kind: "production", id: "p", path: [], type: "value", value: {}, complete: true } },
