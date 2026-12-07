@@ -1831,7 +1831,21 @@ test("an app refusal that Dify hides reaches the model, and an unchanged repeat 
   c.checkpoint = JSON.parse(consumed.checkpoint).state;
   assert.throws(() => guard("index", args, c), /refused this exact request/);
   assert.equal(guard("index", { ...args, subjects: [{ ...args.subjects[0], label: "Ryan's book" }] }, c).action, "index");
-  // A real result is still required to carry a result wrapper or a real payload.
+  // Adding a missing fence changes the request even though the hash ignores the fence value.
+  const unfenced: Record<string, unknown> = { ...args };
+  delete unfenced.fence;
+  const sentUnfenced = guard("index", unfenced, context());
+  const refusedUnfenced = context();
+  refusedUnfenced.checkpoint = JSON.parse(sentUnfenced.checkpoint).state;
+  refusedUnfenced.checkpoint = JSON.parse(run("manager", "consume", {
+    raw: [{ data: [] }], action: "index", request: sentUnfenced.request, context: { result: refusedUnfenced }, version: refusedUnfenced.checkpointVersion,
+  }).checkpoint).state;
+  assert.equal(guard("index", args, refusedUnfenced).action, "index");
+  // A refused request_human still fails the run rather than opening an empty Human Input form.
+  assert.throws(() => run("manager", "consume", {
+    raw: [{ data: [] }], action: "request_human", request: JSON.stringify({ question: "q" }), context: { result: c }, version: c.checkpointVersion,
+  }));
+  // A reply with an error key is not a hidden refusal and still fails.
   assert.throws(() => run("manager", "consume", {
     raw: [{ data: [], error: "x" }], action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
   }));

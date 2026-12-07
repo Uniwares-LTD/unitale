@@ -271,7 +271,7 @@ workflow:
                 style and package-sized samples; character/location reference specifications and originals; pagination; page/cover composition;
                 final image request preparation; exact independent preflight; generation; actual-original review; whole-book windows and continuity; manifest.
                 Use the focused operations in the package specification. Context selection and source identities must be explicit. No fixed persona/counts.
-                Register subjects and artifacts through index before saving or citing them. You choose each new stable ID (letters, digits, "_", ".", ":" or "-", up to 128 characters, e.g. "book", "char-ryan", "book-concept"); index returns the same IDs. Never invent IDs for records that already exist: read them.
+                Register subjects and artifacts through index before saving or citing them. You choose each new stable ID: 1-128 characters of letters, digits, "_", ".", ":" or "-", starting with a letter or digit (e.g. "book", "char-ryan", "book-concept"); index returns the same IDs. Index a character or location proposed by story-planner under the exact subjectId its proposal uses. Never invent IDs for records that already exist: read them.
                 Transfer/save returned proposals as immutable revisions, then obtain independent text/specification review before record_acceptance/downstream use.
                 Prepare is unpaid. It produces a final request; a distinct Generate call keeps that prepared identity and exact hash. To start specialist work, including Prepare, choose that service as the action with its child request; the workflow registers it (the app completes source content and computes its hash) and dispatches it on the next turn without another decision.
                 Every image kind requires image_request pass on its exact prepared hash before Generate, and image review of actual returned original pixels afterward.
@@ -529,7 +529,7 @@ workflow:
                     if not whole_book_pass(request.get("manifestRevisionId")):
                         raise ValueError("Whole-book selected-revision actual-page/continuity coverage incomplete")
                 last = (c.get("checkpoint") or {}).get("lastResult") or {}
-                if last.get("refused") is True and last.get("action") == action and last.get("requestHash") == request_hash:
+                if last.get("refused") is True and last.get("action") == action and last.get("requestHash") == request_hash and last.get("requestKeys", sorted(request)) == sorted(request):
                     raise ValueError("The app refused this exact request last turn; change its arguments or pause")
                 wait_form = ""
                 if action == "wait":
@@ -2201,13 +2201,17 @@ workflow:
             def main(raw, action, request, context, version):
                 r = json.loads(request)
                 c = unpack(context)
-                if action not in SERVICES and action not in ("wait", "pause") and refused(raw):
+                # A refused request_human still fails below: an empty Human Input form must never open.
+                if action not in SERVICES and action not in ("wait", "pause", "request_human") and refused(raw):
                     if c["checkpointVersion"] != version:
                         raise ValueError("Checkpoint changed during external work; reconcile before applying")
                     pending = c.get("checkpoint", {}).get("pending") or {}
-                    note = ("The app refused this " + action + " request; the reason is not visible here. A refused write normally changes nothing; read the affected state if unsure. "
-                        "Check every argument against its documented shape, IDs, fence and capacity, then send a corrected request or pause. Do not repeat it unchanged.")
-                    state = {**c.get("checkpoint", {}), "lastAction": action, "lastResult": {"refused": True, "action": action, "requestHash": pending.get("requestHash"), "note": note}, "pending": None}
+                    if action == "begin_work" and r.get("action") == "recall":
+                        note = ("Registered work " + str(r.get("callId")) + " could not be recalled for dispatch. Read its work document and reconcile it; do not choose it again unchanged.")
+                    else:
+                        note = ("The app refused this " + action + " request; the reason is not visible here. A refused write normally changes nothing; read the affected state if unsure. "
+                            "Check every argument against its documented shape, IDs, fence and capacity, then send a corrected request or pause. Do not repeat it unchanged.")
+                    state = {**c.get("checkpoint", {}), "lastAction": action, "lastResult": {"refused": True, "action": action, "requestHash": pending.get("requestHash"), "requestKeys": sorted(r), "note": note}, "pending": None}
                     checkpoint = {"expectedVersion": version, "fence": c["fence"], "state": state}
                     return {"checkpoint": json.dumps(checkpoint, ensure_ascii=False), "result": json.dumps({"status": "partial", "lastAction": action, "checkpointVersion": version + 1}), "done": False, "form": "", "carry": ""}
                 result = unpack(raw)

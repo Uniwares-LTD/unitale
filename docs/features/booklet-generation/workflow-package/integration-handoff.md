@@ -291,10 +291,13 @@ sources, `guard` turns that into a read-only `begin_work` `recall` of the stored
 and the following turn dispatches it.
 
 Dify 1.17.1 returns an MCP tool error as a successful tool node whose output is only
-`{"data": []}`, without the app's message (#64: staging run `a4cabac7` looped on
-re-reads after a refused `index`). `consume` records such a reply for an app action as
-`lastResult {refused:true, action, requestHash, note}`, so the model sees the refusal,
-and `guard` stops the Run if the next decision repeats that exact request. The prompt
+`{"data": []}` and text `Tool execution failed. Request ID: …`, without the app's reason
+(#64: staging run `a4cabac7` looped on re-reads after a refused `index`). Timeouts and
+oversized replies look the same, possibly after a write committed. `consume` records such
+a reply for an app action as `lastResult {refused:true, action, requestHash, requestKeys,
+note}`, so the model sees the refusal, and `guard` stops the Run if the next decision
+repeats that exact request with the same arguments. A refused `request_human` still fails
+the Run, so no empty Human Input form opens. The prompt
 states the `index` argument shape and subject responsibilities, because the model
 cannot read this handoff.
 
