@@ -1812,3 +1812,30 @@ test("image originals require a real handle and preflight binds the prepared tar
     request: JSON.stringify(review), execution_ready: "true",
   }).request, JSON.stringify(review));
 });
+
+test("an app refusal that Dify hides reaches the model, and an unchanged repeat stops", () => {
+  // Staging run a4cabac7 looped: index was refused, Dify returned {"data": []}, and the
+  // Manager stored it as a result, so the model kept re-reading the production.
+  const c = context();
+  const args = { subjects: [{ id: "book", kind: "book", label: "Book", pageRole: null }], artifacts: [], fence: 7 };
+  const sent = guard("index", args, c);
+  c.checkpoint = JSON.parse(sent.checkpoint).state;
+  const consumed = run("manager", "consume", {
+    raw: [{ data: [] }], action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+  });
+  const last = JSON.parse(consumed.checkpoint).state.lastResult;
+  assert.equal(last.refused, true);
+  assert.equal(last.action, "index");
+  assert.match(last.note, /refused this index request/);
+  assert.equal(consumed.carry, "");
+  c.checkpoint = JSON.parse(consumed.checkpoint).state;
+  assert.throws(() => guard("index", args, c), /refused this exact request/);
+  assert.equal(guard("index", { ...args, subjects: [{ ...args.subjects[0], label: "Ryan's book" }] }, c).action, "index");
+  // A real result is still required to carry a result wrapper or a real payload.
+  assert.throws(() => run("manager", "consume", {
+    raw: [{ data: [], error: "x" }], action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+  }));
+  // The prompt states the index argument shape the app validates.
+  const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
+  assert.match(prompt, /index \{subjects:\[\{id,kind,label,pageRole\}\],artifacts:\[\{subjectId,artifactId,kind\}\],fence\}/);
+});
