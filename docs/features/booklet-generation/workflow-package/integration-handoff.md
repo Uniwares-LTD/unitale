@@ -294,7 +294,8 @@ Dify 1.17.1 returns an MCP tool error as a successful tool node whose output is 
 `{"data": []}` and text `Tool execution failed. Request ID: …`. Since staging run
 `ff8c0300` (#64), the app's MCP handler appends `. Reason: <message>` for its own fixed
 conflict/validation messages (HTTP 400/404/409/422) and for argument paths from schema
-errors, never values (key names may appear) or the Run context. The `action-text` aggregator passes the tool
+errors, never request values (key names may appear) or the Run context. An index identity
+conflict names the subject or artifact identity already stored in the production. The `action-text` aggregator passes the tool
 text to `consume`, whose refusal note then quotes that reason. Before that, the reason was
 missing
 (#64: staging run `a4cabac7` looped on re-reads after a refused `index`). Timeouts and
@@ -485,7 +486,18 @@ The validator matches the actual Manager child nodes and Reviewer publication; t
 configured identities do not prove current remote publications or installed plugin versions.
 Operator readback/provisioning stays pending; no model may submit this configuration.
 `usage.workAttempts` counts all dispatched owned work by `paidLlm`, `paidImage` and
-`nonPaid`, plus `active` (dispatching) and `unresolved` (unknown) totals. Registered
+`nonPaid`, plus `active` (dispatching) and `unresolved` (unknown) totals. Observed Manager
+reasoning rows (`service:"manager"`, `operation:"reason"`) stay `paidLlm` records but count
+as `managerTurns`, not `paidLlm`: `execution.maxTextCalls` bounds specialist text calls only,
+and the optional `execution.maxManagerTurns` (200 when unset) bounds Manager turns
+(#64, staging run `b05be7a0` spent all 80 text calls on Manager turns). `usage.canReason`
+is false at that bound, with `usage.reason` `manager_turn_bound_reached`, and the Manager
+pauses instead of reasoning; `usage.managerTurnLimit` reports the bound in force. Replace the Manager draft in
+the same release: an older Manager gates on `canDispatch` only, so its turns would be bounded
+by steps, time and cost alone. When text dispatch is blocked by the text mode, `usage.reason`
+is `ai_modes_unavailable` even if a bound is also reached. Specialist work chosen while
+`canDispatch` (or `canDispatchImage`) is false pauses the Run with a reason instead of
+failing it. Registered
 intents do not consume these counts. This is not a provider-internal attempt count
 or a complete provider invoice. Native Manager reasoning is counted by trusted
 run/node/retry identity; its inputs are unavailable on the private observation hook

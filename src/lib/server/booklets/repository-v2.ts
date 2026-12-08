@@ -1560,7 +1560,9 @@ export function bookletRepositoryV2(
               existing.label !== subject.label ||
               existing.pageRole !== subject.pageRole
             )
-              throw bookletConflict("Existing subject identity changed.");
+              throw bookletConflict(
+                `Subject ${JSON.stringify(existing.id)} is already indexed as kind ${existing.kind}, label ${JSON.stringify(existing.label)}, pageRole ${JSON.stringify(existing.pageRole)}; repeat it exactly or leave it out.`,
+              );
           } else insertSubject(p, subject);
         }
         for (const entry of value.artifacts) {
@@ -1572,7 +1574,9 @@ export function bookletRepositoryV2(
           );
           if (existing) {
             if (parent?.id !== entry.subjectId || existing.kind !== entry.kind)
-              throw bookletConflict("Existing artifact identity changed.");
+              throw bookletConflict(
+                `Artifact ${JSON.stringify(entry.artifactId)} is already indexed under subject ${JSON.stringify(parent?.id)} as kind ${existing.kind}; repeat it exactly or leave it out.`,
+              );
           } else insertArtifact(p, entry);
         }
       });
