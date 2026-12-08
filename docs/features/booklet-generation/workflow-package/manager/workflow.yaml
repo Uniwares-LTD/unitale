@@ -448,7 +448,7 @@ workflow:
                     if not (usage.get("canDispatchImage", usage.get("canDispatch")) if action == "image-executor" else usage.get("canDispatch")):
                         # Manager turns outlive the specialist budget (#64): pause rather than fail the Run.
                         action, request = "pause", {}
-                        d = {**d, "action": "pause", "reason": "This booklet has no " + ("image" if d["action"] == "image-executor" else "text") + " calls left for " + d["action"] + " work (" + str(usage.get("reason")) + "). Continue it after its limits change."}
+                        d = {**d, "action": "pause", "reason": "The app cannot run " + d["action"] + " work for this booklet now" + (" (" + str(usage["reason"]) + ")" if usage.get("reason") else "") + ": its " + ("image" if d["action"] == "image-executor" else "text") + " calls, spending, limits or AI mode do not allow it. Continue the booklet once that changes."}
                 if action in ("pause", "wait") and (c.get("checkpoint") or {}).get("refusals"):
                     # The Run is ending: a continued Run may try a refused request once more.
                     c["checkpoint"]["refusals"] = []

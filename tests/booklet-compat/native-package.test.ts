@@ -1113,7 +1113,7 @@ test("Manager requires exact preflight and whole-book actual-pixel coverage", ()
   // Without image budget the Manager pauses rather than failing the Run (#64).
   const blockedImage = guard(r.service, r, c);
   assert.equal(blockedImage.action, "pause");
-  assert.match(blockedImage.reason, /no image calls left/);
+  assert.match(blockedImage.reason, /cannot run image-executor work for this booklet now: its image calls/);
   c.usage.canDispatchImage = true;
   c.usage.canDispatch = false;
   assert.equal(guard(r.service, r, c).paid, "yes");
@@ -1944,10 +1944,10 @@ test("the Manager reasons on its own turn bound, not the specialist text-call bo
   spent.usage = { canDispatch: false, canDispatchImage: true, canReason: true, reason: "production_usage_bound_reached" };
   const held = guard("story-planner", { ...request(), registration: { targets: ["book-concept"] } }, spent);
   assert.equal(held.action, "pause");
-  assert.match(held.reason, /no text calls left for story-planner work \(production_usage_bound_reached\)/);
+  assert.match(held.reason, /cannot run story-planner work for this booklet now \(production_usage_bound_reached\): its text calls/);
   // An unpaid Prepare is not held back by the text budget (it may fail later for other reasons).
   let prepared: any = null;
-  try { prepared = guard("image-executor", request("image-executor", "prepare"), spent); } catch (error) { assert.doesNotMatch(String(error), /calls left/); }
+  try { prepared = guard("image-executor", request("image-executor", "prepare"), spent); } catch (error) { assert.doesNotMatch(String(error), /cannot run/); }
   if (prepared) assert.notEqual(prepared.action, "pause");
 });
 
