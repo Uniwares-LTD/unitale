@@ -36,7 +36,7 @@ import {
   bookletSourceV2Schema,
   bookletAssessmentV2Schema,
 } from "../../../project/booklets/contracts-v2";
-import { assetIdentitySchema } from "../../../project/booklets/contracts";
+import { assetIdentitySchema, defaultMaxManagerTurns } from "../../../project/booklets/contracts";
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
@@ -486,8 +486,12 @@ export function createBookletMcpToolsV2(
         const modes = aiModes.modes;
         const blocked = (mode: "text" | "image") =>
           !modes || (modes[mode] === "fake" && aiModeProtocol !== 1);
+        const managerTurnLimit = s.production.creativeConfigSnapshot.execution.maxManagerTurns ?? defaultMaxManagerTurns;
         const withinBounds = s.production.lifecycleState === "in-progress" && workAttempts.paidLlm < textLimit && !costs.overCeiling && !execution.overLimit;
         const canDispatch = withinBounds && !blocked("text");
+        // Manager turns have their own bound; the workflow reasons only while this holds.
+        const canReason = s.production.lifecycleState === "in-progress" && workAttempts.managerTurns < managerTurnLimit &&
+          !costs.overCeiling && !execution.overLimit && !blocked("text");
         const canDispatchImage = !blocked("image") && s.production.lifecycleState === "in-progress" && workAttempts.paidImage < s.production.creativeConfigSnapshot.execution.maxImageCalls &&
           !costs.overCeiling && !execution.overLimit;
         const facts = {
@@ -534,7 +538,10 @@ export function createBookletMcpToolsV2(
           usage: {
             canDispatch,
             canDispatchImage,
-            reason: canDispatch ? null : withinBounds ? "ai_modes_unavailable" : "production_usage_bound_reached",
+            canReason,
+            managerTurnLimit,
+            reason: canDispatch && canReason ? null : blocked("text") ? "ai_modes_unavailable"
+              : !canReason && workAttempts.managerTurns >= managerTurnLimit ? "manager_turn_bound_reached" : "production_usage_bound_reached",
             workAttempts,
             costs,
             execution,

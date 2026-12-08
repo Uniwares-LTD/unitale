@@ -98,7 +98,9 @@ export async function bookletNativeCostsV2(
 }
 
 /** App attempt facts, independent of context preview size. Provider-internal
- * attempts and unregistered native reasoning are not inferred from these rows. */
+ * attempts and unregistered native reasoning are not inferred from these rows.
+ * Manager reasoning rows stay paidLlm records but count as managerTurns, apart
+ * from the specialist text calls that maxTextCalls bounds. */
 export async function bookletWorkUsageV2(
   db: Db,
   production: ProductionV2,
@@ -107,7 +109,7 @@ export async function bookletWorkUsageV2(
   const rows = await db
     .collection("bookletWork")
     .aggregate<{
-      _id: "paidLlm" | "paidImage" | "nonPaid";
+      _id: "paidLlm" | "paidImage" | "nonPaid" | "managerTurns";
       attempts: number;
       unresolved: number;
       active: number;
@@ -123,7 +125,18 @@ export async function bookletWorkUsageV2(
         },
         {
           $group: {
-            _id: "$category",
+            _id: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ["$service", "manager"] },
+                    { $eq: ["$operation", "reason"] },
+                  ],
+                },
+                "managerTurns",
+                "$category",
+              ],
+            },
             attempts: { $sum: 1 },
             unresolved: {
               $sum: { $cond: [{ $eq: ["$status", "unknown"] }, 1, 0] },
@@ -141,11 +154,14 @@ export async function bookletWorkUsageV2(
     paidLlm: 0,
     paidImage: 0,
     nonPaid: 0,
+    managerTurns: 0,
     unresolved: 0,
     active: 0,
   };
   for (const row of rows) {
-    const category = z.enum(["paidLlm", "paidImage", "nonPaid"]).parse(row._id);
+    const category = z
+      .enum(["paidLlm", "paidImage", "nonPaid", "managerTurns"])
+      .parse(row._id);
     totals[category] = z
       .number()
       .int()

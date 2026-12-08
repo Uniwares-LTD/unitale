@@ -1436,6 +1436,30 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           assert.equal(context.workComplete, false);
           assert.equal(context.usage.workAttempts.paidLlm, 20);
           assert.equal(context.usage.workAttempts.unresolved, 20);
+          assert.equal(context.usage.workAttempts.managerTurns, 0);
+          assert.equal(context.usage.canReason, true);
+          // Manager reasoning has its own bound and leaves the specialist text-call count alone (#64).
+          const turns = Array.from({ length: 3 }, (_, i) => ({ ...original!,
+            _id: fingerprint(["manager-turn", i]) as never, callId: "manager-turn-" + i, service: "manager", operation: "reason",
+            status: "succeeded", actionKey: fingerprint(["manager-turn-action", i]), createdAt: new Date(Date.now() + 2000 + i),
+          }));
+          await db.collection("bookletWork").insertMany(turns);
+          const counted = await successful("context", {});
+          assert.equal(counted.usage.workAttempts.paidLlm, 20);
+          assert.equal(counted.usage.workAttempts.managerTurns, 3);
+          assert.equal(counted.usage.managerTurnLimit, 200);
+          assert.equal(counted.usage.canReason, true);
+          await db.collection("bookletProductions").updateOne({ _id: production._id as never }, { $set: {
+            "creativeConfigSnapshot.execution.maxManagerTurns": 3,
+          } });
+          const bounded = await successful("context", {});
+          assert.equal(bounded.usage.canReason, false);
+          assert.equal(bounded.usage.canDispatch, counted.usage.canDispatch);
+          assert.equal(bounded.usage.reason, "manager_turn_bound_reached");
+          await db.collection("bookletProductions").updateOne({ _id: production._id as never }, { $unset: {
+            "creativeConfigSnapshot.execution.maxManagerTurns": "",
+          } });
+          await db.collection("bookletWork").deleteMany({ _id: { $in: turns.map((row) => row._id) } });
           assert.equal(context.work[0].callId, "call-v2");
           assert.equal(context.workHistoryDocument.kind, "work_history");
           assert.ok(Buffer.byteLength(JSON.stringify(context)) < 65536);

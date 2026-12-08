@@ -1866,6 +1866,68 @@ test("an app refusal that Dify hides reaches the model, and an unchanged repeat 
   assert.match(prompt, /Item targetId\/targetIds name subject IDs, never artifact IDs/);
 });
 
+test("refusals survive reads, and a request refused twice pauses instead of looping", () => {
+  // Staging run b05be7a0 alternated index (refused) with two reads until the text budget ran out.
+  const c = context();
+  const args = { subjects: [{ id: "book", kind: "book", label: "A Brave Little Hello", pageRole: null }], artifacts: [], fence: 7 };
+  const reason = "Tool execution failed. Request ID: r1. Reason: Subject \"book\" is already indexed as kind book, label \"Ryan's first day\", pageRole null; repeat it exactly or leave it out.";
+  const refuse = () => {
+    const sent = guard("index", args, c);
+    c.checkpoint = JSON.parse(sent.checkpoint).state;
+    c.checkpoint = JSON.parse(run("manager", "consume", {
+      raw: [{ data: [] }], text: reason, action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+    }).checkpoint).state;
+  };
+  const read = () => {
+    const request = { kind: "production", id: "p1" };
+    const sent = guard("read_document", request, c);
+    c.checkpoint = JSON.parse(sent.checkpoint).state;
+    c.checkpoint = JSON.parse(run("manager", "consume", {
+      raw: { result: { kind: "production", id: "p1", documentHash: "h" + Math.random(), path: [], type: "value", value: {} } },
+      action: "read_document", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+    }).checkpoint).state;
+  };
+  refuse();
+  read();
+  assert.equal(c.checkpoint.refusals.length, 1);
+  assert.equal(c.checkpoint.refusals[0].count, 1);
+  assert.match(c.checkpoint.refusals[0].note, /already indexed as kind book, label "Ryan's first day"/);
+  // One retry after reads is allowed: a refusal can be transient.
+  assert.equal(guard("index", { ...args, fence: 9 }, c).action, "index");
+  refuse();
+  read();
+  assert.equal(c.checkpoint.refusals[0].count, 2);
+  const paused = guard("index", { ...args, fence: 11 }, c);
+  assert.equal(paused.action, "pause");
+  assert.match(paused.reason, /refused the same index request 2 times: .*Ryan's first day/);
+  assert.deepEqual(JSON.parse(paused.checkpoint).state.refusals, []);
+  // A different request still goes through, and a successful change clears the history.
+  assert.equal(guard("index", { ...args, subjects: [{ ...args.subjects[0], label: "Ryan's first day" }] }, c).action, "index");
+  const fixed = guard("index", { ...args, subjects: [] , artifacts: [{ subjectId: "book", artifactId: "book-concept", kind: "concept" }] }, c);
+  const cleared = JSON.parse(run("manager", "consume", {
+    raw: { result: { status: "indexed" } }, action: "index", request: fixed.request,
+    context: { result: { ...c, checkpoint: JSON.parse(fixed.checkpoint).state } }, version: c.checkpointVersion,
+  }).checkpoint).state;
+  assert.equal(cleared.refusals, undefined);
+  // Pausing clears it, so a continued Run may try again.
+  assert.deepEqual(JSON.parse(guard("pause", {}, c).checkpoint).state.refusals, []);
+  const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
+  assert.match(prompt, /Index only what is missing/);
+  assert.match(prompt, /checkpoint\.refusals lists requests the app refused/);
+});
+
+test("the Manager reasons on its own turn bound, not the specialist text-call bound", () => {
+  const facts = (usage: Record<string, unknown>) => {
+    const c = context();
+    c.usage = { ...c.usage, ...usage };
+    return run("manager", "facts", { raw: { result: c }, execution_ready: "true" }).route;
+  };
+  assert.equal(facts({ canDispatch: false, canReason: true }), "reason");
+  assert.equal(facts({ canDispatch: true, canReason: false }), "pause");
+  // Before the app reported canReason, canDispatch decided.
+  assert.equal(facts({ canDispatch: true }), "reason");
+});
+
 test("an unchanged re-read is marked, and a third identical read pauses instead of looping", () => {
   // Staging run 68a9db9e re-read the production every turn, waiting for the brief to change.
   const c = context();

@@ -161,7 +161,7 @@ workflow:
                         raise ValueError("Authoritative context incomplete: " + key)
                 if len(json.dumps(c, ensure_ascii=False).encode("utf-8")) > 131072:
                     raise ValueError("Context capacity exceeded; use bounded reads")
-                route = "reason" if execution_ready == "true" and c["usage"].get("canDispatch") and not c.get("cancelled") and not c.get("leaseHeld") else "pause"
+                route = "reason" if execution_ready == "true" and c["usage"].get("canReason", c["usage"].get("canDispatch")) and not c.get("cancelled") and not c.get("leaseHeld") else "pause"
                 # A committed application completion survives a lost reply/checkpoint.
                 # Report it directly; never pay for reasoning to rediscover it.
                 completed = c.get("state") == "completed"
@@ -306,7 +306,7 @@ workflow:
                 record_assessment.executionLocator is {runId,nodeId:"child-quality-reviewer",executionId} from the retained work's resultObservation. Test/Fake work (lastResult.simulated is true, or the work has no resultObservation and a simulated: evidence id) has no native run: use executionLocator {simulatedCallId:callId}, and retain an output that carries placeholder instead of nativeFile by omitting nativeFile. Never invent native IDs. Read that work document first; do not invent policy bindings or execution identities.
 
                 Allowed actions: read_document, index, begin_work, transfer, retain_original, save_revision, request_human, record_evidence, record_assessment, sources, reconcile_work, record_acceptance, complete, story-planner, manuscript, art-director, page-composer, image-executor, quality-reviewer, wait, pause
-                Child JSON: {contractVersion:2, invocationId, callId, service, operation, intent:"create"|"revise", items:[{itemId,input,targetId?,targetIds?,baseline?,feedback?}], sources:[{artifactId,revisionId,contentHash}], references:[{assetId,sha256,bytes,nativeFileId}], constraints:{...}, registration:{targets,retryOf?,correction?}}. registration names the artifact IDs the work is for and is removed before dispatch. Item targetId/targetIds name subject IDs, never artifact IDs: each must be the subject that holds a registration target (initial roster work may also name new subject IDs). Example: concept work for the book uses items[0].targetId "book" and registration.targets ["book-concept"].
+                Child JSON: {contractVersion:2, invocationId, callId, service, operation, intent:"create"|"revise", items:[{itemId,input,targetId?,targetIds?,baseline?,feedback?}], sources:[{artifactId,revisionId,contentHash}], references:[{assetId,sha256,bytes,nativeFileId}], constraints:{...}, registration:{targets,retryOf?,correction?}}. registration names the artifact IDs the work is for and is removed before dispatch. checkpoint.refusals lists requests the app refused since the last successful change, with its reasons; never send one again unchanged. Item targetId/targetIds name subject IDs, never artifact IDs: each must be the subject that holds a registration target (initial roster work may also name new subject IDs). Example: concept work for the book uses items[0].targetId "book" and registration.targets ["book-concept"].
                 Operations: story-planner concept/outline/cast/locations; manuscript write/reconcile_characters/reconcile_locations; art-director style/sample_spec/character_spec/location_spec; page-composer paginate/compose; image-executor prepare/generate; quality-reviewer text/specification/image_request/image/whole_book/correction.
                 Read immutable sources before choosing work and cite their exact artifactId, revisionId and contentHash. Do not copy source content into sources or compute any hash: the app adds the stored content. Child native handles are rebound by the graph.
                 Image prepare input: specification and style equal selected source contents, imageKind, settings {mode,model,count,canvas:{width,height},quality,background,format}, lettering (exact layout spans for pages). Include selected book-layout for page preparation.
@@ -314,7 +314,7 @@ workflow:
                 Save each selected original separately: save_revision.content is {kind:"reference" or "page-image",asset:{assetId,sha256}}, taking assetId from retain_original.asset.id. Supply assets:[that same identity] and the originating Generate work's exact sources/evidence. Files are observed outputs, not text proposals. Replaying the same original/artifact reuses its revision; another returned original may be a separate candidate without another Generate.
                 Revalidate unchanged content with save_revision.revalidatedFrom identifying the retained revision. Omit content to reuse its body server-side; keep assets unchanged and supply replacement dependency sources. Use retained producer evidence when your policy permits reuse. If requesting new review, supply sources in order: retained revision identity, then replacement sources; use that recorded review's evidence. Revalidation creates immutable lineage and does not generate or accept content.
                 Reviewer item input: targetIds, targetHash (exact content/request/manifest hash), referencePositions, continuityPairs where applicable; image_request includes prepared; whole_book includes pageIds; correction includes before,after,findings,visual where applicable.
-                MCP request JSON fields: read_document {kind,id,cursor?}; index {subjects:[{id,kind,label,pageRole}],artifacts:[{subjectId,artifactId,kind}],fence} where subject kind is book (at most one), character, location, style-sample or page; pageRole is "cover" or "story" for pages and null otherwise; label is a short display name. Each subject holds at most one artifact of each kind it allows: book holds concept, outline, manuscript, roster, style, book-layout, book-manifest; character and location hold description, image-spec, reference; style-sample holds image-spec, reference; page holds page-spec, page-image. cast/locations work produces the book roster plus individual character/location descriptions: index the book roster before that work, and each new character or location subject with its description artifact before saving its description; begin_work {action:"register",childRequest:complete_child_envelope,targets,retryOf?,correction?,fence}; transfer {action,key,...bounded parts}; retain_original {callId,outputKey,nativeFile?,fence}; save_revision {artifactId,content,sources,assets,evidence,mutationKey,fence,revalidatedFrom?}; request_human {question,targets,responseContract,presentation,turn,fence}; record_evidence {key,content}; record_assessment {assessment,executionLocator,fence}; sources {sources,references}; reconcile_work {callId,executionLocator?}; record_acceptance {revisionId,contentHash,targetIds,assetIds,sources,evidence,fence}; complete {manifestRevisionId,fence}.
+                MCP request JSON fields: read_document {kind,id,cursor?}; index {subjects:[{id,kind,label,pageRole}],artifacts:[{subjectId,artifactId,kind}],fence} where subject kind is book (at most one), character, location, style-sample or page; pageRole is "cover" or "story" for pages and null otherwise; label is a short display name. Index only what is missing: a subject or artifact already in the production record is indexed and needs no index call (leave it out, or repeat it exactly with its stored kind, label and pageRole; a different label is refused). Each subject holds at most one artifact of each kind it allows: book holds concept, outline, manuscript, roster, style, book-layout, book-manifest; character and location hold description, image-spec, reference; style-sample holds image-spec, reference; page holds page-spec, page-image. cast/locations work produces the book roster plus individual character/location descriptions: index the book roster before that work, and each new character or location subject with its description artifact before saving its description; begin_work {action:"register",childRequest:complete_child_envelope,targets,retryOf?,correction?,fence}; transfer {action,key,...bounded parts}; retain_original {callId,outputKey,nativeFile?,fence}; save_revision {artifactId,content,sources,assets,evidence,mutationKey,fence,revalidatedFrom?}; request_human {question,targets,responseContract,presentation,turn,fence}; record_evidence {key,content}; record_assessment {assessment,executionLocator,fence}; sources {sources,references}; reconcile_work {callId,executionLocator?}; record_acceptance {revisionId,contentHash,targetIds,assetIds,sources,evidence,fence}; complete {manifestRevisionId,fence}.
                 Prefer choosing the specialist action over calling begin_work yourself; a begin_work registration supplies the complete childRequest and never a hash. To dispatch registered work after a Continue, choose its specialist action with the same callId and cited sources; the workflow recalls the stored request and dispatches it next turn. The app derives call/service/operation/sources/category and normalized action identity from it; never supply an actionKey or retry category. Retry changes invocation/call/item carriers only; preserve the meaningful requested operation and identify retryOf.
                 Use context.fence and returned mutation keys/IDs, never invent current versions. read_document kinds cover production (the brief and configuration, via context.productionDocument), revision, history, work, assessment, human_response and execution; respect returned cursors. A pending authentic response stays pending.
             - id: input
@@ -432,6 +432,9 @@ workflow:
                 if private(request):
                     raise ValueError("Model cannot supply private bindings")
                 previous = (c.get("checkpoint") or {}).get("lastResult") or {}
+                if action in ("pause", "wait") and (c.get("checkpoint") or {}).get("refusals"):
+                    # The Run is ending: a continued Run may try a refused request once more.
+                    c["checkpoint"]["refusals"] = []
                 if action in ("pause", "wait") and previous.get("unchanged") is True:
                     # The Run is ending: a continued Run may read the document once more.
                     c["checkpoint"]["lastResult"] = {**previous, "unchanged": False}
@@ -540,6 +543,13 @@ workflow:
                 if action == "complete":
                     if not whole_book_pass(request.get("manifestRevisionId")):
                         raise ValueError("Whole-book selected-revision actual-page/continuity coverage incomplete")
+                again = next((x for x in (c.get("checkpoint") or {}).get("refusals") or []
+                    if isinstance(x, dict) and x.get("action") == action and x.get("requestHash") == request_hash), None)
+                if again and again.get("count", 0) >= 2:
+                    # Refused twice already, with reads in between: pause instead of paying to loop (#64, run b05be7a0).
+                    c["checkpoint"]["refusals"] = []
+                    d = {**d, "action": "pause", "reason": "The app refused the same " + action + " request " + str(again["count"]) + " times: " + str(again.get("note", ""))[:600] + " Continue the booklet to try again."}
+                    action, request, paid, request_hash = "pause", {}, False, digest({})
                 last = (c.get("checkpoint") or {}).get("lastResult") or {}
                 if last.get("refused") is True and last.get("action") == action and last.get("requestHash") == request_hash and last.get("requestKeys", sorted(request)) == sorted(request):
                     raise ValueError("The app refused this exact request last turn; change its arguments or pause")
@@ -2270,7 +2280,11 @@ workflow:
                     else:
                         note = ("The app refused this " + action + " request; the reason is not visible here. A refused write normally changes nothing; read the affected state if unsure. "
                             "Check every argument against its documented shape, IDs, fence and capacity, then send a corrected request or pause. Do not repeat it unchanged.")
-                    state = {**c.get("checkpoint", {}), "lastAction": action, "lastResult": {"refused": True, "action": action, "requestHash": pending.get("requestHash"), "requestKeys": sorted(r), "note": note}, "pending": None}
+                    # Remember refusals across read-only turns: lastResult alone is replaced by the next read.
+                    prior = [x for x in c.get("checkpoint", {}).get("refusals") or [] if isinstance(x, dict)]
+                    hit = next((x for x in prior if x.get("action") == action and x.get("requestHash") == pending.get("requestHash")), None)
+                    refusals = [x for x in prior if x is not hit][-7:] + [{"action": action, "requestHash": pending.get("requestHash"), "count": (hit or {}).get("count", 0) + 1, "note": note}]
+                    state = {**c.get("checkpoint", {}), "lastAction": action, "lastResult": {"refused": True, "action": action, "requestHash": pending.get("requestHash"), "requestKeys": sorted(r), "note": note}, "pending": None, "refusals": refusals}
                     checkpoint = {"expectedVersion": version, "fence": c["fence"], "state": state}
                     return {"checkpoint": json.dumps(checkpoint, ensure_ascii=False), "result": json.dumps({"status": "partial", "lastAction": action, "checkpointVersion": version + 1}), "done": False, "form": "", "carry": ""}
                 result = unpack(raw)
@@ -2296,6 +2310,9 @@ workflow:
                         raise ValueError("Child result not confirmed in retained work; reconcile before advancing")
                     saved_result = {"document": {"kind": "work", "id": r["callId"]}, "requestHash": rows[0]["requestHash"], "status": rows[0]["status"], **({"simulated": True} if result.get("simulated") is True else {})}
                 state = {**c.get("checkpoint", {}), "lastAction": action, "lastResult": saved_result, "pending": None}
+                if action != "read_document":
+                    # A successful change ends the refusal history; reads do not.
+                    state.pop("refusals", None)
                 if action == "request_human":
                     # Keep the small interaction available while later reads replace lastResult.
                     interaction = next((part for part in (r.get("turn") or {}).get("parts", [])
