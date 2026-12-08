@@ -13,6 +13,8 @@ export type ToolContext = {
   requestId: string;
   signal: AbortSignal;
   ownedRun?: import("../ai/jobs").AiJob;
+  /** Adds milliseconds to a named phase of this call's runtime record. */
+  phase?: (name: "scope", ms: number) => void;
 };
 export type RegisteredTool = {
   name: string;

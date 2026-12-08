@@ -177,7 +177,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
     MONGODB_DATABASE: "booklet_mcp_test",
   });
   const auth = adminAuth();
-  t.mock.method(auth, "getUser", async () => ({
+  const getUser = t.mock.method(auth, "getUser", async () => ({
     disabled: false,
     emailVerified: true,
     tokensValidAfterTime: "1970-01-01",
@@ -1308,7 +1308,10 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         await assert.rejects(db.collection("bookletWorkflowPolicies").insertOne({
           ...bindingRow, _id: "duplicate-booklet-policy" as never,
         }), /E11000/); // The existing unique index prevents ambiguous policy selection.
+        const accountChecks = getUser.mock.callCount();
         const facts = await successful("context", {});
+        // The handler's authorization is reused: one Firebase account check per call (#64).
+        assert.equal(getUser.mock.callCount() - accountChecks, 1);
         assert.equal(facts.productionId, production._id);
         assert.equal(facts.fence, registered.fence);
         assert.equal(facts.usage.canDispatch, true);

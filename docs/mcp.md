@@ -301,6 +301,14 @@ duration and generated request ID. Headers, arguments, returned content and raw
 exceptions are excluded. Tool failures can have HTTP 200 with MCP `isError`;
 inspect `mcp-tool` outcome as well as HTTP status. Logging failures remain advisory.
 
+An `mcp-tool` record also carries `phases`, in milliseconds: `authorize` (the Run
+capability and Firebase account check), `scope` (a booklet tool's ownership transaction)
+and `run` (the tool's work). A timed-out call keeps only the phases that had finished, so
+a missing phase shows where the time went (#64). Diagnostics `reports.search` and
+`reports.get` return `toolName`, `outcome` and `phases` for runtime records; match a
+Dify tool's `Request ID` to the record's `requestId`. Booklet v2 tools reuse the
+handler's Run authorization instead of checking the account again.
+
 | Symptom                      | Check                                                                              |
 | ---------------------------- | ---------------------------------------------------------------------------------- |
 | 404                          | MCP_ENABLED and whether the web process restarted.                                 |

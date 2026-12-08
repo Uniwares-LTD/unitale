@@ -22,6 +22,7 @@ type Event = {
   clientId?: string;
   toolName?: string;
   outcome: string;
+  phases?: Record<string, number>;
 };
 type Options = {
   config: McpConfig;
@@ -128,12 +129,16 @@ export async function handleMcp(
         let timer: ReturnType<typeof setTimeout> | undefined;
         let status = 200;
         let outcome = "succeeded";
+        // Per-phase timings: a phase missing from a timed-out call had not finished (#64).
+        const phases: Record<string, number> = {};
+        let phasesAtTimeout: Record<string, number> | undefined;
         try {
           if (!client.permissions.includes(tool.permission)) throw new Error();
           const result = await Promise.race([
             Promise.resolve().then(async () => {
               signal.throwIfAborted();
               const parsed = tool.input.parse(input);
+              const authorizeStarted = performance.now();
               const ownedRun = tool.runContext
                 ? await authorizedRun(
                     database(),
@@ -142,18 +147,28 @@ export async function handleMcp(
                     tool.name,
                   )
                 : undefined;
+              if (tool.runContext)
+                phases.authorize = performance.now() - authorizeStarted;
               signal.throwIfAborted();
-              return tool.run(parsed, {
+              const runStarted = performance.now();
+              const output = await tool.run(parsed, {
                 ownedRun,
                 clientId: client.id,
                 appName: options.appName,
                 requestId: callId,
                 signal,
+                phase: (name, ms) => {
+                  phases[name] = (phases[name] ?? 0) + ms;
+                },
               });
+              phases.run = performance.now() - runStarted;
+              return output;
             }),
             new Promise<never>((_resolve, reject) => {
               timer = setTimeout(() => {
                 outcome = "timeout";
+                // Record what had finished when time ran out, not what aborting let finish.
+                phasesAtTimeout = { ...phases };
                 controller.abort();
                 reject(new Error());
               }, options.timeoutMs ?? limits.timeoutMs);
@@ -224,6 +239,7 @@ export async function handleMcp(
             clientId: client.id,
             toolName: tool.name,
             outcome,
+            phases: phasesAtTimeout ?? phases,
           });
         }
       },
