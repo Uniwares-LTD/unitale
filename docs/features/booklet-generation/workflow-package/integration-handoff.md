@@ -492,7 +492,12 @@ as `managerTurns`, not `paidLlm`: `execution.maxTextCalls` bounds specialist tex
 and the optional `execution.maxManagerTurns` (200 when unset) bounds Manager turns
 (#64, staging run `b05be7a0` spent all 80 text calls on Manager turns). `usage.canReason`
 is false at that bound, with `usage.reason` `manager_turn_bound_reached`, and the Manager
-pauses instead of reasoning; `usage.managerTurnLimit` reports the bound in force. Registered
+pauses instead of reasoning; `usage.managerTurnLimit` reports the bound in force. Replace the Manager draft in
+the same release: an older Manager gates on `canDispatch` only, so its turns would be bounded
+by steps, time and cost alone. When text dispatch is blocked by the text mode, `usage.reason`
+is `ai_modes_unavailable` even if a bound is also reached. Specialist work chosen while
+`canDispatch` (or `canDispatchImage`) is false pauses the Run with a reason instead of
+failing it. Registered
 intents do not consume these counts. This is not a provider-internal attempt count
 or a complete provider invoice. Native Manager reasoning is counted by trusted
 run/node/retry identity; its inputs are unavailable on the private observation hook

@@ -306,7 +306,7 @@ workflow:
                 record_assessment.executionLocator is {runId,nodeId:"child-quality-reviewer",executionId} from the retained work's resultObservation. Test/Fake work (lastResult.simulated is true, or the work has no resultObservation and a simulated: evidence id) has no native run: use executionLocator {simulatedCallId:callId}, and retain an output that carries placeholder instead of nativeFile by omitting nativeFile. Never invent native IDs. Read that work document first; do not invent policy bindings or execution identities.
 
                 Allowed actions: read_document, index, begin_work, transfer, retain_original, save_revision, request_human, record_evidence, record_assessment, sources, reconcile_work, record_acceptance, complete, story-planner, manuscript, art-director, page-composer, image-executor, quality-reviewer, wait, pause
-                Child JSON: {contractVersion:2, invocationId, callId, service, operation, intent:"create"|"revise", items:[{itemId,input,targetId?,targetIds?,baseline?,feedback?}], sources:[{artifactId,revisionId,contentHash}], references:[{assetId,sha256,bytes,nativeFileId}], constraints:{...}, registration:{targets,retryOf?,correction?}}. registration names the artifact IDs the work is for and is removed before dispatch. checkpoint.refusals lists requests the app refused since the last successful change, with its reasons; never send one again unchanged. Item targetId/targetIds name subject IDs, never artifact IDs: each must be the subject that holds a registration target (initial roster work may also name new subject IDs). Example: concept work for the book uses items[0].targetId "book" and registration.targets ["book-concept"].
+                Child JSON: {contractVersion:2, invocationId, callId, service, operation, intent:"create"|"revise", items:[{itemId,input,targetId?,targetIds?,baseline?,feedback?}], sources:[{artifactId,revisionId,contentHash}], references:[{assetId,sha256,bytes,nativeFileId}], constraints:{...}, registration:{targets,retryOf?,correction?}}. registration names the artifact IDs the work is for and is removed before dispatch. While context.usage.canDispatch is false no specialist text work can run (canDispatchImage for image work): pause rather than choose it. checkpoint.refusals lists requests the app refused since the last successful change, with its reasons; never send one again unchanged. Item targetId/targetIds name subject IDs, never artifact IDs: each must be the subject that holds a registration target (initial roster work may also name new subject IDs). Example: concept work for the book uses items[0].targetId "book" and registration.targets ["book-concept"].
                 Operations: story-planner concept/outline/cast/locations; manuscript write/reconcile_characters/reconcile_locations; art-director style/sample_spec/character_spec/location_spec; page-composer paginate/compose; image-executor prepare/generate; quality-reviewer text/specification/image_request/image/whole_book/correction.
                 Read immutable sources before choosing work and cite their exact artifactId, revisionId and contentHash. Do not copy source content into sources or compute any hash: the app adds the stored content. Child native handles are rebound by the graph.
                 Image prepare input: specification and style equal selected source contents, imageKind, settings {mode,model,count,canvas:{width,height},quality,background,format}, lettering (exact layout spans for pages). Include selected book-layout for page preparation.
@@ -432,9 +432,6 @@ workflow:
                 if private(request):
                     raise ValueError("Model cannot supply private bindings")
                 previous = (c.get("checkpoint") or {}).get("lastResult") or {}
-                if action in ("pause", "wait") and (c.get("checkpoint") or {}).get("refusals"):
-                    # The Run is ending: a continued Run may try a refused request once more.
-                    c["checkpoint"]["refusals"] = []
                 if action in ("pause", "wait") and previous.get("unchanged") is True:
                     # The Run is ending: a continued Run may read the document once more.
                     c["checkpoint"]["lastResult"] = {**previous, "unchanged": False}
@@ -446,6 +443,15 @@ workflow:
                     # Clear the mark in the saved checkpoint, so a Continued Run may read once more.
                     c["checkpoint"]["lastResult"] = {**previous, "unchanged": False}
                     d = {**d, "action": "pause", "reason": "The booklet manager kept re-reading an unchanged " + str(previous.get("kind")) + " document instead of choosing its next step. Continue the booklet to try again."}
+                if action in SERVICES and not (action == "image-executor" and request.get("operation") == "prepare"):
+                    usage = c.get("usage") or {}
+                    if not (usage.get("canDispatchImage", usage.get("canDispatch")) if action == "image-executor" else usage.get("canDispatch")):
+                        # Manager turns outlive the specialist budget (#64): pause rather than fail the Run.
+                        action, request = "pause", {}
+                        d = {**d, "action": "pause", "reason": "This booklet has no " + ("image" if d["action"] == "image-executor" else "text") + " calls left for " + d["action"] + " work (" + str(usage.get("reason")) + "). Continue it after its limits change."}
+                if action in ("pause", "wait") and (c.get("checkpoint") or {}).get("refusals"):
+                    # The Run is ending: a continued Run may try a refused request once more.
+                    c["checkpoint"]["refusals"] = []
                 if action in SERVICES and not any(w.get("callId") == request.get("callId") for w in c["work"]):
                     # New specialist work is registered by the workflow, not the model: the app
                     # completes source content and computes the hash; the next turn dispatches it.

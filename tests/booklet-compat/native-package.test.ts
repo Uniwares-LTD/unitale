@@ -1110,7 +1110,10 @@ test("Manager requires exact preflight and whole-book actual-pixel coverage", ()
   assert.throws(() => guard(r.service, r, c), /preflight/);
   c.work[0].preflight.policyBinding = c.policyBinding;
   c.usage.canDispatchImage = false;
-  assert.throws(() => guard(r.service, r, c), /dispatch currently blocked/);
+  // Without image budget the Manager pauses rather than failing the Run (#64).
+  const blockedImage = guard(r.service, r, c);
+  assert.equal(blockedImage.action, "pause");
+  assert.match(blockedImage.reason, /no image calls left/);
   c.usage.canDispatchImage = true;
   c.usage.canDispatch = false;
   assert.equal(guard(r.service, r, c).paid, "yes");
@@ -1911,6 +1914,16 @@ test("refusals survive reads, and a request refused twice pauses instead of loop
   assert.equal(cleared.refusals, undefined);
   // Pausing clears it, so a continued Run may try again.
   assert.deepEqual(JSON.parse(guard("pause", {}, c).checkpoint).state.refusals, []);
+  const converted = JSON.parse(paused.request);
+  assert.deepEqual(converted, {});
+  assert.equal(paused.paid, "no");
+  assert.equal(paused.dispatchChild, "skip");
+  // A pause converted from a read loop clears refusals too (review F1).
+  const looping = { ...c, checkpoint: { ...c.checkpoint, lastAction: "read_document",
+    lastResult: { kind: "production", id: "p1", path: [], unchanged: true } } };
+  const loopPause = guard("read_document", { kind: "production", id: "p1" }, looping);
+  assert.equal(loopPause.action, "pause");
+  assert.deepEqual(JSON.parse(loopPause.checkpoint).state.refusals, []);
   const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
   assert.match(prompt, /Index only what is missing/);
   assert.match(prompt, /checkpoint\.refusals lists requests the app refused/);
@@ -1926,6 +1939,16 @@ test("the Manager reasons on its own turn bound, not the specialist text-call bo
   assert.equal(facts({ canDispatch: true, canReason: false }), "pause");
   // Before the app reported canReason, canDispatch decided.
   assert.equal(facts({ canDispatch: true }), "reason");
+  // Specialist work chosen without budget pauses instead of failing the Run.
+  const spent = context();
+  spent.usage = { canDispatch: false, canDispatchImage: true, canReason: true, reason: "production_usage_bound_reached" };
+  const held = guard("story-planner", { ...request(), registration: { targets: ["book-concept"] } }, spent);
+  assert.equal(held.action, "pause");
+  assert.match(held.reason, /no text calls left for story-planner work \(production_usage_bound_reached\)/);
+  // An unpaid Prepare is not held back by the text budget (it may fail later for other reasons).
+  let prepared: any = null;
+  try { prepared = guard("image-executor", request("image-executor", "prepare"), spent); } catch (error) { assert.doesNotMatch(String(error), /calls left/); }
+  if (prepared) assert.notEqual(prepared.action, "pause");
 });
 
 test("an unchanged re-read is marked, and a third identical read pauses instead of looping", () => {
