@@ -93,6 +93,9 @@ export const bookletPackageSchema = z
     repairLimitPerOutput: count.default(1),
     execution: z.strictObject({
       maxTextCalls: positive,
+      // Manager reasoning turns, counted apart from specialist text calls.
+      // Optional so packages and snapshots frozen before it keep their hashes.
+      maxManagerTurns: positive.optional(),
       maxImageCalls: positive,
       maxWorkflowSteps: positive,
       maxElapsedSeconds: positive,
@@ -105,6 +108,9 @@ export const bookletPackageSchema = z
   })
   .readonly();
 export type BookletPackage = z.infer<typeof bookletPackageSchema>;
+/** Used when a package does not set maxManagerTurns: above a clean 4-page
+ * book (about 60-150 turns), below the step and time bounds (about 250). */
+export const defaultMaxManagerTurns = 200;
 export const executionCapacitySchema = z.strictObject({
   id,
   revision: positive,

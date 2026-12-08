@@ -1110,7 +1110,10 @@ test("Manager requires exact preflight and whole-book actual-pixel coverage", ()
   assert.throws(() => guard(r.service, r, c), /preflight/);
   c.work[0].preflight.policyBinding = c.policyBinding;
   c.usage.canDispatchImage = false;
-  assert.throws(() => guard(r.service, r, c), /dispatch currently blocked/);
+  // Without image budget the Manager pauses rather than failing the Run (#64).
+  const blockedImage = guard(r.service, r, c);
+  assert.equal(blockedImage.action, "pause");
+  assert.match(blockedImage.reason, /cannot run image-executor work for this booklet now: its image calls/);
   c.usage.canDispatchImage = true;
   c.usage.canDispatch = false;
   assert.equal(guard(r.service, r, c).paid, "yes");
@@ -1864,6 +1867,88 @@ test("an app refusal that Dify hides reaches the model, and an unchanged repeat 
   const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
   assert.match(prompt, /index \{subjects:\[\{id,kind,label,pageRole\}\],artifacts:\[\{subjectId,artifactId,kind\}\],fence\}/);
   assert.match(prompt, /Item targetId\/targetIds name subject IDs, never artifact IDs/);
+});
+
+test("refusals survive reads, and a request refused twice pauses instead of looping", () => {
+  // Staging run b05be7a0 alternated index (refused) with two reads until the text budget ran out.
+  const c = context();
+  const args = { subjects: [{ id: "book", kind: "book", label: "A Brave Little Hello", pageRole: null }], artifacts: [], fence: 7 };
+  const reason = "Tool execution failed. Request ID: r1. Reason: Subject \"book\" is already indexed as kind book, label \"Ryan's first day\", pageRole null; repeat it exactly or leave it out.";
+  const refuse = () => {
+    const sent = guard("index", args, c);
+    c.checkpoint = JSON.parse(sent.checkpoint).state;
+    c.checkpoint = JSON.parse(run("manager", "consume", {
+      raw: [{ data: [] }], text: reason, action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+    }).checkpoint).state;
+  };
+  const read = () => {
+    const request = { kind: "production", id: "p1" };
+    const sent = guard("read_document", request, c);
+    c.checkpoint = JSON.parse(sent.checkpoint).state;
+    c.checkpoint = JSON.parse(run("manager", "consume", {
+      raw: { result: { kind: "production", id: "p1", documentHash: "h" + Math.random(), path: [], type: "value", value: {} } },
+      action: "read_document", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+    }).checkpoint).state;
+  };
+  refuse();
+  read();
+  assert.equal(c.checkpoint.refusals.length, 1);
+  assert.equal(c.checkpoint.refusals[0].count, 1);
+  assert.match(c.checkpoint.refusals[0].note, /already indexed as kind book, label "Ryan's first day"/);
+  // One retry after reads is allowed: a refusal can be transient.
+  assert.equal(guard("index", { ...args, fence: 9 }, c).action, "index");
+  refuse();
+  read();
+  assert.equal(c.checkpoint.refusals[0].count, 2);
+  const paused = guard("index", { ...args, fence: 11 }, c);
+  assert.equal(paused.action, "pause");
+  assert.match(paused.reason, /refused the same index request 2 times: .*Ryan's first day/);
+  assert.deepEqual(JSON.parse(paused.checkpoint).state.refusals, []);
+  // A different request still goes through, and a successful change clears the history.
+  assert.equal(guard("index", { ...args, subjects: [{ ...args.subjects[0], label: "Ryan's first day" }] }, c).action, "index");
+  const fixed = guard("index", { ...args, subjects: [] , artifacts: [{ subjectId: "book", artifactId: "book-concept", kind: "concept" }] }, c);
+  const cleared = JSON.parse(run("manager", "consume", {
+    raw: { result: { status: "indexed" } }, action: "index", request: fixed.request,
+    context: { result: { ...c, checkpoint: JSON.parse(fixed.checkpoint).state } }, version: c.checkpointVersion,
+  }).checkpoint).state;
+  assert.equal(cleared.refusals, undefined);
+  // Pausing clears it, so a continued Run may try again.
+  assert.deepEqual(JSON.parse(guard("pause", {}, c).checkpoint).state.refusals, []);
+  const converted = JSON.parse(paused.request);
+  assert.deepEqual(converted, {});
+  assert.equal(paused.paid, "no");
+  assert.equal(paused.dispatchChild, "skip");
+  // A pause converted from a read loop clears refusals too (review F1).
+  const looping = { ...c, checkpoint: { ...c.checkpoint, lastAction: "read_document",
+    lastResult: { kind: "production", id: "p1", path: [], unchanged: true } } };
+  const loopPause = guard("read_document", { kind: "production", id: "p1" }, looping);
+  assert.equal(loopPause.action, "pause");
+  assert.deepEqual(JSON.parse(loopPause.checkpoint).state.refusals, []);
+  const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
+  assert.match(prompt, /Index only what is missing/);
+  assert.match(prompt, /checkpoint\.refusals lists requests the app refused/);
+});
+
+test("the Manager reasons on its own turn bound, not the specialist text-call bound", () => {
+  const facts = (usage: Record<string, unknown>) => {
+    const c = context();
+    c.usage = { ...c.usage, ...usage };
+    return run("manager", "facts", { raw: { result: c }, execution_ready: "true" }).route;
+  };
+  assert.equal(facts({ canDispatch: false, canReason: true }), "reason");
+  assert.equal(facts({ canDispatch: true, canReason: false }), "pause");
+  // Before the app reported canReason, canDispatch decided.
+  assert.equal(facts({ canDispatch: true }), "reason");
+  // Specialist work chosen without budget pauses instead of failing the Run.
+  const spent = context();
+  spent.usage = { canDispatch: false, canDispatchImage: true, canReason: true, reason: "production_usage_bound_reached" };
+  const held = guard("story-planner", { ...request(), registration: { targets: ["book-concept"] } }, spent);
+  assert.equal(held.action, "pause");
+  assert.match(held.reason, /cannot run story-planner work for this booklet now \(production_usage_bound_reached\): its text calls/);
+  // An unpaid Prepare is not held back by the text budget (it may fail later for other reasons).
+  let prepared: any = null;
+  try { prepared = guard("image-executor", request("image-executor", "prepare"), spent); } catch (error) { assert.doesNotMatch(String(error), /cannot run/); }
+  if (prepared) assert.notEqual(prepared.action, "pause");
 });
 
 test("an unchanged re-read is marked, and a third identical read pauses instead of looping", () => {
