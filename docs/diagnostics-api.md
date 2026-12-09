@@ -250,7 +250,8 @@ privileged controller update is needed for this activation.
    the web process. The template's staging installed and verified the three diagnostic
    indexes on 2026-10-29. Unitale was initialized on 2026-11-03 with the flag `"false"`
    for every environment. It released `"true"` for staging on 2026-12-09 (#64), relying on
-   provisioning's `db:indexes` run for the indexes; the grant store also enforces expiry
+   the initial `prepare-host.py --indexes` run (`npm run db:indexes`) for the indexes,
+   not yet read back on Unitale's staging database; the grant store also enforces expiry
    on every read.
 4. **Verify:** the card shows the grant form. Create a 15-minute metadata grant and
    call `capabilities.list`. Confirm a `diagnostic-grant-activated` audit record and a
