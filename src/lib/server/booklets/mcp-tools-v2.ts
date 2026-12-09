@@ -36,7 +36,7 @@ import {
   bookletSourceV2Schema,
   bookletAssessmentV2Schema,
 } from "../../../project/booklets/contracts-v2";
-import { assetIdentitySchema } from "../../../project/booklets/contracts";
+import { assetIdentitySchema, defaultMaxManagerTurns } from "../../../project/booklets/contracts";
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
@@ -66,7 +66,12 @@ export function createBookletMcpToolsV2(
   ): Promise<Scope> {
     context.signal.throwIfAborted();
     const db = getDb();
-    const authorized = await authorizedRun(db, secret, context.clientId, name);
+    const started = performance.now();
+    // The MCP handler already authorized this Run for this tool; authorizing again
+    // repeated its Firebase account check on every call (#64). The job and account
+    // access are still re-read inside the transaction below.
+    const authorized =
+      context.ownedRun ?? (await authorizedRun(db, secret, context.clientId, name));
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     const c = bookletContext(db, actor);
     return c.transaction(async (session) => {
@@ -109,7 +114,7 @@ export function createBookletMcpToolsV2(
         throw bookletMissing();
       context.signal.throwIfAborted();
       return { db, job, production, actor, signal: context.signal, secret };
-    });
+    }).finally(() => context.phase?.("scope", performance.now() - started));
   }
   async function mutation(
     s: Scope,
@@ -202,7 +207,9 @@ export function createBookletMcpToolsV2(
             .toArray(),
           s.db
             .collection<WorkV2 & { resultAvailable: boolean }>("bookletWork")
-            .find(owned, {
+            // The Manager's own reasoning rows would crowd specialist work out of
+            // these bounded facts (#64: staging run 68a9db9e showed only them).
+            .find({ ...owned, service: { $ne: "manager" } }, {
               projection: {
                 _id: 0,
                 callId: 1,
@@ -484,8 +491,12 @@ export function createBookletMcpToolsV2(
         const modes = aiModes.modes;
         const blocked = (mode: "text" | "image") =>
           !modes || (modes[mode] === "fake" && aiModeProtocol !== 1);
+        const managerTurnLimit = s.production.creativeConfigSnapshot.execution.maxManagerTurns ?? defaultMaxManagerTurns;
         const withinBounds = s.production.lifecycleState === "in-progress" && workAttempts.paidLlm < textLimit && !costs.overCeiling && !execution.overLimit;
         const canDispatch = withinBounds && !blocked("text");
+        // Manager turns have their own bound; the workflow reasons only while this holds.
+        const canReason = s.production.lifecycleState === "in-progress" && workAttempts.managerTurns < managerTurnLimit &&
+          !costs.overCeiling && !execution.overLimit && !blocked("text");
         const canDispatchImage = !blocked("image") && s.production.lifecycleState === "in-progress" && workAttempts.paidImage < s.production.creativeConfigSnapshot.execution.maxImageCalls &&
           !costs.overCeiling && !execution.overLimit;
         const facts = {
@@ -532,7 +543,10 @@ export function createBookletMcpToolsV2(
           usage: {
             canDispatch,
             canDispatchImage,
-            reason: canDispatch ? null : withinBounds ? "ai_modes_unavailable" : "production_usage_bound_reached",
+            canReason,
+            managerTurnLimit,
+            reason: canDispatch && canReason ? null : blocked("text") ? "ai_modes_unavailable"
+              : !canReason && workAttempts.managerTurns >= managerTurnLimit ? "manager_turn_bound_reached" : "production_usage_bound_reached",
             workAttempts,
             costs,
             execution,
@@ -1034,7 +1048,8 @@ export function createBookletMcpToolsV2(
           .discriminatedUnion("action", [z.strictObject({
             action: z.literal("register"),
             childRequest: z.json(),
-            requestHash: z.string().regex(/^[a-f0-9]{64}$/),
+            // Optional: the app completes cited sources and derives the hash itself.
+            requestHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
             targets: z.array(id).min(1),
             retryOf: id.nullable().optional(),
             correction: workRegistrationV2Schema.shape.correction,
@@ -1044,8 +1059,25 @@ export function createBookletMcpToolsV2(
             requestHash: z.string().regex(/^[a-f0-9]{64}$/), fence: count,
             // Only a Manager that skips the provider for a simulated step sends this.
             aiModeProtocol: z.literal(1).optional(),
+          }), z.strictObject({
+            // Read-only: return registered work's stored, app-completed request, so a
+            // Manager that lost it between Runs dispatches it without copying sources.
+            action: z.literal("recall"), callId: id, fence: count,
           })])
           .parse(raw);
+        if (request.action === "recall") {
+          const repo = bookletRepositoryV2(s.db, s.actor);
+          const work = await repo.getWork(s.production._id, request.callId);
+          if (work.status !== "registered" || work.requestPayload === undefined)
+            throw bookletConflict("Only registered, undispatched work can be recalled.");
+          return {
+            callId: work.callId,
+            requestHash: work.requestHash,
+            status: "registered",
+            fence: request.fence,
+            childRequest: work.requestPayload,
+          };
+        }
         if (request.action === "dispatch") {
           await readBookletSuiteV2(s.db, s.production, s.job);
           const repo = bookletRepositoryV2(s.db, s.actor, undefined, { atomicMutations: true });
@@ -1094,12 +1126,13 @@ export function createBookletMcpToolsV2(
           m,
           registration,
         );
-        const child = z.object({ callId: id }).parse(request.childRequest);
         return {
-          callId: child.callId,
-          requestHash: request.requestHash,
+          callId: receipt.childRequest.callId,
+          requestHash: receipt.requestHash,
           status: "registered",
           fence: receipt.fence,
+          // The Manager dispatches exactly this completed request.
+          childRequest: receipt.childRequest,
         };
       },
     ),

@@ -153,7 +153,7 @@ reuse that artifact ID. A rejected batch rolls back its entries and fence togeth
 | read_document | kind,id,cursor? -> immutable body or bounded history page | existing chunked reads; add human_response/work/assessment/execution kinds |
 | lease | action,fence -> current Run-owned fence,leaseHeld:false | atomic gateway fence refresh; no held lease across calls |
 | index | subjects,artifacts,fence -> stable ID map | existing embedded production index |
-| begin_work | register: childRequest,requestHash,targets,retryOf?,correction?,fence; dispatch: callId,requestHash,fence -> callId,requestHash,status,fence | derive identity/category/sources from the complete validated child request; durable correction/usage checks |
+| begin_work | register: childRequest,requestHash?,targets,retryOf?,correction?,fence -> callId,requestHash,status,fence,childRequest; dispatch: callId,requestHash,fence -> callId,requestHash,status,fence; recall (read-only): callId,fence -> callId,requestHash,status,fence,childRequest | derive identity/category/sources from the complete validated child request; durable correction/usage checks |
 | transfer | action,key and bounded parts -> verified transfer receipt | existing transfer storage/integrity/capacity |
 | retain_original | callId,outputKey,nativeFile,fence -> {asset:{id,sha256,bytes,mime,width,height,...},fence} | existing restricted Dify downloader and original-media service; per-output identity |
 | save_revision | artifactId,content?,sources,assets,evidence,mutationKey,fence,revalidatedFrom? -> immutable revision | content required unless revalidatedFrom supplies the retained body; existing revision writer |
@@ -274,6 +274,51 @@ Active registration rechecks the owned native Manager Run and its actual consump
 workflow/job binding in the mutation transaction. Registration records intent only.
 Dispatch now rechecks that active binding, cancellation and native execution status;
 registered unsubmitted work binds to its actual dispatching parent on continuation.
+The Manager model never registers work or computes a hash itself (#64: staging run
+`8c494dd2` failed because the model could not supply a SHA-256). When it chooses a
+specialist with a call ID that has no work row, `guard` turns the choice into a
+`begin_work` registration, taking `targets`, `retryOf` and `correction` from the
+request's `registration` object. The model cites sources as `{artifactId,revisionId,
+contentHash}`. Registration fills each missing `content` from the stored revision
+(refusing a mismatched artifact or hash), derives `requestHash` from the completed
+request (a supplied hash must match) and returns that `childRequest`. `consume` keeps it
+in the loop variable `carry`, out of the 64 KiB checkpoint, and the next turn's
+`carried` step dispatches it unchanged without another reasoning call. A retry still in
+backoff becomes `wait` instead, and a paid-usage, correction-allowance or Generate
+preflight gate that is closed becomes `pause`. A Run that ends between the two turns loses
+`carry`; after Continue the model chooses the same specialist and call ID with cited
+sources, `guard` turns that into a read-only `begin_work` `recall` of the stored request,
+and the following turn dispatches it.
+
+Dify 1.17.1 returns an MCP tool error as a successful tool node whose output is only
+`{"data": []}` and text `Tool execution failed. Request ID: …`. Since staging run
+`ff8c0300` (#64), the app's MCP handler appends `. Reason: <message>` for its own fixed
+conflict/validation messages (HTTP 400/404/409/422) and for argument paths from schema
+errors, never request values (key names may appear) or the Run context. An index identity
+conflict names the subject or artifact identity already stored in the production. The `action-text` aggregator passes the tool
+text to `consume`, whose refusal note then quotes that reason. Before that, the reason was
+missing
+(#64: staging run `a4cabac7` looped on re-reads after a refused `index`). Timeouts and
+oversized replies look the same, possibly after a write committed. `consume` records such
+a reply for an app action as `lastResult {refused:true, action, requestHash, requestKeys,
+note}`, so the model sees the refusal, and `guard` stops the Run if the next decision
+repeats that exact request with the same arguments. A refused `request_human` still fails
+the Run, so no empty Human Input form opens.
+
+The model re-read an unchanged production every turn in staging run `68a9db9e` (#64),
+waiting for the brief's audience placeholder to change after the owner answered.
+Answers stay in `checkpoint.humanInteraction` and never rewrite the brief, and the prompt
+now says so. `consume` marks a read whose whole reply equals the previous read's as
+`unchanged`, keeping its content; pages of one document differ, so they are never marked.
+A third identical root read (no cursor, path `[]`, offset 0) becomes `pause` with a
+readable reason. That pause, and any model-chosen `pause` or `wait`, clears the mark so a
+continued Run may read once more. A Run that ends at the usage or cancellation gate keeps
+the mark, so its next Run may need one more Continue. The
+context's bounded `work` facts leave out the Manager's own reasoning rows, which had
+filled all 16 places. The prompt
+states the `index` argument shape and subject responsibilities, because the model
+cannot read this handoff.
+
 The local project registry exposes `booklet_checkpoint_v2` and child registration/
 dispatch through `booklet_begin_work_v2`, using the candidate's JSON-string request
 carrier and explicit `result` wrapper. They require a current private native Manager
@@ -441,7 +486,18 @@ The validator matches the actual Manager child nodes and Reviewer publication; t
 configured identities do not prove current remote publications or installed plugin versions.
 Operator readback/provisioning stays pending; no model may submit this configuration.
 `usage.workAttempts` counts all dispatched owned work by `paidLlm`, `paidImage` and
-`nonPaid`, plus `active` (dispatching) and `unresolved` (unknown) totals. Registered
+`nonPaid`, plus `active` (dispatching) and `unresolved` (unknown) totals. Observed Manager
+reasoning rows (`service:"manager"`, `operation:"reason"`) stay `paidLlm` records but count
+as `managerTurns`, not `paidLlm`: `execution.maxTextCalls` bounds specialist text calls only,
+and the optional `execution.maxManagerTurns` (200 when unset) bounds Manager turns
+(#64, staging run `b05be7a0` spent all 80 text calls on Manager turns). `usage.canReason`
+is false at that bound, with `usage.reason` `manager_turn_bound_reached`, and the Manager
+pauses instead of reasoning; `usage.managerTurnLimit` reports the bound in force. Replace the Manager draft in
+the same release: an older Manager gates on `canDispatch` only, so its turns would be bounded
+by steps, time and cost alone. When text dispatch is blocked by the text mode, `usage.reason`
+is `ai_modes_unavailable` even if a bound is also reached. Specialist work chosen while
+`canDispatch` (or `canDispatchImage`) is false pauses the Run with a reason instead of
+failing it. Registered
 intents do not consume these counts. This is not a provider-internal attempt count
 or a complete provider invoice. Native Manager reasoning is counted by trusted
 run/node/retry identity; its inputs are unavailable on the private observation hook

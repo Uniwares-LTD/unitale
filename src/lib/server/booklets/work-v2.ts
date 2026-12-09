@@ -102,7 +102,8 @@ const childRequest = z.strictObject({
 });
 const registration = z.strictObject({
   childRequest,
-  requestHash: hash,
+  // The app derives the hash from the completed payload; a supplied value must match it.
+  requestHash: hash.optional(),
   targets: ids.min(1),
   retryOf: id.nullable().default(null),
   correction: workRegistrationV2Schema.shape.correction,
@@ -137,7 +138,14 @@ export async function registerBookletWorkV2(
     throw bookletConflict(
       "Private bindings or a foreign Run cannot register child work.",
     );
-  const value = registration.parse(raw);
+  const repo = bookletRepositoryV2(db, actor, undefined, {
+    atomicMutations: true,
+  });
+  const value = registration.parse(
+    await completeSources(raw, (revisionId) =>
+      repo.getRevision(productionId, revisionId),
+    ),
+  );
   const request = value.childRequest;
   if (Buffer.byteLength(JSON.stringify(request)) > 256 * 1024)
     throw bookletConflict("Child request exceeds its accepted capacity.");
@@ -210,13 +218,11 @@ export async function registerBookletWorkV2(
       bytes,
     })),
   };
-  if (fingerprint(meaningful) !== value.requestHash)
+  const requestHash = fingerprint(meaningful);
+  if (value.requestHash !== undefined && value.requestHash !== requestHash)
     throw bookletConflict(
       "Child request hash differs from its actual payload.",
     );
-  const repo = bookletRepositoryV2(db, actor, undefined, {
-    atomicMutations: true,
-  });
   const p = await repo.getProduction(productionId);
   if (p.lifecycleState !== "in-progress")
     throw bookletConflict("Child work requires an admitted production.");
@@ -485,13 +491,13 @@ export async function registerBookletWorkV2(
       constraints: meaningful.constraints,
     },
   });
-  return repo.registerWork(productionId, {
+  const receipt = await repo.registerWork(productionId, {
     ...mutation,
     runId: jobId,
     callId: request.callId,
     service: request.service,
     operation: request.operation,
-    requestHash: value.requestHash,
+    requestHash,
     requestPayload: meaningful,
     actionKey,
     category: prepare ? "nonPaid" : generate ? "paidImage" : "paidLlm",
@@ -514,4 +520,42 @@ export async function registerBookletWorkV2(
         }
       : null,
   });
+  // The completed request is what the Manager dispatches, unchanged, under this hash.
+  return { ...receipt, requestHash, childRequest: request };
+}
+
+/** Fill each cited source without content from its stored immutable revision, so the
+ * Manager never copies source text. Supplied content is still checked against its hash. */
+async function completeSources(
+  raw: unknown,
+  readRevision: (revisionId: string) => Promise<RevisionV2>,
+) {
+  const shape = z
+    .object({
+      childRequest: z
+        .object({ sources: z.array(z.record(z.string(), z.json())).optional() })
+        .passthrough(),
+    })
+    .passthrough()
+    .safeParse(raw);
+  if (!shape.success || !shape.data.childRequest.sources) return raw;
+  const sources = await Promise.all(
+    shape.data.childRequest.sources.map(async (source) => {
+      if (source.content !== undefined) return source;
+      const cited = bookletSourceV2Schema.parse(source);
+      const revision = await readRevision(cited.revisionId);
+      if (
+        revision.artifactId !== cited.artifactId ||
+        revision.contentHash !== cited.contentHash
+      )
+        throw bookletConflict(
+          "Cited source does not match its stored revision.",
+        );
+      return { ...source, content: revision.content };
+    }),
+  );
+  return {
+    ...shape.data,
+    childRequest: { ...shape.data.childRequest, sources },
+  };
 }

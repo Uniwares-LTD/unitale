@@ -98,7 +98,9 @@ export async function bookletNativeCostsV2(
 }
 
 /** App attempt facts, independent of context preview size. Provider-internal
- * attempts and unregistered native reasoning are not inferred from these rows. */
+ * attempts and unregistered native reasoning are not inferred from these rows.
+ * Manager reasoning rows stay paidLlm records but count as managerTurns, apart
+ * from the specialist text calls that maxTextCalls bounds. */
 export async function bookletWorkUsageV2(
   db: Db,
   production: ProductionV2,
@@ -107,7 +109,7 @@ export async function bookletWorkUsageV2(
   const rows = await db
     .collection("bookletWork")
     .aggregate<{
-      _id: "paidLlm" | "paidImage" | "nonPaid";
+      _id: "paidLlm" | "paidImage" | "nonPaid" | "managerTurns";
       attempts: number;
       unresolved: number;
       active: number;
@@ -123,7 +125,18 @@ export async function bookletWorkUsageV2(
         },
         {
           $group: {
-            _id: "$category",
+            _id: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ["$service", "manager"] },
+                    { $eq: ["$operation", "reason"] },
+                  ],
+                },
+                "managerTurns",
+                "$category",
+              ],
+            },
             attempts: { $sum: 1 },
             unresolved: {
               $sum: { $cond: [{ $eq: ["$status", "unknown"] }, 1, 0] },
@@ -141,11 +154,14 @@ export async function bookletWorkUsageV2(
     paidLlm: 0,
     paidImage: 0,
     nonPaid: 0,
+    managerTurns: 0,
     unresolved: 0,
     active: 0,
   };
   for (const row of rows) {
-    const category = z.enum(["paidLlm", "paidImage", "nonPaid"]).parse(row._id);
+    const category = z
+      .enum(["paidLlm", "paidImage", "nonPaid", "managerTurns"])
+      .parse(row._id);
     totals[category] = z
       .number()
       .int()
@@ -168,10 +184,14 @@ export async function bookletRunBoundsV2(
   const jobs = await db.collection<AiJob>("aiJobs").find({
     uid: production.ownerId,
     "run.target.adapter": "booklet", "run.target.version": "2", "run.target.id": production._id,
-  }, { session, projection: { _id: 1 } }).toArray();
+  }, { session, projection: { _id: 1, "run.logicalId": 1 } }).toArray();
   const owned = { uid: production.ownerId, jobId: { $in: jobs.map((job) => job._id) } };
   const stages = new Map<string, { jobId: string; elapsedMs: number | null }>();
-  for await (const row of db.collection("runEvents").find({ ...owned, "event.type": "stage" },
+  // The logical IDs select the existing {uid, logicalId} index. Without them this
+  // read examined every event the owner ever had, and the Manager's context call
+  // passed its 10-second tool limit (#64, staging run ff8c0300).
+  const logicalIds = jobs.flatMap((job) => (job.run?.logicalId ? [job.run.logicalId] : []));
+  for await (const row of db.collection("runEvents").find({ ...owned, logicalId: { $in: logicalIds }, "event.type": "stage" },
     { session, projection: { jobId: 1, "event.id": 1, "event.elapsedMs": 1 } })) {
     const key = JSON.stringify([row.jobId, row.event.id]);
     const prior = stages.get(key);

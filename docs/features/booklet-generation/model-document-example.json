@@ -96,6 +96,7 @@
           "repairLimitPerOutput": 1,
           "execution": {
             "maxTextCalls": 20,
+            "maxManagerTurns": 200,
             "maxImageCalls": 10,
             "maxWorkflowSteps": 60,
             "maxElapsedSeconds": 600,
@@ -586,6 +587,7 @@
         "repairLimitPerOutput": 1,
         "execution": {
           "maxTextCalls": 20,
+          "maxManagerTurns": 200,
           "maxImageCalls": 10,
           "maxWorkflowSteps": 60,
           "maxElapsedSeconds": 600,

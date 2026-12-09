@@ -45,6 +45,7 @@ import {
   grantCredits,
 } from "../../src/lib/server/store/credits";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
+import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
 import example from "../../docs/features/booklet-generation/model-document-example.json";
 
 const owner = "owner";
@@ -203,7 +204,7 @@ test("the Manager skips the specialist only when the app says the step is simula
       .filter((e) => e.source === source && e.sourceHandle === handle)
       .map((e) => e.target);
   assert.deepEqual(edge("dispatch-saved", "source"), ["simulated"]);
-  assert.deepEqual(edge("simulated", "yes"), ["simulated-result"]);
+  assert.deepEqual(edge("simulated", "simulated"), ["simulated-result"]);
   assert.deepEqual(edge("simulated", "false"), ["service"]);
   assert.deepEqual(edge("simulated-result", "source"), ["action-result"]);
   const node = (id: string) => graph.nodes.find((n) => n.id === id)!.data;
@@ -241,11 +242,11 @@ test("the Manager skips the specialist only when the app says the step is simula
   const fake = { ...real, status: "succeeded", simulated: true, result };
   assert.deepEqual(
     runNativeCode("manager", "dispatch-saved", { raw: wrap(real), request }),
-    { ok: true, simulated: "no" },
+    { ok: true, simulated: "real" },
   );
   assert.deepEqual(
     runNativeCode("manager", "dispatch-saved", { raw: wrap(fake), request }),
-    { ok: true, simulated: "yes" },
+    { ok: true, simulated: "simulated" },
   );
   assert.deepEqual(
     runNativeCode("manager", "simulated-result", { raw: wrap(fake) }),
@@ -659,6 +660,8 @@ test("the same journey works in all four modes through the real tools", async (t
     run: () => Promise<T>,
   ) => {
     environmentAfterSignIn = value;
+    // The switch happens in the account lookup, which is otherwise cached.
+    clearWorkerAccountCache();
     try {
       return await run();
     } finally {

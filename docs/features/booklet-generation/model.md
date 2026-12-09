@@ -159,8 +159,14 @@ unsubmitted intent may bind to the current admitted successor; its work `runId` 
 records that dispatching parent. Previously dispatched work remains non-replayable.
 Dispatch usage/lock checks and trusted native outcome retention are locally verified
 in 09; hidden provider SDK attempts and incomplete costs remain accepted unknowns.
+Observed Manager reasoning rows keep `category: "paidLlm"` but count as Manager turns:
+`execution.maxTextCalls` bounds specialist text calls only, and the optional
+`execution.maxManagerTurns` in the package and production snapshot bounds Manager turns
+(200 when unset, so packages and snapshots frozen before it keep their hashes; #64).
+No stored row changes. The JSON example and both diagrams include this optional field.
 Work may additionally retain `requestPayload`, the exact meaningful request JSON,
-capped at 256 KiB and verified against `requestHash`. Creative registration stores
+capped at 256 KiB. Registration derives `requestHash` from it after filling cited
+sources from their stored revisions; a supplied hash must match. Creative registration stores
 it in the same transaction as intent, excluding only renewable reference URLs/native
 file handles. Owned work reads expose it through the existing bounded typed reader.
 This preserves text and extension fields without diagnostic redaction, so restart

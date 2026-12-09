@@ -275,9 +275,16 @@ admits that state. A project check that also requires the job to be `running` or
 `isLiveManagerJob` for this (staging #21, PR #53). Test any new Run-scoped write with
 the job set to `unknown`.
 
-A tool's failure reaches Dify only as "Tool execution failed. Request ID: …". The
-handler logs the request ID and outcome but not the cause. Reproduce the call in a
-test, or read the owning Run's record, to find it.
+A tool's failure reaches Dify as "Tool execution failed. Request ID: …". When the cause
+is one of the application's fixed refusals (an `AppError` with HTTP 400, 404, 409 or 422)
+or a schema error, the handler appends ". Reason: <message>": the fixed message, or up to
+five argument paths with their schema messages. It never includes argument values (key
+names from the request may appear). A booklet index conflict names the identity the
+owner's production already stores (subject or artifact ID, kind, label, `pageRole`), so
+the Manager can repeat it exactly. The handler drops a reason that contains the Run context. A calling workflow can then correct its
+request (#64). Other failures and timeouts carry no reason. The handler logs the request
+ID and outcome but not the cause; for those, reproduce the call in a test or read the
+owning Run's record.
 
 ## Operations, verification and troubleshooting
 
@@ -293,6 +300,26 @@ and 30-day retention. Metadata is limited to safe identifiers, outcome, status,
 duration and generated request ID. Headers, arguments, returned content and raw
 exceptions are excluded. Tool failures can have HTTP 200 with MCP `isError`;
 inspect `mcp-tool` outcome as well as HTTP status. Logging failures remain advisory.
+
+An `mcp-tool` record also carries `phases`, in milliseconds: `authorize` (the Run
+capability and Firebase account check), `scope` (a booklet tool's ownership transaction)
+and `run` (the whole tool call after authorization, so it includes `scope`). Phases
+overlap and need not add up to `durationMs`. `run` is recorded only when the tool
+returns. In a timed-out call the record keeps only the phases that had finished, so the
+first missing phase shows where the time went; with no `phases` at all, authorization
+itself had not finished (#64). Diagnostics `reports.search` and
+`reports.get` return `toolName`, `outcome` and `phases` for runtime records; match a
+Dify tool's `Request ID` to the record's `requestId`. Booklet v2 tools reuse the
+handler's Run authorization instead of repeating its Firebase account check.
+
+A Run's account check asks Firebase whether the owner's account still exists, is enabled
+and verified, and was not signed out everywhere after the Run was authorized. For MCP tool
+calls each process (web and worker separately) reuses that Firebase answer per account for
+up to five minutes, and a lookup slower than three seconds fails the call closed (#64): a
+Google round trip on every tool call used up the tool limit. A change made only in
+Firebase, including the app's own sign-out, therefore reaches running Run tools within five
+minutes. Job admission, resume and automatic answers look the account up fresh.
+Application suspension is read from the database on every call and still applies at once.
 
 | Symptom                      | Check                                                                              |
 | ---------------------------- | ---------------------------------------------------------------------------------- |
@@ -422,7 +449,10 @@ the same strictly named `MCP_TOKEN_*` credentials and Run client selection.
 Checkpoint 09 now adds versioned project tools alongside the v1 catalog:
 `booklet_checkpoint_v2`, atomic fence refresh through `booklet_lease_v2`, and
 specialist registration and guarded text/image/preparation dispatch
-through `booklet_begin_work_v2`.
+through `booklet_begin_work_v2`. Registration accepts sources cited without `content`
+and an omitted `requestHash`: it fills content from the stored revisions, derives the
+hash and returns the completed `childRequest` for dispatch. A read-only `recall` returns
+that stored request again for registered, undispatched work.
 Each accepts private `runContext` plus a bounded JSON-string `request` and returns
 an explicit `result` object. They require an owned native v2 Manager Run and its current
 prepaid workflow/job binding, use atomic version/fence checks and leave no lease across

@@ -20,6 +20,11 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
 
 ### Changes
 
+- A Dify workflow that refuses a start before any run exists (for example an invalid
+  published graph) now fails the job as a refusal (`invalid-request` for a 400), like the
+  same HTTP reply. Before, Dify's `null` run ID broke the stream reader, so the job showed
+  `invalid-response` and waited for review. Dify's message stays private.
+
 - Page renders that the browser cancels ("The destination stream closed early.") are
   now logged as `request-cancelled` with status 499 and `warn` severity, not as
   `server-error` with status 500. They stay visible in runtime logs but no longer

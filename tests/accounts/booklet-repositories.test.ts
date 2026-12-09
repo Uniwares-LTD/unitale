@@ -404,7 +404,19 @@ test("booklet repositories preserve embedded identities and transactional bounda
       };
       await assert.rejects(registerCorrection(copy), /exact selected baseline/);
       await assert.rejects(registerCorrection(f.revision, ["invented"]), /exact selected baseline/);
-      const corrected = await registerCorrection(f.revision);
+      // The Manager cites sources without content or hash; the app completes both from storage.
+      const full = corrective(f.revision);
+      const citedSource = Object.fromEntries(Object.entries(full.sources[0]).filter(([key]) => key !== "content"));
+      const registerCited = (sources: unknown[]) => registerBookletWorkV2(f.db, actor, p._id, jobId,
+        { ...mutation, key: "corrective-registration" }, { childRequest: { ...full, sources }, targets: ["story-v2"], correction });
+      await assert.rejects(registerCited([{ ...citedSource, contentHash: "0".repeat(64) }]), /does not match its stored revision/);
+      await assert.rejects(registerCited([{ ...citedSource, artifactId: "other-artifact" }]), /does not match its stored revision/);
+      await assert.rejects(registerBookletWorkV2(f.db, actor, p._id, jobId, { ...mutation, key: "corrective-registration" },
+        { childRequest: { ...full, sources: [citedSource] }, targets: ["story-v2"], correction, requestHash: "0".repeat(64) }), /hash differs/);
+      const corrected = await registerCited([citedSource]);
+      assert.equal(corrected.requestHash, fingerprint(full));
+      assert.deepEqual(corrected.childRequest.sources[0].content, f.revision.content);
+      assert.equal((await repo.getWork(p._id, "correct-creative")).requestHash, fingerprint(full));
       assert.equal((await repo.getWork(p._id, "correct-creative")).correction?.findingIds[0], originalFinding.id);
       mutation.expectedVersion = corrected.version;
       mutation.fence = corrected.fence!;
@@ -488,6 +500,17 @@ test("booklet repositories preserve embedded identities and transactional bounda
           { subjectId: "page-v2", artifactId: "page-spec", kind: "page-spec" },
         ],
       }));
+      // A refused index names the stored identity, so the Manager can correct it (#64, run b05be7a0).
+      await assert.rejects(
+        f.write((m) => f.v2.indexEntries("production-v2", { ...m,
+          subjects: [{ id: "character-v2", kind: "character", label: "Mira the brave", pageRole: null }], artifacts: [] })),
+        /Subject "character-v2" is already indexed as kind character, label "Mira", pageRole null; repeat it exactly or leave it out\./,
+      );
+      await assert.rejects(
+        f.write((m) => f.v2.indexEntries("production-v2", { ...m,
+          subjects: [], artifacts: [{ subjectId: "location-v2", artifactId: "character-description", kind: "description" }] })),
+        /Artifact "character-description" is already indexed under subject "character-v2" as kind description/,
+      );
       await createCreditIndexes(f.db);
       await createConsumptionIndexes(f.db);
       await grantCredits(f.db, actor.uid, "work-funding", { amount: 500, source: "purchase", reference: "fixture" });
@@ -579,16 +602,22 @@ test("booklet repositories preserve embedded identities and transactional bounda
           assert.equal(current.version, before.version);
           assert.equal(current.fenceCounter, before.fenceCounter);
         };
-        const counted = { ...first, _id: fingerprint("counted-manager") as never,
+        // Manager turns have their own bound (#64): only specialist attempts use maxTextCalls.
+        const turn = { ...first, _id: fingerprint("counted-manager") as never,
           callId: "counted-manager", actionKey: fingerprint("counted-manager-action"),
           service: "manager", operation: "reason", status: "unknown" };
-        await f.db.collection("bookletWork").insertOne(counted);
+        const counted = { ...first, _id: fingerprint("counted-specialist") as never,
+          callId: "counted-specialist", actionKey: fingerprint("counted-specialist-action"), status: "unknown" };
+        await f.db.collection("bookletWork").insertMany([turn, counted]);
+        const split = await bookletWorkUsageV2(f.db, before);
+        assert.equal(split.managerTurns, 1);
+        assert.equal(split.paidLlm, 1);
         await f.db.collection("bookletProductions").updateOne({ _id: p._id as never }, { $set: {
           "creativeConfigSnapshot.execution.maxTextCalls": 1,
         } });
         await assert.rejects(call(), /call or reported spending ceiling/);
         await unchanged();
-        await f.db.collection("bookletWork").deleteOne({ _id: counted._id });
+        await f.db.collection("bookletWork").deleteMany({ _id: { $in: [turn._id, counted._id] } });
         await f.db.collection("bookletProductions").updateOne({ _id: p._id as never }, { $set: {
           "creativeConfigSnapshot.execution.maxTextCalls": before.creativeConfigSnapshot.execution.maxTextCalls,
         } });
@@ -841,7 +870,8 @@ test("booklet repositories preserve embedded identities and transactional bounda
           const after = await repo.getProduction(p._id);
           assert.equal(after.version, before.version);
           const measured = await bookletWorkUsageV2(f.db, after);
-          assert.equal(measured.paidLlm, counts.paidLlm + 1);
+          assert.equal(measured.managerTurns, counts.managerTurns + 1);
+          assert.equal(measured.paidLlm, counts.paidLlm);
           assert.equal(after.fenceCounter, before.fenceCounter);
           const stored = await f.db.collection("bookletWork").findOne({ ownerId: actor.uid, productionId: p._id, service: "manager" });
           assert.deepEqual(stored!.resultPayload, reason.outputs);
@@ -858,12 +888,12 @@ test("booklet repositories preserve embedded identities and transactional bounda
           assert.equal(recovered.status, "succeeded");
           const reconciled = await bookletWorkUsageV2(f.db, await repo.getProduction(p._id));
           assert.equal(reconciled.unresolved, measured.unresolved);
-          assert.equal(reconciled.paidLlm, measured.paidLlm + 1);
+          assert.equal(reconciled.managerTurns, measured.managerTurns + 1);
           await observe({ ...reason, id: "manager-large", outputs: { values: Array(400000).fill(0) } });
           const oversized = await f.db.collection("bookletWork").findOne({ ownerId: actor.uid, productionId: p._id, "resultObservation.executionId": "manager-large" });
           assert.equal(oversized!.resultPayload, undefined);
           assert.ok(BSON.calculateObjectSize(oversized!) < 4 * 1024 * 1024);
-          assert.equal((await bookletWorkUsageV2(f.db, await repo.getProduction(p._id))).paidLlm, reconciled.paidLlm + 1);
+          assert.equal((await bookletWorkUsageV2(f.db, await repo.getProduction(p._id))).managerTurns, reconciled.managerTurns + 1);
           await observe({ ...reason, id: "manager-truncated", outputsTruncated: true });
           const partial = await f.db.collection("bookletWork").findOne({ ownerId: actor.uid, productionId: p._id, "resultObservation.executionId": "manager-truncated" });
           assert.equal(partial!.resultPayload, undefined);

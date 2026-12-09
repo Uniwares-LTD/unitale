@@ -81,6 +81,7 @@ test("suite bindings match the actual Manager child-tool nodes", () => {
 });
 import { database } from "../../src/lib/server/mongo";
 import { adminAuth } from "../../src/lib/server/firebase";
+import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
 import { handleMcp } from "../../src/lib/server/mcp/handler";
 import { parseMcpConfig } from "../../src/lib/config/mcp";
 import { mcpLimitsSchema, type McpLimits } from "../../src/lib/contracts/mcp-limits";
@@ -177,7 +178,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
     MONGODB_DATABASE: "booklet_mcp_test",
   });
   const auth = adminAuth();
-  t.mock.method(auth, "getUser", async () => ({
+  const getUser = t.mock.method(auth, "getUser", async () => ({
     disabled: false,
     emailVerified: true,
     tokensValidAfterTime: "1970-01-01",
@@ -1218,17 +1219,30 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           requestHash: fingerprint(leakedRequest) });
         assert.equal(rejectedSecret.isError, true);
         assert.ok(!JSON.stringify(rejectedSecret).includes(v2Token));
+        // Refusals name their fixed reason, so the Manager can correct a request (#64).
+        assert.match(JSON.stringify(rejectedSecret), /Request ID: [^"]+\. Reason: [A-Z]/);
+        const guessed = await invoke("index", { subjects: [{ localKey: "ryan", kind: "character", name: "Ryan" }], artifacts: [], fence: saved.fence });
+        assert.equal(guessed.isError, true);
+        assert.match(JSON.stringify(guessed), /Reason: subjects\.0/);
         const registered = await successful("begin_work", registration);
         assert.deepEqual(registered, {
           callId: "call-v2",
           requestHash: registration.requestHash,
           status: "registered",
           fence: 2,
+          // The completed request the Manager dispatches next.
+          childRequest,
         });
         assert.deepEqual(
           await successful("begin_work", registration),
           registered,
         );
+        // A Manager that lost the completed request recalls it read-only; the fence does not move.
+        assert.deepEqual(
+          await successful("begin_work", { action: "recall", callId: "call-v2", fence: 2 }),
+          registered,
+        );
+        assert.equal((await invoke("begin_work", { action: "recall", callId: "unknown-call", fence: 2 })).isError, true);
         assert.deepEqual(await successful("checkpoint", checkpoint), saved);
         assert.equal(
           await db
@@ -1295,11 +1309,23 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         await assert.rejects(db.collection("bookletWorkflowPolicies").insertOne({
           ...bindingRow, _id: "duplicate-booklet-policy" as never,
         }), /E11000/); // The existing unique index prevents ambiguous policy selection.
+        clearWorkerAccountCache();
+        const accountChecks = getUser.mock.callCount();
         const facts = await successful("context", {});
+        // The handler's authorization is reused, and the account lookup is cached (#64).
+        assert.equal(getUser.mock.callCount() - accountChecks, 1);
+        await successful("context", {});
+        assert.equal(getUser.mock.callCount() - accountChecks, 1);
         assert.equal(facts.productionId, production._id);
         assert.equal(facts.fence, registered.fence);
         assert.equal(facts.usage.canDispatch, true);
         assert.equal(facts.usage.workAttempts.paidLlm, 0);
+        // The Manager's own reasoning rows never crowd specialist work out of the bounded facts.
+        const specialist = await db.collection("bookletWork").findOne({ productionId: production._id, callId: "call-v2" });
+        const managerRow = { ...specialist!, _id: "manager-turn-row" as never, callId: "manager-turn", actionKey: "manager-turn-action", service: "manager", operation: "reason", createdAt: new Date() };
+        await db.collection("bookletWork").insertOne(managerRow);
+        assert.deepEqual((await successful("context", {})).work.map((w: { callId: string }) => w.callId), ["call-v2"]);
+        await db.collection("bookletWork").deleteOne({ _id: "manager-turn-row" as never });
         await t.test("native cost facts preserve unknowns and never add a Run summary to its nodes", async () => {
           const native = (id: string, scope: "node" | "execution", price: string | null, currency = "USD") => ({
             _id: fingerprint(["cost-fixture", id]) as never, uid: "owner", jobId: "run-v2", runId: "native-v2",
@@ -1349,7 +1375,8 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         });
         await t.test("native execution bounds count unique steps and survive activity cleanup", async () => {
           const event = (id: string, native: string, elapsedMs: number, uid = "owner") => ({
-            _id: "bounds-" + id as never, uid, jobId: "run-v2", event: { type: "stage", id: native, elapsedMs },
+            // Live events carry their Run's logical ID, which selects the owner's event index.
+            _id: "bounds-" + id as never, uid, jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: native, elapsedMs },
           });
           const events = [event("start", "node-1", 0), event("finish", "node-1", 500), event("second", "node-2", 750), event("foreign", "foreign-node", 999999, "foreign")];
           await db.collection("runEvents").insertMany(events);
@@ -1416,6 +1443,30 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           assert.equal(context.workComplete, false);
           assert.equal(context.usage.workAttempts.paidLlm, 20);
           assert.equal(context.usage.workAttempts.unresolved, 20);
+          assert.equal(context.usage.workAttempts.managerTurns, 0);
+          assert.equal(context.usage.canReason, true);
+          // Manager reasoning has its own bound and leaves the specialist text-call count alone (#64).
+          const turns = Array.from({ length: 3 }, (_, i) => ({ ...original!,
+            _id: fingerprint(["manager-turn", i]) as never, callId: "manager-turn-" + i, service: "manager", operation: "reason",
+            status: "succeeded", actionKey: fingerprint(["manager-turn-action", i]), createdAt: new Date(Date.now() + 2000 + i),
+          }));
+          await db.collection("bookletWork").insertMany(turns);
+          const counted = await successful("context", {});
+          assert.equal(counted.usage.workAttempts.paidLlm, 20);
+          assert.equal(counted.usage.workAttempts.managerTurns, 3);
+          assert.equal(counted.usage.managerTurnLimit, 200);
+          assert.equal(counted.usage.canReason, true);
+          await db.collection("bookletProductions").updateOne({ _id: production._id as never }, { $set: {
+            "creativeConfigSnapshot.execution.maxManagerTurns": 3,
+          } });
+          const bounded = await successful("context", {});
+          assert.equal(bounded.usage.canReason, false);
+          assert.equal(bounded.usage.canDispatch, counted.usage.canDispatch);
+          assert.equal(bounded.usage.reason, "manager_turn_bound_reached");
+          await db.collection("bookletProductions").updateOne({ _id: production._id as never }, { $unset: {
+            "creativeConfigSnapshot.execution.maxManagerTurns": "",
+          } });
+          await db.collection("bookletWork").deleteMany({ _id: { $in: turns.map((row) => row._id) } });
           assert.equal(context.work[0].callId, "call-v2");
           assert.equal(context.workHistoryDocument.kind, "work_history");
           assert.ok(Buffer.byteLength(JSON.stringify(context)) < 65536);
@@ -1939,8 +1990,12 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           runCode("dispatch-saved", { raw: { result: allowed }, request: ready.dispatch });
           assert.deepEqual(await successful("begin_work", dispatchRequest), allowed);
           assert.equal((await invoke("begin_work", { ...dispatchRequest, fence: allowed.fence })).isError, true);
+          // An unknown call is never dispatched: it can only become a new registration.
           assert.throws(() => runCode("guard", { context: JSON.stringify(initial), decision: { action: "manuscript",
-            request_json: JSON.stringify({ ...childRequest, callId: "invented-retry" }), reason: "Do not replay" } }), /Unregistered/);
+            request_json: JSON.stringify({ ...childRequest, callId: "invented-retry" }), reason: "Do not replay" } }), /registration\.targets/);
+          assert.equal(runCode("guard", { context: JSON.stringify(initial), decision: { action: "manuscript",
+            request_json: JSON.stringify({ ...childRequest, callId: "invented-retry", registration: { targets: ["story-v2"] } }),
+            reason: "Register instead" } }).action, "begin_work");
           const dispatched = await successful("context", {});
           assert.throws(() => runCode("guard", { context: JSON.stringify(dispatched), decision: { action: "manuscript",
             request_json: JSON.stringify(childRequest), reason: "Lost dispatch reply must not replay" } }), /already dispatched/);
@@ -2645,7 +2700,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const planned = runNativeCode("manager", "guard", { context: JSON.stringify(facts), decision: {
             action: child.service, request_json: JSON.stringify(child), reason: "Prepare the selected image without payment" } });
           assert.equal(planned.paid, "no");
-          assert.equal(planned.dispatchChild, "yes");
+          assert.equal(planned.dispatchChild, "dispatch");
           const intent = await successful("checkpoint", JSON.parse(planned.checkpoint));
           const ready = runNativeCode("manager", "saved", { raw: { result: intent }, context: JSON.stringify(facts),
             request: planned.request, dispatch: planned.dispatch, action: child.service });

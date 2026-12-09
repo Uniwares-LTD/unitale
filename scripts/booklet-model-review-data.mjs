@@ -34,7 +34,7 @@ export const documents = [
       "  languages[] {tag, direction}",
       "  executionProfileId / executionProfileRevision",
       "  repairLimitPerOutput",
-      "  execution {maxTextCalls, maxImageCalls, maxWorkflowSteps,",
+      "  execution {maxTextCalls, maxManagerTurns?, maxImageCalls, maxWorkflowSteps,",
       "    maxElapsedSeconds, spendingCeiling {amountMinor, currency}}",
       "}",
       "subjects[] {",

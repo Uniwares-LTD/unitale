@@ -10,6 +10,8 @@ import {
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
 import type { McpConfig } from "../../config/mcp";
+import { ZodError } from "zod";
+import { AppError } from "../../auth-policy";
 import { catalogVersion, tools, type RegisteredTool } from "./tools";
 
 type Event = {
@@ -20,6 +22,7 @@ type Event = {
   clientId?: string;
   toolName?: string;
   outcome: string;
+  phases?: Record<string, number>;
 };
 type Options = {
   config: McpConfig;
@@ -126,32 +129,47 @@ export async function handleMcp(
         let timer: ReturnType<typeof setTimeout> | undefined;
         let status = 200;
         let outcome = "succeeded";
+        // Per-phase timings: a phase missing from a timed-out call had not finished (#64).
+        const phases: Record<string, number> = {};
+        let phasesAtTimeout: Record<string, number> | undefined;
         try {
           if (!client.permissions.includes(tool.permission)) throw new Error();
           const result = await Promise.race([
             Promise.resolve().then(async () => {
               signal.throwIfAborted();
               const parsed = tool.input.parse(input);
+              const authorizeStarted = performance.now();
               const ownedRun = tool.runContext
                 ? await authorizedRun(
                     database(),
                     String(parsed.runContext),
                     client.id,
                     tool.name,
-                  )
+                  ).finally(() => {
+                    // Recorded when refused too; absent only while still running.
+                    phases.authorize = performance.now() - authorizeStarted;
+                  })
                 : undefined;
               signal.throwIfAborted();
-              return tool.run(parsed, {
+              const runStarted = performance.now();
+              const output = await tool.run(parsed, {
                 ownedRun,
                 clientId: client.id,
                 appName: options.appName,
                 requestId: callId,
                 signal,
+                phase: (name, ms) => {
+                  phases[name] = (phases[name] ?? 0) + ms;
+                },
               });
+              phases.run = performance.now() - runStarted;
+              return output;
             }),
             new Promise<never>((_resolve, reject) => {
               timer = setTimeout(() => {
                 outcome = "timeout";
+                // Record what had finished when time ran out, not what aborting let finish.
+                phasesAtTimeout = { ...phases };
                 controller.abort();
                 reject(new Error());
               }, options.timeoutMs ?? limits.timeoutMs);
@@ -195,15 +213,19 @@ export async function handleMcp(
             structuredContent: output,
             content: [{ type: "text" as const, text }, ...images],
           };
-        } catch {
+        } catch (error) {
           status = outcome === "timeout" ? 504 : 500;
           if (outcome !== "timeout") outcome = "failed";
+          // A workflow model cannot correct a request it cannot see refused (#64).
+          // Only the application's fixed refusal messages and argument paths pass.
+          const reason =
+            outcome === "failed" ? refusalReason(error, input) : "";
           return {
             isError: true,
             content: [
               {
                 type: "text" as const,
-                text: `Tool execution ${outcome}. Request ID: ${callId}`,
+                text: `Tool execution ${outcome}. Request ID: ${callId}${reason ? ". Reason: " + reason : ""}`,
               },
             ],
           };
@@ -218,6 +240,7 @@ export async function handleMcp(
             clientId: client.id,
             toolName: tool.name,
             outcome,
+            phases: phasesAtTimeout ?? phases,
           });
         }
       },
@@ -261,4 +284,27 @@ export async function handleMcp(
   } finally {
     await server.close().catch(() => undefined);
   }
+}
+
+/** A safe refusal message for the calling workflow: application conflict and
+ * validation messages are fixed text, and Zod issues name paths, not values. */
+export function refusalReason(error: unknown, input: unknown) {
+  let reason = "";
+  if (error instanceof AppError && [400, 404, 409, 422].includes(error.status))
+    reason = error.message;
+  else if (error instanceof ZodError)
+    reason = error.issues
+      .slice(0, 5)
+      .map(
+        (issue) =>
+          (issue.path.length ? issue.path.join(".") + ": " : "") +
+          issue.message,
+      )
+      .join("; ");
+  reason = reason.replace(/\s+/g, " ").trim().slice(0, 500);
+  const context =
+    input && typeof input === "object" && "runContext" in input
+      ? String((input as { runContext: unknown }).runContext)
+      : "";
+  return context && reason.includes(context) ? "" : reason;
 }

@@ -28,8 +28,8 @@
     {
       "service": "manager",
       "path": "manager/workflow.yaml",
-      "sha256": "cddaf53f59574383594a41916afb288f83ad57f2eeb7350aa5a059894109087a",
-      "bytes": 124385,
+      "sha256": "d552a1f187b97200963ce4321d42a2d036d22b39ed00921b4b546fc9a3fb2c96",
+      "bytes": 144839,
       "publicationId": null,
       "workflowToolId": null
     },

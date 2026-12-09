@@ -13,7 +13,7 @@
     "PAYMENTS_MODE": "disabled",
     "MCP_ENABLED": "true",
     "ASSET_STORE": "mongo",
-    "DIAGNOSTICS_ENABLED": "false",
+    "DIAGNOSTICS_ENABLED": "true",
     "DIFY_BASE_URL": "https://dify.uniwares.co.uk/v1",
     "DIFY_CONSOLE_URL": "https://dify.uniwares.co.uk/console/api",
     "DIFY_WORKSPACE_ID": "ffac910f-2786-490e-90d8-07243d49741b",

@@ -31,7 +31,13 @@ An administrator with a valid, verified session clicks **Create**; there is no
 additional sign-in age restriction. The card sends a duration and an explicit
 capability allowlist. Metadata capabilities are preselected; content capabilities
 (`run.content`, `artifact.content`) must be selected. Expiry choices are 15 minutes,
-1 hour (default), 4 hours, 24 hours, 1 week (7 days) and 1 month (30 days).
+1 hour (default), 4 hours, 24 hours, 1 week (7 days), 1 month (30 days) and
+**No expiry (until revoked)**. A no-expiry grant is stored with the far-future
+expiry 9999-12-31T23:59:59.999Z, so expiry checks and the TTL index are unchanged,
+and the card shows "Never". It stops working only when it is revoked or when its
+issuer is disabled, loses administrator access, has an access change or has their
+sessions revoked. Prefer a dated grant; use no expiry while the expiry is undecided
+and revoke it once a dated replacement exists.
 
 The server generates a fresh 32-byte random secret and hashes it with scrypt
 (N=2^15, r=8, p=1, 32-byte key, unique 16-byte salt). The creation response returns
@@ -247,12 +253,17 @@ privileged controller update is needed for this activation.
 3. **Order:** install the additive diagnostics indexes, then release the revision
    with `runtime.DIAGNOSTICS_ENABLED` set to `"true"` in
    `deploy/environments/staging.json`. The image snapshots that value and the release recreates
-   the web process. The three staging diagnostic indexes were installed and verified
-   on 2026-10-29, with the collection empty before creation.
+   the web process. The template's staging installed and verified the three diagnostic
+   indexes on 2026-10-29. Unitale was initialized on 2026-11-03 with the flag `"false"`
+   for every environment. It released `"true"` for staging on 2026-12-09 (#64), relying on
+   the initial `prepare-host.py --indexes` run (`npm run db:indexes`) for the indexes,
+   not yet read back on Unitale's staging database; the grant store also enforces expiry
+   on every read.
 4. **Verify:** the card shows the grant form. Create a 15-minute metadata grant and
    call `capabilities.list`. Confirm a `diagnostic-grant-activated` audit record and a
    `diagnosticAccess` record, then revoke the grant and confirm a 401.
-5. **Rotation and revocation:** grants expire by themselves, and administrators
+5. **Rotation and revocation:** dated grants expire by themselves, no-expiry grants
+   last until revoked, and administrators
    revoke them in the card. To disable diagnostic access, release `"false"` for the flag.
    Existing MongoDB grants remain stored until expiry or explicit revocation.
 6. **Failure and resume:** release `"false"` in the tracked staging JSON or restore

@@ -10,7 +10,10 @@ import type { Db, ClientSession } from "mongodb";
 import { AppError } from "@/lib/auth-policy";
 import { parseMcpConfig } from "@/lib/config/mcp";
 import { aiJobs, type AiJob } from "../ai/jobs";
-import { authorizeWorkerAccount } from "../worker-authorization";
+import {
+  accountCheckTtlMs,
+  authorizeWorkerAccount,
+} from "../worker-authorization";
 import { accountAccess, accessPermitsSession } from "../store/access";
 
 type Capability = {
@@ -282,7 +285,10 @@ export async function authorizedRun(
   if (
     !job ||
     (job.execution && !["running", "paused"].includes(job.execution.status)) ||
-    !(await authorize(job.uid, job.authTime)) ||
+    // Called on every MCP tool call: reuse a recent Firebase answer (#64).
+    !(await authorize(job.uid, job.authTime, {
+      maxAgeMs: accountCheckTtlMs,
+    })) ||
     !accessPermitsSession(
       await accountAccess(db, job.uid, session),
       job.authTime,

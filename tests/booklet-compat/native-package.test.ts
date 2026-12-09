@@ -215,15 +215,17 @@ test("Manager resumes committed completion without reasoning or trusting stale c
 
 test("Manager registers the complete hash-bound child payload rather than a claimed identity", () => {
   const childRequest = request();
-  const registration = { action: "register", childRequest, requestHash: hash(childRequest), targets: ["target-1"], fence: 7 };
+  const registration = { action: "register", childRequest, targets: ["target-1"], fence: 7 };
   const planned = guard("begin_work", registration);
   assert.deepEqual(JSON.parse(planned.request), registration);
+  // The app derives the hash; a model-supplied one, right or wrong, is dropped.
+  for (const requestHash of [hash(childRequest), "0".repeat(64)])
+    assert.deepEqual(JSON.parse(guard("begin_work", { ...registration, requestHash }).request), registration);
   const pending = JSON.parse(planned.checkpoint).state.pending;
   assert.equal(pending.callId, childRequest.callId);
   assert.equal(pending.invocationId, childRequest.invocationId);
   assert.deepEqual(pending.itemIds, ["item-1"]);
   assert.throws(() => guard("begin_work", { ...registration, childRequest: undefined }), /Complete child request/);
-  assert.throws(() => guard("begin_work", { ...registration, requestHash: "0".repeat(64) }), /actual child request/);
   assert.throws(() => guard("begin_work", { ...registration, childRequest: { ...childRequest, constraints: { credentials: "private" } } }), /private bindings/);
 });
 test("Manager action branches use the fence confirmed by the pre-action checkpoint", () => {
@@ -375,6 +377,11 @@ test("seven readable native candidates preserve private bindings and disable nod
           ...node.data.cases.map((c: any) => c.case_id),
           "false",
         ]) {
+          // YAML 1.1 readers such as Dify's turn a bare yes/no into a boolean.
+          assert.ok(
+            !/^(y|yes|n|no|on|off)$/i.test(String(handle)),
+            `${role}/${node.id}: ambiguous branch ${handle}`,
+          );
           assert.ok(
             graph.edges.some(
               (e: any) => e.source === node.id && e.sourceHandle === handle,
@@ -397,7 +404,7 @@ test("native retry wait binds only a registered call and leaves retry authority 
   c.work[0].dispatchReady = false;
   const planned = guard("wait", { callId: r.callId }, c);
   assert.equal(planned.paid, "no");
-  assert.equal(planned.dispatchChild, "no");
+  assert.equal(planned.dispatchChild, "skip");
   assert.equal(JSON.parse(planned.checkpoint).state.pending.callId, r.callId);
   assert.equal(planned.waitForm, "Booklet retry wait " + hash(["booklet-retry-wait", r.callId]));
   assert.throws(() => guard("wait", { callId: "foreign" }, c), /owned registered retry/);
@@ -826,14 +833,87 @@ test("deterministic Prepare preserves text and meaningful hash while Generate re
   );
 });
 
+test("the workflow registers new specialist work and dispatches the app-completed request next turn", () => {
+  // Staging run 8c494dd2 failed because the model had to register with a SHA-256 it cannot compute.
+  const content = { kind: "outline", text: "Once upon a time" };
+  const cited = { artifactId: "outline", revisionId: "outline-r1", contentHash: hash(content) };
+  const child = { ...request("manuscript", "write"), sources: [cited] };
+  // The model names the specialist with cited sources only: no content, no hash.
+  const registering = guard("manuscript", { ...child, registration: { targets: ["manuscript-1"] } });
+  assert.equal(registering.action, "begin_work");
+  assert.equal(registering.dispatchChild, "skip");
+  assert.deepEqual(JSON.parse(registering.request), {
+    action: "register", childRequest: child, targets: ["manuscript-1"], fence: 7,
+  });
+  // The app completes the source and returns the request it registered.
+  const completed = { ...child, sources: [{ ...cited, content }] };
+  const c = context();
+  const consumed = run("manager", "consume", {
+    raw: { result: { callId: "call-1", requestHash: hash(completed), status: "registered", fence: 8, childRequest: completed } },
+    action: "begin_work", request: registering.request, context: { result: c }, version: c.checkpointVersion,
+  });
+  assert.deepEqual(JSON.parse(consumed.carry), completed);
+  assert.equal(JSON.parse(consumed.checkpoint).state.lastResult.childRequest, undefined);
+  // Next turn: no reasoning call; the carried request dispatches under the app's hash.
+  register(completed, c);
+  const next = run("manager", "carried", { carry: consumed.carry, context: JSON.stringify(c) }).decision;
+  assert.equal(next.action, "manuscript");
+  const dispatched = run("manager", "guard", { context: JSON.stringify(c), decision: next });
+  assert.equal(dispatched.dispatchChild, "dispatch");
+  assert.equal(JSON.parse(dispatched.dispatch).requestHash, hash(completed));
+  // A registered retry still in backoff waits instead of failing the run.
+  Object.assign(c.work[0], { dispatchReady: false, retryNotBefore: "2026-12-07T12:00:00Z" });
+  const waiting = run("manager", "carried", { carry: consumed.carry, context: JSON.stringify(c) }).decision;
+  assert.deepEqual([waiting.action, JSON.parse(waiting.request_json)], ["wait", { callId: "call-1" }]);
+  // A closed dispatch gate on the carried turn pauses instead of failing the run.
+  Object.assign(c.work[0], { service: "manuscript", dispatchReady: true, retryNotBefore: null });
+  c.usage.canDispatch = false;
+  const paused = run("manager", "carried", { carry: consumed.carry, context: JSON.stringify(c) }).decision;
+  assert.equal(paused.action, "pause");
+  assert.match(paused.reason, /paid dispatch is currently blocked/);
+  c.usage.canDispatch = true;
+  // After a Continue the carry is gone: choosing the registered call with cited sources
+  // recalls the app-completed request rather than requiring copied content.
+  const recalling = guard("manuscript", child, c);
+  assert.equal(recalling.action, "begin_work");
+  assert.deepEqual(JSON.parse(recalling.request), { action: "recall", callId: "call-1", fence: 7 });
+  assert.deepEqual(JSON.parse(run("manager", "consume", {
+    raw: { result: { callId: "call-1", requestHash: hash(completed), status: "registered", fence: 7, childRequest: completed } },
+    action: "begin_work", request: recalling.request, context: { result: c }, version: c.checkpointVersion,
+  }).carry), completed);
+  c.work[0].status = "dispatching";
+  assert.throws(() => guard("manuscript", child, c), /Only registered, undispatched work/);
+  // Any other result carries nothing, so the following turn reasons again.
+  assert.equal(run("manager", "consume", {
+    raw: { result: { kind: "production", id: "p", path: [], type: "value", value: {}, complete: true } },
+    action: "read_document", request: JSON.stringify({ kind: "production", id: "p" }), context: { result: c }, version: c.checkpointVersion,
+  }).carry, "");
+
+  // Wiring: can-reason sends a carried call to `carried`; both it and `decide` feed `guard`.
+  const graph = apps.manager.workflow.graph;
+  const to = (source: string, handle = "source") =>
+    graph.edges.filter((e: any) => e.source === source && e.sourceHandle === handle).map((e: any) => e.target);
+  const node = (id: string) => graph.nodes.find((n: any) => n.id === id).data;
+  assert.equal(node("can-reason").cases[0].case_id, "carried");
+  assert.deepEqual(to("can-reason", "carried"), ["carried"]);
+  assert.deepEqual([to("decide"), to("carried"), to("decision")], [["decision"], ["decision"], ["guard"]]);
+  assert.deepEqual(node("guard").variables.find((v: any) => v.variable === "decision").value_selector, ["decision", "output"]);
+  assert.ok(node("store").items.some((i: any) => i.variable_selector.join() === "actions,carry" && i.value.join() === "consume,carry"));
+  assert.ok(graph.nodes.find((n: any) => n.id === "actions").data.loop_variables.some((v: any) => v.label === "carry" && v.value === ""));
+});
+
 test("unpaid Prepare requires durable registration and checkpoints a retained work reference", () => {
   const r = imageRequest();
-  assert.throws(() => guard(r.service, r), /Unregistered/);
+  // Unregistered work becomes a workflow registration, never a direct dispatch.
+  assert.throws(() => guard(r.service, r), /registration\.targets/);
+  const registering = guard(r.service, { ...r, registration: { targets: ["target-1"] } });
+  assert.equal(registering.action, "begin_work");
+  assert.deepEqual(JSON.parse(registering.request).childRequest, r);
   const c = register(r);
   c.usage.canDispatch = false;
   const planned = guard(r.service, r, c);
   assert.equal(planned.paid, "no");
-  assert.equal(planned.dispatchChild, "yes");
+  assert.equal(planned.dispatchChild, "dispatch");
   assert.equal(JSON.parse(planned.dispatch).callId, r.callId);
   c.checkpoint = JSON.parse(planned.checkpoint).state;
   const result = JSON.parse(run("image-executor", "validate", { request: JSON.stringify(r) }).result);
@@ -1030,7 +1110,10 @@ test("Manager requires exact preflight and whole-book actual-pixel coverage", ()
   assert.throws(() => guard(r.service, r, c), /preflight/);
   c.work[0].preflight.policyBinding = c.policyBinding;
   c.usage.canDispatchImage = false;
-  assert.throws(() => guard(r.service, r, c), /dispatch currently blocked/);
+  // Without image budget the Manager pauses rather than failing the Run (#64).
+  const blockedImage = guard(r.service, r, c);
+  assert.equal(blockedImage.action, "pause");
+  assert.match(blockedImage.reason, /cannot run image-executor work for this booklet now: its image calls/);
   c.usage.canDispatchImage = true;
   c.usage.canDispatch = false;
   assert.equal(guard(r.service, r, c).paid, "yes");
@@ -1300,6 +1383,111 @@ test("Manager sends a typed turn through the checkpoint fence and renders the re
         turn: { version: 1, parts: [question] },
       }),
     /derives conversational fallback cards/,
+  );
+});
+
+test("Manager keeps the owner's answer in view while it reads another document", () => {
+  // Staging run 57cecf51 re-read the answer and the production ten times, because
+  // each read replaced the only saved result.
+  const part = {
+    type: "question",
+    kind: "text",
+    prompt: "Who is this booklet for?",
+    options: [],
+    freeText: true,
+  };
+  const asked = { requestId: "request-1", part };
+  const reply = { version: 1, kind: "answer", choices: [], text: "Mahan, my son" };
+  // The app returns a typed reply as an encoded string; a late answer is an object.
+  const response = encodeReply(reply as any);
+  const read = (document: any, checkpoint: any) =>
+    JSON.parse(
+      run("manager", "consume", {
+        raw: [{ result: { path: [], type: "value", complete: true, ...document } }],
+        action: "read_document",
+        request: JSON.stringify({ kind: document.kind, id: document.id }),
+        context: JSON.stringify({ ...context(), checkpoint }),
+        version: 4,
+      }).checkpoint,
+    ).state;
+  const answer = (value: any, id = "request-1") => ({
+    kind: "human_response",
+    id,
+    value: { requestId: id, ...value },
+  });
+  const production = {
+    kind: "production",
+    id: "production-1",
+    value: { brief: { audience: "Not stated yet; ask the owner." } },
+  };
+
+  const answered = read(answer({ status: "submitted", response }), {
+    humanInteraction: asked,
+  });
+  assert.deepEqual(answered.humanInteraction, { ...asked, response });
+  const next = read(production, answered);
+  assert.equal(next.lastResult.kind, "production");
+  assert.deepEqual(next.humanInteraction, { ...asked, response });
+
+  for (const other of [reply, "Legacy response"])
+    assert.deepEqual(
+      read(answer({ status: "submitted", response: other }), { humanInteraction: asked })
+        .humanInteraction,
+      { ...asked, response: other },
+    );
+
+  // A document over the app's 8 KiB body bound arrives in sections; the
+  // response may be on a page without status, or read through its own cursor.
+  const sectioned = (sections: any[], id = "request-1") => ({
+    kind: "human_response",
+    id,
+    type: "object",
+    sections,
+    complete: false,
+  });
+  for (const document of [
+    sectioned([
+      { key: "response", complete: true, value: response },
+      { key: "status", complete: true, value: "submitted" },
+    ]),
+    sectioned([{ key: "response", complete: true, value: response }]),
+    { kind: "human_response", id: "request-1", path: ["response"], value: response },
+  ])
+    assert.deepEqual(read(document, { humanInteraction: asked }).humanInteraction, {
+      ...asked,
+      response,
+    });
+
+  // Only the submitted answer to the retained question is kept.
+  for (const state of [
+    read(answer({ status: "pending" }), { humanInteraction: asked }),
+    read(answer({ status: "stale", response: null }), { humanInteraction: asked }),
+    read(answer({ status: "submitted", response }, "request-2"), {
+      humanInteraction: asked,
+    }),
+    read(sectioned([{ key: "response", complete: false, cursor: "next" }]), {
+      humanInteraction: asked,
+    }),
+    read(
+      sectioned([
+        { key: "response", complete: true, value: null },
+        { key: "status", complete: true, value: "pending" },
+      ]),
+      { humanInteraction: asked },
+    ),
+    read(sectioned([{ key: "response", complete: true, value: response }], "request-2"), {
+      humanInteraction: asked,
+    }),
+    read(
+      { kind: "human_response", id: "request-1", path: ["turn"], value: { parts: [] } },
+      { humanInteraction: asked },
+    ),
+  ])
+    assert.deepEqual(state.humanInteraction, asked);
+  assert.match(
+    apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data
+      .prompt_template[0].text,
+    /humanInteraction\.response is present, that interaction is answered/,
   );
 });
 
@@ -1626,4 +1814,190 @@ test("image originals require a real handle and preflight binds the prepared tar
   assert.equal(run("quality-reviewer", "validate", {
     request: JSON.stringify(review), execution_ready: "true",
   }).request, JSON.stringify(review));
+});
+
+test("an app refusal that Dify hides reaches the model, and an unchanged repeat stops", () => {
+  // Staging run a4cabac7 looped: index was refused, Dify returned {"data": []}, and the
+  // Manager stored it as a result, so the model kept re-reading the production.
+  const c = context();
+  const args = { subjects: [{ id: "book", kind: "book", label: "Book", pageRole: null }], artifacts: [], fence: 7 };
+  const sent = guard("index", args, c);
+  c.checkpoint = JSON.parse(sent.checkpoint).state;
+  const consumed = run("manager", "consume", {
+    raw: [{ data: [] }], action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+  });
+  const last = JSON.parse(consumed.checkpoint).state.lastResult;
+  assert.equal(last.refused, true);
+  assert.equal(last.action, "index");
+  assert.match(last.note, /refused this index request/);
+  assert.equal(consumed.carry, "");
+  c.checkpoint = JSON.parse(consumed.checkpoint).state;
+  assert.throws(() => guard("index", args, c), /refused this exact request/);
+  assert.equal(guard("index", { ...args, subjects: [{ ...args.subjects[0], label: "Ryan's book" }] }, c).action, "index");
+  // Adding a missing fence changes the request even though the hash ignores the fence value.
+  const unfenced: Record<string, unknown> = { ...args };
+  delete unfenced.fence;
+  const sentUnfenced = guard("index", unfenced, context());
+  const refusedUnfenced = context();
+  refusedUnfenced.checkpoint = JSON.parse(sentUnfenced.checkpoint).state;
+  refusedUnfenced.checkpoint = JSON.parse(run("manager", "consume", {
+    raw: [{ data: [] }], action: "index", request: sentUnfenced.request, context: { result: refusedUnfenced }, version: refusedUnfenced.checkpointVersion,
+  }).checkpoint).state;
+  assert.equal(guard("index", args, refusedUnfenced).action, "index");
+  // A refused request_human still fails the run rather than opening an empty Human Input form.
+  assert.throws(() => run("manager", "consume", {
+    raw: [{ data: [] }], action: "request_human", request: JSON.stringify({ question: "q" }), context: { result: c }, version: c.checkpointVersion,
+  }));
+  // When the app names its reason, the note passes it on (#64, run ff8c0300).
+  const reasoned = run("manager", "consume", {
+    raw: [{ data: [] }], text: "Tool execution failed. Request ID: r1. Reason: Child subject escapes the registered artifact scope.",
+    action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+  });
+  assert.match(JSON.parse(reasoned.checkpoint).state.lastResult.note, /refused this index request: Child subject escapes the registered artifact scope\./);
+  const graph = apps.manager.workflow.graph;
+  assert.deepEqual(graph.edges.filter((e: any) => e.source === "action-result").map((e: any) => e.target), ["action-text"]);
+  assert.deepEqual(graph.edges.filter((e: any) => e.source === "action-text").map((e: any) => e.target), ["after-context"]);
+  const consumeNode = graph.nodes.find((n: any) => n.id === "consume").data;
+  assert.deepEqual(consumeNode.variables.find((v: any) => v.variable === "text").value_selector, ["action-text", "output"]);
+  // A reply with an error key is not a hidden refusal and still fails.
+  assert.throws(() => run("manager", "consume", {
+    raw: [{ data: [], error: "x" }], action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+  }));
+  // The prompt states the index argument shape the app validates.
+  const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
+  assert.match(prompt, /index \{subjects:\[\{id,kind,label,pageRole\}\],artifacts:\[\{subjectId,artifactId,kind\}\],fence\}/);
+  assert.match(prompt, /Item targetId\/targetIds name subject IDs, never artifact IDs/);
+});
+
+test("refusals survive reads, and a request refused twice pauses instead of looping", () => {
+  // Staging run b05be7a0 alternated index (refused) with two reads until the text budget ran out.
+  const c = context();
+  const args = { subjects: [{ id: "book", kind: "book", label: "A Brave Little Hello", pageRole: null }], artifacts: [], fence: 7 };
+  const reason = "Tool execution failed. Request ID: r1. Reason: Subject \"book\" is already indexed as kind book, label \"Ryan's first day\", pageRole null; repeat it exactly or leave it out.";
+  const refuse = () => {
+    const sent = guard("index", args, c);
+    c.checkpoint = JSON.parse(sent.checkpoint).state;
+    c.checkpoint = JSON.parse(run("manager", "consume", {
+      raw: [{ data: [] }], text: reason, action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+    }).checkpoint).state;
+  };
+  const read = () => {
+    const request = { kind: "production", id: "p1" };
+    const sent = guard("read_document", request, c);
+    c.checkpoint = JSON.parse(sent.checkpoint).state;
+    c.checkpoint = JSON.parse(run("manager", "consume", {
+      raw: { result: { kind: "production", id: "p1", documentHash: "h" + Math.random(), path: [], type: "value", value: {} } },
+      action: "read_document", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+    }).checkpoint).state;
+  };
+  refuse();
+  read();
+  assert.equal(c.checkpoint.refusals.length, 1);
+  assert.equal(c.checkpoint.refusals[0].count, 1);
+  assert.match(c.checkpoint.refusals[0].note, /already indexed as kind book, label "Ryan's first day"/);
+  // One retry after reads is allowed: a refusal can be transient.
+  assert.equal(guard("index", { ...args, fence: 9 }, c).action, "index");
+  refuse();
+  read();
+  assert.equal(c.checkpoint.refusals[0].count, 2);
+  const paused = guard("index", { ...args, fence: 11 }, c);
+  assert.equal(paused.action, "pause");
+  assert.match(paused.reason, /refused the same index request 2 times: .*Ryan's first day/);
+  assert.deepEqual(JSON.parse(paused.checkpoint).state.refusals, []);
+  // A different request still goes through, and a successful change clears the history.
+  assert.equal(guard("index", { ...args, subjects: [{ ...args.subjects[0], label: "Ryan's first day" }] }, c).action, "index");
+  const fixed = guard("index", { ...args, subjects: [] , artifacts: [{ subjectId: "book", artifactId: "book-concept", kind: "concept" }] }, c);
+  const cleared = JSON.parse(run("manager", "consume", {
+    raw: { result: { status: "indexed" } }, action: "index", request: fixed.request,
+    context: { result: { ...c, checkpoint: JSON.parse(fixed.checkpoint).state } }, version: c.checkpointVersion,
+  }).checkpoint).state;
+  assert.equal(cleared.refusals, undefined);
+  // Pausing clears it, so a continued Run may try again.
+  assert.deepEqual(JSON.parse(guard("pause", {}, c).checkpoint).state.refusals, []);
+  const converted = JSON.parse(paused.request);
+  assert.deepEqual(converted, {});
+  assert.equal(paused.paid, "no");
+  assert.equal(paused.dispatchChild, "skip");
+  // A pause converted from a read loop clears refusals too (review F1).
+  const looping = { ...c, checkpoint: { ...c.checkpoint, lastAction: "read_document",
+    lastResult: { kind: "production", id: "p1", path: [], unchanged: true } } };
+  const loopPause = guard("read_document", { kind: "production", id: "p1" }, looping);
+  assert.equal(loopPause.action, "pause");
+  assert.deepEqual(JSON.parse(loopPause.checkpoint).state.refusals, []);
+  const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
+  assert.match(prompt, /Index only what is missing/);
+  assert.match(prompt, /checkpoint\.refusals lists requests the app refused/);
+});
+
+test("the Manager reasons on its own turn bound, not the specialist text-call bound", () => {
+  const facts = (usage: Record<string, unknown>) => {
+    const c = context();
+    c.usage = { ...c.usage, ...usage };
+    return run("manager", "facts", { raw: { result: c }, execution_ready: "true" }).route;
+  };
+  assert.equal(facts({ canDispatch: false, canReason: true }), "reason");
+  assert.equal(facts({ canDispatch: true, canReason: false }), "pause");
+  // Before the app reported canReason, canDispatch decided.
+  assert.equal(facts({ canDispatch: true }), "reason");
+  // Specialist work chosen without budget pauses instead of failing the Run.
+  const spent = context();
+  spent.usage = { canDispatch: false, canDispatchImage: true, canReason: true, reason: "production_usage_bound_reached" };
+  const held = guard("story-planner", { ...request(), registration: { targets: ["book-concept"] } }, spent);
+  assert.equal(held.action, "pause");
+  assert.match(held.reason, /cannot run story-planner work for this booklet now \(production_usage_bound_reached\): its text calls/);
+  // An unpaid Prepare is not held back by the text budget (it may fail later for other reasons).
+  let prepared: any = null;
+  try { prepared = guard("image-executor", request("image-executor", "prepare"), spent); } catch (error) { assert.doesNotMatch(String(error), /cannot run/); }
+  if (prepared) assert.notEqual(prepared.action, "pause");
+});
+
+test("an unchanged re-read is marked, and a third identical read pauses instead of looping", () => {
+  // Staging run 68a9db9e re-read the production every turn, waiting for the brief to change.
+  const c = context();
+  const read = { kind: "production", id: "p" };
+  const doc = { kind: "production", id: "p", documentHash: "h1", path: [], type: "value", value: { brief: {} }, complete: true };
+  const consume = (ctx: any) => {
+    const sent = guard("read_document", read, ctx);
+    ctx.checkpoint = JSON.parse(sent.checkpoint).state;
+    return JSON.parse(run("manager", "consume", {
+      raw: { result: doc }, action: "read_document", request: sent.request, context: { result: ctx }, version: ctx.checkpointVersion,
+    }).checkpoint).state;
+  };
+  c.checkpoint = consume(c);
+  assert.equal(c.checkpoint.lastResult.unchanged, undefined);
+  c.checkpoint = consume(c);
+  assert.equal(c.checkpoint.lastResult.unchanged, true);
+  assert.deepEqual(c.checkpoint.lastResult.value, doc.value);
+  const paused = guard("read_document", read, c);
+  assert.equal(paused.action, "pause");
+  assert.match(paused.reason, /kept re-reading an unchanged production/);
+  // The saved checkpoint clears the mark, so a Continued Run may read once more.
+  assert.equal(JSON.parse(paused.checkpoint).state.lastResult.unchanged, false);
+  // A different document still reads normally.
+  assert.equal(guard("read_document", { kind: "checkpoint", id: "p" }, c).action, "read_document");
+  // A model-chosen pause clears the mark too, so the next Run may read again.
+  assert.equal(JSON.parse(guard("pause", {}, c).checkpoint).state.lastResult.unchanged, false);
+  // Pages of one document share its hash and path but are never "unchanged", and
+  // returning to page 1 afterwards still reads.
+  const paged = context();
+  const page = (offset: number, sections: string[]) => ({
+    kind: "work", id: "w", documentHash: "h2", path: [], type: "object", offset,
+    sections: sections.map((key) => ({ key, complete: true })), complete: false,
+  });
+  const readPage = (ctx: any, args: any, reply: any) => {
+    const sent = guard("read_document", args, ctx);
+    ctx.checkpoint = JSON.parse(sent.checkpoint).state;
+    ctx.checkpoint = JSON.parse(run("manager", "consume", {
+      raw: { result: reply }, action: "read_document", request: sent.request, context: { result: ctx }, version: ctx.checkpointVersion,
+    }).checkpoint).state;
+  };
+  readPage(paged, { kind: "work", id: "w" }, page(0, ["a"]));
+  readPage(paged, { kind: "work", id: "w", cursor: "c1" }, page(1, ["b"]));
+  assert.equal(paged.checkpoint.lastResult.unchanged, undefined);
+  readPage(paged, { kind: "work", id: "w", cursor: "c1" }, page(1, ["b"]));
+  assert.equal(paged.checkpoint.lastResult.unchanged, true);
+  assert.equal(guard("read_document", { kind: "work", id: "w" }, paged).action, "read_document");
+  // The prompt says answers never rewrite the brief.
+  const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
+  assert.match(prompt, /Answers never rewrite the stored brief/);
 });
