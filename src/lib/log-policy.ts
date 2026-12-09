@@ -65,11 +65,26 @@ function safeMcpFields(fields: Record<string, unknown>) {
 function mcpPhases(value: unknown): { phases?: McpPhases } {
   if (value === null || typeof value !== "object") return {};
   const phases: McpPhases = {};
-  for (const name of ["authorize", "scope", "run"] as const) {
+  for (const name of mcpPhaseNames) {
     const ms = (value as Record<string, unknown>)[name];
     if (typeof ms === "number" && Number.isFinite(ms) && ms >= 0)
       phases[name] = Math.round(ms * 10) / 10;
   }
   return Object.keys(phases).length ? { phases } : {};
 }
-export type McpPhases = Partial<Record<"authorize" | "scope" | "run", number>>;
+// "suite" … "bounds" are booklet context sections, recorded as each one ends (#64).
+const mcpPhaseNames = [
+  "authorize",
+  "scope",
+  "suite",
+  "facts",
+  "preflight",
+  "corrections",
+  "review",
+  "usage",
+  "costs",
+  "bounds",
+  "run",
+] as const;
+export type McpPhaseName = (typeof mcpPhaseNames)[number];
+export type McpPhases = Partial<Record<McpPhaseName, number>>;
