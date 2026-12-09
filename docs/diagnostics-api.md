@@ -31,7 +31,13 @@ An administrator with a valid, verified session clicks **Create**; there is no
 additional sign-in age restriction. The card sends a duration and an explicit
 capability allowlist. Metadata capabilities are preselected; content capabilities
 (`run.content`, `artifact.content`) must be selected. Expiry choices are 15 minutes,
-1 hour (default), 4 hours, 24 hours, 1 week (7 days) and 1 month (30 days).
+1 hour (default), 4 hours, 24 hours, 1 week (7 days), 1 month (30 days) and
+**No expiry (until revoked)**. A no-expiry grant is stored with the far-future
+expiry 9999-12-31T23:59:59.999Z, so expiry checks and the TTL index are unchanged,
+and the card shows "Never". It stops working only when it is revoked or when its
+issuer is disabled, loses administrator access, has an access change or has their
+sessions revoked. Prefer a dated grant; use no expiry while the expiry is undecided
+and revoke it once a dated replacement exists.
 
 The server generates a fresh 32-byte random secret and hashes it with scrypt
 (N=2^15, r=8, p=1, 32-byte key, unique 16-byte salt). The creation response returns
@@ -256,7 +262,8 @@ privileged controller update is needed for this activation.
 4. **Verify:** the card shows the grant form. Create a 15-minute metadata grant and
    call `capabilities.list`. Confirm a `diagnostic-grant-activated` audit record and a
    `diagnosticAccess` record, then revoke the grant and confirm a 401.
-5. **Rotation and revocation:** grants expire by themselves, and administrators
+5. **Rotation and revocation:** dated grants expire by themselves, no-expiry grants
+   last until revoked, and administrators
    revoke them in the card. To disable diagnostic access, release `"false"` for the flag.
    Existing MongoDB grants remain stored until expiry or explicit revocation.
 6. **Failure and resume:** release `"false"` in the tracked staging JSON or restore

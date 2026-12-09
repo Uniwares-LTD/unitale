@@ -5,6 +5,7 @@ import { AppError } from "../../auth-policy";
 import {
   grantCreateSchema,
   grantDurations,
+  NO_EXPIRY_AT,
   MAX_ACTIVE_GRANTS,
   type GrantView,
 } from "../../contracts/diagnostics";
@@ -63,7 +64,7 @@ const unavailable = () =>
 const outcomeUnknown = () =>
   new AppError(
     "DIAGNOSTIC_GRANT_OUTCOME_UNKNOWN",
-    "Diagnostic access may exist until it expires. Check active grants and revoke it.",
+    "Diagnostic access may exist. Check active grants and revoke it.",
     503,
   );
 type Issuer = { uid: string; authTime: number };
@@ -117,7 +118,10 @@ export async function createGrant(
     accessRevision: access.revision,
     capabilities: parsed.data.capabilities,
     issuedAt,
-    expiresAt: issuedAt + grantDurations[parsed.data.duration] * 1000,
+    expiresAt:
+      parsed.data.duration === "never"
+        ? NO_EXPIRY_AT
+        : issuedAt + grantDurations[parsed.data.duration] * 1000,
     salt: salt.toString("base64url"),
     verifier: (await derivePhrase(secret, salt)).toString("base64url"),
     kdf: { ...KDF },

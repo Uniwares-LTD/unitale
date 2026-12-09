@@ -53,12 +53,25 @@ export const grantDurations = {
   "7d": 7 * 24 * 3600,
   "30d": 30 * 24 * 3600,
 } as const;
+/**
+ * "never" stores this far-future expiry instead of a missing one, so expiry
+ * checks, sorting and the TTL index stay unchanged; the grant then lasts until
+ * it is revoked or its issuer's access or session changes.
+ */
+export const NO_EXPIRY_AT = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+export const grantExpiryChoices = [
+  ...(Object.keys(grantDurations) as (keyof typeof grantDurations)[]),
+  "never",
+] as const;
+export type GrantExpiryChoice = (typeof grantExpiryChoices)[number];
+export const grantNeverExpires = (expiresAt: string | number) =>
+  new Date(expiresAt).getTime() >= NO_EXPIRY_AT;
 export const MAX_ACTIVE_GRANTS = 20;
 export const PHRASE_MIN_BYTES = 24;
 export const PHRASE_MAX_BYTES = 256;
 
 export const grantCreateSchema = z.strictObject({
-  duration: z.enum(["15m", "1h", "4h", "24h", "7d", "30d"]),
+  duration: z.enum(grantExpiryChoices),
   capabilities: z
     .array(diagnosticCapabilitySchema)
     .min(1)
