@@ -58,7 +58,7 @@ of the public-app language preference. Its copy lives in source rather than loca
 catalogs.
 
 MongoDB is authoritative for grants. It stores the salt, verifier, issuer UID,
-Firebase `auth_time`, access revision, capabilities, cursor-signing key and
+Firebase `auth_time`, access generation, capabilities, cursor-signing key and
 timestamps in `diagnosticGrants`, scoped by project and application environment.
 
 - Transactions serialize issuance through a per-issuer fence before counting and
@@ -118,11 +118,16 @@ Checks run cheapest first:
 5. Firebase account checks: the account still exists, is enabled and has a verified
    email, and its tokens were not revoked after the grant was issued.
 6. Application access checks: the issuer is still an active administrator, its
-   `notBefore` is respected, and its access revision is unchanged.
+   `notBefore` is respected, and its access generation is unchanged.
 7. The grant's capability allowlist.
 
-Because any access change bumps the revision, demoting and then re-promoting an
-administrator does not revive their old grants. Random grant IDs only touch the one
+Because any access change bumps the generation, demoting and then re-promoting an
+administrator does not revive their old grants. The access generation
+(`accountAccess.accessGeneration`, missing means 0) changes only on appointment,
+role or status changes. Grants used to bind the access `revision`, which every
+wallet transaction also bumps, so an administrator's own booklet tool calls
+revoked their grants (#91). Grants issued before that fix are still listed and
+can be revoked, but no longer authenticate; issue a new one. Random grant IDs only touch the one
 shared limiter key. Anyone can exhaust that shared limit for a minute, which is
 accepted for staging.
 

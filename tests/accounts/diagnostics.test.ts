@@ -14,6 +14,7 @@ import {
   grantNeverExpires,
   NO_EXPIRY_AT,
 } from "../../src/lib/contracts/diagnostics";
+import { readWallet } from "../../src/lib/server/store/credits";
 import {
   appointFirstAdmin,
   changeAccess,
@@ -804,6 +805,12 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
         assert.equal((await call(grant.id, "runtime.status")).status, 401);
         identities.set("operator", user());
         assert.equal((await call(grant.id, "runtime.status")).status, 200);
+        // Wallet transactions bump the access revision, not the access
+        // generation: the issuer's own booklet calls keep the grant (#91).
+        await readWallet(db, "operator", {
+          actor: { uid: "operator", authTime },
+        });
+        assert.equal((await call(grant.id, "runtime.status")).status, 200);
 
         const second = { uid: "second", authTime };
         const secondGrant = await createGrant({ db, store, now }, second, {
@@ -832,7 +839,7 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
           { role: "admin", status: "active" },
           "promote again",
         );
-        // Re-promotion bumps the revision; the old grant stays dead.
+        // Re-promotion bumps the access generation; the old grant stays dead.
         assert.equal(
           (await call(secondGrant.id, "runtime.status")).status,
           401,

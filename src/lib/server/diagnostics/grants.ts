@@ -115,7 +115,7 @@ export async function createGrant(
     id: randomBytes(16).toString("base64url"),
     issuerUid: issuer.uid,
     authTime: issuer.authTime,
-    accessRevision: access.revision,
+    accessGeneration: access.accessGeneration ?? 0,
     capabilities: parsed.data.capabilities,
     issuedAt,
     expiresAt:
