@@ -7,7 +7,9 @@ Unitale base: `origin/main` 33467ae. Unibase base: `origin/main` 41531dc.
 Handbook baseline: `/Users/parham/Downloads/KARPISHE/handbook` at
 a0f19d37dbb913ca6e5b55197340852b57016acc.
 
-Branches: Unitale `feature/52-admin-suite-ux`; Unibase `task/admin-nav-groups`.
+Branches: Unitale `feature/52-admin-suite-ux`; Unibase `bug/reregister-draft-default`,
+`task/admin-nav-groups` (menu and orchestrator rows) and `task/admin-layout-pass`
+(design only, stacked on `task/admin-nav-groups`).
 Each checkpoint below becomes its own PR. Unibase PRs merge before the Unitale
 template import that carries them.
 
@@ -42,9 +44,9 @@ template import that carries them.
 - Orchestrator rows: environment and status badges first, IDs behind copy buttons,
   stage text readable. Confirm dialogs for Disable and Unregister.
 - Then Unitale template import on a clean branch, and Booklets sets its group.
-- Split into three Unibase PRs, each with a CHANGELOG entry: (a) grouped menu, `group`
-  contract and overview cards; (b) orchestrator rows: status, copy IDs, fold-out and
-  confirm dialogs; (c) design-only admin layout fixes scoped by `data-admin`.
+- Two Unibase PRs, each with a CHANGELOG entry: (a) grouped menu, `group` contract,
+  overview cards and orchestrator rows with copy IDs, fold-out and confirm dialogs;
+  (b) design-only admin layout fixes scoped by `data-admin`, stacked on (a).
 
 ### CP3: Typed provisioning, re-provision and carry-forward (R5, R6, R7, R13, R14, R15) — Unitale
 
@@ -98,4 +100,7 @@ two read-only reviews, before/after shots (1440 and 393 px, light and dark), and
   `task/admin-nav-groups` 6533754, `task/admin-orchestrator-rows` 074fa11 and
   `task/admin-layout-pass` 180bd47; R2 follow-up 99e4d4a on
   `bug/reregister-draft-default`. Unitale branch merged with origin/main.
+- 2026-12-09: third review. Regrouped into 3 Unibase PRs and 1 Unitale PR; dropped
+  the scrollbar gutter and the Commerce empty-state change; phones keep the narrow
+  table edge; re-register also offers a newer Dify publication (34ee5d0).
 - Resume: approval to push CP1 and CP2, then the open decisions, then CP3.
