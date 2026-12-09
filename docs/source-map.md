@@ -187,9 +187,9 @@ and the adapter; the table does not require unrelated suites for every task.
   flags from the host profile; [runtime settings](../scripts/runtime-settings.cjs)
   validate the image flag map. Infrastructure owns the shared v1/v2 request dispatcher and approval engine.
 
-- [Diagnostic grants](../src/lib/server/diagnostics/grant-store.ts) own durable
-  MongoDB verifiers and per-issuer issuance fences; Redis owns only shared counters.
-  The [diagnostics API](diagnostics-api.md) owns one-time credential delivery and rollout.
+- [Diagnostic grants](../src/lib/server/diagnostics/grants.ts) own the permanent,
+  full-access grant per administrator (#91). The [diagnostics API](diagnostics-api.md)
+  owns credential delivery and turning diagnostics on or off.
 
 - [Local Google popup plan](features/local-google-popup/implementation-plan.md) owns
   the bounded local auth change and verification; [README](../README.md#local-google-popup-sign-in)

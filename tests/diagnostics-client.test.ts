@@ -37,10 +37,9 @@ test("diagnostics helper uses copied access details without exposing credentials
       process.execPath,
       [
         "scripts/diagnostics-client.mjs",
+        "capabilities.list",
         "--access-file",
         file,
-        "--capability",
-        "capabilities.list",
       ],
       { windowsHide: true },
     );
@@ -56,8 +55,10 @@ test("diagnostics helper uses copied access details without exposing credentials
     return { code, output };
   }
   try {
+    // A trailing newline from saving the file by hand is accepted.
     const valid = await run(
-      `Diagnostic endpoint: ${endpoint} | Authorization: Bearer ${credential}`,
+      `Diagnostic endpoint: ${endpoint} | Authorization: Bearer ${credential}
+`,
     );
     assert.equal(valid.code, 0, valid.output);
     assert.deepEqual(JSON.parse(valid.output), { data: { ok: true } });

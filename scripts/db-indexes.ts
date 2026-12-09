@@ -21,7 +21,7 @@ import { createPaymentIndexes } from "../src/lib/server/store/payments";
 import { createAiIndexes } from "../src/lib/server/ai/jobs";
 import { createAiFileIndexes } from "../src/lib/server/ai/files";
 import { createOperationsIndexes } from "../src/lib/server/worker-heartbeat";
-import { createGrantIndexes } from "../src/lib/server/diagnostics/grant-store";
+import { createGrantIndexes } from "../src/lib/server/diagnostics/grants";
 import { createDiagnosticIndexes } from "../src/lib/server/diagnostics/access-log";
 loadEnvConfig(process.cwd(), process.env.NODE_ENV !== "production");
 const base = parseConfig(process.env);

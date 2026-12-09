@@ -583,7 +583,7 @@ Setup VPS. Use the installed root-owned control checkout only for explicit opera
 maintenance, as described above. The first release requires `prepare-host.py` and
 additive indexes beforehand; directory setup alone is not provisioning.
 
-The staging [diagnostics API](diagnostics-api.md#staging-activation) is selected by
+The staging [diagnostics API](diagnostics-api.md#turning-diagnostics-on-or-off) is selected by
 `runtime.DIAGNOSTICS_ENABLED` in the tracked environment JSON: `true` for staging,
 `false` for local and production. The image preload applies the selected flag on
 an ordinary release using the existing v1 controller. It needs no new secret;
@@ -696,7 +696,8 @@ file and privileged recovery procedure.
 Both `_staging` and `_prod` promote reviewed `main` revisions. Production does not
 require a staging release. The external target is `prod`; `production` is a deprecated
 CLI alias mapped to existing `production` paths and `APP_ENV=production`. Never rename
-existing databases, resource names or snapshots. Production diagnostics remain off.
+existing databases, resource names or snapshots. Production diagnostics stay off unless
+`deploy/environments/production.json` turns them on.
 The old production uploaded-script/general-sudo release route is removed from the
 client; verify the restricted controller migration before enabling `_prod` releases.
 

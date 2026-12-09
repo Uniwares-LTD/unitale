@@ -2,24 +2,19 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { z } from "zod";
+import { Copy, Check } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
 import {
-  diagnosticCapabilities,
-  diagnosticCapabilityNames,
   grantListSchema,
   grantCreatedSchema,
   type GrantCreated,
-  grantNeverExpires,
-  type GrantExpiryChoice,
-  type DiagnosticCapability,
   type GrantView,
 } from "@/lib/contracts/diagnostics";
 import { DateLabel } from "./localized-value";
-import { Notice, SubmitButton } from "./page-patterns";
+import { Notice } from "./page-patterns";
 import { TransientNotice } from "./transient-notice";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
-import { Copy, Check } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -27,9 +22,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "./ui/dialog";
-import { FieldLabel, FieldLegend, FieldSet } from "./ui/field";
-import { Checkbox } from "./ui/checkbox";
-import { Badge } from "./ui/badge";
+import { FieldLabel } from "./ui/field";
 import {
   Card,
   CardContent,
@@ -37,13 +30,6 @@ import {
   CardHeader,
   CardTitle,
 } from "./ui/card";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "./ui/select";
 import {
   Table,
   TableBody,
@@ -65,17 +51,15 @@ import {
 } from "./ui/alert-dialog";
 
 type Message = { tone: "success" | "error" | "warning"; text: string };
-type Duration = GrantExpiryChoice;
-const metadataDefaults = diagnosticCapabilityNames.filter(
-  (name) => diagnosticCapabilities[name] === "metadata",
-);
-const contentCapabilities = diagnosticCapabilityNames.filter(
-  (name) => diagnosticCapabilities[name] === "content",
-);
+
+/**
+ * One permanent, full-access diagnostic grant per administrator (#91). It is
+ * valid until revoked; creating another replaces your previous grant.
+ */
 export function DiagnosticAccess({
   availability,
 }: {
-  availability: { enabled: boolean; redisConfigured: boolean };
+  availability: { enabled: boolean };
 }) {
   const id = useId();
   const copyInput = useRef<HTMLTextAreaElement>(null);
@@ -83,56 +67,28 @@ export function DiagnosticAccess({
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
     "idle",
   );
-  const [duration, setDuration] = useState<Duration>("1h");
-  const [selected, setSelected] = useState<Set<DiagnosticCapability>>(
-    () => new Set(metadataDefaults),
-  );
   const [grants, setGrants] = useState<GrantView[] | null>(null);
   const [created, setCreated] = useState<GrantCreated | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const [busy, setBusy] = useState(false);
-  const ready = availability.enabled && availability.redisConfigured;
+  const mine = grants?.find((grant) => grant.mine) ?? null;
 
   const describe = useCallback((error: unknown): Message => {
-    // Network failures and unconfirmed creation share the uncertain state.
-    if (
-      !(error instanceof ApiError) ||
-      error.code === "DIAGNOSTIC_GRANT_OUTCOME_UNKNOWN"
-    )
+    if (!(error instanceof ApiError))
       return {
         tone: "warning",
-        text: "The request outcome is uncertain. Check active grants before trying again.",
+        text: "The request outcome is uncertain. Reload the grants before trying again.",
       };
     switch (error.code) {
-      case "RECENT_LOGIN_REQUIRED":
-        return {
-          tone: "error",
-          text: "Your sign-in is too old for this change. Sign out, sign in again and retry.",
-        };
       case "DIAGNOSTICS_STORAGE_UNAVAILABLE":
         return {
           tone: "error",
           text: "Diagnostic grant storage (MongoDB) is unavailable.",
         };
-      case "DIAGNOSTICS_REDIS_UNAVAILABLE":
-        return {
-          tone: "error",
-          text: "Diagnostic request protection (Redis) is unavailable.",
-        };
       case "NOT_FOUND":
         return {
           tone: "error",
           text: "Diagnostics is disabled in this environment.",
-        };
-      case "DIAGNOSTIC_GRANT_LIMIT":
-        return {
-          tone: "error",
-          text: "You already have the maximum number of active grants. Revoke one first.",
-        };
-      case "DIAGNOSTIC_GRANT_UNCERTAIN":
-        return {
-          tone: "warning",
-          text: "Access could not be recorded, so it was withdrawn. Check active grants before trying again.",
         };
       case "DIAGNOSTIC_GRANT_NOT_FOUND":
         return { tone: "error", text: "That grant is no longer active." };
@@ -150,11 +106,11 @@ export function DiagnosticAccess({
     [describe],
   );
   useEffect(() => {
-    if (!ready) return;
+    if (!availability.enabled) return;
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [ready, load]);
+  }, [availability.enabled, load]);
   async function create() {
     setBusy(true);
     setMessage(null);
@@ -163,14 +119,11 @@ export function DiagnosticAccess({
       const grant = await api(
         "/api/admin/diagnostics/grants",
         grantCreatedSchema,
-        {
-          method: "POST",
-          body: { duration, capabilities: [...selected] },
-        },
+        { method: "POST", body: {} },
       );
       setCopyStatus("idle");
       setCreated(grant);
-      setMessage({ tone: "success", text: "Diagnostic access created." });
+      setMessage({ tone: "success", text: "Diagnostic grant created." });
     } catch (error) {
       setMessage(describe(error));
     } finally {
@@ -188,7 +141,7 @@ export function DiagnosticAccess({
         { method: "DELETE", body: { id: grantId } },
       );
       if (created?.id === grantId) setCreated(null);
-      setMessage({ tone: "success", text: "Diagnostic access revoked." });
+      setMessage({ tone: "success", text: "Diagnostic grant revoked." });
     } catch (error) {
       setMessage(describe(error));
     } finally {
@@ -196,14 +149,6 @@ export function DiagnosticAccess({
       void load();
     }
   }
-  const toggle = (name: DiagnosticCapability, on: boolean) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      if (on) next.add(name);
-      else next.delete(name);
-      return next;
-    });
-  const valid = selected.size > 0;
   const accessDetails = created
     ? `Diagnostic endpoint: ${created.endpoint} | Authorization: Bearer ${created.credential}`
     : "";
@@ -223,8 +168,10 @@ export function DiagnosticAccess({
       <CardHeader>
         <CardTitle>Diagnostic access</CardTitle>
         <CardDescription>
-          Create temporary, read-only access to the diagnostics API. Grants are
-          separate from application settings and are never saved with them.
+          A diagnostic grant gives read-only access to every diagnostics
+          capability, including stored content. It does not expire and stays
+          valid until it is revoked, whatever happens to your session or
+          account. Each administrator has at most one grant.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -233,100 +180,118 @@ export function DiagnosticAccess({
             tone="info"
             title="Diagnostics is disabled in this environment."
           />
-        ) : !availability.redisConfigured ? (
-          <Notice
-            tone="warning"
-            title="Diagnostic request protection (Redis) is unavailable."
-          >
-            Configure REDIS_URL for this environment; diagnostics has no other
-            grant store.
-          </Notice>
         ) : (
-          <form
-            className="space-y-5"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (valid && !busy) void create();
-            }}
-          >
-            <div className="space-y-2">
-              <FieldLabel htmlFor={`${id}-duration`}>Expires after</FieldLabel>
-              <Select
-                value={duration}
-                disabled={busy}
-                onValueChange={(value) => setDuration(value as Duration)}
+          <>
+            {mine ? (
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button ref={createButton} variant="outline" disabled={busy}>
+                    Replace my grant
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Replace your grant?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      Your current grant stops working immediately and a new one
+                      is shown once.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => void create()}>
+                      Replace
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            ) : (
+              <Button
+                ref={createButton}
+                disabled={busy || grants === null}
+                onClick={() => void create()}
               >
-                <SelectTrigger id={`${id}-duration`} className="sm:w-56">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="15m">15 minutes</SelectItem>
-                  <SelectItem value="1h">1 hour</SelectItem>
-                  <SelectItem value="4h">4 hours</SelectItem>
-                  <SelectItem value="24h">24 hours</SelectItem>
-                  <SelectItem value="7d">1 week (7 days)</SelectItem>
-                  <SelectItem value="30d">1 month (30 days)</SelectItem>
-                  <SelectItem value="never">
-                    No expiry (until revoked)
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <FieldSet className="space-y-3">
-              <FieldLegend className="text-sm font-medium">
-                Metadata capabilities
-              </FieldLegend>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {metadataDefaults.map((name) => (
-                  <div key={name} className="flex items-center gap-2">
-                    <Checkbox
-                      id={`${id}-${name}`}
-                      checked={selected.has(name)}
-                      disabled={busy}
-                      onCheckedChange={(value) => toggle(name, value === true)}
-                    />
-                    <FieldLabel
-                      htmlFor={`${id}-${name}`}
-                      className="font-mono text-xs"
-                    >
-                      {name}
-                    </FieldLabel>
-                  </div>
-                ))}
-              </div>
-            </FieldSet>
-            <FieldSet className="space-y-3">
-              <FieldLegend className="text-sm font-medium">
-                Content capabilities
-              </FieldLegend>
-              <p className="text-xs text-muted-foreground">
-                These return stored prompts, answers, outputs and saved text
-                from any account. Select them only when the investigation needs
-                that content.
-              </p>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {contentCapabilities.map((name) => (
-                  <div key={name} className="flex items-center gap-2">
-                    <Checkbox
-                      id={`${id}-${name}`}
-                      checked={selected.has(name)}
-                      disabled={busy}
-                      onCheckedChange={(value) => toggle(name, value === true)}
-                    />
-                    <FieldLabel
-                      htmlFor={`${id}-${name}`}
-                      className="font-mono text-xs"
-                    >
-                      {name}
-                    </FieldLabel>
-                  </div>
-                ))}
-              </div>
-            </FieldSet>
-            <SubmitButton ref={createButton} pending={busy} disabled={!valid}>
-              Create access
-            </SubmitButton>
-          </form>
+                Create grant
+              </Button>
+            )}
+            <section className="space-y-3">
+              <h3 className="text-sm font-medium">Active grants</h3>
+              {grants === null ? null : grants.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No active grants.
+                </p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Issued by</TableHead>
+                      <TableHead>Grant ID</TableHead>
+                      <TableHead>Created</TableHead>
+                      <TableHead>Last used</TableHead>
+                      <TableHead>
+                        <span className="sr-only">Actions</span>
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {grants.map((grant) => (
+                      <TableRow key={grant.id}>
+                        <TableCell className="break-all" dir="ltr">
+                          {grant.issuerEmail ?? grant.issuerUid}
+                          {grant.mine ? " (you)" : ""}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs" dir="ltr">
+                          {grant.id}
+                        </TableCell>
+                        <TableCell>
+                          <DateLabel value={grant.createdAt} />
+                        </TableCell>
+                        <TableCell>
+                          {grant.lastUsedAt ? (
+                            <DateLabel value={grant.lastUsedAt} />
+                          ) : (
+                            "Never"
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <AlertDialog>
+                            <AlertDialogTrigger asChild>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={busy}
+                              >
+                                Revoke
+                              </Button>
+                            </AlertDialogTrigger>
+                            <AlertDialogContent>
+                              <AlertDialogHeader>
+                                <AlertDialogTitle>
+                                  Revoke this diagnostic grant?
+                                </AlertDialogTitle>
+                                <AlertDialogDescription>
+                                  Requests using this grant stop working
+                                  immediately. This cannot be undone.
+                                </AlertDialogDescription>
+                              </AlertDialogHeader>
+                              <AlertDialogFooter>
+                                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                <AlertDialogAction
+                                  onClick={() => void revoke(grant.id)}
+                                >
+                                  Revoke
+                                </AlertDialogAction>
+                              </AlertDialogFooter>
+                            </AlertDialogContent>
+                          </AlertDialog>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </section>
+          </>
         )}
         {message && (
           <TransientNotice
@@ -355,8 +320,9 @@ export function DiagnosticAccess({
               <DialogHeader>
                 <DialogTitle>Copy diagnostic access</DialogTitle>
                 <DialogDescription>
-                  Copy this string and paste it into the chat. It is shown only
-                  once. If you lose it, revoke this grant and create another.
+                  Save this string in your diagnostic access file or paste it
+                  into the chat. It is shown only once. If you lose it, replace
+                  your grant.
                 </DialogDescription>
               </DialogHeader>
               <FieldLabel htmlFor={`${id}-access`}>
@@ -398,88 +364,6 @@ export function DiagnosticAccess({
               </p>
             </DialogContent>
           </Dialog>
-        )}
-        {ready && (
-          <section className="space-y-2">
-            <h3 className="text-sm font-medium">Your active grants</h3>
-            {grants === null ? null : grants.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No active grants.</p>
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Grant ID</TableHead>
-                    <TableHead>Capabilities</TableHead>
-                    <TableHead>Expires</TableHead>
-                    <TableHead>
-                      <span className="sr-only">Actions</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {grants.map((grant) => (
-                    <TableRow key={grant.id}>
-                      <TableCell className="font-mono text-xs" dir="ltr">
-                        {grant.id}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex max-w-md flex-wrap gap-1">
-                          {grant.capabilities.map((name) => (
-                            <Badge
-                              key={name}
-                              variant={
-                                diagnosticCapabilities[name] === "content"
-                                  ? "destructive"
-                                  : "secondary"
-                              }
-                              className="font-mono"
-                            >
-                              {name}
-                            </Badge>
-                          ))}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {grantNeverExpires(grant.expiresAt) ? (
-                          "Never"
-                        ) : (
-                          <DateLabel value={grant.expiresAt} />
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <AlertDialog>
-                          <AlertDialogTrigger asChild>
-                            <Button variant="outline" size="sm" disabled={busy}>
-                              Revoke
-                            </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>
-                                Revoke diagnostic access?
-                              </AlertDialogTitle>
-                              <AlertDialogDescription>
-                                Requests using this grant stop working
-                                immediately. This cannot be undone.
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>Cancel</AlertDialogCancel>
-                              <AlertDialogAction
-                                onClick={() => void revoke(grant.id)}
-                              >
-                                Revoke
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </section>
         )}
       </CardContent>
     </Card>

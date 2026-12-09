@@ -44,7 +44,8 @@ class ReleaseSettingsTests(unittest.TestCase):
                 validate_settings({'DIAGNOSTICS_ENABLED': value}, 'staging')
         for settings in [{}, {'MONGODB_URI': 'canary'}, {'DIAGNOSTICS_ENABLED': 'true', 'APP_ORIGIN': 'https://other.test'}]:
             with self.assertRaises(ValueError): validate_settings(settings, 'staging')
-        with self.assertRaises(ValueError): validate_settings({'DIAGNOSTICS_ENABLED': 'true'}, 'production')
+        # Production can turn diagnostics on; it stays off by default (#91).
+        self.assertEqual(validate_settings({'DIAGNOSTICS_ENABLED': 'true'}, 'production'), {'DIAGNOSTICS_ENABLED': 'true'})
 
     def test_request_binds_required_controller_capabilities(self):
         request = json.loads(subprocess.check_output([sys.executable, str(REPO / 'scripts/deploy/dispatch-request.py'),

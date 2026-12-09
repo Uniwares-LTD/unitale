@@ -51,18 +51,18 @@ test("invalid or private image settings and production enablement fail closed", 
       "staging",
     ),
   );
-  assert.throws(() =>
+  // Production can turn diagnostics on; it stays off by default (#91).
+  assert.deepEqual(
     selectRuntimeSettings(
       { ...settings, production: { DIAGNOSTICS_ENABLED: "true" } },
       "production",
     ),
+    { DIAGNOSTICS_ENABLED: "true" },
   );
-  assert.throws(() =>
-    applyRuntimeSettings(settings, {
-      APP_ENV: "production",
-      DIAGNOSTICS_ENABLED: "true",
-    }),
-  );
+  // The image's setting wins over a stray process value.
+  const env = { APP_ENV: "production", DIAGNOSTICS_ENABLED: "true" };
+  applyRuntimeSettings(settings, env);
+  assert.equal(env.DIAGNOSTICS_ENABLED, "false");
   assert.throws(() => selectRuntimeSettings(settings, "unknown"));
 });
 

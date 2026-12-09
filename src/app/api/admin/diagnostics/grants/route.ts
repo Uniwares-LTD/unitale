@@ -5,20 +5,17 @@ import {
   issueGrant,
   withdrawGrant,
 } from "@/lib/server/diagnostics/service";
-import { z } from "zod";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // endpoint() applies session, origin/CSRF and request limits; the service
-// enforces current administrator role for changes.
+// enforces current administrator role.
 export async function GET(request: Request) {
   return endpoint(request, async () => json(await currentGrants()));
 }
 export async function POST(request: Request) {
-  return endpoint(request, async () =>
-    json(await issueGrant(await readJson(request, z.unknown(), 4096)), 201),
-  );
+  return endpoint(request, async () => json(await issueGrant(), 201));
 }
 export async function DELETE(request: Request) {
   return endpoint(request, async () => {

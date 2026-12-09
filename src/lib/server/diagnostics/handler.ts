@@ -6,18 +6,13 @@ import { AppError } from "../../auth-policy";
 import { readText } from "../../upload-body";
 import type { DiagnosticsConfig } from "../../config/diagnostics";
 import { diagnosticRequestSchema } from "../../contracts/diagnostics";
-import {
-  authenticateOperator,
-  DiagnosticRateError,
-  type IdentityUser,
-} from "./authenticate";
+import { authenticateOperator } from "./authenticate";
 import { readCursor, signCursor } from "./cursor";
 import type {
   AccessTarget,
   CapabilityDefinition,
   DiagnosticContext,
 } from "./context";
-import type { GrantStore } from "./grant-store";
 import { writeAccessRecord } from "./access-log";
 
 export const REQUEST_LIMIT = 16 * 1024;
@@ -29,8 +24,8 @@ const AUDIT_RESERVE_MS = 1500;
 export type DiagnosticsDependencies = {
   config: DiagnosticsConfig;
   db: () => Db;
-  /** Throws when required grant-storage or request-protection dependencies are unavailable. */
-  store: () => Promise<GrantStore>;
+  /** Grants are stored per project environment. */
+  scope: string;
   identity: {
     getUser(uid: string): Promise<UserRecord | null>;
     getUserByEmail(email: string): Promise<UserRecord | null>;
@@ -101,9 +96,6 @@ export async function handleDiagnostics(
       failure.status,
       { error: { code: failure.code, message: failure.message } },
       {
-        ...(failure instanceof DiagnosticRateError
-          ? { "Retry-After": String(failure.retryAfter) }
-          : {}),
         ...(failure.status === 401
           ? { "WWW-Authenticate": 'Bearer realm="diagnostics"' }
           : {}),
@@ -113,37 +105,17 @@ export async function handleDiagnostics(
   if (!deps.config.enabled) return error(fail("NOT_FOUND", "Not found.", 404));
   if (request.method !== "POST")
     return error(fail("METHOD_NOT_ALLOWED", "Use POST.", 405));
-  if (!deps.config.redisUrl)
-    return error(
-      fail(
-        "DIAGNOSTICS_REDIS_UNAVAILABLE",
-        "Diagnostics requires Redis. Configure REDIS_URL.",
-        503,
-      ),
-    );
 
   let db: Db;
   let operator;
   try {
     db = deps.db();
-    const database = db;
     operator = await withinDeadline(
-      (async () => {
-        const store = await deps.store().catch(() => {
-          throw fail(
-            "DIAGNOSTICS_REDIS_UNAVAILABLE",
-            "Diagnostic access storage is unavailable.",
-            503,
-          );
-        });
-        return authenticateOperator(request.headers.get("authorization"), {
-          db: database,
-          store,
-          now,
-          getUser: async (uid): Promise<IdentityUser | null> =>
-            deps.identity.getUser(uid),
-        });
-      })(),
+      authenticateOperator(request.headers.get("authorization"), {
+        db,
+        scope: deps.scope,
+        now,
+      }),
     );
   } catch (failure) {
     return error(
@@ -198,12 +170,6 @@ export async function handleDiagnostics(
     capability = parsed.data.capability;
     if (!Object.hasOwn(deps.registry, capability))
       throw fail("UNKNOWN_CAPABILITY", "Unknown capability.", 400);
-    if (!operator.capabilities.has(capability))
-      throw fail(
-        "CAPABILITY_NOT_GRANTED",
-        "This grant does not permit that capability.",
-        403,
-      );
     definition = deps.registry[capability];
     const payload = definition.input.safeParse(parsed.data.payload);
     if (!payload.success)
@@ -226,14 +192,7 @@ export async function handleDiagnostics(
     () => controller.abort(),
     Math.max(1, remaining(AUDIT_RESERVE_MS)),
   );
-  const cursorScope = (criteria: unknown) => ({
-    key: operator.cursorKey,
-    grantId: operator.grantId,
-    capability,
-    criteria,
-    grantExpiresAt: operator.expiresAt,
-    now: now(),
-  });
+  const cursorScope = (criteria: unknown) => ({ capability, criteria });
   const context: DiagnosticContext = {
     db,
     operator,
