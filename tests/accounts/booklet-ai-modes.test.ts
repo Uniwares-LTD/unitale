@@ -45,6 +45,7 @@ import {
   grantCredits,
 } from "../../src/lib/server/store/credits";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
+import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
 import example from "../../docs/features/booklet-generation/model-document-example.json";
 
 const owner = "owner";
@@ -659,6 +660,8 @@ test("the same journey works in all four modes through the real tools", async (t
     run: () => Promise<T>,
   ) => {
     environmentAfterSignIn = value;
+    // The switch happens in the account lookup, which is otherwise cached.
+    clearWorkerAccountCache();
     try {
       return await run();
     } finally {
