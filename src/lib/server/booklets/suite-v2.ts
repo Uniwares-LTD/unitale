@@ -103,14 +103,18 @@ export async function readBookletSuiteV2(
   db: Db,
   production: ProductionV2,
   job: AiJob,
+  // Reports the policy read alone, so its share of the suite time is measurable (#64).
+  timed?: (ms: number) => void,
 ) {
   const run = job.run!;
+  const started = performance.now();
   const row = await db.collection("bookletWorkflowPolicies").findOne({
     profileId: production.creativeConfigSnapshot.executionProfileId,
     profileRevision: production.creativeConfigSnapshot.executionProfileRevision,
     orchestratorId: run.orchestrator.id,
     configurationRevision: run.configurationRevision,
   });
+  timed?.(performance.now() - started);
   if (!row || !run.orchestrator.workflowId)
     throw bookletConflict("Configured booklet suite is unavailable.");
   const suite = validateBookletSuiteV2(row.suite, {

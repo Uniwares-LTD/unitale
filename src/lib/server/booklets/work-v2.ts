@@ -141,9 +141,16 @@ export async function registerBookletWorkV2(
   const repo = bookletRepositoryV2(db, actor, undefined, {
     atomicMutations: true,
   });
+  const p = await repo.getProduction(productionId);
   const value = registration.parse(
-    await completeSources(raw, (revisionId) =>
-      repo.getRevision(productionId, revisionId),
+    await completeSources(
+      await completeRequest(raw, p, (assetId, sha256) =>
+        db.collection<{ _id: string; bytes?: number }>("bookletAssets").findOne(
+          { _id: assetId, ownerId: actor.uid, state: "ready", originalAssetId: null, sha256 } as never,
+          { projection: { bytes: 1 } },
+        ),
+      ),
+      (revisionId) => repo.getRevision(productionId, revisionId),
     ),
   );
   const request = value.childRequest;
@@ -223,7 +230,6 @@ export async function registerBookletWorkV2(
     throw bookletConflict(
       "Child request hash differs from its actual payload.",
     );
-  const p = await repo.getProduction(productionId);
   if (p.lifecycleState !== "in-progress")
     throw bookletConflict("Child work requires an admitted production.");
   async function requirePreparation(raw: unknown, targets: string[]) {
@@ -278,7 +284,9 @@ export async function registerBookletWorkV2(
       ...new Set(reviewScopes.flatMap((scope) => scope.targetIds)),
     ].sort();
     if (fingerprint(requested) !== fingerprint([...value.targets].sort()))
-      throw bookletConflict("Review scope differs from registered targets.");
+      throw bookletConflict(
+        "Review scope differs from registered targets: registration.targets must be exactly the IDs in items[].input.targetIds.",
+      );
     for (const scope of reviewScopes) {
       if (
         scope.referencePositions.some(
@@ -472,6 +480,24 @@ export async function registerBookletWorkV2(
         "Child subject escapes the registered artifact scope.",
       );
   }
+  // Name the input a specialist would otherwise fail on after dispatch (#64).
+  const requiredInput: Record<string, string> = {
+    "page-composer:compose": "pageIds",
+    "art-director:character_spec": "descriptionRevisionId",
+    "art-director:location_spec": "descriptionRevisionId",
+  };
+  const needed = requiredInput[request.service + ":" + request.operation];
+  if (needed && request.items.some((item) => {
+    const supplied = item.input[needed];
+    return needed === "pageIds"
+      ? !Array.isArray(supplied) || !supplied.length
+      : typeof supplied !== "string" || !supplied;
+  }))
+    throw bookletConflict(
+      needed === "pageIds"
+        ? "compose needs items[].input.pageIds: the page subject IDs to compose."
+        : request.operation + " needs items[].input.descriptionRevisionId: the revisionId of the description source it cites.",
+    );
   const actionKey = fingerprint({
     productionId,
     funding: p.revisionChargeId ?? "platform",
@@ -522,6 +548,59 @@ export async function registerBookletWorkV2(
   });
   // The completed request is what the Manager dispatches, unchanged, under this hash.
   return { ...receipt, requestHash, childRequest: request };
+}
+
+/** Fill what the app already knows, so the Manager model need not supply it (#64):
+ * empty references and constraints, package limits for the operations whose
+ * specialists read them, original byte counts, and a review's registered targets.
+ * Supplied values are kept and still checked. The completed request is hashed. */
+async function completeRequest(
+  raw: unknown,
+  p: Awaited<ReturnType<ReturnType<typeof bookletRepositoryV2>["getProduction"]>>,
+  readAsset: (assetId: string, sha256: string) => Promise<{ bytes?: number } | null>,
+) {
+  const record = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === "object" && !Array.isArray(value);
+  if (!record(raw) || !record(raw.childRequest)) return raw;
+  const child: Record<string, unknown> = { ...raw.childRequest };
+  child.references ??= [];
+  child.constraints ??= {};
+  // A caller that sends its own requestHash has hashed a complete payload: leave it as sent.
+  const complete = raw.requestHash !== undefined;
+  if (!complete && record(child.constraints)) {
+    const pack = p.creativeConfigSnapshot;
+    const known: Record<string, Record<string, unknown>> = {
+      "story-planner:cast": { maxCharacters: pack.maxCharacters },
+      "story-planner:locations": { maxLocations: pack.maxLocations },
+      "page-composer:paginate": {
+        canvas: pack.canvas,
+        direction: p.brief.language.direction,
+        storyPages: pack.storyPages,
+        includeCover: pack.includeCover,
+        maxPanelsPerPage: pack.maxPanelsPerPage,
+      },
+    };
+    child.constraints = {
+      ...known[String(child.service) + ":" + String(child.operation)],
+      ...child.constraints,
+    };
+  }
+  if (!complete && Array.isArray(child.references))
+    child.references = await Promise.all(
+      child.references.map(async (ref: unknown) => {
+        if (!record(ref) || ref.bytes !== undefined ||
+          typeof ref.assetId !== "string" || typeof ref.sha256 !== "string")
+          return ref;
+        const asset = await readAsset(ref.assetId, ref.sha256);
+        return typeof asset?.bytes === "number" ? { ...ref, bytes: asset.bytes } : ref;
+      }),
+    );
+  let targets = raw.targets;
+  if (targets === undefined && child.service === "quality-reviewer" && Array.isArray(child.items))
+    targets = [...new Set(child.items.flatMap((item: unknown) =>
+      record(item) && record(item.input) && Array.isArray(item.input.targetIds)
+        ? item.input.targetIds : []))];
+  return { ...raw, childRequest: child, ...(targets === undefined ? {} : { targets }) };
 }
 
 /** Fill each cited source without content from its stored immutable revision, so the

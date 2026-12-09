@@ -73,6 +73,8 @@ workflow:
                 if r.get("intent") not in ("create", "revise") or not r.get("invocationId") or not r.get("callId"):
                     raise ValueError("Invocation identity and intent required")
                 items = r.get("items", [])
+                if not isinstance(items, list) or any(not isinstance(i, dict) or not i.get("itemId") for i in items):
+                    raise ValueError("Request items must be objects with an itemId")
                 ids = [i["itemId"] for i in items]
                 if not 1 <= len(ids) <= 16 or len(set(ids)) != len(ids):
                     raise ValueError("Unique explicit item scope required; maximum batch 16")
@@ -94,9 +96,21 @@ workflow:
                     if ref.get("bytes", 0) > 8388608:
                         raise ValueError("Original capacity exceeded")
                 for s in r.get("sources", []):
-                    if not all(s.get(k) for k in ("artifactId", "revisionId", "contentHash")) or "content" not in s:
+                    if not isinstance(s, dict) or not all(s.get(k) for k in ("artifactId", "revisionId", "contentHash")) or "content" not in s:
                         raise ValueError("Immutable source and content required")
-                pass
+                kinds = [s["content"].get("kind") for s in r.get("sources", []) if isinstance(s["content"], dict)]
+                if r["operation"] == "paginate":
+                    constraints = r.get("constraints") if isinstance(r.get("constraints"), dict) else {}
+                    missing = [k for k in ("canvas", "direction", "storyPages", "includeCover", "maxPanelsPerPage") if k not in constraints]
+                    if missing:
+                        raise ValueError("Request constraints." + ", constraints.".join(missing) + " required for paginate")
+                    if kinds.count("manuscript") != 1:
+                        raise ValueError("One selected manuscript required in sources for paginate")
+                else:
+                    if kinds.count("book-layout") != 1:
+                        raise ValueError("One selected layout required in sources for compose")
+                    if any(not isinstance(item["input"].get("pageIds"), list) or not item["input"]["pageIds"] for item in items):
+                        raise ValueError("Request items[].input.pageIds is required for compose")
                 if execution_ready != "true":
                     raise ValueError("Activation pending: E1-E4 must pass before model execution")
                 return {"request": request}
@@ -157,9 +171,16 @@ workflow:
                 Honor package counts, including zero optional characters or locations. No fixed persona, character, location, expression, page or panel counts.
                 For revise, change only the explicit target and feedback scope, preserving unrelated baseline facts. Advisory preferences alone do not authorize repeated regeneration.
                 Return exactly one result item for each requested itemId. Missing facts return needs_input and limitations. Never put null inside required text or arrays.
-                paginate: Plan exactly package.storyPages story pages and one first cover only when includeCover is true. Use the exact package canvas and reading direction, with at most maxPanelsPerPage ordered panels per page. Route every manuscript text code point exactly once, preserving Unicode, whitespace, text IDs and speakers; offsets count Unicode code points. Only title and credit text may appear on a cover. Preserve manuscript unit IDs and explicit noText for panels without lettering. Safe regions use normalized top-left coordinates and must fit the canvas. Choose panel counts for this story, not a fixed persona. New dialogue or edits to manuscript words require upstream manuscript revision, never silent rewriting.
+                paginate: Plan exactly constraints.storyPages story pages and one first cover only when constraints.includeCover is true. Use the exact package canvas and reading direction, with at most constraints.maxPanelsPerPage ordered panels per page. Route every manuscript text code point exactly once, preserving Unicode, whitespace, text IDs and speakers; offsets count Unicode code points. Only title and credit text may appear on a cover. Preserve manuscript unit IDs and explicit noText for panels without lettering. Safe regions use normalized top-left coordinates and must fit the canvas. Choose panel counts for this story, not a fixed persona. New dialogue or edits to manuscript words require upstream manuscript revision, never silent rewriting.
                 compose: Author exactly one page-spec for each explicitly requested pageId and no other page. Preserve the selected immutable layout, style, exact panel order and every routed lettering span, including text IDs, speakers, Unicode and whitespace. Develop composition, action, emotional beats and native typography using supplied descriptions and continuity. Panels without routed lettering remain noText. Do not move words between panels, add dialogue or claim pixels. Required new words must return needs_input for upstream manuscript revision.
-                Return items with itemId/status/proposals/limitations. Each proposal has kind, subjectId, and a structured content object. Use the operation content fields described above. Individual descriptions contain name, subjectKind, description, establishedFacts and continuityConstraints. A roster contains subjectIds. Manuscript contains ordered units with id/action/subjects/texts; each text has id/kind/text and optional speaker. Layout/page content preserves ordered panels and lettering. Every successful proposal has the appropriate artifact kind.
+                Output contract, checked by workflow code; an item that breaks a rule is returned as failed, so follow it exactly.
+                Return items with itemId, status, proposals and limitations. A succeeded item has at least one proposal. A needs_input or failed item has no proposals and says why in limitations.
+                Each proposal has kind, subjectId and content: the content object as one JSON-encoded string. proposal.subjectId is the ID of the subject that owns the content, never an artifact ID or a revision ID. When the request item has targetId or targetIds, use that ID.
+                Every id you author (new subject keys, beat, unit, text, panel and page ids) is a string of 1-128 letters, digits, "_", ".", ":" or "-" that starts with a letter or digit: never a number, a name with spaces or non-Latin text. Copy supplied IDs unchanged.
+                Omit an optional field instead of writing null. Content may carry extra descriptive keys beside the required ones unless a rule says otherwise.
+                Content by operation:
+                paginate: one proposal, kind "book-layout", subjectId the book subject. content {canvas, direction, pages}: canvas and direction are copied unchanged from constraints.canvas and constraints.direction ("ltr" or "rtl"). pages is the ordered array of {id, role, panels}: role is "cover" or "story"; when item.input.pages is supplied, use exactly those page ids and roles, otherwise author unique page ids. Each page has 1 to constraints.maxPanelsPerPage panels {id, noText, lettering}, with panel ids unique within the page; noText is true exactly when lettering is []. Each lettering entry is a span {textId, start, end, text, kind, speaker}: textId is the manuscript text's id; start is inclusive and end exclusive, counted in Unicode code points of that manuscript text, with start < end; text is exactly that slice; kind is copied from the manuscript text; speaker is copied when the manuscript text has one and omitted otherwise. Spans follow manuscript text order, a text is finished before the next begins, and the spans of one text cover it from 0 to its length with no gap or overlap. A manuscript text with kind "title" or "credit" goes on the cover when there is one; no other kind may.
+                compose: for each ID in item.input.pageIds one proposal, kind "page-spec", subjectId that pageId. content {pageId, panels}: panels are the selected layout page's panels in the same order, each keeping its id, noText and lettering array exactly as in the layout (same spans, same keys, nothing added inside a span). Put composition, action, emotion and typography in other panel keys or other content keys.
             - id: input
               role: user
               text: "{{#validate.request#}}"
@@ -230,8 +251,148 @@ workflow:
           selected: false
           code_language: python3
           code: |
-            REQUIRED = {"concept":["title","premise","audience","tone","constraints"],"outline":["summary","beats"],"cast":["characters","roster"],"locations":["locations","roster"],"write":["units"],"reconcile_characters":["characters"],"reconcile_locations":["locations"],"style":["direction","letteringDirection","exclusions"],"sample_spec":["purpose","requiredFeatures","style"],"character_spec":["purpose","requiredFeatures","style"],"location_spec":["purpose","requiredFeatures","style"],"paginate":["pages","canvas","direction"],"compose":["pageId","panels"]}
-            import json
+            KINDS = {"paginate":["book-layout"],"compose":["page-spec"]}
+            FIELDS = {"book-layout":["pages","canvas","direction"],"page-spec":["pageId","panels"]}
+            PAGINATE = ("canvas", "direction", "storyPages", "includeCover", "maxPanelsPerPage")
+            def panels(rows):
+                unique_ids(rows, "panel")
+                for panel in rows:
+                    need(isinstance(panel.get("lettering"), list) and type(panel.get("noText")) is bool, "every panel needs a lettering array and a boolean noText")
+                    need(panel["noText"] == (not panel["lettering"]), "noText is true exactly when lettering is empty")
+                    for span in panel["lettering"]:
+                        need(isinstance(span, dict), "a lettering span must be an object")
+                        drop_null(span, "speaker")
+                        need(is_id(span.get("textId")) and isinstance(span.get("kind"), str) and span["kind"] and isinstance(span.get("text"), str), "a span needs textId, kind and text")
+                        need(type(span.get("start")) is int and type(span.get("end")) is int and 0 <= span["start"] <= span["end"] and len(span["text"]) == span["end"] - span["start"], "span start/end must be code-point offsets of its text, end exclusive")
+                        need("speaker" not in span or is_id(span["speaker"]), "span.speaker must be a subject ID, or be omitted")
+            def shape(r, c):
+                if c["kind"] == "page-spec":
+                    need(is_id(c["pageId"]), "page-spec.pageId must be a page ID")
+                    panels(c["panels"])
+                    return
+                canvas = c["canvas"]
+                need(isinstance(canvas, dict) and all(type(canvas.get(k)) is int and canvas[k] > 0 for k in ("width", "height")), "layout.canvas needs positive whole width and height")
+                need(c["direction"] in ("ltr", "rtl"), "layout.direction must be ltr or rtl")
+                unique_ids(c["pages"], "page")
+                for page in c["pages"]:
+                    need(page.get("role") in ("cover", "story"), "page.role must be cover or story")
+                    panels(page.get("panels"))
+            def prepare(r):
+                sources = [s["content"] for s in r.get("sources", []) if isinstance(s["content"], dict)]
+                if r["operation"] == "paginate":
+                    constraints = r.get("constraints") or {}
+                    missing = [k for k in PAGINATE if k not in constraints]
+                    if missing:
+                        raise ValueError("Request constraints." + ", constraints.".join(missing) + " required for paginate")
+                    manuscript = [s for s in sources if s.get("kind") == "manuscript"]
+                    if len(manuscript) != 1:
+                        raise ValueError("One selected manuscript required")
+                    return {t["id"]: t for u in manuscript[0]["units"] for t in u["texts"]}
+                layouts = [s for s in sources if s.get("kind") == "book-layout"]
+                if len(layouts) != 1:
+                    raise ValueError("One selected layout required")
+                pages = {p["id"]: p for p in layouts[0]["pages"]}
+                for item in r["items"]:
+                    wanted = item["input"].get("pageIds")
+                    if not isinstance(wanted, list) or not wanted or any(p not in pages for p in wanted):
+                        raise ValueError("Request items[].input.pageIds must list page IDs of the selected layout for compose")
+                return pages
+            def check(r, want, i, scope):
+                if r["operation"] == "compose":
+                    wanted = want["input"]["pageIds"]
+                    proposals = i["proposals"]
+                    need(len(proposals) == len(wanted) and {p["content"]["pageId"] for p in proposals} == set(wanted), "return exactly one page-spec for each requested pageId and no other page")
+                    for proposal in proposals:
+                        page = proposal["content"]
+                        need(proposal["subjectId"] == page["pageId"], "a page-spec's subjectId is its pageId")
+                        baseline = scope[page["pageId"]]["panels"]
+                        need(len(page["panels"]) == len(baseline), "the page-spec must keep the layout's panels, in order")
+                        for mine, theirs in zip(page["panels"], baseline):
+                            same = {**theirs, "lettering": [{k: v for k, v in span.items() if not (k == "speaker" and v is None)} for span in theirs["lettering"]]}
+                            need(all(mine[k] == same[k] for k in ("id", "lettering", "noText")), "Composer changed immutable text/layout: copy each panel's id, lettering and noText unchanged")
+                    return
+                texts, constraints = scope, r["constraints"]
+                need(len(i["proposals"]) == 1, "paginate returns exactly one book-layout per item")
+                layout = i["proposals"][0]["content"]
+                pages = layout["pages"]
+                need(layout["canvas"] == constraints["canvas"] and layout["direction"] == constraints["direction"], "copy constraints.canvas and constraints.direction unchanged")
+                need(len([p for p in pages if p["role"] == "story"]) == constraints["storyPages"] and len([p for p in pages if p["role"] == "cover"]) == int(constraints["includeCover"]), "the layout needs exactly storyPages story pages and one cover only when includeCover is true")
+                supplied = want["input"].get("pages")
+                if isinstance(supplied, list) and supplied:
+                    need(sorted((p["id"], p["role"]) for p in pages) == sorted((str(p.get("id")), str(p.get("role"))) for p in supplied if isinstance(p, dict)), "use exactly the supplied input.pages ids and roles")
+                coverage = {key: [] for key in texts}
+                order = []
+                for page in pages:
+                    need(1 <= len(page["panels"]) <= constraints["maxPanelsPerPage"], "every page needs 1 to maxPanelsPerPage panels")
+                    for panel in page["panels"]:
+                        for span in panel["lettering"]:
+                            need(span["textId"] in texts, "span.textId " + span["textId"] + " is not a manuscript text ID")
+                            t = texts[span["textId"]]
+                            begin, end = span["start"], span["end"]
+                            need(0 <= begin < end <= len(t["text"]), "Invalid code-point range for text " + t["id"])
+                            need(span["text"] == t["text"][begin:end] and span["kind"] == t["kind"] and span.get("speaker") == t.get("speaker"), "Exact lettering/kind/speaker changed for text " + t["id"] + ": copy them from the manuscript text")
+                            need(page["role"] != "cover" or t["kind"] in ("title", "credit"), "only title and credit text may appear on a cover")
+                            coverage[t["id"]].append((begin, end))
+                            if not order or order[-1] != t["id"]:
+                                order.append(t["id"])
+                need(order == list(texts), "route the manuscript texts in manuscript order, each one whole before the next")
+                for key, spans in coverage.items():
+                    cursor = 0
+                    for begin, end in spans:
+                        need(begin == cursor, "Missing/duplicated/reordered text " + key)
+                        cursor = end
+                    need(cursor == len(texts[key]["text"]), "Incomplete lettering coverage of text " + key)
+            def identify(want, p):
+                pass
+            import json, re
+            ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+            class Contract(Exception):
+                # A rule the model's output broke. The item is returned as failed with the rule,
+                # instead of raising and ending the Manager's run (#64, child run c0296478).
+                pass
+            def need(ok, rule):
+                if not ok:
+                    raise Contract(rule)
+            def is_id(value):
+                return isinstance(value, str) and ID.fullmatch(value) is not None
+            def strings(content, keys, where):
+                for key in keys:
+                    need(isinstance(content.get(key), str), where + "." + key + " must be a string")
+            def string_list(value, where):
+                need(isinstance(value, list) and all(isinstance(x, str) for x in value), where + " must be an array of strings")
+            def unique_ids(rows, what):
+                need(isinstance(rows, list) and all(isinstance(x, dict) and is_id(x.get("id")) for x in rows), "every " + what + " needs a valid string id")
+                need(len({x["id"] for x in rows}) == len(rows), "duplicate " + what + " id")
+            def statements(value, where):
+                need(isinstance(value, list) and all(isinstance(x, str) or (isinstance(x, dict) and isinstance(x.get("statement"), str)) for x in value), where + " entries must be strings or {statement} objects")
+            def drop_null(row, key):
+                if isinstance(row, dict) and key in row and row[key] is None:
+                    del row[key]
+            def fail(item, rule):
+                item["status"] = "failed"
+                item["proposals"] = []
+                item["limitations"] = ["contract: " + str(rule)[:200]]
+            def decode(r, want, p):
+                need(isinstance(p, dict), "a proposal must be an object")
+                if isinstance(p.get("content"), str):
+                    try:
+                        p["content"] = json.loads(p["content"])
+                    except ValueError:
+                        raise Contract("proposal content must be one JSON object")
+                need(isinstance(p.get("content"), dict), "proposal content must be one JSON object")
+                need(isinstance(p.get("kind"), str) and p["kind"] in KINDS[r["operation"]], "proposal kind must be " + " or ".join(KINDS[r["operation"]]) + " for " + r["operation"])
+                need(is_id(p.get("subjectId")), "proposal.subjectId must be a valid subject ID")
+                kind = p["kind"]
+                if kind != "assessment":
+                    # An assessment is recorded exactly as packed and carries no kind of its own.
+                    need(p["content"].get("kind", kind) == kind, "content.kind differs from the proposal kind")
+                    p["content"]["kind"] = kind
+                missing = [k for k in FIELDS[kind] if k not in p["content"]]
+                need(not missing, kind + " content is missing " + ", ".join(missing))
+                if r["intent"] == "revise" and p["subjectId"] not in want.get("targetIds", [want.get("targetId")]):
+                    raise ValueError("Revision escaped target")
+                shape(r, p["content"])
+                p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
             def main(request, response):
                 r = json.loads(request)
                 value = response if isinstance(response, dict) else json.loads(response)
@@ -239,113 +400,26 @@ workflow:
                 expected = {i["itemId"]: i for i in r["items"]}
                 if len(items) != len(expected) or {i.get("itemId") for i in items} != set(expected):
                     raise ValueError("Missing/duplicate/unrequested result item")
-                required = REQUIRED.get(r["operation"], [])
+                scope = prepare(r)
                 for i in items:
                     if i["status"] not in ("succeeded", "needs_input", "failed"):
                         raise ValueError("Unsupported item status")
-                    proposals = i.get("proposals", [])
-                    if (i["status"] == "succeeded") != bool(proposals):
-                        raise ValueError("Success requires proposals; failed/missing input cannot invent proposals")
-                    for p in proposals:
-                        if isinstance(p.get("content"), str):
-                            p["content"] = json.loads(p["content"])
-                        if not p.get("kind") or not p.get("subjectId") or not isinstance(p.get("content"), dict):
-                            raise ValueError("Typed identified content required")
-                        kind = p["kind"]
-                        allowed_kinds = {"concept": ["concept"], "outline": ["outline"], "cast": ["description", "roster"], "locations": ["description", "roster"], "write": ["manuscript"], "reconcile_characters": ["description"], "reconcile_locations": ["description"], "style": ["style"], "sample_spec": ["image-spec"], "character_spec": ["image-spec"], "location_spec": ["image-spec"], "paginate": ["book-layout"], "compose": ["page-spec"]}
-                        if kind not in allowed_kinds[r["operation"]] or p["content"].get("kind", kind) != kind:
-                            raise ValueError("Wrong artifact kind")
-                        p["content"]["kind"] = kind
-                        fields = required
-                        if kind == "description":
-                            fields = ["name", "subjectKind", "description", "establishedFacts", "continuityConstraints"]
-                            wanted = "character" if r["operation"] in ("cast", "reconcile_characters") else "location"
-                            if p["content"].get("subjectKind") != wanted:
-                                raise ValueError("Wrong subject kind")
-                        elif kind == "roster":
-                            fields = ["subjectIds"]
-                        if any(k not in p["content"] for k in fields):
-                            raise ValueError("Operation content incomplete")
-                        if r["intent"] == "revise" and p["subjectId"] not in expected[i["itemId"]].get("targetIds", [expected[i["itemId"]].get("targetId")]):
-                            raise ValueError("Revision escaped target")
-                        p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
-                if r["operation"] == "paginate":
-                    manuscript = [s["content"] for s in r.get("sources", []) if s["content"].get("kind") == "manuscript"]
-                    if len(manuscript) != 1:
-                        raise ValueError("One selected manuscript required")
-                    texts = {t["id"]: t for u in manuscript[0]["units"] for t in u["texts"]}
-                    for i in items:
-                        if i["status"] != "succeeded":
-                            continue
-                        for proposal in i["proposals"]:
-                            layout = proposal["content"]
-                            constraints = r["constraints"]
-                            pages = layout["pages"]
-                            if layout["canvas"] != constraints["canvas"] or layout["direction"] != constraints["direction"]:
-                                raise ValueError("Product canvas/reading order mismatch")
-                            if len([p for p in pages if p["role"] == "story"]) != constraints["storyPages"] or len([p for p in pages if p["role"] == "cover"]) != int(constraints["includeCover"]):
-                                raise ValueError("Product page count mismatch")
-                            coverage = {key: [] for key in texts}
-                            order = []
-                            seen = set()
-                            for page in pages:
-                                if page.get("role") not in ("story", "cover"):
-                                    raise ValueError("Unsupported page role")
-                                panel_ids = [p["id"] for p in page["panels"]]
-                                if len(set(panel_ids)) != len(panel_ids):
-                                    raise ValueError("Duplicate panel ID")
-                                if page["id"] in seen:
-                                    raise ValueError("Duplicate page ID")
-                                seen.add(page["id"])
-                                if not 1 <= len(page["panels"]) <= constraints["maxPanelsPerPage"]:
-                                    raise ValueError("Panel capacity mismatch")
-                                for panel in page["panels"]:
-                                    lettering = panel["lettering"]
-                                    if panel["noText"] != (not lettering):
-                                        raise ValueError("No-text contradiction")
-                                    for span in lettering:
-                                        t = texts[span["textId"]]
-                                        begin, end = span["start"], span["end"]
-                                        if type(begin) is not int or type(end) is not int or not 0 <= begin < end <= len(t["text"]):
-                                            raise ValueError("Invalid code-point range")
-                                        if span["text"] != t["text"][begin:end] or span.get("kind") != t["kind"] or span.get("speaker") != t.get("speaker"):
-                                            raise ValueError("Exact lettering/kind/speaker changed")
-                                        if page["role"] == "cover" and t["kind"] not in ("title", "credit"):
-                                            raise ValueError("Unrelated story text on cover")
-                                        coverage[t["id"]].append((begin, end))
-                                        if not order or order[-1] != t["id"]:
-                                            order.append(t["id"])
-                            if order != list(texts):
-                                raise ValueError("Manuscript text item order changed")
-                            for key, spans in coverage.items():
-                                cursor = 0
-                                for begin, end in spans:
-                                    if begin != cursor:
-                                        raise ValueError("Missing/duplicated/reordered text")
-                                    cursor = end
-                                if cursor != len(texts[key]["text"]):
-                                    raise ValueError("Incomplete lettering coverage")
-                else:
-                    layouts = [s["content"] for s in r.get("sources", []) if s["content"].get("kind") == "book-layout"]
-                    if len(layouts) != 1:
-                        raise ValueError("One selected layout required")
-                    pages = {p["id"]: p for p in layouts[0]["pages"]}
-                    for i in items:
-                        if i["status"] != "succeeded":
-                            continue
-                        wanted = expected[i["itemId"]]["input"]["pageIds"]
-                        proposals = i["proposals"]
-                        if len(proposals) != len(wanted) or {p["content"]["pageId"] for p in proposals} != set(wanted):
-                            raise ValueError("Missing/extra composed page")
-                        for proposal in proposals:
-                            page = proposal["content"]
-                            baseline = pages[page["pageId"]]["panels"]
-                            if len(page["panels"]) != len(baseline):
-                                raise ValueError("Panel scope changed")
-                            for p, b in zip(page["panels"], baseline):
-                                if any(p[k] != b[k] for k in ("id", "lettering", "noText")):
-                                    raise ValueError("Composer changed immutable text/layout")
-
+                    if i["status"] != "succeeded":
+                        # Only a succeeded item carries proposals; keep the model's own explanation.
+                        if i.get("proposals"):
+                            i["limitations"] = [x for x in (i.get("limitations") or []) if isinstance(x, str)] + ["contract: proposals ignored because the item status is " + i["status"]]
+                        i["proposals"] = []
+                        continue
+                    try:
+                        need(isinstance(i.get("proposals"), list) and i["proposals"], "a succeeded item needs at least one proposal")
+                        for p in i["proposals"]:
+                            identify(expected[i["itemId"]], p)
+                            decode(r, expected[i["itemId"]], p)
+                        check(r, expected[i["itemId"]], i, scope)
+                    except Contract as broken:
+                        fail(i, broken)
+                    except (KeyError, TypeError, AttributeError, IndexError) as broken:
+                        fail(i, "malformed content (" + type(broken).__name__ + ": " + str(broken) + ")")
                 statuses = [i["status"] for i in items]
                 status = "succeeded" if all(s == "succeeded" for s in statuses) else ("partial" if "succeeded" in statuses else ("failed" if all(s == "failed" for s in statuses) else "needs_input"))
                 return {"result": json.dumps({"contractVersion": 2, "invocationId": r["invocationId"], "callId": r["callId"], "service": r["service"], "operation": r["operation"], "status": status, "items": items}, ensure_ascii=False)}

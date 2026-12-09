@@ -57,6 +57,41 @@ type Scope = {
   phase: NonNullable<ToolContext["phase"]>;
 };
 
+/** Argument paths and fixed messages of a refused shape, never values. */
+function issuePaths(error: z.ZodError) {
+  return error.issues
+    .slice(0, 4)
+    .map((issue) => (issue.path.length ? issue.path.join(".") + ": " : "") + issue.message)
+    .join("; ")
+    .slice(0, 240);
+}
+
+/** One context work row. A failed row carries the bounded reason it produced no result. */
+function workFact(row: WorkV2 & { resultAvailable: boolean }) {
+  return {
+    callId: row.callId,
+    requestHash: row.requestHash,
+    service: row.service,
+    operation: row.operation,
+    status: row.status,
+    category: row.category,
+    retryable: row.retryable,
+    retryOrdinal: row.retryOrdinal,
+    retryNotBefore: row.retryNotBefore?.toISOString() ?? null,
+    dispatchReady: !row.retryNotBefore || row.retryNotBefore <= new Date(),
+    retryAuthorized: row.retryAuthorization?.consumedByCallId === null,
+    correction: row.correction,
+    correctionRootId: row.correctionRootId,
+    resultAvailable: row.resultAvailable,
+    ...(row.failureReason ? { failureReason: row.failureReason } : {}),
+    document: { kind: "work", id: row.callId },
+    preflight: null as null | {
+      mode: string; targetHash: string; disposition: string; complete: boolean;
+      policyBinding: string; reviewerBinding: string;
+    },
+  };
+}
+
 export function createBookletMcpToolsV2(
   getDb: () => Db = database,
 ): readonly RegisteredTool[] {
@@ -184,9 +219,40 @@ export function createBookletMcpToolsV2(
       "context",
       "Read owned Manager facts and configured suite identity. Follow document references for complete bodies; dispatch remains gated by application safeguards.",
       async (raw, s) => {
-        const { aiModeProtocol } = z
-          .strictObject({ aiModeProtocol: z.literal(1).optional() })
+        const { aiModeProtocol, brief, reviewOf } = z
+          .strictObject({
+            aiModeProtocol: z.literal(1).optional(),
+            // After an action the workflow needs only the checkpoint, the fence and
+            // the pending work row; the full facts follow on the next turn (#64).
+            brief: z.literal(true).optional(),
+            // Resolve acceptanceReview for this revision, whatever lastResult holds.
+            reviewOf: id.optional(),
+          })
           .parse(raw);
+        if (brief) {
+          const pendingCall = z
+            .object({ pending: z.object({ callId: id }) })
+            .safeParse(s.production.checkpoint);
+          const row = pendingCall.success
+            ? await s.db.collection<WorkV2>("bookletWork").findOne({
+                ownerId: s.actor.uid,
+                productionId: s.production._id,
+                callId: pendingCall.data.pending.callId,
+              })
+            : null;
+          return {
+            productionId: s.production._id,
+            version: s.production.version,
+            state: s.production.lifecycleState,
+            checkpointVersion: s.production.checkpointVersion,
+            checkpoint: s.production.checkpoint ?? {},
+            fence: s.production.fenceCounter,
+            brief: true,
+            work: row
+              ? [workFact({ ...row, resultAvailable: row.resultPayload !== undefined })]
+              : [],
+          };
+        }
         // Each section adds its time when it ends, so a timed-out call's record
         // shows which section was still running (#64).
         let lapStarted = performance.now();
@@ -195,7 +261,8 @@ export function createBookletMcpToolsV2(
           s.phase(name, now - lapStarted);
           lapStarted = now;
         };
-        const binding = await readBookletSuiteV2(s.db, s.production, s.job);
+        const binding = await readBookletSuiteV2(s.db, s.production, s.job, (ms) =>
+          s.phase("suiteRead", ms));
         const aiModes = await readAiModes(s.db);
         lap("suite");
         const owned = { ownerId: s.actor.uid, productionId: s.production._id };
@@ -235,6 +302,7 @@ export function createBookletMcpToolsV2(
                 retryAuthorization: 1,
                 correction: 1,
                 correctionRootId: 1,
+                failureReason: 1,
                 resultObservation: 1,
                 resultAvailable: {
                   $ne: [{ $type: "$resultPayload" }, "missing"],
@@ -294,30 +362,7 @@ export function createBookletMcpToolsV2(
           })),
           64,
         );
-        const workFacts = bounded(
-          work.map((row) => ({
-            callId: row.callId,
-            requestHash: row.requestHash,
-            service: row.service,
-            operation: row.operation,
-            status: row.status,
-            category: row.category,
-            retryable: row.retryable,
-            retryOrdinal: row.retryOrdinal,
-            retryNotBefore: row.retryNotBefore?.toISOString() ?? null,
-            dispatchReady: !row.retryNotBefore || row.retryNotBefore <= new Date(),
-            retryAuthorized: row.retryAuthorization?.consumedByCallId === null,
-            correction: row.correction,
-            correctionRootId: row.correctionRootId,
-            resultAvailable: row.resultAvailable,
-            document: { kind: "work", id: row.callId },
-            preflight: null as null | {
-              mode: string; targetHash: string; disposition: string; complete: boolean;
-              policyBinding: string; reviewerBinding: string;
-            },
-          })),
-          16,
-        );
+        const workFacts = bounded(work.map(workFact), 16);
         const assessmentFacts = bounded(
           assessments.map((row) => ({
             ...row.assessment,
@@ -353,24 +398,10 @@ export function createBookletMcpToolsV2(
             s.production._id,
             pendingCallId,
           );
-          const focused = {
-            callId: retained.callId,
-            requestHash: retained.requestHash,
-            service: retained.service,
-            operation: retained.operation,
-            status: retained.status,
-            category: retained.category,
-            retryable: retained.retryable,
-            retryOrdinal: retained.retryOrdinal,
-            retryNotBefore: retained.retryNotBefore?.toISOString() ?? null,
-            dispatchReady: !retained.retryNotBefore || retained.retryNotBefore <= new Date(),
-            retryAuthorized: retained.retryAuthorization?.consumedByCallId === null,
-            correction: retained.correction,
-            correctionRootId: retained.correctionRootId,
+          const focused = workFact({
+            ...retained,
             resultAvailable: retained.resultPayload !== undefined,
-            document: { kind: "work", id: retained.callId },
-            preflight: null,
-          };
+          });
           workFacts.unshift(focused);
           while (
             Buffer.byteLength(JSON.stringify(workFacts)) > 8192 ||
@@ -434,7 +465,7 @@ export function createBookletMcpToolsV2(
         const state = z.object({ lastResult: z.object({ kind: z.string().optional(), id: id.optional(),
           revisionId: id.optional(), assessmentId: id.optional() }).optional() }).safeParse(s.production.checkpoint);
         const last = state.success ? state.data.lastResult : undefined;
-        let focused = last?.revisionId ?? (last?.kind === "revision" ? last.id : undefined);
+        let focused = reviewOf ?? last?.revisionId ?? (last?.kind === "revision" ? last.id : undefined);
         const assessmentId = last?.assessmentId ?? (last?.kind === "assessment" ? last.id : undefined);
         if (!focused && assessmentId) {
           const row = await s.db.collection<AssessmentV2>("bookletAssessments").findOne({ ...owned, _id: assessmentId });
@@ -520,7 +551,8 @@ export function createBookletMcpToolsV2(
         lap("usage");
         const costs = await bookletNativeCostsV2(s.db, s.production);
         lap("costs");
-        const execution = await bookletRunBoundsV2(s.db, s.production);
+        const execution = await bookletRunBoundsV2(s.db, s.production, undefined, (ms) =>
+          s.phase("boundsEvents", ms));
         lap("bounds");
         const textLimit = s.production.creativeConfigSnapshot.execution.maxTextCalls;
         // The next AI step would be refused, so pause instead of reasoning about it.
@@ -642,7 +674,7 @@ export function createBookletMcpToolsV2(
       "record_assessment",
       "Record an exact retained Reviewer proposal with server-derived policy identity. Model claims cannot create execution, coverage or Reviewer authority.",
       async (raw, s) => {
-        const request = z.strictObject({
+        const full = z.strictObject({
           assessment: bookletAssessmentV2Schema,
           executionLocator: z.union([
             z.strictObject({
@@ -654,7 +686,56 @@ export function createBookletMcpToolsV2(
             z.strictObject({ simulatedCallId: id }),
           ]),
           fence: count,
-        }).parse(raw);
+        });
+        // By reference: the app loads the retained Reviewer proposal and its
+        // execution itself, so the Manager copies neither (#64).
+        const byCall = z
+          .strictObject({ callId: id, itemId: id.optional(), fence: count })
+          .safeParse(raw);
+        let request: z.infer<typeof full>;
+        if (byCall.success) {
+          const reviewed = await s.db.collection<WorkV2>("bookletWork").findOne({
+            ownerId: s.actor.uid, productionId: s.production._id, callId: byCall.data.callId,
+            service: "quality-reviewer", status: { $in: ["succeeded", "partial"] },
+          });
+          const retained = z
+            .object({ items: z.array(z.object({ itemId: id, status: z.string(),
+              proposals: z.array(z.object({ content: z.json() })).default([]) })) })
+            .safeParse(reviewed?.resultPayload);
+          if (!reviewed || !retained.success)
+            throw bookletConflict("Retained successful Reviewer work is unavailable for callId.");
+          const proposals = retained.data.items
+            .filter((item) => item.status === "succeeded" &&
+              (byCall.data.itemId === undefined || item.itemId === byCall.data.itemId))
+            .flatMap((item) => item.proposals);
+          if (proposals.length !== 1)
+            throw bookletConflict(proposals.length
+              ? "This Reviewer work holds several assessments; add itemId."
+              : "This Reviewer work holds no assessment for that item.");
+          const assessment = bookletAssessmentV2Schema.safeParse(proposals[0].content);
+          if (!assessment.success)
+            throw bookletConflict("The retained assessment is not valid and cannot be recorded: " +
+              issuePaths(assessment.error));
+          const origin = (await readCallOrigin(s.db, reviewed))?.simulated ?? false;
+          const observation = reviewed.resultObservation;
+          if (!origin && !observation)
+            throw bookletConflict("An unambiguous retained Reviewer execution is required.");
+          request = {
+            assessment: assessment.data,
+            executionLocator: origin
+              ? { simulatedCallId: reviewed.callId }
+              : { runId: observation!.runId, nodeId: "child-quality-reviewer", executionId: observation!.executionId },
+            fence: byCall.data.fence,
+          };
+        } else {
+          const parsed = full.safeParse(raw);
+          if (!parsed.success)
+            throw bookletConflict(
+              "record_assessment expects {callId, fence} naming the Reviewer work (itemId when it reviewed several items), or {assessment, executionLocator, fence}. " +
+                issuePaths(parsed.error),
+            );
+          request = parsed.data;
+        }
         const locator = request.executionLocator;
         const candidates = await s.db.collection<WorkV2>("bookletWork").find({
           ownerId: s.actor.uid, productionId: s.production._id,
@@ -722,15 +803,28 @@ export function createBookletMcpToolsV2(
       "record_acceptance",
       "Record the current Manager's selection of an exact owned revision, sources and originals. This is distinct from a Reviewer assessment or authenticated human response.",
       async (raw, s) => {
-        const request = z.strictObject({
+        const given = z.strictObject({
           revisionId: id, contentHash: z.string().regex(/^[a-f0-9]{64}$/),
           targetIds: z.array(id).min(1), assetIds: z.array(id),
-          sources: z.array(bookletSourceV2Schema), evidence: z.array(id), fence: count,
+          // Both are derivable: sources only repeat the revision's own, and the
+          // evidence of an acceptance is the passing review of that revision (#64).
+          sources: z.array(bookletSourceV2Schema).optional(), evidence: z.array(id).optional(), fence: count,
         }).parse(raw);
         const repo = bookletRepositoryV2(s.db, s.actor, undefined, { atomicMutations: true });
-        const revision = await repo.getRevision(s.production._id, request.revisionId);
-        if (fingerprint(revision.sources) !== fingerprint(request.sources))
+        const revision = await repo.getRevision(s.production._id, given.revisionId);
+        if (given.sources && fingerprint(revision.sources) !== fingerprint(given.sources))
           throw bookletConflict("Acceptance sources differ from the selected immutable revision.");
+        let evidence = given.evidence;
+        if (!evidence) {
+          const passed = await s.db.collection<AssessmentV2>("bookletAssessments").findOne({
+            ownerId: s.actor.uid, productionId: s.production._id, complete: true,
+            "assessment.disposition": "pass",
+            "assessment.sources": { $elemMatch: { artifactId: revision.artifactId,
+              revisionId: revision._id, contentHash: revision.contentHash } },
+          }, { projection: { _id: 1 }, sort: { createdAt: -1, _id: -1 } });
+          evidence = passed ? [passed._id] : [];
+        }
+        const request = { ...given, sources: revision.sources, evidence };
         const m = await mutation(s, "recordAcceptance", request, request.fence);
         const receipt = await repo.recordAcceptance(s.production._id, {
           ...m, runId: s.job._id, revisionId: request.revisionId,
@@ -757,8 +851,10 @@ export function createBookletMcpToolsV2(
           !["succeeded", "partial"].includes(work.status) || !await hasTrustedResult(s.db, work) || selected.length !== 1 ||
           (simulated
             ? request.nativeFile !== undefined || !selected[0].placeholder
-            : request.nativeFile === undefined || selected[0].nativeFile === undefined ||
-              fingerprint(selected[0].nativeFile) !== fingerprint(request.nativeFile)))
+            // The stored observed file is used; a supplied copy must still equal it (#64:
+            // the Manager need not copy a signed link).
+            : selected[0].nativeFile === undefined || (request.nativeFile !== undefined &&
+              fingerprint(selected[0].nativeFile) !== fingerprint(request.nativeFile))))
           throw bookletConflict("Retain only the exact observed native image output.");
         const m = await mutation(s, "refreshFence", request, request.fence);
         const receipt = await repo.refreshFence(s.production._id, m);
@@ -781,7 +877,7 @@ export function createBookletMcpToolsV2(
         } else {
           const file = z.object({ type: z.literal("image"), transfer_method: z.literal("tool_file"),
             related_id: z.string().uuid(), url: z.string().max(2048),
-          }).parse(request.nativeFile);
+          }).parse(selected[0].nativeFile);
           const config = parseDifyConfig(process.env);
           if (config.mode !== "live") throw bookletConflict("Native original download configuration is unavailable.");
           bytes = await downloadProviderImage(file, config.baseUrl, 8 * 1024 * 1024);
@@ -796,24 +892,70 @@ export function createBookletMcpToolsV2(
     ),
     tool(
       "save_revision",
-      "Publish an exact retained proposal/original, or a Manager-assembled manifest bound to immutable page-image sources and originals. Text/image producer evidence and creative funding/locks remain required; manifest assembly needs no provider call. Prefer content {callId,itemId,proposalIndex} for text.",
+      "Publish an exact retained proposal/original, or a Manager-assembled manifest bound to immutable page-image sources and originals. Text/image producer evidence and creative funding/locks remain required; manifest assembly needs no provider call. For a specialist's text proposal send {artifactId, content:{callId}, fence}: the app takes the proposal, sources and evidence from the retained work.",
       async (raw, s) => {
-        const request = z
+        const shape = z
           .strictObject({
             artifactId: id,
             content: z.union([
               bookletContentV2Schema,
               z.strictObject({ transferId: id }),
-              z.strictObject({ callId: id, itemId: id, proposalIndex: count }),
+              z.strictObject({ callId: id, itemId: id.optional(), proposalIndex: count.optional() }),
             ]).optional(),
             revalidatedFrom: id.optional(),
-            sources: z.array(bookletSourceV2Schema),
-            assets: z.array(assetIdentitySchema),
-            evidence: z.array(id),
-            mutationKey: id,
+            sources: z.array(bookletSourceV2Schema).optional(),
+            assets: z.array(assetIdentitySchema).optional(),
+            evidence: z.array(id).optional(),
+            mutationKey: id.optional(),
             fence: count,
           })
-          .parse(raw);
+          .safeParse(raw);
+        if (!shape.success)
+          throw bookletConflict(
+            "save_revision expects {artifactId, content:{callId}, fence} for a specialist's text proposal; otherwise artifactId, content, sources, assets, evidence, mutationKey and fence. " +
+              issuePaths(shape.error),
+          );
+        const given = shape.data;
+        // A work reference lets the app take sources and evidence from the retained
+        // work, so the Manager never copies them across paged reads (#64).
+        const cited =
+          given.content && !("kind" in given.content) && "callId" in given.content
+            ? given.content
+            : null;
+        const citedWork = cited
+          ? await s.db.collection<WorkV2>("bookletWork").findOne({
+              ownerId: s.actor.uid,
+              productionId: s.production._id,
+              callId: cited.callId,
+              status: { $in: ["succeeded", "partial"] },
+            })
+          : null;
+        if (cited && !citedWork)
+          throw bookletConflict(
+            "Retained successful work is unavailable for content.callId.",
+          );
+        if (
+          !citedWork &&
+          (!given.sources || !given.assets || !given.evidence || !given.mutationKey)
+        )
+          throw bookletConflict(
+            "sources, assets, evidence and mutationKey are required unless content is {callId} of retained specialist work.",
+          );
+        const request = {
+          ...given,
+          sources: given.sources ?? citedWork!.sources,
+          assets: given.assets ?? [],
+          evidence: given.evidence ?? citedWork!.evidenceIds,
+          mutationKey:
+            given.mutationKey ??
+            fingerprint([
+              "save-revision",
+              given.artifactId,
+              cited!.callId,
+              cited!.itemId ?? null,
+              cited!.proposalIndex ?? null,
+            ]),
+        };
         const previous = request.revalidatedFrom ? await bookletRepositoryV2(s.db, s.actor)
           .getRevision(s.production._id, request.revalidatedFrom) : null;
         const origin = previous?.productionId === s.production._id && !request.evidence.length && previous.provenance.operationId.startsWith("reuse:")
@@ -861,22 +1003,61 @@ export function createBookletMcpToolsV2(
                   itemId: id,
                   status: z.string(),
                   proposals: z
-                    .array(z.object({ content: bookletContentV2Schema }))
+                    .array(
+                      z.object({
+                        subjectId: z.string().optional(),
+                        kind: z.string().optional(),
+                        content: z.json(),
+                      }),
+                    )
                     .default([]),
                 }),
               ),
             })
             .parse(producers[0].resultPayload);
-          const item = result.items.find(
-            (item) => item.itemId === reference.itemId,
+          const items = result.items.filter(
+            (item) =>
+              item.status === "succeeded" &&
+              (reference.itemId === undefined || item.itemId === reference.itemId),
           );
-          const selected =
-            item?.status === "succeeded"
-              ? item.proposals[reference.proposalIndex]
-              : undefined;
-          if (!selected)
-            throw bookletConflict("Retained proposal is unavailable.");
-          content = selected.content;
+          let candidates = items.flatMap((item) => item.proposals);
+          if (reference.proposalIndex !== undefined) {
+            if (items.length !== 1)
+              throw bookletConflict(
+                "proposalIndex needs the itemId of one succeeded item.",
+              );
+            candidates = candidates.slice(
+              reference.proposalIndex,
+              reference.proposalIndex + 1,
+            );
+          } else {
+            // Without an index, the artifact's own subject and kind select the proposal.
+            const subject = s.production.subjects.find((subject) =>
+              subject.artifacts.some((artifact) => artifact.id === request.artifactId),
+            );
+            const artifact = subject?.artifacts.find(
+              (artifact) => artifact.id === request.artifactId,
+            );
+            candidates = candidates.filter(
+              (proposal) =>
+                proposal.subjectId === subject?.id && proposal.kind === artifact?.kind,
+            );
+          }
+          if (candidates.length > 1)
+            throw bookletConflict(
+              "Several retained proposals match this artifact; add content.itemId and content.proposalIndex.",
+            );
+          if (!candidates.length)
+            throw bookletConflict(
+              "No retained proposal of this work matches the artifact's subject and kind; check artifactId, or add content.itemId and content.proposalIndex.",
+            );
+          const selected = bookletContentV2Schema.safeParse(candidates[0].content);
+          if (!selected.success)
+            throw bookletConflict(
+              "The retained proposal is not valid " + String(candidates[0].kind) + " content and cannot be saved: " +
+                issuePaths(selected.error),
+            );
+          content = selected.data;
         } else throw bookletConflict("Revision content could not be resolved.");
         const m = await mutation(s, "appendRevision", request, request.fence);
         const repo = bookletRepositoryV2(s.db, s.actor, undefined, {
@@ -1088,7 +1269,8 @@ export function createBookletMcpToolsV2(
             childRequest: z.json(),
             // Optional: the app completes cited sources and derives the hash itself.
             requestHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-            targets: z.array(id).min(1),
+            // Optional for a review only: its targets are the IDs in items[].input.targetIds.
+            targets: z.array(id).min(1).optional(),
             retryOf: id.nullable().optional(),
             correction: workRegistrationV2Schema.shape.correction,
             fence: count,

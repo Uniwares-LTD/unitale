@@ -99,6 +99,7 @@ export const documents = [
       "reconciliation? {nextAt?, failedReads, leaseId?, leaseUntil, reason?}",
       "retryAuthorization? {key, authorizedAt, consumedByCallId?}",
       "retryNotBefore? (Date; confirmed failure/registered retry eligibility)",
+      "failureReason? (string ≤300; redacted reason a failed specialist step gave no result)",
       "targetIds[] / sources[] / retryOf? / retryOrdinal",
       "status / retryable / evidenceIds[] / createdAt / updatedAt",
       "correctionRootId / correction? {rootId, family, findingIds[]}",

@@ -215,6 +215,10 @@ export async function observeBookletNodeV2(
     (service) => node.nodeId === `child-${service}`,
   );
   if (!service) return;
+  if (node.status === "failed" || node.status === "exception") {
+    await recordChildFailure(db, job, target.id, service, node, session, expectedCallId);
+    return;
+  }
   // A truncated/missing output is never evidence that an action failed safely.
   if (node.outputsTruncated !== false || node.status !== "succeeded") return;
   const parsed = unpack(node.outputs);
@@ -289,7 +293,9 @@ export async function observeBookletNodeV2(
     resultPayload: result,
     resultObservation: identity,
     status: status === "needs_input" ? "partial" : status,
-    retryable: false,
+    ...(status === "failed"
+      ? await failedOutcome(db, job, row, returnedReason(result.items), session)
+      : { retryable: false }),
     evidenceIds: [...new Set([...row.evidenceIds, evidenceId])],
     updatedAt: new Date(),
   });
@@ -328,6 +334,142 @@ export async function observeBookletNodeV2(
       productionId: target.id,
       status: row.status,
     },
+    outcome,
+    { session },
+  );
+}
+
+/** A safe one-line reason: the last meaningful error line, without links or long
+ * tokens, so no signed URL or credential reaches the Manager. */
+export function boundedFailureReason(error: string | null | undefined) {
+  const line = (error ?? "")
+    .split(/\r?\n/)
+    .map((text) => text.trim())
+    .filter((text) => text && !/^error: exit status/i.test(text))
+    .at(-1);
+  return (line ?? "The specialist step ended without a result.")
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[link]")
+    .replace(/[A-Za-z0-9+/_=-]{40,}/g, "[redacted]")
+    .replace(/\s+/g, " ")
+    .slice(0, 300);
+}
+
+function returnedReason(items: { [key: string]: unknown }[]) {
+  const limitations = items.flatMap((item) =>
+    Array.isArray(item.limitations) ? item.limitations : [],
+  );
+  const first = limitations.find((value) => typeof value === "string");
+  return boundedFailureReason(
+    typeof first === "string" ? first : "The specialist returned a failed result.",
+  );
+}
+
+/** Confirmed failures follow recordWorkOutcome's rule: retryable only while the
+ * existing retry policy has an attempt left, with the same backoff. App admission
+ * (registerWork) still enforces the allowance; this grants nothing by itself. */
+async function failedOutcome(
+  db: Db,
+  job: AiJob,
+  row: WorkV2,
+  failureReason: string,
+  session: ClientSession,
+) {
+  const production = await db
+    .collection<{ _id: string; retryPolicy?: Record<string, number> }>(
+      "bookletProductions",
+    )
+    .findOne(
+      { _id: row.productionId, ownerId: row.ownerId } as never,
+      { session, projection: { retryPolicy: 1 } },
+    );
+  const allowance = production?.retryPolicy?.[row.category] ?? 0;
+  const retryable = row.service !== "manager" && row.retryOrdinal < allowance;
+  const maximum = (job.run?.retryMaxSeconds ?? 60) * 1000;
+  const delay = Math.min(
+    maximum,
+    (job.run?.retryBaseSeconds ?? 2) * 1000 * 2 ** Math.min(row.retryOrdinal, 30),
+  );
+  return {
+    retryable,
+    failureReason,
+    ...(retryable ? { retryNotBefore: new Date(Date.now() + delay) } : {}),
+  };
+}
+
+/** A specialist step that ended failed or with an exception produced no result.
+ * Record the dispatched work as failed so reconciliation ends and the Manager can
+ * read why (#64: staging run d8649a28 left its outline work dispatching). */
+async function recordChildFailure(
+  db: Db,
+  job: AiJob,
+  productionId: string,
+  service: (typeof services)[number],
+  node: ProviderNodeObservation,
+  session: ClientSession,
+  expectedCallId?: string,
+) {
+  const records = db.collection<WorkV2>("bookletWork");
+  // The failed step carries no call identity. The Manager dispatches one step at a
+  // time, so only an unambiguous unresolved row of this service and Run is its work.
+  const open = await records
+    .find(
+      {
+        ownerId: job.uid,
+        productionId,
+        runId: job._id,
+        service,
+        status: { $in: ["dispatching", "unknown"] },
+        ...(expectedCallId ? { callId: expectedCallId } : {}),
+      },
+      { session },
+    )
+    .limit(2)
+    .toArray();
+  if (open.length !== 1) return;
+  const row = workV2Schema.parse(open[0]);
+  if (row.resultPayload !== undefined) return;
+  const identity = {
+    runId: node.runId,
+    nodeId: node.nodeId,
+    executionId: node.id,
+    retryIndex: node.retryIndex,
+    iterationId: node.iterationId,
+    loopId: node.loopId,
+  };
+  const evidenceId = fingerprint([job._id, identity, "child-failed"]);
+  const outcome = workV2Schema.parse({
+    ...row,
+    status: "failed",
+    resultObservation: identity,
+    ...(await failedOutcome(db, job, row, boundedFailureReason(node.error), session)),
+    evidenceIds: [...new Set([...row.evidenceIds, evidenceId])],
+    updatedAt: new Date(),
+  });
+  const settings = await db
+    .collection<{ _id: string; settings: unknown }>("baseSettings")
+    .findOne({ _id: "base" }, { session });
+  await retainEvidence(
+    db,
+    job.uid,
+    {
+      id: evidenceId,
+      runId: job._id,
+      operationId: row.callId,
+      kind: "trace",
+      retentionDays: baseSettingsSchema.parse(
+        settings?.settings ?? bootstrapSettings(),
+      ).execution.rawLogRetentionDays,
+      payload: {
+        ...identity,
+        status: node.status,
+        error: node.error,
+        executionMetadata: node.executionMetadata,
+      },
+    },
+    session,
+  );
+  await records.replaceOne(
+    { _id: row._id, ownerId: job.uid, productionId, status: row.status },
     outcome,
     { session },
   );
