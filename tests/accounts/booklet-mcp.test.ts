@@ -81,6 +81,7 @@ test("suite bindings match the actual Manager child-tool nodes", () => {
 });
 import { database } from "../../src/lib/server/mongo";
 import { adminAuth } from "../../src/lib/server/firebase";
+import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
 import { handleMcp } from "../../src/lib/server/mcp/handler";
 import { parseMcpConfig } from "../../src/lib/config/mcp";
 import { mcpLimitsSchema, type McpLimits } from "../../src/lib/contracts/mcp-limits";
@@ -1308,9 +1309,12 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         await assert.rejects(db.collection("bookletWorkflowPolicies").insertOne({
           ...bindingRow, _id: "duplicate-booklet-policy" as never,
         }), /E11000/); // The existing unique index prevents ambiguous policy selection.
+        clearWorkerAccountCache();
         const accountChecks = getUser.mock.callCount();
         const facts = await successful("context", {});
-        // The handler's authorization is reused: one Firebase account check per call (#64).
+        // The handler's authorization is reused, and the account lookup is cached (#64).
+        assert.equal(getUser.mock.callCount() - accountChecks, 1);
+        await successful("context", {});
         assert.equal(getUser.mock.callCount() - accountChecks, 1);
         assert.equal(facts.productionId, production._id);
         assert.equal(facts.fence, registered.fence);
