@@ -71,7 +71,7 @@ export const PHRASE_MIN_BYTES = 24;
 export const PHRASE_MAX_BYTES = 256;
 
 export const grantCreateSchema = z.strictObject({
-  duration: z.enum(["15m", "1h", "4h", "24h", "7d", "30d", "never"]),
+  duration: z.enum(grantExpiryChoices),
   capabilities: z
     .array(diagnosticCapabilitySchema)
     .min(1)

@@ -167,19 +167,19 @@ leases, backups or migrations. See the [operator runbook](deployment.md#reusable
 
 Call `capabilities.list` for the inputs each capability accepts.
 
-| Area              | Capabilities                                                                               |
-| ----------------- | ------------------------------------------------------------------------------------------ |
-| Runtime           | `runtime.status`, `workers.status`                                                         |
-| Deployment data   | `data-operations.status`                                                                   |
-| Configuration     | `configuration.check`                                                                      |
-| Reports           | `reports.search`, `reports.get` (runtime, audit, diagnostic-access)                        |
-| Runs              | `run.search`, `run.get`, `run.diagnose`, `run.content`*                                    |
-| Accounts          | `account.search`, `account.get`                                                            |
-| Credits           | `credits.get`, `credits.ledger`, `credits.holds`                                           |
-| Payments          | `payments.search`, `payments.get`                                                          |
-| Files             | `file.search`, `file.get`                                                                  |
-| Artifacts         | `artifact.search`, `artifact.get`, `artifact.revisions`, `artifact.content`*               |
-| Notifications     | `notifications.search`, `notifications.get`                                                |
+| Area | Capabilities |
+| --- | --- |
+| Runtime | `runtime.status`, `workers.status` |
+| Deployment data | `data-operations.status` |
+| Configuration | `configuration.check` |
+| Reports | `reports.search`, `reports.get` (runtime, audit, diagnostic-access) |
+| Runs | `run.search`, `run.get`, `run.diagnose`, `run.content`* |
+| Accounts | `account.search`, `account.get` |
+| Credits | `credits.get`, `credits.ledger`, `credits.holds` |
+| Payments | `payments.search`, `payments.get` |
+| Files | `file.search`, `file.get` |
+| Artifacts | `artifact.search`, `artifact.get`, `artifact.revisions`, `artifact.content`* |
+| Notifications | `notifications.search`, `notifications.get` |
 | AI administration | `orchestrator.search`, `orchestrator.get`, `persona.search`, `persona.get`, `settings.get` |
 
 \* Content capability: requires explicit selection and an exact ID.
@@ -323,5 +323,6 @@ copy, manual fallback, focus, credential cleanup and hydration passed. Real Redi
 recreation and published-release persistence remain live acceptance checks.
 
 Staging release and independent deployment check passed on 2026-11-01; public
-readiness reported the promoted source and unauthenticated grant management returned 401. Authenticated grant creation/revocation and persistence across a later release
+readiness reported the promoted source and unauthenticated grant management returned
+401. Authenticated grant creation/revocation and persistence across a later release
 remain functional acceptance. See the current release record above.

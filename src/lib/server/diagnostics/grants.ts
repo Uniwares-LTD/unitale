@@ -64,7 +64,7 @@ const unavailable = () =>
 const outcomeUnknown = () =>
   new AppError(
     "DIAGNOSTIC_GRANT_OUTCOME_UNKNOWN",
-    "Diagnostic access may exist until it expires. Check active grants and revoke it.",
+    "Diagnostic access may exist. Check active grants and revoke it.",
     503,
   );
 type Issuer = { uid: string; authTime: number };
