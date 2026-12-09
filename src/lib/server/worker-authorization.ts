@@ -8,7 +8,7 @@ type AccountState = {
 };
 type Cached = { state: AccountState; fetchedAt: number };
 
-/** How long MCP tool calls may reuse one Firebase account lookup answers for the same account (#64). */
+/** How long MCP tool calls may reuse one Firebase account lookup for the same account (#64). */
 export const accountCheckTtlMs = 5 * 60_000;
 /** A slower Firebase lookup fails closed instead of using up the caller's time. */
 export const accountCheckTimeoutMs = 3_000;
