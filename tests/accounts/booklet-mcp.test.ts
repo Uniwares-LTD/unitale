@@ -1312,6 +1312,12 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         clearWorkerAccountCache();
         const accountChecks = getUser.mock.callCount();
         const facts = await successful("context", {});
+        // Indexed identities stay visible after lastResult changes (#64).
+        const indexed = await db.collection("bookletProductions").findOne({ _id: production._id as never });
+        assert.equal(facts.indexComplete, true);
+        assert.deepEqual(facts.index.map((subject: { id: string }) => subject.id),
+          indexed!.subjects.map((subject: { id: string }) => subject.id));
+        assert.deepEqual(Object.keys(facts.index[0]).sort(), ["artifacts", "id", "kind", "label", "pageRole"]);
         // The handler's authorization is reused, and the account lookup is cached (#64).
         assert.equal(getUser.mock.callCount() - accountChecks, 1);
         await successful("context", {});
@@ -1377,6 +1383,27 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const unrelated = { ...native("unrelated", "execution", "1000"), jobId: unrelatedId };
           await db.collection("aiUsage").insertMany([continued, unrelated]);
           assert.equal((await successful("context", {})).usage.costs.reportedSubtotal, "0.7");
+          // Totals stay exact to 18 decimal places across many rows (#64: summed in MongoDB).
+          const precise = Array.from({ length: 30 }, (_, i) =>
+            ({ ...native(`precise-${i}`, "node", "0.000000000000000001"), jobId: continuationId }));
+          const malformed = [
+            { ...native("malformed-text", "node", "1e-3"), jobId: continuationId },
+            { ...native("malformed-newline", "node", "1.5\n"), jobId: continuationId },
+            { ...native("malformed-number", "node", null), jobId: continuationId, cost: { amount: 0.5, currency: "USD", source: "provider" } },
+          ];
+          await db.collection("aiUsage").deleteOne({ _id: continued._id });
+          await db.collection("aiUsage").insertMany([...precise, ...malformed]);
+          costs = (await successful("context", {})).usage.costs;
+          assert.equal(costs.reportedSubtotal, "0.30000000000000003");
+          assert.equal(costs.unknownNativeRecords, 4);
+          await db.collection("aiUsage").deleteMany({ _id: { $in: [...precise, ...malformed].map((row) => row._id) } });
+          // Totals beyond the 64-bit range stay exact and over the ceiling instead of failing context.
+          const huge = { ...native("huge", "node", "100000000000000000000.5"), jobId: continuationId };
+          await db.collection("aiUsage").insertOne(huge);
+          costs = (await successful("context", {})).usage.costs;
+          assert.equal(costs.reportedSubtotal, "100000000000000000000.8");
+          assert.equal(costs.overCeiling, true);
+          await db.collection("aiUsage").deleteOne({ _id: huge._id });
           await db.collection("aiUsage").deleteMany({ _id: { $in: [continued._id, unrelated._id] } });
           await db.collection("aiJobs").deleteMany({ _id: { $in: [continuationId, unrelatedId] as never[] } });
           await db.collection("aiUsage").deleteMany({ _id: { $in: [...rows, foreign, other].map((row) => row._id) } });
@@ -1929,6 +1956,11 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               fence: before!.fenceCounter + 1,
             });
             assert.deepEqual(await successful("index", request), indexed);
+            // A newly indexed artifact has no revision yet, so only context.index shows it (#64).
+            const listed = (await successful("context", {})).index;
+            const pageEntry = listed.find((subject: { id: string }) => subject.id === "page-v2");
+            assert.deepEqual(pageEntry.artifacts, [{ id: "page-spec-v2", kind: spec.kind,
+              currentRevisionId: null, acceptedRevisionId: null }]);
             const added = await db
               .collection("bookletProductions")
               .findOne({ _id: production._id as never });
