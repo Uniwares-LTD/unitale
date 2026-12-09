@@ -1423,6 +1423,26 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           } });
           await db.collection("aiUsage").deleteMany({ _id: { $in: usage.map((row) => row._id) } });
         });
+        await t.test("native execution bounds count steps with invalid elapsed times but add no time", async () => {
+          const before = (await successful("context", {})).usage.execution;
+          const rows = [
+            { _id: "invalid-negative" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: "node-a", elapsedMs: -5 } },
+            { _id: "invalid-text" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: "node-b", elapsedMs: "slow" } },
+            { _id: "valid-b" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: "node-b", elapsedMs: 40 } },
+          ];
+          await db.collection("runEvents").insertMany(rows);
+          // Node usage for an existing step adds no step; for a new one it does.
+          const usage = [
+            { _id: "invalid-usage-a" as never, uid: "owner", jobId: "run-v2", id: "node-a", scope: "node", elapsedMs: null, cost: null },
+            { _id: "invalid-usage-c" as never, uid: "owner", jobId: "run-v2", id: "node-c", scope: "node", elapsedMs: -1, cost: null },
+          ];
+          await db.collection("aiUsage").insertMany(usage);
+          const after = (await successful("context", {})).usage.execution;
+          assert.equal(after.steps, before.steps + 3);
+          assert.equal(after.reportedElapsedMs, Math.max(before.reportedElapsedMs ?? 0, 40));
+          await db.collection("runEvents").deleteMany({ _id: { $in: rows.map((row) => row._id) } });
+          await db.collection("aiUsage").deleteMany({ _id: { $in: usage.map((row) => row._id) } });
+        });
         assert.equal(facts.work[0].callId, "call-v2");
         assert.equal(facts.work[0].resultAvailable, false);
         assert.equal(facts.reviewerBinding, bindingRow.reviewer.publicationId);
