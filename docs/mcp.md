@@ -303,11 +303,14 @@ inspect `mcp-tool` outcome as well as HTTP status. Logging failures remain advis
 
 An `mcp-tool` record also carries `phases`, in milliseconds: `authorize` (the Run
 capability and Firebase account check), `scope` (a booklet tool's ownership transaction)
-and `run` (the tool's work). A timed-out call keeps only the phases that had finished, so
-a missing phase shows where the time went (#64). Diagnostics `reports.search` and
+and `run` (the whole tool call after authorization, so it includes `scope`). Phases
+overlap and need not add up to `durationMs`. `run` is recorded only when the tool
+returns. In a timed-out call the record keeps only the phases that had finished, so the
+first missing phase shows where the time went; with no `phases` at all, authorization
+itself had not finished (#64). Diagnostics `reports.search` and
 `reports.get` return `toolName`, `outcome` and `phases` for runtime records; match a
 Dify tool's `Request ID` to the record's `requestId`. Booklet v2 tools reuse the
-handler's Run authorization instead of checking the account again.
+handler's Run authorization instead of repeating its Firebase account check.
 
 | Symptom                      | Check                                                                              |
 | ---------------------------- | ---------------------------------------------------------------------------------- |

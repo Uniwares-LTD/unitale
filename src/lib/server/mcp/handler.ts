@@ -145,10 +145,11 @@ export async function handleMcp(
                     String(parsed.runContext),
                     client.id,
                     tool.name,
-                  )
+                  ).finally(() => {
+                    // Recorded when refused too; absent only while still running.
+                    phases.authorize = performance.now() - authorizeStarted;
+                  })
                 : undefined;
-              if (tool.runContext)
-                phases.authorize = performance.now() - authorizeStarted;
               signal.throwIfAborted();
               const runStarted = performance.now();
               const output = await tool.run(parsed, {

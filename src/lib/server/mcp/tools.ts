@@ -12,6 +12,7 @@ export type ToolContext = {
   appName: string;
   requestId: string;
   signal: AbortSignal;
+  /** Set only by the MCP handler, after authorizing this exact token, client and tool. */
   ownedRun?: import("../ai/jobs").AiJob;
   /** Adds milliseconds to a named phase of this call's runtime record. */
   phase?: (name: "scope", ms: number) => void;
