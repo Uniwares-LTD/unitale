@@ -79,7 +79,14 @@ export async function authorizeWorkerAccount(
   const now = options.now ?? Date.now();
   const entries = cache();
   let cached = entries.get(uid);
-  if (!cached || now - cached.fetchedAt >= (options.maxAgeMs ?? 0)) {
+  const maxAgeMs = options.maxAgeMs ?? 0;
+  // Fresh unless the caller accepts an answer this old; a clock step backwards refreshes.
+  if (
+    !cached ||
+    maxAgeMs <= 0 ||
+    now < cached.fetchedAt ||
+    now - cached.fetchedAt >= maxAgeMs
+  ) {
     const state = await lookup(uid, options.timeoutMs ?? accountCheckTimeoutMs);
     // A missing account is not cached: it stays refused until it exists.
     if (!state) {
