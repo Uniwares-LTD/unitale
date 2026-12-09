@@ -120,6 +120,32 @@ async function refusals(db: Db, policy: Policy, session?: ClientSession) {
   }
 }
 
+/**
+ * Why a registered orchestrator can't be a booklet Manager, from its stored record
+ * alone (no Dify read). Null when it may be previewed. Provisioning and the admin
+ * Manager picker share it, so the picker's reasons match the refusal.
+ */
+export function managerIneligibility(
+  record: OrchestratorRecord,
+): string | null {
+  const d = record.definition;
+  if (record.lifecycle === "unregistered") return "It is unregistered.";
+  if (record.availability === "missing") return "Its Dify app is missing.";
+  if (!record.validated) return "It is not validated.";
+  if (!d.enabled) return "It is disabled.";
+  if (!d.appId || !d.workflowId) return "It is not a registered Dify app.";
+  if (d.responseMode !== "raw-v1") return "It does not use raw-v1 responses.";
+  if ((d.legacyInputs?.length ?? 0) > 0 || d.inputs.some((f) => f.required))
+    return "It has required inputs.";
+  if (
+    d.domainAdapter &&
+    (d.domainAdapter.id !== adapter.id ||
+      d.domainAdapter.version !== adapter.version)
+  )
+    return "It is bound to another domain adapter.";
+  return null;
+}
+
 const conflict = (message: string) =>
   new AppError("BOOKLET_PROVISIONING", message, 409);
 const published = z.object({
@@ -151,23 +177,14 @@ export async function provisionBookletPolicy(
   await accessTransaction(db, actor.uid, async () => {}, actor.auth_time);
   const orchestrators = db.collection<OrchestratorRecord>("orchestrators");
   const record = await orchestrators.findOne({ _id: input.orchestratorId });
-  const d = record?.definition;
-  if (
-    !record ||
-    !d ||
-    !record.validated ||
-    record.lifecycle === "unregistered" ||
-    record.availability === "missing" ||
-    !d.enabled ||
-    !d.appId ||
-    !d.workflowId ||
-    d.responseMode !== "raw-v1" ||
-    (d.legacyInputs?.length ?? 0) > 0 ||
-    d.inputs.some((field) => field.required)
-  )
-    throw conflict(
-      "Choose an enabled, registered raw-v1 orchestrator without required inputs.",
-    );
+  const reason = record
+    ? managerIneligibility(record)
+    : "It is not registered.";
+  if (!record || reason)
+    throw conflict(`This orchestrator can’t be the Manager. ${reason}`);
+  const d = record.definition;
+  // Checked by managerIneligibility above.
+  const appId = d.appId!;
   if (
     input.expectedRevision !== undefined &&
     record.revision !== input.expectedRevision
@@ -175,18 +192,12 @@ export async function provisionBookletPolicy(
     throw conflict("The orchestrator changed. Preview again.");
   if (input.apply && (!input.expectedRevision || !input.expectedSuite))
     throw conflict("Preview before provisioning.");
-  if (
-    d.domainAdapter &&
-    (d.domainAdapter.id !== adapter.id ||
-      d.domainAdapter.version !== adapter.version)
-  )
-    throw conflict("This orchestrator is bound to another domain adapter.");
   assertRunEnvironment(d.environmentBinding, env);
-  await verifyAppOwnership(d.appId, db, request, env);
+  await verifyAppOwnership(appId, db, request, env);
   const { environment } = environmentIdentity(env);
 
   const manager = published.parse(
-    await request(`/apps/${d.appId}/workflows/publish`, { management: true }),
+    await request(`/apps/${appId}/workflows/publish`, { management: true }),
   );
   if (manager.id !== d.workflowId)
     throw conflict(
@@ -261,7 +272,7 @@ export async function provisionBookletPolicy(
 
   // The Manager must not have been republished while its children were read.
   const after = published.parse(
-    await request(`/apps/${d.appId}/workflows/publish`, { management: true }),
+    await request(`/apps/${appId}/workflows/publish`, { management: true }),
   );
   if (after.id !== manager.id)
     throw conflict(

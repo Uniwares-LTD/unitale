@@ -1,0 +1,174 @@
+// Typed provisioning form for Administration › Booklets. Pure, so the round trip
+// from a stored policy back to the same request is testable.
+import { z } from "zod";
+import { bookletIdSchema, executionCapacitySchema } from "./contracts";
+
+type Capacity = z.infer<typeof executionCapacitySchema>;
+type Defaults = { paidLlm: number; paidImage: number; nonPaid: number };
+export type Settings = {
+  capacity: Capacity;
+  retryDefaults: Defaults | null;
+  reviewer: { id: string; revision: number };
+};
+const retryKeys = ["paidLlm", "paidImage", "nonPaid"] as const;
+
+// Every value as typed, so half-finished numbers stay on screen.
+export type ProvisionForm = {
+  orchestratorId: string;
+  profileId: string;
+  profileRevision: string;
+  maxStoryPages: string;
+  coverSupported: boolean;
+  maxCharacters: string;
+  maxLocations: string;
+  maxPanelsPerPage: string;
+  maxStyleSamples: string;
+  canvases: string;
+  languages: string;
+  paidLlm: string;
+  paidImage: string;
+  nonPaid: string;
+  reviewerId: string;
+  reviewerRevision: string;
+};
+export type FormKey = keyof ProvisionForm;
+export type ProvisionErrors = Partial<Record<FormKey, string>>;
+export type ProvisionPrefill = { orchestratorId: string; settings: Settings };
+
+export const blankForm: ProvisionForm = {
+  orchestratorId: "",
+  profileId: "",
+  profileRevision: "",
+  maxStoryPages: "",
+  coverSupported: false,
+  maxCharacters: "",
+  maxLocations: "",
+  maxPanelsPerPage: "",
+  maxStyleSamples: "",
+  canvases: "",
+  languages: "",
+  paidLlm: "",
+  paidImage: "",
+  nonPaid: "",
+  reviewerId: "",
+  reviewerRevision: "",
+};
+
+/** The form for a stored policy, so its capacity is repeated exactly. */
+export function formFrom({
+  orchestratorId,
+  settings,
+}: ProvisionPrefill): ProvisionForm {
+  const { capacity, retryDefaults, reviewer } = settings;
+  return {
+    orchestratorId,
+    profileId: capacity.id,
+    profileRevision: String(capacity.revision),
+    maxStoryPages: String(capacity.maxStoryPages),
+    coverSupported: capacity.coverSupported,
+    maxCharacters: String(capacity.maxCharacters),
+    maxLocations: String(capacity.maxLocations),
+    maxPanelsPerPage: String(capacity.maxPanelsPerPage),
+    maxStyleSamples: String(capacity.maxStyleSamples),
+    canvases: capacity.canvases
+      .map((c) => `${c.width}x${c.height} ${c.mime}`)
+      .join(", "),
+    languages: capacity.languages
+      .map((l) => `${l.tag} ${l.direction}`)
+      .join(", "),
+    paidLlm: String(retryDefaults?.paidLlm ?? ""),
+    paidImage: String(retryDefaults?.paidImage ?? ""),
+    nonPaid: String(retryDefaults?.nonPaid ?? ""),
+    reviewerId: reviewer.id,
+    reviewerRevision: String(reviewer.revision),
+  };
+}
+
+const whole = (value: string) =>
+  /^\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN;
+const list = (value: string) =>
+  value
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+const capacityKeys: Record<string, FormKey> = {
+  id: "profileId",
+  revision: "profileRevision",
+  maxStoryPages: "maxStoryPages",
+  maxCharacters: "maxCharacters",
+  maxLocations: "maxLocations",
+  maxPanelsPerPage: "maxPanelsPerPage",
+  maxStyleSamples: "maxStyleSamples",
+  canvases: "canvases",
+  languages: "languages",
+};
+const fieldMessages: Partial<Record<FormKey, string>> = {
+  profileId: "Use letters, numbers, dots, colons, dashes or underscores.",
+  profileRevision: "Enter a whole number of 1 or more.",
+  maxStoryPages: "Enter a whole number of 1 or more.",
+  maxCharacters: "Enter a whole number of 0 or more.",
+  maxLocations: "Enter a whole number of 0 or more.",
+  maxPanelsPerPage: "Enter a whole number of 1 or more.",
+  maxStyleSamples: "Enter a whole number of 1 or more.",
+  canvases:
+    "List sizes and types, for example 1024x1024 image/png. Types: png, jpeg, webp.",
+  languages: "List tags and directions, for example en ltr, ar rtl.",
+  reviewerId: "Use letters, numbers, dots, colons, dashes or underscores.",
+  reviewerRevision: "Enter a whole number of 1 or more.",
+};
+
+/** Builds the unchanged provisioning request body, or the errors per field. */
+export function buildBody(form: ProvisionForm) {
+  const errors: ProvisionErrors = {};
+  if (!form.orchestratorId) errors.orchestratorId = "Choose the Manager.";
+  const canvases = list(form.canvases).map((part) => {
+    const match = /^(\d+)\s*x\s*(\d+)\s+(\S+)$/i.exec(part);
+    return match
+      ? { width: Number(match[1]), height: Number(match[2]), mime: match[3] }
+      : null;
+  });
+  const languages = list(form.languages).map((part) => {
+    const [tag, direction, extra] = part.split(/\s+/);
+    return extra === undefined ? { tag, direction } : null;
+  });
+  const capacity = executionCapacitySchema.safeParse({
+    id: form.profileId.trim(),
+    revision: whole(form.profileRevision),
+    maxStoryPages: whole(form.maxStoryPages),
+    coverSupported: form.coverSupported,
+    maxCharacters: whole(form.maxCharacters),
+    maxLocations: whole(form.maxLocations),
+    maxPanelsPerPage: whole(form.maxPanelsPerPage),
+    maxStyleSamples: whole(form.maxStyleSamples),
+    canvases,
+    languages,
+  });
+  if (!capacity.success)
+    for (const issue of capacity.error.issues) {
+      const key = capacityKeys[String(issue.path[0])];
+      if (key) errors[key] = fieldMessages[key];
+    }
+  const retryDefaults = {} as Defaults;
+  for (const key of retryKeys) {
+    const value = whole(form[key]);
+    if (Number.isNaN(value) || value > 10)
+      errors[key] = "Enter a whole number from 0 to 10.";
+    else retryDefaults[key] = value;
+  }
+  const reviewerId = bookletIdSchema.safeParse(form.reviewerId.trim());
+  if (!reviewerId.success) errors.reviewerId = fieldMessages.reviewerId;
+  const reviewerRevision = whole(form.reviewerRevision);
+  if (!(reviewerRevision >= 1))
+    errors.reviewerRevision = fieldMessages.reviewerRevision;
+  if (Object.keys(errors).length || !capacity.success || !reviewerId.success)
+    return { errors, body: null };
+  return {
+    errors,
+    body: {
+      orchestratorId: form.orchestratorId,
+      capacity: capacity.data,
+      retryDefaults,
+      reviewer: { id: reviewerId.data, revision: reviewerRevision },
+    },
+  };
+}

@@ -1,7 +1,7 @@
 "use client";
 
 // Administration copy is English/LTR by design (no locale catalogs).
-import { useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
 import { api, ApiError } from "@/lib/client/api";
@@ -23,12 +23,30 @@ import {
   FieldDescription,
   FieldError,
   FieldLabel,
+  FieldLegend,
+  FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { AiModesCard } from "./ai-modes-card";
 import { bookletIdSchema } from "./contracts";
+import {
+  blankForm,
+  buildBody,
+  formFrom,
+  type FormKey,
+  type ProvisionErrors,
+  type ProvisionForm,
+  type ProvisionPrefill,
+} from "./provision-form";
 import {
   Table,
   TableBody,
@@ -205,7 +223,15 @@ function DefaultPackageCard({ initial }: { initial: View["defaultPackage"] }) {
   );
 }
 
-function PolicyCard({ policy }: { policy: Policy }) {
+function PolicyCard({
+  policy,
+  onReprovision,
+  note,
+}: {
+  policy: Policy;
+  onReprovision?: () => void;
+  note?: string;
+}) {
   const [expected, setExpected] = useState(policy.retryDefaults);
   const [version, setVersion] = useState(policy.retryDefaultsVersion);
   const [state, setState] = useState(policy.retryDefaultsState);
@@ -330,49 +356,68 @@ function PolicyCard({ policy }: { policy: Policy }) {
             </dd>
           </div>
         </dl>
-        {notice && (
-          <Notice tone="error" title="Not saved">
-            {notice}
-          </Notice>
-        )}
-        <form
-          noValidate
-          className="grid gap-4 sm:grid-cols-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (canSave) void save();
-          }}
-        >
-          {fields.map(({ key, label, help }) => (
-            <Field key={key} data-invalid={Boolean(errors[key])}>
-              <FieldLabel htmlFor={id(key)}>{label}</FieldLabel>
-              <Input
-                id={id(key)}
-                inputMode="numeric"
-                value={values[key]}
-                readOnly={pending}
-                aria-invalid={Boolean(errors[key])}
-                aria-describedby={`${id(key)}-help${errors[key] ? ` ${id(key)}-error` : ""}`}
-                onChange={(event) => {
-                  setValues((old) => ({ ...old, [key]: event.target.value }));
-                  setErrors((old) => ({ ...old, [key]: undefined }));
-                }}
-              />
-              <p
-                id={`${id(key)}-help`}
-                className="text-sm text-muted-foreground"
-              >
-                {help}
-              </p>
-              <FieldError id={`${id(key)}-error`}>{errors[key]}</FieldError>
-            </Field>
-          ))}
-          <div className="sm:col-span-3">
-            <SubmitButton pending={pending} disabled={!canSave}>
-              Save retry defaults
-            </SubmitButton>
+        {policy.current ? (
+          <>
+            {notice && (
+              <Notice tone="error" title="Not saved">
+                {notice}
+              </Notice>
+            )}
+            <form
+              noValidate
+              className="grid gap-4 sm:grid-cols-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (canSave) void save();
+              }}
+            >
+              {fields.map(({ key, label, help }) => (
+                <Field key={key} data-invalid={Boolean(errors[key])}>
+                  <FieldLabel htmlFor={id(key)}>{label}</FieldLabel>
+                  <Input
+                    id={id(key)}
+                    inputMode="numeric"
+                    value={values[key]}
+                    readOnly={pending}
+                    aria-invalid={Boolean(errors[key])}
+                    aria-describedby={`${id(key)}-help${errors[key] ? ` ${id(key)}-error` : ""}`}
+                    onChange={(event) => {
+                      setValues((old) => ({
+                        ...old,
+                        [key]: event.target.value,
+                      }));
+                      setErrors((old) => ({ ...old, [key]: undefined }));
+                    }}
+                  />
+                  <p
+                    id={`${id(key)}-help`}
+                    className="text-sm text-muted-foreground"
+                  >
+                    {help}
+                  </p>
+                  <FieldError id={`${id(key)}-error`}>{errors[key]}</FieldError>
+                </Field>
+              ))}
+              <div className="sm:col-span-3">
+                <SubmitButton pending={pending} disabled={!canSave}>
+                  Save retry defaults
+                </SubmitButton>
+              </div>
+            </form>
+          </>
+        ) : onReprovision ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="button" variant="outline" onClick={onReprovision}>
+              Re-provision
+            </Button>
+            <p className="text-sm text-muted-foreground">
+              Fills the form above with this policy’s settings for the Manager’s
+              current configuration.
+            </p>
           </div>
-        </form>
+        ) : (
+          <p className="text-sm text-muted-foreground">{note}</p>
+        )}
       </CardContent>
     </Card>
   );
@@ -403,11 +448,7 @@ const provisioned = z.object({
   }),
 });
 type Provisioned = z.infer<typeof provisioned>;
-const settingsExample = `{
-  "capacity": { "id": "…", "revision": 1, "maxStoryPages": 8, "coverSupported": true, "maxCharacters": 4, "maxLocations": 4, "maxPanelsPerPage": 4, "maxStyleSamples": 2, "canvases": [{ "width": 1024, "height": 1024, "mime": "image/png" }], "languages": [{ "tag": "en", "direction": "ltr" }] },
-  "retryDefaults": { "paidLlm": 1, "paidImage": 0, "nonPaid": 2 },
-  "reviewer": { "id": "…", "revision": 1 }
-}`;
+type Manager = View["managers"][number];
 // Known refusals. Anything else after Provision may have committed.
 const knownCodes = [
   "BOOKLET_PROVISIONING",
@@ -419,12 +460,24 @@ const knownCodes = [
   "DIFY_TOOL_CREDENTIAL_REQUIRED",
   "DIFY_ENVIRONMENT_OWNERSHIP",
 ];
-type ProvisionErrors = { orchestrator?: string; settings?: string };
+const formOrder = Object.keys(blankForm) as FormKey[];
+const provisionId = (key: string) => `provision-${key}`;
 
-function ProvisionCard() {
+function ProvisionCard({
+  managers,
+  prefill,
+  truncated,
+  dirtyRef,
+}: {
+  managers: Manager[];
+  prefill: ProvisionPrefill | null;
+  truncated: boolean;
+  dirtyRef: RefObject<boolean>;
+}) {
   const router = useRouter();
-  const [orchestratorId, setOrchestratorId] = useState("");
-  const [settings, setSettings] = useState("");
+  const [form, setForm] = useState(() =>
+    prefill ? formFrom(prefill) : blankForm,
+  );
   const [errors, setErrors] = useState<ProvisionErrors>({});
   const [notice, setNotice] = useState<{
     title: string;
@@ -436,34 +489,29 @@ function ProvisionCard() {
     result: Provisioned;
   } | null>(null);
   const [pending, setPending] = useState<"preview" | "apply" | null>(null);
-  const id = (key: string) => `provision-${key}`;
 
-  const found: ProvisionErrors = {};
-  if (!orchestratorId.trim())
-    found.orchestrator = "Enter the registered Manager’s orchestrator ID.";
-  let value: unknown = null;
-  try {
-    value = JSON.parse(settings);
-  } catch {
-    value = null;
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    found.settings =
-      "Enter a JSON object with capacity, retryDefaults and reviewer.";
-  const body = {
-    orchestratorId: orchestratorId.trim(),
-    ...((value ?? {}) as Record<string, unknown>),
-  };
-  const key = Object.keys(found).length ? "" : JSON.stringify(body);
+  const built = buildBody(form);
+  const key = built.body ? JSON.stringify(built.body) : "";
   const shown = preview && preview.key === key ? preview.result : null;
+  const dirty = JSON.stringify(form) !== JSON.stringify(blankForm);
+  useLeaveGuard({ dirty });
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty, dirtyRef]);
+
+  function change<K extends FormKey>(name: K, value: ProvisionForm[K]) {
+    setForm((old) => ({ ...old, [name]: value }));
+    setErrors((old) => ({ ...old, [name]: undefined }));
+    // An unknown outcome stays until a reload or a new preview.
+    setNotice((old) => (old?.unknown ? old : null));
+  }
 
   async function run(apply: boolean) {
     if (pending) return;
-    if (!key) {
-      setErrors(found);
-      document
-        .getElementById(id(found.orchestrator ? "orchestrator" : "settings"))
-        ?.focus();
+    if (!built.body) {
+      setErrors(built.errors);
+      const first = formOrder.find((name) => built.errors[name]);
+      if (first) document.getElementById(provisionId(first))?.focus();
       return;
     }
     if (apply && !shown) return;
@@ -477,15 +525,16 @@ function ProvisionCard() {
         body:
           apply && shown
             ? {
-                ...body,
+                ...built.body,
                 expectedRevision: shown.revision,
                 expectedSuite: shown.suiteFingerprint,
                 apply: true,
               }
-            : { ...body, apply: false },
+            : { ...built.body, apply: false },
       });
       if (apply) {
         setPreview(null);
+        setForm(blankForm);
         toast.confirm("Workflow policy provisioned.");
         router.refresh();
       } else setPreview({ key, result });
@@ -525,17 +574,52 @@ function ProvisionCard() {
     }
   }
 
+  const described = (name: FormKey, help: boolean) =>
+    [
+      help ? `${provisionId(name)}-help` : "",
+      errors[name] ? `${provisionId(name)}-error` : "",
+    ]
+      .filter(Boolean)
+      .join(" ") || undefined;
+  const text = (
+    name: Exclude<FormKey, "coverSupported" | "orchestratorId">,
+    label: string,
+    help?: string,
+    numeric = true,
+  ) => (
+    <Field data-invalid={Boolean(errors[name])}>
+      <FieldLabel htmlFor={provisionId(name)}>{label}</FieldLabel>
+      <Input
+        id={provisionId(name)}
+        dir="ltr"
+        inputMode={numeric ? "numeric" : undefined}
+        value={form[name]}
+        readOnly={Boolean(pending)}
+        maxLength={numeric ? 6 : 256}
+        aria-invalid={Boolean(errors[name])}
+        aria-describedby={described(name, Boolean(help))}
+        onChange={(event) => change(name, event.target.value)}
+      />
+      {help && (
+        <FieldDescription id={`${provisionId(name)}-help`}>
+          {help}
+        </FieldDescription>
+      )}
+      <FieldError id={`${provisionId(name)}-error`}>{errors[name]}</FieldError>
+    </Field>
+  );
+  const eligible = managers.filter((m) => !m.reason).length;
+
   return (
-    <Card className="shadow-none">
+    <Card className="shadow-none" id="provision-card">
       <CardHeader>
         <CardTitle role="heading" aria-level={2}>
           Provision workflow policy
         </CardTitle>
         <CardDescription>
-          Reads the registered Manager and its six specialist publications back
-          from Dify, checks them and binds them to an execution profile. Preview
-          first; provisioning writes once and can’t be edited. Disable any
-          earlier Manager for the same profile first.
+          Reads the chosen Manager and its six specialist publications back from
+          Dify, checks them and binds them to an execution profile. Preview
+          first; provisioning writes once and can’t be edited.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -549,66 +633,120 @@ function ProvisionCard() {
         )}
         <form
           noValidate
-          className="space-y-4"
+          className="space-y-6"
           onSubmit={(event) => {
             event.preventDefault();
             void run(false);
           }}
         >
-          <Field data-invalid={Boolean(errors.orchestrator)}>
-            <FieldLabel htmlFor={id("orchestrator")}>
-              Orchestrator ID
+          <Field data-invalid={Boolean(errors.orchestratorId)}>
+            <FieldLabel htmlFor={provisionId("orchestratorId")}>
+              Manager
             </FieldLabel>
-            <Input
-              id={id("orchestrator")}
-              dir="ltr"
-              value={orchestratorId}
-              readOnly={Boolean(pending)}
-              maxLength={128}
-              aria-invalid={Boolean(errors.orchestrator)}
-              aria-describedby={`${id("orchestrator")}-help${errors.orchestrator ? ` ${id("orchestrator")}-error` : ""}`}
-              onChange={(event) => {
-                setOrchestratorId(event.target.value);
-                setErrors((old) => ({ ...old, orchestrator: undefined }));
-                // An unknown outcome stays until a reload or a new preview.
-                setNotice((old) => (old?.unknown ? old : null));
-              }}
-            />
-            <FieldDescription id={`${id("orchestrator")}-help`}>
-              The registered Manager: dify- followed by its Dify app ID.
+            <Select
+              value={form.orchestratorId}
+              disabled={Boolean(pending)}
+              onValueChange={(value) => change("orchestratorId", value)}
+            >
+              <SelectTrigger
+                id={provisionId("orchestratorId")}
+                className="w-full sm:max-w-md"
+                aria-invalid={Boolean(errors.orchestratorId)}
+                aria-describedby={described("orchestratorId", true)}
+              >
+                <SelectValue placeholder="Choose the registered Manager" />
+              </SelectTrigger>
+              <SelectContent>
+                {managers.map((manager) => (
+                  <SelectItem
+                    key={manager.id}
+                    value={manager.id}
+                    disabled={Boolean(manager.reason)}
+                  >
+                    {manager.name}
+                    {manager.reason ? ` · ${manager.reason}` : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldDescription id={`${provisionId("orchestratorId")}-help`}>
+              {managers.length === 0
+                ? "No Dify apps are registered. Register the Manager in Orchestrators first."
+                : `${eligible} of ${truncated ? "the first " : ""}${managers.length} registered Dify apps can be the Manager. Greyed-out ones say why not. Disable any earlier Manager for the same profile first.`}
             </FieldDescription>
-            <FieldError id={`${id("orchestrator")}-error`}>
-              {errors.orchestrator}
+            <FieldError id={`${provisionId("orchestratorId")}-error`}>
+              {errors.orchestratorId}
             </FieldError>
           </Field>
-          <Field data-invalid={Boolean(errors.settings)}>
-            <FieldLabel htmlFor={id("settings")}>
-              Capacity, retry defaults and reviewer policy (JSON)
-            </FieldLabel>
-            <Textarea
-              id={id("settings")}
-              dir="ltr"
-              className="min-h-48 font-mono text-xs"
-              value={settings}
-              placeholder={settingsExample}
-              readOnly={Boolean(pending)}
-              aria-invalid={Boolean(errors.settings)}
-              aria-describedby={`${id("settings")}-help${errors.settings ? ` ${id("settings")}-error` : ""}`}
-              onChange={(event) => {
-                setSettings(event.target.value);
-                setErrors((old) => ({ ...old, settings: undefined }));
-                // An unknown outcome stays until a reload or a new preview.
-                setNotice((old) => (old?.unknown ? old : null));
-              }}
-            />
-            <FieldDescription id={`${id("settings")}-help`}>
-              Capacity is fixed for its profile revision. The reviewer
-              publication and everything else come from Dify.
+
+          <FieldSet>
+            <FieldLegend>Execution profile</FieldLegend>
+            <FieldDescription>
+              Capacity is fixed for each profile revision. To change it, use a
+              new revision.
             </FieldDescription>
-            <FieldError id={`${id("settings")}-error`}>
-              {errors.settings}
-            </FieldError>
-          </Field>
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              {text("profileId", "Profile ID", undefined, false)}
+              {text("profileRevision", "Profile revision")}
+              {text("maxStoryPages", "Story pages, at most")}
+              {text("maxPanelsPerPage", "Panels per page, at most")}
+              {text("maxCharacters", "Characters, at most")}
+              {text("maxLocations", "Locations, at most")}
+              {text("maxStyleSamples", "Style samples, at most")}
+              <Field orientation="horizontal" className="self-end pb-2">
+                <Checkbox
+                  id={provisionId("coverSupported")}
+                  checked={form.coverSupported}
+                  disabled={Boolean(pending)}
+                  onCheckedChange={(value) =>
+                    change("coverSupported", value === true)
+                  }
+                />
+                <FieldLabel htmlFor={provisionId("coverSupported")}>
+                  Supports a cover
+                </FieldLabel>
+              </Field>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {text(
+                "canvases",
+                "Canvas sizes",
+                "Comma-separated, for example 1024x1024 image/png.",
+                false,
+              )}
+              {text(
+                "languages",
+                "Languages",
+                "Comma-separated tag and direction, for example en ltr, ar rtl.",
+                false,
+              )}
+            </div>
+          </FieldSet>
+
+          <FieldSet>
+            <FieldLegend>Retry defaults</FieldLegend>
+            <FieldDescription>
+              Extra automatic attempts, 0 to 10. You can change these later on
+              the policy.
+            </FieldDescription>
+            <div className="grid gap-4 sm:grid-cols-3">
+              {fields.map(({ key, label }) => (
+                <div key={key}>{text(key, label)}</div>
+              ))}
+            </div>
+          </FieldSet>
+
+          <FieldSet>
+            <FieldLegend>Reviewer policy</FieldLegend>
+            <FieldDescription>
+              The reviewer publication itself comes from Dify.
+            </FieldDescription>
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              {text("reviewerId", "Reviewer policy ID", undefined, false)}
+              {text("reviewerRevision", "Reviewer policy revision")}
+            </div>
+          </FieldSet>
+
           <div className="flex flex-wrap gap-3">
             <SubmitButton
               pending={pending === "preview"}
@@ -674,20 +812,103 @@ function ProvisionCard() {
 }
 
 export function AdminBooklets({ initial }: { initial: View }) {
+  const [prefill, setPrefill] = useState<{
+    count: number;
+    value: ProvisionPrefill;
+  } | null>(null);
+  const current = initial.policies.filter((p) => p.current);
+  const earlier = initial.policies.filter((p) => !p.current);
+  const provisionDirty = useRef(false);
+  // Re-provision repeats a stale policy for the Manager's current configuration.
+  // Otherwise the row says why it can't.
+  const reprovision = (policy: Policy): { run?: () => void; note: string } => {
+    const settings = policy.settings;
+    if (!settings)
+      return {
+        note: "Can’t be re-provisioned because its capacity or reviewer is missing.",
+      };
+    if (
+      current.some(
+        (c) =>
+          c.orchestratorId === policy.orchestratorId &&
+          c.profileId === policy.profileId &&
+          c.profileRevision === policy.profileRevision,
+      )
+    )
+      return {
+        note: "A policy for the Manager’s current configuration already exists.",
+      };
+    const manager = initial.managers.find(
+      (m) => m.id === policy.orchestratorId,
+    );
+    if (!manager || manager.reason)
+      return {
+        note: `Can’t be re-provisioned: ${manager?.reason ?? "its Manager is no longer registered."}`,
+      };
+    return {
+      note: "",
+      run: () => {
+        if (
+          provisionDirty.current &&
+          !window.confirm(
+            "Replace what you typed in Provision workflow policy with this policy’s settings?",
+          )
+        )
+          return;
+        setPrefill((old) => ({
+          count: (old?.count ?? 0) + 1,
+          value: { orchestratorId: policy.orchestratorId, settings },
+        }));
+        requestAnimationFrame(() =>
+          document.getElementById(provisionId("orchestratorId"))?.focus(),
+        );
+      },
+    };
+  };
   return (
     <div className="page-stack">
       <AiModesCard initial={initial.aiModes} simulated={initial.simulated} />
       <DefaultPackageCard initial={initial.defaultPackage} />
-      <ProvisionCard />
-      {initial.policies.length === 0 ? (
+      <ProvisionCard
+        key={prefill?.count ?? 0}
+        managers={initial.managers}
+        truncated={initial.managersTruncated}
+        prefill={prefill?.value ?? null}
+        dirtyRef={provisionDirty}
+      />
+      {current.length === 0 ? (
         <EmptyState
-          title="No booklet bindings"
-          description="Provision a workflow policy above. Booklets cannot start until one exists with capacity and retry defaults."
+          title="No current booklet policy"
+          description={
+            earlier.length
+              ? "Every policy uses an earlier Manager configuration. Re-provision one below, or provision a new one above."
+              : "Provision a workflow policy above. Booklets cannot start until one exists with capacity and retry defaults."
+          }
         />
       ) : (
-        initial.policies.map((policy) => (
-          <PolicyCard key={policy.id} policy={policy} />
-        ))
+        current.map((policy) => <PolicyCard key={policy.id} policy={policy} />)
+      )}
+      {earlier.length > 0 && (
+        <details className="space-y-4">
+          <summary className="cursor-pointer font-medium">
+            Earlier policies ({earlier.length})
+          </summary>
+          <p className="text-sm text-muted-foreground">
+            These use an earlier Manager configuration, so new productions don’t
+            use them.
+          </p>
+          {earlier.map((policy) => {
+            const { run, note } = reprovision(policy);
+            return (
+              <PolicyCard
+                key={policy.id}
+                policy={policy}
+                onReprovision={run}
+                note={note}
+              />
+            );
+          })}
+        </details>
       )}
       <Card className="shadow-none">
         <CardHeader>

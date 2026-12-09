@@ -204,8 +204,10 @@ Target hostname: `unitale-staging.uniwares.co.uk`.
      this environment and register the copy in Administration → Orchestrators. The copy
      gets `app:unitale-staging`, `feature:booklet`, `contract:v2` and `role:manager`. The
      app issues the execution key
-   - in Administration → Booklets, **Provision workflow policy** for orchestrator
-     `dify-<Manager copy app ID>` (preview, then Provision). Then publish the booklet package in Commerce and select it as the
+   - in Administration → Booklets, **Provision workflow policy**: choose the Manager copy
+     in the **Manager** list, fill in the typed fields from
+     [Staging booklet policy settings](#staging-booklet-policy-settings), then Preview and
+     Provision. Then publish the booklet package in Commerce and select it as the
      default package
    - read back identities, tool bindings and permissions, including both image nodes'
      `credential_id` in the published Image Executor version that the suite records
@@ -303,30 +305,31 @@ are not rehearsed:
 - **Preflight configuration mismatch after registration:** bootstrap refuses a different revision. Use the reviewed operator configuration update or the approved-plan path, never a rebuilt bootstrap.
 - **`update-app-config` interrupted:** inspect, then run the same tool with `--recover --apply` before retrying.
 - **Terraform plan shows deletion or drift:** do not apply. Resolve it with the tunnel owner.
-- **Preview refuses "Choose an enabled, registered raw-v1 orchestrator without required inputs":** the Manager has a required public Start input. Fix the package (see #51), republish the source, copy and register again.
+- **The Manager is greyed out in the Manager list, or Preview refuses "This orchestrator can’t be the Manager":** the reason follows, for example "It has required inputs." when the Manager has a required public Start input. Fix the package (see #51), republish the source, copy and register again.
 - **Activating `execution_ready`:**
   1. Set the variable through Dify's `POST /apps/{id}/workflows/draft/environment-variables`, because draft sync rejected it in staging #21, then publish each specialist.
   2. Re-save each specialist's Workflow Tool until it reports `synced: true`. An unsynced tool may still run the previous version.
   3. Set the Manager copy's draft the same way, without publishing it. Re-register the copy, switching the version picker from the preselected current version to **Saved draft — publish if changed**. Check that the registered workflow ID changed before provisioning.
-  4. Provision the policy again with the settings in
-     [Staging booklet policy settings](#staging-booklet-policy-settings). New publications
-     retire the previous row. Re-registering detaches the Manager from Booklets, so Booklets
-     stay unavailable until this step passes.
+  4. In Administration → Booklets, open **Earlier policies** and press **Re-provision** on
+     the previous row. The form fills with that row's exact settings. If the row says why
+     it can't be re-provisioned instead, fix that first. Preview, then
+     Provision. Re-registering detaches the Manager from Booklets, so Booklets stay
+     unavailable until this step passes.
 - **A booklet Run stops at about two minutes with "Tool execution failed":** the worker's 120-second stream attempt ended and a booklet check refused the `unknown` window. Fixed by #53. Inspect the Dify run's node executions before retrying, then continue the same booklet; continuing doesn't charge a new credit.
 - **The Manager repeats one or two actions without progress:** read each decision's `reason` in the Dify run. Stop the Run, then fix the prompt and action set rather than retrying (see #53).
 
 ## Staging booklet policy settings
 
-Administration → Booklets → **Provision workflow policy** needs the orchestrator ID and the
+Administration → Booklets → **Provision workflow policy** needs the Manager and the
 settings of the current policy, repeated exactly: capacity is fixed per profile revision.
-The policy card shows only part of the capacity, so the full values are kept here.
+After a re-registration, **Re-provision** on the earlier row fills them in for you. For a
+fresh environment or a new profile revision, type them into the form from the record below.
 
 - Orchestrator ID: `dify-0bdd3f84-ffbc-487f-b6d9-fa47aa427f9a` (Dify app
   "Unitale: Booklet Manager [staging]").
-- Settings, read from the stored policy row (configuration 9) on 2026-12-05. The card omits
-  `maxPanelsPerPage`, `maxStyleSamples` and `canvases`, and the form placeholder defaults
-  (4 and 2) differ from them. If you need them again, read the row read-only on the host
-  (see below):
+- Settings, read from the stored policy row (configuration 9) on 2026-12-05. In the form,
+  canvases are typed as `1024x1024 image/png` and languages as `en ltr`. To check them
+  against the host, read the row read-only (see below):
 
 ```json
 {
