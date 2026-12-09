@@ -247,8 +247,11 @@ privileged controller update is needed for this activation.
 3. **Order:** install the additive diagnostics indexes, then release the revision
    with `runtime.DIAGNOSTICS_ENABLED` set to `"true"` in
    `deploy/environments/staging.json`. The image snapshots that value and the release recreates
-   the web process. The three staging diagnostic indexes were installed and verified
-   on 2026-10-29, with the collection empty before creation.
+   the web process. The template's staging installed and verified the three diagnostic
+   indexes on 2026-10-29. Unitale was initialized on 2026-11-03 with the flag `"false"`
+   for every environment. It released `"true"` for staging on 2026-12-09 (#64), relying on
+   provisioning's `db:indexes` run for the indexes; the grant store also enforces expiry
+   on every read.
 4. **Verify:** the card shows the grant form. Create a 15-minute metadata grant and
    call `capabilities.list`. Confirm a `diagnostic-grant-activated` audit record and a
    `diagnosticAccess` record, then revoke the grant and confirm a 401.
