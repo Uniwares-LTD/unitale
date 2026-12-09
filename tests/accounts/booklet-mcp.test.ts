@@ -1425,10 +1425,15 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         });
         await t.test("native execution bounds count steps with invalid elapsed times but add no time", async () => {
           const before = (await successful("context", {})).usage.execution;
+          assert.equal(before.reportedElapsedMs, null);
           const rows = [
             { _id: "invalid-negative" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: "node-a", elapsedMs: -5 } },
             { _id: "invalid-text" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: "node-b", elapsedMs: "slow" } },
             { _id: "valid-b" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: "node-b", elapsedMs: 40 } },
+            { _id: "invalid-infinite" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: "node-b", elapsedMs: Infinity } },
+            { _id: "invalid-nan" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: "node-a", elapsedMs: NaN } },
+            // A stage without a node ID still counts once.
+            { _id: "missing-id" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", elapsedMs: 7 } },
           ];
           await db.collection("runEvents").insertMany(rows);
           // Node usage for an existing step adds no step; for a new one it does.
@@ -1438,8 +1443,9 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           ];
           await db.collection("aiUsage").insertMany(usage);
           const after = (await successful("context", {})).usage.execution;
-          assert.equal(after.steps, before.steps + 3);
-          assert.equal(after.reportedElapsedMs, Math.max(before.reportedElapsedMs ?? 0, 40));
+          assert.equal(after.steps, before.steps + 4);
+          // Only the valid 40 ms counts; invalid and infinite times add nothing.
+          assert.equal(after.reportedElapsedMs, 40);
           await db.collection("runEvents").deleteMany({ _id: { $in: rows.map((row) => row._id) } });
           await db.collection("aiUsage").deleteMany({ _id: { $in: usage.map((row) => row._id) } });
         });

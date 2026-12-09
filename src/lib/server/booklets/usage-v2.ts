@@ -195,13 +195,16 @@ export async function bookletRunBoundsV2(
   // A step is a unique (job, native node) from stage events or node usage; an
   // invalid elapsed time still counts the step but adds no time.
   const valid = (field: string) => ({
-    $cond: [{ $and: [{ $isNumber: field }, { $gte: [field, 0] }, { $lt: [field, Infinity] }] }, field, null],
+    // JS numbers only, as before: Decimal128 and large Long values add no time.
+    $cond: [{ $and: [{ $in: [{ $type: field }, ["double", "int", "long"]] },
+      { $gte: [field, 0] }, { $lt: [field, Infinity] }] }, field, null],
   });
   // One row per job (and usage scope) carrying its distinct node IDs; $unionWith
   // would join both reads but is not allowed inside the dispatch transaction.
   type Folded = { _id: { jobId: string; scope?: string }; ids: unknown[]; elapsedMs: number | null };
   const fold = (id: string, elapsed: string, extra: Record<string, string> = {}) => [
-    { $group: { _id: { jobId: "$jobId", ...extra, id }, elapsedMs: { $max: valid(elapsed) } } },
+    // A missing ID groups as null, so it still counts as one step.
+    { $group: { _id: { jobId: "$jobId", ...extra, id: { $ifNull: [id, null] } }, elapsedMs: { $max: valid(elapsed) } } },
     { $group: { _id: { jobId: "$_id.jobId", ...Object.fromEntries(Object.keys(extra).map((key) => [key, `$_id.${key}`])) },
       ids: { $push: "$_id.id" }, elapsedMs: { $max: "$elapsedMs" } } },
   ];
