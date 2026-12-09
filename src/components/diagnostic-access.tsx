@@ -11,7 +11,7 @@ import {
   type GrantView,
 } from "@/lib/contracts/diagnostics";
 import { DateLabel } from "./localized-value";
-import { Notice } from "./page-patterns";
+import { Notice, SubmitButton } from "./page-patterns";
 import { TransientNotice } from "./transient-notice";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
@@ -77,7 +77,7 @@ export function DiagnosticAccess({
     if (!(error instanceof ApiError))
       return {
         tone: "warning",
-        text: "The request outcome is uncertain. Reload the grants before trying again.",
+        text: "The request outcome is uncertain. Reload the page before trying again.",
       };
     switch (error.code) {
       case "DIAGNOSTICS_STORAGE_UNAVAILABLE":
@@ -206,17 +206,30 @@ export function DiagnosticAccess({
                 </AlertDialogContent>
               </AlertDialog>
             ) : (
-              <Button
-                ref={createButton}
-                disabled={busy || grants === null}
-                onClick={() => void create()}
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!busy) void create();
+                }}
               >
-                Create grant
-              </Button>
+                <SubmitButton
+                  ref={createButton}
+                  pending={busy}
+                  disabled={grants === null}
+                >
+                  Create grant
+                </SubmitButton>
+              </form>
             )}
             <section className="space-y-3">
               <h3 className="text-sm font-medium">Active grants</h3>
-              {grants === null ? null : grants.length === 0 ? (
+              {grants === null ? (
+                <p className="text-sm text-muted-foreground">
+                  {message?.tone === "error"
+                    ? "Grants could not be loaded. Reload the page to try again."
+                    : "Loading grants…"}
+                </p>
+              ) : grants.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   No active grants.
                 </p>

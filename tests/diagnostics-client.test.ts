@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -30,18 +30,20 @@ test("diagnostics helper uses copied access details without exposing credentials
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const endpoint = `http://127.0.0.1:${address.port}/api/diagnostics`;
-  async function run(details: string) {
+  async function run(details: string, args?: string[]) {
     const file = join(directory, "access");
     await writeFile(file, details, { mode: 0o600 });
     const child = spawn(
       process.execPath,
       [
         "scripts/diagnostics-client.mjs",
-        "capabilities.list",
-        "--access-file",
-        file,
+        ...(args ?? ["capabilities.list", "--access-file", file]),
       ],
-      { windowsHide: true },
+      {
+        windowsHide: true,
+        // The default access file lives under the home directory.
+        env: { ...process.env, HOME: directory, USERPROFILE: directory },
+      },
     );
     let output = "";
     child.stdout.on("data", (chunk) => {
@@ -62,6 +64,23 @@ test("diagnostics helper uses copied access details without exposing credentials
     );
     assert.equal(valid.code, 0, valid.output);
     assert.deepEqual(JSON.parse(valid.output), { data: { ok: true } });
+    // Without --access-file it reads ~/.config/unitale/<env>/diagnostic-access.txt.
+    const home = join(directory, ".config", "unitale", "staging");
+    await mkdir(home, { recursive: true });
+    await writeFile(
+      join(home, "diagnostic-access.txt"),
+      `Diagnostic endpoint: ${endpoint} | Authorization: Bearer ${credential}`,
+      { mode: 0o600 },
+    );
+    const byDefault = await run("unused", ["capabilities.list", "{}"]);
+    assert.equal(byDefault.code, 0, byDefault.output);
+    // A missing file for another environment, an extra argument and an old flag fail with usage.
+    for (const args of [
+      ["capabilities.list", "--env", "production"],
+      ["capabilities.list", "{}", "extra"],
+      ["--capability", "capabilities.list"],
+    ])
+      assert.notEqual((await run("unused", args)).code, 0);
     for (const invalid of [
       `Diagnostic endpoint: ${endpoint}?redirect=yes | Authorization: Bearer ${credential}`,
       `Diagnostic endpoint: http://example.test/api/diagnostics | Authorization: Bearer ${credential}`,
@@ -69,7 +88,7 @@ test("diagnostics helper uses copied access details without exposing credentials
     ]) {
       assert.notEqual((await run(invalid)).code, 0);
     }
-    assert.equal(requests, 1);
+    assert.equal(requests, 2);
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),

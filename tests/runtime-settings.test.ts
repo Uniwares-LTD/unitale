@@ -33,7 +33,7 @@ test("image settings override stale flags and preserve all private bindings", ()
   assert.equal(env.DIAGNOSTICS_ENABLED, "false");
 });
 
-test("invalid or private image settings and production enablement fail closed", () => {
+test("invalid or private image settings fail closed; production may enable diagnostics", () => {
   for (const value of [true, null, "TRUE", "true\nINJECT=x"]) {
     assert.throws(() =>
       selectRuntimeSettings(

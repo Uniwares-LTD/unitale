@@ -57,7 +57,8 @@ creation time and last use (updated at most once a minute). `auditEvents` record
 `diagnostic-grant-activated` when a grant is created and `diagnostic-grant-revoked`
 when it is revoked, with the acting and issuing administrator. If the creation
 record cannot be written, the new grant is removed and creation fails with
-`DIAGNOSTICS_STORAGE_UNAVAILABLE`.
+`DIAGNOSTICS_STORAGE_UNAVAILABLE`; a failed replacement also ends your previous
+grant, so create one again.
 
 The grant management API is `/api/admin/diagnostics/grants`; it requires an
 administrator session, same-origin/CSRF checks and request limits:
@@ -155,7 +156,7 @@ Call `capabilities.list` for the inputs each capability accepts.
 | Notifications     | `notifications.search`, `notifications.get`                                                |
 | AI administration | `orchestrator.search`, `orchestrator.get`, `persona.search`, `persona.get`, `settings.get` |
 
-\* Content capability: requires explicit selection and an exact ID.
+\* Content capability: requires an exact ID.
 
 `run.get` also returns the accepted target, result-application status, owned Run
 image metadata and promoted product-image references for its current attempt page.

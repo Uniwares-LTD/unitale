@@ -14,15 +14,24 @@ Reads the access details copied from Administration > Diagnostic access from
 ~/.config/${name}/<env>/diagnostic-access.txt (env defaults to staging).
 Example: npm run diagnostics -- reports.search '{"kind":"runtime"}'`;
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: {
-    env: { type: "string", default: "staging" },
-    "access-file": { type: "string" },
-    help: { type: "boolean", default: false },
-  },
-  strict: true,
-});
+let parsed;
+try {
+  parsed = parseArgs({
+    allowPositionals: true,
+    options: {
+      env: { type: "string", default: "staging" },
+      "access-file": { type: "string" },
+      help: { type: "boolean", default: false },
+    },
+    strict: true,
+  });
+} catch (error) {
+  console.error(`${error.message}
+
+${usage}`);
+  process.exit(2);
+}
+const { values, positionals } = parsed;
 const [capability, rawPayload = "{}", extra] = positionals;
 if (values.help || !capability || extra !== undefined) {
   console.error(usage);

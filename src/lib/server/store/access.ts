@@ -31,7 +31,7 @@ export type AuditEntry = {
   targetUid: string;
   reason: string;
   timestamp: Date;
-  // Diagnostic grant lifecycle only; never the phrase or verifier.
+  // Diagnostic grant lifecycle only; never the secret or its hash.
   // Older grants also recorded their capabilities and expiry.
   grant?: { id: string; capabilities?: string[]; expiresAt?: Date };
   before?: {
@@ -257,7 +257,7 @@ export async function changeAccess(
             ? Math.floor(Date.now() / 1000) + 1
             : before.notBefore,
         revision: before.revision + 1,
-          updatedAt: new Date(),
+        updatedAt: new Date(),
       };
       await collection(db).replaceOne({ _id: targetUid }, updated, {
         upsert: true,

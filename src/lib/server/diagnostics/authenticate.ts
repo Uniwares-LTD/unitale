@@ -42,6 +42,6 @@ export async function authenticateOperator(
     );
   }
   if (!grant) throw denied();
-  void touchGrant(db, grant, new Date(now()));
+  await touchGrant(db, grant, new Date(now()));
   return { grantId: grant.id, uid: grant.issuerUid };
 }
