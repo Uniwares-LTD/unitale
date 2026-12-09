@@ -57,5 +57,19 @@ function safeMcpFields(fields: Record<string, unknown>) {
     )
       ? { outcome: String(fields.outcome) }
       : {}),
+    ...mcpPhases(fields.phases),
   };
 }
+
+/** Milliseconds per known phase of one MCP tool call; anything else is dropped. */
+function mcpPhases(value: unknown): { phases?: McpPhases } {
+  if (value === null || typeof value !== "object") return {};
+  const phases: McpPhases = {};
+  for (const name of ["authorize", "scope", "run"] as const) {
+    const ms = (value as Record<string, unknown>)[name];
+    if (typeof ms === "number" && Number.isFinite(ms) && ms >= 0)
+      phases[name] = Math.round(ms * 10) / 10;
+  }
+  return Object.keys(phases).length ? { phases } : {};
+}
+export type McpPhases = Partial<Record<"authorize" | "scope" | "run", number>>;

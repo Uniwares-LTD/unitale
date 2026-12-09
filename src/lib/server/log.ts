@@ -31,7 +31,12 @@ export function logOperation(
   started: number | undefined,
   status: number,
   requestId = crypto.randomUUID(),
-  metadata: { clientId?: string; toolName?: string; outcome?: string } = {},
+  metadata: {
+    clientId?: string;
+    toolName?: string;
+    outcome?: string;
+    phases?: Record<string, number>;
+  } = {},
 ) {
   const record = runtimeRecord(event, {
     ...metadata,

@@ -201,6 +201,10 @@ const runtimeRow = (item: StoredRuntimeRecord) => ({
   status: item.status,
   durationMs: item.durationMs,
   requestId: item.requestId,
+  // MCP tool records say which tool, how it ended and where its time went (#64).
+  toolName: item.toolName,
+  outcome: item.outcome,
+  phases: item.phases,
 });
 const auditRow = (item: AuditEntry) => ({
   id: item._id,
