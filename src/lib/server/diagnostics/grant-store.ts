@@ -10,7 +10,10 @@ const grantSchema = z.strictObject({
   id: z.string().regex(grantIdPattern),
   issuerUid: z.string().min(1).max(128),
   authTime: z.number().int().nonnegative(),
-  accessRevision: z.number().int().nonnegative(),
+  // Grants issued before #91's fix carry accessRevision instead; they are
+  // still listed and revocable, but never authenticate.
+  accessGeneration: z.number().int().nonnegative().optional(),
+  accessRevision: z.number().int().nonnegative().optional(),
   capabilities: z.array(z.string().max(64)).min(1).max(64),
   issuedAt: z.number().int(),
   expiresAt: z.number().int(),

@@ -14,7 +14,9 @@ import {
   grantNeverExpires,
   NO_EXPIRY_AT,
 } from "../../src/lib/contracts/diagnostics";
+import { readWallet } from "../../src/lib/server/store/credits";
 import {
+  accountAccess,
   appointFirstAdmin,
   changeAccess,
 } from "../../src/lib/server/store/access";
@@ -582,6 +584,37 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
           deps({ store: async () => fresh() }),
         );
         assert.equal(lastingResponse.status, 200);
+        // A grant stored before #91's fix binds accessRevision only: it still
+        // lists and revokes, but never authenticates.
+        const lastingRow = await db
+          .collection("diagnosticGrants")
+          .findOne({ id: lasting.id });
+        const legacyId = randomBytes(16).toString("base64url");
+        const {
+          _id: _lastingId,
+          accessGeneration: _generation,
+          ...legacyRow
+        } = lastingRow!;
+        void _lastingId;
+        void _generation;
+        await db
+          .collection("diagnosticGrants")
+          .insertOne({ ...legacyRow, id: legacyId, accessRevision: 3 });
+        assert.ok(await fresh().get(legacyId, now()));
+        assert.ok(
+          (await fresh().list(issuer.uid, now())).some(
+            (grant) => grant.id === legacyId,
+          ),
+        );
+        const legacyResponse = await handleDiagnostics(
+          post(
+            { capability: "capabilities.list", payload: {} },
+            `Bearer ${legacyId}.${lasting.credential.split(".")[1]}`,
+          ),
+          deps({ store: async () => fresh() }),
+        );
+        assert.equal(legacyResponse.status, 401);
+        assert.equal(await fresh().revoke(issuer.uid, legacyId), true);
         assert.equal(
           grantCreateSchema.safeParse({
             duration: "31d",
@@ -804,6 +837,16 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
         assert.equal((await call(grant.id, "runtime.status")).status, 401);
         identities.set("operator", user());
         assert.equal((await call(grant.id, "runtime.status")).status, 200);
+        // Wallet transactions bump the access revision, not the access
+        // generation: the issuer's own booklet calls keep the grant (#91).
+        const revisionBefore = (await accountAccess(db, "operator")).revision;
+        await readWallet(db, "operator", {
+          actor: { uid: "operator", authTime },
+        });
+        assert.ok(
+          (await accountAccess(db, "operator")).revision > revisionBefore,
+        );
+        assert.equal((await call(grant.id, "runtime.status")).status, 200);
 
         const second = { uid: "second", authTime };
         const secondGrant = await createGrant({ db, store, now }, second, {
@@ -832,9 +875,43 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
           { role: "admin", status: "active" },
           "promote again",
         );
-        // Re-promotion bumps the revision; the old grant stays dead.
+        // Re-promotion bumps the access generation; the old grant stays dead.
         assert.equal(
           (await call(secondGrant.id, "runtime.status")).status,
+          401,
+        );
+
+        // Administrators promoted before accessGeneration existed count as 0.
+        await db.collection("accountAccess").insertOne({
+          _id: "legacy-admin",
+          role: "admin",
+          status: "active",
+          notBefore: 0,
+          revision: 7,
+          updatedAt: new Date(0),
+        } as never);
+        identities.set(
+          "legacy-admin",
+          user({ uid: "legacy-admin", email: "legacy@example.test" }),
+        );
+        const legacyAdminGrant = await createGrant(
+          { db, store, now },
+          { uid: "legacy-admin", authTime },
+          { duration: "1h", capabilities: ["runtime.status"] },
+        );
+        assert.equal(
+          (await call(legacyAdminGrant.id, "runtime.status")).status,
+          200,
+        );
+        await changeAccess(
+          db,
+          "operator",
+          "legacy-admin",
+          { role: "admin", status: "active" },
+          "access review",
+        );
+        assert.equal(
+          (await call(legacyAdminGrant.id, "runtime.status")).status,
           401,
         );
       },

@@ -129,12 +129,14 @@ export async function authenticateOperator(
   } catch {
     throw unavailable();
   }
-  // Any access change bumps the revision, so demotion then promotion does
-  // not revive an older grant.
+  // Any access change bumps the access generation, so demotion then promotion
+  // does not revive an older grant. The wallet revision is not used: every
+  // credit transaction bumps it, which revoked grants on each booklet call (#91).
   if (
     access.role !== "admin" ||
     !accessPermitsSession(access, grant.authTime) ||
-    access.revision !== grant.accessRevision
+    grant.accessGeneration === undefined ||
+    (access.accessGeneration ?? 0) !== grant.accessGeneration
   )
     throw denied();
   return {
