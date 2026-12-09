@@ -399,7 +399,7 @@ workflow:
                 if isinstance(value, (int, float)):
                     number = float(value)
                     if not math.isfinite(number):
-                        raise ValueError("Non-finite JSON number")
+                        raise Reject("request_json holds a non-finite number; use ordinary JSON numbers.")
                     if number == 0:
                         return "0"
                     negative = "-" if number < 0 else ""
@@ -460,10 +460,12 @@ workflow:
                 if not isinstance(d, dict):
                     d = {}
                 reason = d.get("reason") if isinstance(d.get("reason"), str) else ""
+                # A lone surrogate cannot be encoded; keep the reason storable.
+                reason = reason.encode("utf-8", "replace").decode("utf-8")
                 try:
                     try:
                         return plan(fresh(context), d, reason, carry)
-                    except (KeyError, TypeError, AttributeError, IndexError) as error:
+                    except (KeyError, TypeError, AttributeError, IndexError, OverflowError, RecursionError, UnicodeError) as error:
                         raise Reject("The request is malformed (" + type(error).__name__ + ": " + str(error)[:120] + "). Check every field against its documented shape.")
                 except Pause as stop:
                     return paused(context, stop.reason, stop.code)
@@ -2382,7 +2384,7 @@ workflow:
           code_language: python3
           code: |
             SERVICES = ["story-planner","manuscript","art-director","page-composer","image-executor","quality-reviewer"]
-            import json
+            import json, hashlib
             def unpack(raw):
                 if isinstance(raw, str):
                     raw = json.loads(raw)
@@ -2489,8 +2491,8 @@ workflow:
                         raise ValueError("Child result not confirmed in retained work; reconcile before advancing")
                     saved_result = {"document": {"kind": "work", "id": r["callId"]}, "requestHash": rows[0]["requestHash"], "status": rows[0]["status"], **({"simulated": True} if result.get("simulated") is True else {})}
                 state = {**c.get("checkpoint", {}), "lastAction": action, "lastResult": saved_result, "pending": None}
-                if action not in IDLE:
-                    # A successful change ends that action's refusal history; reads and other actions' refusals stay.
+                if True:
+                    # A success ends that action's refusal history, reads included; other actions' refusals stay.
                     state["refusals"] = [x for x in state.get("refusals") or [] if isinstance(x, dict) and x.get("action") != action]
                     if not state["refusals"]:
                         state.pop("refusals")
@@ -2521,7 +2523,7 @@ workflow:
                     if (isinstance(interaction, dict) and interaction.get("requestId") == result.get("id")
                         and seen.get("response") is not None and seen.get("status", "submitted") == "submitted"):
                         state["humanInteraction"] = {**interaction, "response": seen["response"]}
-                ref = (str(r.get("kind", "")) + ":" + str(r.get("id", "")) + ("@" + str(r.get("cursor")) if r.get("cursor") else "") if action == "read_document" else r.get("callId") or (r.get("childRequest") or {}).get("callId")
+                ref = (str(r.get("kind", "")) + ":" + str(r.get("id", "")) + ("@" + hashlib.sha256(str(r.get("cursor")).encode("utf-8", "replace")).hexdigest()[:16] if r.get("cursor") else "") if action == "read_document" else r.get("callId") or (r.get("childRequest") or {}).get("callId")
                     or result.get("revisionId") or r.get("revisionId") or r.get("artifactId") or result.get("requestId") or ",".join(list(result.get("subjects") or {}) + list(result.get("artifacts") or {})))
                 checkpoint = fitted(version, c["fence"], remember(state, before, action, "ok", ref))
                 if len(json.dumps(checkpoint, ensure_ascii=False).encode("utf-8")) > 65536:

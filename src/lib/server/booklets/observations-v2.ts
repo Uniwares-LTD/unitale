@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { AiJob } from "../ai/jobs";
 import type { ProviderNodeObservation } from "../ai/types";
 import { fingerprint } from "../foundation/canonical";
-import { retainEvidence } from "../execution/measurements";
+import { redactEvidence, retainEvidence } from "../execution/measurements";
 import { bootstrapSettings } from "../settings";
 import { baseSettingsSchema } from "../../contracts/settings";
 import { workV2Schema, type WorkV2 } from "./documents-v2";
@@ -347,8 +347,9 @@ export function boundedFailureReason(error: string | null | undefined) {
     .map((text) => text.trim())
     .filter((text) => text && !/^error: exit status/i.test(text))
     .at(-1);
-  return (line ?? "The specialist step ended without a result.")
+  return String(redactEvidence(line ?? "The specialist step ended without a result."))
     .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[link]")
+    .replace(/\b(token|key|secret|password|signature|sig|authorization)\b\s*[=:]\s*\S+/gi, "$1=[redacted]")
     .replace(/[A-Za-z0-9+/_=-]{40,}/g, "[redacted]")
     .replace(/\s+/g, " ")
     .slice(0, 300);
@@ -428,6 +429,22 @@ async function recordChildFailure(
   if (open.length !== 1) return;
   const row = workV2Schema.parse(open[0]);
   if (row.resultPayload !== undefined) return;
+  // Reconciliation replays the whole trace, so an earlier failed step of this
+  // service reaches every later row. A step already recorded on another row is
+  // not this work's outcome (#112 review).
+  if (
+    await records.findOne(
+      {
+        ownerId: job.uid,
+        productionId,
+        runId: job._id,
+        _id: { $ne: open[0]._id },
+        "resultObservation.executionId": node.id,
+      },
+      { session, projection: { _id: 1 } },
+    )
+  )
+    return;
   const identity = {
     runId: node.runId,
     nodeId: node.nodeId,

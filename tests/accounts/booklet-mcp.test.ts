@@ -2563,6 +2563,15 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             retryOf: "failing-review", fence: facts.fence });
           assert.equal(retried.status, "registered");
           assert.equal((await db.collection("bookletWork").findOne({ productionId: production._id, callId: retry.callId }))!.retryOrdinal, 1);
+          // Reconciling the retry replays the same trace: the earlier failed step belongs to
+          // the first call and must neither throw nor fail the retry (#112 review).
+          await db.collection("bookletWork").updateOne({ productionId: production._id, callId: retry.callId },
+            { $set: { status: "dispatching" }, $unset: { retryNotBefore: "" } });
+          const replayed = await reconcileBookletWorkV2(db, { uid: "owner", authTime: 1 }, production._id, retry.callId,
+            AbortSignal.timeout(5000), { execution: async () => ({ kind: "ok", value: execution }),
+              trace: async () => [{ type: "node-observation", node: failedNode }] });
+          assert.equal(replayed.status, "dispatching");
+          assert.equal(replayed.failureReason, undefined);
           // Leave later tests the state they expect.
           await db.collection("bookletWork").deleteMany({ productionId: production._id,
             callId: { $in: ["derived-review", "failing-review", "failing-review-retry"] } });

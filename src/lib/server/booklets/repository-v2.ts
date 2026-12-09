@@ -995,15 +995,17 @@ export function bookletRepositoryV2(
             row.service !== "quality-reviewer"
           ) {
             const history = await correctionHistory(p, row, funding, session);
-            // A confirmed failure left nothing to correct: a changed request for the
-            // same target is a first attempt, not a correction. Correction counters
-            // count only rows that carry correction metadata, so they are unaffected.
+            // A step that failed without any result left nothing to correct: a changed
+            // request for the same target is a first attempt, not a correction. A
+            // returned failed result was produced and paid for, so it still needs
+            // correction metadata. Correction counters count only rows that carry
+            // correction metadata, so they are unaffected.
             if (
               !row.correction &&
               history.some(
                 (previous) =>
                   previous.actionKey !== row.actionKey &&
-                  previous.status !== "failed",
+                  !(previous.status === "failed" && previous.resultPayload === undefined),
               )
             )
               throw bookletConflict(

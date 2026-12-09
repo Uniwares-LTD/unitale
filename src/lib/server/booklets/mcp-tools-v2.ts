@@ -816,9 +816,14 @@ export function createBookletMcpToolsV2(
           throw bookletConflict("Acceptance sources differ from the selected immutable revision.");
         let evidence = given.evidence;
         if (!evidence) {
+          // Only a review of this exact revision under the current policy counts,
+          // as for context.acceptanceReview; a review that merely cited it does not.
+          const binding = await readBookletSuiteV2(s.db, s.production, s.job);
           const passed = await s.db.collection<AssessmentV2>("bookletAssessments").findOne({
             ownerId: s.actor.uid, productionId: s.production._id, complete: true,
-            "assessment.disposition": "pass",
+            policyBinding: binding.policyBinding, reviewerBinding: binding.reviewerBinding,
+            "assessment.disposition": "pass", "assessment.targetHash": revision.contentHash,
+            "assessment.coverage.targetIds": { $in: given.targetIds },
             "assessment.sources": { $elemMatch: { artifactId: revision.artifactId,
               revisionId: revision._id, contentHash: revision.contentHash } },
           }, { projection: { _id: 1 }, sort: { createdAt: -1, _id: -1 } });

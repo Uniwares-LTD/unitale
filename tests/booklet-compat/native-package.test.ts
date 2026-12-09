@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Mutable JSON fixtures and parsed Dify DSL deliberately do not duplicate schemas as TypeScript contracts. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fingerprint as hash } from "../../src/lib/server/foundation/canonical";
@@ -2131,9 +2132,15 @@ test("the checkpoint keeps the last document, a journal and an idle count; an in
     [{ result: { kind: "production", id: "long", path: [], type: "value", value: { cursor }, complete: false, documentHash: hash(["long", cursor]) } }]);
   page("a");
   assert.equal(page("b").idle, 0);
-  assert.equal(c.checkpoint.journal.at(-1).ref, "production:long@b");
+  assert.equal(c.checkpoint.journal.at(-1).ref, "production:long@" + createHash("sha256").update("b").digest("hex").slice(0, 16));
   for (let i = 0; i < 8; i++) page(i % 2 ? "b" : "a");
   assert.equal(c.checkpoint.idle, 8);
+  // Real cursors are long and share their first 100+ characters (scope hash, path),
+  // so pages must be told apart by the whole cursor (#112 review).
+  c.checkpoint = { ...c.checkpoint, idle: 0, journal: [] };
+  const real = (offset: number) => Buffer.from(JSON.stringify({ scope: "a".repeat(64), path: ["resultPayload", "items"], offset })).toString("base64url");
+  assert.equal(real(1).slice(0, 110), real(2).slice(0, 110));
+  for (let i = 1; i <= 12; i++) assert.equal(page(real(i)).idle, 0, "page " + i);
 });
 
 test("the Manager offers only actions it can perform, by reference, and refreshes with a brief context", () => {
