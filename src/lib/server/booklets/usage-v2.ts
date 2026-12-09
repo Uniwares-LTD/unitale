@@ -1,5 +1,5 @@
 import "server-only";
-import type { Db, ClientSession } from "mongodb";
+import type { Db, ClientSession, Decimal128 } from "mongodb";
 import { z } from "zod";
 import type { AiJob, AiUsage } from "../ai/jobs";
 import type { ProductionV2 } from "./documents-v2";
@@ -8,17 +8,25 @@ import { bookletConflict } from "./context";
 // Native Dify decimals have at most 18 fractional digits. Keep money arithmetic
 // exact; these are reported subtotals, not a guarantee of provider spending.
 const scale = BigInt(10) ** BigInt(18);
-function amount(value: string) {
-  if (!/^(0|[1-9]\d*)(\.\d{1,18})?$/.test(value)) return null;
-  const [whole, fraction = ""] = value.split(".");
-  return BigInt(whole) * scale + BigInt(fraction.padEnd(18, "0"));
-}
 function decimal(value: bigint) {
   const fraction = (value % scale)
     .toString()
     .padStart(18, "0")
     .replace(/0+$/, "");
   return (value / scale).toString() + (fraction ? "." + fraction : "");
+}
+
+// A Decimal128 total in units of 10^-18, truncated. Read in the app because a
+// server-side $toLong would throw for totals at or above 2^63 (#109 review).
+// Totals cannot reach Decimal128's range, but one that did stays over any ceiling.
+function scaled(value: Decimal128) {
+  const parts = /^(\d+)(?:\.(\d+))?(?:E([+-]?\d+))?$/i.exec(value.toString());
+  if (!parts) return BigInt(10) ** BigInt(6200);
+  const exponent = Number(parts[3] ?? 0) - (parts[2]?.length ?? 0) + 18;
+  const digits = BigInt(parts[1] + (parts[2] ?? ""));
+  return exponent >= 0
+    ? digits * BigInt(10) ** BigInt(exponent)
+    : digits / BigInt(10) ** BigInt(-exponent);
 }
 
 export async function bookletNativeCostsV2(
@@ -38,35 +46,48 @@ export async function bookletNativeCostsV2(
       { projection: { _id: 1 }, session },
     )
     .toArray();
+  const currency =
+    production.creativeConfigSnapshot.execution.spendingCeiling.currency;
+  // Summed in MongoDB as Decimal128 (34 significant digits), one row per job
+  // and scope: reading every usage row into the app took 1.7 s on staging
+  // (#64, fd2738ea). Exact for any total below 10^16 with 18 decimal places; a
+  // larger total would round, an accepted drift. A job's several execution
+  // summaries resolve to their maximum. The pattern ends with \z: MongoDB's $
+  // also matches before a final newline, which $toDecimal cannot parse.
+  const valid = {
+    $and: [
+      { $eq: [{ $type: "$cost.amount" }, "string"] },
+      { $regexMatch: { input: "$cost.amount", regex: String.raw`^(0|[1-9]\d*)(\.\d{1,18})?\z` } },
+    ],
+  };
+  const counted = { $and: [valid, { $eq: ["$cost.currency", currency] }] };
+  const rows = await db.collection<AiUsage>("aiUsage").aggregate<{
+    _id: { jobId: string; scope: "node" | "execution" };
+    unknown: number; otherCurrency: number; value: Decimal128 | null;
+  }>([
+    { $match: { uid: production.ownerId, jobId: { $in: jobs.map((job) => job._id) }, scope: { $in: ["node", "execution"] } } },
+    { $project: { _id: 0, jobId: 1, scope: 1,
+      unknown: { $cond: [valid, 0, 1] },
+      otherCurrency: { $cond: [{ $and: [valid, { $ne: ["$cost.currency", currency] }] }, 1, 0] },
+      amount: { $cond: [counted, { $toDecimal: "$cost.amount" }, null] } } },
+    { $group: { _id: { jobId: "$jobId", scope: "$scope" },
+      unknown: { $sum: "$unknown" }, otherCurrency: { $sum: "$otherCurrency" },
+      sum: { $sum: "$amount" }, max: { $max: "$amount" }, priced: { $sum: { $cond: [{ $eq: ["$amount", null] }, 0, 1] } } } },
+    { $project: { unknown: 1, otherCurrency: 1, value: { $cond: [{ $eq: ["$priced", 0] }, null,
+      { $cond: [{ $eq: ["$_id.scope", "execution"] }, "$max", "$sum"] }] } } },
+  ], { session }).toArray();
   const totals = new Map<string, { summary: bigint | null; nodes: bigint }>();
   let unknownNativeRecords = 0,
     otherCurrencyRecords = 0;
-  const currency =
-    production.creativeConfigSnapshot.execution.spendingCeiling.currency;
-  for await (const row of db.collection<AiUsage>("aiUsage").find(
-    {
-      uid: production.ownerId,
-      jobId: { $in: jobs.map((job) => job._id) },
-      scope: { $in: ["node", "execution"] },
-    },
-    { session, projection: { _id: 0, jobId: 1, scope: 1, cost: 1 } },
-  )) {
-    const current = totals.get(row.jobId) ?? {
-      summary: null,
-      nodes: BigInt(0),
-    };
-    totals.set(row.jobId, current);
-    const parsed = row.cost ? amount(row.cost.amount) : null;
-    if (parsed === null) {
-      unknownNativeRecords++;
-      continue;
-    }
-    if (row.cost!.currency !== currency) {
-      otherCurrencyRecords++;
-      continue;
-    }
-    if (row.scope === "execution") current.summary = parsed;
-    else if (row.scope === "node") current.nodes += parsed;
+  for (const row of rows) {
+    unknownNativeRecords += row.unknown;
+    otherCurrencyRecords += row.otherCurrency;
+    const current = totals.get(row._id.jobId) ?? { summary: null, nodes: BigInt(0) };
+    totals.set(row._id.jobId, current);
+    if (row.value === null) continue;
+    const value = scaled(row.value);
+    if (row._id.scope === "execution") current.summary = value;
+    else current.nodes = value;
   }
   let subtotal = BigInt(0);
   for (const total of totals.values())
