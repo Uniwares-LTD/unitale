@@ -9,14 +9,7 @@ export type AccountAccess = {
   role: "member" | "admin";
   status: "active" | "suspended";
   notBefore: number;
-  /** Concurrency token: every wallet transaction by this account bumps it too. */
   revision: number;
-  /**
-   * Bumped only by real access changes (appointment, role or status change), so
-   * credentials bound to access, such as diagnostic grants, survive wallet
-   * activity. Missing means 0.
-   */
-  accessGeneration?: number;
   updatedAt: Date;
 };
 export type AuditEntry = {
@@ -38,8 +31,9 @@ export type AuditEntry = {
   targetUid: string;
   reason: string;
   timestamp: Date;
-  // Diagnostic grant lifecycle only; never the phrase or verifier.
-  grant?: { id: string; capabilities: string[]; expiresAt: Date };
+  // Diagnostic grant lifecycle only; never the secret or its hash.
+  // Older grants also recorded their capabilities and expiry.
+  grant?: { id: string; capabilities?: string[]; expiresAt?: Date };
   before?: {
     role?: string;
     status?: string;
@@ -192,7 +186,6 @@ async function appointAdmin(
       ...before,
       role: "admin",
       revision: before.revision + 1,
-      accessGeneration: (before.accessGeneration ?? 0) + 1,
       updatedAt: new Date(),
     },
     { upsert: true, session },
@@ -264,7 +257,6 @@ export async function changeAccess(
             ? Math.floor(Date.now() / 1000) + 1
             : before.notBefore,
         revision: before.revision + 1,
-        accessGeneration: (before.accessGeneration ?? 0) + 1,
         updatedAt: new Date(),
       };
       await collection(db).replaceOne({ _id: targetUid }, updated, {

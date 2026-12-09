@@ -5,31 +5,15 @@ import { MongoClient, type Db } from "mongodb";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import type { UserRecord } from "firebase-admin/auth";
 import { parseDiagnosticsConfig } from "../../src/lib/config/diagnostics";
-import {
-  diagnosticCapabilities,
-  diagnosticCapabilityNames,
-  MAX_ACTIVE_GRANTS,
-  grantDurations,
-  grantCreateSchema,
-  grantNeverExpires,
-  NO_EXPIRY_AT,
-} from "../../src/lib/contracts/diagnostics";
+import { diagnosticCapabilityNames } from "../../src/lib/contracts/diagnostics";
 import { readWallet } from "../../src/lib/server/store/credits";
 import {
-  accountAccess,
   appointFirstAdmin,
   changeAccess,
 } from "../../src/lib/server/store/access";
 import {
-  mongoGrantStore,
-  createGrantIndexes,
-} from "../../src/lib/server/diagnostics/grant-store";
-import type {
-  GrantRecord,
-  GrantStore,
-} from "../../src/lib/server/diagnostics/grant-store";
-import {
   createGrant as issueGeneratedGrant,
+  createGrantIndexes,
   listGrants,
   revokeGrant,
 } from "../../src/lib/server/diagnostics/grants";
@@ -54,78 +38,6 @@ import {
 import { AppError } from "../../src/lib/auth-policy";
 import { z } from "zod";
 
-/**
- * Fault-injecting grant store for lifecycle and transport tests.
- * Durable MongoDB and Redis limiters are exercised separately.
- */
-function memoryStore(clock: () => number) {
-  const grants = new Map<string, GrantRecord>();
-  const counters = new Map<string, number>();
-  let down = false;
-  let failCreate = false;
-  let failRevoke = false;
-  const guard = () => {
-    if (down) throw new Error("redis down");
-  };
-  const store: GrantStore & {
-    setDown(value: boolean): void;
-    setFailCreate(value: boolean): void;
-    setFailRevoke(value: boolean): void;
-    evict(id: string): void;
-    resetCounters(): void;
-  } = {
-    async create(grant, limit, now) {
-      guard();
-      if (failCreate) throw new Error("create timed out");
-      const active = [...grants.values()].filter(
-        (g) => g.issuerUid === grant.issuerUid && g.expiresAt > now,
-      );
-      if (active.length >= limit) return "limit";
-      if (grants.has(grant.id)) return "exists";
-      grants.set(grant.id, structuredClone(grant));
-      return "created";
-    },
-    async get(id, now) {
-      guard();
-      const grant = grants.get(id);
-      return grant && grant.expiresAt > now ? structuredClone(grant) : null;
-    },
-    async list(uid, now) {
-      guard();
-      return [...grants.values()].filter(
-        (g) => g.issuerUid === uid && g.expiresAt > now,
-      );
-    },
-    async revoke(uid, id) {
-      guard();
-      if (failRevoke) throw new Error("revoke timed out");
-      const grant = grants.get(id);
-      if (!grant || grant.issuerUid !== uid) return false;
-      grants.delete(id);
-      return true;
-    },
-    async hit(bucket) {
-      guard();
-      const key = bucket.kind === "global" ? "global" : `grant:${bucket.id}`;
-      const count = (counters.get(key) ?? 0) + 1;
-      counters.set(key, count);
-      return { count, retryAfter: 60 };
-    },
-    setDown: (value) => {
-      down = value;
-    },
-    setFailCreate: (value) => {
-      failCreate = value;
-    },
-    setFailRevoke: (value) => {
-      failRevoke = value;
-    },
-    evict: (id) => grants.delete(id),
-    resetCounters: () => counters.clear(),
-  };
-  void clock;
-  return store;
-}
 const user = (overrides: Partial<UserRecord> = {}) =>
   ({
     uid: "operator",
@@ -138,25 +50,24 @@ const user = (overrides: Partial<UserRecord> = {}) =>
     ...overrides,
   }) as unknown as UserRecord;
 
-const PHRASE = "correct horse battery staple, diagnostics";
+const SCOPE = "fixture:local:diagnostics";
 const SECRET_MARKERS = [
   "sk_live_SECRETVALUE123",
   "whsec_SECRETVALUE456",
   "capability-token-SECRET",
   "decision-token-SECRET",
   "https://checkout.example/SECRET",
-  PHRASE,
 ];
 const generatedCredentials = new Map<string, string>();
-async function createGrant(...args: Parameters<typeof issueGeneratedGrant>) {
-  const grant = await issueGeneratedGrant(...args);
+async function createGrant(db: Db, issuer: { uid: string; email?: string }) {
+  const grant = await issueGeneratedGrant(db, SCOPE, issuer);
   generatedCredentials.set(grant.id, grant.credential);
   return grant;
 }
-const credential = (id: string, phrase?: string) =>
-  phrase === undefined
+const credential = (id: string, secret?: Buffer) =>
+  secret === undefined
     ? `Bearer ${generatedCredentials.get(id)}`
-    : `Bearer ${id}.${Buffer.from(phrase).toString("base64url")}`;
+    : `Bearer ${id}.${secret.toString("base64url")}`;
 const post = (
   body: unknown,
   authorization: string | null,
@@ -177,7 +88,13 @@ async function snapshot(db: Db) {
   const result: Record<string, string> = {};
   for (const { name } of await db.listCollections().toArray()) {
     // Only telemetry and audit collections may change during reads.
-    if (["diagnosticAccess", "auditEvents"].includes(name)) continue;
+    // A grant's lastUsedAt is the one stored value a read updates.
+    if (
+      ["diagnosticAccess", "auditEvents", "diagnosticAccessGrants"].includes(
+        name,
+      )
+    )
+      continue;
     const rows = await db.collection(name).find().sort({ _id: 1 }).toArray();
     result[name] = createHash("sha256")
       .update(JSON.stringify(rows))
@@ -186,65 +103,45 @@ async function snapshot(db: Db) {
   return result;
 }
 
-test("diagnostics configuration is opt-in and never allowed in production", () => {
+test("diagnostics configuration is opt-in in every environment", () => {
   assert.deepEqual(parseDiagnosticsConfig({}), { enabled: false });
   assert.deepEqual(parseDiagnosticsConfig({ DIAGNOSTICS_ENABLED: "false" }), {
     enabled: false,
   });
   assert.deepEqual(
     parseDiagnosticsConfig({ DIAGNOSTICS_ENABLED: "true", APP_ENV: "local" }),
-    { enabled: true, environment: "local", redisUrl: null },
+    { enabled: true, environment: "local" },
   );
-  assert.throws(() =>
+  // Production may turn it on; it stays off unless the flag says "true" (#91).
+  assert.deepEqual(
     parseDiagnosticsConfig({
       DIAGNOSTICS_ENABLED: "true",
       APP_ENV: "production",
-      REDIS_URL: "redis://:pw@redis:6379",
     }),
+    { enabled: true, environment: "production" },
   );
+  assert.deepEqual(parseDiagnosticsConfig({ APP_ENV: "production" }), {
+    enabled: false,
+  });
   assert.throws(() => parseDiagnosticsConfig({ DIAGNOSTICS_ENABLED: "yes" }));
 });
 
-test("cursors are bound to grant, capability, criteria and expiry", () => {
-  const scope = {
-    key: randomBytes(32),
-    grantId: "g".repeat(22),
-    capability: "run.search",
-    criteria: { status: "failed" },
-    grantExpiresAt: Date.now() + 60000,
-    now: Date.now(),
-  };
+test("cursors stay with their capability and criteria", () => {
+  const scope = { capability: "run.search", criteria: { status: "failed" } };
   const cursor = signCursor(scope, "2026-01-01T00:00:00.000Z", "abc");
   assert.deepEqual(readCursor(scope, cursor), {
     value: "2026-01-01T00:00:00.000Z",
     id: "abc",
   });
-  const [body, mac] = cursor.split(".");
-  const forged = Buffer.from(
-    JSON.stringify({
-      ...JSON.parse(Buffer.from(body, "base64url").toString()),
-      i: "zzz",
-    }),
-  ).toString("base64url");
-  for (const [variant, bad] of [
-    ["tampered", `${forged}.${mac}`],
-    ["other criteria", cursor],
-    ["other capability", cursor],
-    ["other key", cursor],
-    ["expired", cursor],
-  ] as const) {
-    const changed =
-      variant === "other criteria"
-        ? { ...scope, criteria: { status: "succeeded" } }
-        : variant === "other capability"
-          ? { ...scope, capability: "run.get" }
-          : variant === "other key"
-            ? { ...scope, key: randomBytes(32) }
-            : variant === "expired"
-              ? { ...scope, now: scope.now + 2 * 3600 * 1000 }
-              : scope;
-    assert.throws(() => readCursor(changed, bad), { code: "INVALID_CURSOR" });
-  }
+  for (const changed of [
+    { ...scope, criteria: { status: "succeeded" } },
+    { ...scope, capability: "run.get" },
+  ])
+    assert.throws(() => readCursor(changed, cursor), {
+      code: "INVALID_CURSOR",
+    });
+  for (const bad of ["not-a-cursor", "x".repeat(1025)])
+    assert.throws(() => readCursor(scope, bad), { code: "INVALID_CURSOR" });
 });
 
 test("private-context checks distinguish every cause without creating capabilities", async () => {
@@ -313,7 +210,6 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
   const db = client.db("diagnostics");
   let clock = Date.now();
   const now = () => clock;
-  const store = memoryStore(now);
   const identities = new Map<string, UserRecord>([
     ["operator", user()],
     ["second", user({ uid: "second", email: "second@example.test" })],
@@ -330,14 +226,13 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
       { role: "admin", status: "active" },
       "fixture second admin",
     );
-    const issuer = { uid: "operator", authTime };
     const all = [...diagnosticCapabilityNames];
     const deps = (
       overrides: Partial<DiagnosticsDependencies> = {},
     ): DiagnosticsDependencies => ({
-      config: { enabled: true, environment: "local", redisUrl: "redis://x" },
+      config: { enabled: true, environment: "local" },
       db: () => db,
-      store: async () => store,
+      scope: SCOPE,
       identity: {
         getUser: async (uid) => identities.get(uid) ?? null,
         getUserByEmail: async (email) =>
@@ -366,341 +261,128 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
       };
     };
 
+    await createGrantIndexes(db);
     await t.test(
-      "grant creation is audited, bounded and never stores the phrase",
+      "a grant is permanent, full access and replaced by its issuer's next grant",
       async () => {
-        await assert.rejects(
-          createGrant({ db, store, now }, issuer, {
-            phrase: "short",
-            duration: "1h",
-            capabilities: ["runtime.status"],
-          }),
-          { code: "INVALID_INPUT" },
-        );
-        const grant = await createGrant({ db, store, now }, issuer, {
-          duration: "1h",
-          capabilities: ["runtime.status"],
+        const first = await createGrant(db, {
+          uid: "operator",
+          email: "operator@example.test",
         });
-        assert.equal(
-          Date.parse(grant.expiresAt) - Date.parse(grant.issuedAt),
-          3600000,
+        const secret = first.credential.split(".")[1];
+        assert.equal(Buffer.from(secret, "base64url").length, 32);
+        const stored = JSON.stringify(
+          await db.collection("diagnosticAccessGrants").find().toArray(),
         );
-        const events = await db
+        assert.ok(!stored.includes(secret));
+        const audited = await db
           .collection("auditEvents")
-          .find({ reason: `grant:${grant.id}` })
-          .sort({ timestamp: 1 })
+          .find({ reason: `grant:${first.id}` })
           .toArray();
         assert.deepEqual(
-          events.map((e) => e.event),
-          ["diagnostic-grant-requested", "diagnostic-grant-activated"],
+          audited.map((e) => e.event),
+          ["diagnostic-grant-activated"],
         );
-        const stored = JSON.stringify(
-          await db.collection("auditEvents").find().toArray(),
+        assert.ok(!JSON.stringify(audited).includes(secret));
+        // Every capability is permitted, content included.
+        const listed = await call(first.id, "capabilities.list");
+        assert.equal(listed.status, 200);
+        assert.equal(listed.body.data.capabilities.length, all.length);
+        assert.notEqual(
+          (await call(first.id, "run.content", { id: "x" })).status,
+          403,
         );
-        assert.ok(!stored.includes(PHRASE));
-        assert.ok(!stored.includes("verifier"));
-        assert.ok(!stored.includes(grant.credential));
-        const secret = Buffer.from(grant.credential.split(".")[1], "base64url");
-        assert.equal(secret.length, 32);
-        assert.ok(
-          !JSON.stringify(await store.get(grant.id, now())).includes(
-            secret.toString("base64url"),
-          ),
-        );
-        const listed = await listGrants({ store, now }, issuer);
-        assert.ok(listed.grants.some((g) => g.id === grant.id));
-        assert.ok(!JSON.stringify(listed).includes("salt"));
-        assert.ok(!JSON.stringify(listed).includes("credential"));
-        await revokeGrant({ db, store, now }, issuer, grant.id);
-      },
-    );
-
-    await t.test(
-      "store failure leaves no usable grant and a failed record",
-      async () => {
-        const input = {
-          duration: "15m",
-          capabilities: ["runtime.status"],
-        };
-        try {
-          // Creation fails but removal is confirmed: an ordinary failure.
-          store.setFailCreate(true);
-          await assert.rejects(createGrant({ db, store, now }, issuer, input), {
-            code: "DIAGNOSTICS_STORAGE_UNAVAILABLE",
-          });
-          // Removal cannot be confirmed: report and record uncertainty.
-          store.setDown(true);
-          await assert.rejects(createGrant({ db, store, now }, issuer, input), {
-            code: "DIAGNOSTIC_GRANT_OUTCOME_UNKNOWN",
-          });
-        } finally {
-          store.setFailCreate(false);
-          store.setDown(false);
-        }
-        const failed = await db
-          .collection("auditEvents")
-          .find({ event: "diagnostic-grant-failed" })
-          .toArray();
-        assert.equal(failed.length, 2);
-        assert.equal(
-          failed.filter((e) => e.reason.endsWith(" outcome-uncertain")).length,
-          1,
-        );
-        assert.equal(
-          (await listGrants({ store, now }, issuer)).grants.length,
-          0,
-        );
-      },
-    );
-
-    await t.test("at most twenty active grants per administrator", async () => {
-      const results = await Promise.allSettled(
-        Array.from({ length: MAX_ACTIVE_GRANTS + 2 }, () =>
-          createGrant({ db, store, now }, issuer, {
-            duration: "15m",
-            capabilities: ["runtime.status"],
+        // Not tied to time, session, Firebase account or role (#91).
+        clock += 10 * 365 * 86400 * 1000;
+        identities.set(
+          "operator",
+          user({
+            disabled: true,
+            tokensValidAfterTime: new Date(clock).toUTCString(),
           }),
-        ),
-      );
-      assert.equal(
-        results.filter((r) => r.status === "fulfilled").length,
-        MAX_ACTIVE_GRANTS,
-      );
-      assert.ok(
-        results.some(
-          (r) =>
-            r.status === "rejected" &&
-            (r.reason as AppError).code === "DIAGNOSTIC_GRANT_LIMIT",
-        ),
-      );
-      for (const grant of (await listGrants({ store, now }, issuer)).grants)
-        await revokeGrant({ db, store, now }, issuer, grant.id);
-    });
-
-    await t.test(
-      "activation-audit failure reports withdrawal only when storage confirms it",
-      async () => {
-        const failingAudit = {
-          collection: (name: string) =>
-            name === "auditEvents"
-              ? {
-                  insertOne: async (doc: { event: string }) => {
-                    if (doc.event === "diagnostic-grant-activated")
-                      throw new Error("audit down");
-                    return db.collection(name).insertOne(doc as never);
-                  },
-                }
-              : db.collection(name),
-          client: db.client,
-        } as unknown as Db;
-        const input = {
-          duration: "15m",
-          capabilities: ["runtime.status"],
-        };
+        );
+        await readWallet(db, "operator", {
+          actor: { uid: "operator", authTime },
+        });
+        assert.equal((await call(first.id, "runtime.status")).status, 200);
+        identities.set("operator", user());
+        clock -= 10 * 365 * 86400 * 1000;
+        const secondAdmin = await createGrant(db, { uid: "second" });
+        await changeAccess(
+          db,
+          "operator",
+          "second",
+          { role: "member", status: "suspended" },
+          "demote",
+        );
+        assert.equal(
+          (await call(secondAdmin.id, "runtime.status")).status,
+          200,
+        );
+        await changeAccess(
+          db,
+          "operator",
+          "second",
+          { role: "admin", status: "active" },
+          "restore",
+        );
+        // The issuer's next grant replaces the first one.
+        const replacement = await createGrant(db, { uid: "operator" });
+        assert.equal((await call(first.id, "runtime.status")).status, 401);
+        assert.equal(
+          (await call(replacement.id, "runtime.status")).status,
+          200,
+        );
+        const view = await listGrants(db, SCOPE, "operator");
+        assert.deepEqual(view.grants.map((g) => [g.issuerUid, g.mine]).sort(), [
+          ["operator", true],
+          ["second", false],
+        ]);
+        assert.ok(view.grants.find((g) => g.mine)?.lastUsedAt);
+        assert.ok(!JSON.stringify(view).includes("secretHash"));
+        // Any administrator may revoke any grant; revoking twice is not found.
+        await revokeGrant(db, SCOPE, "operator", secondAdmin.id);
+        assert.equal(
+          (await call(secondAdmin.id, "runtime.status")).status,
+          401,
+        );
         await assert.rejects(
-          createGrant({ db: failingAudit, store, now }, issuer, input),
-          { code: "DIAGNOSTIC_GRANT_UNCERTAIN" },
-        );
-        assert.equal(
-          (await listGrants({ store, now }, issuer)).grants.length,
-          0,
-        );
-        try {
-          store.setFailRevoke(true);
-          await assert.rejects(
-            createGrant({ db: failingAudit, store, now }, issuer, input),
-            { code: "DIAGNOSTIC_GRANT_OUTCOME_UNKNOWN" },
-          );
-        } finally {
-          store.setFailRevoke(false);
-        }
-        // The grant really may still exist, so the administrator can revoke it.
-        const left = (await listGrants({ store, now }, issuer)).grants;
-        assert.equal(left.length, 1);
-        await revokeGrant({ db, store, now }, issuer, left[0].id);
-      },
-    );
-
-    await t.test(
-      "MongoDB grants survive store/limiter replacement and enforce scope, limits and expiry",
-      async () => {
-        await createGrantIndexes(db);
-        const scope = "fixture:local:diagnostics";
-        const fresh = () => mongoGrantStore(db, scope, memoryStore(now));
-        const durable = fresh();
-        const issued = [];
-        for (const [duration, seconds] of Object.entries(grantDurations)) {
-          const created = await createGrant(
-            { db, store: durable, now },
-            issuer,
-            { duration, capabilities: ["capabilities.list"] },
-          );
-          issued.push(created);
-          assert.equal(Date.parse(created.expiresAt) - now(), seconds * 1000);
-          assert.ok(await fresh().get(created.id, now()));
-          assert.equal(
-            await fresh().get(created.id, Date.parse(created.expiresAt)),
-            null,
-          );
-          assert.equal(
-            await mongoGrantStore(
-              db,
-              "fixture:staging:diagnostics",
-              memoryStore(now),
-            ).get(created.id, now()),
-            null,
-          );
-          assert.equal(await durable.revoke("other-issuer", created.id), false);
-          const row = await db
-            .collection("diagnosticGrants")
-            .findOne({ id: created.id });
-          assert.ok(row?.expiresAt instanceof Date);
-          assert.ok(!JSON.stringify(row).includes(created.credential));
-          const response = await handleDiagnostics(
-            post(
-              { capability: "capabilities.list", payload: {} },
-              `Bearer ${created.credential}`,
-            ),
-            deps({ store: async () => fresh() }),
-          );
-          assert.equal(response.status, 200);
-        }
-        const lasting = await createGrant({ db, store: durable, now }, issuer, {
-          duration: "never",
-          capabilities: ["capabilities.list"],
-        });
-        issued.push(lasting);
-        assert.equal(Date.parse(lasting.expiresAt), NO_EXPIRY_AT);
-        assert.ok(grantNeverExpires(lasting.expiresAt));
-        assert.ok(!grantNeverExpires(issued[0].expiresAt));
-        assert.ok(
-          await fresh().get(lasting.id, now() + 100 * 365 * 24 * 3600 * 1000),
-        );
-        const lastingResponse = await handleDiagnostics(
-          post(
-            { capability: "capabilities.list", payload: {} },
-            `Bearer ${lasting.credential}`,
-          ),
-          deps({ store: async () => fresh() }),
-        );
-        assert.equal(lastingResponse.status, 200);
-        // A grant stored before #91's fix binds accessRevision only: it still
-        // lists and revokes, but never authenticates.
-        const lastingRow = await db
-          .collection("diagnosticGrants")
-          .findOne({ id: lasting.id });
-        const legacyId = randomBytes(16).toString("base64url");
-        const {
-          _id: _lastingId,
-          accessGeneration: _generation,
-          ...legacyRow
-        } = lastingRow!;
-        void _lastingId;
-        void _generation;
-        await db
-          .collection("diagnosticGrants")
-          .insertOne({ ...legacyRow, id: legacyId, accessRevision: 3 });
-        assert.ok(await fresh().get(legacyId, now()));
-        assert.ok(
-          (await fresh().list(issuer.uid, now())).some(
-            (grant) => grant.id === legacyId,
-          ),
-        );
-        const legacyResponse = await handleDiagnostics(
-          post(
-            { capability: "capabilities.list", payload: {} },
-            `Bearer ${legacyId}.${lasting.credential.split(".")[1]}`,
-          ),
-          deps({ store: async () => fresh() }),
-        );
-        assert.equal(legacyResponse.status, 401);
-        assert.equal(await fresh().revoke(issuer.uid, legacyId), true);
-        assert.equal(
-          grantCreateSchema.safeParse({
-            duration: "31d",
-            capabilities: ["runtime.status"],
-          }).success,
-          false,
-        );
-        for (const created of issued) {
-          await revokeGrant({ db, store: fresh(), now }, issuer, created.id);
-          assert.equal(await fresh().get(created.id, now()), null);
-          const response = await handleDiagnostics(
-            post(
-              { capability: "capabilities.list", payload: {} },
-              `Bearer ${created.credential}`,
-            ),
-            deps({ store: async () => fresh() }),
-          );
-          assert.equal(response.status, 401);
-        }
-        const closedClient = new MongoClient(repl.getUri());
-        await closedClient.close();
-        const unavailable = mongoGrantStore(
-          closedClient.db(db.databaseName),
-          scope,
-          memoryStore(now),
-        );
-        const unavailableResponse = await handleDiagnostics(
-          post(
-            { capability: "capabilities.list", payload: {} },
-            `Bearer ${issued[0].credential}`,
-          ),
-          deps({ store: async () => unavailable }),
-        );
-        assert.equal(unavailableResponse.status, 503);
-        await assert.rejects(listGrants({ store: unavailable, now }, issuer), {
-          code: "DIAGNOSTICS_STORAGE_UNAVAILABLE",
-        });
-        const results = await Promise.allSettled(
-          Array.from({ length: MAX_ACTIVE_GRANTS + 4 }, () =>
-            createGrant({ db, store: fresh(), now }, issuer, {
-              duration: "30d",
-              capabilities: ["runtime.status"],
-            }),
-          ),
-        );
-        assert.equal(
-          results.filter((r) => r.status === "fulfilled").length,
-          MAX_ACTIVE_GRANTS,
-        );
-        for (const result of results)
-          if (result.status === "rejected")
-            assert.equal(
-              (result.reason as AppError).code,
-              "DIAGNOSTIC_GRANT_LIMIT",
-            );
-        assert.equal(
-          (await durable.list(issuer.uid, now())).length,
-          MAX_ACTIVE_GRANTS,
-        );
-        for (const created of await durable.list(issuer.uid, now()))
-          await durable.revoke(issuer.uid, created.id);
-        const broken = mongoGrantStore(db, scope, {
-          hit: async () => {
-            throw new Error("Redis unavailable");
+          revokeGrant(db, SCOPE, "operator", secondAdmin.id),
+          {
+            code: "DIAGNOSTIC_GRANT_NOT_FOUND",
           },
-        });
-        const created = await createGrant({ db, store: durable, now }, issuer, {
-          duration: "1h",
-          capabilities: ["capabilities.list"],
-        });
-        const response = await handleDiagnostics(
-          post(
-            { capability: "capabilities.list", payload: {} },
-            `Bearer ${created.credential}`,
-          ),
-          deps({ store: async () => broken }),
         );
-        assert.equal(response.status, 503);
-        await durable.revoke(issuer.uid, created.id);
+        const revoked = await db.collection("auditEvents").findOne({
+          event: "diagnostic-grant-revoked",
+          reason: `grant:${secondAdmin.id}`,
+        });
+        assert.equal(revoked?.actorUid, "operator");
+        assert.equal(revoked?.targetUid, "second");
+        await revokeGrant(db, SCOPE, "operator", replacement.id);
       },
     );
 
-    const grant = await createGrant({ db, store, now }, issuer, {
-      duration: "4h",
-      capabilities: all.filter((c) => diagnosticCapabilities[c] === "metadata"),
+    await t.test("an unrecorded grant is withdrawn", async () => {
+      const failingAudit = {
+        collection: (name: string) =>
+          name === "auditEvents"
+            ? {
+                insertOne: async () => {
+                  throw new Error("audit down");
+                },
+              }
+            : db.collection(name),
+      } as unknown as Db;
+      await assert.rejects(
+        issueGeneratedGrant(failingAudit, SCOPE, { uid: "operator" }),
+        {
+          code: "DIAGNOSTICS_STORAGE_UNAVAILABLE",
+        },
+      );
+      assert.equal((await listGrants(db, SCOPE, "operator")).grants.length, 0);
     });
+
+    const grant = await createGrant(db, { uid: "operator" });
 
     await t.test(
       "transport boundaries: disabled, method, body and schema",
@@ -719,16 +401,6 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
         );
         assert.equal(get.status, 405);
         assert.equal(get.headers.get("allow"), "POST");
-        const noRedis = await handleDiagnostics(
-          post(
-            { capability: "runtime.status", payload: {} },
-            credential(grant.id),
-          ),
-          deps({
-            config: { enabled: true, environment: "local", redisUrl: null },
-          }),
-        );
-        assert.equal(noRedis.status, 503);
         const chunks = new ReadableStream({
           start(controller) {
             for (let i = 0; i < 20; i++)
@@ -755,40 +427,30 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
         }
         const unknown = await call(grant.id, "collections.drop");
         assert.equal(unknown.body.error.code, "UNKNOWN_CAPABILITY");
-        const content = await call(grant.id, "run.content", { id: "x" });
-        assert.equal(content.status, 403);
-        assert.equal(content.body.error.code, "CAPABILITY_NOT_GRANTED");
-        const legacyGrant = await createGrant({ db, store, now }, issuer, {
-          duration: "15m",
-          capabilities: ["runtime.status"],
-        });
-        const dataStatus = await call(
-          legacyGrant.id,
-          "data-operations.status",
-          {},
-        );
-        assert.equal(dataStatus.status, 403);
-        assert.equal(dataStatus.body.error.code, "CAPABILITY_NOT_GRANTED");
       },
     );
 
     await t.test(
-      "authentication rejects wrong phrases, expiry, eviction and outages",
+      "authentication rejects wrong secrets, other environments and outages",
       async () => {
-        store.resetCounters();
         const wrong = await handleDiagnostics(
           post(
             { capability: "runtime.status", payload: {} },
-            credential(grant.id, "x".repeat(32)),
+            credential(grant.id, randomBytes(32)),
           ),
           deps(),
         );
         assert.equal(wrong.status, 401);
+        assert.equal(
+          wrong.headers.get("www-authenticate"),
+          'Bearer realm="diagnostics"',
+        );
         for (const header of [
           null,
           "Basic abc",
           `Bearer ${grant.id}`,
-          `Bearer ${"a".repeat(22)}.${Buffer.from(PHRASE).toString("base64url")}`,
+          credential("a".repeat(22), randomBytes(32)),
+          credential(grant.id, randomBytes(24)),
         ]) {
           const response = await handleDiagnostics(
             post({ capability: "runtime.status", payload: {} }, header),
@@ -796,144 +458,31 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
           );
           assert.equal(response.status, 401);
         }
-        const short = await createGrant({ db, store, now }, issuer, {
-          duration: "15m",
-          capabilities: ["runtime.status"],
-        });
-        clock += 16 * 60 * 1000;
-        assert.equal((await call(short.id, "runtime.status")).status, 401);
-        clock -= 16 * 60 * 1000;
-        const evicted = await createGrant({ db, store, now }, issuer, {
-          duration: "15m",
-          capabilities: ["runtime.status"],
-        });
-        store.evict(evicted.id);
-        assert.equal((await call(evicted.id, "runtime.status")).status, 401);
-        store.setDown(true);
-        assert.equal((await call(grant.id, "runtime.status")).status, 503);
-        store.setDown(false);
-        const revocable = await createGrant({ db, store, now }, issuer, {
-          duration: "15m",
-          capabilities: ["runtime.status"],
-        });
-        assert.equal((await call(revocable.id, "runtime.status")).status, 200);
-        await revokeGrant({ db, store, now }, issuer, revocable.id);
-        assert.equal((await call(revocable.id, "runtime.status")).status, 401);
+        // Grants belong to one project environment.
+        assert.equal(
+          (
+            await call(
+              grant.id,
+              "runtime.status",
+              {},
+              { scope: "fixture:staging:diagnostics" },
+            )
+          ).status,
+          401,
+        );
+        const closedClient = new MongoClient(repl.getUri());
+        await closedClient.close();
+        const outage = await call(
+          grant.id,
+          "runtime.status",
+          {},
+          {
+            db: () => closedClient.db(db.databaseName),
+          },
+        );
+        assert.equal(outage.status, 503);
       },
     );
-
-    await t.test(
-      "identity and role changes invalidate existing grants",
-      async () => {
-        store.resetCounters();
-        identities.set("operator", user({ disabled: true }));
-        assert.equal((await call(grant.id, "runtime.status")).status, 401);
-        identities.set("operator", user({ emailVerified: false }));
-        assert.equal((await call(grant.id, "runtime.status")).status, 401);
-        identities.set(
-          "operator",
-          user({ tokensValidAfterTime: new Date(clock + 1000).toUTCString() }),
-        );
-        assert.equal((await call(grant.id, "runtime.status")).status, 401);
-        identities.set("operator", user());
-        assert.equal((await call(grant.id, "runtime.status")).status, 200);
-        // Wallet transactions bump the access revision, not the access
-        // generation: the issuer's own booklet calls keep the grant (#91).
-        const revisionBefore = (await accountAccess(db, "operator")).revision;
-        await readWallet(db, "operator", {
-          actor: { uid: "operator", authTime },
-        });
-        assert.ok(
-          (await accountAccess(db, "operator")).revision > revisionBefore,
-        );
-        assert.equal((await call(grant.id, "runtime.status")).status, 200);
-
-        const second = { uid: "second", authTime };
-        const secondGrant = await createGrant({ db, store, now }, second, {
-          duration: "1h",
-          capabilities: ["runtime.status"],
-        });
-        assert.equal(
-          (await call(secondGrant.id, "runtime.status")).status,
-          200,
-        );
-        await changeAccess(
-          db,
-          "operator",
-          "second",
-          { role: "member", status: "active" },
-          "demote",
-        );
-        assert.equal(
-          (await call(secondGrant.id, "runtime.status")).status,
-          401,
-        );
-        await changeAccess(
-          db,
-          "operator",
-          "second",
-          { role: "admin", status: "active" },
-          "promote again",
-        );
-        // Re-promotion bumps the access generation; the old grant stays dead.
-        assert.equal(
-          (await call(secondGrant.id, "runtime.status")).status,
-          401,
-        );
-
-        // Administrators promoted before accessGeneration existed count as 0.
-        await db.collection("accountAccess").insertOne({
-          _id: "legacy-admin",
-          role: "admin",
-          status: "active",
-          notBefore: 0,
-          revision: 7,
-          updatedAt: new Date(0),
-        } as never);
-        identities.set(
-          "legacy-admin",
-          user({ uid: "legacy-admin", email: "legacy@example.test" }),
-        );
-        const legacyAdminGrant = await createGrant(
-          { db, store, now },
-          { uid: "legacy-admin", authTime },
-          { duration: "1h", capabilities: ["runtime.status"] },
-        );
-        assert.equal(
-          (await call(legacyAdminGrant.id, "runtime.status")).status,
-          200,
-        );
-        await changeAccess(
-          db,
-          "operator",
-          "legacy-admin",
-          { role: "admin", status: "active" },
-          "access review",
-        );
-        assert.equal(
-          (await call(legacyAdminGrant.id, "runtime.status")).status,
-          401,
-        );
-      },
-    );
-
-    await t.test("pre-authentication and per-grant limits", async () => {
-      store.resetCounters();
-      let last = 0;
-      for (let i = 0; i < 31; i++)
-        last = (await call(grant.id, "capabilities.list")).status;
-      assert.equal(last, 429);
-      store.resetCounters();
-      for (let i = 0; i < 121; i++)
-        last = (
-          await handleDiagnostics(
-            post({ capability: "runtime.status", payload: {} }, "Bearer nope"),
-            deps(),
-          )
-        ).status;
-      assert.equal(last, 429);
-      store.resetCounters();
-    });
 
     // Business fixtures with credential-like values that must never leak.
     const jobId = "a".repeat(64);
@@ -1122,15 +671,11 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
       },
     } as never);
 
-    const contentGrant = await createGrant({ db, store, now }, issuer, {
-      duration: "1h",
-      capabilities: all,
-    });
+    const contentGrant = await createGrant(db, { uid: "second" });
 
     await t.test(
       "run.diagnose separates recorded evidence from current checks",
       async () => {
-        store.resetCounters();
         const recorded = await call(grant.id, "run.diagnose", {
           id: "logical-1",
         });
@@ -1155,14 +700,15 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
           .findOne({ requestId: recorded.body.requestId });
         assert.equal(access?.capability, "run.diagnose");
         assert.equal(access?.targets[0].accountUid, "member-1");
-        assert.ok(!JSON.stringify(access).includes(PHRASE));
+        assert.ok(
+          !JSON.stringify(access).includes(generatedCredentials.get(grant.id)!),
+        );
       },
     );
 
     await t.test(
       "every capability is read-only and never leaks credentials",
       async () => {
-        store.resetCounters();
         const before = await snapshot(db);
         const payloads: Record<string, unknown> = {
           "reports.search": { kind: "audit" },
@@ -1204,7 +750,6 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
           const text = JSON.stringify(response.body);
           for (const marker of SECRET_MARKERS)
             assert.ok(!text.includes(marker), `${name} leaked ${marker}`);
-          store.resetCounters();
         }
         assert.deepEqual(await snapshot(db), before);
         // Settings were read without seeding defaults.
@@ -1244,46 +789,42 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
       },
     );
 
-    await t.test(
-      "pagination cursors are signed per grant and criteria",
-      async () => {
-        store.resetCounters();
-        await db.collection("aiJobs").insertMany(
-          Array.from({ length: 30 }, (_, i) =>
-            job(`page-${String(i).padStart(3, "0")}`, `logical-page-${i}`, {
-              createdAt: new Date(clock - 100000 + i),
-            }),
-          ) as never[],
-        );
-        const first = await call(grant.id, "run.search", {
-          accountUid: "member-1",
-        });
-        assert.equal(first.body.data.rows.length, 25);
-        const cursor = first.body.data.nextCursor;
-        assert.ok(cursor);
-        const second = await call(grant.id, "run.search", {
-          accountUid: "member-1",
-          cursor,
-        });
-        assert.equal(second.status, 200);
-        assert.ok(second.body.data.rows.length > 0);
-        const otherCriteria = await call(grant.id, "run.search", {
-          accountUid: "member-2",
-          cursor,
-        });
-        assert.equal(otherCriteria.body.error.code, "INVALID_CURSOR");
-        const otherGrant = await call(contentGrant.id, "run.search", {
-          accountUid: "member-1",
-          cursor,
-        });
-        assert.equal(otherGrant.body.error.code, "INVALID_CURSOR");
-      },
-    );
+    await t.test("pagination cursors stay with their criteria", async () => {
+      await db.collection("aiJobs").insertMany(
+        Array.from({ length: 30 }, (_, i) =>
+          job(`page-${String(i).padStart(3, "0")}`, `logical-page-${i}`, {
+            createdAt: new Date(clock - 100000 + i),
+          }),
+        ) as never[],
+      );
+      const first = await call(grant.id, "run.search", {
+        accountUid: "member-1",
+      });
+      assert.equal(first.body.data.rows.length, 25);
+      const cursor = first.body.data.nextCursor;
+      assert.ok(cursor);
+      const second = await call(grant.id, "run.search", {
+        accountUid: "member-1",
+        cursor,
+      });
+      assert.equal(second.status, 200);
+      assert.ok(second.body.data.rows.length > 0);
+      const otherCriteria = await call(grant.id, "run.search", {
+        accountUid: "member-2",
+        cursor,
+      });
+      assert.equal(otherCriteria.body.error.code, "INVALID_CURSOR");
+      // Every grant reads everything, so a cursor works with any grant.
+      const otherGrant = await call(contentGrant.id, "run.search", {
+        accountUid: "member-1",
+        cursor,
+      });
+      assert.equal(otherGrant.status, 200);
+    });
 
     await t.test(
       "timeouts, oversized results and audit failure return no data",
       async () => {
-        store.resetCounters();
         const slow = define({
           description: "slow",
           inputs: {},
@@ -1348,7 +889,6 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
     await t.test(
       "metadata omits decision answers and content redacts echoed capability tokens",
       async () => {
-        store.resetCounters();
         const echoId = "e".repeat(64);
         const token = randomBytes(32).toString("base64url");
         await db
@@ -1401,7 +941,6 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
     await t.test(
       "Run metadata distinguishes applied saves from missing images without exposing bytes",
       async () => {
-        store.resetCounters();
         await db.collection("aiJobs").updateOne({ _id: jobId } as never, {
           $set: {
             "run.target": {
@@ -1515,7 +1054,6 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
     await t.test(
       "one deadline from request entry bounds authentication",
       async () => {
-        store.resetCounters();
         const started = Date.now();
         const response = await call(
           grant.id,
@@ -1524,22 +1062,24 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
           {
             now: Date.now,
             deadlineMs: 2000,
-            identity: {
-              getUser: () => new Promise(() => {}),
-              getUserByEmail: async () => null,
-            },
+            db: () =>
+              ({
+                collection: (name: string) =>
+                  name === "diagnosticAccessGrants"
+                    ? { findOne: () => new Promise(() => {}) }
+                    : db.collection(name),
+              }) as unknown as Db,
           },
         );
         assert.equal(response.status, 504);
         assert.equal(response.body.error.code, "DIAGNOSTICS_TIMEOUT");
-        assert.ok(Date.now() - started < 2500, "stalled identity check");
+        assert.ok(Date.now() - started < 2500, "stalled grant lookup");
       },
     );
 
     await t.test(
       "run.content pages decisions with an explicit continuation",
       async () => {
-        store.resetCounters();
         const manyId = "d".repeat(64);
         await db
           .collection("aiJobs")
@@ -1578,7 +1118,6 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
           else assert.equal(data.content.inputs, undefined);
           cursor = data.decisions.nextCursor ?? undefined;
           pages++;
-          store.resetCounters();
         } while (cursor && pages < 5);
         assert.equal(pages, 3);
         assert.equal(seen.length, 51);
@@ -1661,38 +1200,3 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
     await repl.stop();
   }
 });
-
-// The Lua-backed store needs a disposable Redis (e.g. the docker fixture used
-// by scripts/test-rate-limits.mjs). Never point this at shared infrastructure.
-test(
-  "Redis diagnostic limiter shares counters and fails closed",
-  {
-    skip:
-      !process.env.DIAGNOSTICS_TEST_REDIS_URL &&
-      "DIAGNOSTICS_TEST_REDIS_URL not set",
-  },
-  async () => {
-    const { createClient } = await import("redis");
-    const { redisGrantLimiter } =
-      await import("../../src/lib/server/diagnostics/grant-store");
-    const client = createClient({
-      url: process.env.DIAGNOSTICS_TEST_REDIS_URL,
-    });
-    await client.connect();
-    const prefix = `test:${randomBytes(8).toString("hex")}:diagnostics`;
-    try {
-      const first = redisGrantLimiter(client, prefix);
-      const second = redisGrantLimiter(client, prefix);
-      assert.equal((await first.hit({ kind: "global" })).count, 1);
-      assert.equal((await second.hit({ kind: "global" })).count, 2);
-      assert.equal((await first.hit({ kind: "grant", id: "one" })).count, 1);
-      assert.equal((await second.hit({ kind: "grant", id: "two" })).count, 1);
-    } finally {
-      for (const key of await client.keys(`${prefix}:*`)) await client.del(key);
-      await client.quit();
-    }
-    await assert.rejects(
-      redisGrantLimiter(client, prefix).hit({ kind: "global" }),
-    );
-  },
-);

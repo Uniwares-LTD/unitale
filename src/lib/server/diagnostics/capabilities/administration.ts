@@ -218,7 +218,7 @@ const auditRow = (item: AuditEntry) => ({
   grant: item.grant
     ? {
         id: item.grant.id,
-        capabilities: item.grant.capabilities,
+        capabilities: item.grant.capabilities ?? null,
         expiresAt: iso(item.grant.expiresAt),
       }
     : null,
