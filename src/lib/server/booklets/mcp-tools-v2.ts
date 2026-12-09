@@ -276,6 +276,24 @@ export function createBookletMcpToolsV2(
           })),
           16,
         );
+        // Indexed identities, including artifacts with no revision yet. Without them a
+        // read that replaced lastResult made the Manager index the same book again
+        // (#64: staging run 1afb2236 looped read, read, index).
+        const indexFacts = bounded(
+          s.production.subjects.map((subject) => ({
+            id: subject.id,
+            kind: subject.kind,
+            label: subject.label,
+            pageRole: subject.pageRole,
+            artifacts: subject.artifacts.map((artifact) => ({
+              id: artifact.id,
+              kind: artifact.kind,
+              currentRevisionId: artifact.currentRevisionId,
+              acceptedRevisionId: artifact.acceptedRevisionId,
+            })),
+          })),
+          64,
+        );
         const workFacts = bounded(
           work.map((row) => ({
             callId: row.callId,
@@ -546,6 +564,8 @@ export function createBookletMcpToolsV2(
           stageLocks: s.production.stageLocks,
           sources,
           sourcesComplete: sources.length === currentIds.length,
+          index: indexFacts,
+          indexComplete: indexFacts.length === s.production.subjects.length,
           work: workFacts,
           workComplete: workFacts.length === work.length,
           assessments: assessmentFacts,

@@ -1312,6 +1312,12 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         clearWorkerAccountCache();
         const accountChecks = getUser.mock.callCount();
         const facts = await successful("context", {});
+        // Indexed identities stay visible after lastResult changes (#64).
+        const indexed = await db.collection("bookletProductions").findOne({ _id: production._id as never });
+        assert.equal(facts.indexComplete, true);
+        assert.deepEqual(facts.index.map((subject: { id: string }) => subject.id),
+          indexed!.subjects.map((subject: { id: string }) => subject.id));
+        assert.deepEqual(Object.keys(facts.index[0]).sort(), ["artifacts", "id", "kind", "label", "pageRole"]);
         // The handler's authorization is reused, and the account lookup is cached (#64).
         assert.equal(getUser.mock.callCount() - accountChecks, 1);
         await successful("context", {});
@@ -1929,6 +1935,11 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               fence: before!.fenceCounter + 1,
             });
             assert.deepEqual(await successful("index", request), indexed);
+            // A newly indexed artifact has no revision yet, so only context.index shows it (#64).
+            const listed = (await successful("context", {})).index;
+            const pageEntry = listed.find((subject: { id: string }) => subject.id === "page-v2");
+            assert.deepEqual(pageEntry.artifacts, [{ id: "page-spec-v2", kind: spec.kind,
+              currentRevisionId: null, acceptedRevisionId: null }]);
             const added = await db
               .collection("bookletProductions")
               .findOne({ _id: production._id as never });
