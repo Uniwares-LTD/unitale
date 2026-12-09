@@ -8,11 +8,6 @@ import { bookletConflict } from "./context";
 // Native Dify decimals have at most 18 fractional digits. Keep money arithmetic
 // exact; these are reported subtotals, not a guarantee of provider spending.
 const scale = BigInt(10) ** BigInt(18);
-function amount(value: string) {
-  if (!/^(0|[1-9]\d*)(\.\d{1,18})?$/.test(value)) return null;
-  const [whole, fraction = ""] = value.split(".");
-  return BigInt(whole) * scale + BigInt(fraction.padEnd(18, "0"));
-}
 function decimal(value: bigint) {
   const fraction = (value % scale)
     .toString()
@@ -38,35 +33,54 @@ export async function bookletNativeCostsV2(
       { projection: { _id: 1 }, session },
     )
     .toArray();
+  const currency =
+    production.creativeConfigSnapshot.execution.spendingCeiling.currency;
+  // Summed in MongoDB as Decimal128 (34 significant digits), one row per job
+  // and scope: reading every usage row into the app took 1.7 s on staging
+  // (#64, fd2738ea). Exact for any total below 10^16 with 18 decimal places; a
+  // larger total would round, an accepted drift. A job's several execution
+  // summaries resolve to their maximum.
+  const valid = {
+    $and: [
+      { $eq: [{ $type: "$cost.amount" }, "string"] },
+      { $regexMatch: { input: "$cost.amount", regex: /^(0|[1-9]\d*)(\.\d{1,18})?$/ } },
+    ],
+  };
+  const counted = { $and: [valid, { $eq: ["$cost.currency", currency] }] };
+  const total = (value: string) => ({
+    whole: { $toString: { $toLong: { $trunc: [value, 0] } } },
+    fraction: { $toString: { $toLong: { $multiply: [
+      { $subtract: [value, { $trunc: [value, 0] }] }, { $toDecimal: "1000000000000000000" },
+    ] } } },
+  });
+  const rows = await db.collection<AiUsage>("aiUsage").aggregate<{
+    _id: { jobId: string; scope: "node" | "execution" };
+    unknown: number; otherCurrency: number; whole: string | null; fraction: string | null;
+  }>([
+    { $match: { uid: production.ownerId, jobId: { $in: jobs.map((job) => job._id) }, scope: { $in: ["node", "execution"] } } },
+    { $project: { _id: 0, jobId: 1, scope: 1,
+      unknown: { $cond: [valid, 0, 1] },
+      otherCurrency: { $cond: [{ $and: [valid, { $ne: ["$cost.currency", currency] }] }, 1, 0] },
+      amount: { $cond: [counted, { $toDecimal: "$cost.amount" }, null] } } },
+    { $group: { _id: { jobId: "$jobId", scope: "$scope" },
+      unknown: { $sum: "$unknown" }, otherCurrency: { $sum: "$otherCurrency" },
+      sum: { $sum: "$amount" }, max: { $max: "$amount" }, priced: { $sum: { $cond: [{ $eq: ["$amount", null] }, 0, 1] } } } },
+    { $project: { unknown: 1, otherCurrency: 1, value: { $cond: [{ $eq: ["$priced", 0] }, null,
+      { $cond: [{ $eq: ["$_id.scope", "execution"] }, "$max", "$sum"] }] } } },
+    { $project: { unknown: 1, otherCurrency: 1, ...total("$value") } },
+  ], { session }).toArray();
   const totals = new Map<string, { summary: bigint | null; nodes: bigint }>();
   let unknownNativeRecords = 0,
     otherCurrencyRecords = 0;
-  const currency =
-    production.creativeConfigSnapshot.execution.spendingCeiling.currency;
-  for await (const row of db.collection<AiUsage>("aiUsage").find(
-    {
-      uid: production.ownerId,
-      jobId: { $in: jobs.map((job) => job._id) },
-      scope: { $in: ["node", "execution"] },
-    },
-    { session, projection: { _id: 0, jobId: 1, scope: 1, cost: 1 } },
-  )) {
-    const current = totals.get(row.jobId) ?? {
-      summary: null,
-      nodes: BigInt(0),
-    };
-    totals.set(row.jobId, current);
-    const parsed = row.cost ? amount(row.cost.amount) : null;
-    if (parsed === null) {
-      unknownNativeRecords++;
-      continue;
-    }
-    if (row.cost!.currency !== currency) {
-      otherCurrencyRecords++;
-      continue;
-    }
-    if (row.scope === "execution") current.summary = parsed;
-    else if (row.scope === "node") current.nodes += parsed;
+  for (const row of rows) {
+    unknownNativeRecords += row.unknown;
+    otherCurrencyRecords += row.otherCurrency;
+    const current = totals.get(row._id.jobId) ?? { summary: null, nodes: BigInt(0) };
+    totals.set(row._id.jobId, current);
+    if (row.whole === null || row.fraction === null) continue;
+    const value = BigInt(row.whole) * scale + BigInt(row.fraction);
+    if (row._id.scope === "execution") current.summary = value;
+    else current.nodes = value;
   }
   let subtotal = BigInt(0);
   for (const total of totals.values())

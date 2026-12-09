@@ -1377,6 +1377,19 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const unrelated = { ...native("unrelated", "execution", "1000"), jobId: unrelatedId };
           await db.collection("aiUsage").insertMany([continued, unrelated]);
           assert.equal((await successful("context", {})).usage.costs.reportedSubtotal, "0.7");
+          // Totals stay exact to 18 decimal places across many rows (#64: summed in MongoDB).
+          const precise = Array.from({ length: 30 }, (_, i) =>
+            ({ ...native(`precise-${i}`, "node", "0.000000000000000001"), jobId: continuationId }));
+          const malformed = [
+            { ...native("malformed-text", "node", "1e-3"), jobId: continuationId },
+            { ...native("malformed-number", "node", null), jobId: continuationId, cost: { amount: 0.5, currency: "USD", source: "provider" } },
+          ];
+          await db.collection("aiUsage").deleteOne({ _id: continued._id });
+          await db.collection("aiUsage").insertMany([...precise, ...malformed]);
+          costs = (await successful("context", {})).usage.costs;
+          assert.equal(costs.reportedSubtotal, "0.30000000000000003");
+          assert.equal(costs.unknownNativeRecords, 3);
+          await db.collection("aiUsage").deleteMany({ _id: { $in: [...precise, ...malformed].map((row) => row._id) } });
           await db.collection("aiUsage").deleteMany({ _id: { $in: [continued._id, unrelated._id] } });
           await db.collection("aiJobs").deleteMany({ _id: { $in: [continuationId, unrelatedId] as never[] } });
           await db.collection("aiUsage").deleteMany({ _id: { $in: [...rows, foreign, other].map((row) => row._id) } });
