@@ -82,7 +82,7 @@ Application validation, deployment validation and generated setup documentation
 share accepted names. Deployment keeps staging and production credentials,
 databases, origins and ingress networks separate; errors suppress secret values.
 
-MongoDB stores durable, project/environment-scoped [diagnostic grants](diagnostics-api.md); Redis holds only their rate-limit counters. Publishing or recreating Redis preserves grants; unavailable dependencies fail closed. Diagnostic readers are read-only by construction and must not reuse service methods that seed settings, expire credit lots, refresh access fences or create Run capabilities.
+MongoDB stores the permanent, project/environment-scoped [diagnostic grants](diagnostics-api.md); diagnostics does not use Redis, and unavailable storage fails closed. Diagnostic readers are read-only by construction and must not reuse service methods that seed settings, expire credit lots, refresh access fences or create Run capabilities.
 
 Redis uses atomic counters with 60-second expiry, scoped to project/environment
 and verified account or MCP client. Defaults per minute are 120 reads, 30 ordinary
