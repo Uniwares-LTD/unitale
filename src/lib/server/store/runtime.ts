@@ -20,6 +20,7 @@ export async function writeRuntimeRecord(
       ...(record.clientId ? { clientId: record.clientId } : {}),
       ...(record.toolName ? { toolName: record.toolName } : {}),
       ...(record.outcome ? { outcome: record.outcome } : {}),
+      ...(record.phases ? { phases: record.phases } : {}),
       ...(record.status === undefined ? {} : { status: record.status }),
       ...(record.durationMs === undefined
         ? {}

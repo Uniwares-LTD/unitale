@@ -66,7 +66,12 @@ export function createBookletMcpToolsV2(
   ): Promise<Scope> {
     context.signal.throwIfAborted();
     const db = getDb();
-    const authorized = await authorizedRun(db, secret, context.clientId, name);
+    const started = performance.now();
+    // The MCP handler already authorized this Run for this tool; authorizing again
+    // repeated its Firebase account check on every call (#64). The job and account
+    // access are still re-read inside the transaction below.
+    const authorized =
+      context.ownedRun ?? (await authorizedRun(db, secret, context.clientId, name));
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     const c = bookletContext(db, actor);
     return c.transaction(async (session) => {
@@ -109,7 +114,7 @@ export function createBookletMcpToolsV2(
         throw bookletMissing();
       context.signal.throwIfAborted();
       return { db, job, production, actor, signal: context.signal, secret };
-    });
+    }).finally(() => context.phase?.("scope", performance.now() - started));
   }
   async function mutation(
     s: Scope,
