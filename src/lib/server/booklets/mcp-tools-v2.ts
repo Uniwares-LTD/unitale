@@ -409,6 +409,7 @@ export function createBookletMcpToolsV2(
           ),
           16,
         );
+        lap("corrections");
         // Whole-book evidence is an exact immutable selection, not the recent preview.
         const manifestEntry = s.production.subjects.find((subject) => subject.kind === "book")?.artifacts
           .find((artifact) => artifact.kind === "book-manifest");

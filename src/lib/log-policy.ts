@@ -79,6 +79,7 @@ const mcpPhaseNames = [
   "suite",
   "facts",
   "preflight",
+  "corrections",
   "review",
   "usage",
   "costs",

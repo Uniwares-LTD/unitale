@@ -1323,7 +1323,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           clientId: "fixture", appName: "fixture", requestId: "phase-check", signal: new AbortController().signal,
           phase: (name, ms) => { assert.ok(ms >= 0); phaseNames.push(name); },
         });
-        assert.deepEqual(phaseNames, ["scope", "suite", "facts", "preflight", "review", "usage", "costs", "bounds"]);
+        assert.deepEqual(phaseNames, ["scope", "suite", "facts", "preflight", "corrections", "review", "usage", "costs", "bounds"]);
         assert.equal(facts.productionId, production._id);
         assert.equal(facts.fence, registered.fence);
         assert.equal(facts.usage.canDispatch, true);
