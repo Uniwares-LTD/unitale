@@ -1,6 +1,7 @@
 import { project, moduleEnabled, moduleIds } from "@/lib/project";
 import "server-only";
 import { z } from "zod";
+import type { McpPhaseName } from "@/lib/log-policy";
 import { demoScenarioTools } from "./demo-scenarios";
 import { privateTools } from "./private-tools";
 import { serverExtensions } from "../../../project/server";
@@ -15,7 +16,10 @@ export type ToolContext = {
   /** Set only by the MCP handler, after authorizing this exact token, client and tool. */
   ownedRun?: import("../ai/jobs").AiJob;
   /** Adds milliseconds to a named phase of this call's runtime record. */
-  phase?: (name: "scope", ms: number) => void;
+  phase?: (
+    name: Exclude<McpPhaseName, "authorize" | "run">,
+    ms: number,
+  ) => void;
 };
 export type RegisteredTool = {
   name: string;

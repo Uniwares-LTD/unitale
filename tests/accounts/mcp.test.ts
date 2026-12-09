@@ -530,9 +530,9 @@ test("MCP diagnostic allowlist excludes headers, bodies and untrusted identifier
   // Phase timings keep only known names and finite, non-negative milliseconds.
   assert.deepEqual(
     runtimeRecord("mcp-tool", {
-      phases: { authorize: 12.345, run: 3, scope: -1, secret: 5, tool: "x" },
+      phases: { authorize: 12.345, run: 3, scope: -1, bounds: 9000.04, secret: 5, tool: "x" },
     }).phases,
-    { authorize: 12.3, run: 3 },
+    { authorize: 12.3, bounds: 9000, run: 3 },
   );
   assert(!("phases" in runtimeRecord("mcp-tool", { phases: { run: Number.NaN } })));
   assert(!("phases" in runtimeRecord("request", { phases: { run: 1 } })));
