@@ -9,7 +9,8 @@ import {
   grantListSchema,
   grantCreatedSchema,
   type GrantCreated,
-  type grantDurations,
+  grantNeverExpires,
+  type GrantExpiryChoice,
   type DiagnosticCapability,
   type GrantView,
 } from "@/lib/contracts/diagnostics";
@@ -64,7 +65,7 @@ import {
 } from "./ui/alert-dialog";
 
 type Message = { tone: "success" | "error" | "warning"; text: string };
-type Duration = keyof typeof grantDurations;
+type Duration = GrantExpiryChoice;
 const metadataDefaults = diagnosticCapabilityNames.filter(
   (name) => diagnosticCapabilities[name] === "metadata",
 );
@@ -265,6 +266,9 @@ export function DiagnosticAccess({
                   <SelectItem value="24h">24 hours</SelectItem>
                   <SelectItem value="7d">1 week (7 days)</SelectItem>
                   <SelectItem value="30d">1 month (30 days)</SelectItem>
+                  <SelectItem value="never">
+                    No expiry (until revoked)
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -436,7 +440,11 @@ export function DiagnosticAccess({
                         </div>
                       </TableCell>
                       <TableCell>
-                        <DateLabel value={grant.expiresAt} />
+                        {grantNeverExpires(grant.expiresAt) ? (
+                          "Never"
+                        ) : (
+                          <DateLabel value={grant.expiresAt} />
+                        )}
                       </TableCell>
                       <TableCell>
                         <AlertDialog>

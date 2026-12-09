@@ -5,6 +5,7 @@ import { AppError } from "../../auth-policy";
 import {
   grantCreateSchema,
   grantDurations,
+  NO_EXPIRY_AT,
   MAX_ACTIVE_GRANTS,
   type GrantView,
 } from "../../contracts/diagnostics";
@@ -117,7 +118,10 @@ export async function createGrant(
     accessRevision: access.revision,
     capabilities: parsed.data.capabilities,
     issuedAt,
-    expiresAt: issuedAt + grantDurations[parsed.data.duration] * 1000,
+    expiresAt:
+      parsed.data.duration === "never"
+        ? NO_EXPIRY_AT
+        : issuedAt + grantDurations[parsed.data.duration] * 1000,
     salt: salt.toString("base64url"),
     verifier: (await derivePhrase(secret, salt)).toString("base64url"),
     kdf: { ...KDF },
