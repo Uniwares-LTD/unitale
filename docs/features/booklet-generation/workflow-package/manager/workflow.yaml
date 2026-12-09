@@ -473,7 +473,7 @@ workflow:
                     note = str(error)[:600]
                     c = fresh(context)
                     action = d.get("action") if isinstance(d.get("action"), str) else "unknown"
-                    request_hash = digest(["rejected", action, d.get("request_json") if isinstance(d.get("request_json"), str) else ""])
+                    request_hash = digest(["rejected", action, d.get("request_json").encode("utf-8", "replace").decode("utf-8") if isinstance(d.get("request_json"), str) else ""])
                     last = c["checkpoint"].get("lastResult") or {}
                     if last.get("refused") is True and last.get("action") == action and last.get("requestHash") == request_hash:
                         return paused(context, "The booklet manager repeated a " + action + " request that had just been refused: " + note + " Continue the booklet to try again.", "app_refused")
@@ -2523,7 +2523,7 @@ workflow:
                     if (isinstance(interaction, dict) and interaction.get("requestId") == result.get("id")
                         and seen.get("response") is not None and seen.get("status", "submitted") == "submitted"):
                         state["humanInteraction"] = {**interaction, "response": seen["response"]}
-                ref = (str(r.get("kind", "")) + ":" + str(r.get("id", "")) + ("@" + hashlib.sha256(str(r.get("cursor")).encode("utf-8", "replace")).hexdigest()[:16] if r.get("cursor") else "") if action == "read_document" else r.get("callId") or (r.get("childRequest") or {}).get("callId")
+                ref = ((str(r.get("kind", "")) + ":" + str(r.get("id", "")))[:100] + ("@" + hashlib.sha256(str(r.get("cursor")).encode("utf-8", "replace")).hexdigest()[:16] if r.get("cursor") else "") if action == "read_document" else r.get("callId") or (r.get("childRequest") or {}).get("callId")
                     or result.get("revisionId") or r.get("revisionId") or r.get("artifactId") or result.get("requestId") or ",".join(list(result.get("subjects") or {}) + list(result.get("artifacts") or {})))
                 checkpoint = fitted(version, c["fence"], remember(state, before, action, "ok", ref))
                 if len(json.dumps(checkpoint, ensure_ascii=False).encode("utf-8")) > 65536:
