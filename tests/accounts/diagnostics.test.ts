@@ -11,6 +11,8 @@ import {
   MAX_ACTIVE_GRANTS,
   grantDurations,
   grantCreateSchema,
+  grantNeverExpires,
+  NO_EXPIRY_AT,
 } from "../../src/lib/contracts/diagnostics";
 import {
   appointFirstAdmin,
@@ -561,6 +563,25 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
           );
           assert.equal(response.status, 200);
         }
+        const lasting = await createGrant({ db, store: durable, now }, issuer, {
+          duration: "never",
+          capabilities: ["capabilities.list"],
+        });
+        issued.push(lasting);
+        assert.equal(Date.parse(lasting.expiresAt), NO_EXPIRY_AT);
+        assert.ok(grantNeverExpires(lasting.expiresAt));
+        assert.ok(!grantNeverExpires(issued[0].expiresAt));
+        assert.ok(
+          await fresh().get(lasting.id, now() + 100 * 365 * 24 * 3600 * 1000),
+        );
+        const lastingResponse = await handleDiagnostics(
+          post(
+            { capability: "capabilities.list", payload: {} },
+            `Bearer ${lasting.credential}`,
+          ),
+          deps({ store: async () => fresh() }),
+        );
+        assert.equal(lastingResponse.status, 200);
         assert.equal(
           grantCreateSchema.safeParse({
             duration: "31d",
