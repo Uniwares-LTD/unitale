@@ -313,12 +313,13 @@ Dify tool's `Request ID` to the record's `requestId`. Booklet v2 tools reuse the
 handler's Run authorization instead of repeating its Firebase account check.
 
 A Run's account check asks Firebase whether the owner's account still exists, is enabled
-and verified, and was not signed out everywhere after the Run was authorized. Each app
-process caches that Firebase answer per account for five minutes, and a lookup slower than
-three seconds fails the call closed (#64): a Google round trip on every tool call used up
-the tool limit. A change made only in Firebase therefore reaches running Runs within five
-minutes. Application suspension is read from the database on every call and still applies
-at once.
+and verified, and was not signed out everywhere after the Run was authorized. For MCP tool
+calls each process (web and worker separately) reuses that Firebase answer per account for
+up to five minutes, and a lookup slower than three seconds fails the call closed (#64): a
+Google round trip on every tool call used up the tool limit. A change made only in
+Firebase, including the app's own sign-out, therefore reaches running Run tools within five
+minutes. Job admission, resume and automatic answers look the account up fresh.
+Application suspension is read from the database on every call and still applies at once.
 
 | Symptom                      | Check                                                                              |
 | ---------------------------- | ---------------------------------------------------------------------------------- |

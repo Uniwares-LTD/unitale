@@ -27,20 +27,36 @@ test("Run account checks cache Firebase per account, fail closed when slow, and 
   });
   clearWorkerAccountCache();
   const now = 5_000_000;
-  assert.equal(await authorizeWorkerAccount("u1", 2000, { now }), true);
+  assert.equal(
+    await authorizeWorkerAccount("u1", 2000, {
+      now,
+      maxAgeMs: accountCheckTtlMs,
+    }),
+    true,
+  );
   // Signed out everywhere after this Run's authorization: refused, from the same lookup.
-  assert.equal(await authorizeWorkerAccount("u1", 999, { now }), false);
+  assert.equal(
+    await authorizeWorkerAccount("u1", 999, {
+      now,
+      maxAgeMs: accountCheckTtlMs,
+    }),
+    false,
+  );
   assert.equal(getUser.mock.callCount(), 1);
   // A change in Firebase applies once the cached state expires.
   user = { disabled: true, emailVerified: true };
   assert.equal(
     await authorizeWorkerAccount("u1", 2000, {
       now: now + accountCheckTtlMs - 1,
+      maxAgeMs: accountCheckTtlMs,
     }),
     true,
   );
   assert.equal(
-    await authorizeWorkerAccount("u1", 2000, { now: now + accountCheckTtlMs }),
+    await authorizeWorkerAccount("u1", 2000, {
+      now: now + accountCheckTtlMs,
+      maxAgeMs: accountCheckTtlMs,
+    }),
     false,
   );
   assert.equal(getUser.mock.callCount(), 2);
@@ -48,13 +64,41 @@ test("Run account checks cache Firebase per account, fail closed when slow, and 
   user = "slow";
   const started = Date.now();
   await assert.rejects(
-    authorizeWorkerAccount("u2", 2000, { now, timeoutMs: 50 }),
+    authorizeWorkerAccount("u2", 2000, {
+      now,
+      timeoutMs: 50,
+      maxAgeMs: accountCheckTtlMs,
+    }),
     /timed out/,
   );
   assert.ok(Date.now() - started < 2000);
   // A missing account is refused and looked up again next time.
   user = "missing";
-  assert.equal(await authorizeWorkerAccount("u3", 2000, { now }), false);
-  assert.equal(await authorizeWorkerAccount("u3", 2000, { now }), false);
+  assert.equal(
+    await authorizeWorkerAccount("u3", 2000, {
+      now,
+      maxAgeMs: accountCheckTtlMs,
+    }),
+    false,
+  );
+  assert.equal(
+    await authorizeWorkerAccount("u3", 2000, {
+      now,
+      maxAgeMs: accountCheckTtlMs,
+    }),
+    false,
+  );
   assert.equal(getUser.mock.callCount(), 5);
+  // Without maxAgeMs the lookup is fresh, as job admission and automatic answers need.
+  user = { disabled: false, emailVerified: true };
+  assert.equal(await authorizeWorkerAccount("u1", 2000, { now }), true);
+  user = { disabled: true, emailVerified: true };
+  assert.equal(await authorizeWorkerAccount("u1", 2000, { now }), false);
+  assert.equal(getUser.mock.callCount(), 7);
+  // A fresh lookup that fails refuses rather than serving the cached state.
+  user = "slow";
+  await assert.rejects(
+    authorizeWorkerAccount("u1", 2000, { now, timeoutMs: 20 }),
+    /timed out/,
+  );
 });

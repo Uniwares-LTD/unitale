@@ -6,9 +6,9 @@ type AccountState = {
   emailVerified: boolean;
   validAfter: number;
 };
-type Cached = { state: AccountState; expiresAt: number };
+type Cached = { state: AccountState; fetchedAt: number };
 
-/** How long one Firebase account lookup answers for the same account (#64). */
+/** How long MCP tool calls may reuse one Firebase account lookup answers for the same account (#64). */
 export const accountCheckTtlMs = 5 * 60_000;
 /** A slower Firebase lookup fails closed instead of using up the caller's time. */
 export const accountCheckTimeoutMs = 3_000;
@@ -19,7 +19,7 @@ const cacheHolder = globalThis as typeof globalThis & {
 };
 const cache = () => (cacheHolder.unibaseWorkerAccountCache ??= new Map());
 
-/** Drops cached account states, for tests and an operator-triggered refresh. */
+/** Drops cached account states (tests). */
 export function clearWorkerAccountCache() {
   cache().clear();
 }
@@ -64,28 +64,29 @@ async function lookup(
  * Whether a Run may still act for this account: enabled, verified, and not
  * signed out everywhere after the Run's authorization time.
  *
- * The Firebase lookup is cached per account for five minutes: Run tools call
- * this on every MCP call, and a slow Google round trip used up the tool limit
- * (#64). A change made only in Firebase therefore reaches running Runs within
- * five minutes. Suspension in the application is checked separately, from the
- * database, on every call.
+ * Callers look Firebase up fresh by default. Run MCP tool calls pass
+ * `maxAgeMs: accountCheckTtlMs`: they call this on every tool call, and a slow
+ * Google round trip used up the tool limit (#64). A change made only in
+ * Firebase therefore reaches running Run tools within five minutes, while job
+ * admission, resume and automatic answers still see it at once. Suspension in
+ * the application is checked separately, from the database, on every call.
  */
 export async function authorizeWorkerAccount(
   uid: string,
   authTime: number,
-  options: { now?: number; timeoutMs?: number } = {},
+  options: { now?: number; timeoutMs?: number; maxAgeMs?: number } = {},
 ) {
   const now = options.now ?? Date.now();
   const entries = cache();
   let cached = entries.get(uid);
-  if (!cached || cached.expiresAt <= now) {
+  if (!cached || now - cached.fetchedAt >= (options.maxAgeMs ?? 0)) {
     const state = await lookup(uid, options.timeoutMs ?? accountCheckTimeoutMs);
     // A missing account is not cached: it stays refused until it exists.
     if (!state) {
       entries.delete(uid);
       return false;
     }
-    cached = { state, expiresAt: now + accountCheckTtlMs };
+    cached = { state, fetchedAt: now };
     entries.delete(uid);
     entries.set(uid, cached);
     if (entries.size > maxEntries)
