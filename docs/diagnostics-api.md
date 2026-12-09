@@ -127,7 +127,9 @@ administrator does not revive their old grants. The access generation
 role or status changes. Grants used to bind the access `revision`, which every
 wallet transaction also bumps, so an administrator's own booklet tool calls
 revoked their grants (#91). Grants issued before that fix are still listed and
-can be revoked, but no longer authenticate; issue a new one. Random grant IDs only touch the one
+can be revoked, but no longer authenticate; issue a new one. Code from before
+the fix cannot read grants that carry `accessGeneration`: after rolling back,
+an issuer's grant list fails until those grants are revoked or expire. Random grant IDs only touch the one
 shared limiter key. Anyone can exhaust that shared limit for a minute, which is
 accepted for staging.
 
