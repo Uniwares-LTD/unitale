@@ -349,7 +349,7 @@ export function boundedFailureReason(error: string | null | undefined) {
     .at(-1);
   return String(redactEvidence(line ?? "The specialist step ended without a result."))
     .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[link]")
-    .replace(/\b(token|key|secret|password|signature|sig|authorization)\b\s*[=:]\s*\S+/gi, "$1=[redacted]")
+    .replace(/([\w-]*(?:token|key|secret|passw(?:or)?d|signature|sig|authorization)\w*)["']?\s*[=:]\s*(?:"[^"]*"|'[^']*'|\S+)/gi, "$1=[redacted]")
     .replace(/[A-Za-z0-9+/_=-]{40,}/g, "[redacted]")
     .replace(/\s+/g, " ")
     .slice(0, 300);
