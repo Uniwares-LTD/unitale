@@ -302,8 +302,9 @@ exceptions are excluded. Tool failures can have HTTP 200 with MCP `isError`;
 inspect `mcp-tool` outcome as well as HTTP status. Logging failures remain advisory.
 
 An `mcp-tool` record also carries `phases`, in milliseconds: `authorize` (the Run
-capability and Firebase account check), `scope` (a booklet tool's ownership transaction)
-and `run` (the whole tool call after authorization, so it includes `scope`). Phases
+capability and Firebase account check), `scope` (a booklet tool's ownership transaction),
+the booklet context sections `suite`, `facts`, `preflight`, `review`, `usage`, `costs`
+and `bounds` (each recorded when it ends), and `run` (the whole tool call after authorization, so it includes `scope`). Phases
 overlap and need not add up to `durationMs`. `run` is recorded only when the tool
 returns. In a timed-out call the record keeps only the phases that had finished, so the
 first missing phase shows where the time went; with no `phases` at all, authorization

@@ -1316,6 +1316,14 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         assert.equal(getUser.mock.callCount() - accountChecks, 1);
         await successful("context", {});
         assert.equal(getUser.mock.callCount() - accountChecks, 1);
+        // Each context section reports its time, so a timed-out call shows the section still running.
+        const phaseNames: string[] = [];
+        const contextTool = bookletMcpToolsV2.find((tool) => tool.name === "booklet_context_v2")!;
+        await contextTool.run({ runContext: v2Token, request: "{}" }, {
+          clientId: "fixture", appName: "fixture", requestId: "phase-check", signal: new AbortController().signal,
+          phase: (name, ms) => { assert.ok(ms >= 0); phaseNames.push(name); },
+        });
+        assert.deepEqual(phaseNames, ["scope", "suite", "facts", "preflight", "review", "usage", "costs", "bounds"]);
         assert.equal(facts.productionId, production._id);
         assert.equal(facts.fence, registered.fence);
         assert.equal(facts.usage.canDispatch, true);

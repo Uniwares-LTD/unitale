@@ -54,6 +54,7 @@ type Scope = {
   actor: { uid: string; authTime: number };
   signal: AbortSignal;
   secret: string;
+  phase: NonNullable<ToolContext["phase"]>;
 };
 
 export function createBookletMcpToolsV2(
@@ -113,7 +114,8 @@ export function createBookletMcpToolsV2(
       )
         throw bookletMissing();
       context.signal.throwIfAborted();
-      return { db, job, production, actor, signal: context.signal, secret };
+      return { db, job, production, actor, signal: context.signal, secret,
+        phase: context.phase ?? (() => undefined) };
     }).finally(() => context.phase?.("scope", performance.now() - started));
   }
   async function mutation(
@@ -185,8 +187,17 @@ export function createBookletMcpToolsV2(
         const { aiModeProtocol } = z
           .strictObject({ aiModeProtocol: z.literal(1).optional() })
           .parse(raw);
+        // Each section adds its time when it ends, so a timed-out call's record
+        // shows which section was still running (#64).
+        let lapStarted = performance.now();
+        const lap = (name: Parameters<Scope["phase"]>[0]) => {
+          const now = performance.now();
+          s.phase(name, now - lapStarted);
+          lapStarted = now;
+        };
         const binding = await readBookletSuiteV2(s.db, s.production, s.job);
         const aiModes = await readAiModes(s.db);
+        lap("suite");
         const owned = { ownerId: s.actor.uid, productionId: s.production._id };
         const currentIds = s.production.subjects.flatMap((subject) =>
           subject.artifacts.flatMap((artifact) =>
@@ -354,6 +365,7 @@ export function createBookletMcpToolsV2(
             workFacts.pop();
           }
         }
+        lap("facts");
         // The recent assessment preview is navigation, not all prior evidence.
         // Resolve the exact preflight needed by each registered Generate action.
         for (const fact of workFacts) {
@@ -380,6 +392,7 @@ export function createBookletMcpToolsV2(
           if (workFacts.length === 1) throw bookletConflict("Pending work summary exceeds context capacity; read its document.");
           workFacts.pop();
         }
+        lap("preflight");
         const repo = bookletRepositoryV2(s.db, s.actor);
         const correctionRoots = [
           ...new Set(
@@ -426,7 +439,7 @@ export function createBookletMcpToolsV2(
               ...owned, productionId: candidate.productionId, complete: true, policyBinding: binding.policyBinding, reviewerBinding: binding.reviewerBinding,
               "assessment.disposition": "pass", "assessment.mode": { $in: modes as AssessmentV2["assessment"]["mode"][] },
               "assessment.sources": { $elemMatch: source },
-            }).batchSize(1)) {
+            }).batchSize(20)) {
               const assessment = row.assessment;
               const aliases = [candidate.artifactId, candidate.subjectId];
               const targets = assessment.sources.filter((source) => assessment.coverage.targetIds.includes(source.artifactId) ||
@@ -483,9 +496,13 @@ export function createBookletMcpToolsV2(
             required: { pages: required.pages.size, originals: required.originals.size, comparisons: required.comparisons.size },
             covered: { pages: covered.pages.size, originals: covered.originals.size, comparisons: covered.comparisons.size } };
         }
+        lap("review");
         const workAttempts = await bookletWorkUsageV2(s.db, s.production);
+        lap("usage");
         const costs = await bookletNativeCostsV2(s.db, s.production);
+        lap("costs");
         const execution = await bookletRunBoundsV2(s.db, s.production);
+        lap("bounds");
         const textLimit = s.production.creativeConfigSnapshot.execution.maxTextCalls;
         // The next AI step would be refused, so pause instead of reasoning about it.
         const modes = aiModes.modes;
