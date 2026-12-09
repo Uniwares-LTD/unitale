@@ -3,7 +3,7 @@
 ## Contract and decisions
 
 Governing PRD: [prd.md](prd.md) (draft). Issue: Uniwares-LTD/unitale#52.
-Unitale base: `origin/main` 33467ae. Unibase base: `origin/main` 41531dc.
+Unitale base: `origin/main` 33467ae. Unibase base: `origin/main` 94a0a80.
 Handbook baseline: `/Users/parham/Downloads/KARPISHE/handbook` at
 a0f19d37dbb913ca6e5b55197340852b57016acc.
 
