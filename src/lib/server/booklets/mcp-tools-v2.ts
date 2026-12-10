@@ -231,15 +231,54 @@ export function createBookletMcpToolsV2(
           .parse(raw);
         if (brief) {
           const pendingCall = z
-            .object({ pending: z.object({ callId: id }) })
+            .object({ pending: z.object({ callId: id, action: z.string().optional() }) })
             .safeParse(s.production.checkpoint);
-          const row = pendingCall.success
-            ? await s.db.collection<WorkV2>("bookletWork").findOne({
-                ownerId: s.actor.uid,
-                productionId: s.production._id,
-                callId: pendingCall.data.pending.callId,
-              })
-            : null;
+          const read = () =>
+            pendingCall.success
+              ? s.db.collection<WorkV2>("bookletWork").findOne({
+                  ownerId: s.actor.uid,
+                  productionId: s.production._id,
+                  callId: pendingCall.data.pending.callId,
+                })
+              : null;
+          let row = await read();
+          // The workflow asks right after the specialist node ends, but the worker
+          // records that result from the Run stream a moment later, and not at all
+          // while it is between stream attempts or busy with another Run. Wait
+          // briefly, then read the node result from the provider directly, so a
+          // finished specialist is not read as lost (#64).
+          const waiting = () =>
+            row?.status === "dispatching" &&
+            row.resultPayload === undefined &&
+            pendingCall.success &&
+            pendingCall.data.pending.action === row.service;
+          const waitStarted = performance.now();
+          let readBack = false;
+          while (
+            waiting() &&
+            !s.signal.aborted &&
+            performance.now() - waitStarted < briefResultWait.ms
+          ) {
+            if (
+              !readBack &&
+              performance.now() - waitStarted >= briefResultWait.readbackAfterMs
+            ) {
+              readBack = true;
+              // Not awaited: a slow provider must not outlast the bound or hide a result
+              // the worker records meanwhile. A late or failed readback writes the same
+              // result or nothing; the row is what the caller sees either way.
+              void briefResultWait
+                .readback(s.db, s.actor, s.production._id, row!.callId, s.signal)
+                .catch(() => undefined);
+            }
+            await new Promise((resolve) =>
+              setTimeout(resolve, briefResultWait.pollMs),
+            );
+            row = await read();
+          }
+          s.signal.throwIfAborted();
+          if (performance.now() - waitStarted > briefResultWait.pollMs)
+            s.phase("resultWait", performance.now() - waitStarted);
           return {
             productionId: s.production._id,
             version: s.production.version,
@@ -1363,5 +1402,17 @@ export function createBookletMcpToolsV2(
     ),
   ];
 }
+
+/** How a brief context waits for a dispatched call's result: poll the row, read the
+ * provider once after `readbackAfterMs`, and stop at `ms`. Keep `ms` well inside the
+ * MCP tool time limit (10 seconds by default). */
+export const briefResultWait = {
+  ms: 6000,
+  pollMs: 200,
+  readbackAfterMs: 1500,
+  readback: reconcileBookletWorkV2 as (
+    ...args: Parameters<typeof reconcileBookletWorkV2>
+  ) => Promise<unknown>,
+};
 
 export const bookletMcpToolsV2 = createBookletMcpToolsV2();
