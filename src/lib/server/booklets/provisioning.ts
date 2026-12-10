@@ -200,14 +200,20 @@ export async function provisionBookletPolicy(
     const toolName = String(node?.data.tool_name ?? "");
     if (node?.data.provider_type !== "workflow" || !providerId || !toolName)
       throw conflict(`The Manager has no Workflow Tool node for ${role}.`);
-    const tool = z
-      .object({ name: z.string(), workflow_app_id: z.uuid() })
-      .parse(
-        await request(
-          `/workspaces/current/tool-provider/workflow/get?workflow_tool_id=${encodeURIComponent(providerId)}`,
-          { management: true },
-        ),
-      );
+    const readTool = async () =>
+      z
+        .object({
+          name: z.string(),
+          workflow_app_id: z.uuid(),
+          synced: z.boolean().optional(),
+        })
+        .parse(
+          await request(
+            `/workspaces/current/tool-provider/workflow/get?workflow_tool_id=${encodeURIComponent(providerId)}`,
+            { management: true },
+          ),
+        );
+    const tool = await readTool();
     if (tool.name !== toolName)
       throw conflict(
         `The ${role} Workflow Tool name differs from the Manager.`,
@@ -226,6 +232,17 @@ export async function provisionBookletPolicy(
         management: true,
       }),
     );
+    // An unsynced tool may still run the child's previous publication (#21).
+    // Read the tool again after the publication, so a republish in between is
+    // caught. A missing flag counts as unsynced, so the check fails closed.
+    const recheck = await readTool();
+    if (
+      recheck.synced !== true ||
+      recheck.workflow_app_id !== tool.workflow_app_id
+    )
+      throw conflict(
+        `The ${role} Workflow Tool is not synced with its latest publication. Save the tool in Dify, then preview again.`,
+      );
     // Pinned built-in tool credentials (Application settings) also bind children.
     await bindEnvironmentGraph(
       child.graph,

@@ -102,6 +102,10 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
     let managerPublication = f.managerWorkflowId;
     let childSuffix = "[staging]";
     let imageCredential = f.credentialId;
+    // Sync flag Dify reports for a role's tool on its nth read in one preview.
+    let toolSynced: (role: string, read: number) => boolean | undefined = () =>
+      true;
+    const toolReads = new Map<string, number>();
     const calls: string[] = [];
     const request = (async (path: string) => {
       calls.push(path);
@@ -119,7 +123,16 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
           path ===
           `/workspaces/current/tool-provider/workflow/get?workflow_tool_id=${c.providerId}`
         )
-          return { name: c.toolName, workflow_app_id: c.appId };
+          return {
+            name: c.toolName,
+            workflow_app_id: c.appId,
+            ...((synced) => (synced === undefined ? {} : { synced }))(
+              toolSynced(
+                role,
+                toolReads.set(role, (toolReads.get(role) ?? 0) + 1).get(role)!,
+              ),
+            ),
+          };
         if (path === `/apps/${c.appId}`)
           return { name: `Unitale: ${role} ${childSuffix}`, mode: "workflow" };
         if (path === `/apps/${c.appId}/workflows/publish`)
@@ -280,6 +293,20 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
         childSuffix = "[production]";
         await assert.rejects(preview(), refused(/named for this environment/));
         childSuffix = "[staging]";
+        for (const role of roles) {
+          toolSynced = (r) => r !== role;
+          await assert.rejects(
+            preview(),
+            refused(new RegExp(`${role} Workflow Tool is not synced`)),
+          );
+        }
+        toolSynced = () => undefined;
+        await assert.rejects(preview(), refused(/not synced/));
+        // Synced when first read, then a republish leaves it unsynced.
+        toolReads.clear();
+        toolSynced = (_, read) => read === 1;
+        await assert.rejects(preview(), refused(/not synced/));
+        toolSynced = () => true;
         managerPublication = randomUUID();
         await assert.rejects(preview(), refused(/not the registered version/));
         managerPublication = f.managerWorkflowId;
