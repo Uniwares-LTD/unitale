@@ -23,8 +23,8 @@ function observesNodes(job: AiJob) {
 
 // Terminal event snapshots can omit historical nodes. Fetch bounded node metadata
 // only for the accepted app/Run. Opt-in outputs go solely to the private worker hook.
-/** Same total as the Run event stream's limit (`readSse` in ../ai/dify.ts). */
-export const nodeTraceMaxBytes = 32 * 1024 * 1024;
+/** About 10 KiB per node was measured on staging; a Run has at most 500 nodes (5 MiB). */
+export const nodeTraceMaxBytes = 16 * 1024 * 1024;
 
 export async function tracingForRun(
   job: AiJob,
@@ -59,7 +59,7 @@ export async function tracingForRun(
       await request(
         `/apps/${z.string().uuid().parse(appId)}/workflow-runs/${z.string().uuid().parse(job.runId)}/node-executions`,
         // Every node's inputs and outputs come back in one response: a Manager Run
-        // passes 1 MiB after about 100 nodes (#64), and a Run has at most 500.
+        // passes 1 MiB after about 100 nodes (#64).
         { management: true, maxBytes: nodeTraceMaxBytes },
       ),
     );

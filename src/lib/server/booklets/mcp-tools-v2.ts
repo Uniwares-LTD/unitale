@@ -253,23 +253,40 @@ export function createBookletMcpToolsV2(
             pendingCall.success &&
             pendingCall.data.pending.action === row.service;
           const waitStarted = performance.now();
-          let readBack = false;
+          let readbacks = 0;
+          let reading = false;
           while (
             waiting() &&
             !s.signal.aborted &&
             performance.now() - waitStarted < briefResultWait.ms
           ) {
+            const due = [
+              briefResultWait.readbackAfterMs,
+              briefResultWait.secondReadbackAfterMs,
+            ][readbacks];
             if (
-              !readBack &&
-              performance.now() - waitStarted >= briefResultWait.readbackAfterMs
+              !reading &&
+              due !== undefined &&
+              performance.now() - waitStarted >= due
             ) {
-              readBack = true;
+              readbacks += 1;
+              reading = true;
               // Not awaited: a slow provider must not outlast the bound or hide a result
-              // the worker records meanwhile. A late or failed readback writes the same
-              // result or nothing; the row is what the caller sees either way.
+              // the worker records meanwhile. It runs on its own time limit, not the
+              // request's, so a result that lands after this call returns still serves
+              // the next turn. A second read covers a node Dify had not listed yet.
               void briefResultWait
-                .readback(s.db, s.actor, s.production._id, row!.callId, s.signal)
-                .catch(() => undefined);
+                .readback(
+                  s.db,
+                  s.actor,
+                  s.production._id,
+                  row!.callId,
+                  AbortSignal.timeout(briefResultWait.readbackTimeoutMs),
+                )
+                .catch(() => undefined)
+                .finally(() => {
+                  reading = false;
+                });
             }
             await new Promise((resolve) =>
               setTimeout(resolve, briefResultWait.pollMs),
@@ -1410,6 +1427,8 @@ export const briefResultWait = {
   ms: 7000,
   pollMs: 200,
   readbackAfterMs: 1000,
+  secondReadbackAfterMs: 3500,
+  readbackTimeoutMs: 20000,
   readback: reconcileBookletWorkV2 as (
     ...args: Parameters<typeof reconcileBookletWorkV2>
   ) => Promise<unknown>,

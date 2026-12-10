@@ -580,7 +580,9 @@ Run, and identical to what the worker records. The wait is not tied to `mcp.time
 so keep that above about 9 seconds. The readback matters after a Run's first two minutes:
 the worker then reconnects to the Run stream and replays its whole history before new
 events, so it records results late. The readback reads the Run's node list, which is
-several MiB for a long Run (limit 32 MiB). It also accepts optional
+several MiB for a long Run (limit 16 MiB). A readback that finds nothing is tried once
+more at 3.5 seconds, and each runs on its own 20-second limit, so a result that lands
+after the call returns still serves the next turn. It also accepts optional
 `reviewOf: <revisionId>`, which selects the revision `acceptanceReview` describes instead
 of the last saved one.
 `booklet_context_v2` and `booklet_begin_work_v2` dispatch accept an optional
