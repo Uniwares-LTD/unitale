@@ -301,9 +301,47 @@ missing
 (#64: staging run `a4cabac7` looped on re-reads after a refused `index`). Timeouts and
 oversized replies look the same, possibly after a write committed. `consume` records such
 a reply for an app action as `lastResult {refused:true, action, requestHash, requestKeys,
-note}`, so the model sees the refusal, and `guard` stops the Run if the next decision
-repeats that exact request with the same arguments. A refused `request_human` still fails
-the Run, so no empty Human Input form opens.
+note}`, so the model sees the refusal. A refused `request_human` records the same note and
+returns an empty form; `wait-or-repeat` opens Human Input only for a non-empty form.
+
+No mistake by the Manager model fails the Run (#64). `guard` turns an unsupported action,
+a malformed request, a misused `wait` or `request_human`, an unmet `record_acceptance` or
+`complete` precondition and a closed dispatch gate into the internal action `rejected`.
+The `rejected` node sends nothing to the app and returns the refusal shape, so `consume`
+records it like an app refusal with the note "The workflow did not send this … request".
+The Run pauses with code `app_refused` when the model resends the identical request
+straight after a refusal, or when one action has been refused three times. `guard` still
+raises for integrity faults that the model cannot cause: private bindings, a carried
+request that no longer matches its registered work, and checkpoint capacity.
+A specialist chosen with the call ID of registered work is dispatched only when its
+request hash matches and every source carries content. Otherwise `guard` recalls the
+stored request, which also covers work registered without sources.
+
+`consume` keeps three bounded memory keys in the checkpoint. `lastRead` holds the
+previously read document when a different result replaces it (up to 24 KiB, otherwise a
+stub with `tooLarge`), and a successful `save_revision` clears it. `journal` lists the
+last 12 turns as `{action, outcome, ref, note}`. `idle` counts turns that neither wrote
+nor read something new; at 8 the Run pauses with code `loop_guard`, and Continue resets
+it. A success removes only that action's refusals. A checkpoint without these keys is
+accepted. When the checkpoint would exceed 64 KiB, `lastRead` and then `journal` are dropped.
+
+The loop runs at most 19 turns. The longest turn executes 26 nodes, so a Run ends with
+`status: partial` and code `step_budget` before Dify's limit of 500 node executions.
+Every stop carries a code: `paused`, `loop_guard`, `app_refused`, `usage_gate`,
+`step_budget`, `uncertain` or `child_failed`. `finish` shows fixed text per code, and
+for the four pause codes the bounded pause message. A failed specialist node routes to
+`specialist-failed`; new Manager nodes must not be named `child-*`, because the suite
+schema reads that prefix as a specialist role. `after-context` requests
+`{"aiModeProtocol":1,"brief":true}`, which returns only identity, state, checkpoint, fence
+and pending work. The model is no longer offered `transfer`, `sources` or
+`record_evidence`; their route branches and nodes remain. The prompt gives the
+by-reference request shapes: `save_revision {artifactId, content:{callId}, fence}`,
+`record_assessment {callId, fence}`, `retain_original {callId, outputKey, fence}` and
+`record_acceptance {revisionId, contentHash, targetIds, assetIds, fence}`. Deploy the app
+that accepts these inputs and `brief` before syncing this Manager.
+The capability table above lists the full inputs, which remain accepted; `guard` `ACTIONS`
+equals the offered list, so a retired action chosen by the model becomes a `rejected` turn.
+A page of a document counts as new once, by its cursor.
 
 The model re-read an unchanged production every turn in staging run `68a9db9e` (#64),
 waiting for the brief's audience placeholder to change after the owner answered.

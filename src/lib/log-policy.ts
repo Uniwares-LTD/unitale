@@ -73,9 +73,12 @@ function mcpPhases(value: unknown): { phases?: McpPhases } {
   return Object.keys(phases).length ? { phases } : {};
 }
 // "suite" … "bounds" are booklet context sections, recorded as each one ends (#64).
+// "suiteRead" (the policy read) is part of "suite"; "boundsEvents" (the stage-event
+// read) is part of "bounds".
 const mcpPhaseNames = [
   "authorize",
   "scope",
+  "suiteRead",
   "suite",
   "facts",
   "preflight",
@@ -83,6 +86,7 @@ const mcpPhaseNames = [
   "review",
   "usage",
   "costs",
+  "boundsEvents",
   "bounds",
   "run",
 ] as const;

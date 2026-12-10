@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Mutable JSON fixtures and parsed Dify DSL deliberately do not duplicate schemas as TypeScript contracts. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fingerprint as hash } from "../../src/lib/server/foundation/canonical";
@@ -59,6 +60,16 @@ function run(role: string, id: string, args: Record<string, unknown>) {
     throw new Error(result.stderr || String(result.error));
   return JSON.parse(result.stdout);
 }
+/** A model-caused defect comes back as a failed item naming the broken rule,
+ * instead of an exception that ends the Manager's run (#64). */
+function broken(role: string, args: Record<string, unknown>) {
+  const result = JSON.parse(run(role, "pack", args).result);
+  const item = result.items.find((i: any) => i.status === "failed");
+  assert.ok(item, "expected a failed item");
+  assert.deepEqual(item.proposals, []);
+  assert.match(item.limitations[0], /^contract: /);
+  return item.limitations[0] as string;
+}
 const fixture = JSON.parse(
   readFileSync(resolve(root, "fixtures/behavior-cases.json"), "utf8"),
 );
@@ -94,6 +105,15 @@ function guard(action: string, args: any, c = context()) {
     context: JSON.stringify(c),
     decision: { action, request_json: JSON.stringify(args), reason: "fixture" },
   });
+}
+// A model mistake is not sent and not raised: the note reaches the model next turn (#64).
+function rejected(attempt: () => any, note: RegExp) {
+  const out = attempt();
+  assert.equal(out.action, "rejected");
+  assert.equal(out.paid, "no");
+  assert.equal(out.dispatchChild, "skip");
+  assert.match(out.reason, note);
+  return out;
 }
 function register(r: any, c = context(), correction?: any) {
   c.sources = r.sources;
@@ -170,7 +190,9 @@ test("Manager terminal view uses the Run contract without exposing domain eviden
   assert.deepEqual(JSON.parse(unfinished.booklet_result), {
     status: "partial",
     reason: "action_bound_reached",
+    code: "step_budget",
   });
+  assert.match(parseResult(unfinished).text, /step limit.*Continue the booklet/);
   const confirmed = run("manager", "consume", {
     raw: [{ result: { status: "complete" } }],
     action: "complete", request: "{}",
@@ -225,7 +247,7 @@ test("Manager registers the complete hash-bound child payload rather than a clai
   assert.equal(pending.callId, childRequest.callId);
   assert.equal(pending.invocationId, childRequest.invocationId);
   assert.deepEqual(pending.itemIds, ["item-1"]);
-  assert.throws(() => guard("begin_work", { ...registration, childRequest: undefined }), /Complete child request/);
+  rejected(() => guard("begin_work", { ...registration, childRequest: undefined }), /Complete child request/);
   assert.throws(() => guard("begin_work", { ...registration, childRequest: { ...childRequest, constraints: { credentials: "private" } } }), /private bindings/);
 });
 test("Manager action branches use the fence confirmed by the pre-action checkpoint", () => {
@@ -391,11 +413,20 @@ test("seven readable native candidates preserve private bindings and disable nod
         }
     }
   }
-  assert.equal(
-    apps.manager.workflow.graph.nodes.find((n: any) => n.data.type === "loop")
-      .data.loop_count,
-    64,
-  );
+  // Dify aborts a Run at 500 node executions, mid-write. The loop bound ends it cleanly first (#64).
+  const graph = apps.manager.workflow.graph;
+  const inLoop = new Set(graph.nodes.filter((n: any) => n.data.isInLoop).map((n: any) => n.id));
+  // Longest path from a node to the end of a turn that repeats (`store`); -Infinity when it cannot reach it.
+  const longest = (id: string): number => id === "store" ? 1 :
+    1 + Math.max(-Infinity, ...graph.edges.filter((e: any) => e.source === id && inLoop.has(e.target)).map((e: any) => longest(e.target)));
+  const perTurn = longest("turn") - 1; // the loop start runs once
+  const outside = graph.nodes.filter((n: any) => !n.data.isInLoop).length + 1;
+  const turns = graph.nodes.find((n: any) => n.data.type === "loop").data.loop_count;
+  assert.equal(perTurn, 26); // a specialist dispatch (25 nodes), counted as if it could also ask the creator
+  assert.equal(turns, 19);
+  // Two spare steps cover a last turn that ends through a timeout branch instead of `store`.
+  assert.ok(perTurn * turns + outside + 2 <= 501, `${perTurn} nodes x ${turns} turns + ${outside} must stay within Dify's 500 steps`);
+  assert.ok(perTurn * (turns + 1) + outside > 500, "the bound is as large as the step limit allows");
 });
 
 test("native retry wait binds only a registered call and leaves retry authority in the application", () => {
@@ -407,9 +438,9 @@ test("native retry wait binds only a registered call and leaves retry authority 
   assert.equal(planned.dispatchChild, "skip");
   assert.equal(JSON.parse(planned.checkpoint).state.pending.callId, r.callId);
   assert.equal(planned.waitForm, "Booklet retry wait " + hash(["booklet-retry-wait", r.callId]));
-  assert.throws(() => guard("wait", { callId: "foreign" }, c), /owned registered retry/);
+  rejected(() => guard("wait", { callId: "foreign" }, c), /owned registered retry/);
   c.work[0].status = "unknown";
-  assert.throws(() => guard("wait", { callId: r.callId }, c), /owned registered retry/);
+  rejected(() => guard("wait", { callId: r.callId }, c), /owned registered retry/);
   const graph = apps.manager.workflow.graph;
   const node = graph.nodes.find((node: any) => node.id === "retry-wait");
   assert.equal(node.data.type, "human-input");
@@ -422,8 +453,15 @@ test("native failure branches stop deterministically without another reasoning c
   const graph = apps.manager.workflow.graph;
   for (const node of graph.nodes.filter((node: any) => ["tool", "llm"].includes(node.data.type))) {
     assert.equal(node.data.retry_config.retry_enabled, false);
-    assert.equal(graph.edges.find((edge: any) => edge.source === node.id && edge.sourceHandle === "fail-branch")?.target, "uncertain");
+    // A specialist that ends without a result gets its own readable outcome.
+    assert.equal(graph.edges.find((edge: any) => edge.source === node.id && edge.sourceHandle === "fail-branch")?.target,
+      node.id.startsWith("child-") ? "specialist-failed" : "uncertain");
   }
+  const failed = run("manager", "specialist-failed", {});
+  assert.equal(JSON.parse(failed.result).status, "unknown");
+  assert.match(parseResult(run("manager", "finish", { result: failed.result, done: failed.done })).text, /specialist step failed.*Continue the booklet/);
+  assert.deepEqual(graph.nodes.find((node: any) => node.id === "specialist-failed-store").data.items.map((item: any) => item.value[0]), ["specialist-failed", "specialist-failed"]);
+  assert.equal(graph.edges.some((edge: any) => edge.source === "specialist-failed-store"), false);
   const stopped = run("manager", "uncertain", {});
   assert.equal(stopped.done, true);
   assert.equal(JSON.parse(stopped.result).status, "unknown");
@@ -571,9 +609,9 @@ test("strict model content carrier decodes before existing content validation", 
   const result = JSON.parse(run("story-planner", "pack", { request: JSON.stringify(r), response }).result);
   assert.deepEqual(result.items[0].proposals[0].content, { ...content, kind: "concept" });
   proposal.content = "not JSON";
-  assert.throws(() => run("story-planner", "pack", { request: JSON.stringify(r), response }));
+  assert.match(broken("story-planner", { request: JSON.stringify(r), response }), /one JSON object/);
   proposal.content = "[]";
-  assert.throws(() => run("story-planner", "pack", { request: JSON.stringify(r), response }), /Typed identified content/);
+  assert.match(broken("story-planner", { request: JSON.stringify(r), response }), /one JSON object/);
 });
 
 test("composition uses its selected layout without duplicating manuscript text and rejects lettering changes", () => {
@@ -589,7 +627,10 @@ test("composition uses its selected layout without duplicating manuscript text a
   const result = JSON.parse(run("page-composer", "pack", { request: JSON.stringify(r), response }).result);
   assert.deepEqual(result.items[0].proposals[0].content.panels[0].lettering, panel.lettering);
   response.items[0].proposals[0].content.panels[0].lettering[0].text = "changed";
-  assert.throws(() => run("page-composer", "pack", { request: JSON.stringify(r), response }), /immutable text/);
+  assert.match(broken("page-composer", { request: JSON.stringify(r), response }), /code-point/);
+  // A same-length change keeps the span well formed and is caught against the layout.
+  response.items[0].proposals[0].content.panels[0].lettering[0].text = "x".repeat([...fixture.exactText].length);
+  assert.match(broken("page-composer", { request: JSON.stringify(r), response }), /immutable text/);
   r.sources = [];
   assert.throws(() => run("page-composer", "pack", { request: JSON.stringify(r), response }), /selected layout/);
 });
@@ -663,40 +704,23 @@ test("pagination preserves exact Unicode/code-point spans and rejects omissions 
     "succeeded",
   );
   span.text = fixture.exactText.trim();
-  assert.throws(
-    () =>
-      run("page-composer", "pack", { request: JSON.stringify(r), response }),
-    /lettering/,
-  );
+  assert.match(broken("page-composer", { request: JSON.stringify(r), response }), /code-point|lettering/);
   span.text = fixture.exactText;
   const extraLayout = structuredClone(response);
   const invalidLayout = structuredClone(extraLayout.items[0].proposals[0]);
   invalidLayout.content.pages[0].panels[0].lettering[0].text = "changed";
   extraLayout.items[0].proposals.push(invalidLayout);
-  assert.throws(
-    () => run("page-composer", "pack", { request: JSON.stringify(r), response: extraLayout }),
-    /lettering/,
-  );
+  assert.match(broken("page-composer", { request: JSON.stringify(r), response: extraLayout }), /code-point|lettering/);
   const invalidRole = structuredClone(response);
   invalidRole.items[0].proposals[0].content.pages.push({
     ...structuredClone(content.pages[0]), id: "extra", role: "unrecognized",
   });
-  assert.throws(
-    () => run("page-composer", "pack", { request: JSON.stringify(r), response: invalidRole }),
-    /page role/,
-  );
+  assert.match(broken("page-composer", { request: JSON.stringify(r), response: invalidRole }), /page\.role/);
   const duplicatePanel = structuredClone(response);
   duplicatePanel.items[0].proposals[0].content.pages[0].panels.push(structuredClone(content.pages[0].panels[0]));
-  assert.throws(
-    () => run("page-composer", "pack", { request: JSON.stringify(r), response: duplicatePanel }),
-    /Duplicate panel/,
-  );
+  assert.match(broken("page-composer", { request: JSON.stringify(r), response: duplicatePanel }), /duplicate panel/);
   content.pages[0].panels[0].lettering.push(span);
-  assert.throws(
-    () =>
-      run("page-composer", "pack", { request: JSON.stringify(r), response }),
-    /duplicated/,
-  );
+  assert.match(broken("page-composer", { request: JSON.stringify(r), response }), /duplicated/);
 });
 
 test("Reviewer rejects unseen coverage, uncertain pass and advisory-only repair", () => {
@@ -723,11 +747,7 @@ test("Reviewer rejects unseen coverage, uncertain pass and advisory-only repair"
       },
     ],
   };
-  assert.throws(
-    () =>
-      run("quality-reviewer", "pack", { request: JSON.stringify(r), response }),
-    /coverage/,
-  );
+  assert.match(broken("quality-reviewer", { request: JSON.stringify(r), response }), /coverage/);
   content.coverage.referencePositions = [0];
   content.findings = [
     {
@@ -739,18 +759,10 @@ test("Reviewer rejects unseen coverage, uncertain pass and advisory-only repair"
       observed: "Ambiguous",
     },
   ];
-  assert.throws(
-    () =>
-      run("quality-reviewer", "pack", { request: JSON.stringify(r), response }),
-    /uncertain/,
-  );
+  assert.match(broken("quality-reviewer", { request: JSON.stringify(r), response }), /uncertain/);
   content.findings[0].classification = "advisory";
   content.disposition = "repair";
-  assert.throws(
-    () =>
-      run("quality-reviewer", "pack", { request: JSON.stringify(r), response }),
-    /confirmed/,
-  );
+  assert.match(broken("quality-reviewer", { request: JSON.stringify(r), response }), /confirmed/);
 });
 
 function imageRequest(): any {
@@ -882,7 +894,7 @@ test("the workflow registers new specialist work and dispatches the app-complete
     action: "begin_work", request: recalling.request, context: { result: c }, version: c.checkpointVersion,
   }).carry), completed);
   c.work[0].status = "dispatching";
-  assert.throws(() => guard("manuscript", child, c), /Only registered, undispatched work/);
+  rejected(() => guard("manuscript", child, c), /Only registered, undispatched work/);
   // Any other result carries nothing, so the following turn reasons again.
   assert.equal(run("manager", "consume", {
     raw: { result: { kind: "production", id: "p", path: [], type: "value", value: {}, complete: true } },
@@ -905,7 +917,7 @@ test("the workflow registers new specialist work and dispatches the app-complete
 test("unpaid Prepare requires durable registration and checkpoints a retained work reference", () => {
   const r = imageRequest();
   // Unregistered work becomes a workflow registration, never a direct dispatch.
-  assert.throws(() => guard(r.service, r), /registration\.targets/);
+  rejected(() => guard(r.service, r), /registration\.targets/);
   const registering = guard(r.service, { ...r, registration: { targets: ["target-1"] } });
   assert.equal(registering.action, "begin_work");
   assert.deepEqual(JSON.parse(registering.request).childRequest, r);
@@ -924,7 +936,7 @@ test("unpaid Prepare requires durable registration and checkpoints a retained wo
   assert.deepEqual(JSON.parse(consume().checkpoint).state.lastResult, {
     document: { kind: "work", id: r.callId }, requestHash: hash(r), status: "succeeded",
   });
-  assert.throws(() => guard(r.service, r, c), /already dispatched/);
+  rejected(() => guard(r.service, r, c), /already exists with status succeeded/);
 });
 
 test("partial image outputs retain individual identities; lost results remain unknown", () => {
@@ -1028,17 +1040,21 @@ test("Manager never replays unknown/completed work or dispatches modified source
   registered.sourcesComplete = false;
   assert.equal(guard(many.service, many, registered).paid, "yes");
   many.sources[0].revisionId = "changed-after-registration";
-  assert.throws(() => guard(many.service, many, registered), /Unregistered\/changed/);
+  // A changed copy of registered work is never dispatched: the stored request is recalled instead.
+  assert.deepEqual(JSON.parse(guard(many.service, many, registered).request), { action: "recall", callId: many.callId, fence: 7 });
+  // The workflow's own carried request must match exactly; a mismatch there is not a model mistake.
+  assert.throws(() => run("manager", "guard", { context: JSON.stringify(registered), carry: JSON.stringify(many),
+    decision: { action: many.service, request_json: JSON.stringify(many), reason: "carried" } }), /Unregistered\/changed/);
   const r = request();
   const c = register(r);
   assert.equal(guard(r.service, r, c).paid, "yes");
   c.work[0].dispatchReady = false;
-  assert.throws(() => guard(r.service, r, c), /backoff pending/);
+  rejected(() => guard(r.service, r, c), /backoff pending/);
   c.work[0].dispatchReady = true;
   c.work[0].status = "unknown";
-  assert.throws(() => guard(r.service, r, c), /reconcile/);
+  rejected(() => guard(r.service, r, c), /reconcile/);
   c.work[0].status = "succeeded";
-  assert.throws(() => guard(r.service, r, c), /reconcile/);
+  rejected(() => guard(r.service, r, c), /reconcile/);
   r.sources = [
     {
       artifactId: "a",
@@ -1048,7 +1064,10 @@ test("Manager never replays unknown/completed work or dispatches modified source
     },
   ];
   c.sources = r.sources;
-  assert.throws(() => guard(r.service, r, c), /[Mm]odified source/);
+  // Only the workflow's own carried request holds source content; changed content there stops the Run.
+  assert.throws(() => run("manager", "guard", { context: JSON.stringify(c), carry: JSON.stringify(r),
+    decision: { action: r.service, request_json: JSON.stringify(r), reason: "carried" } }), /[Mm]odified source/);
+  rejected(() => guard(r.service, r, c), /already exists with status succeeded/);
 });
 
 test("Manager enforces durable correction limits without treating assessment previews as finding authority", () => {
@@ -1068,7 +1087,7 @@ test("Manager enforces durable correction limits without treating assessment pre
       targetIds: ["target-1"],
     },
   ];
-  assert.throws(() => guard(r.service, r, c), /exhausted/);
+  rejected(() => guard(r.service, r, c), /exhausted/);
   c.corrections[0].used = 2;
   // The app verified finding lineage when it registered this exact request.
   // Older findings need not appear in the bounded recent preview.
@@ -1092,7 +1111,7 @@ test("Manager requires exact preflight and whole-book actual-pixel coverage", ()
   r.callId = "generate-1";
   r.items[0].input = { prepared };
   const c = register(r);
-  assert.throws(() => guard(r.service, r, c), /preflight/);
+  rejected(() => guard(r.service, r, c), /preflight/);
   c.assessments = [
     {
       mode: "image_request",
@@ -1107,7 +1126,7 @@ test("Manager requires exact preflight and whole-book actual-pixel coverage", ()
   c.assessments = [];
   assert.equal(guard(r.service, r, c).paid, "yes");
   c.work[0].preflight = { ...c.work[0].preflight, policyBinding: "wrong-policy" };
-  assert.throws(() => guard(r.service, r, c), /preflight/);
+  rejected(() => guard(r.service, r, c), /preflight/);
   c.work[0].preflight.policyBinding = c.policyBinding;
   c.usage.canDispatchImage = false;
   // Without image budget the Manager pauses rather than failing the Run (#64).
@@ -1117,18 +1136,15 @@ test("Manager requires exact preflight and whole-book actual-pixel coverage", ()
   c.usage.canDispatchImage = true;
   c.usage.canDispatch = false;
   assert.equal(guard(r.service, r, c).paid, "yes");
-  assert.throws(
-    () => guard("complete", { manifestRevisionId: "selected-manifest" }, c),
-    /coverage incomplete/,
-  );
+  rejected(() => guard("complete", { manifestRevisionId: "selected-manifest" }, c), /coverage incomplete/);
   c.manifestReview = { manifestRevisionId: "selected-manifest", manifestHash: "exact-hash",
     policyBinding: c.policyBinding, reviewerBinding: c.reviewerBinding,
     required: { pages: 2, originals: 2, comparisons: 1 }, covered: { pages: 2, originals: 2, comparisons: 0 } };
-  assert.throws(() => guard("complete", { manifestRevisionId: "selected-manifest" }, c), /coverage incomplete/);
+  rejected(() => guard("complete", { manifestRevisionId: "selected-manifest" }, c), /coverage incomplete/);
   c.manifestReview.covered.comparisons = 1;
   c.assessments = [];
   assert.equal(guard("complete", { manifestRevisionId: "selected-manifest" }, c).action, "complete");
-  assert.throws(() => guard("complete", { manifestRevisionId: "another-same-hash-revision" }, c), /coverage incomplete/);
+  rejected(() => guard("complete", { manifestRevisionId: "another-same-hash-revision" }, c), /coverage incomplete/);
 });
 
 test("durable checkpoint confirmation is required; version races and fabricated completion fail", () => {
@@ -1366,24 +1382,10 @@ test("Manager sends a typed turn through the checkpoint fence and renders the re
     );
   }
   const base = { ...configuration, targets: [] };
-  assert.throws(() => guard("request_human", base), /version-1 turn/);
-  assert.throws(
-    () =>
-      guard("request_human", {
-        ...base,
-        turn: { version: 1, parts: [question, approval] },
-      }),
-    /one interaction/,
-  );
-  assert.throws(
-    () =>
-      guard("request_human", {
-        ...base,
-        presentation: { version: 1, cards: ["legacy"] },
-        turn: { version: 1, parts: [question] },
-      }),
-    /derives conversational fallback cards/,
-  );
+  rejected(() => guard("request_human", base), /turn \{version:1/);
+  rejected(() => guard("request_human", { ...base, turn: { version: 1, parts: [question, approval] } }), /exactly one question/);
+  rejected(() => guard("request_human", { ...base, presentation: { version: 1, cards: ["legacy"] }, turn: { version: 1, parts: [question] } }),
+    /derives conversational fallback cards/);
 });
 
 test("Manager keeps the owner's answer in view while it reads another document", () => {
@@ -1573,11 +1575,7 @@ test("Planner supports zero optional subjects and rejects invented roster capaci
     "succeeded",
   );
   response.items[0].proposals[0].content.subjectIds.push("invented");
-  assert.throws(
-    () =>
-      run("story-planner", "pack", { request: JSON.stringify(r), response }),
-    /capacity mismatch/,
-  );
+  assert.match(broken("story-planner", { request: JSON.stringify(r), response }), /package limit/);
 });
 
 test("Planner targeted description revisions do not require unrelated roster changes", () => {
@@ -1637,27 +1635,12 @@ test("Planner targeted description revisions do not require unrelated roster cha
     );
     const duplicate = structuredClone(response);
     duplicate.items[0].proposals.push(structuredClone(proposal));
-    assert.throws(
-      () =>
-        run("story-planner", "pack", {
-          request: JSON.stringify(r),
-          response: duplicate,
-        }),
-      /Subject description/,
-    );
+    assert.match(broken("story-planner", { request: JSON.stringify(r), response: duplicate }), /one description per subject/);
     r.constraints[limit] = 0;
-    assert.throws(
-      () =>
-        run("story-planner", "pack", { request: JSON.stringify(r), response }),
-      /capacity|Subject description/,
-    );
+    assert.match(broken("story-planner", { request: JSON.stringify(r), response }), /package limit/);
     r.constraints[limit] = 1;
     r.intent = "create";
-    assert.throws(
-      () =>
-        run("story-planner", "pack", { request: JSON.stringify(r), response }),
-      /Explicit roster/,
-    );
+    assert.match(broken("story-planner", { request: JSON.stringify(r), response }), /exactly one roster/);
   }
 });
 
@@ -1703,10 +1686,7 @@ test("Art Director preserves immutable facts while allowing open design choices"
     "succeeded",
   );
   content.requiredFeatures.shift();
-  assert.throws(
-    () => run("art-director", "pack", { request: JSON.stringify(r), response }),
-    /facts\/continuity omitted/,
-  );
+  assert.match(broken("art-director", { request: JSON.stringify(r), response }), /every established fact/);
 });
 
 test("request identities match existing JavaScript canonical JSON for fractional regions and Unicode", () => {
@@ -1832,7 +1812,12 @@ test("an app refusal that Dify hides reaches the model, and an unchanged repeat 
   assert.match(last.note, /refused this index request/);
   assert.equal(consumed.carry, "");
   c.checkpoint = JSON.parse(consumed.checkpoint).state;
-  assert.throws(() => guard("index", args, c), /refused this exact request/);
+  // The same request straight after its refusal pauses with the reason; it no longer fails the Run.
+  const repeated = guard("index", args, c);
+  assert.equal(repeated.action, "pause");
+  assert.equal(repeated.code, "app_refused");
+  assert.match(repeated.reason, /repeated a index request that had just been refused/);
+  assert.deepEqual(JSON.parse(repeated.checkpoint).state.refusals, []);
   assert.equal(guard("index", { ...args, subjects: [{ ...args.subjects[0], label: "Ryan's book" }] }, c).action, "index");
   // Adding a missing fence changes the request even though the hash ignores the fence value.
   const unfenced: Record<string, unknown> = { ...args };
@@ -1844,10 +1829,14 @@ test("an app refusal that Dify hides reaches the model, and an unchanged repeat 
     raw: [{ data: [] }], action: "index", request: sentUnfenced.request, context: { result: refusedUnfenced }, version: refusedUnfenced.checkpointVersion,
   }).checkpoint).state;
   assert.equal(guard("index", args, refusedUnfenced).action, "index");
-  // A refused request_human still fails the run rather than opening an empty Human Input form.
-  assert.throws(() => run("manager", "consume", {
+  // A refused request_human returns its note and no form, so the Human Input node is skipped.
+  const unasked = run("manager", "consume", {
     raw: [{ data: [] }], action: "request_human", request: JSON.stringify({ question: "q" }), context: { result: c }, version: c.checkpointVersion,
-  }));
+  });
+  assert.equal(unasked.form, "");
+  assert.equal(JSON.parse(unasked.checkpoint).state.lastResult.refused, true);
+  assert.deepEqual(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "wait-or-repeat").data.cases[0].conditions.map((x: any) => [x.variable_selector.join("."), x.comparison_operator]),
+    [["guard.action", "is"], ["consume.form", "not empty"]]);
   // When the app names its reason, the note passes it on (#64, run ff8c0300).
   const reasoned = run("manager", "consume", {
     raw: [{ data: [] }], text: "Tool execution failed. Request ID: r1. Reason: Child subject escapes the registered artifact scope.",
@@ -2000,4 +1989,183 @@ test("an unchanged re-read is marked, and a third identical read pauses instead 
   // The prompt says answers never rewrite the brief.
   const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
   assert.match(prompt, /Answers never rewrite the stored brief/);
+});
+
+test("a model mistake becomes a note for the model, and repeated refusals pause instead of failing the Run", () => {
+  const decide = (decision: any, c = context()) => run("manager", "guard", { context: JSON.stringify(c), decision });
+  // Unparseable or non-object arguments (#64: a pause with "" used to fail the Run).
+  for (const request_json of ["", "not json", "[]", "null"]) {
+    assert.equal(decide({ action: "pause", request_json, reason: "Nothing safe to do." }).action, "pause");
+    rejected(() => decide({ action: "index", request_json, reason: "x" }), /one JSON object/);
+  }
+  assert.equal(decide({ action: "pause", request_json: "{}", reason: "Waiting for the creator." }).code, "paused");
+  rejected(() => decide({ action: "invented", request_json: "{}", reason: "x" }), /Unsupported action/);
+  // Malformed lists used to raise KeyError/TypeError inside guard.
+  const child = { ...request(), registration: { targets: ["book-concept"] } };
+  rejected(() => guard(child.service, { ...child, sources: ["concept"] }), /sources must be a list/);
+  rejected(() => guard(child.service, { ...child, sources: null }), /sources must be a list/);
+  rejected(() => guard(child.service, { ...child, items: [{}] }), /string itemId/);
+  rejected(() => guard(child.service, { ...child, items: "none" }), /itemId|malformed/);
+  rejected(() => guard("record_acceptance", { revisionId: "r1", contentHash: "h", targetIds: ["a"], assetIds: [] }), /context\.acceptanceReview must show a complete pass/);
+  // Private bindings stay an integrity failure.
+  assert.throws(() => guard("index", { subjects: [], artifacts: [], credentials: "x" }), /private bindings/);
+
+  // The rejected turn writes nothing to the app and reaches the model through consume.
+  const c = context();
+  const bad = { action: "record_acceptance", request_json: JSON.stringify({ revisionId: "r1" }), reason: "Accept the concept." };
+  const first = decide(bad, c);
+  assert.deepEqual(JSON.parse(first.request), { action: "record_acceptance" });
+  const pending = JSON.parse(first.checkpoint).state.pending;
+  assert.equal(pending.action, "rejected");
+  const node = run("manager", "rejected", { reason: first.reason });
+  assert.deepEqual(node.json, [{ data: [] }]);
+  const graph = apps.manager.workflow.graph;
+  const targets = (source: string, handle: string) => graph.edges.filter((e: any) => e.source === source && e.sourceHandle === handle).map((e: any) => e.target);
+  assert.deepEqual(targets("route", "rejected"), ["rejected"]);
+  assert.deepEqual(targets("rejected", "source"), ["action-result"]);
+  for (const [aggregator, output] of [["action-result", "json"], ["action-text", "text"]])
+    assert.ok(graph.nodes.find((n: any) => n.id === aggregator).data.variables.some((v: any) => v.join() === "rejected," + output));
+  c.checkpoint = { pending };
+  const consumed = run("manager", "consume", { raw: node.json, text: node.text, action: first.action, request: first.request,
+    context: { result: c }, version: c.checkpointVersion });
+  const state = JSON.parse(consumed.checkpoint).state;
+  assert.equal(state.lastResult.refused, true);
+  assert.equal(state.lastResult.action, "record_acceptance");
+  assert.match(state.lastResult.note, /workflow did not send this record_acceptance request: Review exact artifact before acceptance/);
+  assert.deepEqual(state.refusals.map((x: any) => [x.action, x.count]), [["record_acceptance", 1]]);
+  assert.deepEqual(state.journal.map((x: any) => [x.action, x.outcome]), [["record_acceptance", "refused"]]);
+  assert.equal(state.idle, 1);
+  assert.equal(consumed.done, false);
+  // The same mistake straight away pauses with the reason.
+  c.checkpoint = state;
+  const again = decide(bad, c);
+  assert.equal(again.action, "pause");
+  assert.equal(again.code, "app_refused");
+  assert.match(again.reason, /repeated a record_acceptance request that had just been refused/);
+  // Different wrong arguments: the third refusal of one action pauses (staging run d8649a28 guessed transfer four times).
+  const guessing = context();
+  guessing.checkpoint = { refusals: [1, 2].map((n) => ({ action: "record_acceptance", requestHash: "h" + n, count: 1, note: "wrong " + n })) };
+  assert.equal(decide({ ...bad, request_json: JSON.stringify({ revisionId: "r3" }) }, guessing).code, "app_refused");
+  guessing.checkpoint.refusals.push({ action: "index", requestHash: "h3", count: 1, note: "label differs" });
+  guessing.checkpoint.refusals[0].action = "index";
+  guessing.checkpoint.refusals[1].action = "index";
+  const third = guard("index", { subjects: [{ id: "book", kind: "book", label: "B", pageRole: null }], artifacts: [], fence: 7 }, guessing);
+  assert.equal(third.action, "pause");
+  assert.match(third.reason, /index requests were refused three times; the last reason: label differs/);
+  const view = parseResult(run("manager", "finish", run("manager", "pause", { reason: third.reason, code: third.code })));
+  assert.equal(view.outcome, "partial");
+  assert.match(view.text, /^Booklet paused: .*refused three times/);
+
+  // Indexing what context.index already lists is answered without an app call.
+  const indexed = context();
+  Object.assign(indexed, { indexComplete: true, index: [{ id: "book", kind: "book", label: "Book", pageRole: null, artifacts: [{ id: "book-concept", kind: "concept" }] }] });
+  rejected(() => guard("index", { subjects: [{ id: "book", kind: "book", label: "Other", pageRole: null }], artifacts: [{ subjectId: "book", artifactId: "book-concept", kind: "concept" }], fence: 7 }, indexed), /already indexed/);
+  assert.equal(guard("index", { subjects: [], artifacts: [{ subjectId: "book", artifactId: "book-outline", kind: "outline" }], fence: 7 }, indexed).action, "index");
+  // A review is registered for exactly the artifacts it inspects, when the model names no targets.
+  const review = request("quality-reviewer", "text");
+  review.items[0].input = { targetIds: ["book-concept"], targetHash: "h", referencePositions: [], continuityPairs: [] };
+  assert.deepEqual(JSON.parse(guard("quality-reviewer", review).request).targets, ["book-concept"]);
+  // Registered work without sources is recalled by callId, whatever copy the model sends (it could never be dispatched before).
+  const stored = request();
+  const known = register(stored);
+  assert.deepEqual(JSON.parse(guard(stored.service, { ...stored, constraints: { tone: "changed" } }, known).request), { action: "recall", callId: stored.callId, fence: 7 });
+});
+
+test("the checkpoint keeps the last document, a journal and an idle count; an in-flight checkpoint without them works", () => {
+  const c = context();
+  // A checkpoint written by the previous workflow version has none of the new keys.
+  c.checkpoint = { lastAction: "index", lastResult: { subjects: {}, artifacts: { "book-concept": "book-concept" }, fence: 6 }, pending: null,
+    humanInteraction: { requestId: "q1", response: { version: 1, kind: "answer", choices: [], text: "Ryan. 5yo" } } };
+  const step = (action: string, args: any, raw: any, text = "") => {
+    const sent = guard(action, args, c);
+    assert.equal(sent.action, action);
+    c.checkpoint = JSON.parse(sent.checkpoint).state;
+    const out = run("manager", "consume", { raw, text, action, request: sent.request, context: { result: c }, version: c.checkpointVersion });
+    c.checkpoint = JSON.parse(out.checkpoint).state;
+    return c.checkpoint;
+  };
+  const read = (kind: string, id: string, value: any = {}) =>
+    step("read_document", { kind, id }, [{ result: { kind, id, path: [], type: "value", value, complete: true, documentHash: hash([kind, id, value]) } }]);
+  let state = read("work", "concept-call", { proposal: "A Brave Little Hello" });
+  assert.equal(state.lastRead, undefined);
+  assert.equal(state.humanInteraction.requestId, "q1");
+  assert.deepEqual(state.journal, [{ action: "read_document", outcome: "ok", ref: "work:concept-call" }]);
+  assert.equal(state.idle, 0); // a first read is neither progress nor a loop
+  // A refusal replaces lastResult; the document the model read stays available.
+  state = step("save_revision", { artifactId: "book-concept", content: { callId: "other" }, fence: 7 }, [{ data: [] }],
+    "Tool execution failed. Reason: An unambiguous retained producer is required.");
+  assert.equal(state.lastResult.refused, true);
+  assert.equal(state.lastRead.value.proposal, "A Brave Little Hello");
+  assert.equal(state.idle, 1);
+  // Reading another document keeps the first one beside it.
+  state = read("revision", "rev-1", { title: "x" });
+  assert.equal(state.lastRead.id, "concept-call");
+  state = read("production", "p1");
+  assert.equal(state.lastRead.id, "rev-1");
+  assert.equal(state.lastResult.kind, "production");
+  // A successful write resets the idle count and removes only that action's refusals.
+  c.checkpoint.refusals.push({ action: "index", requestHash: "h", count: 1, note: "n" });
+  state = step("save_revision", { artifactId: "book-concept", content: { callId: "concept-call" }, fence: 7 }, [{ result: { revisionId: "rev-2", contentHash: "c", fence: 8 } }]);
+  assert.equal(state.idle, 0);
+  assert.equal(state.lastRead, undefined);
+  assert.deepEqual(state.refusals.map((x: any) => x.action), ["index"]);
+  assert.equal(state.journal.at(-1).ref, "rev-2");
+  // A document too large to keep twice leaves a stub.
+  read("work", "big", { text: "x".repeat(30000) });
+  state = read("revision", "rev-2");
+  assert.deepEqual(state.lastRead, { kind: "work", id: "big", documentHash: hash(["work", "big", { text: "x".repeat(30000) }]), tooLarge: true });
+  assert.equal(state.idle, 0);
+  // Eight turns that only re-read documents or get refused pause with a readable reason
+  // (staging run 1afb2236 alternated two reads for 28 turns), and Continue starts counting again.
+  for (let i = 0; i < 8; i++) read(i % 2 ? "revision" : "work", i % 2 ? "rev-2" : "big", i % 2 ? {} : { text: "x".repeat(30000) });
+  assert.equal(c.checkpoint.idle, 8);
+  assert.equal(c.checkpoint.journal.length, 12);
+  const stuck = guard("read_document", { kind: "work", id: "next" }, c);
+  assert.equal(stuck.action, "pause");
+  assert.equal(stuck.code, "loop_guard");
+  assert.match(stuck.reason, /made no progress in 8 steps \(last: read_document ok/);
+  assert.equal(JSON.parse(stuck.checkpoint).state.idle, 0);
+  assert.ok(Buffer.byteLength(stuck.checkpoint) < 65536);
+  // Each page of a document is a first read once; alternating pages already read is a loop too.
+  c.checkpoint = JSON.parse(stuck.checkpoint).state;
+  const page = (cursor: string) => step("read_document", { kind: "production", id: "long", cursor },
+    [{ result: { kind: "production", id: "long", path: [], type: "value", value: { cursor }, complete: false, documentHash: hash(["long", cursor]) } }]);
+  page("a");
+  assert.equal(page("b").idle, 0);
+  assert.equal(c.checkpoint.journal.at(-1).ref, "production:long@" + createHash("sha256").update("b").digest("hex").slice(0, 16));
+  for (let i = 0; i < 8; i++) page(i % 2 ? "b" : "a");
+  assert.equal(c.checkpoint.idle, 8);
+  // Real cursors are long and share their first 100+ characters (scope hash, path),
+  // so pages must be told apart by the whole cursor (#112 review).
+  c.checkpoint = { ...c.checkpoint, idle: 0, journal: [] };
+  const real = (offset: number) => Buffer.from(JSON.stringify({ scope: "a".repeat(64), path: ["resultPayload", "items"], offset })).toString("base64url");
+  assert.equal(real(1).slice(0, 110), real(2).slice(0, 110));
+  for (let i = 1; i <= 12; i++) assert.equal(page(real(i)).idle, 0, "page " + i);
+});
+
+test("the Manager offers only actions it can perform, by reference, and refreshes with a brief context", () => {
+  const node = (id: string) => apps.manager.workflow.graph.nodes.find((n: any) => n.id === id).data;
+  const offered = node("decide").structured_output.schema.properties.action.enum;
+  for (const hidden of ["transfer", "sources", "record_evidence", "lease"]) assert.ok(!offered.includes(hidden), hidden);
+  assert.deepEqual(JSON.parse(node("guard").code.match(/^ACTIONS = (\[.*\])$/m)![1]), offered);
+  const prompt = node("decide").prompt_template[0].text as string;
+  assert.deepEqual(prompt.match(/^Allowed actions: (.*)$/m)![1].split(", "), offered);
+  // No action needs a value a model cannot produce or a file it cannot read.
+  assert.doesNotMatch(prompt, /integration-handoff|executionLocator|nativeFile|transfer \{/);
+  for (const shape of ['save_revision {artifactId,content:{callId},fence}', "record_assessment {callId,fence}", "reconcile_work {callId}",
+    "record_acceptance {revisionId,contentHash,targetIds,assetIds,fence}", "retain_original {callId,outputKey,fence}", 'pause uses request_json "{}"',
+    "failureReason", "checkpoint.lastRead", "checkpoint.journal"]) assert.ok(prompt.includes(shape), shape);
+  assert.ok(prompt.length <= 16974, "the prompt did not grow");
+  // After an action only the checkpoint, fence and pending work are needed (#64: the second full context cost about 4 s a turn).
+  assert.equal(node("context").tool_parameters.request.value, '{"aiModeProtocol":1}');
+  assert.equal(node("after-context").tool_parameters.request.value, '{"aiModeProtocol":1,"brief":true}');
+  const r = request(), full = retained(r);
+  const brief = { productionId: "p", version: 9, state: "in-progress", checkpointVersion: full.checkpointVersion, fence: full.fence,
+    checkpoint: full.checkpoint, work: full.work };
+  const consumed = run("manager", "consume", {
+    raw: [{ result: { contractVersion: 2, invocationId: r.invocationId, callId: r.callId, service: r.service, operation: r.operation, status: "partial", items: [] } }],
+    action: r.service, request: JSON.stringify(r), context: [{ result: brief }], version: brief.checkpointVersion });
+  assert.equal(JSON.parse(consumed.checkpoint).state.lastResult.document.id, r.callId);
+  // The turn-start context still must be complete.
+  assert.throws(() => run("manager", "facts", { raw: [{ result: brief }], execution_ready: "true" }), /Authoritative context incomplete/);
 });

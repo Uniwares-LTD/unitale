@@ -305,7 +305,7 @@ An `mcp-tool` record also carries `phases`, in milliseconds: `authorize` (the Ru
 capability and Firebase account check), `scope` (a booklet tool's ownership transaction),
 the booklet context sections (each recorded when it ends: `suite`, `facts`, `preflight`,
 `corrections`, `review` for the focused revision, acceptance and whole-book reviews,
-`usage`, `costs` and `bounds`), and `run` (the whole tool call after authorization, so it includes `scope` and the context sections). Phases
+`usage`, `costs` and `bounds`; `suiteRead` and `boundsEvents` time the stored-policy read inside `suite` and the Run-event count inside `bounds`), and `run` (the whole tool call after authorization, so it includes `scope` and the context sections). Phases
 overlap and need not add up to `durationMs`. `run` is recorded only when the tool
 returns. In a timed-out call the record keeps only the phases that had finished, so the
 first missing phase shows where the time went; with no `phases` at all, authorization
@@ -455,6 +455,14 @@ through `booklet_begin_work_v2`. Registration accepts sources cited without `con
 and an omitted `requestHash`: it fills content from the stored revisions, derives the
 hash and returns the completed `childRequest` for dispatch. A read-only `recall` returns
 that stored request again for registered, undispatched work.
+Registration also completes what a caller leaves out, unless the caller sent its own
+`requestHash`: `references` defaults to `[]` and `constraints` to `{}`; `cast` gets
+`maxCharacters`, `locations` gets `maxLocations` and `paginate` gets `canvas`, `direction`,
+`storyPages`, `includeCover` and `maxPanelsPerPage` from the stored creative configuration
+(supplied values win); `references[].bytes` come from the stored originals; and a review's
+`targets` default to its `items[].input.targetIds`. It refuses a `compose` without
+`items[].input.pageIds` and a `character_spec` or `location_spec` without
+`items[].input.descriptionRevisionId`, naming the missing input.
 Each accepts private `runContext` plus a bounded JSON-string `request` and returns
 an explicit `result` object. They require an owned native v2 Manager Run and its current
 prepaid workflow/job binding, use atomic version/fence checks and leave no lease across
@@ -476,7 +484,11 @@ Generate work summaries expose exact preflight facts outside the recent assessme
 preview; correction finding lineage is verified at registration. The acceptance
 gateway records the current Manager's exact owned revision/source/original selection
 with admission, lock, funding and evidence checks. It grants no human or quality
-authority. The bounded reader supports owned `acceptance` records. `request_human`
+authority. `booklet_record_acceptance_v2` takes
+`{revisionId,contentHash,targetIds,assetIds,sources?,evidence?,fence}`: omitted `sources`
+are the revision's own (supplied ones must equal them) and omitted `evidence` is the
+latest complete passing assessment that cites the revision, if any.
+The bounded reader supports owned `acceptance` records. `request_human`
 retains a current-target raw-v1 presentation in its existing mutation receipt;
 `read_document` kind `human_response` correlates authenticated Run answers by
 original attempt, native node and exact presentation. Unknown/mismatched answers
@@ -536,18 +548,27 @@ References have a maximum of 16 entries and an 8 MiB aggregate transfer allowanc
 capacity failure never drops references or resizes originals. See the handoff's
 existing MCP-limit configuration for base64/response capacity. Actual Dify conversion
 of these blocks into native files remains checkpoint 12 evidence.
-`booklet_retain_original_v2` accepts `{callId,outputKey,nativeFile,fence}` and returns
+`booklet_retain_original_v2` accepts `{callId,outputKey,nativeFile?,fence}` and returns
 `{asset:{id,sha256,bytes,mime,width,height,...},fence}`. It matches the exact observed
-Generate output, refreshes the mutation fence with a replay receipt, and uses the existing
+Generate output (an omitted `nativeFile` means the file observed for that output; a
+supplied one must still equal it), refreshes the mutation fence with a replay receipt, and uses the existing
 restricted first-party downloader (8 MiB) and verified original-media store. Stored
 receipt replays perform no download. Canvas/format changes, forged files and unobserved
 outputs fail. It makes no generation call. Expired native URLs remain an explicit
 unresolved retention gap; no redispatch or provider renewal machinery is added.
-`booklet_record_assessment_v2` accepts `{assessment,executionLocator:{runId,nodeId:"child-quality-reviewer",executionId},fence}`.
+`booklet_record_assessment_v2` accepts `{assessment,executionLocator:{runId,nodeId:"child-quality-reviewer",executionId},fence}`,
+or the short form `{callId,itemId?,fence}` naming the retained Reviewer work: the app then
+takes the assessment and its execution locator from that work (`itemId` only when the work
+reviewed several items). Both forms record the same assessment and replay the same receipt.
 It derives policy/Reviewer identities from the originating Run's server configuration,
 matches an exact retained native proposal, and returns `{assessmentId,complete,fence}`
 through the existing atomic receipt path. It cannot fabricate execution or coverage.
 Issue 59's AI test modes (local only; D1-D12 decided on 2026-12-03) extend four of these tools.
+`booklet_context_v2` also accepts optional `brief: true`, which returns only
+`{productionId,version,state,checkpointVersion,checkpoint,fence,brief,work}` with `work`
+holding the pending call's row (for the turn after a write), and optional
+`reviewOf: <revisionId>`, which selects the revision `acceptanceReview` describes instead
+of the last saved one.
 `booklet_context_v2` and `booklet_begin_work_v2` dispatch accept an optional
 `aiModeProtocol: 1`. Context then also returns `aiModes`. When a call must be simulated,
 dispatch saves and returns `{status:"succeeded",simulated:true,result}` instead of
@@ -594,6 +615,12 @@ contains the stored parent Manager's native `runId`, plus optional `nodeId` and
 changed run/node identities fail. The app derives the authoritative parent from work,
 retrieves that execution and verifies its accepted workflow before retaining matching
 child observations. Known results and undispatched registrations need no provider call.
+A specialist node that ended `failed` or `exception` is recorded as work `failed` with a
+redacted `failureReason` of at most 300 characters (links and long tokens removed), so
+reconciliation answers at once instead of leaving the row `dispatching`. It is `retryable`
+while the stored retry policy for its category allows, and a retry is a new registration
+with `retryOf`; a failed earlier attempt needs no correction metadata. Context `work[]`
+rows and the reconcile summary both carry `failureReason`.
 Replies expose status, result availability and a typed work-document locator; they
 do not copy large bodies into the Manager checkpoint. Missing/uncertain evidence never
 grants safe replay. This is non-paid readback, not automatic worker recovery or cost
@@ -603,9 +630,14 @@ and an advanced fence, and reuses matching entries without changing their revisi
 pointers. Purchased capacity and one responsibility per subject are enforced. Changed
 identity metadata/reparenting and invalid batches fail without partial index writes.
 `booklet_save_revision_v2` publishes retained text proposals or selected observed originals. Its
-arguments are `{artifactId,content,sources,assets,evidence,mutationKey,fence}`. Prefer
-`content:{callId,itemId,proposalIndex}` to select an exact retained successful proposal;
-no creative text is copied through the model. Typed content or `{transferId}` containing
+arguments are `{artifactId,content,sources?,assets?,evidence?,mutationKey?,fence}`. Prefer
+`content:{callId,itemId?,proposalIndex?}` to select a retained successful proposal;
+no creative text is copied through the model. With `content:{callId}` the omitted fields
+are derived: sources from the work's cited sources, assets empty, evidence from the
+work's own execution and a mutation key from artifact, call, item and index. Without
+`proposalIndex` the app picks the one proposal of that work (or item) matching the
+artifact's subject and kind, and refuses naming `content.itemId` or
+`content.proposalIndex` when several match. Typed content or `{transferId}` containing
 a complete revision JSON payload is also accepted and must match the retained proposal.
 The server derives producer/Run provenance, checks the current prepaid Manager, funding,
 target scope, evidence, locks and product limits, then atomically advances the pointer.
