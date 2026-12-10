@@ -28,8 +28,8 @@
     {
       "service": "manager",
       "path": "manager/workflow.yaml",
-      "sha256": "9008e8112b9381f16e761e0e83fac5b39cf4a33444686777573ef7a91ae20004",
-      "bytes": 162990,
+      "sha256": "29bc76797f56e11225221911bbdefb33ef085243666607d6bd71bf1f56e041d2",
+      "bytes": 163417,
       "publicationId": null,
       "workflowToolId": null
     },
@@ -76,8 +76,8 @@
     {
       "service": "quality-reviewer",
       "path": "quality-reviewer/workflow.yaml",
-      "sha256": "ad26c1c99ecce04f7e36be5e9ed7676802798a3264f5e6636fdf01f3a7c9c904",
-      "bytes": 28164,
+      "sha256": "9e45f209bf51c184adac8e9fb25e3f1e32ea0ad033b4fbda86aa0be300522159",
+      "bytes": 28518,
       "publicationId": null,
       "workflowToolId": null
     }
