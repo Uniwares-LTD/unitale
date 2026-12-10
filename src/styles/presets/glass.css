@@ -84,6 +84,15 @@ html[data-style="glass"] .page-stack > p {
   padding: 1.25rem;
 }
 
+/* Accordion content clips overflow, which cuts a card's drop shadow into a hard
+   rectangle; keep only the card's edge highlights there. */
+html[data-style="glass"]
+  [data-admin]
+  [data-slot="accordion-content"]
+  [data-slot="card"] {
+  --surface-shadow: 0 0 0 transparent;
+}
+
 /* Nested appearance options already sit on a panel; keep them clear. */
 html[data-style="glass"] [data-slot="card"] [data-slot="radio-group"] > label {
   background-color: transparent;
@@ -139,5 +148,22 @@ html[data-style="glass"] [data-slot="sheet-content"] {
   html[data-style="glass"] .page-header {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+  }
+}
+
+/* Admin only, for now: glass draws a box around tables; give edge columns the same
+   inner space as cards. Wide screens only, so phone tables keep their room. */
+@media (min-width: 40rem) {
+  html[data-style="glass"]
+    [data-admin]
+    [data-slot="table-container"]
+    :is(th, td):first-child {
+    padding-inline-start: 1rem;
+  }
+  html[data-style="glass"]
+    [data-admin]
+    [data-slot="table-container"]
+    :is(th, td):last-child {
+    padding-inline-end: 1rem;
   }
 }

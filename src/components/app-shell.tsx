@@ -4,19 +4,30 @@ import { useTranslations, useLocale } from "next-intl";
 import { moduleEnabled, moduleForPath, projectExtensions } from "@/lib/project";
 import { extensionLinks, isFocusedPath } from "@/lib/extensions";
 import {
+  Activity,
   ArrowLeft,
   Bell,
   BookOpen,
   Bookmark,
+  Bot,
+  FileText,
   Folder,
   Home,
+  LayoutDashboard,
+  LayoutGrid,
   ListChecks,
   Menu,
+  Palette,
   Settings2,
+  ShieldCheck,
+  ShoppingCart,
   Sparkles,
   UserRound,
+  Users,
   Wallet,
+  Workflow,
 } from "lucide-react";
+import { adminSectionGroups } from "@/app/admin/sections";
 import { UnreadProvider } from "@/components/notifications";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -127,42 +138,159 @@ function Brand({ name }: { name: string }) {
   );
 }
 
+// Administrator pages keep the same side menu, drawn in their groups, with a
+// way back to the application. Labels stay English like the pages themselves.
+const adminIcons: Record<string, typeof Home> = {
+  "/admin/commerce": ShoppingCart,
+  "/admin/users": Users,
+  "/admin/reports": FileText,
+  "/admin/operations": Activity,
+  "/admin/ai": Bot,
+  "/admin/settings": Settings2,
+  "/admin/orchestrators": Workflow,
+  "/admin/personas": UserRound,
+  "/design-system": Palette,
+};
+function adminMenu() {
+  const groups: { group: string; items: { href: string; label: string }[] }[] =
+    adminSectionGroups().map(({ group, sections }) => ({
+      group,
+      items: sections.map(({ href, label }) => ({ href, label })),
+    }));
+  if (process.env.NODE_ENV === "development") {
+    const design = { href: "/design-system", label: "Design system" };
+    const system = groups.find(({ group }) => group === "System");
+    if (system) system.items.push(design);
+    else groups.push({ group: "System", items: [design] });
+  }
+  return groups;
+}
+function isAdminPath(pathname: string) {
+  return pathname === "/admin" || pathname.startsWith("/admin/");
+}
+
+function NavigationLink({
+  href,
+  label,
+  Icon,
+  current,
+  onNavigate,
+}: {
+  href: string;
+  label: string;
+  Icon: (props: {
+    className?: string;
+    "aria-hidden"?: "true";
+  }) => React.ReactNode;
+  current: boolean;
+  onNavigate?: () => void;
+}) {
+  const guarded = useGuardedNavigation();
+  return (
+    <Button
+      variant="ghost"
+      asChild
+      className={cn(
+        "h-11 w-full justify-start gap-3 px-3 text-sm",
+        current &&
+          "bg-sidebar-accent font-semibold text-sidebar-accent-foreground",
+      )}
+    >
+      <Link
+        href={href}
+        aria-current={current ? "page" : undefined}
+        onClick={onNavigate}
+        onNavigate={guarded(href)}
+      >
+        <Icon aria-hidden="true" className="size-[18px]" />
+        {label}
+      </Link>
+    </Button>
+  );
+}
+
+function AdminNavigation({ onNavigate }: { onNavigate?: () => void }) {
+  const pathname = usePathname();
+  return (
+    <nav aria-label="Administrator navigation" className="space-y-5">
+      <div className="space-y-1.5">
+        <NavigationLink
+          href="/"
+          label="Back to the app"
+          Icon={ArrowLeft}
+          current={false}
+          onNavigate={onNavigate}
+        />
+        <NavigationLink
+          href="/admin"
+          label="Overview"
+          Icon={LayoutDashboard}
+          current={pathname === "/admin"}
+          onNavigate={onNavigate}
+        />
+      </div>
+      {adminMenu().map(({ group, items }) => (
+        <div key={group} className="space-y-1.5">
+          <p className="px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+            {group}
+          </p>
+          {items.map(({ href, label }) => (
+            <NavigationLink
+              key={href}
+              href={href}
+              label={label}
+              Icon={adminIcons[href] ?? LayoutGrid}
+              current={matchesRoute(pathname, href)}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </div>
+      ))}
+    </nav>
+  );
+}
+
 function Navigation({
   label,
   signedIn,
+  isAdmin,
   onNavigate,
 }: {
   label: string;
   signedIn: boolean;
+  isAdmin: boolean;
   onNavigate?: () => void;
 }) {
   const routes = useRoutes(signedIn);
   const pathname = usePathname();
-  const guarded = useGuardedNavigation();
+  // Only a verified administrator sees the admin menu; anyone else gets the
+  // public menu around the admin 404.
+  if (isAdmin && isAdminPath(pathname))
+    return <AdminNavigation onNavigate={onNavigate} />;
   return (
     <nav aria-label={label} className="space-y-1.5">
       {routes.map(({ href, label: routeLabel, Icon }) => (
-        <Button
+        <NavigationLink
           key={href}
-          variant="ghost"
-          asChild
-          className={cn(
-            "h-11 w-full justify-start gap-3 px-3 text-sm",
-            matchesRoute(pathname, href) &&
-              "bg-sidebar-accent font-semibold text-sidebar-accent-foreground",
-          )}
-        >
-          <Link
-            href={href}
-            aria-current={matchesRoute(pathname, href) ? "page" : undefined}
-            onClick={onNavigate}
-            onNavigate={guarded(href)}
-          >
-            <Icon aria-hidden="true" className="size-[18px]" />
-            {routeLabel}
-          </Link>
-        </Button>
+          href={href}
+          label={routeLabel}
+          Icon={Icon}
+          current={matchesRoute(pathname, href)}
+          onNavigate={onNavigate}
+        />
       ))}
+      {/* Administrators reach their pages from here and from the account menu. */}
+      {isAdmin && (
+        <div className="mt-4 border-t pt-4">
+          <NavigationLink
+            href="/admin"
+            label="Administration"
+            Icon={ShieldCheck}
+            current={false}
+            onNavigate={onNavigate}
+          />
+        </div>
+      )}
     </nav>
   );
 }
@@ -170,11 +298,13 @@ function Navigation({
 export function AppShell({
   appName,
   signedIn,
+  isAdmin = false,
   children,
   accountMenu,
 }: {
   appName: string;
   signedIn: boolean;
+  isAdmin?: boolean;
   children: React.ReactNode;
   accountMenu: React.ReactNode;
 }) {
@@ -239,15 +369,23 @@ export function AppShell({
       </main>
     </div>
   );
-  const shell = focused ? focusedShell : (
+  const shell = focused ? (
+    focusedShell
+  ) : (
     <div className="min-h-svh">
       {skipLink}
-      <aside className="shell-surface fixed inset-y-0 start-0 hidden w-64 flex-col border-e bg-sidebar p-6 text-sidebar-foreground md:flex">
+      <aside className="shell-surface fixed inset-y-0 start-0 hidden w-64 flex-col overflow-y-auto border-e bg-sidebar p-6 text-sidebar-foreground md:flex">
         <Brand name={appName} />
         <p className="mt-12 mb-4 px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-          {translate("m478e47e459be")}
+          {isAdmin && isAdminPath(pathname)
+            ? "Administration"
+            : translate("m478e47e459be")}
         </p>
-        <Navigation label={translate("meb355944b92d")} signedIn={signedIn} />
+        <Navigation
+          label={translate("meb355944b92d")}
+          signedIn={signedIn}
+          isAdmin={isAdmin}
+        />
       </aside>
       <div className="md:ps-64">
         <header className="shell-surface flex h-20 items-center justify-between gap-4 border-b bg-background px-5 sm:px-8 lg:px-12">
@@ -277,6 +415,7 @@ export function AppShell({
                 <Navigation
                   label={translate("m806f228ffbd4")}
                   signedIn={signedIn}
+                  isAdmin={isAdmin}
                   onNavigate={() => setMobileOpen(false)}
                 />
               </SheetContent>
