@@ -422,8 +422,8 @@ test("seven readable native candidates preserve private bindings and disable nod
   const perTurn = longest("turn") - 1; // the loop start runs once
   const outside = graph.nodes.filter((n: any) => !n.data.isInLoop).length + 1;
   const turns = graph.nodes.find((n: any) => n.data.type === "loop").data.loop_count;
-  assert.equal(perTurn, 26); // a specialist dispatch (25 nodes), counted as if it could also ask the creator
-  assert.equal(turns, 19);
+  assert.equal(perTurn, 24); // a specialist dispatch (23 nodes), counted as if it could also ask the creator
+  assert.equal(turns, 20);
   // Two spare steps cover a last turn that ends through a timeout branch instead of `store`.
   assert.ok(perTurn * turns + outside + 2 <= 501, `${perTurn} nodes x ${turns} turns + ${outside} must stay within Dify's 500 steps`);
   assert.ok(perTurn * (turns + 1) + outside > 500, "the bound is as large as the step limit allows");
@@ -873,6 +873,11 @@ test("the workflow registers new specialist work and dispatches the app-complete
   const dispatched = run("manager", "guard", { context: JSON.stringify(c), decision: next });
   assert.equal(dispatched.dispatchChild, "dispatch");
   assert.equal(JSON.parse(dispatched.dispatch).requestHash, hash(completed));
+  // A decision left over from an earlier turn never wins over the carried dispatch, nor the reverse.
+  const stale = { action: "pause", request_json: "{}", reason: "stale" };
+  assert.equal(run("manager", "guard", { context: JSON.stringify(c), decision: stale, carried: next, carry: consumed.carry }).action, dispatched.action);
+  assert.equal(run("manager", "guard", { context: JSON.stringify(c), decision: stale, carried: next, carry: "" }).action, "pause");
+  assert.equal(run("manager", "guard", { context: JSON.stringify(c), decision: null, carried: next, carry: consumed.carry }).action, dispatched.action);
   // A registered retry still in backoff waits instead of failing the run.
   Object.assign(c.work[0], { dispatchReady: false, retryNotBefore: "2026-12-07T12:00:00Z" });
   const waiting = run("manager", "carried", { carry: consumed.carry, context: JSON.stringify(c) }).decision;
@@ -908,8 +913,10 @@ test("the workflow registers new specialist work and dispatches the app-complete
   const node = (id: string) => graph.nodes.find((n: any) => n.id === id).data;
   assert.equal(node("can-reason").cases[0].case_id, "carried");
   assert.deepEqual(to("can-reason", "carried"), ["carried"]);
-  assert.deepEqual([to("decide"), to("carried"), to("decision")], [["decision"], ["decision"], ["guard"]]);
-  assert.deepEqual(node("guard").variables.find((v: any) => v.variable === "decision").value_selector, ["decision", "output"]);
+  // guard reads whichever branch ran; no aggregator node sits between (#64).
+  assert.deepEqual([to("decide"), to("carried")], [["guard"], ["guard"]]);
+  const guardInput = (name: string) => node("guard").variables.find((v: any) => v.variable === name).value_selector;
+  assert.deepEqual([guardInput("decision"), guardInput("carried")], [["decide", "structured_output"], ["carried", "decision"]]);
   assert.ok(node("store").items.some((i: any) => i.variable_selector.join() === "actions,carry" && i.value.join() === "consume,carry"));
   assert.ok(graph.nodes.find((n: any) => n.id === "actions").data.loop_variables.some((v: any) => v.label === "carry" && v.value === ""));
 });
@@ -1844,10 +1851,17 @@ test("an app refusal that Dify hides reaches the model, and an unchanged repeat 
   });
   assert.match(JSON.parse(reasoned.checkpoint).state.lastResult.note, /refused this index request: Child subject escapes the registered artifact scope\./);
   const graph = apps.manager.workflow.graph;
-  assert.deepEqual(graph.edges.filter((e: any) => e.source === "action-result").map((e: any) => e.target), ["action-text"]);
-  assert.deepEqual(graph.edges.filter((e: any) => e.source === "action-text").map((e: any) => e.target), ["after-context"]);
+  // consume reads the text of the app tool that ran, by action name; other turns' texts are ignored (#64).
+  assert.deepEqual(graph.edges.filter((e: any) => e.source === "action-result").map((e: any) => e.target), ["after-context"]);
   const consumeNode = graph.nodes.find((n: any) => n.id === "consume").data;
-  assert.deepEqual(consumeNode.variables.find((v: any) => v.variable === "text").value_selector, ["action-text", "output"]);
+  for (const tool of graph.nodes.filter((n: any) => n.id.startsWith("app-")))
+    assert.deepEqual(consumeNode.variables.find((v: any) => v.variable === "text_" + tool.id.slice(4))?.value_selector, [tool.id, "text"], tool.id);
+  const bound = run("manager", "consume", {
+    raw: [{ data: [] }], text: null, text_index: "Tool execution failed. Reason: Child subject escapes the registered artifact scope.",
+    text_read_document: "Tool execution failed. Reason: An earlier turn's refusal.", reason: "",
+    action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+  });
+  assert.equal(JSON.parse(bound.checkpoint).state.lastResult.note, JSON.parse(reasoned.checkpoint).state.lastResult.note);
   // A reply with an error key is not a hidden refusal and still fails.
   assert.throws(() => run("manager", "consume", {
     raw: [{ data: [], error: "x" }], action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
@@ -2023,10 +2037,10 @@ test("a model mistake becomes a note for the model, and repeated refusals pause 
   const targets = (source: string, handle: string) => graph.edges.filter((e: any) => e.source === source && e.sourceHandle === handle).map((e: any) => e.target);
   assert.deepEqual(targets("route", "rejected"), ["rejected"]);
   assert.deepEqual(targets("rejected", "source"), ["action-result"]);
-  for (const [aggregator, output] of [["action-result", "json"], ["action-text", "text"]])
-    assert.ok(graph.nodes.find((n: any) => n.id === aggregator).data.variables.some((v: any) => v.join() === "rejected," + output));
+  assert.ok(graph.nodes.find((n: any) => n.id === "action-result").data.variables.some((v: any) => v.join() === "rejected,json"));
+  assert.deepEqual(graph.nodes.find((n: any) => n.id === "consume").data.variables.find((v: any) => v.variable === "reason").value_selector, ["guard", "reason"]);
   c.checkpoint = { pending };
-  const consumed = run("manager", "consume", { raw: node.json, text: node.text, action: first.action, request: first.request,
+  const consumed = run("manager", "consume", { raw: node.json, reason: first.reason, action: first.action, request: first.request,
     context: { result: c }, version: c.checkpointVersion });
   const state = JSON.parse(consumed.checkpoint).state;
   assert.equal(state.lastResult.refused, true);

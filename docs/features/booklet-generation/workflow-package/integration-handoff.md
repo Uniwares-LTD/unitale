@@ -295,8 +295,8 @@ Dify 1.17.1 returns an MCP tool error as a successful tool node whose output is 
 `ff8c0300` (#64), the app's MCP handler appends `. Reason: <message>` for its own fixed
 conflict/validation messages (HTTP 400/404/409/422) and for argument paths from schema
 errors, never request values (key names may appear) or the Run context. An index identity
-conflict names the subject or artifact identity already stored in the production. The `action-text` aggregator passes the tool
-text to `consume`, whose refusal note then quotes that reason. Before that, the reason was
+conflict names the subject or artifact identity already stored in the production. `consume` reads the text of the app tool that ran
+(bound per tool, chosen by action), and its refusal note quotes that reason. Before that, the reason was
 missing
 (#64: staging run `a4cabac7` looped on re-reads after a refused `index`). Timeouts and
 oversized replies look the same, possibly after a write committed. `consume` records such
@@ -325,7 +325,7 @@ nor read something new; at 8 the Run pauses with code `loop_guard`, and Continue
 it. A success removes only that action's refusals. A checkpoint without these keys is
 accepted. When the checkpoint would exceed 64 KiB, `lastRead` and then `journal` are dropped.
 
-The loop runs at most 19 turns. The longest turn executes 26 nodes, so a Run ends with
+The loop runs at most 20 turns. The longest turn executes 24 nodes, so a Run ends with
 `status: partial` and code `step_budget` before Dify's limit of 500 node executions.
 Every stop carries a code: `paused`, `loop_guard`, `app_refused`, `usage_gate`,
 `step_budget`, `uncertain` or `child_failed`. `finish` shows fixed text per code, and
