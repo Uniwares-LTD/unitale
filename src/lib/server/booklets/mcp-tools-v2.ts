@@ -264,14 +264,16 @@ export function createBookletMcpToolsV2(
               performance.now() - waitStarted >= briefResultWait.readbackAfterMs
             ) {
               readBack = true;
-              // A failed readback leaves the row as it is; the caller then sees it unconfirmed.
-              await briefResultWait
+              // Not awaited: a slow provider must not outlast the bound or hide a result
+              // the worker records meanwhile. A late or failed readback writes the same
+              // result or nothing; the row is what the caller sees either way.
+              void briefResultWait
                 .readback(s.db, s.actor, s.production._id, row!.callId, s.signal)
                 .catch(() => undefined);
-            } else
-              await new Promise((resolve) =>
-                setTimeout(resolve, briefResultWait.pollMs),
-              );
+            }
+            await new Promise((resolve) =>
+              setTimeout(resolve, briefResultWait.pollMs),
+            );
             row = await read();
           }
           s.signal.throwIfAborted();

@@ -2533,6 +2533,19 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             const readBack = await briefCall("brief-readback");
             assert.deepEqual([readbacks, readBack.work[0].status, readBack.work[0].resultAvailable], [1, "succeeded", true]);
             await db.collection("bookletWork").replaceOne({ _id: unrecorded._id }, unrecorded);
+            // A provider read that never answers does not outlast the bound or hide the worker's result.
+            Object.assign(briefResultWait, { ms: 600, readbackAfterMs: 0, readback: () => { readbacks += 1; return new Promise<never>(() => {}); } });
+            const hungStarted = performance.now();
+            const hung = await briefCall("brief-hung");
+            assert.ok(performance.now() - hungStarted < 3000, "answered at its bound");
+            assert.equal(hung.work[0].status, "dispatching");
+            Object.assign(briefResultWait, { ms: 5000 });
+            const late = setTimeout(() => void db.collection("bookletWork").updateOne(waitingRow,
+              { $set: { status: "succeeded", resultPayload: { placeholder: true } } }), 200);
+            const seen = await briefCall("brief-hung-recorded");
+            clearTimeout(late);
+            assert.equal(seen.work[0].resultAvailable, true);
+            await db.collection("bookletWork").replaceOne({ _id: unrecorded._id }, unrecorded);
             // Another action's pending call does not wait, and an aborted request stops waiting.
             readbacks = 0;
             await db.collection("bookletProductions").updateOne({ _id: production._id as never }, { $set: { "checkpoint.pending.action": "reconcile_work" } });

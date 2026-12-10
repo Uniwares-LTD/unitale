@@ -305,7 +305,7 @@ An `mcp-tool` record also carries `phases`, in milliseconds: `authorize` (the Ru
 capability and Firebase account check), `scope` (a booklet tool's ownership transaction),
 the booklet context sections (each recorded when it ends: `suite`, `facts`, `preflight`,
 `corrections`, `review` for the focused revision, acceptance and whole-book reviews,
-`usage`, `costs` and `bounds`; `suiteRead` and `boundsEvents` time the stored-policy read inside `suite` and the Run-event count inside `bounds`), and `run` (the whole tool call after authorization, so it includes `scope` and the context sections). Phases
+`usage`, `costs` and `bounds`; `suiteRead` and `boundsEvents` time the stored-policy read inside `suite` and the Run-event count inside `bounds`; `resultWait` is a brief context waiting for a specialist result), and `run` (the whole tool call after authorization, so it includes `scope` and the context sections). Phases
 overlap and need not add up to `durationMs`. `run` is recorded only when the tool
 returns. In a timed-out call the record keeps only the phases that had finished, so the
 first missing phase shows where the time went; with no `phases` at all, authorization
@@ -569,11 +569,15 @@ Issue 59's AI test modes (local only; D1-D12 decided on 2026-12-03) extend four 
 holding the pending call's row (for the turn after a write). The workflow asks as soon
 as a specialist node ends, while the worker records that result from the Run stream
 later, or not at all between stream attempts. So while the pending action is that
-specialist and its row is `dispatching` without a result, the call polls the row, reads
-the node result from the provider once after 1.5 seconds (the same readback as
-`booklet_reconcile_work_v2`), and answers after at most 6 seconds; it then returns the row
-unchanged with `resultAvailable: false`. The wait stops when the request is aborted and
-is recorded as phase `resultWait`. Keep `mcp.timeoutMs` above about 8 seconds. It also accepts optional
+specialist and its row is `dispatching` without a result, the call polls the row and,
+after 1.5 seconds, starts one read of the node result from the provider in the background
+(the same readback as `booklet_reconcile_work_v2`). It answers when the row has a result
+or after at most 6 seconds, then returning the row unchanged with
+`resultAvailable: false`. The wait stops when the request is aborted and is recorded as
+phase `resultWait`; the readback's own outcome is not logged. This is the one case where
+this read tool retains data: the result is the provider's own, for the caller's owned
+Run, and identical to what the worker records. The wait is not tied to `mcp.timeoutMs`,
+so keep that above about 8 seconds. It also accepts optional
 `reviewOf: <revisionId>`, which selects the revision `acceptanceReview` describes instead
 of the last saved one.
 `booklet_context_v2` and `booklet_begin_work_v2` dispatch accept an optional
