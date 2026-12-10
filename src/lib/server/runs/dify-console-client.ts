@@ -33,6 +33,8 @@ export async function difyJson(
     body?: unknown;
     timeoutMs?: number;
     method?: "GET" | "POST" | "PUT";
+    /** Response size limit; 1 MiB unless a caller knows its response is larger. */
+    maxBytes?: number;
   } = {},
 ) {
   const management = options.management ?? false;
@@ -141,7 +143,7 @@ export async function difyJson(
     const { done, value } = await reader.read();
     if (done) break;
     size += value.length;
-    if (size > 1024 * 1024) {
+    if (size > (options.maxBytes ?? 1024 * 1024)) {
       await reader.cancel();
       throw new AppError(
         "DIFY_INVALID_RESPONSE",

@@ -23,6 +23,9 @@ function observesNodes(job: AiJob) {
 
 // Terminal event snapshots can omit historical nodes. Fetch bounded node metadata
 // only for the accepted app/Run. Opt-in outputs go solely to the private worker hook.
+/** About 10 KiB per node was measured on staging; a Run has at most 500 nodes (5 MiB). */
+export const nodeTraceMaxBytes = 16 * 1024 * 1024;
+
 export async function tracingForRun(
   job: AiJob,
   request: typeof difyJson = difyJson,
@@ -55,7 +58,9 @@ export async function tracingForRun(
     .parse(
       await request(
         `/apps/${z.string().uuid().parse(appId)}/workflow-runs/${z.string().uuid().parse(job.runId)}/node-executions`,
-        { management: true },
+        // Every node's inputs and outputs come back in one response: a Manager Run
+        // passes 1 MiB after about 100 nodes (#64).
+        { management: true, maxBytes: nodeTraceMaxBytes },
       ),
     );
   const observations: ProviderEvent[] =
