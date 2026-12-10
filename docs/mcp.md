@@ -570,14 +570,19 @@ holding the pending call's row (for the turn after a write). The workflow asks a
 as a specialist node ends, while the worker records that result from the Run stream
 later, or not at all between stream attempts. So while the pending action is that
 specialist and its row is `dispatching` without a result, the call polls the row and,
-after 1.5 seconds, starts one read of the node result from the provider in the background
+after 1 second, starts one read of the node result from the provider in the background
 (the same readback as `booklet_reconcile_work_v2`). It answers when the row has a result
-or after at most 6 seconds, then returning the row unchanged with
+or after at most 7 seconds, then returning the row unchanged with
 `resultAvailable: false`. The wait stops when the request is aborted and is recorded as
 phase `resultWait`; the readback's own outcome is not logged. This is the one case where
 this read tool retains data: the result is the provider's own, for the caller's owned
 Run, and identical to what the worker records. The wait is not tied to `mcp.timeoutMs`,
-so keep that above about 8 seconds. It also accepts optional
+so keep that above about 9 seconds. The readback matters after a Run's first two minutes:
+the worker then reconnects to the Run stream and replays its whole history before new
+events, so it records results late. The readback reads the Run's node list, which is
+several MiB for a long Run (limit 16 MiB). A readback that finds nothing is tried once
+more at 3.5 seconds, and each runs on its own 20-second limit, so a result that lands
+after the call returns still serves the next turn. It also accepts optional
 `reviewOf: <revisionId>`, which selects the revision `acceptanceReview` describes instead
 of the last saved one.
 `booklet_context_v2` and `booklet_begin_work_v2` dispatch accept an optional
