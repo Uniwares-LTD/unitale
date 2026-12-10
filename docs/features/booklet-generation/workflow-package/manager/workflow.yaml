@@ -47,7 +47,7 @@ workflow:
           title: actions
           desc: ""
           selected: false
-          loop_count: 19
+          loop_count: 20
           start_node_id: turn
           logical_operator: and
           loop_variables:
@@ -455,7 +455,10 @@ workflow:
                 if state.get("idle"):
                     state["idle"] = 0
                 return emit(c, "pause", {}, False, digest({}), reason, "", code)
-            def main(context, decision, carry=""):
+            def main(context, decision=None, carry="", carried=None):
+                # Only one of the two ran this turn: a non-empty carry means the carried branch did.
+                if carry and carried is not None:
+                    decision = carried
                 d = decision if isinstance(decision, dict) else json.loads(decision)
                 if not isinstance(d, dict):
                     d = {}
@@ -667,8 +670,12 @@ workflow:
                 - context
             - variable: decision
               value_selector:
+                - decide
+                - structured_output
+            - variable: carried
+              value_selector:
+                - carried
                 - decision
-                - output
             - variable: carry
               value_selector:
                 - actions
@@ -746,26 +753,6 @@ workflow:
           outputs:
             decision:
               type: object
-      - id: decision
-        type: custom
-        position:
-          x: -250
-          y: 290
-        parentId: actions
-        extent: parent
-        data:
-          type: variable-aggregator
-          title: decision
-          desc: The reasoning decision, or the carried dispatch.
-          selected: false
-          isInLoop: true
-          loop_id: actions
-          output_type: object
-          variables:
-            - - decide
-              - structured_output
-            - - carried
-              - decision
       - id: before
         type: custom
         position:
@@ -1142,7 +1129,7 @@ workflow:
           code: |
             def main(reason):
                 # Shaped like an app refusal, so consume stores the note for the model. Nothing was sent.
-                return {"json": [{"data": []}], "text": "Not sent. Reason: " + str(reason)[:600]}
+                return {"json": [{"data": []}]}
           variables:
             - variable: reason
               value_selector:
@@ -1151,8 +1138,6 @@ workflow:
           outputs:
             json:
               type: array[object]
-            text:
-              type: string
       - id: app-read_document
         type: custom
         position:
@@ -2321,52 +2306,6 @@ workflow:
               - json
             - - rejected
               - json
-      - id: action-text
-        type: custom
-        position:
-          x: 525
-          y: 1650
-        parentId: actions
-        extent: parent
-        data:
-          type: variable-aggregator
-          title: action-text
-          desc: ""
-          selected: false
-          isInLoop: true
-          loop_id: actions
-          output_type: string
-          variables:
-            - - app-read_document
-              - text
-            - - app-lease
-              - text
-            - - app-index
-              - text
-            - - app-begin_work
-              - text
-            - - app-transfer
-              - text
-            - - app-retain_original
-              - text
-            - - app-save_revision
-              - text
-            - - app-request_human
-              - text
-            - - app-record_evidence
-              - text
-            - - app-record_assessment
-              - text
-            - - app-sources
-              - text
-            - - app-reconcile_work
-              - text
-            - - app-record_acceptance
-              - text
-            - - app-complete
-              - text
-            - - rejected
-              - text
       - id: consume
         type: custom
         position:
@@ -2437,7 +2376,10 @@ workflow:
                     state.pop(key, None)
                 return checkpoint
 
-            def main(raw, action, request, context, version, text=""):
+            def main(raw, action, request, context, version, text="", reason="", **texts):
+                # Refusal text: the workflow's own reason for a rejected turn, otherwise the text of the app tool that ran.
+                if not isinstance(text, str) or not text:
+                    text = "Not sent. Reason: " + str(reason or "")[:600] if action == "rejected" else texts.get("text_" + str(action))
                 r = json.loads(request)
                 c = unpack(context)
                 before = c.get("checkpoint") if isinstance(c.get("checkpoint"), dict) else {}
@@ -2541,10 +2483,66 @@ workflow:
               value_selector:
                 - action-result
                 - output
-            - variable: text
+            - variable: reason
               value_selector:
-                - action-text
-                - output
+                - guard
+                - reason
+            - variable: text_read_document
+              value_selector:
+                - app-read_document
+                - text
+            - variable: text_lease
+              value_selector:
+                - app-lease
+                - text
+            - variable: text_index
+              value_selector:
+                - app-index
+                - text
+            - variable: text_begin_work
+              value_selector:
+                - app-begin_work
+                - text
+            - variable: text_transfer
+              value_selector:
+                - app-transfer
+                - text
+            - variable: text_retain_original
+              value_selector:
+                - app-retain_original
+                - text
+            - variable: text_save_revision
+              value_selector:
+                - app-save_revision
+                - text
+            - variable: text_request_human
+              value_selector:
+                - app-request_human
+                - text
+            - variable: text_record_evidence
+              value_selector:
+                - app-record_evidence
+                - text
+            - variable: text_record_assessment
+              value_selector:
+                - app-record_assessment
+                - text
+            - variable: text_sources
+              value_selector:
+                - app-sources
+                - text
+            - variable: text_reconcile_work
+              value_selector:
+                - app-reconcile_work
+                - text
+            - variable: text_record_acceptance
+              value_selector:
+                - app-record_acceptance
+                - text
+            - variable: text_complete
+              value_selector:
+                - app-complete
+                - text
             - variable: action
               value_selector:
                 - guard
@@ -3209,10 +3207,10 @@ workflow:
         target: gated
         sourceHandle: "false"
         targetHandle: target
-      - id: decide-source-decision
+      - id: decide-source-guard
         type: custom
         source: decide
-        target: decision
+        target: guard
         sourceHandle: source
         targetHandle: target
       - id: can-reason-carried-carried
@@ -3221,15 +3219,9 @@ workflow:
         target: carried
         sourceHandle: carried
         targetHandle: target
-      - id: carried-source-decision
+      - id: carried-source-guard
         type: custom
         source: carried
-        target: decision
-        sourceHandle: source
-        targetHandle: target
-      - id: decision-source-guard
-        type: custom
-        source: decision
         target: guard
         sourceHandle: source
         targetHandle: target
@@ -3833,14 +3825,8 @@ workflow:
         sourceHandle: pause
         targetHandle: target
         type: custom
-      - id: action-result-source-action-text
+      - id: action-result-source-after-context
         source: action-result
-        target: action-text
-        sourceHandle: source
-        targetHandle: target
-        type: custom
-      - id: action-text-source-after-context
-        source: action-text
         target: after-context
         sourceHandle: source
         targetHandle: target

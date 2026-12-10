@@ -101,8 +101,8 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   cannot cause. Turn everything else into the `rejected` turn, which reaches the model
   as a refusal note, or into a pause with a code. See
   [integration handoff](integration-handoff.md#checkpoint-07-storage-boundary).
-- **Keep the loop inside Dify's 500 node executions.** The Manager loop runs 19 turns of
-  at most 26 nodes. A test in `tests/booklet-compat/native-package.test.ts` recomputes
+- **Keep the loop inside Dify's 500 node executions.** The Manager loop runs 20 turns of
+  at most 24 nodes. A test in `tests/booklet-compat/native-package.test.ts` recomputes
   this from the graph, so adjust `loop_count` when a turn gains nodes.
 - **Runs last longer than two minutes.** The AI worker follows a Dify run in bounded
   120-second stream attempts and marks the job `unknown` between them. A tool or
