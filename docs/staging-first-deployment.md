@@ -331,11 +331,19 @@ are not rehearsed:
      restore it through `POST …/workflows/draft/environment-variables`. Read the draft back
      and check that its graph matches the package. Don't publish it.
   3. Re-register and provision as in steps 3-4 of **Activating `execution_ready`** above.
-- **Runs stop after about 25-29 Manager turns:** staging's Dify sets only
-  `LOOP_NODE_MAX_COUNT=100` (read 2026-12-07). `WORKFLOW_MAX_EXECUTION_STEPS` and
-  `WORKFLOW_MAX_EXECUTION_TIME` keep their defaults of 500 steps and 1,200 seconds, and one
-  Manager turn takes roughly 17-20 steps. The owner continues the booklet. Raising the
+- **A Run ends with "Paused to stay within this run's step limit":** staging's Dify sets
+  only `LOOP_NODE_MAX_COUNT=100` (read 2026-12-07). `WORKFLOW_MAX_EXECUTION_STEPS` and
+  `WORKFLOW_MAX_EXECUTION_TIME` keep their defaults of 500 steps and 1,200 seconds. The
+  Manager loop therefore ends itself after 20 turns of at most 24 steps (code
+  `step_budget`), and everything is saved. The owner continues the booklet. Raising the
   limits changes the Dify host and needs separate approval.
+- **The book shows no effect of a Manager change:** the app runs the registered version,
+  not the latest Dify publication. Compare the Run's workflow version in Dify with the
+  Manager's publications, then re-register and provision as above.
+- **A specialist's work stays `dispatching` after its Run failed:** the worker's
+  reconcile marks it `failed` with its reason while the job's review window is open
+  (about 24 hours from Run creation); after that, the Manager's `reconcile_work` action
+  does the same on the next Continue.
 - **The Manager repeats a refused app action:** look at that turn's app tool node in the
   Dify run. Output `{"data": []}` with text `Tool execution failed. Request ID: …` means
   the call failed. Since #86 a fixed refusal or schema error ends with `. Reason: …`, which

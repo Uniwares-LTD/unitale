@@ -147,9 +147,10 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   and whether it can change: run `68a9db9e` re-read the production every turn, waiting for
   the brief to show the owner's answer, which stays in the checkpoint. Stop such loops in
   code; the [handoff](integration-handoff.md#minimum-managerapplication-interface) describes the re-read guard.
-- **Every Manager turn is a paid text call.** The book's `maxTextCalls` counts Manager
-  reasoning turns as well as specialist work, so a loop of reads or refusals uses up the
-  allowance before any story exists.
+- **Every reasoning turn costs a text call and time.** Manager turns are bounded by
+  `execution.maxManagerTurns`, apart from the specialists' `maxTextCalls` (#89), and a
+  turn takes about 20 seconds. A loop of reads or refusals spends both before any story
+  exists. Measure a turn's parts (the context call records its phases) before changing it.
 - **Keep the context call fast as history grows** (#64, #86). `booklet_context_v2` runs
   every turn under the MCP tool limit (10 seconds by default). Run `ff8c0300` slowed from 3
   to 11 seconds because a query used only the `uid` prefix of an index. Filter context
@@ -161,10 +162,41 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   start, so #76 renamed the branches. The test "seven readable native candidates preserve
   private bindings and disable node retries" refuses `y`, `yes`, `n`, `no`, `on` and `off`
   as `case_id` values even when quoted; quote any other enum-like scalar.
-- **Count Dify steps per turn.** Without `WORKFLOW_MAX_EXECUTION_STEPS` and
-  `WORKFLOW_MAX_EXECUTION_TIME`, Dify stops a Run at 500 steps or 1,200 seconds. A Manager
-  turn takes roughly 17-20 steps, so a Run ends after about 25-29 turns, before the 64-turn
-  `actions` loop. Each new node in the loop shortens a Run; the owner then needs Continue.
+- **Count Dify steps per turn.** Dify stops a Run at 500 node executions or 1,200 seconds
+  unless `WORKFLOW_MAX_EXECUTION_STEPS` and `WORKFLOW_MAX_EXECUTION_TIME` are raised. See
+  "Keep the loop inside Dify's 500 node executions" above: each new node in the loop
+  shortens a Run, and a node that only passes a value along costs a step every turn (#114
+  removed two).
+- **A rule that code enforces must be visible to the model that has to meet it** (#64,
+  #112). This holds for specialists as well as the Manager. Run `d8649a28` stopped at the
+  outline because the Story Planner's `pack` node required `summary`, which its prompt
+  never named; an audit then found about thirty such rules. Name every required field,
+  type, value list and ID rule in the prompt of the model that produces it.
+  `tests/booklet-compat/specialist-contracts.test.ts` checks the prompts against the Code
+  nodes; extend it with each new rule.
+- **A specialist failure must be recorded and recoverable** (#112). A failed child node
+  used to end the Run with the work left `dispatching` and no reason. It now routes to
+  `specialist-failed`, the app marks the work `failed` with a bounded, redacted reason,
+  and `reconcile_work` makes it retryable within the retry policy. When a specialist
+  returns content its own `pack` cannot accept, return the item as `failed` with a
+  `contract:` limitation; don't raise.
+- **A Code node input from a node that did not run is `None`, and outputs outlive the
+  turn.** Dify's engine (graphon 0.7.0, `nodes/code/code_node.py`) passes `None` for an
+  unresolved selector and does not clear node outputs between loop iterations. When a
+  node reads from exclusive branches, choose by something set this turn: `guard` uses
+  the loop's `carry`, and `consume` picks the tool text by action name (#114).
+- **Publishing the Manager in Dify changes nothing in the app.** Unitale runs the Manager
+  version registered in Administration → Orchestrators. A prompt published on 2026-12-09
+  never ran; the book kept using the version registered the day before. Follow
+  [updating the Manager](../../../staging-first-deployment.md#troubleshooting): replace the
+  draft, re-register with "Saved draft — publish if changed", check that the workflow ID
+  changed, then provision the policy.
+- **Replay the failed request before publishing a specialist fix.** Take the child
+  request from the failed Run's node inputs and run it once on the specialist's draft
+  (`POST /apps/{id}/workflows/draft/run`). It costs one small paid call and shows
+  whether the fix works before the owner continues the book.
+- **Refresh `sha256` and `bytes` together in `manifest.json`** after any change to a
+  `workflow.yaml`. No test guards them yet (#114 review).
 - **Run the whole native package suite.** `tests/booklet-compat/*.test.ts` covers the
   package's Code nodes and Start inputs. Run it with `tests/accounts/booklet-mcp.test.ts`
   for every package change. #51 skipped it and left a stale expectation on `main`.

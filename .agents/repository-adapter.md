@@ -103,6 +103,12 @@ A delegated review brief must give the task's Handbook path and full revision; t
 reviewer stops without them. For the booklet compat suite's Python on Windows, see the
 [package verification](../docs/features/booklet-generation/workflow-package/README.md#verification).
 Remove `MCP_*` variables from the shell before the account tests.
+On Windows, edit tracked files with the editor tools, Node or `sed`; Python's text mode
+writes CRLF and turns the whole file into a diff.
+Before changing the booklet Manager, a specialist, their prompts or the MCP tools they
+call, read the package's
+[authoring rules](../docs/features/booklet-generation/workflow-package/README.md#authoring-rules-from-staging-acceptance);
+they record each failure seen on staging and the rule that prevents it.
 Preserve proportional checks, no arbitrary retry limit and advisory quality policy
 when applying imported workflows.
 
