@@ -233,13 +233,27 @@ export function createBookletMcpToolsV2(
           const pendingCall = z
             .object({ pending: z.object({ callId: id }) })
             .safeParse(s.production.checkpoint);
-          const row = pendingCall.success
-            ? await s.db.collection<WorkV2>("bookletWork").findOne({
-                ownerId: s.actor.uid,
-                productionId: s.production._id,
-                callId: pendingCall.data.pending.callId,
-              })
-            : null;
+          const read = () =>
+            pendingCall.success
+              ? s.db.collection<WorkV2>("bookletWork").findOne({
+                  ownerId: s.actor.uid,
+                  productionId: s.production._id,
+                  callId: pendingCall.data.pending.callId,
+                })
+              : null;
+          let row = await read();
+          // The workflow asks right after the specialist node ends, but the worker
+          // records that result from the Run stream a moment later. Wait for it,
+          // inside the tool time limit, so a fast specialist is not read as lost (#64).
+          const deadline = performance.now() + briefResultWait.ms;
+          while (
+            row?.status === "dispatching" &&
+            row.resultPayload === undefined &&
+            performance.now() < deadline
+          ) {
+            await new Promise((resolve) => setTimeout(resolve, briefResultWait.pollMs));
+            row = await read();
+          }
           return {
             productionId: s.production._id,
             version: s.production.version,
@@ -1363,5 +1377,8 @@ export function createBookletMcpToolsV2(
     ),
   ];
 }
+
+/** How long a brief context waits for a dispatched call's result to be recorded. */
+export const briefResultWait = { ms: 6000, pollMs: 200 };
 
 export const bookletMcpToolsV2 = createBookletMcpToolsV2();

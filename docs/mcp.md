@@ -566,7 +566,9 @@ through the existing atomic receipt path. It cannot fabricate execution or cover
 Issue 59's AI test modes (local only; D1-D12 decided on 2026-12-03) extend four of these tools.
 `booklet_context_v2` also accepts optional `brief: true`, which returns only
 `{productionId,version,state,checkpointVersion,checkpoint,fence,brief,work}` with `work`
-holding the pending call's row (for the turn after a write), and optional
+holding the pending call's row (for the turn after a write). While that row is
+`dispatching` without a result, it waits up to 6 seconds for the worker to record the
+specialist's result, since the workflow asks as soon as the specialist node ends. It also accepts optional
 `reviewOf: <revisionId>`, which selects the revision `acceptanceReview` describes instead
 of the last saved one.
 `booklet_context_v2` and `booklet_begin_work_v2` dispatch accept an optional

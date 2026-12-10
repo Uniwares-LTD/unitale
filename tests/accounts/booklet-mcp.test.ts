@@ -86,7 +86,7 @@ import { handleMcp } from "../../src/lib/server/mcp/handler";
 import { parseMcpConfig } from "../../src/lib/config/mcp";
 import { mcpLimitsSchema, type McpLimits } from "../../src/lib/contracts/mcp-limits";
 import { bookletMcpTools } from "../../src/lib/server/booklets/mcp-tools";
-import { bookletMcpToolsV2 } from "../../src/lib/server/booklets/mcp-tools-v2";
+import { bookletMcpToolsV2, briefResultWait } from "../../src/lib/server/booklets/mcp-tools-v2";
 import { bookletTransfers } from "../../src/lib/server/booklets/mcp-transfers";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
 import { reconcileBookletWorkV2 } from "../../src/lib/server/booklets/reconcile-v2";
@@ -2493,6 +2493,9 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const marked = await successful("checkpoint", pendingState);
           const briefPhases: string[] = [];
           const briefTool = bookletMcpToolsV2.find((tool) => tool.name === "booklet_context_v2")!;
+          // The result is not recorded yet: the brief context waits its bound, then says so.
+          briefResultWait.ms = 300; briefResultWait.pollMs = 50;
+          const briefStarted = performance.now();
           const brief = (await briefTool.run({ runContext: v2Token, request: JSON.stringify({ aiModeProtocol: 1, brief: true }) }, {
             clientId: "fixture", appName: "fixture", requestId: "brief-check", signal: new AbortController().signal,
             phase: (name) => { briefPhases.push(name); },
@@ -2502,6 +2505,20 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           assert.equal(brief.checkpointVersion, marked.checkpointVersion);
           assert.equal(brief.fence, marked.fence);
           assert.deepEqual(brief.work.map((row) => [row.callId, row.status]), [["derived-review", "dispatching"]]);
+          assert.ok(performance.now() - briefStarted >= 300, "waited for the result before answering");
+          // A result recorded during the wait is returned (#64: a fast specialist raced the worker's observation).
+          briefResultWait.ms = 5000;
+          const waitingRow = { productionId: production._id, callId: "derived-review" };
+          const unrecorded = (await db.collection("bookletWork").findOne(waitingRow))!;
+          const recorded = setTimeout(() => void db.collection("bookletWork").updateOne(waitingRow,
+            { $set: { status: "succeeded", resultPayload: { placeholder: true } } }), 150);
+          const settled = (await briefTool.run({ runContext: v2Token, request: JSON.stringify({ aiModeProtocol: 1, brief: true }) }, {
+            clientId: "fixture", appName: "fixture", requestId: "brief-wait", signal: new AbortController().signal, phase: () => {},
+          }) as { result: { work: { status: string; resultAvailable: boolean }[] } }).result;
+          clearTimeout(recorded);
+          assert.deepEqual(settled.work.map((row) => [row.status, row.resultAvailable]), [["succeeded", true]]);
+          await db.collection("bookletWork").replaceOne({ _id: unrecorded._id }, unrecorded);
+          briefResultWait.ms = 0;
           // record_assessment by reference loads the retained proposal and its execution.
           const template = (await db.collection("bookletWork").findOne({ productionId: production._id, callId: "review-gateway" }))!;
           const proposal = { ...template.resultPayload.items[0].proposals[0],
