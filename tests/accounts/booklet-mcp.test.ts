@@ -2591,10 +2591,22 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           // context resolves the review of a named revision whatever lastResult holds.
           const focused = await successful("context", { reviewOf: revision._id });
           assert.equal(focused.acceptanceReview.revisionId, revision._id);
+          assert.equal(focused.acceptanceReview.assessmentId, assessed.assessmentId);
+          // The pass covers its target only, never the source the review also carried.
+          assert.notEqual((await successful("context", { reviewOf: earlier._id })).acceptanceReview?.assessmentId, assessed.assessmentId);
+          // An identical second review is refused whatever its callId; a marker in constraints makes it distinct (#64).
+          const repeat = await invoke("begin_work", { action: "register", childRequest: review("derived-review-2"), fence: focused.fence });
+          assert.match(JSON.stringify(repeat.content), /Reuse or reconcile existing work before retry/);
+          const second = await successful("begin_work", { action: "register",
+            childRequest: { ...review("derived-review-2"), constraints: { attempt: 2 } }, fence: focused.fence });
+          assert.deepEqual(second.childRequest.constraints, { attempt: 2 });
+          const third = await invoke("begin_work", { action: "register",
+            childRequest: { ...review("derived-review-3"), constraints: { attempt: 2 } }, fence: second.fence });
+          assert.match(JSON.stringify(third.content), /Reuse or reconcile existing work before retry/);
           // record_acceptance derives sources and the passing review as evidence.
           const selection = (await db.collection("bookletProductions").findOne({ _id: production._id as never }))!.subjects;
           const accepted = await successful("record_acceptance", { revisionId: revision._id, contentHash: revision.contentHash,
-            targetIds: ["story-v2"], assetIds: [], fence: focused.fence });
+            targetIds: ["story-v2"], assetIds: [], fence: second.fence });
           const acceptance = (await db.collection("bookletAcceptances").findOne({ _id: accepted.acceptanceId as never }))!;
           assert.deepEqual(acceptance.evidenceIds, [assessed.assessmentId]);
           // A specialist step that ended in an error is recorded as failed, with its reason, through reconciliation.

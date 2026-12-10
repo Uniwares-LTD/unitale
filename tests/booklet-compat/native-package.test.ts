@@ -2170,12 +2170,13 @@ test("the Manager offers only actions it can perform, by reference, and refreshe
     "record_acceptance {revisionId,contentHash,targetIds,assetIds,fence}", "retain_original {callId,outputKey,fence}", 'pause uses request_json "{}"',
     "failureReason", "checkpoint.lastRead", "checkpoint.journal"]) assert.ok(prompt.includes(shape), shape);
   // A review carries what its target was made from, and an inconclusive answer has a bounded next step (#64).
-  for (const rule of ["then the context.sources tuples of what it was made from", "After an inconclusive or blocked review, review that revision once more"])
+  for (const rule of ["then adds the context.sources tuples of what it was made from", "After an inconclusive or blocked review, review that revision once more",
+    'constraints {"attempt":2} (the app refuses an identical repeat)', "uses exactly prepared.sources"])
     assert.ok(prompt.includes(rule), rule);
   assert.match(apps["quality-reviewer"].workflow.graph.nodes.find((n: any) => n.id === "assess").data.prompt_template[0].text,
-    /never supplied is not missing evidence and not a limitation/);
-  // Raised by 246 characters for those two rules; every reasoning turn pays for this text.
-  assert.ok(prompt.length <= 17220, "the prompt did not grow");
+    /In a text or specification review, a brief, criteria or earlier source that was never supplied is not missing evidence/);
+  // Raised by 411 characters for those rules; every reasoning turn pays for this text.
+  assert.ok(prompt.length <= 17385, "the prompt did not grow");
   // After an action only the checkpoint, fence and pending work are needed (#64: the second full context cost about 4 s a turn).
   assert.equal(node("context").tool_parameters.request.value, '{"aiModeProtocol":1}');
   assert.equal(node("after-context").tool_parameters.request.value, '{"aiModeProtocol":1,"brief":true}');

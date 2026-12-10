@@ -209,7 +209,9 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   for that answer and paused the book. Three rules now cover it: a review carries the
   target's tuple first, then the revisions it was made from; the reviewer is told that
   a brief or criteria that were never supplied are not missing evidence; and the
-  Manager reviews once more after an inconclusive or blocked answer, then pauses. For a
+  Manager reviews once more after an inconclusive or blocked answer, then pauses. The
+  second review carries `constraints {"attempt":2}`: the app refuses a request identical
+  to earlier work whatever its callId, so the marker allows one repeat and no more. For a
   rare answer, replay the same request many times to get a rate before and after the
   change.
 - **Refresh `sha256` and `bytes` together in `manifest.json`** after any change to a
