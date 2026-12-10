@@ -63,7 +63,7 @@ contracts and run `npm run docs:booklet-model` followed by `npm run check:docs`.
 - Preserve accepted Run/accounting records and ownership boundaries. Read
   [service contracts](docs/services.md) before changing them, and
   [MCP guidance](docs/mcp.md) before changing tools or transport. Before changing the
-  booklet Manager, a specialist or their prompts, read the package's
+  booklet Manager, a specialist, their prompts or the booklet MCP tools, read the package's
   [authoring rules](docs/features/booklet-generation/workflow-package/README.md#authoring-rules-from-staging-acceptance).
 - Public UI uses typed catalogs, page-scoped dictionaries and logical RTL styles;
   administration stays English/LTR without changing the public language preference.

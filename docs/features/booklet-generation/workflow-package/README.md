@@ -77,13 +77,14 @@ The retained upstream patch and isolated-build proposal are optional historical 
 
 Local capacities: child JSON 256 KiB; original 8 MiB; one to sixteen explicit creative
 items per call; one scoped image call with multiple output slots; whole-book windows
-of one to four pages; Manager at most 64 actions; checkpoint 64 KiB and context 128 KiB. These
+of one to four pages; Manager at most 20 turns per Run (`step_budget`, then Continue);
+checkpoint 64 KiB and context 128 KiB. These
 bounds fail explicitly without truncation. Grouping and capacity are initial workflow
 choices, not permanent product or application schema restrictions.
 
 ## Authoring rules from staging acceptance
 
-The first staging journey (#21) found defects that the local checks didn't catch. Apply
+Staging acceptance (#21, #64) found defects that the local checks didn't catch. Apply
 these rules to any change to the Manager, a specialist or the booklet tools:
 
 - **No required public Start inputs on the Manager.** Booklet Runs start with
@@ -147,10 +148,11 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   and whether it can change: run `68a9db9e` re-read the production every turn, waiting for
   the brief to show the owner's answer, which stays in the checkpoint. Stop such loops in
   code; the [handoff](integration-handoff.md#minimum-managerapplication-interface) describes the re-read guard.
-- **Every reasoning turn costs a text call and time.** Manager turns are bounded by
-  `execution.maxManagerTurns`, apart from the specialists' `maxTextCalls` (#89), and a
-  turn takes about 20 seconds. A loop of reads or refusals spends both before any story
-  exists. Measure a turn's parts (the context call records its phases) before changing it.
+- **Every reasoning turn costs a text call and time.** Manager turns have their own
+  bound, `execution.maxManagerTurns` (200 when unset); `maxTextCalls` bounds specialist
+  text calls only (#89). A turn takes about 20 seconds. A loop of reads or refusals spends
+  turns and time before any story exists. Measure a turn's parts (the context call
+  records its phases) before changing it.
 - **Keep the context call fast as history grows** (#64, #86). `booklet_context_v2` runs
   every turn under the MCP tool limit (10 seconds by default). Run `ff8c0300` slowed from 3
   to 11 seconds because a query used only the `uid` prefix of an index. Filter context
@@ -176,15 +178,19 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   nodes; extend it with each new rule.
 - **A specialist failure must be recorded and recoverable** (#112). A failed child node
   used to end the Run with the work left `dispatching` and no reason. It now routes to
-  `specialist-failed`, the app marks the work `failed` with a bounded, redacted reason,
-  and `reconcile_work` makes it retryable within the retry policy. When a specialist
+  `specialist-failed`; the app marks the work `failed` with a bounded, redacted reason
+  and sets `retryable` while the retry policy has an attempt left. The Manager reads that
+  with `reconcile_work` and retries with `registration.retryOf`. When a specialist
   returns content its own `pack` cannot accept, return the item as `failed` with a
-  `contract:` limitation; don't raise.
-- **A Code node input from a node that did not run is `None`, and outputs outlive the
-  turn.** Dify's engine (graphon 0.7.0, `nodes/code/code_node.py`) passes `None` for an
-  unresolved selector and does not clear node outputs between loop iterations. When a
-  node reads from exclusive branches, choose by something set this turn: `guard` uses
-  the loop's `carry`, and `consume` picks the tool text by action name (#114).
+  `contract:` limitation; raise only for identity or integrity violations.
+- **A Code node input from a node that did not run this turn is `None`.** In graphon
+  0.7.0 (source reading, not observed on staging) `nodes/code/code_node.py` passes `None`
+  for an unresolved selector, and `graph_engine/loop_container_handler.py` clears the
+  outputs of every in-loop node before each iteration; only loop variables such as
+  `carry` persist. Don't rely on either across engine versions: when a node reads from
+  exclusive branches, choose by a value that is current for this turn. `guard` takes the
+  carried decision only when the loop's `carry` is set, and `consume` picks the tool text
+  by action name (#114).
 - **Publishing the Manager in Dify changes nothing in the app.** Unitale runs the Manager
   version registered in Administration → Orchestrators. A prompt published on 2026-12-09
   never ran; the book kept using the version registered the day before. Follow
@@ -193,8 +199,10 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   changed, then provision the policy.
 - **Replay the failed request before publishing a specialist fix.** Take the child
   request from the failed Run's node inputs and run it once on the specialist's draft
-  (`POST /apps/{id}/workflows/draft/run`). It costs one small paid call and shows
-  whether the fix works before the owner continues the book.
+  (`POST /apps/{id}/workflows/draft/run`). It shows
+  whether the fix works before the owner continues the book. It is a paid provider call
+  outside Unitale's Run accounting (an image call for the Image Executor) and needs
+  explicit session authorization.
 - **Refresh `sha256` and `bytes` together in `manifest.json`** after any change to a
   `workflow.yaml`. No test guards them yet (#114 review).
 - **Run the whole native package suite.** `tests/booklet-compat/*.test.ts` covers the

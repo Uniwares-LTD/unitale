@@ -340,10 +340,12 @@ are not rehearsed:
 - **The book shows no effect of a Manager change:** the app runs the registered version,
   not the latest Dify publication. Compare the Run's workflow version in Dify with the
   Manager's publications, then re-register and provision as above.
-- **A specialist's work stays `dispatching` after its Run failed:** the worker's
-  reconcile marks it `failed` with its reason while the job's review window is open
-  (about 24 hours from Run creation); after that, the Manager's `reconcile_work` action
-  does the same on the next Continue.
+- **A specialist's work stays `dispatching` after its Run failed:** the worker normally
+  records the failure while the Run is observed. If it did not, the worker's reconcile
+  marks the work `failed` with its reason until the job's review deadline (Reconciliation
+  hours, 24 by default, from Run creation) or until its read retries run out; the
+  Manager's `reconcile_work` does the same on any Continue. Two unresolved rows of the
+  same specialist in one Run are left for inspection.
 - **The Manager repeats a refused app action:** look at that turn's app tool node in the
   Dify run. Output `{"data": []}` with text `Tool execution failed. Request ID: …` means
   the call failed. Since #86 a fixed refusal or schema error ends with `. Reason: …`, which
