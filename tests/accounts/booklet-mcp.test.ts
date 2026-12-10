@@ -2471,10 +2471,16 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const revision = (await db.collection("bookletRevisions").findOne({ _id: artifact.currentRevisionId }))!;
           const source = { artifactId: "story-v2", revisionId: revision._id, contentHash: revision.contentHash };
           const parent = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run-v2" }))!;
+          // A review may also carry what its target was made from (#64): only the target is
+          // hashed and accepted, and the assessment still binds to every supplied source.
+          const earlier = (await db.collection("bookletRevisions").findOne({ productionId: production._id, ownerId: revision.ownerId,
+            artifactId: { $ne: "story-v2" }, kind: { $nin: ["reference", "page-image", "book-manifest"] } }))!;
+          assert.ok(earlier, "the fixture holds another text revision");
+          const upstream = { artifactId: earlier.artifactId, revisionId: earlier._id, contentHash: earlier.contentHash };
           // Registration fills references, constraints and a review's targets.
           const review = (callId: string) => ({ contractVersion: 2, invocationId: callId, callId, service: "quality-reviewer",
             operation: "text", intent: "create", items: [{ itemId: callId + "-item", input: {
-              targetIds: ["story-v2"], targetHash: source.contentHash, referencePositions: [] } }], sources: [source] });
+              targetIds: ["story-v2"], targetHash: source.contentHash, referencePositions: [] } }], sources: [source, upstream] });
           let facts = await successful("context", {});
           const registered = await successful("begin_work", { action: "register", childRequest: review("derived-review"), fence: facts.fence });
           assert.deepEqual(registered.childRequest.references, []);
@@ -2567,7 +2573,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const template = (await db.collection("bookletWork").findOne({ productionId: production._id, callId: "review-gateway" }))!;
           const proposal = { ...template.resultPayload.items[0].proposals[0],
             content: { ...template.resultPayload.items[0].proposals[0].content, targetHash: source.contentHash,
-              sources: [source] } };
+              sources: [source, upstream] } };
           const result = { ...template.resultPayload, invocationId: "derived-review", callId: "derived-review",
             items: [{ ...template.resultPayload.items[0], itemId: "derived-review-item", proposals: [proposal] }] };
           assert.equal((await invoke("record_assessment", { callId: "derived-review", fence: marked.fence })).isError, true);
