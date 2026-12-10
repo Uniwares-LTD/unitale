@@ -220,13 +220,14 @@ through a normal release of that environment. Releases need their usual
 authorization.
 
 1. **Turn on:** set `runtime.DIAGNOSTICS_ENABLED` to `"true"` for the environment and
-   release it. On a new database, run `npm run db:indexes` first. Production also
-   needs the shared deployment contract
-   ([infrastructure](https://github.com/Uniwares-LTD/infrastructure) `scripts/deployment_contract.py`,
-   mirrored byte-for-byte in `scripts/deploy/deployment_contract.py`) to stop
-   rejecting `"true"` for production; until that change lands there, a production
-   release with the flag on fails its contract check. The application, image
-   settings and release settings already allow it.
+   release it. On a new database, run `npm run db:indexes` first. The release
+   projects the environment file through `scripts/deploy/deployment_contract.py`, which
+   accepts `"true"` for any environment.
+   [Infrastructure](https://github.com/Uniwares-LTD/infrastructure) keeps a byte-identical
+   copy (`scripts/deployment_contract.py`) for control bundles and configuration-update
+   plans. A host controller installed before that copy accepted production refuses those
+   two operations while production has the flag on, and changes nothing. Before turning
+   production on, the owner installs the updated controller package as root.
 2. **Set up access:** in Administration → Application settings → Diagnostic access,
    click **Create grant**, then save the copied string to
    `~/.config/unitale/<env>/diagnostic-access.txt`.
