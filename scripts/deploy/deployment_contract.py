@@ -55,8 +55,7 @@ def project(config, contract=None):
                 raise ValueError('Expected string setting: ' + name)
             if isinstance(item, str) and any(char in item for char in '\r\n\0'):
                 raise ValueError('Multiline configuration forbidden: ' + name)
-            if name == 'runtime.DIAGNOSTICS_ENABLED' and (item not in ('true', 'false') or
-                    (config.get('environment') == 'production' and item != 'false')):
+            if name == 'runtime.DIAGNOSTICS_ENABLED' and item not in ('true', 'false'):
                 raise ValueError('Invalid image diagnostics setting')
             if rule['owner'] == 'image':
                 parts = name.split('.')

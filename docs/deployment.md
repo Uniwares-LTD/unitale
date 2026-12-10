@@ -588,7 +588,7 @@ The staging [diagnostics API](diagnostics-api.md#turning-diagnostics-on-or-off) 
 `false` for local and production. The image preload applies the selected flag on
 an ordinary release using the existing v1 controller. It needs no new secret;
 grants are later created and revoked in Application settings without restarts. Production
-rejects enablement. Published configuration alone is not evidence of live activation.
+is off by default and may opt in. Published configuration alone is not evidence of live activation.
 
 Operations retain the existing app lock and repository Actions concurrency group.
 Use runbooks to coordinate shared maintenance and provider domain changes; there is
