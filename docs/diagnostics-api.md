@@ -1,84 +1,74 @@
 # Diagnostics API
 
-`POST /api/diagnostics` gives an administrator temporary, read-only access to
-investigate any application module, including other accounts' records. Access is
-granted from **Administration → Application settings → Diagnostic access**. It is opt-in,
-needs Redis, and is never available in production.
+`POST /api/diagnostics` gives read-only access to every application module,
+including other accounts' records and stored content. Administrators manage access
+in **Administration → Application settings → Diagnostic access**. Diagnostics is
+opt-in per environment, production included, and off by default. It needs only
+MongoDB.
 
 It is separate from [MCP](mcp.md): an MCP token represents a service integration,
-while a diagnostic grant represents an authenticated operator.
+while a diagnostic grant represents an operator.
 
 ## Enablement
 
 ```dotenv
 DIAGNOSTICS_ENABLED=true
-REDIS_URL=redis://default:GENERATED_BASE64URL_PASSWORD@redis:6379
 ```
 
-- Allowed only when `APP_ENV` is `local` or `staging`. Both `npm run check:env` and
-  runtime code reject `DIAGNOSTICS_ENABLED=true` in production; an invalid value
-  leaves the endpoint disabled.
+- The flag is `runtime.DIAGNOSTICS_ENABLED` in `deploy/environments/<environment>.json`,
+  `"false"` unless set to `"true"`. Any environment may turn it on, production
+  included; an invalid value leaves the endpoint disabled.
 - When disabled, both the endpoint and grant management return 404, and the card
   says diagnostics is disabled.
-- Redis is required, including locally. Without `REDIS_URL` the card shows an
-  unavailable state and the endpoint returns `DIAGNOSTICS_REDIS_UNAVAILABLE` (503).
-  Other local flows keep working without Redis.
-- Run `npm run db:indexes` to create the access-retention and durable grant indexes.
+- Run `npm run db:indexes` once to create the grant and access-record indexes.
 
 ## Grants
 
-An administrator with a valid, verified session clicks **Create**; there is no
-additional sign-in age restriction. The card sends a duration and an explicit
-capability allowlist. Metadata capabilities are preselected; content capabilities
-(`run.content`, `artifact.content`) must be selected. Expiry choices are 15 minutes,
-1 hour (default), 4 hours, 24 hours, 1 week (7 days) and 1 month (30 days).
+A diagnostic grant is permanent and full access (#91):
 
-The server generates a fresh 32-byte random secret and hashes it with scrypt
-(N=2^15, r=8, p=1, 32-byte key, unique 16-byte salt). The creation response returns
-the bearer credential once. A popup provides one copy icon for this single string:
+- It permits every capability, content capabilities (`run.content`,
+  `artifact.content`) included.
+- It does not expire. It stays valid until it is revoked, whatever happens to the
+  issuer's session, Firebase account or role: signing out, re-registering,
+  credit activity or losing administrator access do not affect it.
+- Each administrator has at most one grant per environment. Creating a new one
+  replaces the previous grant, which stops working immediately.
+- Any administrator can see and revoke every grant in the card.
+
+An administrator clicks **Create grant** (or **Replace my grant**). The server
+generates a 22-character grant ID and a 32-byte random secret and stores only the
+secret's SHA-256 hash; a slow password hash adds nothing for a random secret of
+that length. The popup shows the access string once, with one copy icon:
 
 ```text
 Diagnostic endpoint: <configured APP_ORIGIN>/api/diagnostics | Authorization: Bearer <grant ID>.<base64url(secret)>
 ```
 
-Copy the string and paste it into the diagnostic chat. If clipboard access fails,
-the popup selects the text for manual copying. Closing the popup or leaving the
-page discards the credential; losing it requires revoking the grant and creating
-another. Credentials never appear in list responses, settings, settings history,
-audit records, browser storage or logs.
+Save it in the access file (see [Requests](#requests)) or paste it into the
+diagnostic chat. If clipboard access fails, the popup selects the text for manual
+copying. Closing the popup discards the credential; if it is lost, replace the
+grant. Credentials never appear in list responses, settings, audit records,
+browser storage or logs. The administration area is English-only, with its copy in
+source.
 
-The administration area, including this card and popup, is English-only regardless
-of the public-app language preference. Its copy lives in source rather than locale
-catalogs.
+Grants are stored in `diagnosticAccessGrants`, one document per issuer, scoped by
+project and application environment: grant ID, issuer UID and email, secret hash,
+creation time and last use (updated at most once a minute). `auditEvents` records
+`diagnostic-grant-activated` when a grant is created and `diagnostic-grant-revoked`
+when it is revoked, with the acting and issuing administrator. If the creation
+record cannot be written, the new grant is removed and creation fails with
+`DIAGNOSTICS_STORAGE_UNAVAILABLE`; a failed replacement also ends your previous
+grant, so create one again.
 
-MongoDB is authoritative for grants. It stores the salt, verifier, issuer UID,
-Firebase `auth_time`, access revision, capabilities, cursor-signing key and
-timestamps in `diagnosticGrants`, scoped by project and application environment.
+The grant management API is `/api/admin/diagnostics/grants`; it requires an
+administrator session, same-origin/CSRF checks and request limits:
 
-- Transactions serialize issuance through a per-issuer fence before counting and
-  inserting, limiting each administrator to 20 active grants under concurrency.
-- Reads explicitly enforce expiry; a MongoDB TTL index removes expired records
-  later. Reading never extends a grant. Revocation deletes the durable record.
-- Grants survive application publication/restarts and Redis recreation. Redis
-  stores only rate-limit counters and remains required; either dependency being
-  unavailable fails closed. Redis eviction no longer removes grants.
-- The one-time switch from Redis-only grants deliberately invalidates old grants.
-  There is no import or fallback. Create a replacement once after activation.
-- `auditEvents` records `diagnostic-grant-requested` before activation, then
-  `-activated` or `-failed`. An activation-audit failure withdraws the grant before
-  reporting `DIAGNOSTIC_GRANT_UNCERTAIN`. If removal cannot be confirmed, the API
-  returns `DIAGNOSTIC_GRANT_OUTCOME_UNKNOWN`; failed creation records include
-  `outcome-uncertain` where applicable. Check active grants before retrying.
-  Revocation takes effect first; its `-revoked` record follows.
+- `GET` lists every grant: `{ id, issuerUid, issuerEmail, createdAt, lastUsedAt, mine }`.
+- `POST` creates or replaces your grant and returns `{ id, createdAt, credential, endpoint }` once.
+- `DELETE` with `{ id }` revokes any grant.
 
-The grant management API is `/api/admin/diagnostics/grants`:
-
-- `GET` lists your active grants (metadata only).
-- `POST` with `{ duration, capabilities }` creates a grant and returns
-  `{ id, capabilities, issuedAt, expiresAt, credential, endpoint }` once.
-- `DELETE` with `{ id }` revokes one of your grants.
-
-All three use the session, same-origin/CSRF checks and request limits.
+Grants from before #91 (the earlier `diagnosticGrants` collection with expiries and
+capability lists) are no longer read. That collection can be dropped.
 
 ## Requests
 
@@ -90,35 +80,25 @@ Content-Type: application/json
 { "capability": "run.diagnose", "payload": { "id": "<logical Run or attempt ID>" } }
 ```
 
-The base64url encoding is formatting, not encryption; send credentials only over
-HTTPS except on loopback development endpoints. The helper reads the complete
-copied string from a hidden prompt or a protected file and never prints it:
+Send credentials only over HTTPS except on loopback development endpoints. The
+helper reads the saved access string and never prints it:
 
 ```sh
-npm run diagnostics -- --capability capabilities.list
-npm run diagnostics -- --access-file ./diagnostic-access --capability run.diagnose --payload '{"id":"RUN_ID"}'
+npm run diagnostics -- capabilities.list
+npm run diagnostics -- reports.search '{"kind":"runtime","event":"mcp-tool"}'
+npm run diagnostics -- run.diagnose '{"id":"RUN_ID"}' --env production
 ```
 
-On POSIX systems a credential file must not be readable by group or others. The
-legacy `--grant` / `--phrase-file` interface remains available for compatible
-credentials, but the popup's complete string uses the new default interface.
+It reads `~/.config/<package name>/<env>/diagnostic-access.txt` (for Unitale,
+`~/.config/unitale/staging/diagnostic-access.txt`); `--env` defaults to `staging`
+and `--access-file <path>` overrides the location. On POSIX systems the file must
+not be readable by group or others.
 
-Checks run cheapest first:
-
-1. A shared pre-authentication limit (120 attempts per minute).
-2. Grant lookup.
-3. A per-grant limit (30 requests per minute).
-4. Constant-time scrypt verification.
-5. Firebase account checks: the account still exists, is enabled and has a verified
-   email, and its tokens were not revoked after the grant was issued.
-6. Application access checks: the issuer is still an active administrator, its
-   `notBefore` is respected, and its access revision is unchanged.
-7. The grant's capability allowlist.
-
-Because any access change bumps the revision, demoting and then re-promoting an
-administrator does not revive their old grants. Random grant IDs only touch the one
-shared limiter key. Anyone can exhaust that shared limit for a minute, which is
-accepted for staging.
+Authentication looks up the grant by ID within the environment's scope and
+compares the secret hash in constant time. A missing, revoked or replaced grant, or
+a wrong secret, returns `DIAGNOSTIC_UNAUTHORIZED` (401) without saying which.
+There is no rate limit: a 256-bit secret cannot be guessed, and the request limits
+below bound the work each request can cause.
 
 **Limits.** Requests are capped at 16 KiB, read as they arrive (chunked bodies
 included), with a strict `{ capability, payload }` schema and a strict payload per
@@ -129,8 +109,9 @@ authentication, the body read, capability work and the access record. Capability
 work stops 1.5 seconds early so the record can still be written, and its database
 operations use driver timeouts.
 
-**Pagination.** Cursors are HMAC-signed with the grant's key. Each cursor is bound
-to its grant, capability, normalized criteria and an expiry of at most one hour.
+**Pagination.** A cursor is an opaque, unsigned position. It is bound to the
+capability and normalized criteria that produced it and does not expire; any grant
+may use it, since every grant reads everything.
 
 **Responses.** Every response is JSON with `requestId` plus either `data` or a stable
 `error.code`. All responses carry `Cache-Control: no-store`. Methods other than POST
@@ -148,8 +129,7 @@ the credential, the request body or returned content.
 current configured ledger summary. Payload is `{}` or an optional exact `planId` and
 nonnegative bounded `offset`; ID details return at most 100 entries and explicit
 continuation metadata. Reads are scoped to the configured application/environment/
-database and use existing grant validation/errors. Existing grants gain no capability
-implicitly. The admin Operations page calls the same reader after its administrator
+database. The admin Operations page calls the same reader after its administrator
 check, without a new admin REST endpoint.
 
 These are last recorded outcomes, never live progress inferred from age. Missing final
@@ -161,22 +141,22 @@ leases, backups or migrations. See the [operator runbook](deployment.md#reusable
 
 Call `capabilities.list` for the inputs each capability accepts.
 
-| Area | Capabilities |
-| --- | --- |
-| Runtime | `runtime.status`, `workers.status` |
-| Deployment data | `data-operations.status` |
-| Configuration | `configuration.check` |
-| Reports | `reports.search`, `reports.get` (runtime, audit, diagnostic-access) |
-| Runs | `run.search`, `run.get`, `run.diagnose`, `run.content`* |
-| Accounts | `account.search`, `account.get` |
-| Credits | `credits.get`, `credits.ledger`, `credits.holds` |
-| Payments | `payments.search`, `payments.get` |
-| Files | `file.search`, `file.get` |
-| Artifacts | `artifact.search`, `artifact.get`, `artifact.revisions`, `artifact.content`* |
-| Notifications | `notifications.search`, `notifications.get` |
+| Area              | Capabilities                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------ |
+| Runtime           | `runtime.status`, `workers.status`                                                         |
+| Deployment data   | `data-operations.status`                                                                   |
+| Configuration     | `configuration.check`                                                                      |
+| Reports           | `reports.search`, `reports.get` (runtime, audit, diagnostic-access)                        |
+| Runs              | `run.search`, `run.get`, `run.diagnose`, `run.content`*                                    |
+| Accounts          | `account.search`, `account.get`                                                            |
+| Credits           | `credits.get`, `credits.ledger`, `credits.holds`                                           |
+| Payments          | `payments.search`, `payments.get`                                                          |
+| Files             | `file.search`, `file.get`                                                                  |
+| Artifacts         | `artifact.search`, `artifact.get`, `artifact.revisions`, `artifact.content`*               |
+| Notifications     | `notifications.search`, `notifications.get`                                                |
 | AI administration | `orchestrator.search`, `orchestrator.get`, `persona.search`, `persona.get`, `settings.get` |
 
-\* Content capability: requires explicit selection and an exact ID.
+\* Content capability: requires an exact ID.
 
 `run.get` also returns the accepted target, result-application status, owned Run
 image metadata and promoted product-image references for its current attempt page.
@@ -231,87 +211,54 @@ the origin or the key breaks decryption of saved context. Older attempts without
 recorded reason are reported as `unrecorded`. Current checks are never presented as
 proof of a historical cause.
 
-## Staging activation
+## Turning diagnostics on or off
 
-The feature flag is public configuration in `deploy/environments/*.json`, with
-staging enabled and local/production disabled. The release image carries only the
-allowlisted application flags and preloads them for its selected environment.
-Flag changes use normal staging releases with the existing v1 controller; no
-privileged controller update is needed for this activation.
+The flag is public configuration in `deploy/environments/*.json`; staging has it on,
+local and production off. The release image carries only the allowlisted
+application flags and preloads them for its environment, so a change takes effect
+through a normal release of that environment. Releases need their usual
+authorization.
 
-1. **Owner:** the authorized application release operator under the
-   [shared operations guide](https://github.com/Uniwares-LTD/infrastructure/blob/main/docs/operations.md).
-2. **Install:** use the existing release workflow. Only the diagnostics flag is
-   loaded from the image; private runtime settings stay on the host. Staging already
-   uses private Redis, and no new secret or controller installation is required.
-3. **Order:** install the additive diagnostics indexes, then release the revision
-   with `runtime.DIAGNOSTICS_ENABLED` set to `"true"` in
-   `deploy/environments/staging.json`. The image snapshots that value and the release recreates
-   the web process. The three staging diagnostic indexes were installed and verified
-   on 2026-10-29, with the collection empty before creation.
-4. **Verify:** the card shows the grant form. Create a 15-minute metadata grant and
-   call `capabilities.list`. Confirm a `diagnostic-grant-activated` audit record and a
-   `diagnosticAccess` record, then revoke the grant and confirm a 401.
-5. **Rotation and revocation:** grants expire by themselves, and administrators
-   revoke them in the card. To disable diagnostic access, release `"false"` for the flag.
-   Existing MongoDB grants remain stored until expiry or explicit revocation.
-6. **Failure and resume:** release `"false"` in the tracked staging JSON or restore
-   the previous image/configuration snapshot. Requests retain v1 compatibility;
-   the earlier v2 controller package is superseded. Inspect the same release result
-   before retrying; do not repeat completed index operations.
+1. **Turn on:** set `runtime.DIAGNOSTICS_ENABLED` to `"true"` for the environment and
+   release it. On a new database, run `npm run db:indexes` first. The release
+   projects the environment file through `scripts/deploy/deployment_contract.py`, which
+   accepts `"true"` for any environment.
+   [Infrastructure](https://github.com/Uniwares-LTD/infrastructure) keeps a byte-identical
+   copy (`scripts/deployment_contract.py`) for its own bundle builder: build operator
+   control bundles from an Infrastructure revision that also accepts it. The installed
+   host controller reads only projected files, which no longer hold the flag, and needs
+   no update. One host check still refuses production: `scripts/deploy/config.py`
+   rejects `DIAGNOSTICS_ENABLED=true` in a production `runtime.env`. A normal release
+   never writes the flag there; provisioning or maintenance run from an unprojected
+   checkout does, and then fails without changing anything.
+2. **Set up access:** in Administration → Application settings → Diagnostic access,
+   click **Create grant**, then save the copied string to
+   `~/.config/unitale/<env>/diagnostic-access.txt`.
+3. **Verify:** `npm run diagnostics -- capabilities.list --env <env>` returns every
+   capability. A `diagnostic-grant-activated` audit record and a `diagnosticAccess`
+   record exist.
+4. **Revoke or replace:** revoke a grant in the card, or click **Replace my grant**.
+   The old credential returns 401 immediately.
+5. **Turn off:** release `"false"` for the flag. Stored grants stay and work again if
+   diagnostics is turned back on; revoke them first to end access for good.
 
-### Durable grant rollout
-
-The create/copy and MongoDB persistence change is deployed on staging; see the
-[current release](deployment.md#current-staging-release). The three additive grant
-indexes were installed and read back on 2026-11-01 at 12:54:28 UTC against an
-absent/empty collection, before activation. Installation is complete and must not
-be repeated for a documentation-only merge. Application/data impact is limited to
-these indexes and the one-time grant-store cutover; host profile/controller and
-existing application data were unchanged.
-
-- **Owner/location:** the authorized application release operator, using the
-  existing application Node administration environment and its configured database.
-- **Order for a new installation:** inspect existing data and take the normal
-  operational backup before any change affecting it. Run `npm run db:indexes` from
-  the new revision's Node administration environment before activating its web
-  image. Publication/release still requires separate session authorization. No grant
-  import is performed. Replace old Redis grants once.
-- **Verify:** create/copy a short grant, call `capabilities.list`, then confirm it
-  works after a later authorized release/Redis recreation. Revoke it and confirm 401.
-- **Failure/resume:** inspect index and release outcomes before retrying. Index
-  creation is idempotent. An old-image rollback cannot read MongoDB grants; leave
-  additive data/indexes intact and issue an old-store grant if needed. Never restore
-  a database merely to roll back application code.
+History: staging turned diagnostics on on 2026-12-09 (#64). Grants became permanent
+and full access, Redis was dropped and production gained the on/off flag in #91.
 
 ## Verification
 
 `tests/accounts/diagnostics.test.ts` covers:
 
-- server-generated credentials, all durations, audit order, the concurrent
-  MongoDB 20-grant cap, scope isolation, expiry before TTL cleanup, outages and
-  revocation;
-- role and Firebase revocation, and both rate limits;
-- transport limits, cursor tampering, timeouts, oversized responses and audit
+- permanent, full-access grants that survive time, sign-out, Firebase account and
+  role changes and credit activity; replacement by the issuer's next grant;
+  revocation by any administrator; audit records; withdrawal of an unrecorded grant;
+- wrong secrets, malformed headers, other environments' grants and storage outages;
+- transport limits, cursor binding, timeouts, oversized responses and audit
   failures;
 - every capability against fixtures seeded with credential-like values, with
   before/after snapshots of business collections, including a wallet with expired
   lots and absent settings;
 - each private-context reason, and decryption failure after an origin change.
 
-MongoDB persistence tests use a disposable replica set and replace the limiter/store
-instances. The real Redis limiter test runs only when `DIAGNOSTICS_TEST_REDIS_URL`
-points at a disposable Redis. Docker being unavailable leaves that test skipped,
-not evidence of a real Redis recreation check.
-
-Local verification on 2026-11-01: 23 diagnostics checks passed (one optional real
-Redis check skipped), 71 general tests passed, and typecheck, lint, build and
-environment/docs/i18n/skill checks passed. English/Arabic desktop and 390px dialog
-checks used mocked grant API responses with disposable authentication/MongoDB;
-copy, manual fallback, focus, credential cleanup and hydration passed. Real Redis
-recreation and published-release persistence remain live acceptance checks.
-
-Staging release and independent deployment check passed on 2026-11-01; public
-readiness reported the promoted source and unauthenticated grant management returned
-401. Authenticated grant creation/revocation and persistence across a later release
-remain functional acceptance. See the current release record above.
+`tests/diagnostics-client.test.ts` covers the helper, and the runtime-settings and
+deploy tests cover the per-environment flag, production included.

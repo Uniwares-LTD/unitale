@@ -48,21 +48,19 @@ import {
 import { dataOperationsStatus } from "./capabilities/data-operations";
 
 const capabilitiesList = define({
-  description: "Capabilities this grant permits, with scope and inputs.",
+  description:
+    "Every capability, with its scope and inputs; each grant permits all of them.",
   inputs: {},
   input: z.strictObject({}),
   async run(context) {
     return {
       grantId: context.operator.grantId,
-      expiresAt: new Date(context.operator.expiresAt).toISOString(),
-      capabilities: Object.entries(registry)
-        .filter(([name]) => context.operator.capabilities.has(name))
-        .map(([name, definition]) => ({
-          name,
-          scope: diagnosticCapabilities[name as DiagnosticCapability],
-          description: definition.description,
-          inputs: definition.inputs,
-        })),
+      capabilities: Object.entries(registry).map(([name, definition]) => ({
+        name,
+        scope: diagnosticCapabilities[name as DiagnosticCapability],
+        description: definition.description,
+        inputs: definition.inputs,
+      })),
     };
   },
 });

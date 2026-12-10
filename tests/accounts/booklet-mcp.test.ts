@@ -17,7 +17,7 @@ function suiteFixture() {
   const exported = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/manager/workflow.yaml", "utf8"));
   const graph = exported.workflow.graph as { nodes: { id: string; data: Record<string, unknown> }[] };
   const workflowId = randomUUID();
-  const children = Object.fromEntries(graph.nodes.filter((node) => node.id.startsWith("child-")).map((node) => {
+  const children = Object.fromEntries(graph.nodes.filter((node) => node.id.startsWith("child-") && node.data.provider_type === "workflow").map((node) => {
     node.data.provider_id = "configured-" + node.id;
     return [node.id.slice(6), { appId: randomUUID(), workflowId: randomUUID(), providerId: node.data.provider_id, toolName: node.data.tool_name }];
   }));
@@ -42,9 +42,9 @@ test("the Manager cannot choose a lease step; writes carry their own fence", () 
   assert.match(node("guard").code, /^ACTIONS = \[(?![^\]]*"lease")[^\]]*\]$/m);
   const prompt = JSON.stringify(node("decide").prompt_template);
   assert.doesNotMatch(prompt, /Reacquire short leases|Allowed actions:[^\n]*\blease\b/);
-  assert.throws(() => runNativeCode("manager", "guard", { context: "{}", decision: {
+  refused(() => runNativeCode("manager", "guard", { context: "{}", decision: {
     action: "lease", request_json: JSON.stringify({ action: "acquire", fence: 0 }), reason: "test" } }),
-    /Unsupported Manager action/);
+    /Unsupported (Manager )?action/);
 });
 test("v2 booklet server modules check Manager jobs through isLiveManagerJob", () => {
   // A job filter admitting only running/paused refuses every Run during the worker's
@@ -81,6 +81,7 @@ test("suite bindings match the actual Manager child-tool nodes", () => {
 });
 import { database } from "../../src/lib/server/mongo";
 import { adminAuth } from "../../src/lib/server/firebase";
+import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
 import { handleMcp } from "../../src/lib/server/mcp/handler";
 import { parseMcpConfig } from "../../src/lib/config/mcp";
 import { mcpLimitsSchema, type McpLimits } from "../../src/lib/contracts/mcp-limits";
@@ -88,6 +89,7 @@ import { bookletMcpTools } from "../../src/lib/server/booklets/mcp-tools";
 import { bookletMcpToolsV2 } from "../../src/lib/server/booklets/mcp-tools-v2";
 import { bookletTransfers } from "../../src/lib/server/booklets/mcp-transfers";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
+import { reconcileBookletWorkV2 } from "../../src/lib/server/booklets/reconcile-v2";
 import { bookletRepositoryV2 } from "../../src/lib/server/booklets/repository-v2";
 import { bookletRepository } from "../../src/lib/server/booklets/repository";
 import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
@@ -126,6 +128,14 @@ import {
   recordMeasurement,
 } from "../../src/lib/server/execution/measurements";
 import example from "../../docs/features/booklet-generation/model-document-example.json";
+
+// The Manager guard refuses either by failing its node or by emitting a `rejected` step with the reason.
+function refused(run: () => unknown, expected: RegExp) {
+  let out: unknown;
+  try { out = run(); } catch (error) { assert.match(String(error), expected); return; }
+  assert.equal((out as { action?: string }).action, "rejected");
+  assert.match(JSON.stringify(out), expected);
+}
 
 const serviceToken = "s".repeat(43),
   runToken = "r".repeat(43);
@@ -177,7 +187,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
     MONGODB_DATABASE: "booklet_mcp_test",
   });
   const auth = adminAuth();
-  t.mock.method(auth, "getUser", async () => ({
+  const getUser = t.mock.method(auth, "getUser", async () => ({
     disabled: false,
     emailVerified: true,
     tokensValidAfterTime: "1970-01-01",
@@ -1308,7 +1318,28 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         await assert.rejects(db.collection("bookletWorkflowPolicies").insertOne({
           ...bindingRow, _id: "duplicate-booklet-policy" as never,
         }), /E11000/); // The existing unique index prevents ambiguous policy selection.
+        clearWorkerAccountCache();
+        const accountChecks = getUser.mock.callCount();
         const facts = await successful("context", {});
+        // Indexed identities stay visible after lastResult changes (#64).
+        const indexed = await db.collection("bookletProductions").findOne({ _id: production._id as never });
+        assert.equal(facts.indexComplete, true);
+        assert.deepEqual(facts.index.map((subject: { id: string }) => subject.id),
+          indexed!.subjects.map((subject: { id: string }) => subject.id));
+        assert.deepEqual(Object.keys(facts.index[0]).sort(), ["artifacts", "id", "kind", "label", "pageRole"]);
+        // The handler's authorization is reused, and the account lookup is cached (#64).
+        assert.equal(getUser.mock.callCount() - accountChecks, 1);
+        await successful("context", {});
+        assert.equal(getUser.mock.callCount() - accountChecks, 1);
+        // Each context section reports its time, so a timed-out call shows the section still running.
+        const phaseNames: string[] = [];
+        const contextTool = bookletMcpToolsV2.find((tool) => tool.name === "booklet_context_v2")!;
+        await contextTool.run({ runContext: v2Token, request: "{}" }, {
+          clientId: "fixture", appName: "fixture", requestId: "phase-check", signal: new AbortController().signal,
+          phase: (name, ms) => { assert.ok(ms >= 0); phaseNames.push(name); },
+        });
+        // suiteRead and boundsEvents are parts of suite and bounds, recorded first.
+        assert.deepEqual(phaseNames, ["scope", "suiteRead", "suite", "facts", "preflight", "corrections", "review", "usage", "costs", "boundsEvents", "bounds"]);
         assert.equal(facts.productionId, production._id);
         assert.equal(facts.fence, registered.fence);
         assert.equal(facts.usage.canDispatch, true);
@@ -1362,6 +1393,27 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const unrelated = { ...native("unrelated", "execution", "1000"), jobId: unrelatedId };
           await db.collection("aiUsage").insertMany([continued, unrelated]);
           assert.equal((await successful("context", {})).usage.costs.reportedSubtotal, "0.7");
+          // Totals stay exact to 18 decimal places across many rows (#64: summed in MongoDB).
+          const precise = Array.from({ length: 30 }, (_, i) =>
+            ({ ...native(`precise-${i}`, "node", "0.000000000000000001"), jobId: continuationId }));
+          const malformed = [
+            { ...native("malformed-text", "node", "1e-3"), jobId: continuationId },
+            { ...native("malformed-newline", "node", "1.5\n"), jobId: continuationId },
+            { ...native("malformed-number", "node", null), jobId: continuationId, cost: { amount: 0.5, currency: "USD", source: "provider" } },
+          ];
+          await db.collection("aiUsage").deleteOne({ _id: continued._id });
+          await db.collection("aiUsage").insertMany([...precise, ...malformed]);
+          costs = (await successful("context", {})).usage.costs;
+          assert.equal(costs.reportedSubtotal, "0.30000000000000003");
+          assert.equal(costs.unknownNativeRecords, 4);
+          await db.collection("aiUsage").deleteMany({ _id: { $in: [...precise, ...malformed].map((row) => row._id) } });
+          // Totals beyond the 64-bit range stay exact and over the ceiling instead of failing context.
+          const huge = { ...native("huge", "node", "100000000000000000000.5"), jobId: continuationId };
+          await db.collection("aiUsage").insertOne(huge);
+          costs = (await successful("context", {})).usage.costs;
+          assert.equal(costs.reportedSubtotal, "100000000000000000000.8");
+          assert.equal(costs.overCeiling, true);
+          await db.collection("aiUsage").deleteOne({ _id: huge._id });
           await db.collection("aiUsage").deleteMany({ _id: { $in: [continued._id, unrelated._id] } });
           await db.collection("aiJobs").deleteMany({ _id: { $in: [continuationId, unrelatedId] as never[] } });
           await db.collection("aiUsage").deleteMany({ _id: { $in: [...rows, foreign, other].map((row) => row._id) } });
@@ -1406,6 +1458,32 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           await db.collection("bookletProductions").updateOne({ _id: production._id as never }, { $set: {
             "creativeConfigSnapshot.execution.maxElapsedSeconds": production.creativeConfigSnapshot.execution.maxElapsedSeconds,
           } });
+          await db.collection("aiUsage").deleteMany({ _id: { $in: usage.map((row) => row._id) } });
+        });
+        await t.test("native execution bounds count steps with invalid elapsed times but add no time", async () => {
+          const before = (await successful("context", {})).usage.execution;
+          assert.equal(before.reportedElapsedMs, null);
+          const rows = [
+            { _id: "invalid-negative" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: "node-a", elapsedMs: -5 } },
+            { _id: "invalid-text" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: "node-b", elapsedMs: "slow" } },
+            { _id: "valid-b" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: "node-b", elapsedMs: 40 } },
+            { _id: "invalid-infinite" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: "node-b", elapsedMs: Infinity } },
+            { _id: "invalid-nan" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", id: "node-a", elapsedMs: NaN } },
+            // A stage without a node ID still counts once.
+            { _id: "missing-id" as never, uid: "owner", jobId: "run-v2", logicalId: "logical-v2", event: { type: "stage", elapsedMs: 7 } },
+          ];
+          await db.collection("runEvents").insertMany(rows);
+          // Node usage for an existing step adds no step; for a new one it does.
+          const usage = [
+            { _id: "invalid-usage-a" as never, uid: "owner", jobId: "run-v2", id: "node-a", scope: "node", elapsedMs: null, cost: null },
+            { _id: "invalid-usage-c" as never, uid: "owner", jobId: "run-v2", id: "node-c", scope: "node", elapsedMs: -1, cost: null },
+          ];
+          await db.collection("aiUsage").insertMany(usage);
+          const after = (await successful("context", {})).usage.execution;
+          assert.equal(after.steps, before.steps + 4);
+          // Only the valid 40 ms counts; invalid and infinite times add nothing.
+          assert.equal(after.reportedElapsedMs, 40);
+          await db.collection("runEvents").deleteMany({ _id: { $in: rows.map((row) => row._id) } });
           await db.collection("aiUsage").deleteMany({ _id: { $in: usage.map((row) => row._id) } });
         });
         assert.equal(facts.work[0].callId, "call-v2");
@@ -1888,6 +1966,11 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               fence: before!.fenceCounter + 1,
             });
             assert.deepEqual(await successful("index", request), indexed);
+            // A newly indexed artifact has no revision yet, so only context.index shows it (#64).
+            const listed = (await successful("context", {})).index;
+            const pageEntry = listed.find((subject: { id: string }) => subject.id === "page-v2");
+            assert.deepEqual(pageEntry.artifacts, [{ id: "page-spec-v2", kind: spec.kind,
+              currentRevisionId: null, acceptedRevisionId: null }]);
             const added = await db
               .collection("bookletProductions")
               .findOne({ _id: production._id as never });
@@ -1984,14 +2067,14 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           assert.deepEqual(await successful("begin_work", dispatchRequest), allowed);
           assert.equal((await invoke("begin_work", { ...dispatchRequest, fence: allowed.fence })).isError, true);
           // An unknown call is never dispatched: it can only become a new registration.
-          assert.throws(() => runCode("guard", { context: JSON.stringify(initial), decision: { action: "manuscript",
+          refused(() => runCode("guard", { context: JSON.stringify(initial), decision: { action: "manuscript",
             request_json: JSON.stringify({ ...childRequest, callId: "invented-retry" }), reason: "Do not replay" } }), /registration\.targets/);
           assert.equal(runCode("guard", { context: JSON.stringify(initial), decision: { action: "manuscript",
             request_json: JSON.stringify({ ...childRequest, callId: "invented-retry", registration: { targets: ["story-v2"] } }),
             reason: "Register instead" } }).action, "begin_work");
           const dispatched = await successful("context", {});
-          assert.throws(() => runCode("guard", { context: JSON.stringify(dispatched), decision: { action: "manuscript",
-            request_json: JSON.stringify(childRequest), reason: "Lost dispatch reply must not replay" } }), /already dispatched/);
+          refused(() => runCode("guard", { context: JSON.stringify(dispatched), decision: { action: "manuscript",
+            request_json: JSON.stringify(childRequest), reason: "Lost dispatch reply must not replay" } }), /already (dispatched|exists)/);
           await db.collection("aiJobs").updateOne({ _id: "run-v2" as never }, { $set: {
             "run.orchestrator.workflowId": workflowId, execution: null, runId: null, taskId: null,
             lease: "fixture-worker", leaseUntil: new Date(Date.now() + 180000), capability: "booklet-fixture",
@@ -2066,8 +2149,17 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           assert.equal((await invoke("save_revision", { ...request, content: { ...request.content, proposalIndex: 1 } })).isError, true);
           const saved = await successful("save_revision", request);
           assert.deepEqual(await successful("save_revision", request), saved);
-          assert.equal((await successful("save_revision", { ...request, content: { transferId: transfer.transferId },
-            mutationKey: "same-proposal-via-transfer", fence: saved.fence })).revisionId, saved.revisionId);
+          const viaTransfer = await successful("save_revision", { ...request, content: { transferId: transfer.transferId },
+            mutationKey: "same-proposal-via-transfer", fence: saved.fence });
+          assert.equal(viaTransfer.revisionId, saved.revisionId);
+          // By reference alone: the app takes proposal, sources, evidence and key from the retained work (#64).
+          const wrongArtifact = await invoke("save_revision", { artifactId: "page-spec-v2", content: { callId: "call-v2" }, fence: viaTransfer.fence });
+          assert.equal(wrongArtifact.isError, true);
+          const byCall = { artifactId: "story-v2", content: { callId: "call-v2" }, fence: viaTransfer.fence };
+          const viaCall = await successful("save_revision", byCall);
+          assert.equal(viaCall.revisionId, saved.revisionId);
+          assert.deepEqual(await successful("save_revision", byCall), viaCall);
+          assert.equal((await invoke("save_revision", { artifactId: "story-v2", content: { kind: "manuscript", units: [] }, fence: viaCall.fence })).isError, true);
           assert.equal(saved.contentHash, fingerprint(content));
           const stored = await db.collection("bookletRevisions").findOne({ _id: saved.revisionId as never });
           assert.deepEqual(stored!.content, content);
@@ -2371,6 +2463,121 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           assert.equal(runNativeCode("manager", "guard", { context: JSON.stringify(inherited), decision: { action: "record_acceptance",
             request_json: JSON.stringify({ ...request, revisionId: linked.revisionId, sources: [sources[1]], fence: inherited.fence }),
             reason: "Reuse unchanged content after assessing its replacement context" } }).action, "record_acceptance");
+        });
+        await t.test("the app derives what the Manager model cannot copy reliably, and failed specialist steps end", async () => {
+          const before = await db.collection("bookletProductions").findOne({ _id: production._id as never });
+          const artifact = before!.subjects.find((subject: { id: string }) => subject.id === "book-subject").artifacts
+            .find((item: { id: string }) => item.id === "story-v2");
+          const revision = (await db.collection("bookletRevisions").findOne({ _id: artifact.currentRevisionId }))!;
+          const source = { artifactId: "story-v2", revisionId: revision._id, contentHash: revision.contentHash };
+          const parent = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run-v2" }))!;
+          // Registration fills references, constraints and a review's targets.
+          const review = (callId: string) => ({ contractVersion: 2, invocationId: callId, callId, service: "quality-reviewer",
+            operation: "text", intent: "create", items: [{ itemId: callId + "-item", input: {
+              targetIds: ["story-v2"], targetHash: source.contentHash, referencePositions: [] } }], sources: [source] });
+          let facts = await successful("context", {});
+          const registered = await successful("begin_work", { action: "register", childRequest: review("derived-review"), fence: facts.fence });
+          assert.deepEqual(registered.childRequest.references, []);
+          assert.deepEqual(registered.childRequest.constraints, {});
+          assert.equal(registered.requestHash, fingerprint(registered.childRequest));
+          const derived = (await db.collection("bookletWork").findOne({ productionId: production._id, callId: "derived-review" }))!;
+          assert.deepEqual(derived.targetIds, ["story-v2"]);
+          const mismatch = await invoke("begin_work", { action: "register", childRequest: review("mismatched-review"),
+            targets: ["page-spec-v2"], fence: registered.fence });
+          assert.match(JSON.stringify(mismatch.content), /items\[\]\.input\.targetIds/);
+          const dispatched = await successful("begin_work", { action: "dispatch", callId: "derived-review",
+            requestHash: registered.requestHash, fence: registered.fence });
+          // A brief context returns only what the workflow needs after an action.
+          const pendingState = { expectedVersion: (await successful("context", {})).checkpointVersion, fence: dispatched.fence,
+            state: { pending: { action: "quality-reviewer", callId: "derived-review" } } };
+          const marked = await successful("checkpoint", pendingState);
+          const briefPhases: string[] = [];
+          const briefTool = bookletMcpToolsV2.find((tool) => tool.name === "booklet_context_v2")!;
+          const brief = (await briefTool.run({ runContext: v2Token, request: JSON.stringify({ aiModeProtocol: 1, brief: true }) }, {
+            clientId: "fixture", appName: "fixture", requestId: "brief-check", signal: new AbortController().signal,
+            phase: (name) => { briefPhases.push(name); },
+          }) as { result: Record<string, unknown> & { work: { callId: string; status: string }[] } }).result;
+          assert.deepEqual(briefPhases, ["scope"]);
+          assert.deepEqual(Object.keys(brief).sort(), ["brief", "checkpoint", "checkpointVersion", "fence", "productionId", "state", "version", "work"]);
+          assert.equal(brief.checkpointVersion, marked.checkpointVersion);
+          assert.equal(brief.fence, marked.fence);
+          assert.deepEqual(brief.work.map((row) => [row.callId, row.status]), [["derived-review", "dispatching"]]);
+          // record_assessment by reference loads the retained proposal and its execution.
+          const template = (await db.collection("bookletWork").findOne({ productionId: production._id, callId: "review-gateway" }))!;
+          const proposal = { ...template.resultPayload.items[0].proposals[0],
+            content: { ...template.resultPayload.items[0].proposals[0].content, targetHash: source.contentHash,
+              sources: [source] } };
+          const result = { ...template.resultPayload, invocationId: "derived-review", callId: "derived-review",
+            items: [{ ...template.resultPayload.items[0], itemId: "derived-review-item", proposals: [proposal] }] };
+          assert.equal((await invoke("record_assessment", { callId: "derived-review", fence: marked.fence })).isError, true);
+          const session = db.client.startSession();
+          try { await session.withTransaction(async () => observeBookletNodeV2(db, parent, {
+            runId: parent.runId!, id: "derived-review-execution", nodeId: "child-quality-reviewer", nodeType: "tool", status: "succeeded",
+            retryIndex: null, iterationId: null, loopId: null, outputs: { json: [{ result: JSON.stringify(result) }] },
+            outputsTruncated: false, error: null, executionMetadata: null,
+          }, session)); } finally { await session.endSession(); }
+          const assessed = await successful("record_assessment", { callId: "derived-review", fence: marked.fence });
+          assert.equal(assessed.complete, true);
+          const storedAssessment = (await db.collection("bookletAssessments").findOne({ _id: assessed.assessmentId as never }))!;
+          assert.deepEqual(storedAssessment.assessment, proposal.content);
+          assert.equal((await invoke("record_assessment", { callId: "call-v2", fence: assessed.fence })).isError, true);
+          // context resolves the review of a named revision whatever lastResult holds.
+          const focused = await successful("context", { reviewOf: revision._id });
+          assert.equal(focused.acceptanceReview.revisionId, revision._id);
+          // record_acceptance derives sources and the passing review as evidence.
+          const selection = (await db.collection("bookletProductions").findOne({ _id: production._id as never }))!.subjects;
+          const accepted = await successful("record_acceptance", { revisionId: revision._id, contentHash: revision.contentHash,
+            targetIds: ["story-v2"], assetIds: [], fence: focused.fence });
+          const acceptance = (await db.collection("bookletAcceptances").findOne({ _id: accepted.acceptanceId as never }))!;
+          assert.deepEqual(acceptance.evidenceIds, [assessed.assessmentId]);
+          // A specialist step that ended in an error is recorded as failed, with its reason, through reconciliation.
+          facts = await successful("context", {});
+          const failing = { ...review("failing-review"), constraints: { attempt: "failing" } };
+          const failingIntent = await successful("begin_work", { action: "register", childRequest: failing, fence: facts.fence });
+          await successful("begin_work", { action: "dispatch", callId: "failing-review",
+            requestHash: failingIntent.requestHash, fence: failingIntent.fence });
+          const execution = { runId: parent.runId!, workflowId: parent.run!.orchestrator.workflowId!, status: "succeeded" as const,
+            outputs: null, usage: { scope: "execution" as const, id: parent.runId!, inputTokens: null, outputTokens: null,
+              totalTokens: null, cost: null, elapsedMs: null } };
+          const failedNode = { runId: parent.runId!, id: "failing-review-execution", nodeId: "child-quality-reviewer", nodeType: "tool",
+            status: "exception", retryIndex: null, iterationId: null, loopId: null, outputs: null, outputsTruncated: false,
+            error: "Failed to invoke tool: Traceback (most recent call last):\n  File \"/var/sandbox/tmp/x.py\", line 35\nValueError: Operation content incomplete https://files.invalid/signed?token=secret\nerror: exit status 255\n",
+            executionMetadata: null };
+          const reconciled = await reconcileBookletWorkV2(db, { uid: "owner", authTime: 1 }, production._id, "failing-review",
+            AbortSignal.timeout(5000), { execution: async () => ({ kind: "ok", value: execution }),
+              trace: async () => [{ type: "node-observation", node: failedNode }] });
+          assert.equal(reconciled.status, "failed");
+          assert.equal(reconciled.retryable, true);
+          assert.equal(reconciled.failureReason, "ValueError: Operation content incomplete [link]");
+          // Terminal: a later reconcile reads no provider.
+          const again = await reconcileBookletWorkV2(db, { uid: "owner", authTime: 1 }, production._id, "failing-review",
+            AbortSignal.timeout(5000), { execution: async () => { throw Error("Failed work must not be read again"); } });
+          assert.equal(again.status, "failed");
+          facts = await successful("context", {});
+          const failedFact = facts.work.find((row: { callId: string }) => row.callId === "failing-review");
+          assert.equal(failedFact.failureReason, reconciled.failureReason);
+          assert.equal(failedFact.retryable, true);
+          // The existing retry admission then accepts the same request under a new call.
+          const retry = { ...failing, callId: "failing-review-retry", invocationId: "failing-review-retry" };
+          const retried = await successful("begin_work", { action: "register", childRequest: retry,
+            retryOf: "failing-review", fence: facts.fence });
+          assert.equal(retried.status, "registered");
+          assert.equal((await db.collection("bookletWork").findOne({ productionId: production._id, callId: retry.callId }))!.retryOrdinal, 1);
+          // Reconciling the retry replays the same trace: the earlier failed step belongs to
+          // the first call and must neither throw nor fail the retry (#112 review).
+          await db.collection("bookletWork").updateOne({ productionId: production._id, callId: retry.callId },
+            { $set: { status: "dispatching" }, $unset: { retryNotBefore: "" } });
+          const replayed = await reconcileBookletWorkV2(db, { uid: "owner", authTime: 1 }, production._id, retry.callId,
+            AbortSignal.timeout(5000), { execution: async () => ({ kind: "ok", value: execution }),
+              trace: async () => [{ type: "node-observation", node: failedNode }] });
+          assert.equal(replayed.status, "dispatching");
+          assert.equal(replayed.failureReason, undefined);
+          // Leave later tests the state they expect.
+          await db.collection("bookletWork").deleteMany({ productionId: production._id,
+            callId: { $in: ["derived-review", "failing-review", "failing-review-retry"] } });
+          await db.collection("bookletAssessments").deleteOne({ _id: assessed.assessmentId as never });
+          await db.collection("bookletAcceptances").deleteOne({ _id: accepted.acceptanceId as never });
+          await db.collection("bookletProductions").updateOne({ _id: production._id as never }, { $set: { subjects: selection } });
         });
         await t.test("conversational turns bind their targets and retained images", async () => {
           const initial = await successful("context", {});
@@ -2834,9 +3041,13 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           process.env.DIFY_MODE = "live";
           process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
           try {
-            const original = await successful("retain_original", originalRequest);
+            // The observed file is stored with the work: the Manager need not copy its signed link.
+            const byOutput = { callId: originalRequest.callId, outputKey: originalRequest.outputKey, fence: originalRequest.fence };
+            const original = await successful("retain_original", byOutput);
             assert.equal(original.asset.sha256, sha(bytes));
-            assert.deepEqual(await successful("retain_original", originalRequest), original);
+            assert.deepEqual(await successful("retain_original", byOutput), original);
+            const copied = await successful("retain_original", { ...originalRequest, fence: original.fence });
+            assert.deepEqual(copied.asset, original.asset);
             assert.equal(downloads, 1);
           } finally {
             globalThis.fetch = previousFetch;
@@ -3498,7 +3709,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           assert.equal(facts.manifestReview.covered.pages, 0); // Equal content under another source identity is insufficient.
           const guard = () => runNativeCode("manager", "guard", { context: JSON.stringify(facts), decision: {
             action: "complete", request_json: JSON.stringify({ manifestRevisionId: final.revisionId, fence: facts.fence }), reason: "Finish the selected book" } });
-          assert.throws(guard, /coverage incomplete/);
+          refused(guard, /coverage incomplete/);
           const assessed = await review(final.revisionId, "completion-final-review");
           const recorded = await db.collection("bookletAssessments").findOne({ _id: assessed.assessmentId as never });
           const newer = Array.from({ length: 9 }, (_, i) => ({ ...recorded!, _id: "completion-preview-" + i as never,
@@ -3837,7 +4048,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const partial = await ok("context", {});
           assert.equal(partial.manifestReview.covered.pages, 4);
           assert.equal(partial.manifestReview.required.pages, 5);
-          assert.throws(() => runNativeCode("manager", "guard", { context: JSON.stringify(partial), decision: { action: "complete",
+          refused(() => runNativeCode("manager", "guard", { context: JSON.stringify(partial), decision: { action: "complete",
             request_json: JSON.stringify({ manifestRevisionId: manifest.revisionId, fence: partial.fence }), reason: "Insufficient coverage" } }), /coverage incomplete/);
           await review(manifest, "whole_book", [manifest, pages[4]]);
           await accept(manifest);

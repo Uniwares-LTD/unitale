@@ -505,6 +505,10 @@ test("MCP official client: real HTTP, discovery, calls and concurrent permission
       }),
     );
     assert(serialized.includes('"toolName":"get_reference_document_v1"'));
+    // A finished call records its tool phase; a timed-out call has none for the unfinished part.
+    const tools = events as { event: string; outcome?: string; phases?: { run?: number } }[];
+    assert(tools.some((e) => e.event === "mcp-tool" && e.outcome === "succeeded" && typeof e.phases?.run === "number"));
+    assert(tools.some((e) => e.event === "mcp-tool" && e.outcome === "timeout" && e.phases?.run === undefined));
   } finally {
     await Promise.all(clients.map((c) => c.client.close()));
     server.closeAllConnections();
@@ -523,6 +527,15 @@ test("MCP diagnostic allowlist excludes headers, bodies and untrusted identifier
   });
   assert(!JSON.stringify(record).includes("secret"));
   assert(!("body" in record));
+  // Phase timings keep only known names and finite, non-negative milliseconds.
+  assert.deepEqual(
+    runtimeRecord("mcp-tool", {
+      phases: { authorize: 12.345, run: 3, scope: -1, bounds: 9000.04, secret: 5, tool: "x" },
+    }).phases,
+    { authorize: 12.3, bounds: 9000, run: 3 },
+  );
+  assert(!("phases" in runtimeRecord("mcp-tool", { phases: { run: Number.NaN } })));
+  assert(!("phases" in runtimeRecord("request", { phases: { run: 1 } })));
   assert(!("clientId" in runtimeRecord("request", { clientId: "dify" })));
 });
 

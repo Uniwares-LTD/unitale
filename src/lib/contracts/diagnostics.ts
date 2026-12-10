@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-// Content capabilities return stored user content and are never preselected.
+// Content capabilities return stored user content; every grant permits all.
 export const diagnosticCapabilities = {
   "capabilities.list": "metadata",
   "runtime.status": "metadata",
@@ -45,36 +45,23 @@ export const diagnosticCapabilitySchema = z.enum(
   ],
 );
 
-export const grantDurations = {
-  "15m": 15 * 60,
-  "1h": 3600,
-  "4h": 4 * 3600,
-  "24h": 24 * 3600,
-  "7d": 7 * 24 * 3600,
-  "30d": 30 * 24 * 3600,
-} as const;
-export const MAX_ACTIVE_GRANTS = 20;
-export const PHRASE_MIN_BYTES = 24;
-export const PHRASE_MAX_BYTES = 256;
-
-export const grantCreateSchema = z.strictObject({
-  duration: z.enum(["15m", "1h", "4h", "24h", "7d", "30d"]),
-  capabilities: z
-    .array(diagnosticCapabilitySchema)
-    .min(1)
-    .max(diagnosticCapabilityNames.length)
-    .refine((values) => new Set(values).size === values.length),
-});
+// One permanent, full-access grant per issuing administrator (#91). It is
+// valid until revoked; creating another replaces the issuer's previous grant.
+export const grantIdPattern = /^[A-Za-z0-9_-]{22}$/;
 export const grantRevokeSchema = z.strictObject({
-  id: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
+  id: z.string().regex(grantIdPattern),
 });
 export const grantViewSchema = z.strictObject({
   id: z.string(),
-  capabilities: z.array(diagnosticCapabilitySchema),
-  issuedAt: z.iso.datetime(),
-  expiresAt: z.iso.datetime(),
+  issuerUid: z.string(),
+  issuerEmail: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+  lastUsedAt: z.iso.datetime().nullable(),
+  mine: z.boolean(),
 });
-export const grantCreatedSchema = grantViewSchema.extend({
+export const grantCreatedSchema = z.strictObject({
+  id: z.string(),
+  createdAt: z.iso.datetime(),
   credential: z.string().regex(/^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/),
   endpoint: z.url(),
 });
@@ -82,7 +69,6 @@ export type GrantCreated = z.infer<typeof grantCreatedSchema>;
 export type GrantView = z.infer<typeof grantViewSchema>;
 export const grantListSchema = z.strictObject({
   grants: z.array(grantViewSchema),
-  limit: z.number().int(),
 });
 export const diagnosticRequestSchema = z.strictObject({
   capability: z.string().max(64),

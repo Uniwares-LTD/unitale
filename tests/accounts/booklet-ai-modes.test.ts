@@ -45,6 +45,7 @@ import {
   grantCredits,
 } from "../../src/lib/server/store/credits";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
+import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
 import example from "../../docs/features/booklet-generation/model-document-example.json";
 
 const owner = "owner";
@@ -212,12 +213,16 @@ test("the Manager skips the specialist only when the app says the step is simula
       ([id]) => id === "simulated-result",
     ),
   );
-  // Both context reads and every dispatch announce the protocol.
-  for (const id of ["context", "after-context"])
+  // Both context reads and every dispatch announce the protocol. The read after an
+  // action asks only for the checkpoint, fence and pending work (#64).
+  for (const [id, request] of [
+    ["context", '{"aiModeProtocol":1}'],
+    ["after-context", '{"aiModeProtocol":1,"brief":true}'],
+  ])
     assert.equal(
       (node(id).tool_parameters as { request: { value: string } }).request
         .value,
-      '{"aiModeProtocol":1}',
+      request,
     );
   assert.match(String(node("guard").code), /"aiModeProtocol": 1\}\)/);
 
@@ -659,6 +664,8 @@ test("the same journey works in all four modes through the real tools", async (t
     run: () => Promise<T>,
   ) => {
     environmentAfterSignIn = value;
+    // The switch happens in the account lookup, which is otherwise cached.
+    clearWorkerAccountCache();
     try {
       return await run();
     } finally {

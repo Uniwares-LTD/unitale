@@ -73,6 +73,8 @@ workflow:
                 if r.get("intent") not in ("create", "revise") or not r.get("invocationId") or not r.get("callId"):
                     raise ValueError("Invocation identity and intent required")
                 items = r.get("items", [])
+                if not isinstance(items, list) or any(not isinstance(i, dict) or not i.get("itemId") for i in items):
+                    raise ValueError("Request items must be objects with an itemId")
                 ids = [i["itemId"] for i in items]
                 if not 1 <= len(ids) <= 16 or len(set(ids)) != len(ids):
                     raise ValueError("Unique explicit item scope required; maximum batch 16")
@@ -94,7 +96,7 @@ workflow:
                     if ref.get("bytes", 0) > 8388608:
                         raise ValueError("Original capacity exceeded")
                 for s in r.get("sources", []):
-                    if not all(s.get(k) for k in ("artifactId", "revisionId", "contentHash")) or "content" not in s:
+                    if not isinstance(s, dict) or not all(s.get(k) for k in ("artifactId", "revisionId", "contentHash")) or "content" not in s:
                         raise ValueError("Immutable source and content required")
                 for item in items:
                     data = item["input"]
@@ -174,8 +176,14 @@ workflow:
                 For revise, change only the explicit target and feedback scope, preserving unrelated baseline facts. Advisory preferences alone do not authorize repeated regeneration.
                 Return exactly one result item for each requested itemId. Missing facts return needs_input and limitations. Never put null inside required text or arrays.
                 Independently evaluate only the exact supplied targets, source tuples and criteria. Record inspected coverage precisely. A confirmed defect requires concrete source evidence; distinguish advisory preference and uncertainty. Finding evidenceIds must identify a supplied source artifact/revision, an actual ID within its content, or an attached original asset; never invent evidence IDs. Use pass only with complete required coverage and no confirmed or uncertain findings; use repair only for confirmed defects, inconclusive for missing evidence, blocked for an explicit constraint that prevents assessment. Do not claim unseen content, pixels, history, cost or persisted state. Text/specification review checks established facts, source scope, exact lettering and explicit no-text. Correction review compares before/after targets against the supplied original findings and also checks regressions. Do not approve, revise, regenerate or request another call. Workflow code supplies assessment/publication/call identities and source bindings; only return the assessment content. Image-request review evaluates the supplied final assembled prompt, exact lettering/style, ordered reference manifest and meaningful settings against its source specifications. Bind the assessment to the exact prepared request hash; do not substitute a specification-only review or claim generated pixels. For visual modes, orderedPixelInputs maps zero-based attachment positions to original asset hashes and source identities; only those attached originals are visible. Image review compares the generated original to its exact assembled request and sources. Whole-book review evaluates only the supplied at-most-four-page window and specified continuity pairs; never infer unseen pages or aggregate global coverage. Correction review must inspect both supplied before and after originals for the original findings and regressions. Include only inspected pixels and criteria in coverage; unreadable or ambiguous content is inconclusive, never a fabricated pass.
-                Return identified items with one assessment proposal each. Its content has coverage {targetIds, referencePositions}, findings [{id, criterion, classification, targetId, expected, observed, correction}], disposition, limitations. Targets and zero-based reference positions must equal the explicit requested scope, in order.
-                coverage.continuityPairs must enumerate the exact requested comparisons, without implying inspection of unseen pages.
+                Output contract, checked by workflow code; an item that breaks a rule is returned as failed, so follow it exactly.
+                Return items with itemId, status, proposals and limitations. An assessment item is always status succeeded with exactly one proposal, also when the disposition is inconclusive or blocked: report missing evidence there, not as needs_input.
+                The proposal has kind "assessment", subjectId the first of item.input.targetIds, and content: the assessment object as one JSON-encoded string.
+                content {coverage, findings, disposition, limitations} for every operation (text, specification, image_request, image, whole_book, correction):
+                coverage is {targetIds, referencePositions, continuityPairs}: targetIds and zero-based referencePositions equal item.input.targetIds and item.input.referencePositions exactly, in order ([] when the request has none); continuityPairs equals item.input.continuityPairs exactly and is omitted or [] when the request has none, without implying inspection of unseen pages.
+                disposition is exactly one of "pass", "repair", "inconclusive", "blocked". limitations is an array of strings. A pass has an empty limitations array and no finding other than advisory ones: any limitation or uncertain finding means inconclusive. repair has at least one confirmed finding.
+                findings is an array (empty when there are none) of {id, criterion, classification, targetId, expected, observed, correction, evidenceIds}: id, criterion, expected and observed are non-empty strings and ids are unique; classification is exactly "confirmed", "advisory" or "uncertain"; targetId is one of coverage.targetIds, while IDs inside a target's content (units, texts, panels, pages) go in evidenceIds; correction is a string and is omitted, never null, when you have none.
+                Every id you author is a string of 1-128 letters, digits, "_", ".", ":" or "-" that starts with a letter or digit, for example "finding-1". Omit an optional field instead of writing null.
             - id: input
               role: user
               text: "{{#validate.request#}}"
@@ -246,8 +254,96 @@ workflow:
           selected: false
           code_language: python3
           code: |
-            REQUIRED = {"text":["coverage","findings","disposition","limitations"],"specification":["coverage","findings","disposition","limitations"],"image_request":["coverage","findings","disposition","limitations"],"image":["coverage","findings","disposition","limitations"],"whole_book":["coverage","findings","disposition","limitations"],"correction":["coverage","findings","disposition","limitations"]}
-            import json
+            KINDS = {"text":["assessment"],"specification":["assessment"],"image_request":["assessment"],"image":["assessment"],"whole_book":["assessment"],"correction":["assessment"]}
+            FIELDS = {"assessment":["coverage","findings","disposition","limitations"]}
+            FINDING = ("id", "criterion", "targetId", "expected", "observed")
+            def shape(r, c):
+                need(isinstance(c["coverage"], dict), "assessment.coverage must be an object")
+                need(c["disposition"] in ("pass", "repair", "inconclusive", "blocked"), "disposition must be pass, repair, inconclusive or blocked")
+                string_list(c["limitations"], "assessment.limitations")
+                need(isinstance(c["findings"], list) and all(isinstance(f, dict) for f in c["findings"]), "assessment.findings must be an array of objects")
+                for finding in c["findings"]:
+                    drop_null(finding, "correction")
+                    need(finding.get("classification") in ("confirmed", "advisory", "uncertain"), "finding.classification must be confirmed, advisory or uncertain")
+                    need(all(isinstance(finding.get(k), str) and finding[k] for k in FINDING), "every finding needs non-empty id, criterion, targetId, expected and observed")
+                    need(is_id(finding["id"]), "finding.id must be a valid id string")
+                    need("correction" not in finding or isinstance(finding["correction"], str), "finding.correction must be a string, or be omitted")
+                need(len({f["id"] for f in c["findings"]}) == len(c["findings"]), "duplicate finding id")
+            def prepare(r):
+                return None
+            def identify(want, p):
+                # Workflow code supplies the assessment identity; the model's value is not needed.
+                if isinstance(p, dict):
+                    p["kind"] = "assessment"
+                    if not is_id(p.get("subjectId")):
+                        p["subjectId"] = want.get("targetId") or want["input"]["targetIds"][0]
+            def check(r, want, i, scope):
+                need(len(i["proposals"]) == 1, "return exactly one assessment per item")
+                assessment = i["proposals"][0]["content"]
+                coverage = assessment["coverage"]
+                wanted = want["input"]
+                targets = wanted["targetIds"]
+                positions = wanted.get("referencePositions", [])
+                need(coverage.get("targetIds") == targets and coverage.get("referencePositions") == positions, "coverage.targetIds and coverage.referencePositions must equal the requested scope, in order")
+                findings = assessment["findings"]
+                need(all(f["targetId"] in targets for f in findings), "finding.targetId must be one of coverage.targetIds; put inner IDs in evidenceIds")
+                need(assessment["disposition"] != "pass" or (not assessment["limitations"] and all(f["classification"] == "advisory" for f in findings)), "a pass needs an empty limitations array and only advisory findings; a limitation or an uncertain finding means inconclusive")
+                need(assessment["disposition"] != "repair" or any(f["classification"] == "confirmed" for f in findings), "repair requires a confirmed finding")
+                need(coverage.get("continuityPairs", []) == wanted.get("continuityPairs", []), "coverage.continuityPairs must equal the requested comparisons")
+                coverage["assetIds"] = [r["references"][p]["assetId"] for p in positions]
+                assessment["targetHash"] = wanted["targetHash"]
+                assessment["mode"] = r["operation"]
+                assessment["requestHash"] = wanted.get("prepared", {}).get("requestHash")
+                assessment["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
+            import json, re
+            ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+            class Contract(Exception):
+                # A rule the model's output broke. The item is returned as failed with the rule,
+                # instead of raising and ending the Manager's run (#64, child run c0296478).
+                pass
+            def need(ok, rule):
+                if not ok:
+                    raise Contract(rule)
+            def is_id(value):
+                return isinstance(value, str) and ID.fullmatch(value) is not None
+            def strings(content, keys, where):
+                for key in keys:
+                    need(isinstance(content.get(key), str), where + "." + key + " must be a string")
+            def string_list(value, where):
+                need(isinstance(value, list) and all(isinstance(x, str) for x in value), where + " must be an array of strings")
+            def unique_ids(rows, what):
+                need(isinstance(rows, list) and all(isinstance(x, dict) and is_id(x.get("id")) for x in rows), "every " + what + " needs a valid string id")
+                need(len({x["id"] for x in rows}) == len(rows), "duplicate " + what + " id")
+            def statements(value, where):
+                need(isinstance(value, list) and all(isinstance(x, str) or (isinstance(x, dict) and isinstance(x.get("statement"), str)) for x in value), where + " entries must be strings or {statement} objects")
+            def drop_null(row, key):
+                if isinstance(row, dict) and key in row and row[key] is None:
+                    del row[key]
+            def fail(item, rule):
+                item["status"] = "failed"
+                item["proposals"] = []
+                item["limitations"] = ["contract: " + str(rule)[:200]]
+            def decode(r, want, p):
+                need(isinstance(p, dict), "a proposal must be an object")
+                if isinstance(p.get("content"), str):
+                    try:
+                        p["content"] = json.loads(p["content"])
+                    except ValueError:
+                        raise Contract("proposal content must be one JSON object")
+                need(isinstance(p.get("content"), dict), "proposal content must be one JSON object")
+                need(isinstance(p.get("kind"), str) and p["kind"] in KINDS[r["operation"]], "proposal kind must be " + " or ".join(KINDS[r["operation"]]) + " for " + r["operation"])
+                need(is_id(p.get("subjectId")), "proposal.subjectId must be a valid subject ID")
+                kind = p["kind"]
+                if kind != "assessment":
+                    # An assessment is recorded exactly as packed and carries no kind of its own.
+                    need(p["content"].get("kind", kind) == kind, "content.kind differs from the proposal kind")
+                    p["content"]["kind"] = kind
+                missing = [k for k in FIELDS[kind] if k not in p["content"]]
+                need(not missing, kind + " content is missing " + ", ".join(missing))
+                if r["intent"] == "revise" and p["subjectId"] not in want.get("targetIds", [want.get("targetId")]):
+                    raise ValueError("Revision escaped target")
+                shape(r, p["content"])
+                p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
             def main(request, response):
                 r = json.loads(request)
                 value = response if isinstance(response, dict) else json.loads(response)
@@ -255,52 +351,26 @@ workflow:
                 expected = {i["itemId"]: i for i in r["items"]}
                 if len(items) != len(expected) or {i.get("itemId") for i in items} != set(expected):
                     raise ValueError("Missing/duplicate/unrequested result item")
-                required = REQUIRED.get(r["operation"], [])
+                scope = prepare(r)
                 for i in items:
                     if i["status"] not in ("succeeded", "needs_input", "failed"):
                         raise ValueError("Unsupported item status")
-                    proposals = i.get("proposals", [])
-                    if (i["status"] == "succeeded") != bool(proposals):
-                        raise ValueError("Success requires proposals; failed/missing input cannot invent proposals")
-                    for p in proposals:
-                        if isinstance(p.get("content"), str):
-                            p["content"] = json.loads(p["content"])
-                        if not p.get("kind") or not p.get("subjectId") or not isinstance(p.get("content"), dict):
-                            raise ValueError("Typed identified content required")
-                        if any(k not in p["content"] for k in required):
-                            raise ValueError("Operation content incomplete")
-                        if r["intent"] == "revise" and p["subjectId"] != expected[i["itemId"]]["targetId"]:
-                            raise ValueError("Revision escaped target")
-                        p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
-                for i in items:
                     if i["status"] != "succeeded":
+                        # Only a succeeded item carries proposals; keep the model's own explanation.
+                        if i.get("proposals"):
+                            i["limitations"] = [x for x in (i.get("limitations") or []) if isinstance(x, str)] + ["contract: proposals ignored because the item status is " + i["status"]]
+                        i["proposals"] = []
                         continue
-                    expected_scope = expected[i["itemId"]]["input"]
-                    if len(i["proposals"]) != 1:
-                        raise ValueError("One scoped assessment per item")
-                    assessment = i["proposals"][0]["content"]
-                    coverage = assessment["coverage"]
-                    targets = expected_scope["targetIds"]
-                    positions = expected_scope.get("referencePositions", [])
-                    if coverage["targetIds"] != targets or coverage["referencePositions"] != positions:
-                        raise ValueError("Assessment omitted or invented inspected coverage")
-                    findings = assessment["findings"]
-                    if assessment["disposition"] not in ("pass", "repair", "inconclusive", "blocked"):
-                        raise ValueError("Invalid assessment disposition")
-                    for finding in findings:
-                        if finding.get("classification") not in ("confirmed", "advisory", "uncertain") or not all(finding.get(k) for k in ("id", "criterion", "targetId", "expected", "observed")) or finding["targetId"] not in targets:
-                            raise ValueError("Finding requires scoped evidence and classification")
-                    if assessment["disposition"] == "pass" and (assessment["limitations"] or any(f["classification"] != "advisory" for f in findings)):
-                        raise ValueError("Incomplete or uncertain evidence cannot pass")
-                    if assessment["disposition"] == "repair" and not any(f["classification"] == "confirmed" for f in findings):
-                        raise ValueError("Repair requires a confirmed defect")
-                    if coverage.get("continuityPairs", []) != expected_scope.get("continuityPairs", []):
-                        raise ValueError("Continuity comparison coverage incomplete")
-                    coverage["assetIds"] = [r["references"][p]["assetId"] for p in positions]
-                    assessment["targetHash"] = expected_scope["targetHash"]
-                    assessment["mode"] = r["operation"]
-                    assessment["requestHash"] = expected_scope.get("prepared", {}).get("requestHash")
-                    assessment["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
+                    try:
+                        need(isinstance(i.get("proposals"), list) and i["proposals"], "a succeeded item needs at least one proposal")
+                        for p in i["proposals"]:
+                            identify(expected[i["itemId"]], p)
+                            decode(r, expected[i["itemId"]], p)
+                        check(r, expected[i["itemId"]], i, scope)
+                    except Contract as broken:
+                        fail(i, broken)
+                    except (KeyError, TypeError, AttributeError, IndexError) as broken:
+                        fail(i, "malformed content (" + type(broken).__name__ + ": " + str(broken) + ")")
                 statuses = [i["status"] for i in items]
                 status = "succeeded" if all(s == "succeeded" for s in statuses) else ("partial" if "succeeded" in statuses else ("failed" if all(s == "failed" for s in statuses) else "needs_input"))
                 return {"result": json.dumps({"contractVersion": 2, "invocationId": r["invocationId"], "callId": r["callId"], "service": r["service"], "operation": r["operation"], "status": status, "items": items}, ensure_ascii=False)}

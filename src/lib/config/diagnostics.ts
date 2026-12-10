@@ -1,16 +1,9 @@
-import { rateConfig } from "./rate-limits";
-
 export type DiagnosticsConfig =
-  | { enabled: false }
-  | {
-      enabled: true;
-      environment: "local" | "staging";
-      redisUrl: string | null;
-    };
+  { enabled: false } | { enabled: true; environment: string };
 
 /**
- * Diagnostics is opt-in and never available in production. Local operation
- * without Redis is reported as unavailable instead of falling back to memory.
+ * Diagnostics is opt-in per environment, production included, and off unless
+ * DIAGNOSTICS_ENABLED is "true". It needs only MongoDB.
  */
 export function parseDiagnosticsConfig(
   env: Record<string, string | undefined>,
@@ -19,8 +12,5 @@ export function parseDiagnosticsConfig(
   if (value === undefined || value === "" || value === "false")
     return { enabled: false };
   if (value !== "true") throw new Error("Invalid diagnostics enablement.");
-  const environment = env.APP_ENV ?? "local";
-  if (environment !== "local" && environment !== "staging")
-    throw new Error("Diagnostics is not permitted in this environment.");
-  return { enabled: true, environment, redisUrl: rateConfig(env).url };
+  return { enabled: true, environment: env.APP_ENV ?? "local" };
 }

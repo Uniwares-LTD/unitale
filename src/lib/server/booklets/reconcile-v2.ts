@@ -63,12 +63,15 @@ export async function reconcileBookletWorkV2(
     document: { kind: "work", id: row.callId },
     readFailure: readFailure ?? null,
     retryAfterMs: retryAfterMs ?? null,
+    ...(row.failureReason ? { failureReason: row.failureReason } : {}),
     ...(reason ? { reconciliation: reason } : {}),
   });
+  // Failed work is terminal with or without a returned result: the observer
+  // records a specialist step that ended in an error without one.
   const known =
     before.status === "registered" ||
-    (before.resultPayload !== undefined &&
-      ["succeeded", "failed"].includes(before.status));
+    before.status === "failed" ||
+    (before.resultPayload !== undefined && before.status === "succeeded");
   if (known && !readback.executionLocator) return summary(before);
   const jobs = db.collection<AiJob>("aiJobs");
   const parent = await jobs.findOne({
@@ -277,8 +280,9 @@ export async function reconcileOneBookletWorkV2(
         { ...readback, leaseId },
       );
       resolved =
-        result.resultAvailable &&
-        ["succeeded", "partial", "failed"].includes(result.status);
+        result.status === "failed" ||
+        (result.resultAvailable &&
+          ["succeeded", "partial"].includes(result.status));
       reason =
         result.reconciliation ??
         (resolved ? "result_retained" : "child_result_pending");

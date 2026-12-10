@@ -57,5 +57,38 @@ function safeMcpFields(fields: Record<string, unknown>) {
     )
       ? { outcome: String(fields.outcome) }
       : {}),
+    ...mcpPhases(fields.phases),
   };
 }
+
+/** Milliseconds per known phase of one MCP tool call; anything else is dropped. */
+function mcpPhases(value: unknown): { phases?: McpPhases } {
+  if (value === null || typeof value !== "object") return {};
+  const phases: McpPhases = {};
+  for (const name of mcpPhaseNames) {
+    const ms = (value as Record<string, unknown>)[name];
+    if (typeof ms === "number" && Number.isFinite(ms) && ms >= 0)
+      phases[name] = Math.round(ms * 10) / 10;
+  }
+  return Object.keys(phases).length ? { phases } : {};
+}
+// "suite" … "bounds" are booklet context sections, recorded as each one ends (#64).
+// "suiteRead" (the policy read) is part of "suite"; "boundsEvents" (the stage-event
+// read) is part of "bounds".
+const mcpPhaseNames = [
+  "authorize",
+  "scope",
+  "suiteRead",
+  "suite",
+  "facts",
+  "preflight",
+  "corrections",
+  "review",
+  "usage",
+  "costs",
+  "boundsEvents",
+  "bounds",
+  "run",
+] as const;
+export type McpPhaseName = (typeof mcpPhaseNames)[number];
+export type McpPhases = Partial<Record<McpPhaseName, number>>;
