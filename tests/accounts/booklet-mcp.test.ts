@@ -86,7 +86,7 @@ import { handleMcp } from "../../src/lib/server/mcp/handler";
 import { parseMcpConfig } from "../../src/lib/config/mcp";
 import { mcpLimitsSchema, type McpLimits } from "../../src/lib/contracts/mcp-limits";
 import { bookletMcpTools } from "../../src/lib/server/booklets/mcp-tools";
-import { bookletMcpToolsV2 } from "../../src/lib/server/booklets/mcp-tools-v2";
+import { bookletMcpToolsV2, briefResultWait } from "../../src/lib/server/booklets/mcp-tools-v2";
 import { bookletTransfers } from "../../src/lib/server/booklets/mcp-transfers";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
 import { reconcileBookletWorkV2 } from "../../src/lib/server/booklets/reconcile-v2";
@@ -2493,15 +2493,76 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const marked = await successful("checkpoint", pendingState);
           const briefPhases: string[] = [];
           const briefTool = bookletMcpToolsV2.find((tool) => tool.name === "booklet_context_v2")!;
-          const brief = (await briefTool.run({ runContext: v2Token, request: JSON.stringify({ aiModeProtocol: 1, brief: true }) }, {
-            clientId: "fixture", appName: "fixture", requestId: "brief-check", signal: new AbortController().signal,
-            phase: (name) => { briefPhases.push(name); },
-          }) as { result: Record<string, unknown> & { work: { callId: string; status: string }[] } }).result;
-          assert.deepEqual(briefPhases, ["scope"]);
-          assert.deepEqual(Object.keys(brief).sort(), ["brief", "checkpoint", "checkpointVersion", "fence", "productionId", "state", "version", "work"]);
-          assert.equal(brief.checkpointVersion, marked.checkpointVersion);
-          assert.equal(brief.fence, marked.fence);
-          assert.deepEqual(brief.work.map((row) => [row.callId, row.status]), [["derived-review", "dispatching"]]);
+          // The result is not recorded yet: the brief context polls, reads the provider once, waits
+          // its bound, then says so (#64: a fast specialist raced the worker's observation).
+          const wait = { ...briefResultWait };
+          const briefCall = async (requestId: string, signal = new AbortController().signal) => (await briefTool.run(
+            { runContext: v2Token, request: JSON.stringify({ aiModeProtocol: 1, brief: true }) },
+            { clientId: "fixture", appName: "fixture", requestId, signal, phase: (name) => { briefPhases.push(name); } },
+          ) as { result: Record<string, unknown> & { work: { callId: string; status: string; resultAvailable: boolean }[] } }).result;
+          const waitingRow = { productionId: production._id, callId: "derived-review" };
+          const unrecorded = (await db.collection("bookletWork").findOne(waitingRow))!;
+          try {
+            let readbacks = 0;
+            Object.assign(briefResultWait, { ms: 400, pollMs: 40, readbackAfterMs: 120,
+              readback: async (...args: unknown[]) => { readbacks += 1; assert.equal(args[3], "derived-review"); throw new Error("provider unavailable"); } });
+            const briefStarted = performance.now();
+            const brief = await briefCall("brief-check");
+            assert.ok(performance.now() - briefStarted >= 400, "waited for the result before answering");
+            assert.equal(readbacks, 1);
+            assert.deepEqual(briefPhases, ["scope", "resultWait"]);
+            assert.deepEqual(Object.keys(brief).sort(), ["brief", "checkpoint", "checkpointVersion", "fence", "productionId", "state", "version", "work"]);
+            assert.equal(brief.checkpointVersion, marked.checkpointVersion);
+            assert.equal(brief.fence, marked.fence);
+            assert.deepEqual(brief.work.map((row) => [row.callId, row.status, row.resultAvailable]), [["derived-review", "dispatching", false]]);
+            // A result the worker records during the wait is returned without a provider read.
+            Object.assign(briefResultWait, { ms: 5000, readbackAfterMs: 4000 });
+            readbacks = 0;
+            const recorded = setTimeout(() => void db.collection("bookletWork").updateOne(waitingRow,
+              { $set: { status: "succeeded", resultPayload: { placeholder: true } } }), 150);
+            const settled = await briefCall("brief-wait");
+            clearTimeout(recorded);
+            assert.deepEqual(settled.work.map((row) => [row.status, row.resultAvailable]), [["succeeded", true]]);
+            assert.equal(readbacks, 0);
+            await db.collection("bookletWork").replaceOne({ _id: unrecorded._id }, unrecorded);
+            // When the worker is not reading the Run, the provider read records the result.
+            Object.assign(briefResultWait, { ms: 5000, readbackAfterMs: 0, readback: async () => {
+              readbacks += 1;
+              await db.collection("bookletWork").updateOne(waitingRow, { $set: { status: "succeeded", resultPayload: { placeholder: true } } });
+            } });
+            const readBack = await briefCall("brief-readback");
+            assert.deepEqual([readbacks, readBack.work[0].status, readBack.work[0].resultAvailable], [1, "succeeded", true]);
+            await db.collection("bookletWork").replaceOne({ _id: unrecorded._id }, unrecorded);
+            // A provider read that never answers does not outlast the bound or hide the worker's result.
+            Object.assign(briefResultWait, { ms: 600, readbackAfterMs: 0, readback: () => { readbacks += 1; return new Promise<never>(() => {}); } });
+            const hungStarted = performance.now();
+            const hung = await briefCall("brief-hung");
+            assert.ok(performance.now() - hungStarted < 3000, "answered at its bound");
+            assert.equal(hung.work[0].status, "dispatching");
+            Object.assign(briefResultWait, { ms: 5000 });
+            const late = setTimeout(() => void db.collection("bookletWork").updateOne(waitingRow,
+              { $set: { status: "succeeded", resultPayload: { placeholder: true } } }), 200);
+            const seen = await briefCall("brief-hung-recorded");
+            clearTimeout(late);
+            assert.equal(seen.work[0].resultAvailable, true);
+            await db.collection("bookletWork").replaceOne({ _id: unrecorded._id }, unrecorded);
+            // Another action's pending call does not wait, and an aborted request stops waiting.
+            readbacks = 0;
+            await db.collection("bookletProductions").updateOne({ _id: production._id as never }, { $set: { "checkpoint.pending.action": "reconcile_work" } });
+            const idleStarted = performance.now();
+            await briefCall("brief-other-action");
+            assert.ok(performance.now() - idleStarted < 2000 && readbacks === 0);
+            await db.collection("bookletProductions").updateOne({ _id: production._id as never }, { $set: { "checkpoint.pending.action": "quality-reviewer" } });
+            Object.assign(briefResultWait, { ms: 5000, readbackAfterMs: 4000 });
+            const aborting = new AbortController();
+            setTimeout(() => aborting.abort(), 150);
+            const abortStarted = performance.now();
+            await assert.rejects(briefCall("brief-abort", aborting.signal));
+            assert.ok(performance.now() - abortStarted < 2000, "stopped waiting when the request was aborted");
+          } finally {
+            Object.assign(briefResultWait, wait);
+            await db.collection("bookletWork").replaceOne({ _id: unrecorded._id }, unrecorded);
+          }
           // record_assessment by reference loads the retained proposal and its execution.
           const template = (await db.collection("bookletWork").findOne({ productionId: production._id, callId: "review-gateway" }))!;
           const proposal = { ...template.resultPayload.items[0].proposals[0],
