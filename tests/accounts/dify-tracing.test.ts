@@ -23,6 +23,8 @@ test("terminal tracing reads only the accepted app/Run and discards provider inp
       );
       assert.equal(options?.management, true);
       assert.equal(options?.body, undefined);
+      // A long Manager Run's node list is several MiB; the default 1 MiB would refuse it (#64).
+      assert.equal(options?.maxBytes, 32 * 1024 * 1024);
       return {
         data: [
           {

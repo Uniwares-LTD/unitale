@@ -1407,9 +1407,9 @@ export function createBookletMcpToolsV2(
  * provider once after `readbackAfterMs`, and stop at `ms`. Keep `ms` well inside the
  * MCP tool time limit (10 seconds by default). */
 export const briefResultWait = {
-  ms: 6000,
+  ms: 7000,
   pollMs: 200,
-  readbackAfterMs: 1500,
+  readbackAfterMs: 1000,
   readback: reconcileBookletWorkV2 as (
     ...args: Parameters<typeof reconcileBookletWorkV2>
   ) => Promise<unknown>,
