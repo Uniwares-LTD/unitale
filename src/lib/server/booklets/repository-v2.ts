@@ -995,9 +995,18 @@ export function bookletRepositoryV2(
             row.service !== "quality-reviewer"
           ) {
             const history = await correctionHistory(p, row, funding, session);
+            // A step that failed without any result left nothing to correct: a changed
+            // request for the same target is a first attempt, not a correction. A
+            // returned failed result was produced and paid for, so it still needs
+            // correction metadata. Correction counters count only rows that carry
+            // correction metadata, so they are unaffected.
             if (
               !row.correction &&
-              history.some((previous) => previous.actionKey !== row.actionKey)
+              history.some(
+                (previous) =>
+                  previous.actionKey !== row.actionKey &&
+                  !(previous.status === "failed" && previous.resultPayload === undefined),
+              )
             )
               throw bookletConflict(
                 "Correction metadata required for an already attempted creative target.",
@@ -1750,11 +1759,7 @@ export function bookletRepositoryV2(
               throw bookletConflict(
                 "Revision requires matching retained creative work and funding.",
               );
-            let proposals: {
-              subjectId: string;
-              kind: z.infer<typeof artifactKindV2Schema>;
-              content: z.infer<typeof bookletContentV2Schema>;
-            }[];
+            let proposals: { subjectId: string; kind: string; content: unknown }[];
             if (content.kind === "reference" || content.kind === "page-image") {
               if (value.assets.length !== 1 || fingerprint(content) !== fingerprint({ kind: content.kind, asset: value.assets[0] }))
                 throw bookletConflict("Image revision requires exactly its selected original identity.");
@@ -1777,10 +1782,12 @@ export function bookletRepositoryV2(
                       status: z.string(),
                       proposals: z
                         .array(
+                          // Only the matching proposal must be valid content, so
+                          // one unsaveable sibling cannot block the others (#64).
                           z.object({
-                            subjectId: id,
-                            kind: artifactKindV2Schema,
-                            content: bookletContentV2Schema,
+                            subjectId: z.string(),
+                            kind: z.string(),
+                            content: z.json(),
                           }),
                         )
                         .default([]),
@@ -1797,9 +1804,13 @@ export function bookletRepositoryV2(
                 proposal.subjectId === subject.id &&
                 proposal.kind === artifact.kind,
             );
+            const observedContent =
+              matching.length === 1
+                ? bookletContentV2Schema.safeParse(matching[0].content)
+                : null;
             if (
-              matching.length !== 1 ||
-              fingerprint(matching[0].content) !== fingerprint(content)
+              !observedContent?.success ||
+              fingerprint(observedContent.data) !== fingerprint(content)
             )
               throw bookletConflict(
                 "Revision content differs from the observed proposal.",
@@ -1833,11 +1844,14 @@ export function bookletRepositoryV2(
                 rosterTarget &&
                 subject.kind === rosterKind &&
                 artifact.kind === "description" &&
-                proposals.some(
-                  (proposal) =>
-                    proposal.content.kind === "roster" &&
-                    proposal.content.subjectIds.includes(subject.id),
-                )
+                proposals.some((proposal) => {
+                  const roster = bookletContentV2Schema.safeParse(proposal.content);
+                  return (
+                    roster.success &&
+                    roster.data.kind === "roster" &&
+                    roster.data.subjectIds.includes(subject.id)
+                  );
+                })
               )
             )
               throw bookletConflict(

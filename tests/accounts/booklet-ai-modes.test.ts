@@ -213,12 +213,16 @@ test("the Manager skips the specialist only when the app says the step is simula
       ([id]) => id === "simulated-result",
     ),
   );
-  // Both context reads and every dispatch announce the protocol.
-  for (const id of ["context", "after-context"])
+  // Both context reads and every dispatch announce the protocol. The read after an
+  // action asks only for the checkpoint, fence and pending work (#64).
+  for (const [id, request] of [
+    ["context", '{"aiModeProtocol":1}'],
+    ["after-context", '{"aiModeProtocol":1,"brief":true}'],
+  ])
     assert.equal(
       (node(id).tool_parameters as { request: { value: string } }).request
         .value,
-      '{"aiModeProtocol":1}',
+      request,
     );
   assert.match(String(node("guard").code), /"aiModeProtocol": 1\}\)/);
 

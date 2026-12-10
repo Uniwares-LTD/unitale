@@ -96,6 +96,14 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   `leaseHeld: false`, which the model read as a lease it still needed (#53). Don't offer
   an action whose result can't change the facts the model decides on. Keep the
   prompt's action list, the `decide` output enum and `guard` `ACTIONS` identical.
+- **A model mistake must not fail the Run.** A Code node has no error branch, so an
+  exception ends the Run (#64). In `guard`, raise only for integrity faults the model
+  cannot cause. Turn everything else into the `rejected` turn, which reaches the model
+  as a refusal note, or into a pause with a code. See
+  [integration handoff](integration-handoff.md#checkpoint-07-storage-boundary).
+- **Keep the loop inside Dify's 500 node executions.** The Manager loop runs 19 turns of
+  at most 26 nodes. A test in `tests/booklet-compat/native-package.test.ts` recomputes
+  this from the graph, so adjust `loop_count` when a turn gains nodes.
 - **Runs last longer than two minutes.** The AI worker follows a Dify run in bounded
   120-second stream attempts and marks the job `unknown` between them. A tool or
   repository guard that admits only `running` or `paused` fails every real Run at

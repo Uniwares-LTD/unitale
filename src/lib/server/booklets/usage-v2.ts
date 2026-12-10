@@ -201,6 +201,8 @@ export async function bookletRunBoundsV2(
   db: Db,
   production: ProductionV2,
   session?: ClientSession,
+  // Reports the stage-event read alone, so its share of the bounds time is measurable (#64).
+  timed?: (ms: number) => void,
 ) {
   const jobs = await db.collection<AiJob>("aiJobs").find({
     uid: production.ownerId,
@@ -230,10 +232,12 @@ export async function bookletRunBoundsV2(
       ids: { $push: "$_id.id" }, elapsedMs: { $max: "$elapsedMs" } } },
   ];
   // Sequential: a transaction session must not run operations in parallel.
+  const eventsStarted = performance.now();
   const events = await db.collection("runEvents").aggregate<Folded>([
     { $match: { ...owned, logicalId: { $in: logicalIds }, "event.type": "stage" } },
     ...fold("$event.id", "$event.elapsedMs"),
   ], { session }).toArray();
+  timed?.(performance.now() - eventsStarted);
   const usage = await db.collection("aiUsage").aggregate<Folded>([
     { $match: { ...owned, scope: { $in: ["node", "execution"] } } },
     ...fold("$id", "$elapsedMs", { scope: "$scope" }),
