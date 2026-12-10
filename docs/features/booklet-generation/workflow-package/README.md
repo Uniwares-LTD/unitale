@@ -203,6 +203,17 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   whether the fix works before the owner continues the book. It is a paid provider call
   outside Unitale's Run accounting (an image call for the Image Executor) and needs
   explicit session authorization.
+- **Every answer a specialist may give needs a Manager rule, and one replay proves
+  nothing** (#64). The Quality Reviewer answered `inconclusive` to 1 of 58 identical
+  outline reviews, saying no brief or criteria were supplied. The Manager had no rule
+  for that answer and paused the book. Three rules now cover it: a review carries the
+  target's tuple first, then the revisions it was made from; the reviewer is told that
+  a brief or criteria that were never supplied are not missing evidence; and the
+  Manager reviews once more after an inconclusive or blocked answer, then pauses. The
+  second review carries `constraints {"attempt":2}`: the app refuses a request identical
+  to earlier work whatever its callId, so the marker allows one repeat and no more. For a
+  rare answer, replay the same request many times to get a rate before and after the
+  change.
 - **Refresh `sha256` and `bytes` together in `manifest.json`** after any change to a
   `workflow.yaml`. No test guards them yet (#114 review).
 - **Run the whole native package suite.** `tests/booklet-compat/*.test.ts` covers the
