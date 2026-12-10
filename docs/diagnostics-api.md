@@ -224,10 +224,13 @@ authorization.
    projects the environment file through `scripts/deploy/deployment_contract.py`, which
    accepts `"true"` for any environment.
    [Infrastructure](https://github.com/Uniwares-LTD/infrastructure) keeps a byte-identical
-   copy (`scripts/deployment_contract.py`) for control bundles and configuration-update
-   plans. A host controller installed before that copy accepted production refuses those
-   two operations while production has the flag on, and changes nothing. Before turning
-   production on, the owner installs the updated controller package as root.
+   copy (`scripts/deployment_contract.py`) for its own bundle builder: build operator
+   control bundles from an Infrastructure revision that also accepts it. The installed
+   host controller reads only projected files, which no longer hold the flag, and needs
+   no update. One host check still refuses production: `scripts/deploy/config.py`
+   rejects `DIAGNOSTICS_ENABLED=true` in a production `runtime.env`. A normal release
+   never writes the flag there; provisioning or maintenance run from an unprojected
+   checkout does, and then fails without changing anything.
 2. **Set up access:** in Administration → Application settings → Diagnostic access,
    click **Create grant**, then save the copied string to
    `~/.config/unitale/<env>/diagnostic-access.txt`.
