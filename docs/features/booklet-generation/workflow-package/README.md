@@ -84,6 +84,11 @@ choices, not permanent product or application schema restrictions.
 
 ## Authoring rules from staging acceptance
 
+When a staging Manager or tool call fails or is slow, read the app's side through the
+[Diagnostics API](../../../staging-first-deployment.md#investigate-staging-with-the-diagnostics-api)
+before asking for host access (#91). The tool's "Request ID" links the Dify node to the
+app's record.
+
 Staging acceptance (#21, #64) found defects that the local checks didn't catch. Apply
 these rules to any change to the Manager, a specialist or the booklet tools:
 
