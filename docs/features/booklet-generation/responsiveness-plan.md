@@ -6,8 +6,9 @@
   owner on 2026-12-11: targets rows 1-9, decisions D1-D20, requirements R1-R10 and the
   strengthenings, including S1-S13. Issue #64.
 - **Repository base:** this plan travels with the requirements in PR #125, branch
-  `plan/64-requirements-review`. Implementation branches start from `main` after that PR
-  merges.
+  `plan/64-requirements-review`. The first implementation branch is stacked on that
+  branch, so work does not wait for the PR to merge; the owner merges PR #125 first, then
+  the checkpoint PRs in order.
 - **Terms used here:**
   - **exchange:** the one app call the Manager makes per loop turn;
   - **fence:** a counter on a booklet that advances with every write, so a stale or
@@ -54,7 +55,7 @@ live; the checkpoint 0 probe confirms the items that say so.
 | Does Dify report an MCP tool error to the workflow?    | No. The error flag is read nowhere; an error is handled like a success with text                                                                                                                                                                                      | dify `core/mcp/types.py:885` (only occurrence)                                                                                                                       | The exchange always answers with structured content and a `next`, also for refusals and its own failures                                                                             |
 | Does a tool node have a time limit?                    | No per-node limit and none for a workflow-tool call. A child is bounded only by its own run limits                                                                                                                                                                    | graphon `entities/base_node_data.py:17-22,133-151`; dify `core/tools/workflow_as_tool/tool.py:119-131`                                                               | The worker stops long steps (checkpoint 7). No probe                                                                                                                                 |
 | Is there a read of one node execution by its ID?       | No. Only the full list for a run                                                                                                                                                                                                                                      | dify `controllers/console/app/workflow_run.py:286-311`                                                                                                               | The readback keeps the run's node list. It is the fallback only, because the worker records child results at once (checkpoint 2a)                                                    |
-| Do image blocks from an MCP tool reach a child?        | Yes by reading each step: image blocks become the tool node's `files`, and a child's file or file-list Start variable accepts them. No size check was found in Dify                                                                                                   | dify `core/tools/mcp_tool/tool.py:88-91`, `core/tools/workflow_as_tool/provider.py:34-41`; graphon `nodes/tool/tool_node.py:238-248,338-351`                         | Kept. Confirmed end to end at the go/no-go draft run, with a fallback decided below                                                                                                  |
+| Do image blocks from an MCP tool reach a child?        | Yes by reading each step: image blocks become the tool node's `files`, and a child's file or file-list Start variable accepts them. No size check was found in Dify                                                                                                   | dify `core/tools/mcp_tool/tool.py:88-91`, `core/tools/workflow_as_tool/provider.py:34-41`; graphon `nodes/tool/tool_node.py:238-248,338-351`                         | Kept. First run end to end in the real-provider journey of checkpoint 5, with a fallback decided below                                                                               |
 | Can a Start input carry the opening context?           | In Dify, yes: only the variable's own `max_length` is enforced. In the app, not today: registration treats a Start input as a creator input, capped at 4,000 characters (`src/lib/contracts/runs.ts:378-379`), and the loop has no path that skips its first exchange | dify `core/app/apps/base_app_generator.py:230-301`; `src/lib/server/runs/dify-capabilities.ts:100-118`                                                               | Not built in this plan (commitment 9). Recorded as a later way to save about 0.6 s on rounds that start a Run                                                                        |
 | Does stopping a run stop a child that is running?      | No. The child is a separate run with its own task; nothing forwards the stop. It ends by itself or at its own limit. Dify marks the parent's node as failed at once, while the child still runs                                                                       | dify `core/tools/workflow_as_tool/tool.py:119-131`, `core/app/apps/workflow/app_generator.py:203-215`, `core/app/workflow/layers/persistence.py:204-213,466-474`     | A stopped step is held, not retried, until its child can no longer be running (checkpoint 7). Probe confirms what the parent's record shows                                          |
 | Is there a fixed wait in a question's pause or resume? | No. The stream ends at the pause; submitting the form starts the resume at once on the same run. The worker follows it through the run's events stream                                                                                                                | dify `core/app/apps/streaming_utils.py:35-63`, `services/human_input_service.py:265-288`                                                                             | Row 2 has no hidden wait. Probe measures the actual time                                                                                                                             |
@@ -92,13 +93,13 @@ Decided now, so no checkpoint waits for a ruling. The implementing agent applies
 first lever that fits and reports it. A response that leaves a typical target missed is
 allowed only up to the go/no-go, where the owner sees it.
 
-| Finding                                                                      | Decided response                                                                                                                                                                                                                                                                      |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The skeleton loop or child start-up puts a derived row over its typical time | In order: remove nodes from the branch that misses; merge the review's two exchanges into one where the reviewer's result needs no decision. If a row still exceeds its worst time, halt and ask the owner about D17's recorded alternative                                           |
-| Image blocks do not reach a child's file input                               | The exchange sends the reference locators instead, and the child loads its references the way revision 29 does                                                                                                                                                                        |
-| No fast model passes checkpoint 4's bar                                      | Both decide nodes use today's model, and the setting ships as `strong`. Rows 2-4 are then expected inside their worst times and over their typical ones: about 4.1 s, 6.2 s and 7.3 s, and about 5 s for rounds that start a Run. Work continues up to the go/no-go, which reports it |
-| An exchange needs more than 20 round trips                                   | Move reads out of the transaction into the parallel pre-read, then drop reads the action list does not need. Halt only if a three-action exchange still exceeds 0.8 s on the local replica set                                                                                        |
-| A stopped step's child keeps running                                         | Expected. The step is held until the child's own time limit has passed, then becomes retryable (checkpoint 7). It is never sent twice                                                                                                                                                 |
+| Finding                                                                      | Decided response                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The skeleton loop or child start-up puts a derived row over its typical time | In order: remove nodes from the branch that misses; merge the review's two exchanges into one where the reviewer's result needs no decision. If a row still exceeds its worst time, halt and ask the owner about D17's recorded alternative                                                                                                                                         |
+| Image blocks do not reach a child's file input                               | The exchange sends the reference locators instead, and the child loads its references the way revision 29 does                                                                                                                                                                                                                                                                      |
+| No fast model passes checkpoint 4's bar                                      | Both decide nodes use today's model, and the setting ships as `strong`. Rows 2-4 are then expected over their typical times and inside their worst ones: about 4.1 s, 6.2 s and 7.3 s. Rounds that start a Run come to about 5 s, at row 2's worst time with nothing to spare; the Start input of commitment 9 is the recovery. Work continues up to the go/no-go, which reports it |
+| An exchange needs more than 20 round trips                                   | Move reads out of the transaction into the parallel pre-read, then drop reads the action list does not need. Halt only if a three-action exchange still exceeds 0.8 s on the local replica set                                                                                                                                                                                      |
+| A stopped step's child keeps running                                         | Expected. The step is held until the child's own time limit has passed, then becomes retryable (checkpoint 7). It is never sent twice                                                                                                                                                                                                                                               |
 
 ### Design commitments
 
@@ -652,12 +653,15 @@ Helps the registered Manager without re-registration.
   1. Release checkpoints 3-4.
   2. Sync the Manager draft with the script checkpoint 4 added under `scripts/`, and
      refresh the Dify MCP catalog.
-  3. Run the draft once in Dify with Fake specialists before registration. This is the
-     first run of the real loop; it also confirms that reference images reach a child.
+  3. If a draft run in Dify can carry a Run's context, run the draft once with Fake
+     specialists before registration. Otherwise the first Fake journey after
+     registration is the first run of the real loop.
   4. The owner registers the Manager and provisions the policy.
   5. Run 5 journeys with Fake specialists for step counts, then 1 real-provider journey.
-     Fake specialists finish inside the app, so they measure decisions, exchanges and
-     node counts only; text and image overhead comes from the real journey.
+     Fake specialists finish inside the app, so no child runs: they measure decisions,
+     exchanges and node counts only. The real journey is the first run of the child
+     branch and of reference images reaching a child, and gives the text and image
+     overhead. If images do not arrive, the decided fallback needs one more release.
 - **Report to the owner:**
   - each row against its target, with rounds that start a Run shown separately;
   - decisions, exchanges and nodes per round, against the simulator's counts;
@@ -713,12 +717,14 @@ Helps the registered Manager without re-registration.
     - the Run settles as cancelled today; it is shown as a pause with the reason "took
       too long";
     - Dify does not stop the child, and marks the parent's node as failed at once. The
-      observer and the readback therefore get a new rule: a child node that failed
-      because the worker stopped its Run is recorded as **held**, not as failed. A held
-      row cannot be sent again (R10);
+      observer and the readback therefore get a new rule. The worker records on the job
+      that it is stopping the Run, before it calls the stop API. A child node that
+      failed on a job with that mark, or in a Run that ended as stopped, is recorded as
+      **held**, not as failed. A held row cannot be sent again (R10);
     - the hold ends when the child can no longer be running: at its node start time
-      plus the child's run time limit, read in checkpoint 0. The row then becomes failed
-      and retryable. A result the child produced after the stop is not used: the app has
+      plus the larger of Dify's two run time limits, read in checkpoint 0. A stuck child
+      sits inside one node, where only the wall-clock timer ends it. The row then
+      becomes failed and retryable. A result the child produced after the stop is not used: the app has
       no trusted record of it;
     - the stopped step follows the rule under
       [Owner inputs](#owner-inputs-drafted-for-one-approval): the platform pays for it;
@@ -835,8 +841,10 @@ Proposed:
 - the creator is not charged for the stopped step; the platform bears its provider cost;
 - it counts as one failed attempt: it uses one of the step's retries and one call of the
   booklet's text or image call limit, like any failed attempt today;
-- it cannot be tried again until its hold ends, at most the child's run time limit after
-  it started (20 minutes if staging uses 1,200 s).
+- it cannot be tried again until its hold ends: Dify's run time limit after the step
+  started. That is 20 minutes if staging uses 1,200 s, as its guide says, and 60 minutes
+  if it uses Dify's default of 3,600 s. Checkpoint 0 reads the real value. The owner may
+  prefer to lower that Dify limit on staging, which is a separate approval.
 
 ### Node count of an image step
 
