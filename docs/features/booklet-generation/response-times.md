@@ -3,12 +3,10 @@
 Status for #64:
 
 - **Accepted** by the product owner on 2026-12-11: the interaction targets, decisions
-  D1-D19 and requirements R1-R10 below. D13-D19 settle the open decisions of a review
-  from four points of view (creator experience, Dify feasibility, app integrity,
-  measurement and operations); D17 relaxes rows 2-4 of the targets.
-- **Proposed** by that review: the [strengthenings](#proposed-strengthenings). They bind
-  nothing until the owner accepts them. One decision is still
-  [open](#open-decision).
+  D1-D20, requirements R1-R10 and the [strengthenings](#strengthenings-accepted),
+  including S1-S13. D13-D20 and the strengthenings come from a review from four points
+  of view (creator experience, Dify feasibility, app integrity, measurement and
+  operations); D17 relaxes rows 2-4 of the targets.
 - **Built so far:** only the per-call timing records and the transport probe.
 
 ## Outcome
@@ -121,6 +119,14 @@ Made by the product owner on 2026-12-11, after the review:
   - A text step pauses after 3 minutes and a picture after 5, with the reason shown.
   - Timing records are kept 30 days.
   - A deployment restart resumes a run within 30 s.
+- **D20. The targets hold while 3 booklets are active at once on staging.** This sets
+  the load the targets are measured under; it does not cap how many people can work on
+  their booklets. For example, Ana answers a question in her booklet while Ben's
+  manuscript is being written and Cara's picture is being generated. Ana still sees her
+  next question within 3.5 s typical, not after the worker has finished with Ben's and
+  Cara's steps; today the AI worker handles one job per cycle, so she would queue behind
+  them. How many booklets an environment can serve at once is a separate capacity limit,
+  set by worker count, Dify workers and provider rate limits.
 
 ## Requirements (accepted)
 
@@ -162,10 +168,10 @@ Made by the product owner on 2026-12-11, after the review:
   integrity, fences, spending and limit gates, and never replays unknown paid work.
   Speed comes from removing and merging steps, not from dropping these checks.
 
-## Proposed strengthenings
+## Strengthenings (accepted)
 
-None of these loosens an accepted target. Where a proposal narrows accepted wording, its
-line says so. Numbers marked "derived" come from the measured node costs, not from a
+Accepted by the product owner on 2026-12-11. None of these loosens a target. Where one
+narrows earlier wording, its line says so. Numbers marked "derived" come from the measured node costs, not from a
 measured round.
 
 ### Targets
@@ -182,7 +188,7 @@ measured round.
 
 - **Conversation rounds.** The first message of a new book, Continue, Retry, approving
   and asking for a change are conversation rounds under row 2.
-- **Rows 3 and 4**, a proposed clarification: the clock starts at the creator's action,
+- **Rows 3 and 4**, a clarification: the clock starts at the creator's action,
   or at the previous visible result when one step follows another in the same run. The
   allowances do not change.
 - **No animation in the way.** A reveal animation may not delay the answer controls.
@@ -308,20 +314,6 @@ Derived time from the creator's action to the visible result, model time exclude
 - **S13. Restarts.** A deployment restart mid-run resumes without creator action and
   never replays paid work.
 
-## Open decision
-
-**Several creators at once.** Recommended: the targets hold while 3 booklets are active
-at once on staging.
-
-This sets the load the targets are measured under. It does not cap how many people can
-work on their booklets. For example, Ana answers a question in her booklet while Ben's
-manuscript is being written and Cara's picture is being generated. Ana still sees her
-next question within 3.5 s typical, not after the worker has finished with Ben's and
-Cara's steps. Today the AI worker handles one job per cycle, so Ana would queue behind
-them. How many booklets staging and production can serve at once is a separate capacity
-limit, set by worker count, Dify workers and provider rate limits; this decision only
-says the targets must still hold with three.
-
 ## Measured baseline (2026-12-11)
 
 Staging run `09d3d823` (release `97eb869`, Manager revision 29) re-reviewed the outline,
@@ -378,7 +370,7 @@ Other measured points:
   - a reply is revealed two words per 90 ms, and the answer controls stay disabled until
     the reveal ends or the creator presses a key or the pointer (`prose-reveal.ts`).
 - **No conversation round was measured.** The baseline run was a generation run; the
-  round budget under [Proposed strengthenings](#budgets-inside-the-targets) is built from
+  round budget under [Budgets inside the targets](#budgets-inside-the-targets) is built from
   the measured node costs.
 - **Transport:** every Dify MCP tool call is three HTTP requests to the app: `initialize`,
   the `initialized` notification, then `tools/call`. The app serves the two handshake
