@@ -72,6 +72,11 @@ Other measured points:
   after Continue.
 - **Finish:** Dify finished at 02:45:07. The AI worker started its terminal trace pass at
   02:46:31 and settled the Run at 02:47:44, 0.21 s per node.
+- **Transport:** every Dify MCP tool call is three HTTP requests to the app: `initialize`,
+  the `initialized` notification, then `tools/call`. The app serves the two handshake
+  requests in 59 ms, but they delay each call by 194 ms (median of 104 calls, 220 ms at
+  the 90th percentile). The remaining ~0.4 s of the 0.6 s per call is inside Dify, before
+  the first request and after the reply.
 
 ## Scope
 
@@ -178,9 +183,10 @@ Each checkpoint that changes a tool, the loop or a record updates, in the same c
 - **Automatic acceptance (needs a decision):** should a passing review accept the
   artifact without a Manager turn? Checkpoint 4 assumes yes. Creative checkpoints that
   ask the creator to approve stay model decisions.
-- **Transport (unmeasured):** the 3-second conversation target needs each Dify-to-app
-  call under about 0.2 s. Checkpoint 1 measures this; if MCP cannot reach it, the
-  options are an HTTP tool node or a different target.
+- **Transport:** the 3-second conversation target needs each Dify-to-app call under
+  about 0.2 s; today it is about 0.6 s, of which the MCP handshake is 0.19 s. Checkpoint
+  1 compares a Dify HTTP request node (one request, no handshake) with the MCP tool node
+  before checkpoint 3 chooses one.
 - **Decision time:** the Manager model took 1.9 s on average with a 17,000-character
   prompt. A conversation round has about 1 s left for everything else at the typical
   target. A shorter prompt helps; a faster Manager model is an option this plan does
