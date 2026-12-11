@@ -186,8 +186,9 @@ export default async function AdminAiPage({
                 Latest usage observations
               </h2>
               <p className="text-sm text-muted-foreground">
-                Latest 100. Unknown cost is not zero; currencies are not
-                converted.
+                Latest 100. Token counts can overlap between execution and node
+                rows. Unknown cost is not zero, simulated records are not real
+                spend, and currencies are not converted.
               </p>
             </div>
             {usage.length ? (
