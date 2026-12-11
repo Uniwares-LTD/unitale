@@ -171,7 +171,7 @@ These are settled here; the implementing agent does not reopen them.
 4. **Trusted child results (R10).** A result is still trusted only through its observed
    native execution (`hasTrustedResult`, `call-origins.ts:192-207`).
    - The worker records `child-*` node observations as soon as their event arrives (see
-     checkpoint 2).
+     checkpoint 2a).
    - The exchange looks for that observation. If it is missing after 300 ms, it starts the
      provider readback at once, not after 1 s and 3.5 s.
    - The readback reads the run's node list and picks the execution by its ID; Dify has
@@ -426,7 +426,7 @@ console API, like the existing transport probe.
   - the worker's maintenance writes a `responsiveness-daily` runtime record once a day;
   - investigate the 84 s between Dify's finish and the trace pass in run `09d3d823`,
     from its runtime records and the worker code, and record the cause in
-    [response-times.md](response-times.md). If the cause is a wait that checkpoint 2 does
+    [response-times.md](response-times.md). If the cause is a wait that checkpoint 2a does
     not already remove, checkpoint 2a removes it.
 - **Boundaries:**
   - no change to what the creator sees;
@@ -811,21 +811,21 @@ limitation and the picture is used.
 English drafts. The other catalog languages are translated in checkpoint 7 and listed in
 its PR.
 
-| Where                                  | Text                                                                                                                                          |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Text step                              | "Writing the concept…", "Writing the outline…", "Writing the manuscript…", "Choosing the style…", "Planning the pictures…"                    |
-| Review of a text                       | "Checking the outline…", with the artifact's name                                                                                             |
-| Image step                             | "Picture 2 of 4"                                                                                                                              |
-| Review of a picture                    | "Checking picture 2 of 4…"                                                                                                                    |
-| After 20 s without a change            | "This is taking longer than usual. Your work so far is saved."                                                                                |
-| Charge not yet settled                 | "Confirming the charge…"                                                                                                                      |
-| Pause: a step took too long            | "This step took too long, so we stopped it. Your work so far is saved. You were not charged for this step. Press Continue to carry on."       |
-| Pause: step still finishing            | "The last step is still finishing. Your work so far is saved. Nothing new was charged. You can press Continue again at 14:35."                |
-| Pause: not enough credit               | "You do not have enough credit for the next step. Your work so far is saved. Nothing was charged for it. Add credit, then press Continue."    |
-| Pause: a limit of this book is reached | "This book has reached its limit for this kind of step. Your work so far is saved. Nothing was charged for the step. Contact us to carry on." |
-| Failure: a provider error              | "Something went wrong while making this step. Your work so far is saved. You were not charged for this step. Press Continue to try again."    |
-| Failure: the charge could not be made  | "We could not confirm the charge for this step. Your work so far is saved. Nothing was charged. Press Continue to try again."                 |
-| General pause                          | "This book is paused. Your work so far is saved. Nothing new was charged. Press Continue to carry on."                                        |
+| Where                                  | Text                                                                                                                                                      |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Text step                              | "Writing the concept…", "Writing the outline…", "Writing the manuscript…", "Choosing the style…", "Planning the pictures…"                                |
+| Review of a text                       | "Checking the outline…", with the artifact's name                                                                                                         |
+| Image step                             | "Picture 2 of 4"                                                                                                                                          |
+| Review of a picture                    | "Checking picture 2 of 4…"                                                                                                                                |
+| After 20 s without a change            | "This is taking longer than usual. Your work so far is saved."                                                                                            |
+| Charge not yet settled                 | "Confirming the charge…"                                                                                                                                  |
+| Pause: a step took too long            | "This step took too long, so we stopped it. Your work so far is saved. You were not charged for this step. You can press Continue at 14:35 to try again." |
+| Pause: step still finishing            | "The last step is still finishing. Your work so far is saved. Nothing new was charged. You can press Continue again at 14:35."                            |
+| Pause: not enough credit               | "You do not have enough credit for the next step. Your work so far is saved. Nothing was charged for it. Add credit, then press Continue."                |
+| Pause: a limit of this book is reached | "This book has reached its limit for this kind of step. Your work so far is saved. Nothing was charged for the step. Contact us to carry on."             |
+| Failure: a provider error              | "Something went wrong while making this step. Your work so far is saved. You were not charged for this step. Press Continue to try again."                |
+| Failure: the charge could not be made  | "We could not confirm the charge for this step. Your work so far is saved. Nothing was charged. Press Continue to try again."                             |
+| General pause                          | "This book is paused. Your work so far is saved. Nothing new was charged. Press Continue to carry on."                                                    |
 
 ### A step the worker stopped for taking too long (D19)
 
