@@ -85,8 +85,9 @@ Made by the product owner on 2026-12-11, after the review:
   the Manager causes today replaces the booklet's whole record under a version check and
   needs the fence the previous one returned, so the writes cannot run in parallel as
   built. The exchange runs its reads in parallel, commits its record writes together in
-  order, and writes timings, logs and diagnostic evidence after the reply. This narrows
-  D7, R5, R6 and D9 to reads and those after-reply writes. Restructuring the record so
+  order, and writes timings, logs and diagnostic evidence after the reply. Record writes
+  stay on the reply path; the parallel and after-reply rules of D7, R5, R6 and D9 now
+  cover only reads and timings, logs and diagnostic evidence. Restructuring the record so
   writes can run in parallel was declined as a larger change.
 - **D14. The Manager package owns the review rule.** It states which versions are final
   and reviewed; the app carries the steps out and records them. The app does not itself
@@ -94,8 +95,8 @@ Made by the product owner on 2026-12-11, after the review:
   intends.
 - **D15. Image review starts permissive.** An image check fails only for obvious errors
   and problems that must not end up in the book; anything else is recorded as a
-  limitation and the picture is kept. It may be made stricter later. When two checks
-  discard a picture:
+  limitation. It may be made stricter later. When a booklet uses two checks and a
+  picture is discarded:
   - the platform pays for it;
   - at most 2 are discarded per booklet, after which the booklet uses one check;
   - the image-call limit is sized for the purchased pictures plus that cap;
@@ -103,13 +104,16 @@ Made by the product owner on 2026-12-11, after the review:
 - **D16. The Manager package carries a fast and a strong decision node,** and an
   administration setting picks which one makes the Manager's decisions. A refused
   decision is retried once on the strong node. Adding the two nodes is a one-time
-  package change; choosing between them afterwards needs none, as D10 asks.
+  package change; choosing between them afterwards needs none, as D10 asks. This widens
+  D10 and R8 to all Manager decisions, chosen from the two nodes.
 - **D17. The Manager keeps MCP tool nodes for now,** and targets rows 2-4 were relaxed to
   match. The recorded alternative: HTTP request nodes are about 0.5 s faster per app
-  call and would bring rows 2 and 3 back towards 3 s typical. They need registration to
-  allow the Run capability in the request body, for the Manager only, and the app token
-  held as a secret variable of the Manager. Reference images reach children through an
-  MCP node today, which a JSON request cannot carry.
+  call and would bring the typical times to 2.7 s, model time + 3.8 s and model time +
+  4.4 s. Registration refuses a Manager that passes the Run capability outside the app's
+  private tools, and one whose secret variable is unset ([MCP guidance](../../mcp.md)),
+  so they need the Run capability allowed in the request body, for the Manager only, and
+  the app token held as a secret variable of the Manager. Reference images reach
+  children through an MCP node today; how they would travel is still open.
 - **D18. Acceptance evidence.** Step budgets and overhead are checked on 5 journeys with
   Fake specialists for every Manager revision; targets and cost on 3 real-provider
   journeys per release candidate.
@@ -190,7 +194,7 @@ measured round.
   and asking for a change are conversation rounds under row 2.
 - **Rows 3 and 4**, a clarification: the clock starts at the creator's action,
   or at the previous visible result when one step follows another in the same run. The
-  allowances do not change.
+  clarification does not change the allowances.
 - **No animation in the way.** A reveal animation may not delay the answer controls.
 
 ### Budgets inside the targets
@@ -406,8 +410,8 @@ Found by the review; the plan settles each.
 
 - **Unverified Dify behaviour.** Extend the probe before the plan depends on any of:
   - parallel branches inside a loop;
-  - routing on an HTTP reply without a code node;
-  - HTTP node time limit, body size and failure branch;
+  - only if the D17 alternative is taken: routing on an HTTP reply without a code node,
+    and the HTTP node time limit, body size and failure branch;
   - Human Input resume time;
   - whether paused time counts toward Dify's 1,200 s Run limit.
 - **Permissive image review (D15).** The Quality Reviewer's image criteria separate
