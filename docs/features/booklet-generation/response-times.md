@@ -53,6 +53,24 @@ Made by the product owner in the #64 session on 2026-12-11.
 - **D8. The HTTP transport probe is approved and kept as a durable diagnostic tool:** a
   staging Dify app that times an HTTP request node against the MCP tool node calling the
   app.
+- **D9. Internal artifacts are reviewed too.** Page specifications, prepared image
+  requests and other artifacts the creator never sees as such are material and must be
+  right. Each is reviewed once, as its final version, before a later step uses it.
+- **D10. Image checks are configurable: one or two.** One check reviews the generated
+  image. Two checks add a review of the exact image request, and the two run in parallel
+  (see [open gap 1](#open-gaps)). With one check this amends
+  [R10](prd.md#r10--quality), which requires the request review for every image kind;
+  the PRD is updated when this is planned.
+- **D11. Keep it simple for the MVP: an artifact is final before anything uses it.** A
+  later step uses only final versions: reviewed and accepted. No step builds on a draft.
+  (Recorded as our reading of "keep it simple for the MVP".)
+- **D12. A background write that still fails after its retries stops only the next step
+  that depends on it.** That step pauses with a message naming what could not be saved;
+  replies already shown stand.
+- **D13. One Manager decision may return several independent actions,** for example save
+  a draft and ask the next question.
+- **D14. Routine Manager decisions use a faster model, chosen in administration.** An
+  administrator can change the Manager's decision model without a package change.
 
 ## Requirements
 
@@ -78,7 +96,9 @@ Made by the product owner in the #64 session on 2026-12-11.
   does not depend on runs alongside or after the reply, not before it. It stays durable:
   no record is lost, a failed write is retried, and a later step that depends on it
   waits for it.
-- **R7. Review final artifacts only** (D3). A conversation round never starts a review.
+- **R7. Review final artifacts only** (D3, D9, D11). Each artifact the creator sees and
+  each internal artifact is reviewed once, as its final version, before it is shown as
+  final or used by a later step. A conversation round never starts a review.
 - **R8. Passive instrumentation** (D4). The app records, in the background:
   - per round: action received, Run started, each Manager decision, result visible;
   - per call: the app time and its phases.
@@ -91,6 +111,14 @@ Made by the product owner in the #64 session on 2026-12-11.
 - **R10. Existing guarantees hold.** The app still verifies evidence authenticity and
   integrity, fences, spending and limit gates, and never replays unknown paid work.
   Speed comes from removing and merging steps, not from dropping these checks.
+- **R11. Configurable image checks** (D10). A booklet setting chooses one check (the
+  generated image) or two (the image request and the generated image, in parallel).
+- **R12. Several actions per decision** (D13). The Manager's decision may list several
+  independent actions; the app applies them in one exchange and reports each outcome.
+- **R13. Background write failures** (D12). A write that fails after its retries blocks
+  only the steps that depend on it, and the creator sees why.
+- **R14. Manager decision model in administration** (D14). Administration chooses the
+  model for routine Manager decisions, starting with a faster one than today's.
 
 ## Measured baseline (2026-12-11)
 
@@ -167,23 +195,19 @@ secret variable.
 
 ## Open gaps
 
-These need an answer before planning starts.
+1. **What "in parallel" means for two image checks** (D10). The image-request review
+   normally finishes before the paid image call, so it can stop a bad request before money
+   is spent. Running the two checks in parallel means starting the paid image call while
+   the request is still being reviewed, and discarding the image if that review fails.
+   Is that the intended trade (faster, but a failed request review wastes one image
+   call)?
+2. **Admin-chosen model and Dify** (D14, planning). A Dify LLM node names its model in
+   the workflow graph, so an administration setting needs a route into the Manager, for
+   example a model choice applied when the Manager is registered. Planning settles the
+   route; it does not change the decision.
 
-1. **Which artifacts count as final.** The creator sees the concept, outline, characters,
-   locations, manuscript, style, pages and the finished book. The Manager also makes
-   internal artifacts the creator never sees as such, such as page specifications and
-   prepared image requests. Are internal artifacts reviewed, and if so when?
-2. **Image checks.** [R10](prd.md#r10--quality) requires a review of each exact image
-   request before the paid image call (preflight) and a review of the generated image.
-   Keep both, keep only one, or review only the finished pages?
-3. **Downstream use before final.** If the manuscript is written from an outline the
-   creator has not yet seen as final, may it use the unreviewed outline? Or does
-   "final" for the outline come first?
-4. **Failed background writes** (R6). If a background write still fails after retries,
-   once the creator has already seen the reply, should the booklet pause with a
-   message, or should only the next dependent step stop?
-5. **Several actions per decision** (R5). May one Manager decision return several
-   independent actions, for example save a draft and ask the next question?
-6. **Faster Manager model.** A Manager decision took 1.9 s on average, which leaves about
-   1 s for everything else in a 3 s round. May a faster model be used for routine
-   decisions if the prompt cuts are not enough?
+## Closed gaps
+
+Answered by the product owner on 2026-12-11 and recorded above: internal artifacts (D9),
+image checks (D10), drafts used downstream (D11), failed background writes (D12),
+several actions per decision (D13), faster Manager model (D14).
