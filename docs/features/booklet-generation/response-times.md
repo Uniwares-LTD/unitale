@@ -118,8 +118,9 @@ Made by the product owner in the #64 session on 2026-12-11.
 
 ## Proposed strengthenings
 
-None of these loosens an accepted target. Numbers marked "derived" come from the
-measured node costs, not from a measured round.
+None of these loosens an accepted target. Where a proposal narrows accepted wording, its
+line says so. Numbers marked "derived" come from the measured node costs, not from a
+measured round.
 
 ### Targets
 
@@ -136,8 +137,9 @@ measured node costs, not from a measured round.
 
 - **Conversation rounds.** The first message of a new book, Continue, Retry, approving
   and asking for a change are conversation rounds under row 2.
-- **Rows 3 and 4** keep their accepted start: the creator's action, or the previous
-  visible result when one step follows another.
+- **Rows 3 and 4**, a proposed clarification: the clock starts at the creator's action,
+  or at the previous visible result when one step follows another in the same run. The
+  allowances do not change.
 - **No animation in the way.** A reveal animation may not delay the answer controls.
 
 ### Budgets inside the targets
@@ -154,17 +156,39 @@ measured node costs, not from a measured round.
 | Text step whose review passes         | 1                 | 3             | 14                   |
 | Image step with one check that passes | 1                 | 4             | 18                   |
 
-- A further decision is allowed only after a failed or inconclusive review.
-- Derived overhead for a text step: 1 s decision + 3 exchanges of about 0.4 s + routing
-  and delivery of about 0.8 s, about 3 s. That only just fits row 3's allowance, and
-  does not fit at today's 1.9 s decision.
+- A further decision is allowed only after a failed or inconclusive review, or a refused
+  decision.
 - The baseline turn used 16-23 node executions and five app calls.
+
+Derived time from the creator's action to the visible result, model time excluded:
+
+| Case                     | Faster model, HTTP nodes | Faster model, MCP nodes | Today's model, HTTP nodes | Today's model, MCP nodes | Accepted  |
+| ------------------------ | ------------------------ | ----------------------- | ------------------------- | ------------------------ | --------- |
+| Conversation round       | 2.7 s                    | 3.2 s                   | 3.6 s                     | 4.1 s                    | 3 s / 5 s |
+| Text step, review passes | 3.8 s                    | 5.3 s                   | 4.7 s                     | 6.2 s                    | 3 s / 5 s |
+
+- **Assumptions:**
+  - Run start or resume 0.3 s once the fixed waits are gone (2 s today);
+  - a decision of 1 s on the faster model, 1.9 s today;
+  - 0.3 s of app time per exchange, plus 0.1 s transport for an HTTP node or 0.6 s for an
+    MCP node;
+  - other Dify nodes 0.5 s for a round and 0.8 s for a text step;
+  - delivery to the page 0.5 s;
+  - child workflow start-up is not measured and not included.
+- **What depends on what.**
+  - Every row needs the fixed waits removed (S1).
+  - The conversation round's typical 3 s needs the faster model (open decision 4) and
+    HTTP nodes (open decision 5). Without them it stays inside the worst 5 s.
+  - The text step's typical allowance of 3 s is not reached on paper even with both. The
+    plan must find about 1 s more, for example by merging exchanges or removing code
+    nodes. The target is not loosened.
 
 ### Definitions
 
 - **Typical and worst.** The median and the 95th percentile. Below 20 samples, worst is
   the maximum. No outlier is dropped. A round is excluded only for a recorded provider
-  incident, and excluded rounds are listed.
+  incident, and excluded rounds are listed. This exclusion and the separate cold report
+  narrow the sample of accepted R1.
 - **Sample.** Staging, real providers, at least 3 complete booklets and 30 samples per
   row. The first round after a deployment or 10 idle minutes is reported separately as
   cold.
@@ -193,7 +217,8 @@ measured node costs, not from a measured round.
   - A decision returns an ordered list of app actions and at most one Dify-side step: a
     specialist, a question, a wait or a pause.
   - The app checks the decision, runs the actions in order and stops at the first
-    refusal.
+    refusal (option A of open decision 1; under option B independent actions run in
+    parallel, as D7 says).
   - The reply holds each action's outcome, the first refusal with its reason, the
     context for the next decision and one directive naming what Dify does next.
 - **S5. Repeat safety.**
@@ -232,7 +257,8 @@ measured node costs, not from a measured round.
   never blocks a reply.
 - **S12. Cost.**
   - A finished booklet uses at most 1 Manager decision per specialist call whose review
-    passes, plus 1 per conversation round.
+    passes, 1 per conversation round and 1 to complete. A failed or inconclusive review
+    and a refused decision each allow 1 more.
   - Manager cost per finished booklet is measured before and after.
   - The plan restates the Manager turn limit, the text and image call limits, the
     spending ceiling and the retry defaults for the new shape.
@@ -241,7 +267,7 @@ measured node costs, not from a measured round.
 
 ## Open decisions
 
-Each needs the owner. The recommendation is the reviewers' and mine.
+Each needs the owner and carries the review's recommendation.
 
 1. **How bookkeeping stops blocking** (D6, D7).
    - Finding: every write the Manager causes today replaces the booklet's whole record
@@ -252,11 +278,14 @@ Each needs the owner. The recommendation is the reviewers' and mine.
      evidence after the reply.
    - Option B: restructure the booklet record so independent writes can run in parallel
      and after the reply. This is a larger change to accepted records.
+   - Accepting A narrows D7, R5, R6 and D9: the booklet's record writes run in order on
+     the reply path, and only timings, logs and diagnostic evidence run after it. The
+     reads still run in parallel.
 2. **Who owns the review rule.**
    - Finding: the app accepts a revision without a passing review today; the Manager's
      own checks require one, as [PRD R10](prd.md#r10--quality) intends.
-   - Recommended: keep that. The Manager package states which versions are final and
-     reviewed; the app carries the steps out and records them.
+   - Recommended: the Manager package keeps owning the rule. It states which versions
+     are final and reviewed; the app carries the steps out and records them.
    - Alternative: the app refuses acceptance without a pass.
 3. **Discarded pictures** (D5, two checks). Recommended:
    - the platform pays for a discarded picture;
@@ -267,15 +296,17 @@ Each needs the owner. The recommendation is the reviewers' and mine.
    the workflow.
    - Recommended: the package carries a fast and a strong decision node, and an
      administration setting picks one. A refused decision is retried once on the strong
-     node.
+     node. Adding the two nodes is a one-time package change; choosing between them
+     afterwards needs none, as D10 asks.
    - Alternative: any model named in administration, which needs the workflow rewritten
      at registration.
    - Also to confirm: the setting covers all Manager decisions, not only routine ones.
 5. **HTTP request nodes.** They are about 0.5 s faster per call than MCP tool nodes.
-   Registration refuses a Manager that uses a secret variable or passes the Run
-   capability outside the app's private tools ([MCP guidance](../../mcp.md)).
-   - Recommended: allow one secret variable for the app token and the Run capability in
-     the exchange body, for the Manager only.
+   Registration refuses a Manager that passes the Run capability outside the app's
+   private tools, and one whose secret variable is unset ([MCP guidance](../../mcp.md)).
+   - Recommended: allow the Run capability in the exchange body, for the Manager only,
+     and hold the app token as a secret variable of the Manager.
+   - Declining keeps MCP tool nodes, about 0.5 s slower per exchange.
    - Still open for planning: reference images reach children through an MCP node today.
 6. **Several creators at once.** Recommended: the targets hold with 3 booklets active at
    once on staging.
@@ -343,7 +374,7 @@ Other measured points:
   - the book page polls every 2 s (`book-conversation.tsx`);
   - a question shows only after the worker sees the Dify pause and fetches its form;
   - a reply is revealed two words per 90 ms, and the answer controls stay disabled until
-    the reveal ends (`prose-reveal.ts`).
+    the reveal ends or the creator presses a key or the pointer (`prose-reveal.ts`).
 - **No conversation round was measured.** The baseline run was a generation run; the
   round budget under [Proposed strengthenings](#budgets-inside-the-targets) is built from
   the measured node costs.
@@ -387,8 +418,9 @@ Found by the review; the plan settles each.
   - whether paused time counts toward Dify's 1,200 s Run limit.
 - **Two image checks in parallel.** They fit best inside the reviewer's child workflow,
   or as one call that covers both.
-- **Turn limit.** At 6-10 node executions per turn, about 45 turns fit Dify's 500-step
-  limit, against 20 today. Each avoided Continue avoids a new Run.
+- **Turn limit.** At 8 node executions, about 60 conversation rounds fit Dify's 500-step
+  limit; today's 16-23 per turn fit 21-31, and the limit is set to 20. Each avoided
+  Continue avoids a new Run.
 - **App checks that assume the old rules.** These need changing for D5:
   - the preflight fact in the context;
   - the correction rules a regenerated picture would hit;
@@ -398,7 +430,7 @@ Found by the review; the plan settles each.
   must not change.
 
 - **Exchange limits.** Request and reply size limits and the time limit are set for the
-  exchange; today's 10 s tool limit is shorter than the 7 s result wait plus an action.
+  exchange; today's 10 s tool limit leaves about 3 s for an action after a 7 s result wait.
 - **Review stage on the page.** Reviewer work maps to the last stage ("Reviewing your
   book…") today; per-artifact reviews need their own wording (S7).
 - **Product requirement update.** D3-D5 change how [PRD R10](prd.md#r10--quality)
