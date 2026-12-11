@@ -19,8 +19,7 @@ function selectRuntimeSettings(document, environment) {
       Array.isArray(settings) ||
       Object.keys(settings).length !== keys.length ||
       keys.some((key) => !Object.hasOwn(settings, key)) ||
-      !["true", "false"].includes(settings.DIAGNOSTICS_ENABLED) ||
-      (name === "production" && settings.DIAGNOSTICS_ENABLED !== "false")
+      !["true", "false"].includes(settings.DIAGNOSTICS_ENABLED)
     )
       throw new Error("Invalid application runtime settings.");
   }
@@ -30,8 +29,6 @@ function selectRuntimeSettings(document, environment) {
 function applyRuntimeSettings(document, env) {
   const environment = env.APP_ENV ?? "local";
   const settings = selectRuntimeSettings(document, environment);
-  if (environment === "production" && env.DIAGNOSTICS_ENABLED === "true")
-    throw new Error("Diagnostics is forbidden in production.");
   Object.assign(env, settings);
 }
 

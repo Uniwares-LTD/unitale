@@ -31,8 +31,9 @@ export type AuditEntry = {
   targetUid: string;
   reason: string;
   timestamp: Date;
-  // Diagnostic grant lifecycle only; never the phrase or verifier.
-  grant?: { id: string; capabilities: string[]; expiresAt: Date };
+  // Diagnostic grant lifecycle only; never the secret or its hash.
+  // Older grants also recorded their capabilities and expiry.
+  grant?: { id: string; capabilities?: string[]; expiresAt?: Date };
   before?: {
     role?: string;
     status?: string;

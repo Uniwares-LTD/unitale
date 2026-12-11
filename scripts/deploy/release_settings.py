@@ -19,8 +19,6 @@ def validate_settings(settings, target):
     value = settings['DIAGNOSTICS_ENABLED']
     if not isinstance(value, str) or value not in ('true', 'false'):
         raise ValueError('Invalid diagnostics setting')
-    if target == 'production' and value != 'false':
-        raise ValueError('Diagnostics is forbidden in production')
     return dict(settings)
 
 

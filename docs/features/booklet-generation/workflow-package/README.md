@@ -7,15 +7,15 @@ Dify/YAML is authoritative: edit workflows in Dify, export without secrets, and 
 the YAML diff. No generator, custom Python plugin, bundled runtime, generated schema
 inventory or Dify-engine emulator is delivered.
 
-| Role | Dify display name | Candidate |
-| --- | --- | --- |
-| Manager | Unitale: Booklet Manager | [workflow.yaml](manager/workflow.yaml) |
-| Story Planner | Unitale: Story Planner | [workflow.yaml](story-planner/workflow.yaml) |
-| Manuscript | Unitale: Manuscript Writer | [workflow.yaml](manuscript/workflow.yaml) |
-| Art Director | Unitale: Art Director | [workflow.yaml](art-director/workflow.yaml) |
-| Page Composer | Unitale: Page Composer | [workflow.yaml](page-composer/workflow.yaml) |
-| Image Executor | Unitale: Image Executor | [workflow.yaml](image-executor/workflow.yaml) |
-| Quality Reviewer | Unitale: Quality Reviewer | [workflow.yaml](quality-reviewer/workflow.yaml) |
+| Role             | Dify display name          | Candidate                                       |
+| ---------------- | -------------------------- | ----------------------------------------------- |
+| Manager          | Unitale: Booklet Manager   | [workflow.yaml](manager/workflow.yaml)          |
+| Story Planner    | Unitale: Story Planner     | [workflow.yaml](story-planner/workflow.yaml)    |
+| Manuscript       | Unitale: Manuscript Writer | [workflow.yaml](manuscript/workflow.yaml)       |
+| Art Director     | Unitale: Art Director      | [workflow.yaml](art-director/workflow.yaml)     |
+| Page Composer    | Unitale: Page Composer     | [workflow.yaml](page-composer/workflow.yaml)    |
+| Image Executor   | Unitale: Image Executor    | [workflow.yaml](image-executor/workflow.yaml)   |
+| Quality Reviewer | Unitale: Quality Reviewer  | [workflow.yaml](quality-reviewer/workflow.yaml) |
 
 The handoff owns the [naming and tagging conventions](integration-handoff.md#naming-and-tagging-conventions),
 including workspace tags to apply during a future authorized import.
@@ -77,13 +77,14 @@ The retained upstream patch and isolated-build proposal are optional historical 
 
 Local capacities: child JSON 256 KiB; original 8 MiB; one to sixteen explicit creative
 items per call; one scoped image call with multiple output slots; whole-book windows
-of one to four pages; Manager at most 64 actions; checkpoint 64 KiB and context 128 KiB. These
+of one to four pages; Manager at most 20 turns per Run (`step_budget`, then Continue);
+checkpoint 64 KiB and context 128 KiB. These
 bounds fail explicitly without truncation. Grouping and capacity are initial workflow
 choices, not permanent product or application schema restrictions.
 
 ## Authoring rules from staging acceptance
 
-The first staging journey (#21) found defects that the local checks didn't catch. Apply
+Staging acceptance (#21, #64) found defects that the local checks didn't catch. Apply
 these rules to any change to the Manager, a specialist or the booklet tools:
 
 - **No required public Start inputs on the Manager.** Booklet Runs start with
@@ -96,6 +97,14 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   `leaseHeld: false`, which the model read as a lease it still needed (#53). Don't offer
   an action whose result can't change the facts the model decides on. Keep the
   prompt's action list, the `decide` output enum and `guard` `ACTIONS` identical.
+- **A model mistake must not fail the Run.** A Code node has no error branch, so an
+  exception ends the Run (#64). In `guard`, raise only for integrity faults the model
+  cannot cause. Turn everything else into the `rejected` turn, which reaches the model
+  as a refusal note, or into a pause with a code. See
+  [integration handoff](integration-handoff.md#checkpoint-07-storage-boundary).
+- **Keep the loop inside Dify's 500 node executions.** The Manager loop runs 20 turns of
+  at most 24 nodes. A test in `tests/booklet-compat/native-package.test.ts` recomputes
+  this from the graph, so adjust `loop_count` when a turn gains nodes.
 - **Runs last longer than two minutes.** The AI worker follows a Dify run in bounded
   120-second stream attempts and marks the job `unknown` between them. A tool or
   repository guard that admits only `running` or `paused` fails every real Run at
@@ -114,6 +123,99 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   into `runDecisions` skip this path, so pass a `loadDecisionForm` stub instead.
 - **Dify 1.17.1 rejected environment variables in draft sync** (staging #21). Change them through
   `POST /apps/{id}/workflows/draft/environment-variables`, then publish.
+- **Never ask the model for something it cannot produce** (#64). The Manager model
+  cannot compute SHA-256 hashes, copy long source text exactly, or remember state from
+  an earlier Run. Staging run `8c494dd2` failed because registration needed a
+  `requestHash`. Let the workflow and app derive anything mechanical, as registration now
+  does ([handoff](integration-handoff.md#minimum-managerapplication-interface)). Before adding a field the model must send, ask whether code
+  could derive it from IDs the model already has. Prepare `input.specification`/`style`
+  and revise `baseline` still need copied text.
+- **The prompt is the model's only contract** (#64). The model cannot read this
+  repository, so a prompt that points to `integration-handoff.md` or only names fields
+  makes it guess. State every argument shape, allowed enum value and ID rule the app
+  validates inline in the `decide` prompt, including which kind of ID each field takes,
+  and add a compat test that the prompt states it, like the `index` test in
+  `native-package.test.ts`. Change the prompt in the same PR as the MCP tool schema.
+  Staging run `a4cabac7` invented `index` fields; run `ff8c0300` put an artifact ID where
+  a subject ID belongs.
+- **A refused tool call must tell the model why** (#64, #86). Dify reports an MCP tool
+  error as a successful node with `{"data": []}`, so the workflow must detect it, and the
+  model can only correct a request whose reason it sees. Keep new `AppError` messages free
+  of request values so they stay safe to show, and never treat a tool reply without a
+  `result` wrapper as success. The [handoff](integration-handoff.md#minimum-managerapplication-interface) and [MCP guidance](../../../mcp.md)
+  describe the mechanism.
+- **Answers and reads are not progress** (#64, #84). Tell the model where each fact lives
+  and whether it can change: run `68a9db9e` re-read the production every turn, waiting for
+  the brief to show the owner's answer, which stays in the checkpoint. Stop such loops in
+  code; the [handoff](integration-handoff.md#minimum-managerapplication-interface) describes the re-read guard.
+- **Every reasoning turn costs a text call and time.** Manager turns have their own
+  bound, `execution.maxManagerTurns` (200 when unset); `maxTextCalls` bounds specialist
+  text calls only (#89). A turn takes about 20 seconds. A loop of reads or refusals spends
+  turns and time before any story exists. Measure a turn's parts (the context call
+  records its phases) before changing it.
+- **Keep the context call fast as history grows** (#64, #86). `booklet_context_v2` runs
+  every turn under the MCP tool limit (10 seconds by default). Run `ff8c0300` slowed from 3
+  to 11 seconds because a query used only the `uid` prefix of an index. Filter context
+  reads by fields with an existing index, and check the query plan against a large
+  seeded history.
+- **Never use YAML 1.1 boolean words as branch IDs** (#64). Dify parses YAML 1.1 with
+  PyYAML, which reads plain `yes`, `no`, `on` and `off` as booleans; our tests parse YAML
+  1.2. A copy of the Manager lost the quotes on its `case_id: yes` branch and failed to
+  start, so #76 renamed the branches. The test "seven readable native candidates preserve
+  private bindings and disable node retries" refuses `y`, `yes`, `n`, `no`, `on` and `off`
+  as `case_id` values even when quoted; quote any other enum-like scalar.
+- **Count Dify steps per turn.** Dify stops a Run at 500 node executions or 1,200 seconds
+  unless `WORKFLOW_MAX_EXECUTION_STEPS` and `WORKFLOW_MAX_EXECUTION_TIME` are raised. See
+  "Keep the loop inside Dify's 500 node executions" above: each new node in the loop
+  shortens a Run, and a node that only passes a value along costs a step every turn (#114
+  removed two).
+- **A rule that code enforces must be visible to the model that has to meet it** (#64,
+  #112). This holds for specialists as well as the Manager. Run `d8649a28` stopped at the
+  outline because the Story Planner's `pack` node required `summary`, which its prompt
+  never named; an audit then found about thirty such rules. Name every required field,
+  type, value list and ID rule in the prompt of the model that produces it.
+  `tests/booklet-compat/specialist-contracts.test.ts` checks the prompts against the Code
+  nodes; extend it with each new rule.
+- **A specialist failure must be recorded and recoverable** (#112). A failed child node
+  used to end the Run with the work left `dispatching` and no reason. It now routes to
+  `specialist-failed`; the app marks the work `failed` with a bounded, redacted reason
+  and sets `retryable` while the retry policy has an attempt left. The Manager reads that
+  with `reconcile_work` and retries with `registration.retryOf`. When a specialist
+  returns content its own `pack` cannot accept, return the item as `failed` with a
+  `contract:` limitation; raise only for identity or integrity violations.
+- **A Code node input from a node that did not run this turn is `None`.** In graphon
+  0.7.0 (source reading, not observed on staging) `nodes/code/code_node.py` passes `None`
+  for an unresolved selector, and `graph_engine/loop_container_handler.py` clears the
+  outputs of every in-loop node before each iteration; only loop variables such as
+  `carry` persist. Don't rely on either across engine versions: when a node reads from
+  exclusive branches, choose by a value that is current for this turn. `guard` takes the
+  carried decision only when the loop's `carry` is set, and `consume` picks the tool text
+  by action name (#114).
+- **Publishing the Manager in Dify changes nothing in the app.** Unitale runs the Manager
+  version registered in Administration → Orchestrators. A prompt published on 2026-12-09
+  never ran; the book kept using the version registered the day before. Follow
+  [updating the Manager](../../../staging-first-deployment.md#troubleshooting): replace the
+  draft, re-register with "Saved draft — publish if changed", check that the workflow ID
+  changed, then provision the policy.
+- **Replay the failed request before publishing a specialist fix.** Take the child
+  request from the failed Run's node inputs and run it once on the specialist's draft
+  (`POST /apps/{id}/workflows/draft/run`). It shows
+  whether the fix works before the owner continues the book. It is a paid provider call
+  outside Unitale's Run accounting (an image call for the Image Executor) and needs
+  explicit session authorization.
+- **Every answer a specialist may give needs a Manager rule, and one replay proves
+  nothing** (#64). The Quality Reviewer answered `inconclusive` to 1 of 58 identical
+  outline reviews, saying no brief or criteria were supplied. The Manager had no rule
+  for that answer and paused the book. Three rules now cover it: a review carries the
+  target's tuple first, then the revisions it was made from; the reviewer is told that
+  a brief or criteria that were never supplied are not missing evidence; and the
+  Manager reviews once more after an inconclusive or blocked answer, then pauses. The
+  second review carries `constraints {"attempt":2}`: the app refuses a request identical
+  to earlier work whatever its callId, so the marker allows one repeat and no more. For a
+  rare answer, replay the same request many times to get a rate before and after the
+  change.
+- **Refresh `sha256` and `bytes` together in `manifest.json`** after any change to a
+  `workflow.yaml`. No test guards them yet (#114 review).
 - **Run the whole native package suite.** `tests/booklet-compat/*.test.ts` covers the
   package's Code nodes and Start inputs. Run it with `tests/accounts/booklet-mcp.test.ts`
   for every package change. #51 skipped it and left a stale expectation on `main`.
@@ -240,14 +342,14 @@ Local candidate checkpoints 01-06 are complete under the revised DSL-first plan.
 This is not integrated/paid acceptance: E1-E5 remain open, with partial no-money
 target evidence recorded below.
 
-| Checkpoint | Verified local outcome | Reviews |
-| --- | --- | --- |
-| 01 | Minimal consumed boundaries, seven roles, 48-selector provenance and official-provider capability findings | Two clean same-agent read-only passes |
-| 02 | Source-pinned official-plugin fixes, isolated installation and actual text/vision/Generate/Edit feasibility; no new runtime adapter | Two clean same-agent read-only passes; application acceptance pending; provider release no longer required |
-| 03 | Planner, Manuscript, Art Director and scoped Reviewer native YAML; structured-output configuration, scoped content checks and immutable-fact fixtures | Two clean same-agent read-only passes |
-| 04 | Page Composer, deterministic Prepare/Generate candidate and all six Reviewer modes; exact text/source/coverage, partial and unknown fixtures | Two clean same-agent read-only passes; generated pixels and application-native transport pending |
-| 05 | Bounded native serial Manager, direct private MCP binding, explicit children, checkpoint/preflight/correction/unknown guards and actual presentation binding | Two clean same-agent read-only passes; integrated Manager journeys/durable continuation pending |
-| 06 | Seven hashed candidates, configuration/binding manifest, integration handoff and current local evidence | Two clean integrated same-agent read-only passes against 713da2d |
+| Checkpoint | Verified local outcome                                                                                                                                       | Reviews                                                                                                    |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| 01         | Minimal consumed boundaries, seven roles, 48-selector provenance and official-provider capability findings                                                   | Two clean same-agent read-only passes                                                                      |
+| 02         | Source-pinned official-plugin fixes, isolated installation and actual text/vision/Generate/Edit feasibility; no new runtime adapter                          | Two clean same-agent read-only passes; application acceptance pending; provider release no longer required |
+| 03         | Planner, Manuscript, Art Director and scoped Reviewer native YAML; structured-output configuration, scoped content checks and immutable-fact fixtures        | Two clean same-agent read-only passes                                                                      |
+| 04         | Page Composer, deterministic Prepare/Generate candidate and all six Reviewer modes; exact text/source/coverage, partial and unknown fixtures                 | Two clean same-agent read-only passes; generated pixels and application-native transport pending           |
+| 05         | Bounded native serial Manager, direct private MCP binding, explicit children, checkpoint/preflight/correction/unknown guards and actual presentation binding | Two clean same-agent read-only passes; integrated Manager journeys/durable continuation pending            |
+| 06         | Seven hashed candidates, configuration/binding manifest, integration handoff and current local evidence                                                      | Two clean integrated same-agent read-only passes against 713da2d                                           |
 
 Final affected suite: **34/34 pass** (11 preserved v1 tests and 23 native-package tests).
 Full typecheck, scoped test-file ESLint, check:docs, check:i18n and check:skills pass.
@@ -324,17 +426,17 @@ provider results and remaining gates are consolidated in the handoff linked abov
 Only disposable `unitale10_compat_20261109_*` apps/tools were written. These probes
 exercise Dify itself; they do not establish Unitale integration or provider quality.
 
-| Probe | Observed result | Boundary of proof |
-| --- | --- | --- |
-| Installed providers | `openai` 1.0.7-dev7 (`aa245c63…5eba2`) and `openai_tool` 0.2.2-dev3 (`8a7f865a…60f05`); full identifiers below | Patched experiment packages, not the official release versions inspected earlier |
-| Text model catalog | `gpt-6-luna` and `gpt-6-sol` active with vision/structured-output advertised | No provider call, credentials validity or effective settings proved |
-| Seven candidate imports | All imported; node/edge readback matches, corrected Manager separately reimported; execution remains false | Server reports DSL 0.7.0, candidate 0.6.0 accepted with version warning; exact deployed build version unresolved |
-| Echo + Workflow Tool | Publication, export/import and parent-to-child JSON wrapper succeeded; Unicode/whitespace retained | Run `538c476e-0253-49af-97e6-323b1ed25172`; deterministic child only |
-| Ordered originals | Two native PNGs passed parent/child/output and downloaded byte-for-byte unchanged; 24,041/24,039 bytes, hashes match retained fixtures | Run `5adab356-2a90-4938-9c92-aecd9a103b85`; no application MCP/retention, 8 MiB capacity or expiry proof |
-| Native serial control | Loop/Assigner performed two child calls and stopped at count 2 | Run `6976166f-0725-43bc-a233-92ef9aecfeb0`; no full Manager journey |
-| Native failure branch | Intentional Code failure routed to explicit unknown result; workflow partial-succeeded, one exception | Run `11c049a0-474c-471b-8d1e-5f8973e0b97c`; no provider failure simulated |
-| Human Input | Native pause, actual Console form submission and successful resume under the same run ID | Run `26803273-6a73-4d92-bd60-02c8515ae65d`; no authenticated Unitale response/continuation proof |
-| Publication synchronization | After child republication, Workflow Tool reported synced=false; explicit refresh restored true | Manager publication does not independently pin an unchanged child tool |
+| Probe                       | Observed result                                                                                                                        | Boundary of proof                                                                                                |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Installed providers         | `openai` 1.0.7-dev7 (`aa245c63…5eba2`) and `openai_tool` 0.2.2-dev3 (`8a7f865a…60f05`); full identifiers below                         | Patched experiment packages, not the official release versions inspected earlier                                 |
+| Text model catalog          | `gpt-6-luna` and `gpt-6-sol` active with vision/structured-output advertised                                                           | No provider call, credentials validity or effective settings proved                                              |
+| Seven candidate imports     | All imported; node/edge readback matches, corrected Manager separately reimported; execution remains false                             | Server reports DSL 0.7.0, candidate 0.6.0 accepted with version warning; exact deployed build version unresolved |
+| Echo + Workflow Tool        | Publication, export/import and parent-to-child JSON wrapper succeeded; Unicode/whitespace retained                                     | Run `538c476e-0253-49af-97e6-323b1ed25172`; deterministic child only                                             |
+| Ordered originals           | Two native PNGs passed parent/child/output and downloaded byte-for-byte unchanged; 24,041/24,039 bytes, hashes match retained fixtures | Run `5adab356-2a90-4938-9c92-aecd9a103b85`; no application MCP/retention, 8 MiB capacity or expiry proof         |
+| Native serial control       | Loop/Assigner performed two child calls and stopped at count 2                                                                         | Run `6976166f-0725-43bc-a233-92ef9aecfeb0`; no full Manager journey                                              |
+| Native failure branch       | Intentional Code failure routed to explicit unknown result; workflow partial-succeeded, one exception                                  | Run `11c049a0-474c-471b-8d1e-5f8973e0b97c`; no provider failure simulated                                        |
+| Human Input                 | Native pause, actual Console form submission and successful resume under the same run ID                                               | Run `26803273-6a73-4d92-bd60-02c8515ae65d`; no authenticated Unitale response/continuation proof                 |
+| Publication synchronization | After child republication, Workflow Tool reported synced=false; explicit refresh restored true                                         | Manager publication does not independently pin an unchanged child tool                                           |
 
 Installed identifiers:
 

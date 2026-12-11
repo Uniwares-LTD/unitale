@@ -1,5 +1,5 @@
 import "server-only";
-import type { Db, ClientSession } from "mongodb";
+import type { Db, ClientSession, Decimal128 } from "mongodb";
 import { z } from "zod";
 import type { AiJob, AiUsage } from "../ai/jobs";
 import type { ProductionV2 } from "./documents-v2";
@@ -8,17 +8,25 @@ import { bookletConflict } from "./context";
 // Native Dify decimals have at most 18 fractional digits. Keep money arithmetic
 // exact; these are reported subtotals, not a guarantee of provider spending.
 const scale = BigInt(10) ** BigInt(18);
-function amount(value: string) {
-  if (!/^(0|[1-9]\d*)(\.\d{1,18})?$/.test(value)) return null;
-  const [whole, fraction = ""] = value.split(".");
-  return BigInt(whole) * scale + BigInt(fraction.padEnd(18, "0"));
-}
 function decimal(value: bigint) {
   const fraction = (value % scale)
     .toString()
     .padStart(18, "0")
     .replace(/0+$/, "");
   return (value / scale).toString() + (fraction ? "." + fraction : "");
+}
+
+// A Decimal128 total in units of 10^-18, truncated. Read in the app because a
+// server-side $toLong would throw for totals at or above 2^63 (#109 review).
+// Totals cannot reach Decimal128's range, but one that did stays over any ceiling.
+function scaled(value: Decimal128) {
+  const parts = /^(\d+)(?:\.(\d+))?(?:E([+-]?\d+))?$/i.exec(value.toString());
+  if (!parts) return BigInt(10) ** BigInt(6200);
+  const exponent = Number(parts[3] ?? 0) - (parts[2]?.length ?? 0) + 18;
+  const digits = BigInt(parts[1] + (parts[2] ?? ""));
+  return exponent >= 0
+    ? digits * BigInt(10) ** BigInt(exponent)
+    : digits / BigInt(10) ** BigInt(-exponent);
 }
 
 export async function bookletNativeCostsV2(
@@ -38,35 +46,48 @@ export async function bookletNativeCostsV2(
       { projection: { _id: 1 }, session },
     )
     .toArray();
+  const currency =
+    production.creativeConfigSnapshot.execution.spendingCeiling.currency;
+  // Summed in MongoDB as Decimal128 (34 significant digits), one row per job
+  // and scope: reading every usage row into the app took 1.7 s on staging
+  // (#64, fd2738ea). Exact for any total below 10^16 with 18 decimal places; a
+  // larger total would round, an accepted drift. A job's several execution
+  // summaries resolve to their maximum. The pattern ends with \z: MongoDB's $
+  // also matches before a final newline, which $toDecimal cannot parse.
+  const valid = {
+    $and: [
+      { $eq: [{ $type: "$cost.amount" }, "string"] },
+      { $regexMatch: { input: "$cost.amount", regex: String.raw`^(0|[1-9]\d*)(\.\d{1,18})?\z` } },
+    ],
+  };
+  const counted = { $and: [valid, { $eq: ["$cost.currency", currency] }] };
+  const rows = await db.collection<AiUsage>("aiUsage").aggregate<{
+    _id: { jobId: string; scope: "node" | "execution" };
+    unknown: number; otherCurrency: number; value: Decimal128 | null;
+  }>([
+    { $match: { uid: production.ownerId, jobId: { $in: jobs.map((job) => job._id) }, scope: { $in: ["node", "execution"] } } },
+    { $project: { _id: 0, jobId: 1, scope: 1,
+      unknown: { $cond: [valid, 0, 1] },
+      otherCurrency: { $cond: [{ $and: [valid, { $ne: ["$cost.currency", currency] }] }, 1, 0] },
+      amount: { $cond: [counted, { $toDecimal: "$cost.amount" }, null] } } },
+    { $group: { _id: { jobId: "$jobId", scope: "$scope" },
+      unknown: { $sum: "$unknown" }, otherCurrency: { $sum: "$otherCurrency" },
+      sum: { $sum: "$amount" }, max: { $max: "$amount" }, priced: { $sum: { $cond: [{ $eq: ["$amount", null] }, 0, 1] } } } },
+    { $project: { unknown: 1, otherCurrency: 1, value: { $cond: [{ $eq: ["$priced", 0] }, null,
+      { $cond: [{ $eq: ["$_id.scope", "execution"] }, "$max", "$sum"] }] } } },
+  ], { session }).toArray();
   const totals = new Map<string, { summary: bigint | null; nodes: bigint }>();
   let unknownNativeRecords = 0,
     otherCurrencyRecords = 0;
-  const currency =
-    production.creativeConfigSnapshot.execution.spendingCeiling.currency;
-  for await (const row of db.collection<AiUsage>("aiUsage").find(
-    {
-      uid: production.ownerId,
-      jobId: { $in: jobs.map((job) => job._id) },
-      scope: { $in: ["node", "execution"] },
-    },
-    { session, projection: { _id: 0, jobId: 1, scope: 1, cost: 1 } },
-  )) {
-    const current = totals.get(row.jobId) ?? {
-      summary: null,
-      nodes: BigInt(0),
-    };
-    totals.set(row.jobId, current);
-    const parsed = row.cost ? amount(row.cost.amount) : null;
-    if (parsed === null) {
-      unknownNativeRecords++;
-      continue;
-    }
-    if (row.cost!.currency !== currency) {
-      otherCurrencyRecords++;
-      continue;
-    }
-    if (row.scope === "execution") current.summary = parsed;
-    else if (row.scope === "node") current.nodes += parsed;
+  for (const row of rows) {
+    unknownNativeRecords += row.unknown;
+    otherCurrencyRecords += row.otherCurrency;
+    const current = totals.get(row._id.jobId) ?? { summary: null, nodes: BigInt(0) };
+    totals.set(row._id.jobId, current);
+    if (row.value === null) continue;
+    const value = scaled(row.value);
+    if (row._id.scope === "execution") current.summary = value;
+    else current.nodes = value;
   }
   let subtotal = BigInt(0);
   for (const total of totals.values())
@@ -180,55 +201,76 @@ export async function bookletRunBoundsV2(
   db: Db,
   production: ProductionV2,
   session?: ClientSession,
+  // Reports the stage-event read alone, so its share of the bounds time is measurable (#64).
+  timed?: (ms: number) => void,
 ) {
   const jobs = await db.collection<AiJob>("aiJobs").find({
     uid: production.ownerId,
     "run.target.adapter": "booklet", "run.target.version": "2", "run.target.id": production._id,
   }, { session, projection: { _id: 1, "run.logicalId": 1 } }).toArray();
   const owned = { uid: production.ownerId, jobId: { $in: jobs.map((job) => job._id) } };
-  const stages = new Map<string, { jobId: string; elapsedMs: number | null }>();
   // The logical IDs select the existing {uid, logicalId} index. Without them this
   // read examined every event the owner ever had, and the Manager's context call
   // passed its 10-second tool limit (#64, staging run ff8c0300).
   const logicalIds = jobs.flatMap((job) => (job.run?.logicalId ? [job.run.logicalId] : []));
-  for await (const row of db.collection("runEvents").find({ ...owned, logicalId: { $in: logicalIds }, "event.type": "stage" },
-    { session, projection: { jobId: 1, "event.id": 1, "event.elapsedMs": 1 } })) {
-    const key = JSON.stringify([row.jobId, row.event.id]);
-    const prior = stages.get(key);
-    const elapsed = z.number().nonnegative().finite().safeParse(row.event.elapsedMs).data ?? null;
-    stages.set(key, { jobId: row.jobId, elapsedMs: elapsed === null ? prior?.elapsedMs ?? null : Math.max(elapsed, prior?.elapsedMs ?? 0) });
-  }
+  // Folded in MongoDB: reading every stage event and usage row into the app
+  // took over 6 seconds on staging once a book had thousands (#64, fd2738ea).
+  // A step is a unique (job, native node) from stage events or node usage; an
+  // invalid elapsed time still counts the step but adds no time.
+  const valid = (field: string) => ({
+    // JS numbers only, as before: Decimal128 and large Long values add no time.
+    $cond: [{ $and: [{ $in: [{ $type: field }, ["double", "int", "long"]] },
+      { $gte: [field, 0] }, { $lt: [field, Infinity] }] }, field, null],
+  });
+  // One row per job (and usage scope) carrying its distinct node IDs; $unionWith
+  // would join both reads but is not allowed inside the dispatch transaction.
+  type Folded = { _id: { jobId: string; scope?: string }; ids: unknown[]; elapsedMs: number | null };
+  const fold = (id: string, elapsed: string, extra: Record<string, string> = {}) => [
+    // A missing ID groups as null, so it still counts as one step.
+    { $group: { _id: { jobId: "$jobId", ...extra, id: { $ifNull: [id, null] } }, elapsedMs: { $max: valid(elapsed) } } },
+    { $group: { _id: { jobId: "$_id.jobId", ...Object.fromEntries(Object.keys(extra).map((key) => [key, `$_id.${key}`])) },
+      ids: { $push: "$_id.id" }, elapsedMs: { $max: "$elapsedMs" } } },
+  ];
+  // Sequential: a transaction session must not run operations in parallel.
+  const eventsStarted = performance.now();
+  const events = await db.collection("runEvents").aggregate<Folded>([
+    { $match: { ...owned, logicalId: { $in: logicalIds }, "event.type": "stage" } },
+    ...fold("$event.id", "$event.elapsedMs"),
+  ], { session }).toArray();
+  timed?.(performance.now() - eventsStarted);
+  const usage = await db.collection("aiUsage").aggregate<Folded>([
+    { $match: { ...owned, scope: { $in: ["node", "execution"] } } },
+    ...fold("$id", "$elapsedMs", { scope: "$scope" }),
+  ], { session }).toArray();
+  const number = (value: unknown) => (value === null || value === undefined ? null : Number(value));
+  const larger = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : Math.max(a, b));
+  const stagesByJob = new Map<string, Set<string>>();
   const elapsedByJob = new Map<string, { nodes: number | null; summary: number | null }>();
-  for await (const row of db.collection<AiUsage>("aiUsage").find({ ...owned, scope: { $in: ["node", "execution"] } },
-    { session, projection: { jobId: 1, scope: 1, id: 1, elapsedMs: 1 } })) {
-    const elapsed = z.number().nonnegative().finite().safeParse(row.elapsedMs).data ?? null;
-    if (row.scope === "node") {
-      // The existing accounting ledger survives activity-log cleanup.
-      const key = JSON.stringify([row.jobId, row.id]);
-      const prior = stages.get(key);
-      stages.set(key, { jobId: row.jobId, elapsedMs: elapsed === null ? prior?.elapsedMs ?? null : Math.max(elapsed, prior?.elapsedMs ?? 0) });
+  for (const row of [...events, ...usage]) {
+    const current = elapsedByJob.get(row._id.jobId) ?? { nodes: null, summary: null };
+    elapsedByJob.set(row._id.jobId, current);
+    if (row._id.scope === "execution") {
+      current.summary = larger(current.summary, number(row.elapsedMs));
       continue;
     }
-    const current = elapsedByJob.get(row.jobId) ?? { nodes: null, summary: null };
-    if (elapsed !== null) current.summary = Math.max(elapsed, current.summary ?? 0);
-    elapsedByJob.set(row.jobId, current);
-  }
-  for (const stage of stages.values()) {
-    const current = elapsedByJob.get(stage.jobId) ?? { nodes: null, summary: null };
     // Container/tool durations can include nested nodes. A node maximum is a
     // known lower bound until a whole-execution duration becomes available.
-    if (stage.elapsedMs !== null) current.nodes = Math.max(current.nodes ?? 0, stage.elapsedMs);
-    elapsedByJob.set(stage.jobId, current);
+    current.nodes = larger(current.nodes, number(row.elapsedMs));
+    const stages = stagesByJob.get(row._id.jobId) ?? new Set<string>();
+    for (const id of row.ids) stages.add(JSON.stringify(id ?? null));
+    stagesByJob.set(row._id.jobId, stages);
   }
+  let steps = 0;
+  for (const stages of stagesByJob.values()) steps += stages.size;
   let reportedElapsedMs: number | null = null;
   for (const value of elapsedByJob.values())
     if (value.nodes !== null || value.summary !== null)
       reportedElapsedMs = (reportedElapsedMs ?? 0) + Math.max(value.nodes ?? 0, value.summary ?? 0);
   const limits = production.creativeConfigSnapshot.execution;
   return {
-    steps: stages.size,
+    steps,
     reportedElapsedMs,
-    overLimit: stages.size >= limits.maxWorkflowSteps ||
+    overLimit: steps >= limits.maxWorkflowSteps ||
       (reportedElapsedMs !== null && reportedElapsedMs >= limits.maxElapsedSeconds * 1000),
     complete: false,
   };

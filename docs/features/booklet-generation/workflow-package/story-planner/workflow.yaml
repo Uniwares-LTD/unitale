@@ -73,6 +73,8 @@ workflow:
                 if r.get("intent") not in ("create", "revise") or not r.get("invocationId") or not r.get("callId"):
                     raise ValueError("Invocation identity and intent required")
                 items = r.get("items", [])
+                if not isinstance(items, list) or any(not isinstance(i, dict) or not i.get("itemId") for i in items):
+                    raise ValueError("Request items must be objects with an itemId")
                 ids = [i["itemId"] for i in items]
                 if not 1 <= len(ids) <= 16 or len(set(ids)) != len(ids):
                     raise ValueError("Unique explicit item scope required; maximum batch 16")
@@ -94,9 +96,13 @@ workflow:
                     if ref.get("bytes", 0) > 8388608:
                         raise ValueError("Original capacity exceeded")
                 for s in r.get("sources", []):
-                    if not all(s.get(k) for k in ("artifactId", "revisionId", "contentHash")) or "content" not in s:
+                    if not isinstance(s, dict) or not all(s.get(k) for k in ("artifactId", "revisionId", "contentHash")) or "content" not in s:
                         raise ValueError("Immutable source and content required")
-                pass
+                if r["operation"] in ("cast", "locations"):
+                    key = "maxCharacters" if r["operation"] == "cast" else "maxLocations"
+                    limit = r["constraints"].get(key) if isinstance(r.get("constraints"), dict) else None
+                    if type(limit) is not int or limit < 0:
+                        raise ValueError("Request constraints." + key + " (a whole number) is required for " + r["operation"])
                 if execution_ready != "true":
                     raise ValueError("Activation pending: E1-E4 must pass before model execution")
                 return {"request": request}
@@ -159,9 +165,17 @@ workflow:
                 Return exactly one result item for each requested itemId. Missing facts return needs_input and limitations. Never put null inside required text or arrays.
                 concept: Develop title, premise, audience/reading needs, tone and constraints from the brief. Add theme or emotional promise only when meaningful; leave unresolved decisions explicit.
                 outline: Develop an ordered outline and emotional progression from the selected concept and brief. Use stable beat IDs and explicit subject mentions; do not force an act taxonomy or settle intentionally open subject details.
-                cast: For create, propose individual character descriptions and one roster delta within maxCharacters. For revise, return only explicitly targeted description or roster proposals; do not add an unrelated roster. Existing subjects retain IDs. Newly needed characters use local keys. Zero characters is valid: return an empty character roster, not filler characters. Separate sourced established facts from provisional choices.
-                locations: For create, propose individual location descriptions and one roster delta within maxLocations. For revise, return only explicitly targeted description or roster proposals; do not add an unrelated roster. Existing subjects retain IDs and new locations use local keys. Zero locations is valid. Describe narrative purpose and established anchors without persona-based counts.
-                Return items with itemId/status/proposals/limitations. Each proposal has kind, subjectId, and a structured content object. Use the operation content fields described above. Individual descriptions contain name, subjectKind, description, establishedFacts and continuityConstraints. A roster contains subjectIds. Manuscript contains ordered units with id/action/subjects/texts; each text has id/kind/text and optional speaker. Layout/page content preserves ordered panels and lettering. Every successful proposal has the appropriate artifact kind.
+                cast: For create, propose individual character descriptions and exactly one roster within maxCharacters. For revise, return only explicitly targeted description or roster proposals; do not add an unrelated roster. Existing subjects retain IDs. Newly needed characters use local keys. Zero characters is valid: return an empty character roster, not filler characters. Separate sourced established facts from provisional choices.
+                locations: For create, propose individual location descriptions and exactly one roster within maxLocations. For revise, return only explicitly targeted description or roster proposals; do not add an unrelated roster. Existing subjects retain IDs and new locations use local keys. Zero locations is valid. Describe narrative purpose and established anchors without persona-based counts.
+                Output contract, checked by workflow code; an item that breaks a rule is returned as failed, so follow it exactly.
+                Return items with itemId, status, proposals and limitations. A succeeded item has at least one proposal. A needs_input or failed item has no proposals and says why in limitations.
+                Each proposal has kind, subjectId and content: the content object as one JSON-encoded string. proposal.subjectId is the ID of the subject that owns the content, never an artifact ID or a revision ID. When the request item has targetId or targetIds, use that ID.
+                Every id you author (new subject keys, beat, unit, text, panel and page ids) is a string of 1-128 letters, digits, "_", ".", ":" or "-" that starts with a letter or digit: never a number, a name with spaces or non-Latin text. Copy supplied IDs unchanged.
+                Omit an optional field instead of writing null. Content may carry extra descriptive keys beside the required ones unless a rule says otherwise.
+                Content by operation:
+                concept: one proposal, kind "concept", subjectId the book subject. content {title, premise, audience, tone, constraints}: title, premise, audience and tone are strings (write audience and reading needs as one string), constraints is an array of strings.
+                outline: one proposal, kind "outline", subjectId the book subject. content {summary, beats}: summary is a string that sums up the whole story; beats is an ordered array of objects, each with a unique string id (for example "beat-1") plus your own keys such as action, subjects and emotionalProgression. Both summary and beats are required.
+                cast and locations: kind is exactly "description" or "roster". A description has subjectId = that character's or location's ID or new key and content {name, subjectKind, description, establishedFacts, continuityConstraints}: name and description are strings; subjectKind is "character" for cast and "location" for locations; establishedFacts and continuityConstraints are arrays (empty when there are none) whose entries are strings or objects {statement, source} with statement a string. A roster has subjectId = the book subject and content {subjectIds}: the array of every character (cast) or location (locations) ID in the book, including every subject you describe here, without duplicates and at most maxCharacters or maxLocations long. Return one description per subject.
             - id: input
               role: user
               text: "{{#validate.request#}}"
@@ -232,8 +246,94 @@ workflow:
           selected: false
           code_language: python3
           code: |
-            REQUIRED = {"concept":["title","premise","audience","tone","constraints"],"outline":["summary","beats"],"cast":["characters","roster"],"locations":["locations","roster"],"write":["units"],"reconcile_characters":["characters"],"reconcile_locations":["locations"],"style":["direction","letteringDirection","exclusions"],"sample_spec":["purpose","requiredFeatures","style"],"character_spec":["purpose","requiredFeatures","style"],"location_spec":["purpose","requiredFeatures","style"],"paginate":["pages","canvas","direction"],"compose":["pageId","panels"]}
-            import json
+            KINDS = {"concept":["concept"],"outline":["outline"],"cast":["description","roster"],"locations":["description","roster"]}
+            FIELDS = {"concept":["title","premise","audience","tone","constraints"],"outline":["summary","beats"],"description":["name","subjectKind","description","establishedFacts","continuityConstraints"],"roster":["subjectIds"]}
+            def shape(r, c):
+                kind = c["kind"]
+                if kind == "concept":
+                    strings(c, ("title", "premise", "audience", "tone"), "concept")
+                    string_list(c["constraints"], "concept.constraints")
+                elif kind == "outline":
+                    strings(c, ("summary",), "outline")
+                    unique_ids(c["beats"], "beat")
+                elif kind == "description":
+                    wanted = "character" if r["operation"] == "cast" else "location"
+                    need(c["subjectKind"] == wanted, "description.subjectKind must be " + wanted)
+                    strings(c, ("name", "description"), "description")
+                    statements(c["establishedFacts"], "description.establishedFacts")
+                    statements(c["continuityConstraints"], "description.continuityConstraints")
+                else:
+                    need(isinstance(c["subjectIds"], list) and all(is_id(x) for x in c["subjectIds"]) and len(set(c["subjectIds"])) == len(c["subjectIds"]), "roster.subjectIds must be unique valid subject IDs")
+            def prepare(r):
+                if r["operation"] not in ("cast", "locations"):
+                    return None
+                key = "maxCharacters" if r["operation"] == "cast" else "maxLocations"
+                limit = (r.get("constraints") or {}).get(key)
+                if type(limit) is not int or limit < 0:
+                    raise ValueError("Request constraints." + key + " (a whole number) is required for " + r["operation"])
+                return limit
+            def check(r, want, i, limit):
+                if limit is None:
+                    need(len(i["proposals"]) == 1, r["operation"] + " returns exactly one proposal per item")
+                    return
+                rosters = [p["content"]["subjectIds"] for p in i["proposals"] if p["kind"] == "roster"]
+                need(len(rosters) <= 1 and (r["intent"] != "create" or len(rosters) == 1), "create returns exactly one roster; revise at most one")
+                need(not rosters or len(rosters[0]) <= limit, "the roster exceeds the package limit of " + str(limit))
+                described = [p["subjectId"] for p in i["proposals"] if p["kind"] == "description"]
+                need(len(set(described)) == len(described), "one description per subject")
+                need(len(described) <= limit, "more descriptions than the package limit of " + str(limit))
+                need(not rosters or set(described).issubset(rosters[0]), "every described subject must be listed in the roster")
+            def identify(want, p):
+                pass
+            import json, re
+            ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+            class Contract(Exception):
+                # A rule the model's output broke. The item is returned as failed with the rule,
+                # instead of raising and ending the Manager's run (#64, child run c0296478).
+                pass
+            def need(ok, rule):
+                if not ok:
+                    raise Contract(rule)
+            def is_id(value):
+                return isinstance(value, str) and ID.fullmatch(value) is not None
+            def strings(content, keys, where):
+                for key in keys:
+                    need(isinstance(content.get(key), str), where + "." + key + " must be a string")
+            def string_list(value, where):
+                need(isinstance(value, list) and all(isinstance(x, str) for x in value), where + " must be an array of strings")
+            def unique_ids(rows, what):
+                need(isinstance(rows, list) and all(isinstance(x, dict) and is_id(x.get("id")) for x in rows), "every " + what + " needs a valid string id")
+                need(len({x["id"] for x in rows}) == len(rows), "duplicate " + what + " id")
+            def statements(value, where):
+                need(isinstance(value, list) and all(isinstance(x, str) or (isinstance(x, dict) and isinstance(x.get("statement"), str)) for x in value), where + " entries must be strings or {statement} objects")
+            def drop_null(row, key):
+                if isinstance(row, dict) and key in row and row[key] is None:
+                    del row[key]
+            def fail(item, rule):
+                item["status"] = "failed"
+                item["proposals"] = []
+                item["limitations"] = ["contract: " + str(rule)[:200]]
+            def decode(r, want, p):
+                need(isinstance(p, dict), "a proposal must be an object")
+                if isinstance(p.get("content"), str):
+                    try:
+                        p["content"] = json.loads(p["content"])
+                    except ValueError:
+                        raise Contract("proposal content must be one JSON object")
+                need(isinstance(p.get("content"), dict), "proposal content must be one JSON object")
+                need(isinstance(p.get("kind"), str) and p["kind"] in KINDS[r["operation"]], "proposal kind must be " + " or ".join(KINDS[r["operation"]]) + " for " + r["operation"])
+                need(is_id(p.get("subjectId")), "proposal.subjectId must be a valid subject ID")
+                kind = p["kind"]
+                if kind != "assessment":
+                    # An assessment is recorded exactly as packed and carries no kind of its own.
+                    need(p["content"].get("kind", kind) == kind, "content.kind differs from the proposal kind")
+                    p["content"]["kind"] = kind
+                missing = [k for k in FIELDS[kind] if k not in p["content"]]
+                need(not missing, kind + " content is missing " + ", ".join(missing))
+                if r["intent"] == "revise" and p["subjectId"] not in want.get("targetIds", [want.get("targetId")]):
+                    raise ValueError("Revision escaped target")
+                shape(r, p["content"])
+                p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
             def main(request, response):
                 r = json.loads(request)
                 value = response if isinstance(response, dict) else json.loads(response)
@@ -241,48 +341,26 @@ workflow:
                 expected = {i["itemId"]: i for i in r["items"]}
                 if len(items) != len(expected) or {i.get("itemId") for i in items} != set(expected):
                     raise ValueError("Missing/duplicate/unrequested result item")
-                required = REQUIRED.get(r["operation"], [])
+                scope = prepare(r)
                 for i in items:
                     if i["status"] not in ("succeeded", "needs_input", "failed"):
                         raise ValueError("Unsupported item status")
-                    proposals = i.get("proposals", [])
-                    if (i["status"] == "succeeded") != bool(proposals):
-                        raise ValueError("Success requires proposals; failed/missing input cannot invent proposals")
-                    for p in proposals:
-                        if isinstance(p.get("content"), str):
-                            p["content"] = json.loads(p["content"])
-                        if not p.get("kind") or not p.get("subjectId") or not isinstance(p.get("content"), dict):
-                            raise ValueError("Typed identified content required")
-                        kind = p["kind"]
-                        allowed_kinds = {"concept": ["concept"], "outline": ["outline"], "cast": ["description", "roster"], "locations": ["description", "roster"], "write": ["manuscript"], "reconcile_characters": ["description"], "reconcile_locations": ["description"], "style": ["style"], "sample_spec": ["image-spec"], "character_spec": ["image-spec"], "location_spec": ["image-spec"], "paginate": ["book-layout"], "compose": ["page-spec"]}
-                        if kind not in allowed_kinds[r["operation"]] or p["content"].get("kind", kind) != kind:
-                            raise ValueError("Wrong artifact kind")
-                        p["content"]["kind"] = kind
-                        fields = required
-                        if kind == "description":
-                            fields = ["name", "subjectKind", "description", "establishedFacts", "continuityConstraints"]
-                            wanted = "character" if r["operation"] in ("cast", "reconcile_characters") else "location"
-                            if p["content"].get("subjectKind") != wanted:
-                                raise ValueError("Wrong subject kind")
-                        elif kind == "roster":
-                            fields = ["subjectIds"]
-                        if any(k not in p["content"] for k in fields):
-                            raise ValueError("Operation content incomplete")
-                        if r["intent"] == "revise" and p["subjectId"] not in expected[i["itemId"]].get("targetIds", [expected[i["itemId"]].get("targetId")]):
-                            raise ValueError("Revision escaped target")
-                        p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
-                pass
-                if r["operation"] in ("cast", "locations"):
-                    limit_key = "maxCharacters" if r["operation"] == "cast" else "maxLocations"
-                    for i in items:
-                        if i["status"] != "succeeded":
-                            continue
-                        rosters = [p["content"]["subjectIds"] for p in i["proposals"] if p["kind"] == "roster"]
-                        if (r["intent"] == "create" and len(rosters) != 1) or len(rosters) > 1 or (rosters and (len(set(rosters[0])) != len(rosters[0]) or len(rosters[0]) > r["constraints"][limit_key])):
-                            raise ValueError("Explicit roster/product capacity mismatch")
-                        descriptions = [p["subjectId"] for p in i["proposals"] if p["kind"] == "description"]
-                        if len(set(descriptions)) != len(descriptions) or len(descriptions) > r["constraints"][limit_key] or (rosters and not set(descriptions).issubset(rosters[0])):
-                            raise ValueError("Subject description not in roster or exceeds capacity")
+                    if i["status"] != "succeeded":
+                        # Only a succeeded item carries proposals; keep the model's own explanation.
+                        if i.get("proposals"):
+                            i["limitations"] = [x for x in (i.get("limitations") or []) if isinstance(x, str)] + ["contract: proposals ignored because the item status is " + i["status"]]
+                        i["proposals"] = []
+                        continue
+                    try:
+                        need(isinstance(i.get("proposals"), list) and i["proposals"], "a succeeded item needs at least one proposal")
+                        for p in i["proposals"]:
+                            identify(expected[i["itemId"]], p)
+                            decode(r, expected[i["itemId"]], p)
+                        check(r, expected[i["itemId"]], i, scope)
+                    except Contract as broken:
+                        fail(i, broken)
+                    except (KeyError, TypeError, AttributeError, IndexError) as broken:
+                        fail(i, "malformed content (" + type(broken).__name__ + ": " + str(broken) + ")")
                 statuses = [i["status"] for i in items]
                 status = "succeeded" if all(s == "succeeded" for s in statuses) else ("partial" if "succeeded" in statuses else ("failed" if all(s == "failed" for s in statuses) else "needs_input"))
                 return {"result": json.dumps({"contractVersion": 2, "invocationId": r["invocationId"], "callId": r["callId"], "service": r["service"], "operation": r["operation"], "status": status, "items": items}, ensure_ascii=False)}

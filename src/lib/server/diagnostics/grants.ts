@@ -1,226 +1,197 @@
 import "server-only";
-import { randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import type { Db } from "mongodb";
 import { AppError } from "../../auth-policy";
-import {
-  grantCreateSchema,
-  grantDurations,
-  NO_EXPIRY_AT,
-  MAX_ACTIVE_GRANTS,
-  type GrantView,
-} from "../../contracts/diagnostics";
-import { accountAccess, type AuditEntry } from "../store/access";
-import type { GrantRecord, GrantStore } from "./grant-store";
+import type { GrantView } from "../../contracts/diagnostics";
+import type { AuditEntry } from "../store/access";
 
-// Fixed, bounded cost. Stored with each verifier so later changes stay readable.
-export const KDF = { N: 32768, r: 8, p: 1, keylen: 32 } as const;
-const MAX_N = 65536;
-export function derivePhrase(
-  phrase: Buffer,
-  salt: Buffer,
-  kdf: GrantRecord["kdf"] = KDF,
-): Promise<Buffer> {
-  if (
-    kdf.N > MAX_N ||
-    kdf.N < 2 ||
-    (kdf.N & (kdf.N - 1)) !== 0 ||
-    kdf.r !== 8 ||
-    kdf.p !== 1 ||
-    kdf.keylen !== 32
-  )
-    return Promise.reject(new Error("Unsupported verifier parameters."));
-  return new Promise((resolve, reject) =>
-    scrypt(
-      phrase,
-      salt,
-      kdf.keylen,
-      { N: kdf.N, r: kdf.r, p: kdf.p, maxmem: 256 * MAX_N * kdf.r },
-      (error, key) => (error ? reject(error) : resolve(key)),
-    ),
-  );
-}
-export async function verifyPhrase(grant: GrantRecord, phrase: Buffer) {
-  const expected = Buffer.from(grant.verifier, "base64url");
-  const actual = await derivePhrase(
-    phrase,
-    Buffer.from(grant.salt, "base64url"),
-    grant.kdf,
-  );
-  return expected.length === actual.length && timingSafeEqual(expected, actual);
+/**
+ * One permanent, full-access grant per issuing administrator (#91). A grant is
+ * valid until revoked: it does not expire and is not tied to the issuer's
+ * session, role or account. Creating a grant replaces the issuer's previous one.
+ * The secret is 32 random bytes, so a SHA-256 hash is a sufficient verifier.
+ */
+export type GrantRecord = {
+  /** `${scope}:${issuerUid}`: one grant per issuer per project environment. */
+  _id: string;
+  scope: string;
+  id: string;
+  issuerUid: string;
+  issuerEmail: string | null;
+  secretHash: string;
+  createdAt: Date;
+  lastUsedAt: Date | null;
+};
+export const grantCollection = "diagnosticAccessGrants";
+const grants = (db: Db) => db.collection<GrantRecord>(grantCollection);
+const hash = (secret: Buffer) =>
+  createHash("sha256").update(secret).digest("hex");
+
+export async function createGrantIndexes(db: Db) {
+  await grants(db).createIndex({ scope: 1, id: 1 }, { unique: true });
 }
 
-export const grantView = (grant: GrantRecord): GrantView => ({
-  id: grant.id,
-  capabilities: grant.capabilities as GrantView["capabilities"],
-  issuedAt: new Date(grant.issuedAt).toISOString(),
-  expiresAt: new Date(grant.expiresAt).toISOString(),
-});
+type Issuer = { uid: string; email?: string | null };
 const unavailable = () =>
   new AppError(
     "DIAGNOSTICS_STORAGE_UNAVAILABLE",
     "Diagnostic access storage is unavailable.",
     503,
   );
-const outcomeUnknown = () =>
-  new AppError(
-    "DIAGNOSTIC_GRANT_OUTCOME_UNKNOWN",
-    "Diagnostic access may exist. Check active grants and revoke it.",
-    503,
-  );
-type Issuer = { uid: string; authTime: number };
-type Dependencies = { db: Db; store: GrantStore; now?: () => number };
 
 async function audit(
   db: Db,
-  issuer: Issuer,
-  event: Extract<AuditEntry["event"], `diagnostic-grant-${string}`>,
-  grant: Pick<GrantRecord, "id" | "capabilities" | "expiresAt">,
-  outcome: { uncertain?: boolean } = {},
+  event: "diagnostic-grant-activated" | "diagnostic-grant-revoked",
+  actorUid: string,
+  grant: Pick<GrantRecord, "id" | "issuerUid">,
 ) {
   await db.collection<AuditEntry>("auditEvents").insertOne(
     {
       _id: randomUUID(),
       event,
-      actorUid: issuer.uid,
-      targetUid: issuer.uid,
-      reason: `grant:${grant.id}${outcome.uncertain ? " outcome-uncertain" : ""}`,
+      actorUid,
+      targetUid: grant.issuerUid,
+      reason: `grant:${grant.id}`,
       timestamp: new Date(),
-      grant: {
-        id: grant.id,
-        capabilities: grant.capabilities,
-        expiresAt: new Date(grant.expiresAt),
-      },
+      grant: { id: grant.id },
     },
     { timeoutMS: 5000 },
   );
 }
 
-/**
- * Issue a grant. The request is audited before activation, so a failure can
- * never leave a usable unaudited grant; an activation-audit failure revokes it.
- */
+/** Replace the issuer's grant and return its credential, shown once. */
 export async function createGrant(
-  { db, store, now = Date.now }: Dependencies,
+  db: Db,
+  scope: string,
   issuer: Issuer,
-  input: unknown,
+  now = new Date(),
 ) {
-  const parsed = grantCreateSchema.safeParse(input);
-  if (!parsed.success)
-    throw new AppError("INVALID_INPUT", "Check the expiry and capabilities.");
-  const access = await accountAccess(db, issuer.uid);
   const secret = randomBytes(32);
-  const salt = randomBytes(16);
-  const issuedAt = now();
   const grant: GrantRecord = {
+    _id: `${scope}:${issuer.uid}`,
+    scope,
     id: randomBytes(16).toString("base64url"),
     issuerUid: issuer.uid,
-    authTime: issuer.authTime,
-    accessRevision: access.revision,
-    capabilities: parsed.data.capabilities,
-    issuedAt,
-    expiresAt:
-      parsed.data.duration === "never"
-        ? NO_EXPIRY_AT
-        : issuedAt + grantDurations[parsed.data.duration] * 1000,
-    salt: salt.toString("base64url"),
-    verifier: (await derivePhrase(secret, salt)).toString("base64url"),
-    kdf: { ...KDF },
-    cursorKey: randomBytes(32).toString("base64url"),
+    issuerEmail: issuer.email ?? null,
+    secretHash: hash(secret),
+    createdAt: now,
+    lastUsedAt: null,
   };
-  await audit(db, issuer, "diagnostic-grant-requested", grant);
-  let created;
   try {
-    created = await store.create(grant, MAX_ACTIVE_GRANTS, now());
+    await grants(db).replaceOne({ _id: grant._id }, grant, {
+      upsert: true,
+      timeoutMS: 5000,
+    });
   } catch {
-    // The grant may or may not exist; only a confirmed removal is a failure.
-    const withdrawn = await store
-      .revoke(issuer.uid, grant.id)
-      .then(() => true)
-      .catch(() => false);
-    await audit(db, issuer, "diagnostic-grant-failed", grant, {
-      uncertain: !withdrawn,
-    }).catch(() => undefined);
-    if (!withdrawn) throw outcomeUnknown();
     throw unavailable();
   }
-  if (created !== "created") {
-    await audit(db, issuer, "diagnostic-grant-failed", grant).catch(
-      () => undefined,
-    );
-    throw created === "limit"
-      ? new AppError(
-          "DIAGNOSTIC_GRANT_LIMIT",
-          `Revoke a grant first; at most ${MAX_ACTIVE_GRANTS} may be active.`,
-          409,
-        )
-      : unavailable();
-  }
   try {
-    await audit(db, issuer, "diagnostic-grant-activated", grant);
+    await audit(db, "diagnostic-grant-activated", issuer.uid, grant);
   } catch {
-    // A resolved revoke (deleted or already absent) confirms it is unusable.
-    const withdrawn = await store
-      .revoke(issuer.uid, grant.id)
-      .then(() => true)
-      .catch(() => false);
-    if (!withdrawn) throw outcomeUnknown();
-    throw new AppError(
-      "DIAGNOSTIC_GRANT_UNCERTAIN",
-      "Diagnostic access could not be recorded and was withdrawn.",
-      503,
-    );
+    // An unrecorded grant must not stay usable.
+    await grants(db)
+      .deleteOne({ _id: grant._id, id: grant.id })
+      .catch(() => undefined);
+    throw unavailable();
   }
   return {
-    ...grantView(grant),
+    id: grant.id,
+    createdAt: now.toISOString(),
     credential: `${grant.id}.${secret.toString("base64url")}`,
   };
 }
 
 export async function listGrants(
-  { store, now = Date.now }: Omit<Dependencies, "db">,
-  issuer: Issuer,
-) {
+  db: Db,
+  scope: string,
+  viewerUid: string,
+): Promise<{ grants: GrantView[] }> {
   try {
-    const grants = await store.list(issuer.uid, now());
+    const rows = await grants(db)
+      .find({ scope }, { timeoutMS: 5000 })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .toArray();
     return {
-      grants: grants.sort((a, b) => a.expiresAt - b.expiresAt).map(grantView),
-      limit: MAX_ACTIVE_GRANTS,
+      grants: rows.map((row) => ({
+        id: row.id,
+        issuerUid: row.issuerUid,
+        issuerEmail: row.issuerEmail,
+        createdAt: row.createdAt.toISOString(),
+        lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+        mine: row.issuerUid === viewerUid,
+      })),
     };
   } catch {
     throw unavailable();
   }
 }
 
-/** Invalidate first, then record the outcome. */
+/** Any administrator can revoke any grant. */
 export async function revokeGrant(
-  { db, store, now = Date.now }: Dependencies,
-  issuer: Issuer,
+  db: Db,
+  scope: string,
+  actorUid: string,
   id: string,
 ) {
-  const existing = await store.get(id, now()).catch(() => {
-    throw unavailable();
-  });
-  let revoked;
+  let removed;
   try {
-    revoked = await store.revoke(issuer.uid, id);
+    removed = await grants(db).findOneAndDelete(
+      { scope, id },
+      { timeoutMS: 5000 },
+    );
   } catch {
     throw unavailable();
   }
-  if (!revoked)
+  if (!removed)
     throw new AppError(
       "DIAGNOSTIC_GRANT_NOT_FOUND",
-      "That grant is not active.",
+      "That grant is no longer active.",
       404,
     );
-  // Access is already withdrawn; report whether the record was written.
-  // A just-expired or unreadable value is still recorded by ID.
   const recorded = await audit(
     db,
-    issuer,
     "diagnostic-grant-revoked",
-    existing ?? { id, capabilities: [], expiresAt: now() },
+    actorUid,
+    removed,
   )
     .then(() => true)
     .catch(() => false);
   return { ok: true as const, recorded };
+}
+
+/** The grant matching a credential's ID and secret, or null. */
+export async function findGrant(
+  db: Db,
+  scope: string,
+  id: string,
+  secret: Buffer,
+) {
+  const grant = await grants(db).findOne({ scope, id }, { timeoutMS: 3000 });
+  if (!grant) return null;
+  const expected = Buffer.from(grant.secretHash, "hex");
+  const actual = Buffer.from(hash(secret), "hex");
+  return expected.length === actual.length && timingSafeEqual(expected, actual)
+    ? grant
+    : null;
+}
+
+/** Best-effort, at most once a minute per grant. */
+export async function touchGrant(db: Db, grant: GrantRecord, now: Date) {
+  if (grant.lastUsedAt && now.getTime() - grant.lastUsedAt.getTime() < 60_000)
+    return;
+  await grants(db)
+    .updateOne(
+      { _id: grant._id, id: grant.id },
+      { $set: { lastUsedAt: now } },
+      {
+        timeoutMS: 1000,
+      },
+    )
+    .catch(() => undefined);
 }

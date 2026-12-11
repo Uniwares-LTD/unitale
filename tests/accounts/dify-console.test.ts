@@ -107,6 +107,22 @@ test("Dify Console fixtures isolate management authentication and bound mutation
       difyJson("/apps", { management: true }),
       /exceeds the limit/,
     );
+    // A caller that knows its response is larger states its own limit.
+    const large = JSON.stringify({ data: "x".repeat(1024 * 1024) });
+    globalThis.fetch = async () => new Response(large);
+    assert.equal(
+      (
+        (await difyJson("/apps", {
+          management: true,
+          maxBytes: 4 * 1024 * 1024,
+        })) as { data: string }
+      ).data.length,
+      1024 * 1024,
+    );
+    await assert.rejects(
+      difyJson("/apps", { management: true, maxBytes: 1024 }),
+      /exceeds the limit/,
+    );
     delete process.env.DIFY_MANAGEMENT_KEY;
     await assert.rejects(
       difyJson("/apps", { management: true }),

@@ -732,7 +732,11 @@ test("booklet repositories preserve embedded identities and transactional bounda
       for (const [service, operation, targetId] of tasks) {
         const subjectId = targetId.startsWith("character-") ? "character-v2" : targetId.startsWith("location-") ? "location-v2" : targetId === "sample-spec" ? "sample-v2" : targetId === "page-spec" ? "page-v2" : "book-subject";
         const child = { ...request, service, operation, callId: "scoped-" + service + "-" + operation + "-" + targetId,
-          items: [{ ...request.items[0], targetId: subjectId }] };
+          items: [{ ...request.items[0], targetId: subjectId,
+            // Registration refuses work that omits the input its specialist cannot run without.
+            ...(operation.endsWith("_spec") && operation !== "sample_spec"
+              ? { input: { ...request.items[0].input, descriptionRevisionId: "description-revision" } }
+              : operation === "compose" ? { input: { ...request.items[0].input, pageIds: [subjectId] } } : {}) }] };
         const result = await invoke(m(), { ...payload(child), targets: [targetId] });
         version = result.version;
         fence = result.fence!;

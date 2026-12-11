@@ -480,12 +480,11 @@ rejected, including concurrent changes. User search accepts an exact email or UI
 `GET /api/admin/users` exposes the same authorized read with safe HTTP errors.
 
 Application settings also offers **Diagnostic access** when `DIAGNOSTICS_ENABLED=true`
-and Redis is configured (local or staging only). It issues expiring, read-only
-grants for `POST /api/diagnostics`; use `npm run diagnostics -- --help` for the
-operator helper. Click Create and copy the complete access string from the popup;
-no phrase is required. Grants support up to 30 days and persist in MongoDB across
-releases. Run `npm run db:indexes` before activating this update; existing Redis
-grants need one replacement after the switch. See [diagnostics API](docs/diagnostics-api.md).
+(any environment; off by default). Each administrator creates one permanent,
+full-access, read-only grant for `POST /api/diagnostics`, valid until revoked or
+replaced. Save the copied access string to `~/.config/unitale/<env>/diagnostic-access.txt`
+and run `npm run diagnostics -- <capability> ['<JSON payload>']`. See
+[diagnostics API](docs/diagnostics-api.md).
 
 Release images select this flag from `deploy/environments/*.json` and preload it
 before web/worker startup: staging is enabled, local/production are disabled.
