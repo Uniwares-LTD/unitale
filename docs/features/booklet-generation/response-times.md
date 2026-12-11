@@ -1,7 +1,14 @@
 # Booklet responsiveness: requirements and decisions
 
-Status: requirements and decisions accepted for #64 on 2026-12-11. Ready for planning;
-nothing here is implemented yet.
+Status for #64:
+
+- **Accepted** by the product owner on 2026-12-11: the interaction targets, decisions
+  D1-D12 and requirements R1-R10 below.
+- **Proposed** on 2026-12-11, after a review from four points of view (creator
+  experience, Dify feasibility, app integrity, measurement and operations): the
+  [strengthenings](#proposed-strengthenings) and [open decisions](#open-decisions).
+  They bind nothing until the owner accepts them.
+- **Built so far:** only the per-call timing records and the transport probe.
 
 ## Outcome
 
@@ -28,7 +35,7 @@ Times run from the creator's action to the first visible result in the book page
 the child workflow. Overhead is everything else: Manager turns that make no creative
 choice, app calls, Dify code nodes, transport and the AI worker.
 
-## Decisions
+## Decisions (accepted)
 
 Made by the product owner in the #64 session on 2026-12-11.
 
@@ -69,7 +76,7 @@ Made by the product owner in the #64 session on 2026-12-11.
 - **D12. The HTTP transport probe is kept as a durable diagnostic tool** (see
   [Transport probe](#transport-probe)).
 
-## Requirements
+## Requirements (accepted)
 
 - **R1. Targets** (D2). Every interaction meets its typical and worst time, measured on a
   staging journey from idea to finished booklet.
@@ -109,11 +116,185 @@ Made by the product owner in the #64 session on 2026-12-11.
   integrity, fences, spending and limit gates, and never replays unknown paid work.
   Speed comes from removing and merging steps, not from dropping these checks.
 
+## Proposed strengthenings
+
+None of these loosens an accepted target. Numbers marked "derived" come from the
+measured node costs, not from a measured round.
+
+### Targets
+
+| #   | Change                                                                                                                                                                                | Typical | Worst |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ----- |
+| 1   | Tighter: the creator's own message or choice is in the transcript and the page shows it is working                                                                                    | 0.1 s   | 0.5 s |
+| 2   | Clearer: from the press to the first words of the next question or reply, with its answer controls usable. Starting or resuming the Run and delivery to the page are inside this time | 3 s     | 5 s   |
+| 2   | Stretch, reported from the first measurement: the same round once the Manager decision meets its budget                                                                               | 2 s     | 4 s   |
+| 5   | Clearer: from the creator's action, and from each later change of work, to a line naming the current work ("Writing the manuscript…", "Picture 2 of 4")                               | 2 s     | 3 s   |
+| 6   | Clearer: from the last artifact or progress change appearing to the result, pause reason or failure showing, with its next control usable                                             | 2 s     | 5 s   |
+| 7   | New: open or return to a book, from the library to transcript, latest turn and current status                                                                                         | 1 s     | 2 s   |
+| 8   | New: a picture in a visible turn is rendered; its fixed-size placeholder appears with the turn                                                                                        | 1 s     | 2 s   |
+| 9   | New: an open book page shows a new turn, progress change, pause or finish after the app records it                                                                                    | 0.5 s   | 1 s   |
+
+- **Conversation rounds.** The first message of a new book, Continue, Retry, approving
+  and asking for a change are conversation rounds under row 2.
+- **Rows 3 and 4** keep their accepted start: the creator's action, or the previous
+  visible result when one step follows another.
+- **No animation in the way.** A reveal animation may not delay the answer controls.
+
+### Budgets inside the targets
+
+| Budget                                                                      | Typical        | Worst | Basis                                                            |
+| --------------------------------------------------------------------------- | -------------- | ----- | ---------------------------------------------------------------- |
+| One Manager decision                                                        | 1 s            | 2 s   | Needs the faster model (D10); 1.9 s today                        |
+| App time for one exchange, excluding a bounded wait for a specialist result | 0.3 s          | 0.8 s | About 20 database round trips at 14 ms; 0.6-2.9 s per call today |
+| Any fixed sleep or poll on a creator-visible path                           | 0.25 s at most |       | 2 s and 5 s waits today                                          |
+
+| Interaction (derived)                 | Manager decisions | App exchanges | Dify node executions |
+| ------------------------------------- | ----------------- | ------------- | -------------------- |
+| Conversation round                    | 1                 | 1             | 8                    |
+| Text step whose review passes         | 1                 | 3             | 14                   |
+| Image step with one check that passes | 1                 | 4             | 18                   |
+
+- A further decision is allowed only after a failed or inconclusive review.
+- Derived overhead for a text step: 1 s decision + 3 exchanges of about 0.4 s + routing
+  and delivery of about 0.8 s, about 3 s. That only just fits row 3's allowance, and
+  does not fit at today's 1.9 s decision.
+- The baseline turn used 16-23 node executions and five app calls.
+
+### Definitions
+
+- **Typical and worst.** The median and the 95th percentile. Below 20 samples, worst is
+  the maximum. No outlier is dropped. A round is excluded only for a recorded provider
+  incident, and excluded rounds are listed.
+- **Sample.** Staging, real providers, at least 3 complete booklets and 30 samples per
+  row. The first round after a deployment or 10 idle minutes is reported separately as
+  cold.
+- **Timestamps.** Start and stop are the browser's, reported by the page in the
+  background. The app, the worker and Dify add the segments between.
+- **Model time.** The elapsed time of the LLM and image nodes inside a specialist or
+  reviewer child workflow, one successful attempt each. Retries, the child's other nodes
+  and its start-up are overhead. A Manager decision is overhead, with its own budget.
+- **Model ceilings.** Specialist model time is reported against a ceiling so a slow
+  model stays visible. The ceilings are set from the first measured journeys.
+
+### Requirements
+
+- **S1. No fixed waits.** No start, resume, progress or finish path contains a fixed
+  sleep or poll over the budget. Accepting Send or Continue starts or resumes the Run at
+  once. The result, pause or failure is shown before the Run's node trace is recorded.
+- **S2. Shown from the exchange.** A question, reply or progress line is shown from the
+  record the turn's exchange writes. It never waits for the AI worker, a Dify pause
+  event, a form fetch or the end of the Run.
+- **S3. Reviews follow without a decision** (D3, D4).
+  - When a specialist returns a final version, the exchange saves it and names its
+    review as the next step.
+  - The review's exchange records the assessment and, on a pass, the acceptance.
+  - The Manager decides again only after a failed or inconclusive review.
+- **S4. What an exchange is** (D7, D8).
+  - A decision returns an ordered list of app actions and at most one Dify-side step: a
+    specialist, a question, a wait or a pause.
+  - The app checks the decision, runs the actions in order and stops at the first
+    refusal.
+  - The reply holds each action's outcome, the first refusal with its reason, the
+    context for the next decision and one directive naming what Dify does next.
+- **S5. Repeat safety.**
+  - The record writes of an exchange commit together or not at all (option A of open
+    decision 1).
+  - Resending the same exchange returns the stored reply without running anything
+    again.
+  - A paid dispatch is authorized at most once per call.
+- **S6. Caching limits.**
+  - Unchanging configuration is cached by its revision.
+  - Run, cancellation, entitlement and workflow state are re-read by every exchange that
+    writes.
+  - Call, spending and execution limits are recomputed for every paid dispatch.
+- **S7. Nothing unchecked is shown as final.**
+  - A final artifact appears only after its checks pass; with two image checks, a
+    picture appears only after both. A discarded picture is never shown.
+  - A review shows inside its artifact's stage ("Checking the outline…"), and the stage
+    indicator never moves backwards.
+- **S8. Pauses and failures explain themselves.** Every pause or failure shows:
+  - what stopped, in the creator's words;
+  - that earlier work is saved;
+  - whether anything was charged;
+  - one next action.
+
+  Today the page says only "This conversation has stopped."
+
+- **S9. Long waits.** Text steps name the artifact and image steps show "Picture N of
+  M". The creator can scroll, read and type throughout. The page never waits silently.
+- **S10. Timing records** (D11).
+  - One summary record per round: its row, segment durations, decision and node counts.
+  - Records hold identifiers, names and durations only, never content.
+  - They are never written as run stage events or usage records, which count against a
+    booklet's limits.
+- **S11. Regression protection.** A daily report lists rounds over their worst target.
+  The transport probe runs after each staging release. A missed target is reported and
+  never blocks a reply.
+- **S12. Cost.**
+  - A finished booklet uses at most 1 Manager decision per specialist call whose review
+    passes, plus 1 per conversation round.
+  - Manager cost per finished booklet is measured before and after.
+  - The plan restates the Manager turn limit, the text and image call limits, the
+    spending ceiling and the retry defaults for the new shape.
+- **S13. Restarts.** A deployment restart mid-run resumes without creator action and
+  never replays paid work.
+
+## Open decisions
+
+Each needs the owner. The recommendation is the reviewers' and mine.
+
+1. **How bookkeeping stops blocking** (D6, D7).
+   - Finding: every write the Manager causes today replaces the booklet's whole record
+     under a version check, and each needs the fence the previous one returned. They
+     cannot run beside the reply or in parallel as built.
+   - Option A, recommended: merge a turn's writes into one transaction inside one
+     exchange, run the reads in parallel, and write only timings, logs and diagnostic
+     evidence after the reply.
+   - Option B: restructure the booklet record so independent writes can run in parallel
+     and after the reply. This is a larger change to accepted records.
+2. **Who owns the review rule.**
+   - Finding: the app accepts a revision without a passing review today; the Manager's
+     own checks require one, as [PRD R10](prd.md#r10--quality) intends.
+   - Recommended: keep that. The Manager package states which versions are final and
+     reviewed; the app carries the steps out and records them.
+   - Alternative: the app refuses acceptance without a pass.
+3. **Discarded pictures** (D5, two checks). Recommended:
+   - the platform pays for a discarded picture;
+   - at most 2 are discarded per booklet, after which the booklet uses one check;
+   - the image-call limit is sized for the purchased pictures plus that cap;
+   - the replacement counts as a first attempt, not a correction.
+4. **How administration chooses the model** (D10). A Dify model node names its model in
+   the workflow.
+   - Recommended: the package carries a fast and a strong decision node, and an
+     administration setting picks one. A refused decision is retried once on the strong
+     node.
+   - Alternative: any model named in administration, which needs the workflow rewritten
+     at registration.
+   - Also to confirm: the setting covers all Manager decisions, not only routine ones.
+5. **HTTP request nodes.** They are about 0.5 s faster per call than MCP tool nodes.
+   Registration refuses a Manager that uses a secret variable or passes the Run
+   capability outside the app's private tools ([MCP guidance](../../mcp.md)).
+   - Recommended: allow one secret variable for the app token and the Run capability in
+     the exchange body, for the Manager only.
+   - Still open for planning: reference images reach children through an MCP node today.
+6. **Several creators at once.** Recommended: the targets hold with 3 booklets active at
+   once on staging.
+7. **Acceptance evidence.** Recommended: step budgets and overhead on 5 journeys with
+   Fake specialists for every Manager revision; targets and cost on 3 real-provider
+   journeys per release candidate.
+8. **Long-wait limits and retention.** Recommended:
+   - after 20 s without a visible change the progress line says the step is taking
+     longer than usual;
+   - a text step pauses after 3 minutes and a picture after 5, with the reason shown;
+   - timing records are kept 30 days;
+   - a restart resumes within 30 s.
+
 ## Measured baseline (2026-12-11)
 
 Staging run `09d3d823` (release `97eb869`, Manager revision 29) re-reviewed the outline,
 wrote, reviewed and accepted the manuscript, and created the style. It ran 20 Manager
-turns in 311 s and 352 Dify node executions.
+turns in 311 s and 352 Dify node executions. Sixteen turns began with a Manager decision;
+the other four sent work registered the turn before, without a decision.
 
 | Where the time went                                 | Calls | Seconds | Share |
 | --------------------------------------------------- | ----- | ------- | ----- |
@@ -153,7 +334,19 @@ Other measured points:
 - **Run start:** Continue to Dify Run start took 2 s. The first decision finished 9 s
   after Continue.
 - **Finish:** Dify finished at 02:45:07. The AI worker started its terminal trace pass at
-  02:46:31 and settled the Run at 02:47:44, 0.21 s per node.
+  02:46:31 and settled the Run at 02:47:44, 0.21 s per node. The creator saw the result
+  157 s after Dify finished. The 84 s before the trace pass started is not yet explained.
+- **Fixed waits on the path** (from the code, 2026-12-11):
+  - the AI worker starts every Run, handles one job per cycle, then sleeps 2 s
+    (`scripts/ai-worker.ts`);
+  - it revisits a running job every 5 s (`pollSeconds`);
+  - the book page polls every 2 s (`book-conversation.tsx`);
+  - a question shows only after the worker sees the Dify pause and fetches its form;
+  - a reply is revealed two words per 90 ms, and the answer controls stay disabled until
+    the reveal ends (`prose-reveal.ts`).
+- **No conversation round was measured.** The baseline run was a generation run; the
+  round budget under [Proposed strengthenings](#budgets-inside-the-targets) is built from
+  the measured node costs.
 - **Transport:** every Dify MCP tool call is three HTTP requests to the app: `initialize`,
   the `initialized` notification, then `tools/call`. The app serves the two handshake
   requests in 59 ms, but they delay each call by 194 ms (median of 104 calls, 220 ms at
@@ -184,11 +377,33 @@ secret variable.
 
 ## For planning
 
-- **Model route** (D10). A Dify LLM node names its model in the workflow graph, so the
-  administration setting needs a route into the Manager, for example a model choice
-  applied when the Manager is registered.
-- **Product requirement update.** D3-D5 change how [R10](prd.md#r10--quality) reads:
-  the image-request review becomes optional and no longer gates the image call. The PRD,
-  [workflow design](workflow-design.md) and
+Found by the review; the plan settles each.
+
+- **Unverified Dify behaviour.** Extend the probe before the plan depends on any of:
+  - parallel branches inside a loop;
+  - routing on an HTTP reply without a code node;
+  - HTTP node time limit, body size and failure branch;
+  - Human Input resume time;
+  - whether paused time counts toward Dify's 1,200 s Run limit.
+- **Two image checks in parallel.** They fit best inside the reviewer's child workflow,
+  or as one call that covers both.
+- **Turn limit.** At 6-10 node executions per turn, about 45 turns fit Dify's 500-step
+  limit, against 20 today. Each avoided Continue avoids a new Run.
+- **App checks that assume the old rules.** These need changing for D5:
+  - the preflight fact in the context;
+  - the correction rules a regenerated picture would hit;
+  - the stage lock set when an image call is sent.
+
+  Producer and evidence binding, assessment binding, revalidation and manifest checks
+  must not change.
+
+- **Exchange limits.** Request and reply size limits and the time limit are set for the
+  exchange; today's 10 s tool limit is shorter than the 7 s result wait plus an action.
+- **Review stage on the page.** Reviewer work maps to the last stage ("Reviewing your
+  book…") today; per-artifact reviews need their own wording (S7).
+- **Product requirement update.** D3-D5 change how [PRD R10](prd.md#r10--quality)
+  reads: the image-request review becomes optional and no longer gates the image call.
+  The PRD, [workflow design](workflow-design.md) and
   [first-package specification](workflow-package-spec.md) point here; their wording is
   reconciled with the plan.
+- **Out of scope here.** A control to stop a running step.
