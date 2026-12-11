@@ -84,7 +84,9 @@ These are settled here; the implementing agent does not reopen them.
      racing the exchange still conflicts and retries;
    - `getWork`, `getRevision`, `getCorrection` and `getProduction` take the exchange's
      session instead of opening their own transactions;
-   - the fence advances once per exchange.
+   - the fence advances once per exchange, and every reply carries the new fence,
+     including `wait`, `pause` and refusals, so a later exchange never reuses a
+     receipt key.
 4. **Trusted child results (R10).** A result is still trusted only through its observed
    native execution (`hasTrustedResult`, `call-origins.ts:192-207`).
    - The worker records `child-*` node observations as soon as their event arrives (see
@@ -92,7 +94,8 @@ These are settled here; the implementing agent does not reopen them.
    - The exchange looks for that observation. If it is missing after 300 ms, it starts the
      provider readback at once, keyed by the node execution ID, not after 1 s and 3.5 s.
    - The readback uses a single node-execution read if the checkpoint 1 probe shows Dify
-     offers one, otherwise today's run node list.
+     offers one, otherwise today's run node list. The go/no-go reports the fallback's
+     time against the 1 s worst.
    - Budget: 0.3 s typical, 1 s worst.
 5. **Policy and per-booklet settings.** Policy rows are edited in place (`admin.ts:230-233`),
    so they are not cached.
@@ -123,11 +126,14 @@ These are settled here; the implementing agent does not reopen them.
      booklet job, a decision, settlement) upserts a small `bookletSignals` document,
      `{_id: productionId, stamp, updatedAt}`, after its commit. A failed upsert is logged
      and ignored.
-   - The web process watches `bookletSignals` with one shared change stream and fans
-     changes out in process.
+   - The web process watches `bookletSignals` with one shared change stream, in a
+     `server-only` module under `src/lib/server/booklets`, and fans changes out in
+     process.
    - The page long-polls `GET /api/booklets/{id}?section=changes&after=<stamp>`. The
-     request returns as soon as the stamp changes, or after 25 s with no change, and the
-     page then fetches the conversation.
+     route checks the session and ownership before waiting and again on waking; the stamp
+     is opaque. The request returns as soon as the stamp changes, and the page then
+     fetches the conversation. After 25 s with no change it returns empty and the page
+     polls again.
    - If the change stream is unavailable, the request checks the stamp once a second,
      logs it, and the page keeps working.
    - One request per change stays well inside Nginx's 10 a second per IP, and its 180 s
@@ -135,7 +141,8 @@ These are settled here; the implementing agent does not reopen them.
 9. **A Run's first turn.** A Run starts with empty inputs, so the first exchange carries no
    decision and returns the context and `next: decide`.
    - That adds one exchange, about 0.9 s, to rounds that start a Run: a new book's first
-     message and Continue. Their derived typical time is about 4.1 s, against row 2's
+     message, Continue, and Retry, approval or a change request when no Run is active.
+     Answering inside an active Run resumes it and adds nothing. Their derived typical time is about 4.1 s, against row 2's
      3.5 s; the worst stays inside 5 s.
    - Checkpoint 1 probes whether registration and Dify accept an optional Start input
      that the worker fills with the opening context at Run start. If both pass,
@@ -284,9 +291,12 @@ Helps the registered Manager without re-registration.
 - **Question shown from the exchange (S2):**
   - a question is open as soon as its `request_human` record exists, with its reply box
     enabled;
-  - on Send, the server waits up to 5 s for the decision row and its form, then submits
-    as today. If the row has not arrived, the reply is kept and the page says it is still
-    being delivered;
+  - the form carries the question's `requestId`, and the decision row is matched to its
+    `request_human` record by it, not by form content;
+  - on Send, the reply is stored on the `request_human` record with an idempotency key.
+    If the decision row is there, the server submits at once as today. If not, the
+    worker submits the stored reply as soon as it writes the decision row, and the page
+    shows the reply as sent;
   - the reveal no longer disables the answer controls;
   - the creator's own message appears in the transcript at once (row 1).
 - **Finish before settlement (row 6, S1):**
@@ -459,10 +469,19 @@ Helps the registered Manager without re-registration.
   - pause and failure messages with four parts: what stopped, that work is saved,
     whether anything was charged, one next action. They come from the run's finish code
     and the exchange's refusal reason;
-  - time limits: the worker, which follows each run's stream, stops a run whose child
-    node has run for more than 3 minutes (text) or 5 minutes (picture), through Dify's
-    stop API, and records the pause reason. A Dify node time limit replaces this if the
-    checkpoint 1 probe finds one;
+  - time limits: the worker, which follows each run's stream, measures each child node
+    from Dify's own node start time. After 3 minutes (text) or 5 minutes (picture) it
+    stops the Run through Dify's stop API. A Dify node time limit replaces this if the
+    checkpoint 1 probe finds one. After a stop:
+    - the Run settles as cancelled today; it is shown as a pause with the reason "took
+      too long";
+    - the child's work row is read back once. If Dify confirms it stopped without a
+      result, it becomes failed and retryable; otherwise it stays unknown and the
+      existing readback settles it, and it is never replayed (R10);
+    - the platform pays for the stopped step; the creator is not charged for it;
+    - Continue starts a new Run, and the Manager retries the step under its retry rules;
+    - whether stopping the parent also stops a running child is checked on staging in
+      this checkpoint;
   - pictures (row 8): each turn's pictures get a placeholder sized from the canvas when
     the turn appears; the image loads from the media route with cache headers.
 - **Boundaries:**
@@ -473,7 +492,8 @@ Helps the registered Manager without re-registration.
   - UI tests;
   - browser checks per the adapter's UI rules;
   - every pause reason has a message;
-  - a stopped long step pauses with its reason.
+  - a stopped long step pauses with its reason, its work row ends failed and retryable
+    or unknown, never replayed, and Continue retries it.
 - **Continuation:** human gate for the wording.
 
 ### 8. Acceptance and documentation
