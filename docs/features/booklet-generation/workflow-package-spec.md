@@ -116,6 +116,9 @@ app state before deciding; durable operation facts override checkpoint intent. D
 journey: brief, concept/outline/subjects, manuscript/reconciled facts, style/samples,
 subject references, layout, pages, whole-book assessment, selected manifest.
 
+Amended for #64 on 2026-12-11: image-request review is configurable and no longer gates
+the image call. See the [responsiveness decisions](response-times.md#decisions).
+
 Manager checks artifacts before accepting/downstream use. Before image Generate,
 require a pass for the exact prepared prompt, settings, sources, ordered originals
 and reviewer/policy binding. Meaningful changes invalidate preflight. Review every

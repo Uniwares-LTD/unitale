@@ -1,4 +1,4 @@
-// Staging Dify transport probe (#64, decision D8 in
+// Staging Dify transport probe (#64, decision D12 in
 // docs/features/booklet-generation/response-times.md). Times an MCP tool node and an HTTP
 // request node calling the same read-only Unitale tool, plus a code node for reference.
 // No model calls and no data changes.
@@ -22,7 +22,8 @@ const headers = {
   "Content-Type": "application/json",
   "X-WORKSPACE-ID": "ffac910f-2786-490e-90d8-07243d49741b",
 };
-async function api(path, { method = "GET", body } = {}) {
+// quiet: report only status and path, for a request whose body carries a secret.
+async function api(path, { method = "GET", body, quiet = false } = {}) {
   const r = await fetch(CONSOLE + path, {
     method,
     headers,
@@ -30,7 +31,9 @@ async function api(path, { method = "GET", body } = {}) {
   });
   const t = await r.text();
   if (!r.ok)
-    throw new Error(`${method} ${path} -> ${r.status} ${t.slice(0, 400)}`);
+    throw new Error(
+      `${method} ${path} -> ${r.status}${quiet ? "" : " " + t.slice(0, 400)}`,
+    );
   return t ? JSON.parse(t) : null;
 }
 async function findApp() {
@@ -159,29 +162,30 @@ if (mode === "--create") {
     method: "POST",
     body: { graph, features: {}, hash, conversation_variables: [] },
   });
-  const env =
-    (await api(`/apps/${app.id}/workflows/draft`)).environment_variables ?? [];
-  if (!env.some((v) => v.name === "MCP_TOKEN"))
-    await api(`/apps/${app.id}/workflows/draft/environment-variables`, {
-      method: "POST",
-      body: {
-        environment_variables: [
-          {
-            id: crypto.randomUUID(),
-            name: "MCP_TOKEN",
-            value_type: "secret",
-            value: token,
-            description: "Unitale MCP client token",
-          },
-        ],
-      },
-    });
+  // Always written, so a rotated token reaches the probe.
+  await api(`/apps/${app.id}/workflows/draft/environment-variables`, {
+    method: "POST",
+    quiet: true,
+    body: {
+      environment_variables: [
+        {
+          id: crypto.randomUUID(),
+          name: "MCP_TOKEN",
+          value_type: "secret",
+          value: token,
+          description: "Unitale MCP client token",
+        },
+      ],
+    },
+  });
   console.log("probe app", app.id, "draft saved");
 } else if (mode === "--run") {
   const app = await findApp();
   if (!app) throw new Error("No probe app yet: run with --create first.");
   const n = Number(process.argv[3] ?? 10),
     rows = [];
+  if (!Number.isInteger(n) || n < 1)
+    throw new Error("--run needs a positive whole number of runs.");
   for (let i = 0; i < n; i++) {
     const r = await fetch(`${CONSOLE}/apps/${app.id}/workflows/draft/run`, {
       method: "POST",
@@ -190,6 +194,7 @@ if (mode === "--create") {
     });
     const text = await r.text();
     const row = {};
+    if (!r.ok) row.run = `FAIL HTTP ${r.status}`;
     for (const line of text.split("\n")) {
       if (!line.startsWith("data:")) continue;
       let e;

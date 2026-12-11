@@ -37,17 +37,21 @@ Made by the product owner in the #64 session on 2026-12-11.
 - **D2. The [interaction targets](#interaction-targets-accepted) are accepted.**
 - **D3. Review final artifacts only, but every final artifact.** An artifact may take
   many turns to shape (for example ten turns towards a character definition or an
-  outline); the Quality Reviewer runs once, on its final version. That covers what the
-  creator sees (concept, outline, characters, locations, manuscript, style, pages, the
-  finished book) and internal artifacts that must be right too (page specifications,
-  prepared image requests). Turns that ask questions or gather information never
+  outline); the Quality Reviewer runs once on each final version (again after a
+  correction makes a new one). That covers what the creator sees (concept, outline,
+  characters, locations, manuscript, style, pages, the finished book) and internal
+  artifacts that must be right too, such as page specifications. Prepared image requests
+  follow D5 instead. Turns that ask questions or gather information never
   involve the reviewer.
 - **D4. Keep it simple for the MVP: an artifact is final before anything uses it.** A
-  later step uses only reviewed and accepted versions; no step builds on a draft.
-- **D5. Image checks are configurable: one or two.** One check reviews the generated
-  image. Two checks review the generated image and its exact request together, in
-  parallel, after the image is generated; the image call does not wait for a request
-  review. A failed request review discards that image, so it costs one image call.
+  later step uses only reviewed and accepted versions; no step builds on a draft. The one
+  exception is a prepared image request, which the image call uses directly (D5).
+- **D5. Image checks are configurable: one or two.** This is an exception to D3 and D4
+  for prepared image requests. One check reviews only the generated image; the request
+  itself is not reviewed. Two checks review the generated image and its exact request
+  together, in parallel, after the image is generated; the image call does not wait for
+  a request review. A failed request review discards that image, so it costs one image
+  call.
 - **D6. No unnecessary action, step or decision.** Bookkeeping is cut back, and what
   remains runs in parallel with the reply wherever it is not needed for it.
 - **D7. Chunky, not chatty.** One request between Dify and the app carries several
@@ -89,8 +93,8 @@ Made by the product owner in the #64 session on 2026-12-11.
   record is lost, a failed write is retried, and a step that depends on it waits for it.
   If it still fails, only the dependent steps stop, and the creator sees why.
 - **R7. Reviews** (D3, D4, D5).
-  - Each final artifact is reviewed once, before it is shown as final or used by a later
-    step.
+  - Each final version of an artifact is reviewed once, before it is shown as final or
+    used by a later step; prepared image requests follow the image-check setting instead.
   - A conversation round never starts a review.
   - A booklet setting chooses one or two image checks; two run in parallel.
 - **R8. Manager model in administration** (D10). Administration chooses the model for
@@ -184,5 +188,7 @@ secret variable.
   administration setting needs a route into the Manager, for example a model choice
   applied when the Manager is registered.
 - **Product requirement update.** D3-D5 change how [R10](prd.md#r10--quality) reads:
-  the image-request review becomes optional and no longer gates the image call. The PRD
-  points here; its wording is reconciled with the plan.
+  the image-request review becomes optional and no longer gates the image call. The PRD,
+  [workflow design](workflow-design.md) and
+  [first-package specification](workflow-package-spec.md) point here; their wording is
+  reconciled with the plan.
