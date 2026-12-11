@@ -39,10 +39,14 @@ import { Button } from "@/components/ui/button";
 import { AiModesCard } from "./ai-modes-card";
 import { bookletIdSchema } from "./contracts";
 import {
+  blankCanvas,
   blankForm,
+  blankLanguage,
   buildBody,
+  canvasTypes,
   formFrom,
   type FormKey,
+  type TextKey,
   type ProvisionErrors,
   type ProvisionForm,
   type ProvisionPrefill,
@@ -461,6 +465,120 @@ const knownCodes = [
   "DIFY_ENVIRONMENT_OWNERSHIP",
 ];
 const formOrder = Object.keys(blankForm) as FormKey[];
+type RowColumn<T> = {
+  key: keyof T & string;
+  label: string;
+  numeric?: boolean;
+  options?: readonly { value: string; label: string }[];
+};
+
+/**
+ * A capacity list as rows of typed fields with add and remove, the same pattern
+ * as the Administration settings lists. The first box carries the list's id, so
+ * an error can move focus to it.
+ */
+function RowList<T extends Record<string, string>>({
+  id,
+  label,
+  item,
+  rows,
+  blank,
+  columns,
+  error,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  item: string;
+  rows: T[];
+  blank: T;
+  columns: RowColumn<T>[];
+  error?: string;
+  disabled: boolean;
+  onChange: (rows: T[]) => void;
+}) {
+  const set = (index: number, key: keyof T, value: string) =>
+    onChange(
+      rows.map((row, i) => (i === index ? { ...row, [key]: value } : row)),
+    );
+  return (
+    <FieldSet data-invalid={Boolean(error)} className="gap-2">
+      <FieldLegend variant="label">{label}</FieldLegend>
+      {rows.map((row, index) => (
+        <div
+          key={index}
+          className="grid grid-cols-2 items-end gap-3 rounded-lg border p-3 sm:grid-cols-[repeat(var(--cols),minmax(0,1fr))_auto]"
+          style={{ ["--cols" as string]: columns.length }}
+        >
+          {columns.map((column, at) => {
+            const cell =
+              index === 0 && at === 0 ? id : `${id}-${index}-${column.key}`;
+            return (
+              <Field key={column.key} className="gap-1">
+                <FieldLabel htmlFor={cell}>{column.label}</FieldLabel>
+                {column.options ? (
+                  <Select
+                    value={row[column.key]}
+                    disabled={disabled}
+                    onValueChange={(value) => set(index, column.key, value)}
+                  >
+                    <SelectTrigger id={cell} className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {column.options.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <Input
+                    id={cell}
+                    dir="ltr"
+                    inputMode={column.numeric ? "numeric" : undefined}
+                    maxLength={column.numeric ? 6 : 35}
+                    value={row[column.key]}
+                    readOnly={disabled}
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? `${id}-error` : undefined}
+                    onChange={(event) =>
+                      set(index, column.key, event.target.value)
+                    }
+                  />
+                )}
+              </Field>
+            );
+          })}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="col-span-2 justify-self-start sm:col-span-1"
+            disabled={disabled || rows.length === 1}
+            aria-label={`Remove ${item} ${index + 1}`}
+            onClick={() => onChange(rows.filter((_, i) => i !== index))}
+          >
+            Remove
+          </Button>
+        </div>
+      ))}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="justify-self-start"
+        disabled={disabled || rows.length >= 20}
+        onClick={() => onChange([...rows, blank])}
+      >
+        Add {item}
+      </Button>
+      <FieldError id={`${id}-error`}>{error}</FieldError>
+    </FieldSet>
+  );
+}
 const provisionId = (key: string) => `provision-${key}`;
 
 function ProvisionCard({
@@ -582,7 +700,7 @@ function ProvisionCard({
       .filter(Boolean)
       .join(" ") || undefined;
   const text = (
-    name: Exclude<FormKey, "coverSupported" | "orchestratorId">,
+    name: TextKey,
     label: string,
     help?: string,
     numeric = true,
@@ -707,20 +825,49 @@ function ProvisionCard({
                 </FieldLabel>
               </Field>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              {text(
-                "canvases",
-                "Canvas sizes",
-                "Comma-separated, for example 1024x1024 image/png.",
-                false,
-              )}
-              {text(
-                "languages",
-                "Languages",
-                "Comma-separated tag and direction, for example en ltr, ar rtl.",
-                false,
-              )}
-            </div>
+            <RowList
+              id={provisionId("canvases")}
+              label="Canvas sizes"
+              item="canvas"
+              rows={form.canvases}
+              blank={blankCanvas}
+              columns={[
+                { key: "width", label: "Width (px)", numeric: true },
+                { key: "height", label: "Height (px)", numeric: true },
+                {
+                  key: "mime",
+                  label: "Image type",
+                  options: canvasTypes.map((value) => ({
+                    value,
+                    label: value.replace("image/", "").toUpperCase(),
+                  })),
+                },
+              ]}
+              error={errors.canvases}
+              disabled={Boolean(pending)}
+              onChange={(rows) => change("canvases", rows)}
+            />
+            <RowList
+              id={provisionId("languages")}
+              label="Languages"
+              item="language"
+              rows={form.languages}
+              blank={blankLanguage}
+              columns={[
+                { key: "tag", label: "Language tag" },
+                {
+                  key: "direction",
+                  label: "Direction",
+                  options: [
+                    { value: "ltr", label: "Left to right" },
+                    { value: "rtl", label: "Right to left" },
+                  ],
+                },
+              ]}
+              error={errors.languages}
+              disabled={Boolean(pending)}
+              onChange={(rows) => change("languages", rows)}
+            />
           </FieldSet>
 
           <FieldSet>

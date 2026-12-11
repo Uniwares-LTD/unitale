@@ -12,6 +12,17 @@ export type Settings = {
 };
 const retryKeys = ["paidLlm", "paidImage", "nonPaid"] as const;
 
+// Canvases and languages are rows of typed fields, like the settings lists.
+export type CanvasRow = { width: string; height: string; mime: string };
+export type LanguageRow = { tag: string; direction: string };
+export const canvasTypes = ["image/png", "image/jpeg", "image/webp"] as const;
+export const blankCanvas: CanvasRow = {
+  width: "",
+  height: "",
+  mime: "image/png",
+};
+export const blankLanguage: LanguageRow = { tag: "", direction: "ltr" };
+
 // Every value as typed, so half-finished numbers stay on screen.
 export type ProvisionForm = {
   orchestratorId: string;
@@ -23,8 +34,8 @@ export type ProvisionForm = {
   maxLocations: string;
   maxPanelsPerPage: string;
   maxStyleSamples: string;
-  canvases: string;
-  languages: string;
+  canvases: CanvasRow[];
+  languages: LanguageRow[];
   paidLlm: string;
   paidImage: string;
   nonPaid: string;
@@ -32,6 +43,10 @@ export type ProvisionForm = {
   reviewerRevision: string;
 };
 export type FormKey = keyof ProvisionForm;
+/** The fields typed into a single text box. */
+export type TextKey = {
+  [K in FormKey]: ProvisionForm[K] extends string ? K : never;
+}[FormKey];
 export type ProvisionErrors = Partial<Record<FormKey, string>>;
 export type ProvisionPrefill = { orchestratorId: string; settings: Settings };
 
@@ -45,8 +60,8 @@ export const blankForm: ProvisionForm = {
   maxLocations: "",
   maxPanelsPerPage: "",
   maxStyleSamples: "",
-  canvases: "",
-  languages: "",
+  canvases: [blankCanvas],
+  languages: [blankLanguage],
   paidLlm: "",
   paidImage: "",
   nonPaid: "",
@@ -70,12 +85,15 @@ export function formFrom({
     maxLocations: String(capacity.maxLocations),
     maxPanelsPerPage: String(capacity.maxPanelsPerPage),
     maxStyleSamples: String(capacity.maxStyleSamples),
-    canvases: capacity.canvases
-      .map((c) => `${c.width}x${c.height} ${c.mime}`)
-      .join(", "),
-    languages: capacity.languages
-      .map((l) => `${l.tag} ${l.direction}`)
-      .join(", "),
+    canvases: capacity.canvases.map((c) => ({
+      width: String(c.width),
+      height: String(c.height),
+      mime: c.mime,
+    })),
+    languages: capacity.languages.map((l) => ({
+      tag: l.tag,
+      direction: l.direction,
+    })),
     paidLlm: String(retryDefaults?.paidLlm ?? ""),
     paidImage: String(retryDefaults?.paidImage ?? ""),
     nonPaid: String(retryDefaults?.nonPaid ?? ""),
@@ -86,11 +104,6 @@ export function formFrom({
 
 const whole = (value: string) =>
   /^\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN;
-const list = (value: string) =>
-  value
-    .split(",")
-    .map((part) => part.trim())
-    .filter(Boolean);
 const capacityKeys: Record<string, FormKey> = {
   id: "profileId",
   revision: "profileRevision",
@@ -110,9 +123,8 @@ const fieldMessages: Partial<Record<FormKey, string>> = {
   maxLocations: "Enter a whole number of 0 or more.",
   maxPanelsPerPage: "Enter a whole number of 1 or more.",
   maxStyleSamples: "Enter a whole number of 1 or more.",
-  canvases:
-    "List sizes and types, for example 1024x1024 image/png. Types: png, jpeg, webp.",
-  languages: "List tags and directions, for example en ltr, ar rtl.",
+  canvases: "Give every canvas a whole width and height of 1 or more.",
+  languages: "Give every language a tag such as en, ar or pt-BR.",
   reviewerId: "Use letters, numbers, dots, colons, dashes or underscores.",
   reviewerRevision: "Enter a whole number of 1 or more.",
 };
@@ -121,16 +133,15 @@ const fieldMessages: Partial<Record<FormKey, string>> = {
 export function buildBody(form: ProvisionForm) {
   const errors: ProvisionErrors = {};
   if (!form.orchestratorId) errors.orchestratorId = "Choose the Manager.";
-  const canvases = list(form.canvases).map((part) => {
-    const match = /^(\d+)\s*x\s*(\d+)\s+(\S+)$/i.exec(part);
-    return match
-      ? { width: Number(match[1]), height: Number(match[2]), mime: match[3] }
-      : null;
-  });
-  const languages = list(form.languages).map((part) => {
-    const [tag, direction, extra] = part.split(/\s+/);
-    return extra === undefined ? { tag, direction } : null;
-  });
+  const canvases = form.canvases.map((row) => ({
+    width: whole(row.width),
+    height: whole(row.height),
+    mime: row.mime,
+  }));
+  const languages = form.languages.map((row) => ({
+    tag: row.tag.trim(),
+    direction: row.direction,
+  }));
   const capacity = executionCapacitySchema.safeParse({
     id: form.profileId.trim(),
     revision: whole(form.profileRevision),

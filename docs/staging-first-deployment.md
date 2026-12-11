@@ -371,7 +371,8 @@ fresh environment or a new profile revision, type them into the form from the re
 - Orchestrator ID: `dify-0bdd3f84-ffbc-487f-b6d9-fa47aa427f9a` (Dify app
   "Unitale: Booklet Manager [staging]").
 - Settings, read from the stored policy row (configuration 9) on 2026-12-05. In the form,
-  canvases are typed as `1024x1024 image/png` and languages as `en ltr`. To check them
+  each canvas and each language is one row: width, height and image type, or tag and
+  direction. To check them
   against the host, read the row read-only (see below):
 
 ```json

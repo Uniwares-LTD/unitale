@@ -44,8 +44,8 @@ test("each bad field gets its own message", () => {
     profileId: "bad id",
     profileRevision: "0",
     maxCharacters: "-1",
-    canvases: "1024 by 1024",
-    languages: "en",
+    canvases: [{ width: "1024", height: "by", mime: "image/png" }],
+    languages: [{ tag: "", direction: "ltr" }],
     paidLlm: "11",
     reviewerRevision: "x",
   });
