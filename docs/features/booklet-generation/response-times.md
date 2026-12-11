@@ -142,6 +142,28 @@ Other measured points:
   requests in 59 ms, but they delay each call by 194 ms (median of 104 calls, 220 ms at
   the 90th percentile). The remaining ~0.4 s of the 0.6 s per call is inside Dify, before
   the first request and after the reply.
+- **Node types** (transport probe, 30 runs, same read-only tool, near-zero app time):
+
+  | Dify node                                     | Median | Max    |
+  | --------------------------------------------- | ------ | ------ |
+  | MCP tool node                                 | 598 ms | 704 ms |
+  | HTTP request node, one stateless `tools/call` | 96 ms  | 209 ms |
+  | Python code node                              | 123 ms | 169 ms |
+
+  The app accepts a single `tools/call` without the handshake. An HTTP request node
+  saves about 0.5 s per app call, and every code node costs about 0.12 s.
+
+## Transport probe
+
+The probe (D8) is a staging Dify app, "Unitale transport probe [staging]", that calls
+the read-only `get_server_info_v1` tool through an MCP tool node and through an HTTP
+request node, then checks both answers in a code node. It makes no model calls and
+changes no data. The management key and the MCP client token are read from the protected
+files under `~/.config/unitale/unitale/staging`; the token is stored only as a Dify
+secret variable.
+
+- Create the app or update its draft: `node scripts/dify-transport-probe.mjs --create`
+- Run it N times and print medians: `node scripts/dify-transport-probe.mjs --run 30`
 
 ## Open gaps
 
