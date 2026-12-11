@@ -356,7 +356,7 @@ manuscript, create the style. The other 17 turns were fixed steps:
 - register an artifact slot;
 - one refused request.
 
-Each turn runs 16 Dify nodes, five of them app calls; a dispatch turn runs 23.
+Each turn runs 16 Dify nodes, five of them app calls; a dispatch turn ran 23, and the package tests allow at most 24.
 
 Other measured points:
 
@@ -370,7 +370,8 @@ Other measured points:
     (`scripts/ai-worker.ts`);
   - it revisits a running job every 5 s (`pollSeconds`);
   - the book page polls every 2 s (`book-conversation.tsx`);
-  - a question shows only after the worker sees the Dify pause and fetches its form;
+  - a question can be answered only after the worker records the Dify pause and the
+    book page, reading the conversation, fetches its form;
   - a reply is revealed two words per 90 ms, and the answer controls stay disabled until
     the reveal ends or the creator presses a key or the pointer (`prose-reveal.ts`).
 - **No conversation round was measured.** The baseline run was a generation run; the
@@ -406,7 +407,7 @@ secret variable.
 
 ## For planning
 
-Found by the review; the plan settles each.
+Found by the review; the [implementation plan](responsiveness-plan.md) settles each.
 
 - **Unverified Dify behaviour.** Extend the probe before the plan depends on any of:
   - parallel branches inside a loop;
@@ -419,7 +420,7 @@ Found by the review; the plan settles each.
 - **Two image checks in parallel.** They fit best inside the reviewer's child workflow,
   or as one call that covers both.
 - **Turn limit.** At 8 node executions, about 60 conversation rounds fit Dify's 500-step
-  limit; today's 16-23 per turn fit 21-31, and the limit is set to 20. Each avoided
+  limit; today's 16-23 per turn fit 21-31, and Dify's `loop_count` is 20 (the app's own Manager turn limit defaults to 200). Each avoided
   Continue avoids a new Run.
 - **App checks that assume the old rules.** These need changing for D5:
   - the preflight fact in the context;
