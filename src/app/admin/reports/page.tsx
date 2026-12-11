@@ -1,6 +1,7 @@
 import { DateLabel } from "@/components/localized-value";
 import { AdminStateLabel as StateLabel } from "@/components/admin-state-label";
 import { PageMessages } from "@/components/page-messages";
+import { AdminTabs } from "@/components/admin-tabs";
 import { getFormatter } from "next-intl/server";
 import { PageHeader, EmptyState, Notice } from "@/components/page-patterns";
 import type { Metadata } from "next";
@@ -93,24 +94,26 @@ export default async function ReportsPage({
           title="Reports"
           description="Filter recorded application events and administrator changes."
         />
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant={filters.kind === "runtime" ? "default" : "outline"}
-            asChild
-          >
-            <Link href="/admin/reports?kind=runtime">Runtime logs</Link>
-          </Button>
-          <Button
-            variant={filters.kind === "audit" ? "default" : "outline"}
-            asChild
-          >
-            <Link href="/admin/reports?kind=audit">Admin audit</Link>
-          </Button>
-        </div>
+        <AdminTabs
+          label="Report kinds"
+          current={filters.kind}
+          tabs={[
+            {
+              id: "runtime",
+              label: "Runtime logs",
+              href: "/admin/reports?kind=runtime",
+            },
+            {
+              id: "audit",
+              label: "Admin audit",
+              href: "/admin/reports?kind=audit",
+            },
+          ]}
+        />
         <p className="text-sm text-muted-foreground">
           {filters.kind === "runtime"
-            ? "Structured application events from the last 30 days. Storage is best-effort; missing events may still be in operator stdout logs. Bodies, messages, stacks, tokens and query strings are excluded."
-            : "Permanent administrator changes with actors, targets and recorded reasons. Ledger history is on each user’s account."}
+            ? "Application events from the last 30 days."
+            : "Permanent record of administrator changes."}
         </p>
         <Card>
           <CardHeader>

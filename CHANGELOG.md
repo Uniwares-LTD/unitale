@@ -20,6 +20,55 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
 
 ### Changes
 
+- **Administration menu** is a side menu: on `/admin` the application side menu shows
+  the administrator pages in their groups (Overview, Commerce, People, AI, System and
+  More) with a link back to the application. Administrators also get an
+  "Administration" link at the foot of the application side menu.
+- **Administration overview** opens with a status headline, a "needs attention" list
+  (biggest first) and health tiles for workers, AI jobs, payments and errors, from data
+  the application already records. The page links become one list.
+  `ExtensionAdminSection` takes an optional `group` (`Commerce`, `People`, `AI`,
+  `System`); a section without a known group appears under "More". Derived projects
+  may set `group` on their admin sections; nothing else changes.
+- **Administration pages are split into tabs with shorter help text**: Operations
+  (Workers, Payments, Cleanup, Deployment), Application settings (one tab per settings
+  group, short fields side by side, plus Status and history), AI operations (Needs
+  review, Usage) and Personas (a table of personas, plus Model settings). Fields and
+  actions are unchanged.
+- **Administration pages link to each other**: the Overview opens the Payments tab and
+  the error list directly, a user's page links to their charges and admin history, and
+  Commerce rows link to the account. Diagnostic access is its own settings tab. The
+  Overview no longer repeats the side menu.
+- **Commerce entries** are a table (Entry, Summary, Details, Actions) instead of cards.
+  Reports uses the same tab style as the other pages, and Users shows the account
+  status as a badge. Actions are unchanged.
+- **Orchestrators** are a table (Workflow, Status, IDs, Actions) instead of one card
+  per workflow; every badge, ID and action is unchanged.
+- **Orchestrator rows** show status and environment first, the Dify app,
+  orchestrator and version IDs with copy buttons, and other Dify apps folded under
+  one heading. Disable and Unregister now ask for confirmation and say what stops
+  working. JSON list fields in application settings explain what to enter. No data
+  change.
+
+- **Admin layout fixes**, on admin pages only (a `data-admin` marker on the admin
+  layout): empty messages inside a panel are a line of text, not another box; glass
+  tables get card-width edge padding on wide screens; cards inside folds keep their
+  edge without a clipped shadow; persona cards line up their buttons and the Reset
+  button keeps its own width. Other pages are unchanged. No data change.
+- **Re-register** now preselects "Saved draft" when the saved Dify draft differs from
+  the current publication, and says which parts differ (graph, features, environment
+  variables or conversation variables). Before, it preselected the current version, so
+  a changed draft could be skipped and the old publication registered again
+  (Uniwares-LTD/unitale#52). Only part names reach the browser, never values. The
+  version list makes one extra read of the current publication when its page holds
+  the draft. If that read fails, the list still loads with the old default and says
+  the draft was not compared. When there is no changed draft but Dify holds a
+  newer publication than the registered one, that publication is preselected and
+  the dialog says so. The comparison reads the raw draft before environment binding, so a draft that was never
+  bound can show "graph" as changed when registration would publish nothing; the cost
+  is only the preselected choice. Dify masks secret environment variable values, so a
+  changed secret may not show as changed. No configuration or data change.
+
 - A Dify workflow that refuses a start before any run exists (for example an invalid
   published graph) now fails the job as a refusal (`invalid-request` for a 400), like the
   same HTTP reply. Before, Dify's `null` run ID broke the stream reader, so the job showed
