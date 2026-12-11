@@ -569,7 +569,7 @@ function RowList<T extends Record<string, string>>({
         type="button"
         variant="outline"
         size="sm"
-        className="justify-self-start"
+        className="self-start"
         disabled={disabled || rows.length >= 20}
         onClick={() => onChange([...rows, blank])}
       >
