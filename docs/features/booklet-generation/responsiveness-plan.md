@@ -146,8 +146,8 @@ These are settled here; the implementing agent does not reopen them.
      3.5 s; the worst stays inside 5 s.
    - Checkpoint 1 probes whether registration and Dify accept an optional Start input
      that the worker fills with the opening context at Run start. If both pass,
-     checkpoint 4 uses it and removes the extra exchange. If not, the owner decides at
-     the go/no-go whether those rounds keep the extra exchange.
+     checkpoint 4 uses it and removes the extra exchange. If not, those rounds keep it:
+     the owner accepted about 4.1 s typical for rounds that start a Run on 2026-12-11.
 10. **Rollback.** The old tools and Manager revision 29 keep working until the owner
     retires them. Rollback is re-registering revision 29 and provisioning the policy
     again; revision 29 still checks image requests itself, so it stays stricter than the
