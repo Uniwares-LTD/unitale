@@ -11,6 +11,14 @@ import { api, ApiError } from "@/lib/client/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { ChevronDown } from "lucide-react";
 import {
   DropdownMenu,
@@ -21,6 +29,25 @@ import {
 import type { OrchestratorTemplateSummary } from "@/lib/contracts/orchestrator-templates";
 import type { WorkflowVersionSelection } from "@/lib/contracts/workflow-versions";
 import { WorkflowVersionPicker } from "./workflow-version-picker";
+import { CopyId } from "@/components/copy-id";
+import { StatusBadge, type StatusTone } from "@/components/status-badge";
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 
 const appSchema = z.object({
   id: z.string(),
@@ -45,6 +72,69 @@ const appSchema = z.object({
   connection: z.string().optional(),
   source: z.object({ appId: z.uuid(), workflowId: z.uuid() }).optional(),
 });
+type AppStatus = z.infer<typeof appSchema>["status"];
+const statusLabel: Record<AppStatus, string> = {
+  ready: "Ready",
+  registering: "Registering",
+  failed: "Registration failed",
+  disabled: "Disabled",
+  unavailable: "Unavailable in Dify",
+  unregistered: "Not registered",
+};
+const statusTone: Record<AppStatus, StatusTone> = {
+  ready: "success",
+  registering: "info",
+  failed: "error",
+  disabled: "warning",
+  unavailable: "error",
+  unregistered: "neutral",
+};
+
+// Asks before a change that stops new Runs from using an orchestrator.
+function ConfirmChange({
+  label,
+  action = label,
+  variant,
+  disabled,
+  title,
+  description,
+  onConfirm,
+}: {
+  label: string;
+  // The dialog's button; the trigger label may be a progress text.
+  action?: string;
+  variant: "outline" | "destructive";
+  disabled: boolean;
+  title: string;
+  description: string;
+  onConfirm: () => void;
+}) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button variant={variant} disabled={disabled}>
+          {label}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant={variant === "destructive" ? "destructive" : "default"}
+            onClick={onConfirm}
+          >
+            {action}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 const catalogSchema = z.object({
   apps: z.array(appSchema),
   warning: z.string().optional(),
@@ -73,6 +163,9 @@ export function OrchestratorEditor({
   const [refreshing, setRefreshing] = useState(false);
   const [creating, setCreating] = useState(false);
   const [changing, setChanging] = useState<string | null>(null);
+  // Undefined until the administrator folds or opens it; until then it opens
+  // itself when something needs attention.
+  const [otherApps, setOtherApps] = useState<string>();
   async function copyApp(appId: string, selection?: WorkflowVersionSelection) {
     if (!selection) return;
     setCreating(true);
@@ -391,6 +484,163 @@ export function OrchestratorEditor({
       setActive((current) => (current === appId ? null : current));
     }
   }
+  const inUse = apps.filter((app) => app.registered);
+  const available = apps.filter((app) => !app.registered);
+  // A registration in progress or failed stays visible in the folded list.
+  const needsAttention = available.some(
+    (app) => app.status === "registering" || app.status === "failed",
+  );
+  const remove = (app: z.infer<typeof appSchema>) =>
+    app.status === "unavailable" && !app.available
+      ? "Delete registration"
+      : "Unregister";
+  // One table row per Dify app: what it is, its state, its IDs, its actions.
+  const row = (app: z.infer<typeof appSchema>) => (
+    <TableRow key={app.id} className="align-top">
+      <TableHead
+        scope="row"
+        className="h-auto py-3 align-top whitespace-normal"
+      >
+        <span className="block break-words font-semibold text-foreground">
+          {app.name}
+        </span>
+        {app.description && (
+          <span className="mt-1 block break-words text-sm font-normal text-muted-foreground">
+            {app.description}
+          </span>
+        )}
+      </TableHead>
+      <TableCell className="py-3 align-top whitespace-normal">
+        <div className="flex flex-wrap gap-2">
+          <StatusBadge tone={statusTone[app.status]}>
+            {statusLabel[app.status]}
+          </StatusBadge>
+          <Badge variant={app.owned ? "secondary" : "outline"}>
+            {app.environment === "local"
+              ? "Local"
+              : app.environment === "staging"
+                ? "Staging"
+                : app.environment === "production"
+                  ? "Production"
+                  : "Unmanaged"}
+          </Badge>
+          {app.connection && (
+            <Badge variant="outline">
+              <bdi>{app.connection}</bdi> ·{" "}
+              {app.status === "ready"
+                ? "MCP verified"
+                : "MCP verification required"}
+            </Badge>
+          )}
+        </div>
+        {app.status === "registering" && (
+          <p role="status" className="mt-2 text-sm">
+            {app.stage ?? "Preparing workflow"}...
+          </p>
+        )}
+        {["failed", "disabled", "unavailable"].includes(app.status) &&
+          app.message && (
+            <p className="mt-2 break-words text-sm">{app.message}</p>
+          )}
+      </TableCell>
+      <TableCell className="space-y-1 py-3 align-top whitespace-normal">
+        <CopyId label="Dify app ID" value={app.id} />
+        {app.orchestratorId && (
+          <CopyId label="Orchestrator ID" value={app.orchestratorId} />
+        )}
+        {app.workflowId && (
+          <CopyId label="Registered version" value={app.workflowId} />
+        )}
+        {app.source && (
+          <CopyId label="Copied from version" value={app.source.workflowId} />
+        )}
+      </TableCell>
+      <TableCell className="py-3 align-top whitespace-normal">
+        <div className="flex flex-wrap gap-2">
+          <WorkflowVersionPicker
+            copy={!app.owned}
+            appId={app.id}
+            currentWorkflowId={app.workflowId}
+            disabled={
+              creating ||
+              !!changing ||
+              !app.available ||
+              !!active ||
+              app.status === "registering"
+            }
+            onRegister={(selection) =>
+              void (app.owned
+                ? register(app.id, selection)
+                : copyApp(app.id, selection))
+            }
+            label={
+              !app.owned
+                ? "Create a copy for this environment"
+                : app.status === "registering"
+                  ? "Registering..."
+                  : app.registered && app.status !== "disabled"
+                    ? "Re-register"
+                    : app.status === "failed"
+                      ? "Retry registration"
+                      : app.status === "disabled"
+                        ? "Enable"
+                        : "Register"
+            }
+          />
+          {app.registered && app.orchestratorId && (
+            <>
+              {app.status !== "disabled" && app.status !== "unavailable" && (
+                <ConfirmChange
+                  label="Disable"
+                  variant="outline"
+                  disabled={creating || !!changing || !!active}
+                  title={`Disable ${app.name}?`}
+                  description="New Runs can no longer use this orchestrator, and anything built on it stops working until you enable it again. Runs already started keep going."
+                  onConfirm={() => void change("disable", app.orchestratorId!)}
+                />
+              )}
+              <ConfirmChange
+                label={
+                  changing === app.orchestratorId ? "Updating..." : remove(app)
+                }
+                action={remove(app)}
+                variant="destructive"
+                disabled={creating || !!changing || !!active}
+                title={`${remove(app)}: ${app.name}?`}
+                description={
+                  remove(app) === "Delete registration"
+                    ? "The Dify app is no longer available, so this removes only this application's record. Run history is kept. Anything built on it stops working."
+                    : "This application stops using it, and anything built on it stops working. The Dify app and Run history are kept, and you can register it again."
+                }
+                onConfirm={() => void change("unregister", app.orchestratorId!)}
+              />
+            </>
+          )}
+        </div>
+      </TableCell>
+    </TableRow>
+  );
+  const table = (rows: z.infer<typeof appSchema>[]) => (
+    <div className="rounded-xl border bg-card">
+      <Table className="min-w-[56rem]">
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col" className="w-[28%]">
+              Workflow
+            </TableHead>
+            <TableHead scope="col" className="w-[22%]">
+              Status
+            </TableHead>
+            <TableHead scope="col" className="w-[28%]">
+              IDs
+            </TableHead>
+            <TableHead scope="col">Actions</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>{rows.map((app) => row(app))}</TableBody>
+      </Table>
+    </div>
+  );
   return (
     <section className="space-y-4" aria-labelledby="dify-apps-heading">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -448,133 +698,34 @@ export function OrchestratorEditor({
           </CardContent>
         </Card>
       )}
-      {apps.map((app) => (
-        <Card key={app.id}>
-          <CardContent className="flex flex-col gap-4 pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-            <div className="min-w-0 flex-1 space-y-2">
-              <h3 className="break-words font-semibold">{app.name}</h3>
-              <div className="flex flex-wrap gap-2">
-                <Badge variant={app.owned ? "secondary" : "outline"}>
-                  {app.environment === "local"
-                    ? "Local"
-                    : app.environment === "staging"
-                      ? "Staging"
-                      : app.environment === "production"
-                        ? "Production"
-                        : "Unmanaged"}
-                </Badge>
-                {app.connection && (
-                  <Badge variant="outline">
-                    <bdi>{app.connection}</bdi> ·{" "}
-                    {app.status === "ready"
-                      ? "MCP verified"
-                      : "MCP verification required"}
-                  </Badge>
-                )}
-              </div>
-              {app.source && (
-                <p className="break-words text-xs text-muted-foreground">
-                  Copied from published version:{" "}
-                  <bdi>{app.source.workflowId}</bdi>
-                </p>
-              )}
-              {app.description && (
-                <p className="break-words text-sm text-muted-foreground">
-                  {app.description}
-                </p>
-              )}
-              <Badge
-                variant={
-                  app.status === "failed" || app.status === "unavailable"
-                    ? "destructive"
-                    : "secondary"
-                }
-              >
-                {app.status === "ready"
-                  ? "Ready"
-                  : app.status === "registering"
-                    ? "Registering"
-                    : app.status === "failed"
-                      ? "Registration failed"
-                      : app.status === "disabled"
-                        ? "Disabled"
-                        : app.status === "unavailable"
-                          ? "Unavailable in Dify"
-                          : "Not registered"}
-              </Badge>
-              {app.status === "registering" && (
-                <p role="status" className="text-sm">
-                  {app.stage ?? "Preparing workflow"}...
-                </p>
-              )}
-              {["failed", "disabled", "unavailable"].includes(app.status) && (
-                <p className="break-words text-sm">{app.message}</p>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <WorkflowVersionPicker
-                copy={!app.owned}
-                appId={app.id}
-                currentWorkflowId={app.workflowId}
-                disabled={
-                  creating ||
-                  !!changing ||
-                  !app.available ||
-                  !!active ||
-                  app.status === "registering"
-                }
-                onRegister={(selection) =>
-                  void (app.owned
-                    ? register(app.id, selection)
-                    : copyApp(app.id, selection))
-                }
-                label={
-                  !app.owned
-                    ? "Create a copy for this environment"
-                    : app.status === "registering"
-                      ? "Registering..."
-                      : app.registered && app.status !== "disabled"
-                        ? "Re-register"
-                        : app.status === "failed"
-                          ? "Retry registration"
-                          : app.status === "disabled"
-                            ? "Enable"
-                            : "Register"
-                }
-              />
-              {app.registered && app.orchestratorId && (
-                <>
-                  {app.status !== "disabled" &&
-                    app.status !== "unavailable" && (
-                      <Button
-                        variant="outline"
-                        disabled={creating || !!changing || !!active}
-                        onClick={() =>
-                          void change("disable", app.orchestratorId!)
-                        }
-                      >
-                        Disable
-                      </Button>
-                    )}
-                  <Button
-                    variant="destructive"
-                    disabled={creating || !!changing || !!active}
-                    onClick={() =>
-                      void change("unregister", app.orchestratorId!)
-                    }
-                  >
-                    {changing === app.orchestratorId
-                      ? "Updating..."
-                      : app.status === "unavailable" && !app.available
-                        ? "Delete registration"
-                        : "Unregister"}
-                  </Button>
-                </>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      ))}
+      {inUse.length > 0 && (
+        <div className="space-y-3">
+          <h3 className="font-semibold">
+            In use here{" "}
+            <span className="text-muted-foreground">({inUse.length})</span>
+          </h3>
+          {table(inUse)}
+        </div>
+      )}
+      {available.length > 0 && (
+        <Accordion
+          type="single"
+          collapsible
+          value={
+            otherApps ?? (needsAttention || !inUse.length ? "available" : "")
+          }
+          onValueChange={setOtherApps}
+        >
+          <AccordionItem value="available">
+            <AccordionTrigger>
+              Other Dify apps ({available.length}): not registered here
+            </AccordionTrigger>
+            <AccordionContent className="space-y-3">
+              {table(available)}
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      )}
     </section>
   );
 }
