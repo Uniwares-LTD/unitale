@@ -689,7 +689,7 @@ function ProvisionCard({
               {text("profileId", "Profile ID", undefined, false)}
               {text("profileRevision", "Profile revision")}
               {text("maxStoryPages", "Story pages, at most")}
-              {text("maxPanelsPerPage", "Panels per page, at most")}
+              {text("maxPanelsPerPage", "Panels a page, at most")}
               {text("maxCharacters", "Characters, at most")}
               {text("maxLocations", "Locations, at most")}
               {text("maxStyleSamples", "Style samples, at most")}
@@ -742,8 +742,8 @@ function ProvisionCard({
               The reviewer publication itself comes from Dify.
             </FieldDescription>
             <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-              {text("reviewerId", "Reviewer policy ID", undefined, false)}
-              {text("reviewerRevision", "Reviewer policy revision")}
+              {text("reviewerId", "Policy ID", undefined, false)}
+              {text("reviewerRevision", "Policy revision")}
             </div>
           </FieldSet>
 
