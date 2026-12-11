@@ -1,6 +1,7 @@
-# Booklet response-time targets
+# Booklet responsiveness: requirements and decisions
 
-Status: draft plan for #64, not yet accepted. Nothing here is implemented.
+Status: requirements and decisions recorded for #64 on 2026-12-11. Planning starts once
+the [open gaps](#open-gaps) are closed. Nothing here is implemented.
 
 ## Outcome
 
@@ -9,23 +10,87 @@ seconds for a question or acknowledgement. Longer waits come only from real mode
 generation (story text, images), never from workflow bookkeeping. The Manager stays a
 Dify workflow so its behaviour can still be changed without an app release.
 
-## Interaction categories and targets
+## Interaction targets (accepted)
 
 Times run from the creator's action to the first visible result in the book page.
-"Typical" is the median and "worst" the 95th percentile over a staging journey.
+"Typical" is the median and "worst" the 95th percentile.
 
-| #   | Interaction             | Example                                                               | Typical                   | Worst            | Allowed to exceed only by              |
-| --- | ----------------------- | --------------------------------------------------------------------- | ------------------------- | ---------------- | -------------------------------------- |
-| 1   | Acknowledge an action   | Press Send or Continue; the page shows it is working                  | 0.5 s                     | 1 s              | nothing                                |
-| 2   | Conversation round      | Answer the audience question; the next question or reply appears      | 3 s                       | 5 s              | nothing                                |
-| 3   | Text generation step    | Concept, outline, manuscript, style or specification, with its review | model time + 3 s          | model time + 5 s | the specialist and reviewer model time |
-| 4   | Image generation step   | Prepare, generate and review one image                                | model time + 5 s          | model time + 8 s | image and reviewer model time          |
-| 5   | Progress during 3 and 4 | "Writing the manuscript…" appears                                     | 2 s after the step starts | 3 s              | nothing                                |
-| 6   | Finish or pause         | The run's result, pause reason or failure shows                       | 2 s after the last step   | 5 s              | nothing                                |
+| #   | Interaction             | Example                                                          | Typical                   | Worst            | May exceed only by                                                 |
+| --- | ----------------------- | ---------------------------------------------------------------- | ------------------------- | ---------------- | ------------------------------------------------------------------ |
+| 1   | Acknowledge an action   | Press Send or Continue; the page shows it is working             | 0.5 s                     | 1 s              | nothing                                                            |
+| 2   | Conversation round      | Answer the audience question; the next question or reply appears | 3 s                       | 5 s              | nothing                                                            |
+| 3   | Text generation step    | Concept, outline, manuscript, style or specification             | model time + 3 s          | model time + 5 s | specialist model time, and reviewer model time for a final version |
+| 4   | Image generation step   | Generate one image                                               | model time + 5 s          | model time + 8 s | image model time, and reviewer model time where a review applies   |
+| 5   | Progress during 3 and 4 | "Writing the manuscript…" appears                                | 2 s after the step starts | 3 s              | nothing                                                            |
+| 6   | Finish or pause         | The run's result, pause reason or failure shows                  | 2 s after the last step   | 5 s              | nothing                                                            |
 
 "Model time" is the time the specialist's own model calls take, as Dify reports it for
 the child workflow. Overhead is everything else: Manager turns that make no creative
-choice, app calls, Dify code nodes, transport, and the AI worker.
+choice, app calls, Dify code nodes, transport and the AI worker.
+
+## Decisions
+
+Made by the product owner in the #64 session on 2026-12-11.
+
+- **D1. The Manager stays a Dify workflow,** for flexibility. Moving its loop into the
+  app is out of scope.
+- **D2. The interaction targets above are accepted.**
+- **D3. The Quality Reviewer checks final artifacts only.** An artifact may take many
+  turns to shape (for example ten turns towards a character definition or a story
+  outline). The reviewer runs once on the final version, right before it is shown to
+  the creator as final. Turns that ask questions or gather information never involve
+  the reviewer, and intermediate drafts are not reviewed. This matches
+  [R10](prd.md#r10--quality) ("not every temporary draft"); the current Manager prompt,
+  which reviews every specialist output, over-applies it.
+- **D4. Measurement is passive.** Timings are written in the background as logs and audit
+  records. Measurement never blocks or delays a reply and never gates other work.
+- **D5. Reduce bookkeeping, and run what remains in parallel, not as a blocker,** as far
+  as possible.
+- **D6. Round trips between Dify and the app are chunky, not chatty.** One request carries
+  several actions and asks for several pieces of information at once. The app runs
+  independent reads and writes in parallel.
+- **D7. No unnecessary action, step or decision.**
+- **D8. The HTTP transport probe is approved and kept as a durable diagnostic tool:** a
+  staging Dify app that times an HTTP request node against the MCP tool node calling the
+  app.
+
+## Requirements
+
+- **R1. Targets.** Every interaction meets its typical and worst time in the
+  [targets table](#interaction-targets-accepted), measured on a staging journey from
+  idea to finished booklet.
+- **R2. Model time dominates generation.** In a generation step, time beyond the
+  specialist's and reviewer's model time stays within the table's allowance.
+- **R3. Decisions only where judgement is needed.** The Manager model is called only for
+  choices that need judgement: what to make next, what to ask the creator, when a version
+  is final, how to respond to a failed or inconclusive review, and when to complete. A
+  conversation round makes one Manager decision.
+- **R4. No redundant steps.** Every Dify node execution and every app call in a round is
+  needed for that round's result. There is no separate turn to:
+  - send registered work;
+  - read back a result the app already holds;
+  - write a checkpoint before or after an action;
+  - fetch context that the previous reply could have carried.
+- **R5. One chunky exchange per Manager turn.** One Dify-to-app request carries every
+  action of the turn and returns everything the next decision needs. The app runs the
+  independent reads and writes of that request in parallel.
+- **R6. Bookkeeping off the reply path.** A write that the next creator-visible result
+  does not depend on runs alongside or after the reply, not before it. It stays durable:
+  no record is lost, a failed write is retried, and a later step that depends on it
+  waits for it.
+- **R7. Review final artifacts only** (D3). A conversation round never starts a review.
+- **R8. Passive instrumentation** (D4). The app records, in the background:
+  - per round: action received, Run started, each Manager decision, result visible;
+  - per call: the app time and its phases.
+
+  Recording never runs on the reply path, and a failure to record is ignored.
+
+- **R9. Durable transport probe** (D8). A staging Dify diagnostic app compares an HTTP
+  request node with the MCP tool node calling the app. It makes no model calls and
+  changes no data, and stays available for re-measurement.
+- **R10. Existing guarantees hold.** The app still verifies evidence authenticity and
+  integrity, fences, spending and limit gates, and never replays unknown paid work.
+  Speed comes from removing and merging steps, not from dropping these checks.
 
 ## Measured baseline (2026-12-11)
 
@@ -78,118 +143,25 @@ Other measured points:
   the 90th percentile). The remaining ~0.4 s of the 0.6 s per call is inside Dify, before
   the first request and after the reply.
 
-## Scope
+## Open gaps
 
-- In scope:
-  - the Manager's Dify loop shape;
-  - the booklet MCP tools it calls and their app-side cost;
-  - the AI worker's Run start, pause and settlement path;
-  - progress lines in the book chat;
-  - measurement against the targets above.
-- Out of scope:
-  - moving the Manager out of Dify;
-  - specialist prompt quality;
-  - provider or model changes for specialists;
-  - public UI redesign;
-  - image pricing.
+These need an answer before planning starts.
 
-## Approach
-
-Each checkpoint lands and is measured before the next starts.
-
-1. **Measure first** (read-only, no paid calls).
-   - Record one timing per creator round: action received, Run started, first and last
-     decision, question or result visible.
-   - Find out why one Dify-to-app MCP call costs about 0.6 s beyond the app's own time,
-     for example whether Dify opens a new MCP session for every call.
-   - If a plain HTTP tool node is much faster than the MCP tool node, record that as a
-     decision for checkpoint 3.
-2. **Make app calls cheap.** Target: 150 ms typical app time per call, from 0.6-2.9 s.
-   - Verify access and Run scope once per Run context and reuse the result for its
-     lifetime.
-   - Keep the policy row in memory per binding (it is immutable).
-   - Keep cost and bound totals as counters updated with each write.
-   - Cut the round trips inside begin_work, save_revision and the record transactions.
-3. **One app call per Manager turn.** The action call applies the action, writes the
-   checkpoint and returns the next context in one reply.
-   - The separate context, before, brief-context and after calls go.
-   - A turn becomes about five Dify nodes: decide, one check node, the app call, the loop
-     edge, and the child tool when one runs. Today it is 16-23.
-   - The guard's checks stay, merged into the one check node.
-4. **Fixed steps in code, decisions in the model.** The model chooses only:
-   - what to make next;
-   - whether to ask the creator;
-   - how to respond to a failed or inconclusive review;
-   - when to complete.
-
-   Code runs the rest of each step without a Manager turn:
-   - register the artifact slot;
-   - register and send the work in the same turn;
-   - save the result;
-   - send its review;
-   - on a pass, record the assessment and accept.
-
-   The app already enforces these rules, so no check moves to the model. The decide
-   prompt shrinks with the rules it no longer needs, which also shortens each decision.
-
-5. **Start, pause and finish without waiting.**
-   - Wake the AI worker when the creator acts instead of on its 5-second poll.
-   - Show the next question as soon as the Run pauses for it.
-   - Drop the terminal trace pass, or skip nodes already recorded; the brief-context
-     readback already records specialist results.
-   - Post a progress line when a specialist step starts.
-6. **Staging acceptance.** Run a fresh book from idea to finished booklet, then report
-   each category's typical and worst time against the table above.
-
-## Acceptance
-
-- [ ] The staging journey in checkpoint 6 meets every typical and worst target in the
-      table.
-- [ ] Re-doing the baseline run's work takes at most 60 Dify node executions, down from
-      352, and no more than one Manager decision per artifact when its review passes.
-- [ ] App time per booklet MCP call is at most 150 ms typical and 400 ms worst, read from
-      the runtime `mcp-tool` reports.
-- [ ] A conversation round makes at most one Manager decision and one app call before
-      the question shows.
-- [ ] The Run's result shows within 5 s after Dify finishes.
-- [ ] Each checkpoint's measurement is recorded in this document.
-
-## Validation
-
-- **Unit and integration:** `tests/booklet-compat/*.test.ts` for the package and
-  `tests/accounts/booklet-*.test.ts` for the app tools, Run start and settlement. Each
-  checkpoint adds tests for the step it removes or merges.
-- **Timing:**
-  - the runtime `mcp-tool` reports, read with `npm run diagnostics -- reports.search`;
-  - Dify's node executions for each staging Run;
-  - the per-round timings from checkpoint 1.
-- **Replays:** draft replays of the decide step on recorded contexts, with authorization,
-  as in the package's authoring rules. One replay proves nothing; report rates.
-
-## Documentation impact
-
-Each checkpoint that changes a tool, the loop or a record updates, in the same change:
-
-- [MCP guidance](../../mcp.md) and [service contracts](../../services.md) for tool
-  contracts;
-- the [workflow package README](workflow-package/README.md) and
-  [integration handoff](workflow-package/integration-handoff.md) for the loop and its step
-  count;
-- the [booklet model guide](model.md) and both Mermaid versions if a stored record
-  changes, or a note saying why they are unaffected.
-
-## Open questions and limits
-
-- **Automatic acceptance (needs a decision):** should a passing review accept the
-  artifact without a Manager turn? Checkpoint 4 assumes yes. Creative checkpoints that
-  ask the creator to approve stay model decisions.
-- **Transport:** the 3-second conversation target needs each Dify-to-app call under
-  about 0.2 s; today it is about 0.6 s, of which the MCP handshake is 0.19 s. Checkpoint
-  1 compares a Dify HTTP request node (one request, no handshake) with the MCP tool node
-  before checkpoint 3 chooses one.
-- **Decision time:** the Manager model took 1.9 s on average with a 17,000-character
-  prompt. A conversation round has about 1 s left for everything else at the typical
-  target. A shorter prompt helps; a faster Manager model is an option this plan does
-  not take.
-- **Step limit:** the Dify step-limit decision is moot once turns cost about five nodes,
-  so it is not taken here.
+1. **Which artifacts count as final.** The creator sees the concept, outline, characters,
+   locations, manuscript, style, pages and the finished book. The Manager also makes
+   internal artifacts the creator never sees as such, such as page specifications and
+   prepared image requests. Are internal artifacts reviewed, and if so when?
+2. **Image checks.** [R10](prd.md#r10--quality) requires a review of each exact image
+   request before the paid image call (preflight) and a review of the generated image.
+   Keep both, keep only one, or review only the finished pages?
+3. **Downstream use before final.** If the manuscript is written from an outline the
+   creator has not yet seen as final, may it use the unreviewed outline? Or does
+   "final" for the outline come first?
+4. **Failed background writes** (R6). If a background write still fails after retries,
+   once the creator has already seen the reply, should the booklet pause with a
+   message, or should only the next dependent step stop?
+5. **Several actions per decision** (R5). May one Manager decision return several
+   independent actions, for example save a draft and ask the next question?
+6. **Faster Manager model.** A Manager decision took 1.9 s on average, which leaves about
+   1 s for everything else in a 3 s round. May a faster model be used for routine
+   decisions if the prompt cuts are not enough?

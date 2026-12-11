@@ -50,8 +50,9 @@ and the adapter; the table does not require unrelated suites for every task.
   The upstream PR is withdrawn. The handoff owns accepted SDK retry/default-timeout/alias
   tradeoffs; reuse installed shared providers unchanged. Local builds are optional
   historical remediation, not delivery prerequisites or official releases.
-  [Response-time targets](features/booklet-generation/response-times.md) own the draft
-  interaction-time targets, the measured baseline and the plan to meet them (#64).
+  [Booklet responsiveness](features/booklet-generation/response-times.md) owns the
+  accepted interaction-time targets, responsiveness requirements and decisions, the
+  measured baseline and open gaps (#64).
   [First-package specification](features/booklet-generation/workflow-package-spec.md)
   owns the detailed operation mapping, proposed contracts, configuration inputs and
   app/MCP/UI change inventory for generating the seven workflows.
