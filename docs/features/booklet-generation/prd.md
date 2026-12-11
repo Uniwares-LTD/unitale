@@ -159,6 +159,12 @@ output review and whole-book coverage. Reviewer reports; Manager coordinates the
 action. Neither Unitale nor Image Executor independently requires a quality pass for
 progression. Unitale still verifies evidence authenticity and integrity.
 
+Amended for #64 on 2026-12-11 by the [responsiveness decisions](response-times.md#decisions):
+the Reviewer checks each final artifact once, including internal ones, and an artifact
+is final before any later step uses it. Image checks are configurable to one (the
+generated image) or two (the generated image and its exact request, reviewed together
+after generation). Where this paragraph and those decisions differ, the decisions apply.
+
 Review criteria include missing/wrong/unreadable lettering, missing required story
 content, material character/location inconsistency and unusable layout. Manager
 reviews artifacts before acceptance/downstream use, not every temporary draft.

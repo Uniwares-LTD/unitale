@@ -1,7 +1,7 @@
 # Booklet responsiveness: requirements and decisions
 
-Status: requirements and decisions recorded for #64 on 2026-12-11. Planning starts once
-the [open gaps](#open-gaps) are closed. Nothing here is implemented.
+Status: requirements and decisions accepted for #64 on 2026-12-11. Ready for planning;
+nothing here is implemented yet.
 
 ## Outcome
 
@@ -34,91 +34,76 @@ Made by the product owner in the #64 session on 2026-12-11.
 
 - **D1. The Manager stays a Dify workflow,** for flexibility. Moving its loop into the
   app is out of scope.
-- **D2. The interaction targets above are accepted.**
-- **D3. The Quality Reviewer checks final artifacts only.** An artifact may take many
-  turns to shape (for example ten turns towards a character definition or a story
-  outline). The reviewer runs once on the final version, right before it is shown to
-  the creator as final. Turns that ask questions or gather information never involve
-  the reviewer, and intermediate drafts are not reviewed. This matches
-  [R10](prd.md#r10--quality) ("not every temporary draft"); the current Manager prompt,
-  which reviews every specialist output, over-applies it.
-- **D4. Measurement is passive.** Timings are written in the background as logs and audit
-  records. Measurement never blocks or delays a reply and never gates other work.
-- **D5. Reduce bookkeeping, and run what remains in parallel, not as a blocker,** as far
-  as possible.
-- **D6. Round trips between Dify and the app are chunky, not chatty.** One request carries
-  several actions and asks for several pieces of information at once. The app runs
-  independent reads and writes in parallel.
-- **D7. No unnecessary action, step or decision.**
-- **D8. The HTTP transport probe is approved and kept as a durable diagnostic tool:** a
-  staging Dify app that times an HTTP request node against the MCP tool node calling the
-  app.
-- **D9. Internal artifacts are reviewed too.** Page specifications, prepared image
-  requests and other artifacts the creator never sees as such are material and must be
-  right. Each is reviewed once, as its final version, before a later step uses it.
-- **D10. Image checks are configurable: one or two.** One check reviews the generated
-  image. Two checks add a review of the exact image request, and the two run in parallel
-  (see [open gap 1](#open-gaps)). With one check this amends
-  [R10](prd.md#r10--quality), which requires the request review for every image kind;
-  the PRD is updated when this is planned.
-- **D11. Keep it simple for the MVP: an artifact is final before anything uses it.** A
-  later step uses only final versions: reviewed and accepted. No step builds on a draft.
-  (Recorded as our reading of "keep it simple for the MVP".)
-- **D12. A background write that still fails after its retries stops only the next step
+- **D2. The [interaction targets](#interaction-targets-accepted) are accepted.**
+- **D3. Review final artifacts only, but every final artifact.** An artifact may take
+  many turns to shape (for example ten turns towards a character definition or an
+  outline); the Quality Reviewer runs once, on its final version. That covers what the
+  creator sees (concept, outline, characters, locations, manuscript, style, pages, the
+  finished book) and internal artifacts that must be right too (page specifications,
+  prepared image requests). Turns that ask questions or gather information never
+  involve the reviewer.
+- **D4. Keep it simple for the MVP: an artifact is final before anything uses it.** A
+  later step uses only reviewed and accepted versions; no step builds on a draft.
+- **D5. Image checks are configurable: one or two.** One check reviews the generated
+  image. Two checks review the generated image and its exact request together, in
+  parallel, after the image is generated; the image call does not wait for a request
+  review. A failed request review discards that image, so it costs one image call.
+- **D6. No unnecessary action, step or decision.** Bookkeeping is cut back, and what
+  remains runs in parallel with the reply wherever it is not needed for it.
+- **D7. Chunky, not chatty.** One request between Dify and the app carries several
+  actions and asks for several pieces of information at once. The app runs independent
+  reads and writes in parallel.
+- **D8. One Manager decision may return several independent actions,** for example save
+  a draft and ask the next question.
+- **D9. A background write that still fails after its retries stops only the next step
   that depends on it.** That step pauses with a message naming what could not be saved;
   replies already shown stand.
-- **D13. One Manager decision may return several independent actions,** for example save
-  a draft and ask the next question.
-- **D14. Routine Manager decisions use a faster model, chosen in administration.** An
-  administrator can change the Manager's decision model without a package change.
+- **D10. Routine Manager decisions use a faster model, chosen in administration,**
+  without a package change.
+- **D11. Measurement is passive.** Timings are written in the background as logs and
+  audit records. Measurement never blocks or delays a reply and never gates other work.
+- **D12. The HTTP transport probe is kept as a durable diagnostic tool** (see
+  [Transport probe](#transport-probe)).
 
 ## Requirements
 
-- **R1. Targets.** Every interaction meets its typical and worst time in the
-  [targets table](#interaction-targets-accepted), measured on a staging journey from
-  idea to finished booklet.
+- **R1. Targets** (D2). Every interaction meets its typical and worst time, measured on a
+  staging journey from idea to finished booklet.
 - **R2. Model time dominates generation.** In a generation step, time beyond the
-  specialist's and reviewer's model time stays within the table's allowance.
-- **R3. Decisions only where judgement is needed.** The Manager model is called only for
-  choices that need judgement: what to make next, what to ask the creator, when a version
-  is final, how to respond to a failed or inconclusive review, and when to complete. A
-  conversation round makes one Manager decision.
-- **R4. No redundant steps.** Every Dify node execution and every app call in a round is
-  needed for that round's result. There is no separate turn to:
+  specialists' and reviewers' model time stays within the table's allowance.
+- **R3. Decisions only where judgement is needed** (D6). The Manager model is called only
+  to choose what to make next, what to ask the creator, when a version is final, how to
+  respond to a failed or inconclusive review, and when to complete. A conversation round
+  makes one Manager decision.
+- **R4. No redundant steps** (D6). Every Dify node execution and every app call in a
+  round is needed for that round's result. There is no separate turn to:
   - send registered work;
   - read back a result the app already holds;
   - write a checkpoint before or after an action;
   - fetch context that the previous reply could have carried.
-- **R5. One chunky exchange per Manager turn.** One Dify-to-app request carries every
-  action of the turn and returns everything the next decision needs. The app runs the
-  independent reads and writes of that request in parallel.
-- **R6. Bookkeeping off the reply path.** A write that the next creator-visible result
-  does not depend on runs alongside or after the reply, not before it. It stays durable:
-  no record is lost, a failed write is retried, and a later step that depends on it
-  waits for it.
-- **R7. Review final artifacts only** (D3, D9, D11). Each artifact the creator sees and
-  each internal artifact is reviewed once, as its final version, before it is shown as
-  final or used by a later step. A conversation round never starts a review.
-- **R8. Passive instrumentation** (D4). The app records, in the background:
+- **R5. One exchange per Manager turn** (D7, D8). One Dify-to-app request carries every
+  action of the turn, and the reply holds each action's outcome and everything the next
+  decision needs. The app runs the independent reads and writes in parallel.
+- **R6. Bookkeeping off the reply path** (D6, D9). A write that the next creator-visible
+  result does not depend on runs alongside or after the reply. It stays durable: no
+  record is lost, a failed write is retried, and a step that depends on it waits for it.
+  If it still fails, only the dependent steps stop, and the creator sees why.
+- **R7. Reviews** (D3, D4, D5).
+  - Each final artifact is reviewed once, before it is shown as final or used by a later
+    step.
+  - A conversation round never starts a review.
+  - A booklet setting chooses one or two image checks; two run in parallel.
+- **R8. Manager model in administration** (D10). Administration chooses the model for
+  routine Manager decisions, starting with a faster one than today's.
+- **R9. Passive instrumentation** (D11). The app records, in the background:
   - per round: action received, Run started, each Manager decision, result visible;
   - per call: the app time and its phases.
 
   Recording never runs on the reply path, and a failure to record is ignored.
 
-- **R9. Durable transport probe** (D8). A staging Dify diagnostic app compares an HTTP
-  request node with the MCP tool node calling the app. It makes no model calls and
-  changes no data, and stays available for re-measurement.
 - **R10. Existing guarantees hold.** The app still verifies evidence authenticity and
   integrity, fences, spending and limit gates, and never replays unknown paid work.
   Speed comes from removing and merging steps, not from dropping these checks.
-- **R11. Configurable image checks** (D10). A booklet setting chooses one check (the
-  generated image) or two (the image request and the generated image, in parallel).
-- **R12. Several actions per decision** (D13). The Manager's decision may list several
-  independent actions; the app applies them in one exchange and reports each outcome.
-- **R13. Background write failures** (D12). A write that fails after its retries blocks
-  only the steps that depend on it, and the creator sees why.
-- **R14. Manager decision model in administration** (D14). Administration chooses the
-  model for routine Manager decisions, starting with a faster one than today's.
 
 ## Measured baseline (2026-12-11)
 
@@ -183,7 +168,7 @@ Other measured points:
 
 ## Transport probe
 
-The probe (D8) is a staging Dify app, "Unitale transport probe [staging]", that calls
+The probe (D12) is a staging Dify app, "Unitale transport probe [staging]", that calls
 the read-only `get_server_info_v1` tool through an MCP tool node and through an HTTP
 request node, then checks both answers in a code node. It makes no model calls and
 changes no data. The management key and the MCP client token are read from the protected
@@ -193,21 +178,11 @@ secret variable.
 - Create the app or update its draft: `node scripts/dify-transport-probe.mjs --create`
 - Run it N times and print medians: `node scripts/dify-transport-probe.mjs --run 30`
 
-## Open gaps
+## For planning
 
-1. **What "in parallel" means for two image checks** (D10). The image-request review
-   normally finishes before the paid image call, so it can stop a bad request before money
-   is spent. Running the two checks in parallel means starting the paid image call while
-   the request is still being reviewed, and discarding the image if that review fails.
-   Is that the intended trade (faster, but a failed request review wastes one image
-   call)?
-2. **Admin-chosen model and Dify** (D14, planning). A Dify LLM node names its model in
-   the workflow graph, so an administration setting needs a route into the Manager, for
-   example a model choice applied when the Manager is registered. Planning settles the
-   route; it does not change the decision.
-
-## Closed gaps
-
-Answered by the product owner on 2026-12-11 and recorded above: internal artifacts (D9),
-image checks (D10), drafts used downstream (D11), failed background writes (D12),
-several actions per decision (D13), faster Manager model (D14).
+- **Model route** (D10). A Dify LLM node names its model in the workflow graph, so the
+  administration setting needs a route into the Manager, for example a model choice
+  applied when the Manager is registered.
+- **Product requirement update.** D3-D5 change how [R10](prd.md#r10--quality) reads:
+  the image-request review becomes optional and no longer gates the image call. The PRD
+  points here; its wording is reconciled with the plan.
