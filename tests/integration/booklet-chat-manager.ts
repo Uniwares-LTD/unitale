@@ -826,7 +826,8 @@ async function localAsset(
   alternate = false,
 ): Promise<LocalAsset> {
   const pageNumber = Number(key.match(/local-page-(\d+)/)?.[1] ?? 0);
-  const filename = pageNumber ? `page-${Math.min(pageNumber, 4)}` : "cover";
+  // The demo has four page pictures; larger books (#126) cycle through them.
+  const filename = pageNumber ? `page-${((pageNumber - 1) % 4) + 1}` : "cover";
   const width = illustratedDemo ? 1024 : p.creativeConfigSnapshot.canvas.width;
   const height = illustratedDemo
     ? 1536
