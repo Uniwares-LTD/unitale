@@ -419,16 +419,16 @@ approvals the owner granted and their caps, and the agent works only within thos
 
 ### Owner actions that remain
 
-| Action                              | When                                 | What the owner does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ----------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Test account sign-in                | Before checkpoint 0, once            | Puts the staging test account's sign-in in a file under `~/.config/unitale/staging`, if it is not there already                                                                                                                                                                                                                                                                                                                                                                                    |
-| Owner sitting, about 15 minutes     | After the stage 1 report             | In staging Administration: (1) Application settings → Runs: set worker concurrency to 3; (2) Orchestrators: re-register the Manager copy, choosing **Saved draft**; (3) Booklets: provision the workflow policy with `imageChecks` 2, using the JSON in the stage 1 report; (4) Commerce: set the booklet package's `maxImageCalls` to the value in that report; (5) Booklets: set every specialist to Fake. Steps 2 and 3 follow [staging-first-deployment.md](../../staging-first-deployment.md) |
-| Dify steps, only if the report asks | At the sitting, before step 2        | In Dify: refresh the MCP tools, or re-save the Quality Reviewer's workflow tool. Needed only if checkpoint 0 found no API for them                                                                                                                                                                                                                                                                                                                                                                 |
-| Mode switch, about a minute         | After the stage 2a message           | Administration → Booklets: set every specialist to Real                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Go/no-go decision                   | Only if the pass rule fails          | Chooses among the options the report lists                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| Final acceptance                    | After the stage 3 report             | Accepts, or names what is missing                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Optional: a real stopped step       | At final acceptance                  | Lowers the step limit in Application settings → Runs, starts a text step, sees the pause, restores the limit                                                                                                                                                                                                                                                                                                                                                                                       |
-| Rollback, only if needed            | When the agent or the owner calls it | Orchestrators: re-register revision 29; Booklets: provision its policy again (commitment 10)                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Action                              | When                                 | What the owner does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Test account sign-in                | Before checkpoint 0, once            | Puts the staging test account's sign-in in a file under `~/.config/unitale/staging`, if it is not there already                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Owner sitting, about 15 minutes     | After the stage 1 report             | In staging Administration: (1) Application settings → Runs: set worker concurrency to 3; (2) Orchestrators: re-register the Manager copy, choosing **Saved draft**; (3) Booklets: provision the workflow policy with `imageChecks` 2, using the JSON in the stage 1 report; (4) Commerce: set the booklet package's `maxImageCalls` to the value in that report; (5) Booklets: set both AI modes, text and image, to Fake. Steps 2 and 3 follow [staging-first-deployment.md](../../staging-first-deployment.md) |
+| Dify steps, only if the report asks | At the sitting, before step 2        | In Dify: refresh the MCP tools, or re-save the Quality Reviewer's workflow tool. Needed only if checkpoint 0 found no API for them                                                                                                                                                                                                                                                                                                                                                                               |
+| Mode switch, about a minute         | After the stage 2a message           | Administration → Booklets: set both AI modes to Real                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Go/no-go decision                   | Only if the pass rule fails          | Chooses among the options the report lists                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Final acceptance                    | After the stage 3 report             | Accepts, or names what is missing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Optional: a real stopped step       | At final acceptance                  | Lowers the step limit in Application settings → Runs, starts a text step, sees the pause, restores the limit                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Rollback, only if needed            | When the agent or the owner calls it | Orchestrators: re-register revision 29; Booklets: provision its policy again (commitment 10)                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 A fix release that changes the Manager needs the Fake journeys again, and with them one
 more pair of mode switches and a re-registration.
@@ -449,18 +449,21 @@ through the diagnostics API: the `responsiveness.report` and `booklets.inspect`
 capabilities of checkpoint 1. The agent continues to stage 3 when all of these hold, and
 halts with the report otherwise:
 
-- every Fake journey finishes its booklet;
+- every Fake journey finishes its booklet: `booklets.inspect` shows the production as
+  complete;
 - decisions, exchanges and node executions per interaction equal the simulator's. The
   reference for a Fake journey is the simulator's Fake variant, which has no child
   nodes; the reference for the real journey is the variant with children, which gives
   5, 15 and 20;
 - `booklets.inspect` shows for every journey: no failed or deferred settlement, no work
-  row left `dispatching` or `unknown`, and as many usage records as ledger entries;
+  row left `dispatching` or `unknown`, and a usage record (`aiUsage`) for every work row
+  that was dispatched;
 - rows 1 to 4, 6 and 7: the median is at or under the typical target, and at most one
   round per row is over its worst time. Rounds that start a Run are judged against 4.1 s
   typical and 5 s worst. Rows 3 and 4 are judged on the real journey only;
 - `booklets.inspect` shows the `manager-model` setting as `fast`;
-- the reference images reached the child in the real journey. If they did not, the agent
+- the reference images reached the child in the real journey: `booklets.inspect` shows
+  the image step's work row as succeeded without the locator fallback. If they did not, the agent
   applies the decided fallback as a fix release and runs the real journey again; that is
   not a failure of the rule;
 - the child-result fallback, when it ran, stayed within 1 s.
@@ -578,11 +581,14 @@ console API, like the existing transport probe.
   - the diagnostics capability `responsiveness.report {from,to}` gives, by row:
     medians, 95th percentiles, rounds over the typical target and rounds over the worst
     time. Rounds that start a Run are listed apart. It also gives how often the
-    child-result fallback ran and its longest time;
-  - the diagnostics capability `booklets.inspect {productionId}`, read-only and without
-    content: the policy's `imageChecks` and retry defaults; the `manager-model` setting;
-    the registered Manager's workflow version; the specialists' Fake or Real modes; the
-    booklet's work rows by status and failure reason; its counts of usage records and
+    child-result fallback ran and its longest time, and, per round, its decisions,
+    exchanges and node executions. The round summary stores the exchange count too;
+  - the diagnostics capability `booklets.inspect {productionId?}`, read-only and without
+    content. Without a production it returns only the global part: the policy, the
+    setting, the registered Manager and the modes. In full: the policy's `imageChecks` and retry defaults; the `manager-model` setting;
+    the registered Manager's workflow version; the two AI modes, text and image, each Fake or Real; the
+    booklet's lifecycle state; its work rows by status and failure reason, each with
+    whether it has a usage record and whether references went as images or locators; its counts of usage records and
     ledger entries; and its settlement state. The go/no-go pass rule reads it.
     Checkpoint 4 adds the `manager-model` field to it and checkpoint 6 the `imageChecks`
     field, when they create those settings;
@@ -700,6 +706,8 @@ Helps the registered Manager without re-registration.
   4. The review chain (commitment 2). With a Fake specialist the result exists as soon
      as the `service` action returns, so the exchange goes on along the chain in the
      same call and replies with the `next` that follows; no `child:` reply is made.
+     The `service` action passes `aiModeProtocol: 1`, as the package does today;
+     without it Fake is refused.
   5. The dispatch rules for D5: Generate no longer needs a passing request review.
   6. Size limits: requests stay within `requestBytes`. The reply, with its images, stays
      within `toolResultBytes`; this checkpoint measures context and image sizes from the
@@ -914,22 +922,32 @@ Helps the registered Manager without re-registration.
     `runs.otherStepSeconds` (180, for text, Prepare or a review); 0 turns one off;
   - **how the worker knows.** Today the provider reports a child node only when it
     finishes (`ai/dify.ts:362-371`). It gains an observation for a `child-*` node's
-    start, with the node execution ID and Dify's start time. The worker stores that time
-    on the step's work row, found by the rule `recordChildFailure` already uses: the
-    single open row of that service in the Run. Each followed job has a timer that
+    start, with the node execution ID and Dify's start time. Checkpoint 0 confirms that
+    Dify's `node_started` event carries a start time and whether a reconnect repeats
+    it; if it carries none, the time the worker first received the event is used. The
+    worker stores the time on the step's work row, found by the full rule of
+    `recordChildFailure` (`observations-v2.ts:415-447`): the single open row of that
+    service in the Run, skipping an execution ID already recorded on another row. A
+    stored start is never overwritten, and a start older than the row's dispatch is
+    ignored, because a reconnect replays old events. With no single match the step has
+    no timer, and a `booklet-step-untimed` record is written. Each followed job has a timer that
     checks its open rows once a second, so a limit is noticed even when no event
     arrives;
   - **when a limit passes,** the worker, in this order:
     1. writes `cancelRequested: true` and `stopReason: "step-limit"` on the job. Setting
-       `cancelRequested` keeps settlement on today's cancellation path; `stopReason`
-       tells the worker's stop from the creator's cancellation, which differ in payment
-       and message. The four places that read `cancelRequested` (`worker.ts:391`,
+       `cancelRequested` keeps a re-claimed job from streaming again; the Run settles as
+       cancelled because Dify reports it stopped. `stopReason` tells the worker's stop
+       from the creator's cancellation, which differ in message and in the records. The four places that read `cancelRequested` (`worker.ts:391`,
        `retry-v2.ts:23`, `mcp-tools-v2.ts:647`, `read-v2.ts:489`) are each checked:
        where one treats the Run as cancelled by the creator, `stopReason: "step-limit"`
-       selects the pause instead;
+       selects the pause instead. The same check covers every other reader of the
+       flag, found by a search at the start of the checkpoint; among them are
+       `worker.ts:108,247,283,371`, `runs/service.ts:767`, `runs/responder.ts:75`,
+       `runs/provider.ts:215,226` and the diagnostics Run view;
     2. marks the step's work row `failed` with the reason `step-limit`, itself and at
-       once, without waiting for Dify's record of the node. The row is `retryable` with
-       no `retryNotBefore` wait when this is the step's first stop and its retry
+       once, without waiting for Dify's record of the node. The row is `retryable`, with
+       `retryNotBefore` set to the stop time so that no backoff applies
+       (`repository-v2.ts:920,1033`), when this is the step's first stop and its retry
        allowance lasts; otherwise it is not retryable. That is what retry admission
        needs (`repository-v2.ts:824-831`), so unresolved work never holds up Continue
        (`repository-v2.ts:1014-1021` for specialists, the admission rule for reviews);
