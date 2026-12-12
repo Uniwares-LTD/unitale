@@ -47,7 +47,12 @@ export type FormKey = keyof ProvisionForm;
 export type TextKey = {
   [K in FormKey]: ProvisionForm[K] extends string ? K : never;
 }[FormKey];
-export type ProvisionErrors = Partial<Record<FormKey, string>>;
+export type CanvasRowError = Partial<Record<keyof CanvasRow, boolean>>;
+export type LanguageRowError = Partial<Record<keyof LanguageRow, boolean>>;
+export type ProvisionErrors = Partial<Record<FormKey, string>> & {
+  canvasRows?: CanvasRowError[];
+  languageRows?: LanguageRowError[];
+};
 export type ProvisionPrefill = { orchestratorId: string; settings: Settings };
 
 export const blankForm: ProvisionForm = {
@@ -154,11 +159,37 @@ export function buildBody(form: ProvisionForm) {
     canvases,
     languages,
   });
+  const canvasRows: CanvasRowError[] = form.canvases.map(() => ({}));
+  const languageRows: LanguageRowError[] = form.languages.map(() => ({}));
+  let hasCanvasRowError = false;
+  let hasLanguageRowError = false;
   if (!capacity.success)
     for (const issue of capacity.error.issues) {
-      const key = capacityKeys[String(issue.path[0])];
+      const top = String(issue.path[0]);
+      const key = capacityKeys[top];
       if (key) errors[key] = fieldMessages[key];
+      const row = issue.path[1];
+      const col = issue.path[2];
+      if (
+        top === "canvases" &&
+        typeof row === "number" &&
+        row in canvasRows &&
+        (col === "width" || col === "height" || col === "mime")
+      ) {
+        canvasRows[row][col] = true;
+        hasCanvasRowError = true;
+      } else if (
+        top === "languages" &&
+        typeof row === "number" &&
+        row in languageRows &&
+        (col === "tag" || col === "direction")
+      ) {
+        languageRows[row][col] = true;
+        hasLanguageRowError = true;
+      }
     }
+  if (hasCanvasRowError) errors.canvasRows = canvasRows;
+  if (hasLanguageRowError) errors.languageRows = languageRows;
   const retryDefaults = {} as Defaults;
   for (const key of retryKeys) {
     const value = whole(form[key]);
@@ -182,4 +213,34 @@ export function buildBody(form: ProvisionForm) {
       reviewer: { id: reviewerId.data, revision: reviewerRevision },
     },
   };
+}
+
+const formOrder = Object.keys(blankForm) as FormKey[];
+const canvasColumns: (keyof CanvasRow)[] = ["width", "height", "mime"];
+const languageColumns: (keyof LanguageRow)[] = ["tag", "direction"];
+
+/** Returns the DOM id of the first invalid control, scoping into row lists. */
+export function firstInvalidId(
+  errors: ProvisionErrors,
+  prefix = "provision",
+): string | null {
+  for (const key of formOrder) {
+    if (!errors[key]) continue;
+    const base = `${prefix}-${key}`;
+    if (key === "canvases" && errors.canvasRows) {
+      for (let i = 0; i < errors.canvasRows.length; i++) {
+        const col = canvasColumns.find((c) => errors.canvasRows?.[i]?.[c]);
+        if (col)
+          return i === 0 && col === "width" ? base : `${base}-${i}-${col}`;
+      }
+    }
+    if (key === "languages" && errors.languageRows) {
+      for (let i = 0; i < errors.languageRows.length; i++) {
+        const col = languageColumns.find((c) => errors.languageRows?.[i]?.[c]);
+        if (col) return i === 0 && col === "tag" ? base : `${base}-${i}-${col}`;
+      }
+    }
+    return base;
+  }
+  return null;
 }

@@ -35,6 +35,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { AiModesCard } from "./ai-modes-card";
 import { bookletIdSchema } from "./contracts";
@@ -44,6 +54,7 @@ import {
   blankLanguage,
   buildBody,
   canvasTypes,
+  firstInvalidId,
   formFrom,
   type FormKey,
   type TextKey,
@@ -464,7 +475,6 @@ const knownCodes = [
   "DIFY_TOOL_CREDENTIAL_REQUIRED",
   "DIFY_ENVIRONMENT_OWNERSHIP",
 ];
-const formOrder = Object.keys(blankForm) as FormKey[];
 type RowColumn<T> = {
   key: keyof T & string;
   label: string;
@@ -485,8 +495,11 @@ function RowList<T extends Record<string, string>>({
   blank,
   columns,
   error,
+  rowErrors,
   disabled,
   onChange,
+  onClearCellError,
+  onRemoveRow,
 }: {
   id: string;
   label: string;
@@ -495,15 +508,20 @@ function RowList<T extends Record<string, string>>({
   blank: T;
   columns: RowColumn<T>[];
   error?: string;
+  rowErrors?: Partial<Record<keyof T & string, boolean>>[];
   disabled: boolean;
   onChange: (rows: T[]) => void;
+  onClearCellError: (index: number, key: keyof T & string) => void;
+  onRemoveRow: (index: number) => void;
 }) {
-  const set = (index: number, key: keyof T, value: string) =>
+  const set = (index: number, key: keyof T & string, value: string) => {
     onChange(
       rows.map((row, i) => (i === index ? { ...row, [key]: value } : row)),
     );
+    onClearCellError(index, key);
+  };
   return (
-    <FieldSet data-invalid={Boolean(error)} className="gap-2">
+    <FieldSet className="gap-2">
       <FieldLegend variant="label">{label}</FieldLegend>
       {rows.map((row, index) => (
         <div
@@ -514,8 +532,13 @@ function RowList<T extends Record<string, string>>({
           {columns.map((column, at) => {
             const cell =
               index === 0 && at === 0 ? id : `${id}-${index}-${column.key}`;
+            const cellError = Boolean(rowErrors?.[index]?.[column.key]);
             return (
-              <Field key={column.key} className="gap-1">
+              <Field
+                key={column.key}
+                data-invalid={cellError}
+                className="gap-1"
+              >
                 <FieldLabel htmlFor={cell}>{column.label}</FieldLabel>
                 {column.options ? (
                   <Select
@@ -523,7 +546,12 @@ function RowList<T extends Record<string, string>>({
                     disabled={disabled}
                     onValueChange={(value) => set(index, column.key, value)}
                   >
-                    <SelectTrigger id={cell} className="w-full">
+                    <SelectTrigger
+                      id={cell}
+                      className="w-full"
+                      aria-invalid={cellError}
+                      aria-describedby={cellError ? `${id}-error` : undefined}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -542,8 +570,8 @@ function RowList<T extends Record<string, string>>({
                     maxLength={column.numeric ? 6 : 35}
                     value={row[column.key]}
                     readOnly={disabled}
-                    aria-invalid={Boolean(error)}
-                    aria-describedby={error ? `${id}-error` : undefined}
+                    aria-invalid={cellError}
+                    aria-describedby={cellError ? `${id}-error` : undefined}
                     onChange={(event) =>
                       set(index, column.key, event.target.value)
                     }
@@ -559,7 +587,10 @@ function RowList<T extends Record<string, string>>({
             className="col-span-2 justify-self-start sm:col-span-1"
             disabled={disabled || rows.length === 1}
             aria-label={`Remove ${item} ${index + 1}`}
-            onClick={() => onChange(rows.filter((_, i) => i !== index))}
+            onClick={() => {
+              onChange(rows.filter((_, i) => i !== index));
+              onRemoveRow(index);
+            }}
           >
             Remove
           </Button>
@@ -619,17 +650,45 @@ function ProvisionCard({
 
   function change<K extends FormKey>(name: K, value: ProvisionForm[K]) {
     setForm((old) => ({ ...old, [name]: value }));
-    setErrors((old) => ({ ...old, [name]: undefined }));
+    if (name !== "canvases" && name !== "languages") {
+      setErrors((old) => ({ ...old, [name]: undefined }));
+    }
     // An unknown outcome stays until a reload or a new preview.
     setNotice((old) => (old?.unknown ? old : null));
+  }
+
+  function updateRowErrors(
+    listKey: "canvases" | "languages",
+    rowsKey: "canvasRows" | "languageRows",
+    index: number,
+    cellKey?: string,
+    removed = false,
+  ) {
+    setErrors((old) => {
+      const currentRows = old[rowsKey];
+      if (!currentRows) return { ...old, [listKey]: undefined };
+      const nextRows = removed
+        ? currentRows.filter((_, i) => i !== index)
+        : currentRows.map((row, i) =>
+            i === index && cellKey ? { ...row, [cellKey]: false } : row,
+          );
+      const stillInvalid = nextRows.some((row) =>
+        Object.values(row).some(Boolean),
+      );
+      return {
+        ...old,
+        [listKey]: stillInvalid ? old[listKey] : undefined,
+        [rowsKey]: stillInvalid ? (nextRows as typeof currentRows) : undefined,
+      };
+    });
   }
 
   async function run(apply: boolean) {
     if (pending) return;
     if (!built.body) {
       setErrors(built.errors);
-      const first = formOrder.find((name) => built.errors[name]);
-      if (first) document.getElementById(provisionId(first))?.focus();
+      const firstId = firstInvalidId(built.errors);
+      if (firstId) document.getElementById(firstId)?.focus();
       return;
     }
     if (apply && !shown) return;
@@ -844,8 +903,21 @@ function ProvisionCard({
                 },
               ]}
               error={errors.canvases}
+              rowErrors={errors.canvasRows}
               disabled={Boolean(pending)}
               onChange={(rows) => change("canvases", rows)}
+              onClearCellError={(index, cellKey) =>
+                updateRowErrors("canvases", "canvasRows", index, cellKey)
+              }
+              onRemoveRow={(index) =>
+                updateRowErrors(
+                  "canvases",
+                  "canvasRows",
+                  index,
+                  undefined,
+                  true,
+                )
+              }
             />
             <RowList
               id={provisionId("languages")}
@@ -865,8 +937,21 @@ function ProvisionCard({
                 },
               ]}
               error={errors.languages}
+              rowErrors={errors.languageRows}
               disabled={Boolean(pending)}
               onChange={(rows) => change("languages", rows)}
+              onClearCellError={(index, cellKey) =>
+                updateRowErrors("languages", "languageRows", index, cellKey)
+              }
+              onRemoveRow={(index) =>
+                updateRowErrors(
+                  "languages",
+                  "languageRows",
+                  index,
+                  undefined,
+                  true,
+                )
+              }
             />
           </FieldSet>
 
@@ -876,7 +961,7 @@ function ProvisionCard({
               Extra automatic attempts, 0 to 10. You can change these later on
               the policy.
             </FieldDescription>
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-4">
               {fields.map(({ key, label }) => (
                 <div key={key}>{text(key, label)}</div>
               ))}
@@ -963,9 +1048,23 @@ export function AdminBooklets({ initial }: { initial: View }) {
     count: number;
     value: ProvisionPrefill;
   } | null>(null);
+  const [confirming, setConfirming] = useState<ProvisionPrefill | null>(null);
   const current = initial.policies.filter((p) => p.current);
   const earlier = initial.policies.filter((p) => !p.current);
   const provisionDirty = useRef(false);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const replacedRef = useRef(false);
+
+  const applyPrefill = (value: ProvisionPrefill) => {
+    setPrefill((old) => ({
+      count: (old?.count ?? 0) + 1,
+      value,
+    }));
+    requestAnimationFrame(() =>
+      document.getElementById(provisionId("orchestratorId"))?.focus(),
+    );
+  };
+
   // Re-provision repeats a stale policy for the Manager's current configuration.
   // Otherwise the row says why it can't.
   const reprovision = (policy: Policy): { run?: () => void; note: string } => {
@@ -995,20 +1094,16 @@ export function AdminBooklets({ initial }: { initial: View }) {
     return {
       note: "",
       run: () => {
-        if (
-          provisionDirty.current &&
-          !window.confirm(
-            "Replace what you typed in Provision workflow policy with this policy’s settings?",
-          )
-        )
+        const next = { orchestratorId: policy.orchestratorId, settings };
+        if (provisionDirty.current) {
+          triggerRef.current =
+            document.activeElement instanceof HTMLElement
+              ? document.activeElement
+              : null;
+          setConfirming(next);
           return;
-        setPrefill((old) => ({
-          count: (old?.count ?? 0) + 1,
-          value: { orchestratorId: policy.orchestratorId, settings },
-        }));
-        requestAnimationFrame(() =>
-          document.getElementById(provisionId("orchestratorId"))?.focus(),
-        );
+        }
+        applyPrefill(next);
       },
     };
   };
@@ -1097,6 +1192,48 @@ export function AdminBooklets({ initial }: { initial: View }) {
           )}
         </CardContent>
       </Card>
+      <AlertDialog
+        open={Boolean(confirming)}
+        onOpenChange={(open) => {
+          if (!open) setConfirming(null);
+        }}
+      >
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (replacedRef.current) {
+              replacedRef.current = false;
+              document.getElementById(provisionId("orchestratorId"))?.focus();
+            } else if (triggerRef.current?.isConnected) {
+              triggerRef.current.focus();
+            }
+            triggerRef.current = null;
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Replace typed provisioning settings?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Replace what you typed in Provision workflow policy with this
+              policy’s settings?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (!confirming) return;
+                replacedRef.current = true;
+                applyPrefill(confirming);
+                setConfirming(null);
+              }}
+            >
+              Replace
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

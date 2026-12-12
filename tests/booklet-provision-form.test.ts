@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   blankForm,
   buildBody,
+  firstInvalidId,
   formFrom,
 } from "../src/project/booklets/provision-form";
 
@@ -65,4 +66,60 @@ test("each bad field gets its own message", () => {
   ])
     assert.ok(errors[key as keyof typeof errors], key);
   assert.equal(errors.coverSupported, undefined);
+});
+
+test("row errors mark only invalid fields on the invalid row and focus it", () => {
+  const { body, errors } = buildBody({
+    orchestratorId: "dify-manager",
+    profileId: "profile",
+    profileRevision: "1",
+    maxStoryPages: "8",
+    coverSupported: false,
+    maxCharacters: "2",
+    maxLocations: "2",
+    maxPanelsPerPage: "4",
+    maxStyleSamples: "2",
+    canvases: [
+      { width: "1024", height: "1024", mime: "image/png" },
+      { width: "bad", height: "768", mime: "image/png" },
+    ],
+    languages: [
+      { tag: "en", direction: "ltr" },
+      { tag: "عربي", direction: "ltr" },
+    ],
+    paidLlm: "1",
+    paidImage: "0",
+    nonPaid: "2",
+    reviewerId: "review-policy",
+    reviewerRevision: "1",
+  });
+  assert.equal(body, null);
+  assert.deepEqual(errors.canvasRows, [{}, { width: true }]);
+  assert.deepEqual(errors.languageRows, [{}, { tag: true }]);
+  assert.equal(firstInvalidId(errors), "provision-canvases-1-width");
+
+  const langOnly = buildBody({
+    orchestratorId: "dify-manager",
+    profileId: "profile",
+    profileRevision: "1",
+    maxStoryPages: "8",
+    coverSupported: false,
+    maxCharacters: "2",
+    maxLocations: "2",
+    maxPanelsPerPage: "4",
+    maxStyleSamples: "2",
+    canvases: [{ width: "1024", height: "1024", mime: "image/png" }],
+    languages: [
+      { tag: "en", direction: "ltr" },
+      { tag: "عربي", direction: "ltr" },
+    ],
+    paidLlm: "1",
+    paidImage: "0",
+    nonPaid: "2",
+    reviewerId: "review-policy",
+    reviewerRevision: "1",
+  });
+  assert.equal(langOnly.errors.canvasRows, undefined);
+  assert.deepEqual(langOnly.errors.languageRows, [{}, { tag: true }]);
+  assert.equal(firstInvalidId(langOnly.errors), "provision-languages-1-tag");
 });
