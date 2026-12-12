@@ -139,6 +139,9 @@ been edited; implementation/publication handoffs must include this reconciliatio
 | Atomic provider-spend reservations and executor-enforced single-use grants | Trust Manager dispatch controls; app records usage/overages and applies a configured per-production safeguard |
 | Unknown execution pauses all paid work | Do not replay the uncertain item; Manager may continue independent work within applicable safeguards |
 
+Amended for #64 on 2026-12-11: image-request review is configurable and no longer gates
+the image call. See the [responsiveness decisions](response-times.md#decisions).
+
 Mandatory image preflight and independent review remain Manager behavior requirements.
 Run deterministic structural checks before paid AI review. Manager reviews artifacts
 before acceptance/downstream use, not every temporary draft. Output criteria include
