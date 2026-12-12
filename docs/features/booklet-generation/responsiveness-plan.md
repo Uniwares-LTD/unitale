@@ -1216,3 +1216,8 @@ All three numbers are settings.
   within approval 3, once the Dify key is on this machine. Whether an earlier session ran
   `refresh-mcp.mjs --apply` on staging is not recorded; if it did, it reloaded the
   catalog the released staging app already served.
+- 2026-12-12, checkpoint 0 done: branch `task/64-cp0-probe`, PR #130 (stacked on #125),
+  reviewed head `82317ab`. Checks: `tsc` and the booklet suites (106 of 106) on `e9737ce`;
+  `node --check`, Prettier and `check:docs` on every later commit. Three review rounds;
+  round 3 found nothing blocking. Its remaining items open checkpoint 1. Next:
+  `task/64-cp1-measurement`.
