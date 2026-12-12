@@ -43,7 +43,8 @@ export async function bookletAdminView(db: Db, actor: Actor) {
           { session, projection: { revision: 1 } },
         )
         .toArray();
-      // Registered Dify apps, for the provisioning Manager picker.
+      // Registered Dify apps, for the provisioning Manager picker (up to the
+      // 1,000 apps the registration catalog itself reads).
       const apps = await db
         .collection<OrchestratorRecord>("orchestrators")
         .find(
@@ -51,7 +52,7 @@ export async function bookletAdminView(db: Db, actor: Actor) {
             "definition.appId": { $exists: true, $ne: "" },
             lifecycle: { $ne: "unregistered" },
           },
-          { session, sort: { _id: 1 }, limit: 101 },
+          { session, sort: { _id: 1 }, limit: 1001 },
         )
         .toArray();
       const events = await db
@@ -76,8 +77,8 @@ export async function bookletAdminView(db: Db, actor: Actor) {
           version: defaultPackageVersion(setting),
           available: pack?.available ?? false,
         },
-        managersTruncated: apps.length > 100,
-        managers: apps.slice(0, 100).map((app) => ({
+        managersTruncated: apps.length > 1000,
+        managers: apps.slice(0, 1000).map((app) => ({
           id: app._id,
           name: app.definition.name,
           reason: managerIneligibility(app),
