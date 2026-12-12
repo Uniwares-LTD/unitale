@@ -1217,14 +1217,23 @@ export function bookletApplication(
 
     /** Conversation entry: the admin-selected default package (null when
      * unset or unavailable), every available package on sale (#126), and the
-     * owner's currently available credits. One page of packages (20) only. */
+     * owner's currently available credits. Reads every page of packages,
+     * up to a safety cap of 10 pages (200 catalogs). */
     async entry(): Promise<BookletEntry> {
       requireModule("booklets");
       const catalogId = await readDefaultBookletPackage(db);
       const item = catalogId
         ? await bookletPackageSummary(db, catalogId)
         : null;
-      const packages = (await this.packages()).rows
+      const all: BookletPackageSummary[] = [];
+      let cursor: string | null = null;
+      for (let i = 0; i < 10; i++) {
+        const page: BookletPackagePage = await this.packages({ cursor });
+        all.push(...page.rows);
+        cursor = page.next;
+        if (!cursor) break;
+      }
+      const packages = all
         .filter((row) => row.available)
         .sort((a, b) => a.storyPages - b.storyPages || a.credits - b.credits);
       return {

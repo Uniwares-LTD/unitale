@@ -1033,6 +1033,26 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
+      "#126: the entry lists an available package beyond the first page of 20",
+      async () => {
+        const { db, app } = await fixture(100);
+        // 20 published sizes above capacity (not on sale) sort first.
+        for (let i = 0; i < 20; i++)
+          await publishPackage(
+            db,
+            `booklet-a${String(i).padStart(2, "0")}`,
+            50,
+            12,
+          );
+        const late = await publishPackage(db, "booklet-z-late", 35, 8);
+        assert.notEqual((await app.packages()).next, null);
+        assert.ok(
+          (await app.entry()).packages.some((p) => p.catalogId === late.id),
+        );
+      },
+    );
+
+    await t.test(
       "#126: a first start with a published but unavailable package is refused before any charge",
       async () => {
         const { db, app } = await fixture(100);
