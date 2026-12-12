@@ -143,6 +143,17 @@ export const documents = [
     ],
   },
   {
+    name: "Responsiveness round",
+    group: "lifecycle",
+    status: "I: issue 64 responsivenessRounds; 30-day TTL, no content",
+    fields: [
+      "_id (page round ID) / uid / productionId / row / action / outcome",
+      "durationMs (page clock) / release / receivedAt / endedAt / createdAt (TTL)",
+      "builtAt? / summary? {startsRun, cold, segments, decisions, exchanges, turns, nodes, fallback}",
+      "Advisory timing only; never a run stage event or usage record",
+    ],
+  },
+  {
     name: "Repository write receipt",
     group: "core",
     status: "I: T14 bookletRepositoryWrites",
@@ -534,6 +545,7 @@ export const relationships = [
   ],
   ["Manager acceptance", "Production", "accepted pointer updated atomically"],
   ["Call origin", "Production", "records each call's Real or Fake source"],
+  ["Responsiveness round", "Production", "times one owned round"],
   ["MCP transfer", "Production", "owned productionId"],
   ["MCP transfer part", "MCP transfer", "transferId"],
   [
@@ -571,7 +583,11 @@ export const relationships = [
     "Artifact revision",
     "sources[] exact immutable dependencies",
   ],
-  ["Artifact revision", "Artifact revision", "v2 revalidatedFrom; unchanged content/assets with replacement sources"],
+  [
+    "Artifact revision",
+    "Artifact revision",
+    "v2 revalidatedFrom; unchanged content/assets with replacement sources",
+  ],
   ["Production", "Operation", "productionId on each operation"],
   ["Operation", "Artifact revision", "revisionId"],
   [
@@ -632,14 +648,22 @@ export const relationships = [
   ["Review request", "Production", "productionId"],
   ["Review request", "Artifact revision", "targets[] exact revisions"],
   ["Review request", "Human decision", "appliedDecisionId"],
-  ["Repository write receipt", "Human decision", "v2 humanRequest: original Run, native human node and exact presentation"],
+  [
+    "Repository write receipt",
+    "Human decision",
+    "v2 humanRequest: original Run, native human node and exact presentation",
+  ],
   ["Review request", "Run", "runId"],
   ["Reuse acceptance", "Review request", "requestId"],
   ["Reuse acceptance", "Artifact revision", "revisionId in source production"],
   ["Reuse acceptance", "Production", "paid destination productionId"],
   ["Service write receipt", "Production", "productionId"],
   ["Original asset receipt", "Artifact revision", "attachments[]"],
-  ["Original asset receipt", "Work attempt", "v2 operationId = observed Generate callId; one receipt per outputKey"],
+  [
+    "Original asset receipt",
+    "Work attempt",
+    "v2 operationId = observed Generate callId; one receipt per outputKey",
+  ],
   [
     "Original asset receipt",
     "Original asset receipt",

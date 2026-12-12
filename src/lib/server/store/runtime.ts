@@ -10,10 +10,12 @@ export async function writeRuntimeRecord(
   db: Db,
   record: RuntimeRecord,
   timeoutMS: number,
+  // A fixed ID makes a once-only record (a second insert fails as a duplicate).
+  id: string = crypto.randomUUID(),
 ) {
   await db.collection<StoredRuntimeRecord>("runtimeLogs").insertOne(
     {
-      _id: crypto.randomUUID(),
+      _id: id,
       timestamp: new Date(record.timestamp),
       event: record.event,
       severity: record.severity,
@@ -21,6 +23,10 @@ export async function writeRuntimeRecord(
       ...(record.toolName ? { toolName: record.toolName } : {}),
       ...(record.outcome ? { outcome: record.outcome } : {}),
       ...(record.phases ? { phases: record.phases } : {}),
+      ...(record.runId ? { runId: record.runId } : {}),
+      ...(record.productionId ? { productionId: record.productionId } : {}),
+      ...(record.turn === undefined ? {} : { turn: record.turn }),
+      ...(record.daily ? { daily: record.daily } : {}),
       ...(record.status === undefined ? {} : { status: record.status }),
       ...(record.durationMs === undefined
         ? {}

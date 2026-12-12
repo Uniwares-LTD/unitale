@@ -20,6 +20,8 @@ export type ToolContext = {
     name: Exclude<McpPhaseName, "authorize" | "run">,
     ms: number,
   ) => void;
+  /** Names the booklet production and Manager turn of this call's runtime record. */
+  note?: (fields: { productionId?: string; turn?: number }) => void;
 };
 export type RegisteredTool = {
   name: string;

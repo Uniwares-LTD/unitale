@@ -36,6 +36,9 @@ export function logOperation(
     toolName?: string;
     outcome?: string;
     phases?: Record<string, number>;
+    runId?: string;
+    productionId?: string;
+    turn?: number;
   } = {},
 ) {
   const record = runtimeRecord(event, {

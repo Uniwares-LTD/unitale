@@ -24,6 +24,8 @@ import {
   responderAnswer,
 } from "../src/lib/server/runs/responder";
 import { processOneResultApplication } from "../src/lib/server/domain-results";
+import { responsivenessMaintenance } from "../src/lib/server/booklets/responsiveness";
+import { moduleEnabled } from "../src/lib/project";
 
 loadEnvConfig(process.cwd(), process.env.NODE_ENV !== "production");
 let stopping = false;
@@ -72,7 +74,7 @@ async function main() {
         let status = 200;
         let worked = false;
         try {
-          await readSettings(db);
+          const { settings } = await readSettings(db);
           const executed = await processOneAiJob(db, {
             provider: (job) => providerForRun(job, db),
             trace: tracingForRun,
@@ -125,6 +127,17 @@ async function main() {
           worked =
             (await reconcileExtensions(serverExtensions, db, new Date())) ||
             worked;
+          // Round timings (#64) are advisory: a failure never fails the cycle.
+          if (moduleEnabled("booklets"))
+            worked =
+              (await responsivenessMaintenance(db, new Date(), {
+                enabled: settings.runs.responsivenessRecording,
+              }).catch(() => {
+                console.warn(
+                  '{"event":"responsiveness-maintenance-failed","severity":"warn"}',
+                );
+                return false;
+              })) || worked;
         } catch {
           status = 503;
           cycleState = "error";
