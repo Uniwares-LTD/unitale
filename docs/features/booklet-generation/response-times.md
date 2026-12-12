@@ -120,7 +120,8 @@ Made by the product owner on 2026-12-11, after the review:
 - **D19. Long waits, retention and restarts.**
   - After 20 s without a visible change the progress line says the step is taking longer
     than usual.
-  - A text step pauses after 3 minutes and a picture after 5, with the reason shown.
+  - A step pauses with the reason shown when one of its specialist calls runs too long:
+    5 minutes for generating a picture, 3 minutes for any other call.
   - Timing records are kept 30 days.
   - A deployment restart resumes a run within 30 s.
 - **D20. The targets hold while 3 booklets are active at once on staging.** This sets
@@ -424,7 +425,7 @@ Found by the review; the [implementation plan](responsiveness-plan.md) settles e
   blocking errors from recorded limitations; the plan names the blocking ones.
 - **Two image checks in parallel.** They fit best inside the reviewer's child workflow,
   or as one call that covers both.
-- **Turn limit.** At 8 node executions, about 60 conversation rounds fit Dify's 500-step
+- **Turn limit.** At 5 node executions, about 100 conversation rounds fit Dify's 500-step
   limit; today's 16-23 per turn fit 21-31, and Dify's `loop_count` is 20 (the app's own Manager turn limit defaults to 200). Each avoided
   Continue avoids a new Run.
 - **App checks that assume the old rules.** These need changing for D5:

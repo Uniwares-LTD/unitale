@@ -298,37 +298,42 @@ The code survey for this plan corrected three baseline statements in
 ### Order of work
 
 One planned staging release. Every checkpoint is built and proven locally first; the
-release then carries all of them, switched off or unused, and they are turned on in three
-stages.
+release then carries all of them. The parts that change how a booklet is produced ship
+unused or switched off, and are turned on in stages.
 
-| Step | Work                                                                                                                                                                  | Who                                     |
-| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| 0    | Checkpoint 0: probe on staging Dify; the Dify scripts are committed                                                                                                   | Agent                                   |
-| 1    | Local parts of checkpoints 1, 2a, 2b, 3, 4, 6 and 7, in that order, each on its own stacked branch. Checkpoint 4 includes the paid decision replays                   | Agent                                   |
-| 2    | Merge PR #125 and the checkpoint PRs in order; release `main` to staging                                                                                              | Agent                                   |
-| 3    | **Stage 1:** one real Run on the registered revision 29; sync the Manager 0.4.0 draft, refresh the Dify MCP catalog, publish the Quality Reviewer child; short report | Agent                                   |
-| 4    | **Owner sitting,** about 15 minutes in Administration                                                                                                                 | Owner                                   |
-| 5    | **Stage 2:** go/no-go journeys and report. Work continues if the [pass rule](#gono-go-pass-rule) holds                                                                | Agent; the owner only if the rule fails |
-| 6    | **Stage 3:** acceptance journeys, documentation, final integrated review (checkpoint 8)                                                                               | Agent                                   |
-| 7    | Final acceptance                                                                                                                                                      | Owner                                   |
+| Step | Work                                                                                                                                                                                             | Who                                     |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| 0    | Checkpoint 0: probe on staging Dify; the Dify scripts are committed                                                                                                                              | Agent                                   |
+| 1    | Local parts of checkpoints 1, 2a, 2b, 3, 4, 6 and 7, in that order, each on its own stacked branch. Checkpoint 4 includes the paid decision replays                                              | Agent                                   |
+| 2    | Merge PR #125 and the checkpoint PRs in order; release `main` to staging                                                                                                                         | Agent                                   |
+| 3    | **Stage 1:** a real Run on the registered revision 29; sync the Manager 0.4.0 draft, refresh the Dify MCP catalog, publish the Quality Reviewer child; a second Run on revision 29; short report | Agent                                   |
+| 4    | **Owner sitting,** about 15 minutes in Administration; it ends with the specialists set to Fake                                                                                                  | Owner                                   |
+| 5    | **Stage 2a:** 5 journeys with Fake specialists                                                                                                                                                   | Agent                                   |
+| 5b   | **Mode switch,** about a minute: the specialists set to Real                                                                                                                                     | Owner                                   |
+| 5c   | **Stage 2b:** 1 real-provider journey and the go/no-go report. Work continues if the [pass rule](#gono-go-pass-rule) holds                                                                       | Agent; the owner only if the rule fails |
+| 6    | **Stage 3:** acceptance journeys, documentation, final integrated review (checkpoint 8)                                                                                                          | Agent                                   |
+| 7    | Final acceptance                                                                                                                                                                                 | Owner                                   |
 
 A fault found on staging is fixed on a branch `task/64-fix-<n>`, reviewed like a
 checkpoint, merged and released again, up to three times. A fourth is a halt.
 
 **Why one release is safe.** Each part ships without effect until its stage:
 
-| Part                             | State after the release                                                          | Turned on by                                   |
-| -------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------- |
-| Measurement (1)                  | On                                                                               | The release                                    |
-| Worker (2a)                      | On, at one job at a time                                                         | The owner sets `runs.workerConcurrency` to 3   |
-| Question, finish and page (2b)   | On; the page falls back to the 2 s poll by itself                                | The release                                    |
-| Exchange tool (3)                | Present; nothing calls it                                                        | Registration of Manager 0.4.0                  |
-| Manager 0.4.0 (4)                | A saved draft on Dify                                                            | Registration by the owner                      |
-| Image checks (6)                 | One check, as today; the reviewer child accepts revision 29's requests unchanged | The owner provisions `imageChecks`             |
-| Page wording and step limits (7) | On; the limits apply to every Run                                                | The release; each limit is a setting, 0 is off |
+| Part                             | State after the release                                                                                                                                                             | Turned on by                                   |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Measurement (1)                  | On                                                                                                                                                                                  | The release                                    |
+| Worker (2a)                      | On, at one job at a time                                                                                                                                                            | The owner sets `runs.workerConcurrency` to 3   |
+| Question, finish and page (2b)   | On; the page falls back to the 2 s poll by itself                                                                                                                                   | The release                                    |
+| Exchange tool (3)                | Present; nothing calls it                                                                                                                                                           | Registration of Manager 0.4.0                  |
+| Manager 0.4.0 (4)                | A saved draft on Dify                                                                                                                                                               | Registration by the owner                      |
+| Image checks (6)                 | One check, as today. The reviewer child accepts revision 29's requests unchanged; its new, more permissive picture criteria apply from the moment the agent publishes it in stage 1 | The owner provisions `imageChecks`             |
+| Page wording and step limits (7) | On; the limits and the one-retry cap apply to every Run, also on revision 29. The retry breaker works only with Manager 0.4.0                                                       | The release; each limit is a setting, 0 is off |
 
-Revision 29 stays registered through stage 1, and its real Run there proves that the old
-tools and rollback still work on the new release.
+Revision 29 stays registered through stage 1. Its first Run there proves that the old
+tools still work on the new release; its second Run, after the new reviewer child is
+published, proves the rollback of commitment 10. If staging's specialists are set to Fake
+at that time, no child runs, and the report says that the reviewer part of the rollback
+is proven only by the local contract tests.
 
 **What one release costs.** Nothing reaches staging until every local part is done, so a
 problem that only staging shows is found later than with three releases. Checkpoint 0
@@ -369,7 +374,10 @@ without asking.
   - a "decided response" above says to halt;
   - reviews are still not clean after three rounds;
   - a settlement, ledger or Run-record result differs from today's for the same input;
-  - an access or credential is missing;
+  - an access or credential is missing. The agent needs two files under
+    `~/.config/unitale/staging`: the diagnostic access key, and the sign-in of the
+    staging test account that owns the journeys' booklets. Neither is ever asked for or
+    shown in chat;
   - a cap of the standing approvals is reached;
   - the go/no-go [pass rule](#gono-go-pass-rule) fails.
 
@@ -379,8 +387,10 @@ without asking.
 
 - **Never done by an agent:**
   - anything in production;
-  - the Administration actions of the [owner sitting](#owner-actions-that-remain). The
-    diagnostics API is read-only, so an agent has no way to do them;
+  - any Administration action: those of the
+    [owner sitting](#owner-actions-that-remain), the Fake and Real mode switch, and a
+    rollback's re-registration. The diagnostics API is read-only, so an agent has no way
+    to do them;
   - new issues, force pushes, branch deletion;
   - raising a Dify limit, or changing a booklet limit this plan does not name;
   - anything beyond the caps below.
@@ -390,55 +400,68 @@ without asking.
 Requested from the owner once, with this plan. None is granted by the plan itself; each
 is in force only after the owner says so.
 
-| #   | Approval                                                                                | Scope and cap                                                                                                                                                                                                                             |
-| --- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Commit, push and open a PR for each checkpoint and each fix                             | The branches named above and `task/64-fix-1` to `-3`; updates to those PRs' descriptions and to PR #125's                                                                                                                                 |
-| 2   | Delegated read-only reviews                                                             | Two per checkpoint state, at most three rounds                                                                                                                                                                                            |
-| 3   | Create, publish and run probe apps on staging Dify                                      | Apps named "Unitale … probe [staging]", one of them published as a workflow tool for the probe's child; no model calls; no booklet data                                                                                                   |
-| 4   | Paid decision replays on staging Dify                                                   | A separate replay app holding only the two decide nodes; at most 800 decision calls in total                                                                                                                                              |
-| 5   | Merge PR #125 and the checkpoint and fix PRs into `main`                                | In order, with merge commits, and only when every local part meets its done rule. No other merge                                                                                                                                          |
-| 6   | Release `main` to staging                                                               | One planned release and at most three fix releases, each through the `promote-to-environment` skill and only of commits that meet the done rule. Additive indexes for the two new collections only; no data migration and no host changes |
-| 7   | Change staging Dify after a release                                                     | Sync the Manager 0.4.0 draft, refresh the MCP catalog, and sync and publish the Quality Reviewer child. The Manager draft is not live until the owner registers it                                                                        |
-| 8   | Runs on staging, on the test account                                                    | 1 real Run on revision 29; at most 15 journeys with Fake specialists; at most 6 real-provider booklets. Manager decisions and real specialists are paid calls                                                                             |
-| 9   | Continue past the go/no-go without asking                                               | Only when the [pass rule](#gono-go-pass-rule) holds; the report is still sent                                                                                                                                                             |
-| 10  | The new stopped-step rules under [Owner inputs](#owner-inputs-drafted-for-one-approval) | One retry after a stop, the retry breaker and the warning threshold, as drafted or with edits                                                                                                                                             |
+| #   | Approval                                                                                | Scope and cap                                                                                                                                                                                                                                    |
+| --- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | Commit, push and open a PR for each checkpoint and each fix                             | The branches named above and `task/64-fix-1` to `-3`; updates to those PRs' descriptions and to PR #125's                                                                                                                                        |
+| 2   | Delegated read-only reviews                                                             | Two per checkpoint state, at most three rounds                                                                                                                                                                                                   |
+| 3   | Create, publish and run probe apps on staging Dify                                      | Apps named "Unitale … probe [staging]", one of them published as a workflow tool for the probe's child; no model calls; no booklet data                                                                                                          |
+| 4   | Paid decision replays on staging Dify                                                   | A separate replay app holding only the two decide nodes; at most 800 decision calls in total                                                                                                                                                     |
+| 5   | Merge PR #125 and the checkpoint and fix PRs into `main`                                | In order, with merge commits, and only when every local part meets its done rule. No other merge                                                                                                                                                 |
+| 6   | Release `main` to staging                                                               | One planned release and at most three fix releases, each through the `promote-to-environment` skill and only of commits that meet the done rule. Additive indexes for the two new collections only; no data migration and no host changes        |
+| 7   | Change staging Dify after a release                                                     | Sync the Manager 0.4.0 draft, refresh the MCP catalog, and sync and publish the Quality Reviewer child. Publishing the reviewer changes the picture criteria for revision 29 at once. The Manager draft is not live until the owner registers it |
+| 8   | Runs on staging, on the test account                                                    | 2 Runs on revision 29; at most 15 journeys with Fake specialists; at most 6 real-provider booklets. Manager decisions and real specialists are paid calls                                                                                        |
+| 9   | Continue past the go/no-go without asking                                               | Only when the [pass rule](#gono-go-pass-rule) holds; the report is still sent                                                                                                                                                                    |
+| 10  | The new stopped-step rules under [Owner inputs](#owner-inputs-drafted-for-one-approval) | One retry after a stop, the retry breaker and the warning threshold, as drafted or with edits                                                                                                                                                    |
 
 ### Owner actions that remain
 
-| Action                          | When                        | What the owner does                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Owner sitting, about 15 minutes | After the stage 1 report    | In staging Administration: (1) Application settings → Runs: set worker concurrency to 3; (2) Orchestrators: re-register the Manager copy, choosing **Saved draft**; (3) Booklets: provision the workflow policy with `imageChecks` 2, using the JSON the agent puts in the stage 1 report; (4) Commerce: set the booklet package's `maxImageCalls` to the value in that report. Steps 2 and 3 follow [staging-first-deployment.md](../../staging-first-deployment.md) |
-| Go/no-go decision               | Only if the pass rule fails | Chooses among the options the report lists                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Final acceptance                | After the stage 3 report    | Accepts, or names what is missing                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Optional: a real stopped step   | At final acceptance         | Lowers the step limit in Application settings → Runs, starts a text step, sees the pause, restores the limit                                                                                                                                                                                                                                                                                                                                                          |
+| Action                              | When                                 | What the owner does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Test account sign-in                | Before checkpoint 0, once            | Puts the staging test account's sign-in in a file under `~/.config/unitale/staging`, if it is not there already                                                                                                                                                                                                                                                                                                                                                                                    |
+| Owner sitting, about 15 minutes     | After the stage 1 report             | In staging Administration: (1) Application settings → Runs: set worker concurrency to 3; (2) Orchestrators: re-register the Manager copy, choosing **Saved draft**; (3) Booklets: provision the workflow policy with `imageChecks` 2, using the JSON in the stage 1 report; (4) Commerce: set the booklet package's `maxImageCalls` to the value in that report; (5) Booklets: set every specialist to Fake. Steps 2 and 3 follow [staging-first-deployment.md](../../staging-first-deployment.md) |
+| Dify steps, only if the report asks | At the sitting, before step 2        | In Dify: refresh the MCP tools, or re-save the Quality Reviewer's workflow tool. Needed only if checkpoint 0 found no API for them                                                                                                                                                                                                                                                                                                                                                                 |
+| Mode switch, about a minute         | After the stage 2a message           | Administration → Booklets: set every specialist to Real                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Go/no-go decision                   | Only if the pass rule fails          | Chooses among the options the report lists                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Final acceptance                    | After the stage 3 report             | Accepts, or names what is missing                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Optional: a real stopped step       | At final acceptance                  | Lowers the step limit in Application settings → Runs, starts a text step, sees the pause, restores the limit                                                                                                                                                                                                                                                                                                                                                                                       |
+| Rollback, only if needed            | When the agent or the owner calls it | Orchestrators: re-register revision 29; Booklets: provision its policy again (commitment 10)                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+A fix release that changes the Manager needs the Fake journeys again, and with them one
+more pair of mode switches and a re-registration.
 
 `imageChecks` 2 is provisioned at the sitting so that one sitting is enough. The two
 checks run side by side in one child, so a picture step measured with two checks takes at
 least as long as with one: if row 4 holds with two, it holds with one. If the owner
 prefers 1, the two-check path is accepted on its local tests only.
 
-To remove the sitting as well, an agent would need an administrator sign-in on staging
-and would act through the browser. That is not requested here.
+To remove the sitting and the mode switch as well, an agent would need an administrator
+sign-in on staging and would act through the browser. That is not requested here.
 
 ### Go/no-go pass rule
 
-Decided now, so that stage 2 needs the owner only when it fails. The agent continues to
-stage 3 when all of these hold, and halts with the report otherwise:
+Decided now, so that stage 2 needs the owner only when it fails. Every line is read
+through the diagnostics API: the `responsiveness.report` and `booklets.inspect`
+capabilities of checkpoint 1. The agent continues to stage 3 when all of these hold, and
+halts with the report otherwise:
 
 - every Fake journey finishes its booklet;
-- decisions, exchanges and node executions per interaction equal the simulator's counts;
-- no journey leaves a failed or deferred settlement, an unresolved work row or a ledger
-  entry without its usage record;
-- each row's median is at or under its typical target, and no round is over its worst
-  time. Rounds that start a Run are judged against 4.1 s typical and 5 s worst;
-- the `manager-model` setting shipped as `fast`;
+- decisions, exchanges and node executions per interaction equal the simulator's. The
+  reference for a Fake journey is the simulator's Fake variant, which has no child
+  nodes; the reference for the real journey is the variant with children, which gives
+  5, 15 and 20;
+- `booklets.inspect` shows for every journey: no failed or deferred settlement, no work
+  row left `dispatching` or `unknown`, and as many usage records as ledger entries;
+- rows 1 to 4, 6 and 7: the median is at or under the typical target, and at most one
+  round per row is over its worst time. Rounds that start a Run are judged against 4.1 s
+  typical and 5 s worst. Rows 3 and 4 are judged on the real journey only;
+- `booklets.inspect` shows the `manager-model` setting as `fast`;
 - the reference images reached the child in the real journey. If they did not, the agent
   applies the decided fallback as a fix release and runs the real journey again; that is
   not a failure of the rule;
 - the child-result fallback, when it ran, stayed within 1 s.
 
-A row within 0.3 s of its typical target passes and is reported as at risk, with the
-lever that would recover it.
+A row that passes with less than 0.3 s to spare is reported as at risk, with the lever
+that would recover it.
 
 ### Checks
 
@@ -458,23 +481,26 @@ lever that would recover it.
   example and both diagrams, then run `npm run docs:booklet-model` and
   `npm run check:docs`.
 - **UI work** (2b, 4's settings card, 7): load the `build-ui` skill first.
+- **New settings.** The `runs` settings object is strict and stored settings are parsed
+  whole, so every new key gets a default in the schema. Otherwise settings saved before
+  the release fail to load.
 
 ### Where each checkpoint starts
 
 Files to read before editing. Paths are under `src/lib/server` unless they start with
 another folder.
 
-| Checkpoint | Read first                                                                                                                                                                                                            |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0          | `scripts/dify-transport-probe.mjs`, `runs/dify-console-client.ts`, and the working files in `D:\misc\code\uniwares\unitale\output\manager-import` (git-ignored, present only in that working copy)                    |
-| 1          | `mcp/handler.ts`, `ai/worker.ts`, `diagnostics/capabilities/`, [diagnostics API](../../diagnostics-api.md)                                                                                                            |
-| 2a         | `ai/worker.ts`, `ai/jobs.ts`, `ai/dify.ts`, `ai/sse.ts`, `booklets/observations-v2.ts`, `settings.ts`, `src/lib/contracts/settings.ts`, `tests/accounts/dify.test.ts`, `tests/accounts/ai-jobs.test.ts`               |
-| 2b         | `booklets/read-v2.ts`, `booklets/live-run.ts`, `src/app/api/booklets/[productionId]/route.ts`, the book page and library components, [design system](../../design-system.md)                                          |
-| 3          | `booklets/mcp-tools-v2.ts`, `booklets/repository-v2.ts`, `booklets/work-v2.ts`, `booklets/usage-v2.ts`, `booklets/call-origins.ts`, `store/credits.ts`, `mcp/handler.ts`, the `guard` node in `manager/workflow.yaml` |
-| 4          | `workflow-package/manager/workflow.yaml`, `workflow-package/README.md`, `tests/booklet-compat/`, `booklets/observations-v2.ts`, `booklets/reconcile-v2.ts`, `booklets/admin.ts`, `booklets/ai-modes.ts`               |
-| 6          | `workflow-package/quality-reviewer/workflow.yaml`, `booklets/provisioning.ts`, `booklets/application.ts`, `booklets/admin.ts`, `tests/booklet-compat/specialist-contracts.test.ts`                                    |
-| 7          | `ai/worker.ts`, `ai/types.ts`, `booklets/observations-v2.ts`, `booklets/retry-v2.ts`, `booklets/documents-v2.ts`, `runs/dify-console-client.ts`, the book page components and their dictionaries                      |
-| 8          | [deployment guidance](../../deployment.md#current-staging-release), [response-times.md](response-times.md), `promote-to-environment` skill                                                                            |
+| Checkpoint | Read first                                                                                                                                                                                                                                                                                                                                                        |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0          | `scripts/dify-transport-probe.mjs`, `runs/dify-console-client.ts`, and the working files in `D:\misc\code\uniwares\unitale\output\manager-import` (git-ignored, present only in that working copy)                                                                                                                                                                |
+| 1          | `mcp/handler.ts`, `ai/worker.ts`, `diagnostics/capabilities/`, [diagnostics API](../../diagnostics-api.md)                                                                                                                                                                                                                                                        |
+| 2a         | `ai/worker.ts`, `ai/jobs.ts`, `ai/dify.ts`, `ai/sse.ts`, `booklets/observations-v2.ts`, `settings.ts`, `src/lib/contracts/settings.ts`, `tests/accounts/dify.test.ts`, `tests/accounts/ai-jobs.test.ts`                                                                                                                                                           |
+| 2b         | `booklets/read-v2.ts`, `booklets/live-run.ts`, `src/app/api/booklets/[productionId]/route.ts`, the book page and library components, [design system](../../design-system.md)                                                                                                                                                                                      |
+| 3          | `booklets/mcp-tools-v2.ts`, `booklets/repository-v2.ts`, `booklets/work-v2.ts`, `booklets/usage-v2.ts`, `booklets/call-origins.ts`, `store/credits.ts`, `mcp/handler.ts`, the `guard` node in `manager/workflow.yaml`                                                                                                                                             |
+| 4          | `workflow-package/manager/workflow.yaml`, `workflow-package/README.md`, `tests/booklet-compat/`, `booklets/observations-v2.ts`, `booklets/reconcile-v2.ts`, `booklets/admin.ts`, `booklets/ai-modes.ts`                                                                                                                                                           |
+| 6          | `workflow-package/quality-reviewer/workflow.yaml`, `booklets/provisioning.ts`, `booklets/application.ts`, `booklets/admin.ts`, `tests/booklet-compat/specialist-contracts.test.ts`                                                                                                                                                                                |
+| 7          | `ai/worker.ts`, `ai/dify.ts`, `ai/jobs.ts`, `ai/types.ts`, `booklets/observations-v2.ts`, `booklets/repository-v2.ts` (retry admission, lines 811-834 and 1014-1033), `booklets/retry-v2.ts`, `booklets/read-v2.ts`, `booklets/documents-v2.ts`, `src/project/booklets/domain.ts`, `runs/dify-console-client.ts`, the book page components and their dictionaries |
+| 8          | [deployment guidance](../../deployment.md#current-staging-release), [response-times.md](response-times.md), `promote-to-environment` skill                                                                                                                                                                                                                        |
 
 ## Checkpoints
 
@@ -512,10 +538,20 @@ console API, like the existing transport probe.
     tokens, and under which trigger type it is listed.
 - **Scripts.** The draft sync, the Dify helper, the specialist publisher and the replay
   scorer exist only as git-ignored working files (`sync-draft.mjs`, `dify.mjs`,
-  `publish-specialists.mjs`, `decide-replay.mjs` in `output/manager-import`). This
-  checkpoint moves them to `scripts/dify/` and commits them, so that every later
-  checkpoint and worktree has them. They read credentials from the files under
-  `~/.config/unitale` as today and print none.
+  `sync-specialist.mjs`, `publish-specialists.mjs`, `decide-replay.mjs` in
+  `output/manager-import`). This checkpoint moves them to `scripts/dify/` and commits
+  them, so that every later checkpoint and worktree has them. They read credentials from
+  the files under `~/.config/unitale` as today and print none.
+- **Two Dify steps that have no script yet.** The probe tries each through the console
+  API and records the result in [docs/mcp.md](../../mcp.md):
+  - refreshing the MCP tool catalog. If a console call does it, it becomes
+    `scripts/dify/refresh-mcp.mjs`;
+  - bringing a workflow tool back in step after its child gained an input (the
+    `synced` state in [staging-first-deployment.md](../../staging-first-deployment.md)).
+
+  A step with no API becomes a Dify step of the owner sitting, and the stage 1 report
+  asks for it.
+
 - **Acceptance:** the script prints each figure as a median and maximum of 20 runs, and
   the figures are recorded in [response-times.md](response-times.md) with the derived
   rows recomputed.
@@ -534,8 +570,15 @@ console API, like the existing transport probe.
     and node counts. It has a 30-day TTL and holds no content;
   - the worker builds each summary from the round's run events after the round, off the
     reply path;
-  - the diagnostics capability `responsiveness.report {from,to}` gives medians, 95th
-    percentiles and rounds over target by row;
+  - the diagnostics capability `responsiveness.report {from,to}` gives, by row:
+    medians, 95th percentiles, rounds over the typical target and rounds over the worst
+    time. Rounds that start a Run are listed apart. It also gives how often the
+    child-result fallback ran and its longest time;
+  - the diagnostics capability `booklets.inspect {productionId}`, read-only and without
+    content: the policy's `imageChecks` and retry defaults; the `manager-model` setting;
+    the registered Manager's workflow version; the specialists' Fake or Real modes; the
+    booklet's work rows by status and failure reason; its counts of usage records and
+    ledger entries; and its settlement state. The go/no-go pass rule reads it;
   - the worker's maintenance writes a `responsiveness-daily` runtime record once a day;
   - investigate the 84 s between Dify's finish and the trace pass in run `09d3d823`,
     from its runtime records and the worker code, and record the cause in
@@ -550,7 +593,8 @@ console API, like the existing transport probe.
   - correct percentiles for a fixture set;
   - recording failures do not fail the request.
 - **Staging part (stage 1):** the report returns rounds for the real Run on revision 29.
-- **Switch:** a setting turns recording off.
+- **Switch:** the setting `runs.responsivenessRecording`, on by default, turns recording
+  off.
 
 ### 2a. Worker
 
@@ -600,8 +644,9 @@ Helps the registered Manager without re-registration.
   - **Question shown from the app's record (S2):**
     - a question is open as soon as its `request_human` record exists, with its reply
       box enabled;
-    - the form carries the question's `requestId`, and the decision row is matched to
-      its `request_human` record by it, not by form content;
+    - a form made by the exchange carries the question's `requestId`, and the decision
+      row is matched to its `request_human` record by it. A form without one, from
+      revision 29's unchanged tool, is matched by its content as today;
     - on Send, the reply is stored on the `request_human` record with an idempotency
       key. If the decision row is there, the server submits at once as today. If not,
       the worker submits the stored reply as soon as it writes the decision row, and the
@@ -645,7 +690,9 @@ Helps the registered Manager without re-registration.
   3. `booklet_exchange_v2` as in commitment 1, with the actions `save_revision`,
      `index`, `request_human`, `record_acceptance`, `complete`, `service` (register and
      dispatch together), `retain_original` and `reconcile_work`.
-  4. The review chain (commitment 2).
+  4. The review chain (commitment 2). With a Fake specialist the result exists as soon
+     as the `service` action returns, so the exchange goes on along the chain in the
+     same call and replies with the `next` that follows; no `child:` reply is made.
   5. The dispatch rules for D5: Generate no longer needs a passing request review.
   6. Size limits: requests stay within `requestBytes`. The reply, with its images, stays
      within `toolResultBytes`; this checkpoint measures context and image sizes from the
@@ -710,6 +757,9 @@ Helps the registered Manager without re-registration.
     - the `exchange` node calls the real exchange handler in process;
     - the decide nodes return scripted decisions;
     - child nodes use the fake adapters, and `human` a scripted answer;
+    - every journey runs in two variants: with children, and with Fake specialists that
+      finish inside the app. Both sets of counts are recorded as the references for
+      stage 2;
     - selectors resolve by Dify's rule from the table above: object keys only, and a
       selector that finds nothing fails the run.
 - **Limits for the new shape (S12),** recorded in the package
@@ -766,26 +816,35 @@ Helps the registered Manager without re-registration.
 - **Before the release:** the local parts of checkpoints 1, 2a, 2b, 3, 4, 6 and 7 meet
   their done rule; PR #125 and their PRs are merged in order.
 - **Stage 1,** by the agent:
-  1. Release `main` to staging and confirm readiness returns the released commit.
-  2. Run 1 real booklet Run on the registered revision 29 and read the checkpoint 1
-     report. This gives the staging figures of checkpoints 1, 2a and 2b, and proves that
-     revision 29 still works on the new release. If the Run fails, halt.
+  1. Record the commit of `main` before PR #125 is merged; it is the base of the final
+     review. Release `main` to staging and confirm readiness returns the released
+     commit.
+  2. Read the specialists' modes through `booklets.inspect`, and run 1 booklet Run on
+     the registered revision 29 in that mode. With the checkpoint 1 report, this gives
+     the staging figures of checkpoints 1, 2a and 2b, and proves that revision 29 still
+     works on the new release. If the Run fails, halt.
   3. Sync the Manager 0.4.0 draft, refresh the Dify MCP catalog, and sync and publish
      the Quality Reviewer child, with the scripts under `scripts/dify/`.
-  4. Send the stage 1 report: the figures, the policy JSON to provision and the
-     `maxImageCalls` value for the Commerce package.
-- **Owner sitting:** the four steps under
+  4. Run a second Run on revision 29, to prove the rollback with the new reviewer
+     child. If it fails, restore the reviewer child's previous version and halt.
+  5. Send the stage 1 report: the figures, the policy JSON to provision, the
+     `maxImageCalls` value for the Commerce package, and any Dify step checkpoint 0
+     left to the owner.
+- **Owner sitting:** the steps under
   [Owner actions that remain](#owner-actions-that-remain).
-- **Stage 2,** by the agent:
-  1. Confirm through the diagnostics API that the registered Manager is the 0.4.0 draft
-     and that the policy carries `imageChecks`. No draft run is made before
-     registration: the first Fake journey is the first run of the real loop.
-  2. Run 5 journeys with Fake specialists, then 1 real-provider journey. Fake
-     specialists finish inside the app, so no child runs: they measure decisions,
-     exchanges and node counts only. The real journey is the first run of the child
-     branch and of reference images reaching a child, and gives the text and image
-     overhead.
-  3. Send the go/no-go report and apply the [pass rule](#gono-go-pass-rule).
+- **Stage 2a,** by the agent:
+  1. Confirm through `booklets.inspect` that the registered Manager is the 0.4.0 draft,
+     that the policy carries `imageChecks`, and that the specialists are Fake. No draft
+     run is made before registration: the first Fake journey is the first run of the
+     real loop.
+  2. Run 5 journeys with Fake specialists. They finish inside the app, so no child
+     runs: they prove the loop and its decision, exchange and node counts against the
+     simulator's Fake variant.
+  3. Tell the owner the Fake journeys are done and ask for the mode switch.
+- **Stage 2b,** by the agent, after the owner set the specialists to Real:
+  1. Run 1 real-provider journey. It is the first run of the child branch and of
+     reference images reaching a child, and gives the text and image overhead.
+  2. Send the go/no-go report and apply the [pass rule](#gono-go-pass-rule).
 - **Report:**
   - each row against its target, with rounds that start a Run shown separately;
   - decisions, exchanges and nodes per round, against the simulator's counts;
@@ -846,18 +905,34 @@ Helps the registered Manager without re-registration.
     so the timers survive a reconnect or a restart. The limits are two settings,
     `runs.imageStepSeconds` (300, for a picture's Generate call) and
     `runs.otherStepSeconds` (180, for text, Prepare or a review); 0 turns one off;
+  - **how the worker knows.** Today the provider reports a child node only when it
+    finishes (`ai/dify.ts:362-371`). It gains an observation for a `child-*` node's
+    start, with the node execution ID and Dify's start time. The worker stores that time
+    on the step's work row, found by the rule `recordChildFailure` already uses: the
+    single open row of that service in the Run. Each followed job has a timer that
+    checks its open rows once a second, so a limit is noticed even when no event
+    arrives;
   - **when a limit passes,** the worker, in this order:
-    1. writes `stopReason: "step-limit"` on the job, beside `cancelRequested`.
-       `cancelRequested` only says that a stop was asked for; `stopReason` tells the
-       worker's stop from the creator's cancellation, which differ in payment and
-       message;
+    1. writes `cancelRequested: true` and `stopReason: "step-limit"` on the job. Setting
+       `cancelRequested` keeps settlement on today's cancellation path; `stopReason`
+       tells the worker's stop from the creator's cancellation, which differ in payment
+       and message. The four places that read `cancelRequested` (`worker.ts:391`,
+       `retry-v2.ts:23`, `mcp-tools-v2.ts:647`, `read-v2.ts:489`) are each checked:
+       where one treats the Run as cancelled by the creator, `stopReason: "step-limit"`
+       selects the pause instead;
     2. marks the step's work row `failed` with the reason `step-limit`, itself and at
-       once. It does not wait for Dify's record of the node, so the rule that
-       unresolved work blocks a new dispatch (`repository-v2.ts:1019-1025`) never holds
-       up Continue. A failed-node observation that arrives later for the same call
-       changes nothing;
-    3. stops the Run through Dify's stop API, as the cancellation path does today
-       (`worker.ts:371-372`);
+       once, without waiting for Dify's record of the node. The row is `retryable` with
+       no `retryNotBefore` wait when this is the step's first stop and its retry
+       allowance lasts; otherwise it is not retryable. That is what retry admission
+       needs (`repository-v2.ts:824-831`), so unresolved work never holds up Continue
+       (`repository-v2.ts:1014-1021` for specialists, the admission rule for reviews);
+    3. aborts the stream and calls Dify's stop API directly. This is a new call site:
+       today's only stop (`worker.ts:371-372`) runs when a job is claimed again;
+  - **a late record of the stopped node.** Dify may still report the node, as failed or,
+    if the child finished in the moment before the stop, as succeeded. For a row failed
+    with `step-limit`, the observer returns and writes `booklet-late-result-refused`.
+    It must not throw as it does today for a different outcome
+    (`observations-v2.ts:276-279`), because that would defer settlement on every pass;
   - **what the creator sees.** The Run settles as cancelled today; with
     `stopReason: "step-limit"` it is shown as a pause with the reason "took too long".
     The creator is not charged for the step; the platform bears its provider cost. It
@@ -865,12 +940,12 @@ Helps the registered Manager without re-registration.
   - **the retry (owner decision of 2026-12-12).** Continue starts a new Run, and the
     Manager retries the step at once under its retry rules, with a new `callId`. Neither
     Dify nor the app can stop the first specialist call, so it may still be running:
-    - its result is never used. The app trusts a result only through an observed node
-      execution of a live Run, and the stopped Run has none. A result that still arrives
-      under a stopped call's ID is refused and logged;
-    - a step stopped by a limit is retried once. A second stop of the same step pauses
-      with the message for a step that cannot be tried again
-      (`runs.stoppedStepRetries`, 1);
+    - its result is never used: the rule above refuses it, the readback reads only
+      rows that are `dispatching` or `unknown`, and specialists cannot call the app;
+    - a step stopped by a limit is retried once (`runs.stoppedStepRetries`, 1). The
+      worker applies the cap when it marks the row, by counting the step's work rows
+      with the reason `step-limit`, so the cap also holds on revision 29. A second stop
+      pauses with the message for a step that cannot be tried again;
     - this is the one exception to R10's "never replays unknown paid work", recorded in
       [response-times.md](response-times.md);
   - **other stops stay as today.** After a creator's cancellation or Dify's own time
@@ -901,11 +976,11 @@ Helps the registered Manager without re-registration.
     service and reason; retries after a stop; abandoned calls by how they ended, with
     their tokens; and booklets with a step stopped twice;
   - **mitigation.** One automatic guard and a runbook:
-    - the **retry breaker**: when the stopped steps of the last hour reach
-      `runs.stopBreakerPerHour` (5; 0 is off), the exchange does not dispatch the retry
+    - the **retry breaker**: when the work rows failed with `step-limit` in the last
+      hour reach `runs.stopBreakerPerHour` (5; 0 is off), the exchange does not dispatch the retry
       of a stopped step. It replies `pause` with the message for retries on hold, and
       dispatches again once the count falls below the setting. First attempts are not
-      affected;
+      affected. Revision 29 does not use the exchange, so there only the cap applies;
     - a "Stopped steps" section in [docs/runs.md](../../runs.md) with this table:
 
     | Signal in the report                                         | Meaning                                    | Action                                                                                  |
@@ -932,7 +1007,9 @@ Helps the registered Manager without re-registration.
       the stop call returns;
     - Continue straight after the stop dispatches the retry with a new `callId`, while
       the first call's end is still unknown;
-    - a result under the stopped call's ID is refused and logged, and changes no row;
+    - a node of the stopped call reported later, as failed and as succeeded, is refused
+      and logged, changes no row, and settlement still completes;
+    - a limit is noticed while the stream sends no events;
     - a second stop of the same step is not retried;
     - the breaker stops retries at its threshold and resumes below it;
     - a creator's cancellation and a Dify time limit behave as today and write their
@@ -963,8 +1040,8 @@ Helps the registered Manager without re-registration.
   - reconcile the wording of the [PRD](prd.md#r10--quality),
     [workflow design](workflow-design.md) and
     [first-package specification](workflow-package-spec.md) with D3-D5 and D13-D17.
-- **Continuation:** final integrated review of the whole diff against `main`, then the
-  owner's acceptance.
+- **Continuation:** final integrated review of the whole diff from the base commit
+  recorded in stage 1 to `main`, then the owner's acceptance.
 
 ### Review scope for every checkpoint
 
@@ -1022,29 +1099,29 @@ limitation and the picture is used.
 English drafts. The other catalog languages are translated in checkpoint 7 and listed in
 its PR.
 
-| Where                                      | Text                                                                                                                                                                              |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Text step                                  | "Writing the concept…", "Writing the outline…", "Writing the manuscript…", "Choosing the style…", "Planning the pictures…"                                                        |
-| Review of a text                           | "Checking the outline…", with the artifact's name                                                                                                                                 |
-| Image step                                 | "Picture 2 of 4"                                                                                                                                                                  |
-| Review of a picture                        | "Checking picture 2 of 4…"                                                                                                                                                        |
-| After 20 s without a change                | "This is taking longer than usual. Your work so far is saved."                                                                                                                    |
-| Charge not yet settled                     | "Confirming the charge…"                                                                                                                                                          |
-| Pause: a step took too long                | "This step took too long, so we stopped it. Your work so far is saved. You were not charged for this step. Press Continue to try again."                                          |
-| Pause: retries on hold                     | "Several steps are taking too long right now, so we are waiting before trying again. Your work so far is saved. Nothing new was charged. Press Continue again in a little while." |
-| Pause: not enough credit                   | "You do not have enough credit for the next step. Your work so far is saved. Nothing was charged for it. Add credit, then press Continue."                                        |
-| Pause: a limit of this book is reached     | "This book has reached its limit for this kind of step. Your work so far is saved. Nothing was charged for the step. Contact us to carry on."                                     |
-| Failure: a provider error                  | "Something went wrong while making this step. Your work so far is saved. You were not charged for this step. Press Continue to try again."                                        |
-| Failure: the charge could not be made      | "We could not confirm the charge for this step. Your work so far is saved. Nothing was charged. Press Continue to try again."                                                     |
-| General pause                              | "This book is paused. Your work so far is saved. Nothing new was charged. Press Continue to carry on."                                                                            |
-| Failure: a step that cannot be tried again | "This step failed and cannot be tried again. Your work so far is saved. You were not charged for this step. Contact us to carry on."                                              |
+| Where                                      | Text                                                                                                                                                                                                                               |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Text step                                  | "Writing the concept…", "Writing the outline…", "Writing the manuscript…", "Choosing the style…", "Planning the pictures…"                                                                                                         |
+| Review of a text                           | "Checking the outline…", with the artifact's name                                                                                                                                                                                  |
+| Image step                                 | "Picture 2 of 4"                                                                                                                                                                                                                   |
+| Review of a picture                        | "Checking picture 2 of 4…"                                                                                                                                                                                                         |
+| After 20 s without a change                | "This is taking longer than usual. Your work so far is saved."                                                                                                                                                                     |
+| Charge not yet settled                     | "Confirming the charge…"                                                                                                                                                                                                           |
+| Pause: a step took too long                | "This step took too long, so we stopped it. Your work so far is saved. You were not charged for this step. Press Continue to try again." When no retry is left, the message for a step that cannot be tried again is shown instead |
+| Pause: retries on hold                     | "Several steps are taking too long right now, so we are waiting before trying again. Your work so far is saved. Nothing new was charged. Press Continue again in a little while."                                                  |
+| Pause: not enough credit                   | "You do not have enough credit for the next step. Your work so far is saved. Nothing was charged for it. Add credit, then press Continue."                                                                                         |
+| Pause: a limit of this book is reached     | "This book has reached its limit for this kind of step. Your work so far is saved. Nothing was charged for the step. Contact us to carry on."                                                                                      |
+| Failure: a provider error                  | "Something went wrong while making this step. Your work so far is saved. You were not charged for this step. Press Continue to try again."                                                                                         |
+| Failure: the charge could not be made      | "We could not confirm the charge for this step. Your work so far is saved. Nothing was charged. Press Continue to try again."                                                                                                      |
+| General pause                              | "This book is paused. Your work so far is saved. Nothing new was charged. Press Continue to carry on."                                                                                                                             |
+| Failure: a step that cannot be tried again | "This step failed and cannot be tried again. Your work so far is saved. You were not charged for this step. Contact us to carry on."                                                                                               |
 
 ### A step stopped for taking too long (D19, R10)
 
 D19 says a long step pauses with its reason. Accepted on 2026-12-12:
 
-- the limits apply to each specialist call: 5 minutes for generating a picture, 3
-  minutes for any other call. A text step with its review can therefore run up to 6
+- the limits apply to each specialist call, as [D19](response-times.md) now says: 5
+  minutes for generating a picture, 3 minutes for any other call. A text step with its review can therefore run up to 6
   minutes, and a picture with its preparation and check up to 11, before a pause;
 - when the worker stops a step, the creator is not charged for it; the platform bears
   its provider cost. It counts as one failed attempt: it uses one of the step's retries
