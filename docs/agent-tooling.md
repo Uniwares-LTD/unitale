@@ -78,7 +78,10 @@ Codex discovery uses .agents/skills. Claude uses CLAUDE.md imports and .claude/s
 Skill references install no hooks, permissions, subagents or dependencies.
 Source-aware sync separately installs the managed read-only Claude `reviewer` in
 .claude/agents. It reads the shared reviewer at the task's retained revision.
-The optional reviewer tier (`agentTierPilot`) is not enabled.
+The optional reviewer tier (`agentTierPilot`) is not enabled; `.claude/settings.json`
+sets the shared `CLAUDE_CODE_SUBAGENT_MODEL` (`sonnet`) and `autoCompactWindow`
+(`400000`), so every subagent, including the reviewer, defaults to Sonnet. Each
+generated wrapper carries the shared subagent economy rules.
 
 ### Optional deployment skills
 

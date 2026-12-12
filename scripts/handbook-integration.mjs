@@ -127,6 +127,7 @@ export function checkReadiness(root) {
     try { metadata(read(local(root, `.agents/skills/${name}/SKILL.md`).target), name); }
     catch (error) { warnings.push(`Skill ${name}: ${error.message}`); }
   }
+  warnings.push(...claudeSettingsWarnings(root));
   if (config.kind === 'consumer') warnings.push(...bootstrapWarnings(root));
   if (config.kind === 'consumer') {
     try { syncClaudeRouting(root, config.claudeSessionStartRouting !== false, { warnings, changed: [] }); }
@@ -135,6 +136,27 @@ export function checkReadiness(root) {
     catch (error) { warnings.push(`Session contract: ${error.message}`); }
   }
   return { ready: warnings.length === 0, warnings };
+}
+// Recommended shared Claude settings; sync never writes them, so readiness only reports.
+// Any present value counts as an owner-approved override recorded in the adapter.
+const recommendedSettings = [
+  ['env.CLAUDE_CODE_SUBAGENT_MODEL', settings => settings.env?.CLAUDE_CODE_SUBAGENT_MODEL, 'sonnet'],
+  ['autoCompactWindow', settings => settings.autoCompactWindow, 400000]
+];
+function claudeSettingsWarnings(root) {
+  const found = [], warnings = [];
+  for (const file of ['.claude/settings.json', '.claude/settings.local.json']) {
+    try {
+      const target = local(root, file).target;
+      if (!existsSync(target)) continue;
+      const settings = JSON.parse(read(target));
+      if (settings && typeof settings === 'object') found.push(settings);
+    } catch (error) { warnings.push(`${file}: ${error.message}`); }
+  }
+  for (const [key, value, shared] of recommendedSettings) {
+    if (!found.some(settings => value(settings) !== undefined)) warnings.push(`.claude/settings.json: set ${key} to ${JSON.stringify(shared)} (shared default); a different value needs owner approval recorded in the repository adapter.`);
+  }
+  return warnings;
 }
 function metadata(text, name) {
   if (!text.startsWith('---\n')) throw new Error('Missing skill frontmatter.');
@@ -196,7 +218,7 @@ function otherNativeReviewer(root, reviewerPath) {
   }
 }
 
-function agentEntry(meta, { shared = false, pilot = false } = {}) {
+function agentEntry(meta, { shared = false, pilot = false, rules = [] } = {}) {
   const model = pilot ? 'model: sonnet\n' : '';
   const route = shared ? [
     sharedReviewerRoute,
@@ -205,7 +227,9 @@ function agentEntry(meta, { shared = false, pilot = false } = {}) {
     'resource snapshot. Resolve its references from that same revision.',
     'Return a missing baseline to the parent before reviewing.'
   ].join('\n') : `Follow the canonical role [${meta.name}](../../.agents/agents/${meta.name}.md).`;
-  const text = `---\nname: ${meta.name}\ndescription: ${JSON.stringify(meta.description)}\n${model}tools: Read, Grep, Glob, Bash\n---\n\n${route}\nStay read-only: run only inspection commands; never edit files, commit, push, comment or\nchange issues or project metadata. This reference grants no permissions or authority.\n`;
+  const text = `---\nname: ${meta.name}\ndescription: ${JSON.stringify(meta.description)}\n${model}tools: Read, Grep, Glob, Bash\n---\n\n${route}\nStay read-only: run only inspection commands; never edit files, commit, push, comment or\nchange issues or project metadata. This reference grants no permissions or authority.\n` +
+    // The blank line after the list keeps the managed marker stable under Markdown formatters.
+    (rules.length ? `\nRules copied from "Session and token economy" in \`${routingGuide}\`:\n\n${rules.join('\n')}\n\n` : '');
   return text + `<!-- handbook-managed:${sha(text)} -->\n`;
 }
 
@@ -236,7 +260,9 @@ function syncSharedReviewer(root, { source, bootstrapReady, write, pilot, put, w
       warnings.push('Source lacks the shared reviewer contract; preserved existing reviewer entrypoints.');
     } else if (bootstrapReady || !write) {
       const meta = metadata(contract, 'reviewer');
-      if (!put(reviewerWrapper, agentEntry(meta, { shared: true, pilot }))) {
+      const rules = subagentRules(source);
+      if (!rules.length) warnings.push(missingRules);
+      if (!put(reviewerWrapper, agentEntry(meta, { shared: true, pilot, rules }))) {
         warnings.push('Reconcile reviewer entrypoint drift or use a read-only handoff for shared Handbook review.');
       }
     }
@@ -321,6 +347,9 @@ export function syncEntrypoints(root, { write = false, source } = {}) {
   }
   // Roles with frontmatter become optional read-only Claude subagents; others stay links.
   const roles = local(root, '.agents/agents').target;
+  // Handbook roles carry the shared subagent rules; consumer-owned roles stay unchanged.
+  const rules = config.kind === 'source' ? subagentRules(root) : [];
+  if (config.kind === 'source' && !rules.length) warnings.push(missingRules);
   if (existsSync(roles)) for (const item of readdirSync(roles, { withFileTypes: true })) {
     if (!item.isFile() || !item.name.endsWith('.md')) continue;
     if (preserveNativeReviewer && item.name === 'reviewer.md') continue;
@@ -329,7 +358,7 @@ export function syncEntrypoints(root, { write = false, source } = {}) {
     let meta;
     try { meta = metadata(text, item.name.slice(0, -3)); } catch (error) { warnings.push(`${item.name}: ${error.message}`); continue; }
     put(`.claude/agents/${meta.name}.md`, agentEntry(meta, {
-      pilot: config.kind === 'source' && meta.name === 'reviewer' && pilot
+      pilot: config.kind === 'source' && meta.name === 'reviewer' && pilot, rules
     }));
   }
   const claudeDir = local(root, '.claude/skills').target;
@@ -358,9 +387,27 @@ const routingLimit = 10000;
 const routingHeading = '## Workflow adherence\n';
 const contractHeading = '## Session contract\n';
 const contractLimit = 1500;
+const economyHeading = '## Session and token economy\n';
+const routingPreamble = `Startup excerpt of ${routingGuide}; read the full guide at the retained Handbook revision.`;
 const guideSection = (text, heading) => text.split(/^(?=#{1,2} )/m).find(part => part.startsWith(heading))?.trim() ?? '';
 const filledSection = (text, heading) => guideSection(text, heading).slice(heading.length).trim().length > 0;
-// Startup context carries the whole guide: session contract, reply format and adherence rules.
+// Startup context carries an excerpt: session contract, adherence and token economy rules.
+const routingText = guide => [routingPreamble, ...[contractHeading, routingHeading, economyHeading].map(heading => guideSection(guide, heading)).filter(Boolean)].join('\n\n');
+const missingRules = `${routingGuide}: no **In a subagent** rules under Session and token economy; generated agent wrappers omit them.`;
+// The "- " rules under **In a subagent**, each joined onto one line.
+export function subagentRules(base) {
+  const guide = path.join(base, routingGuide);
+  const lines = existsSync(guide) ? guideSection(read(guide), economyHeading).split('\n') : [];
+  const start = lines.findIndex(line => line.trim() === '**In a subagent**');
+  const rules = [];
+  if (start >= 0) for (const line of lines.slice(start + 1)) {
+    if (!line.trim()) continue;
+    if (line.startsWith('- ')) rules.push(line.trimEnd());
+    else if (/^\s/.test(line) && rules.length) rules[rules.length - 1] += ' ' + line.trim();
+    else break;
+  }
+  return rules;
+}
 const validRoutingText = text => typeof text === 'string' && text.length + 1 < routingLimit &&
   filledSection(text, routingHeading);
 
@@ -407,7 +454,7 @@ function syncClaudeRouting(root, enabled, { write, source, warnings, changed }) 
   let wanted;
   if (enabled && source) {
     const guide = path.join(source, routingGuide);
-    const section = existsSync(guide) ? read(guide).trim() : '';
+    const section = existsSync(guide) ? routingText(read(guide)) : '';
     if (!validRoutingText(section)) {
       warnings.push(routingGuide + ': expected a Workflow adherence section under 10000 characters; preserved existing routing.');
       return;
