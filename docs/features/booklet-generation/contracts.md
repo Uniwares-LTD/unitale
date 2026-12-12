@@ -71,13 +71,8 @@ If the response is lost, the owner can retry the same request after reloading, u
 its original key and quote.
 
 The production command `reply {key, requestId, reply}` submits a reply to a turn.
-`GET /api/booklets?section=default` returns the default package, every available
-package on sale (`packages`, by story pages then price, first 20 catalogs only) and
-available credits. `start-idea` accepts any available package; the default only
-preselects (#126). `GET /api/booklets?section=version&production={id}` returns the
-same shape for a new version: the finished book's own package at its current
-published revision, or none when it is unavailable. `start-version` refuses any
-other package. `GET /api/booklets/{id}?section=conversation` returns the turns, their
+`GET /api/booklets?section=default` returns the default package and available
+credits. `GET /api/booklets/{id}?section=conversation` returns the turns, their
 statuses and their authentic replies.
 An in-flight or uncertain native submission is exposed as `confirming` without
 a reply. The transcript includes a reply after the recorded submission and any
