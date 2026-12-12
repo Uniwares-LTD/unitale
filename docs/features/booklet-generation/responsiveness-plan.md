@@ -628,6 +628,15 @@ Helps the registered Manager without re-registration.
   - after `workflow_finished` on a reconnected stream, reading stops after 2 s without a
     new event, so resumed nodes that arrive just after the snapshot are still kept
     (`tests/accounts/dify.test.ts:127`);
+  - a reconnected stream that receives no event for 5 s reads the run detail and ends
+    when the run has ended. Found by checkpoint 1: in run `09d3d823` a reconnected
+    stream received neither `workflow_finished` nor a close, and the worker waited for
+    its 120 s request deadline, about 79 s after Dify finished, then `pollSeconds`;
+  - a reconnect that repeats an answered pause (found by checkpoint 0's probe) is not a
+    new pause: the stream reconnects with `continue_on_pause=true`, skips
+    `human_input_required` and `workflow_paused` for forms already answered in
+    `runDecisions`, and when the stream ends on a run detail that still shows a pause
+    whose forms are all answered, it treats the run as running and reconnects at once;
   - the terminal trace pass skips a node execution only when its outcome is already
     recorded;
   - on SIGTERM the worker aborts its streams and releases its leases (`leaseUntil` now),
@@ -639,6 +648,9 @@ Helps the registered Manager without re-registration.
   - tests for concurrent jobs, wake-up and its fallback, immediate child observations,
     form storage, re-observation that keeps unrecorded outcomes, lease release on
     SIGTERM, and the post-finish idle stop with `dify.test.ts:127` still passing;
+  - tests that replay the probe's sequences: a snapshot that repeats the answered pause
+    and then the resumed nodes, a stream that ends on the stale pause, and a reconnected
+    stream that stays open and silent after the run finished;
   - an **equivalence test**: the same set of fixture jobs, run at concurrency 1 and at
     3, ends with identical usage records, ledger entries, Run records and settlement
     results.

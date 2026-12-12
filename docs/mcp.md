@@ -269,6 +269,9 @@ probe on 2026-12-12), so neither needs the Dify UI:
   re-saves its tool through `POST /workspaces/current/tool-provider/workflow/update`
   with its current parameters, and prints whether it now reports `synced: true`.
 
+Only the resync has been exercised so far (on the loop probe's child app); the catalog
+refresh call is unverified until its first use on staging.
+
 The other staging Dify scripts are in `scripts/dify/`: `sync-draft.mjs` (Manager
 draft), `sync-specialist.mjs`, `decide-replay.mjs` and `loop-probe.mjs`. They read
 the management key from `~/.config/unitale/unitale/staging` and print no key.

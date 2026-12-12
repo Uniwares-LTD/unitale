@@ -381,7 +381,14 @@ Other measured points:
   after Continue.
 - **Finish:** Dify finished at 02:45:07. The AI worker started its terminal trace pass at
   02:46:31 and settled the Run at 02:47:44, 0.21 s per node. The creator saw the result
-  157 s after Dify finished. The 84 s before the trace pass started is not yet explained.
+  157 s after Dify finished. The 84 s before the trace pass started, explained by
+  checkpoint 1 from the attempt's diagnostics and the worker code: the job's last
+  deferral set its next attempt to 02:46:30.95, `pollSeconds` (5 s on staging) after a
+  stream attempt that ended about 79 s after Dify finished. That attempt was following
+  the run through a reconnected events stream, which received neither
+  `workflow_finished` nor a close; its only bound is the 120 s request deadline. The
+  attempt then deferred as a running job, and the next claim found the run finished and
+  began the trace pass. Checkpoint 2a removes this wait.
 - **Fixed waits on the path** (from the code, 2026-12-11):
   - the AI worker starts every Run, handles one job per cycle, then sleeps 2 s
     (`scripts/ai-worker.ts`);
@@ -417,7 +424,8 @@ the read-only `get_server_info_v1` tool through an MCP tool node and through an 
 request node, then checks both answers in a code node. It makes no model calls and
 changes no data. The management key and the MCP client token are read from the protected
 files under `~/.config/unitale/unitale/staging`; the token is stored only as a Dify
-secret variable.
+secret variable. That folder holds the Dify keys only; the diagnostic access key and
+sign-in files are in a separate folder, `~/.config/unitale/staging`.
 
 - Create the app or update its draft: `node scripts/dify-transport-probe.mjs --create`
 - Run it N times and print medians: `node scripts/dify-transport-probe.mjs --run 30`
@@ -453,8 +461,12 @@ operator's machine, median and maximum of the second iteration.
   worst timed answer, not a bound. All figures come from the first version of the script.
   The committed script times only a `store` execution it has not seen, reports any answer
   it could not time, and prints the median and maximum of the per-run iteration minus
-  exchange (which on the child branch includes the child call). It has not been run
-  again yet.
+  exchange (which on the child branch includes the child call, and on the question branch
+  the resume). Re-run with it on 2026-12-12 (`--run ask 20`): form submitted to the
+  next node's start 2.60 s median and 8.27 s worst timed answer, 32 of 40 answers timed
+  and 8 not; the submit call 1.23 s median, 5.37 s maximum; iteration minus exchange
+  0.63 s median (it includes the resume). The re-run confirms the first figures; the
+  tables keep them.
 - **Routing.** The if-else routes on the MCP tool's top-level variable, with no code
   node; all 60 runs took the intended branch.
 - **Question resume.** Not instant: about 1.7 s passes after the submit call returns
@@ -483,8 +495,8 @@ MCP nodes, model and specialist work excluded: 1 s per decision, 0.3 s app time 
 call, 0.3 s Run start, 0.5 s delivery. A text step counts 3 exchanges, 3 loop
 iterations and 2 child calls; an image step 4, 4 and 3. A round that starts a Run counts
 the Run start, 2 exchanges and the loop nodes of one iteration plus a second `turn`
-(0.44 s). An answer inside a Run resumes in 2.48 s
-(8.83 s worst) instead of 0.3 s.
+(0.44 s, of which 0.11 s for the second `turn` is assumed, not measured). An answer
+inside a Run resumes in 2.48 s (8.83 s worst timed answer) instead of 0.3 s.
 
 | Case                                    | Before the probe | With the probe figures | Target typical / worst |
 | --------------------------------------- | ---------------- | ---------------------- | ---------------------- |
@@ -511,7 +523,8 @@ Found by the review; the [implementation plan](responsiveness-plan.md) settles e
   - parallel branches inside a loop;
   - only if the D17 alternative is taken: routing on an HTTP reply without a code node,
     and the HTTP node time limit, body size and failure branch;
-  - Human Input resume time (measured by the loop probe: 2.48 s median, 8.83 s worst);
+  - Human Input resume time (measured by the loop probe: 2.48 s median, 8.83 s worst
+    timed answer);
   - whether paused time counts toward Dify's 1,200 s Run limit.
 - **Permissive image review (D15).** The Quality Reviewer's image criteria separate
   blocking errors from recorded limitations; the plan names the blocking ones.

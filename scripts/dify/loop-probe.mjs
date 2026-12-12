@@ -459,8 +459,17 @@ async function drive(parent, inputs, { onEvent } = {}) {
   return { log, runId, last, answers };
 }
 
-const finished = (log, id) =>
-  log.filter((x) => x.e.event === "node_finished" && x.e.data?.node_id === id);
+// A reconnect's snapshot can repeat a node_finished; keep the first per execution ID.
+const finished = (log, id) => {
+  const seen = new Set();
+  return log.filter((x) => {
+    if (x.e.event !== "node_finished" || x.e.data?.node_id !== id) return false;
+    const key = x.e.data?.id;
+    if (key && seen.has(key)) return false;
+    if (key) seen.add(key);
+    return true;
+  });
+};
 
 async function run(branch, n) {
   const parent = (await findApp(PARENT))?.id;
