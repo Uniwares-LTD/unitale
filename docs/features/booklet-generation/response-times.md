@@ -170,6 +170,11 @@ Made by the product owner on 2026-12-11, after the review:
 
 - **R10. Existing guarantees hold.** The app still verifies evidence authenticity and
   integrity, fences, spending and limit gates, and never replays unknown paid work.
+  One exception, accepted on 2026-12-12: a step the worker stopped for taking too long
+  (D19) counts as failed and may be retried at once, although its first specialist call
+  cannot be stopped and may still finish. That result is never used, the platform bears
+  its cost, and the [plan](responsiveness-plan.md#7-page-experience-and-long-waits)
+  records each case.
   Speed comes from removing and merging steps, not from dropping these checks.
 
 ## Strengthenings (accepted)
@@ -207,9 +212,9 @@ measured round.
 
 | Interaction (derived)                 | Manager decisions | App exchanges | Dify node executions |
 | ------------------------------------- | ----------------- | ------------- | -------------------- |
-| Conversation round                    | 1                 | 1             | 8                    |
-| Text step whose review passes         | 1                 | 3             | 14                   |
-| Image step with one check that passes | 1                 | 4             | 18                   |
+| Conversation round                    | 1                 | 1             | 5                    |
+| Text step whose review passes         | 1                 | 3             | 15                   |
+| Image step with one check that passes | 1                 | 4             | 20                   |
 
 - A further decision is allowed only after a failed or inconclusive review, or a refused
   decision.
