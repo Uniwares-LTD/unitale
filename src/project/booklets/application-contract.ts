@@ -132,6 +132,8 @@ export const bookletPackageSummarySchema = z.object({
 });
 export const bookletEntrySchema = z.object({
   package: bookletPackageSummarySchema.nullable(),
+  // #126: every available package on sale, by story pages then price.
+  packages: z.array(bookletPackageSummarySchema),
   availableCredits: z.number(),
 });
 export type BookletEntry = z.infer<typeof bookletEntrySchema>;
