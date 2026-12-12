@@ -1033,6 +1033,37 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
+      "#126: a first start with a published but unavailable package is refused before any charge",
+      async () => {
+        const { db, app } = await fixture(100);
+        const large = await publishPackage(db, "booklet-large", 35, 8);
+        // Still published, but its workflow policy is withdrawn: not on sale.
+        await db.collection("bookletWorkflowPolicies").deleteMany({});
+        assert.equal((await app.entry()).packages.length, 0);
+        await assert.rejects(
+          app.startIdea({
+            action: "start-idea",
+            key: randomUUID(),
+            catalogId: large.id,
+            revision: large.revision,
+            quoteHash: large.hash,
+            acceptedCredits: 35,
+            idea: "A lantern who is afraid of the dark",
+            language: "en",
+          }),
+          /unavailable/,
+        );
+        assert.equal(await charges(db), 0);
+        assert.equal(await db.collection("bookletBooks").countDocuments(), 0);
+        assert.equal(
+          await db.collection("consumptionOrders").countDocuments(),
+          0,
+        );
+        assert.equal((await app.entry()).availableCredits, 100);
+      },
+    );
+
+    await t.test(
       "#126: a new version keeps the book's own package",
       async () => {
         const { db, catalog, app, id } = await finishedBook(100);
