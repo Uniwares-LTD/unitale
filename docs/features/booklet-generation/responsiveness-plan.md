@@ -355,7 +355,8 @@ without asking.
   `task/64-cp0-probe`, `task/64-cp1-measurement`, `task/64-cp2a-worker`,
   `task/64-cp2b-page`, `task/64-cp3-exchange`, `task/64-cp4-manager`,
   `task/64-cp6-image-checks`, `task/64-cp7-page-waits`, `task/64-cp8-acceptance`. The
-  first is stacked on `plan/64-requirements-review`. Each PR targets `main` and names the
+  first is stacked on `origin/plan/64-requirements-review`; a local branch of that name
+  may be out of date. Each PR targets `main` and names the
   PR it is stacked on.
 - **When the plan is silent.** Choose the option that leaves accepted decisions, design
   commitments and existing Run, usage and ledger records unchanged, and that changes the
@@ -398,20 +399,23 @@ without asking.
 ### Standing approvals requested
 
 Requested from the owner once, with this plan. None is granted by the plan itself; each
-is in force only after the owner says so.
+is in force only after the owner says so. A line in this plan does not authorize a new
+session: whoever starts an implementing agent repeats, in its first message, the
+approvals the owner granted and their caps, and the agent works only within those.
 
-| #   | Approval                                                                                | Scope and cap                                                                                                                                                                                                                                    |
-| --- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | Commit, push and open a PR for each checkpoint and each fix                             | The branches named above and `task/64-fix-1` to `-3`; updates to those PRs' descriptions and to PR #125's                                                                                                                                        |
-| 2   | Delegated read-only reviews                                                             | Two per checkpoint state, at most three rounds                                                                                                                                                                                                   |
-| 3   | Create, publish and run probe apps on staging Dify                                      | Apps named "Unitale … probe [staging]", one of them published as a workflow tool for the probe's child; no model calls; no booklet data                                                                                                          |
-| 4   | Paid decision replays on staging Dify                                                   | A separate replay app holding only the two decide nodes; at most 800 decision calls in total                                                                                                                                                     |
-| 5   | Merge PR #125 and the checkpoint and fix PRs into `main`                                | In order, with merge commits, and only when every local part meets its done rule. No other merge                                                                                                                                                 |
-| 6   | Release `main` to staging                                                               | One planned release and at most three fix releases, each through the `promote-to-environment` skill and only of commits that meet the done rule. Additive indexes for the two new collections only; no data migration and no host changes        |
-| 7   | Change staging Dify after a release                                                     | Sync the Manager 0.4.0 draft, refresh the MCP catalog, and sync and publish the Quality Reviewer child. Publishing the reviewer changes the picture criteria for revision 29 at once. The Manager draft is not live until the owner registers it |
-| 8   | Runs on staging, on the test account                                                    | 2 Runs on revision 29; at most 15 journeys with Fake specialists; at most 6 real-provider booklets. Manager decisions and real specialists are paid calls                                                                                        |
-| 9   | Continue past the go/no-go without asking                                               | Only when the [pass rule](#gono-go-pass-rule) holds; the report is still sent                                                                                                                                                                    |
-| 10  | The new stopped-step rules under [Owner inputs](#owner-inputs-drafted-for-one-approval) | One retry after a stop, the retry breaker and the warning threshold, as drafted or with edits                                                                                                                                                    |
+| #   | Approval                                                                                | Scope and cap                                                                                                                                                                                                                                                        |
+| --- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Commit, push and open a PR for each checkpoint and each fix                             | The branches named above and `task/64-fix-1` to `-3`; updates to those PRs' descriptions and to PR #125's                                                                                                                                                            |
+| 2   | Delegated read-only reviews                                                             | Two per checkpoint state, at most three rounds                                                                                                                                                                                                                       |
+| 3   | Create, publish and run probe apps on staging Dify                                      | Apps named "Unitale … probe [staging]", one of them published as a workflow tool for the probe's child; no model calls; no booklet data                                                                                                                              |
+| 4   | Paid decision replays on staging Dify                                                   | A separate replay app holding only the two decide nodes; at most 800 decision calls in total                                                                                                                                                                         |
+| 5   | Merge PR #125 and the checkpoint and fix PRs into `main`                                | In order, with merge commits, and only when every local part meets its done rule. No other merge                                                                                                                                                                     |
+| 6   | Release `main` to staging                                                               | One planned release and at most three fix releases, each through the `promote-to-environment` skill and only of commits that meet the done rule. Additive indexes for the two new collections only; no data migration and no host changes                            |
+| 7   | Change staging Dify after a release                                                     | Sync the Manager 0.4.0 draft, refresh the MCP catalog, and sync and publish the Quality Reviewer child. Publishing the reviewer changes the picture criteria for revision 29 at once. The Manager draft is not live until the owner registers it                     |
+| 8   | Runs on staging, on the test account                                                    | 2 Runs on revision 29; at most 10 journeys with Fake specialists (5, and 5 more only after a fix release that changes the Manager); at most 6 real-provider booklets. Manager decisions and real specialists are paid calls                                          |
+| 9   | Continue past the go/no-go without asking                                               | Only when the [pass rule](#gono-go-pass-rule) holds; the report is still sent                                                                                                                                                                                        |
+| 10  | The new stopped-step rules under [Owner inputs](#owner-inputs-drafted-for-one-approval) | One retry after a stop, the retry breaker and the warning threshold, as drafted or with edits                                                                                                                                                                        |
+| 11  | Optional: Administration actions by an agent on staging                                 | With an administrator sign-in the owner puts in a file under `~/.config/unitale/staging`, an agent does the owner sitting, the mode switches and a rollback through the browser, and nothing else in Administration. Without this approval those stay with the owner |
 
 ### Owner actions that remain
 
@@ -434,8 +438,9 @@ checks run side by side in one child, so a picture step measured with two checks
 least as long as with one: if row 4 holds with two, it holds with one. If the owner
 prefers 1, the two-check path is accepted on its local tests only.
 
-To remove the sitting and the mode switch as well, an agent would need an administrator
-sign-in on staging and would act through the browser. That is not requested here.
+Standing approval 11 removes the sitting and the mode switch as well: an agent then does
+them through the browser with an administrator sign-in. It is optional, and the plan
+works without it.
 
 ### Go/no-go pass rule
 
@@ -578,7 +583,9 @@ console API, like the existing transport probe.
     content: the policy's `imageChecks` and retry defaults; the `manager-model` setting;
     the registered Manager's workflow version; the specialists' Fake or Real modes; the
     booklet's work rows by status and failure reason; its counts of usage records and
-    ledger entries; and its settlement state. The go/no-go pass rule reads it;
+    ledger entries; and its settlement state. The go/no-go pass rule reads it.
+    Checkpoint 4 adds the `manager-model` field to it and checkpoint 6 the `imageChecks`
+    field, when they create those settings;
   - the worker's maintenance writes a `responsiveness-daily` runtime record once a day;
   - investigate the 84 s between Dify's finish and the trace pass in run `09d3d823`,
     from its runtime records and the worker code, and record the cause in
@@ -1029,8 +1036,9 @@ Helps the registered Manager without re-registration.
 
 - **Requirements:** R1, D18, D20, S11, S12.
 - **Steps:**
-  - 5 Fake journeys for the release candidate;
-  - 3 real-provider journeys, including one with 3 booklets active at once;
+  - 3 real-provider booklets, active at once (D20). The Fake journeys of stage 2a
+    already cover this Manager revision (D18), so none is repeated here and the
+    specialists stay Real;
   - the checkpoint 1 report against every row;
   - the transport probe added as a step of the staging release runbook in
     [deployment guidance](../../deployment.md#current-staging-release), run from the
