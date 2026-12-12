@@ -398,8 +398,7 @@ without asking.
 
 ### Standing approvals requested
 
-Requested from the owner once, with this plan. None is granted by the plan itself; each
-is in force only after the owner says so. A line in this plan does not authorize a new
+The owner granted all eleven on 2026-12-12, with the scopes and caps below. A line in this plan does not authorize a new
 session: whoever starts an implementing agent repeats, in its first message, the
 approvals the owner granted and their caps, and the agent works only within those.
 
@@ -1104,7 +1103,7 @@ Drafted here so that no checkpoint stops to ask. On 2026-12-12 the owner accepte
 - the corrected node counts (5, 15 and 20);
 - keeping the first exchange of a Run instead of a Start input (commitment 9).
 
-Still open: the three new stopped-step rules below, which are standing approval 10.
+The owner also approved the three new stopped-step rules below (standing approval 10).
 
 ### Blocking problems for an image check (D15)
 
@@ -1158,7 +1157,7 @@ D19 says a long step pauses with its reason. Accepted on 2026-12-12:
 - R10 ("never replays unknown paid work") gains one stated exception: a step the worker
   stopped for taking too long counts as failed.
 
-Proposed, for standing approval 10:
+Approved on 2026-12-12 as standing approval 10:
 
 - **one retry after a stop.** A step stopped twice by a limit is not tried a third time;
   the page shows the message for a step that cannot be tried again. This caps the double
@@ -1187,5 +1186,5 @@ All three numbers are settings.
   was removed; stopped steps gained their records, the abandoned-call lookup, the retry
   cap and the breaker. The three staging windows became one release with three stages,
   one owner sitting and a decided go/no-go pass rule. The plan gained start rules, branch
-  names and reading lists for medium-capability agents. The standing approvals are
-  requested, not granted.
+  names and reading lists for medium-capability agents. The owner then granted
+  all eleven standing approvals. No implementation has started.
