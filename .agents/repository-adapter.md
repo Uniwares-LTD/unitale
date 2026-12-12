@@ -111,6 +111,13 @@ call, read the package's
 they record each failure seen on staging and the rule that prevents it.
 Preserve proportional checks, no arbitrary retry limit and advisory quality policy
 when applying imported workflows.
+Handbook's [session and token economy](https://github.com/Uniwares-LTD/handbook/blob/main/docs/guidance/communication.md#session-and-token-economy)
+rules apply; `.claude/settings.json` uses the shared `sonnet` subagent model and
+`400000` compaction window without local overrides. Commands here that can pass its
+four-minute limit and run in the background are `build`, `validate`,
+`validate:changed`, `test`, `test:accounts`, `test:booklet-compat`, `test:integration`,
+`test:ai`, `test:payments`, `test:deployment`, `test:initialized-projects` and a first
+local `mongod` start.
 
 ## Reusable runtime contracts
 
