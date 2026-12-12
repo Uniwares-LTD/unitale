@@ -460,7 +460,9 @@ halts with the report otherwise:
   that was dispatched;
 - rows 1 to 4, 6 and 7: the median is at or under the typical target, and at most one
   round per row is over its worst time. Rounds that start a Run are judged against 4.1 s
-  typical and 5 s worst. Rows 3 and 4 are judged on the real journey only;
+  typical and 5 s worst. Rounds that answer a question inside an active Run are judged
+  against 5.4 s typical only; their worst time is reported (owner, 2026-12-13). Rows 3
+  and 4 are judged on the real journey only;
 - `booklets.inspect` shows the `manager-model` setting as `fast`;
 - the reference images reached the child in the real journey: `booklets.inspect` shows
   the image step's work row as succeeded without the locator fallback. If they did not, the agent
@@ -1244,3 +1246,8 @@ All three numbers are settings.
   now removes it. Left for 2a's first commit: guard the page's timing calls, skip
   empty daily records, back off after a failed daily report, and note that the report
   shares the per-account mutation limit. Next: `task/64-cp2a-worker`.
+- 2026-12-13, row 2 decided: the owner accepted the slower round for answering a
+  question inside an active Run, about 5.4 s typical with no worst time, because Dify's
+  resume of the paused Run sets it. The Manager keeps MCP tool nodes (D17 unchanged).
+  The [pass rule](#gono-go-pass-rule) and `responsiveness.report` use the new target.
+  Checkpoints 3, 4, 6 and 7 are no longer held; they follow 2a and 2b in order.

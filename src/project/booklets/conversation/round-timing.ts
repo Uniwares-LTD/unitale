@@ -25,13 +25,18 @@ export function useRoundTiming(productionId: string) {
     (action: Pending["action"], key: string, turns: number) => {
       // A resend of the same reply keeps the round's first press.
       if (pending.current?.key === key) return;
-      pending.current = {
-        key,
-        roundId: crypto.randomUUID(),
-        action,
-        started: performance.now(),
-        turns,
-      };
+      try {
+        pending.current = {
+          key,
+          roundId: crypto.randomUUID(),
+          action,
+          started: performance.now(),
+          turns,
+        };
+      } catch {
+        // `crypto.randomUUID` needs a secure context; without it nothing is timed.
+        pending.current = null;
+      }
     },
     [],
   );
@@ -40,40 +45,49 @@ export function useRoundTiming(productionId: string) {
   }, []);
   /** Call after the page rendered a change; reports once a round has ended. */
   const observe = useCallback(
-    (state: {
-      turns: number;
-      ready: boolean;
-      completed: boolean;
-      stopped: boolean;
-    }) => {
+    (state: Seen) => {
       const round = pending.current;
       if (!round) return;
-      const outcome = state.completed
-        ? "finish"
-        : state.turns > round.turns && state.ready
-          ? "turn"
-          : state.stopped
-            ? "stopped"
-            : null;
-      if (!outcome) return;
-      pending.current = null;
-      // Timed when the change is committed to the page, so a hidden tab that
-      // defers painting does not lengthen the round.
-      const ended = performance.now();
-      void send(productionId, ended, {
-        roundId: round.roundId,
-        row: 2,
-        action: round.action,
-        outcome,
-        durationMs: Math.min(
-          3_600_000,
-          Math.max(0, Math.round(ended - round.started)),
-        ),
-      });
+      try {
+        const outcome = outcomeOf(round, state);
+        if (!outcome) return;
+        pending.current = null;
+        // Timed when the change is committed to the page, so a hidden tab that
+        // defers painting does not lengthen the round.
+        const ended = performance.now();
+        void send(productionId, ended, {
+          roundId: round.roundId,
+          row: 2,
+          action: round.action,
+          outcome,
+          durationMs: Math.min(
+            3_600_000,
+            Math.max(0, Math.round(ended - round.started)),
+          ),
+        });
+      } catch {
+        // Timing never affects the page.
+        pending.current = null;
+      }
     },
     [productionId],
   );
   return useMemo(() => ({ start, cancel, observe }), [start, cancel, observe]);
+}
+
+type Seen = {
+  turns: number;
+  ready: boolean;
+  completed: boolean;
+  stopped: boolean;
+};
+
+/** What ended the round, or null while it is still open. */
+function outcomeOf(round: Pending, state: Seen) {
+  if (state.completed) return "finish" as const;
+  if (state.turns > round.turns && state.ready) return "turn" as const;
+  if (state.stopped) return "stopped" as const;
+  return null;
 }
 
 async function send(

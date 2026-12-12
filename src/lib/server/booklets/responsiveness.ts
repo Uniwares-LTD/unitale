@@ -362,9 +362,11 @@ export async function responsivenessReport(
     const stopped = members[0].outcome === "stopped";
     const target = stopped ? null : roundTarget(row, startsRun);
     const totals = members.map((r) => r.durationMs);
-    const over = target
-      ? members.filter((r) => r.durationMs > target.worstMs).map((r) => r._id)
-      : null;
+    const worstMs = target?.worstMs ?? null;
+    const over =
+      worstMs === null
+        ? null
+        : members.filter((r) => r.durationMs > worstMs).map((r) => r._id);
     return {
       row,
       startsRun,
@@ -415,7 +417,9 @@ export async function responsivenessReport(
 }
 
 const day = (date: Date) => date.toISOString().slice(0, 10);
-// Days already reported by this process, and when a failed write may be tried again.
+// Days this process has reported or found reported; another process keeps its own set,
+// and the record's fixed ID keeps a day from being written twice. Then when a failed
+// daily part may be tried again.
 const dailyDone = new Set<string>();
 let dailyRetryAt = 0;
 const DAILY_DAYS = 3;
@@ -461,6 +465,17 @@ export async function responsivenessMaintenance(
     worked = true;
   }
   if (now.getTime() < dailyRetryAt) return worked;
+  try {
+    return (await writeDailyRecords(db, now)) || worked;
+  } catch (error) {
+    // Any failure in the daily part waits 10 minutes before it is tried again.
+    dailyRetryAt = now.getTime() + 600_000;
+    throw error;
+  }
+}
+
+async function writeDailyRecords(db: Db, now: Date) {
+  let worked = false;
   const today = new Date(`${day(now)}T00:00:00.000Z`);
   for (let back = DAILY_DAYS; back >= 1; back--) {
     const from = new Date(today.getTime() - back * 86_400_000);
@@ -484,6 +499,11 @@ export async function responsivenessMaintenance(
       continue;
     const started = performance.now();
     const report = await responsivenessReport(db, from, to);
+    // A day without rounds has nothing to report.
+    if (!report.rows.length && !report.failed) {
+      dailyDone.add(memo);
+      continue;
+    }
     const record = runtimeRecord("responsiveness-daily", {
       status: 200,
       durationMs: performance.now() - started,
@@ -511,11 +531,8 @@ export async function responsivenessMaintenance(
       console.log(JSON.stringify(record));
       worked = true;
     } catch (error) {
-      // Another worker wrote it first; any other failure waits 10 minutes.
-      if ((error as { code?: number }).code !== 11000) {
-        dailyRetryAt = now.getTime() + 600_000;
-        throw error;
-      }
+      // Another worker wrote it first.
+      if ((error as { code?: number }).code !== 11000) throw error;
     }
     dailyDone.add(memo);
   }

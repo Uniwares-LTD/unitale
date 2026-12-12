@@ -11,6 +11,10 @@ Status for #64:
   4.1 s typical for conversation rounds that start a Run (row 2); row 1 at the tighter
   0.1 s / 0.5 s of the strengthenings; the reworded D19 and the R10 exception for a step
   the worker stopped; the derived node counts 5, 15 and 20.
+- **Accepted** by the product owner on 2026-12-13, after the [loop probe](#loop-probe-2026-12-12):
+  a conversation round that answers a question inside an active Run is judged against
+  about 5.4 s typical. Its worst time is reported but is not a target, because Dify's
+  resume of the paused Run sets it. The Manager keeps MCP tool nodes (D17 unchanged).
 - **Built so far:** the per-call timing records, the transport probe, and the
   [loop probe](#loop-probe-2026-12-12) with the staging Dify scripts in `scripts/dify/`.
   Checkpoint 1 adds round timing (R9, S10, S11): the book page times each
@@ -18,7 +22,9 @@ Status for #64:
   the app's records, and the diagnostics capability `responsiveness.report` and a
   daily `responsiveness-daily` runtime record report it. The page reports with a
   `keepalive` fetch, not `navigator.sendBeacon`, because a beacon cannot carry the
-  CSRF header every app write requires.
+  CSRF header every app write requires. The report counts against the same per-account
+  write limit as replies (30 a minute by default); one report per round keeps it well
+  inside.
 
 ## Outcome
 
@@ -212,8 +218,10 @@ measured round.
 - **Conversation rounds.** The first message of a new book, Continue, Retry, approving
   and asking for a change are conversation rounds under row 2.
 - **Rounds that start a Run** add the Run's first exchange: they are judged against about
-  4.1 s typical and 5 s worst (accepted 2026-12-11, confirmed 2026-12-12). Answering inside
-  an active Run keeps 3.5 s.
+  4.1 s typical and 5 s worst (accepted 2026-12-11, confirmed 2026-12-12).
+- **Answering inside an active Run** is judged against about 5.4 s typical, with no worst
+  time (accepted 2026-12-13): the question's resume on Dify takes 2.5 s at the median and
+  up to about 9 s, and the app cannot shorten it.
 - **Rows 3 and 4**, a clarification: the clock starts at the creator's action,
   or at the previous visible result when one step follows another in the same run. The
   clarification does not change the allowances.

@@ -19,12 +19,17 @@ export const bookletRoundReportSchema = z.strictObject({
 });
 export type BookletRoundReport = z.infer<typeof bookletRoundReportSchema>;
 
-/** Accepted targets in milliseconds (response-times.md); `run` rounds start a Run. */
-export const roundTargets = {
-  "2": { typicalMs: 3500, worstMs: 5000 },
+/**
+ * Accepted targets in milliseconds (response-times.md); `run` rounds start a Run.
+ * Answering inside an active Run has no worst time: Dify's resume of the paused Run
+ * sets it (owner, 2026-12-13).
+ */
+export const roundTargets: Record<
+  string,
+  { typicalMs: number; worstMs: number | null }
+> = {
+  "2": { typicalMs: 5400, worstMs: null },
   "2-run": { typicalMs: 4100, worstMs: 5000 },
-} as const;
+};
 export const roundTarget = (row: number, startsRun: boolean) =>
-  roundTargets[
-    `${row}${startsRun ? "-run" : ""}` as keyof typeof roundTargets
-  ] ?? null;
+  roundTargets[`${row}${startsRun ? "-run" : ""}`] ?? null;

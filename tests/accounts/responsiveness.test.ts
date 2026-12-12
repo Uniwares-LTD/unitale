@@ -226,11 +226,12 @@ test("responsiveness rounds: summary, report, daily record and failures that are
       assert.deepEqual(
         result.rows.map((row) => [row.row, row.startsRun, row.cold, row.stopped, row.rounds, row.overTypical, row.overWorstCount, row.overWorst]),
         [
-          [2, false, false, false, 1, 1, 1, [uuid(2)]],
+          [2, false, false, false, 1, 1, null, null],
           [2, true, true, false, 1, 0, 0, []],
           [2, false, false, true, 1, null, null, null],
         ],
       );
+      assert.deepEqual(result.rows[0].target, { typicalMs: 5400, worstMs: null });
       assert.deepEqual(result.rows[1].target, { typicalMs: 4100, worstMs: 5000 });
       assert.deepEqual(result.fallback, { count: 1, maxMs: 120 });
       assert.deepEqual(
@@ -255,7 +256,13 @@ test("responsiveness rounds: summary, report, daily record and failures that are
       assert.equal(daily.length, 1);
       assert.equal(daily[0]._id, "responsiveness-daily:2026-12-12");
       assert.equal(daily[0].daily.day, "2026-12-12");
-      assert.deepEqual(daily[0].daily.rows[0].overWorst, [uuid(2)]);
+      assert.equal(daily[0].daily.rows[0].overTypical, 1);
+      assert.equal(daily[0].daily.rows[0].overWorst, null);
+      // Days without rounds get no record.
+      assert.equal(
+        await db.collection("runtimeLogs").countDocuments({ event: "responsiveness-daily", "daily.day": { $ne: "2026-12-12" } }),
+        0,
+      );
     });
 
     await t.test("a recording failure does not fail the page's request", async () => {
