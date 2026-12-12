@@ -80,9 +80,9 @@ inside the Manager's loop, so that open question from the requirements does not 
 | Database round trip                            | 14 ms         | Measured         | Baseline                                                                       |
 | Decision on the fast model                     | 1 s           | Assumed          | Checkpoint 4 replays                                                           |
 | App time per exchange                          | 0.3 s         | Assumed, bounded | Checkpoint 3 test: at most 20 database round trips for a three-action exchange |
-| Other Dify nodes: round, text step, image step | 0.5, 0.8, 1 s | Assumed          | Checkpoint 0 skeleton loop                                                     |
-| Child workflow start-up                        | Not included  | Unknown          | Checkpoint 0 skeleton loop                                                     |
-| Question pause and resume                      | No fixed wait | Source           | Checkpoint 0 measures the time                                                 |
+| Other Dify nodes: round, text step, image step | 0.5, 0.8, 1 s | Assumed          | Checkpoint 0 measured 0.33 s of loop nodes per iteration                       |
+| Child workflow start-up                        | 0.12 s        | Measured         | Checkpoint 0: 0.12 s median, 0.23 s max                                        |
+| Question pause and resume                      | 2.48 s        | Measured         | Checkpoint 0: 2.48 s median, 8.83 s worst timed answer                         |
 | Run start or resume                            | 0.3 s         | Assumed          | Checkpoint 2a staging part                                                     |
 | Delivery to the page                           | 0.5 s         | Assumed          | Checkpoint 2b staging part                                                     |
 | Wait for a child result                        | 0.3 s         | Assumed          | Checkpoint 5                                                                   |
@@ -1208,4 +1208,11 @@ All three numbers are settings.
   and booklet-mcp suites (106 of 106), `node --check` on `scripts/dify/*.mjs` and
   `check:docs` passed. Review round 1 found nothing blocking; its findings are fixed:
   the probe now times only a new `store` execution and reports untimed answers, and
-  response-times.md says what the figures leave out.
+  response-times.md says what the figures leave out. Round 2 found nothing blocking; its
+  accuracy findings are fixed (the Run-start round is about 4.5 s, the halt arithmetic is
+  stated); on both fix commits `node --check`, Prettier and `check:docs` pass, and no
+  TypeScript changed. Checkpoint 3 is held with 4, 6 and 7 because D17's alternative would change
+  the exchange's transport. The probe's figures await one re-run of the fixed script,
+  within approval 3, once the Dify key is on this machine. Whether an earlier session ran
+  `refresh-mcp.mjs --apply` on staging is not recorded; if it did, it reloaded the
+  catalog the released staging app already served.

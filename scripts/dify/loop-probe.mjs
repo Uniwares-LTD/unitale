@@ -436,7 +436,8 @@ async function drive(parent, inputs, { onEvent } = {}) {
       log
         .slice(0, mark)
         .filter((x) => x.e.event === "node_started")
-        .map((x) => x.e.data?.id),
+        .map((x) => x.e.data?.id)
+        .filter(Boolean),
     );
     const next = log
       .slice(mark)

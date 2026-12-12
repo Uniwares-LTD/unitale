@@ -447,11 +447,14 @@ operator's machine, median and maximum of the second iteration.
 
 - **What these figures leave out.** The loop-node row is the median iteration minus the
   median exchange, so it has no maximum of its own. Two of the 40 answers had no timed
-  resume and are not counted. After a second answer, the snapshot could repeat the first
-  iteration's `store` start, so an answer could have been timed too short. Both can only
-  make the resume look faster than it is, so the finding below stands. The script now
-  times only a `store` execution it has not seen, reports any answer it could not time,
-  and prints the loop-node time per run.
+  resume and are not counted; why is not known, so they may have been fast or slow.
+  After a second answer, the snapshot could repeat the first iteration's `store` start,
+  so an answer could have been timed too short, never too long. 8.83 s is therefore the
+  worst timed answer, not a bound. All figures come from the first version of the script.
+  The committed script times only a `store` execution it has not seen, reports any answer
+  it could not time, and prints the median and maximum of the per-run iteration minus
+  exchange (which on the child branch includes the child call). It has not been run
+  again yet.
 - **Routing.** The if-else routes on the MCP tool's top-level variable, with no code
   node; all 60 runs took the intended branch.
 - **Question resume.** Not instant: about 1.7 s passes after the submit call returns
@@ -478,18 +481,24 @@ Same method as [Budgets inside the targets](#budgets-inside-the-targets), faster
 MCP nodes, model and specialist work excluded: 1 s per decision, 0.3 s app time plus
 0.82 s transport per exchange, 0.33 s of loop nodes per iteration, 0.62 s per child
 call, 0.3 s Run start, 0.5 s delivery. A text step counts 3 exchanges, 3 loop
-iterations and 2 child calls; an image step 4, 4 and 3. An answer inside a Run resumes in 2.48 s
+iterations and 2 child calls; an image step 4, 4 and 3. A round that starts a Run counts
+the Run start, 2 exchanges and the loop nodes of one iteration plus a second `turn`
+(0.44 s). An answer inside a Run resumes in 2.48 s
 (8.83 s worst) instead of 0.3 s.
 
 | Case                                    | Before the probe | With the probe figures | Target typical / worst |
 | --------------------------------------- | ---------------- | ---------------------- | ---------------------- |
 | Conversation round, answer inside a Run | 3.2 s            | about 5.4 s            | 3.5 s / 5 s            |
-| Conversation round that starts a Run    | 4.1 s            | about 4.4 s            | 4.1 s / 5 s (accepted) |
+| Conversation round that starts a Run    | 4.1 s            | about 4.5 s            | 4.1 s / 5 s (accepted) |
 | Text step, review passes                | 5.3 s            | about 7.4 s            | 5.5 s / 8 s            |
 | Image step, one check, Prepare included | 6.4 s            | about 9.5 s            | 6.5 s / 10 s           |
 
 The typical targets of rows 2-4 are missed; the question resume alone puts the
-answer-inside-a-Run round over its worst time. These figures were measured from the
+answer-inside-a-Run round over its worst time. Removing every loop node of that round
+(0.33 s) still leaves about 5.1 s, so the plan's first lever cannot recover it. D17's
+recorded alternative, HTTP request nodes, would save about 0.7 s per exchange and bring
+the round to about 4.7 s, inside the worst time but over the typical one; it does not
+change the resume itself. These figures were measured from the
 operator's machine over the internet, so the app's worker, next to Dify, may see a
 shorter submit call. The plan's [decided response](responsiveness-plan.md#if-a-figure-misses)
 applies; see its Verified progress for the outcome.

@@ -267,7 +267,7 @@ probe on 2026-12-12), so neither needs the Dify UI:
   and was published (Dify then reports the tool `synced: false`):
   `node scripts/dify/publish-specialists.mjs <service>` publishes the specialist and
   re-saves its tool through `POST /workspaces/current/tool-provider/workflow/update`
-  with its current parameters, until it reports `synced: true`.
+  with its current parameters, and prints whether it now reports `synced: true`.
 
 The other staging Dify scripts are in `scripts/dify/`: `sync-draft.mjs` (Manager
 draft), `sync-specialist.mjs`, `decide-replay.mjs` and `loop-probe.mjs`. They read
