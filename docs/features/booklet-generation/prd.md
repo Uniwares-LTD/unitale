@@ -159,7 +159,7 @@ output review and whole-book coverage. Reviewer reports; Manager coordinates the
 action. Neither Unitale nor Image Executor independently requires a quality pass for
 progression. Unitale still verifies evidence authenticity and integrity.
 
-Amended for #64 on 2026-12-11 by the [responsiveness decisions](response-times.md#decisions):
+Amended for #64 on 2026-12-11 by the [responsiveness decisions](response-times.md#decisions-accepted):
 the Reviewer checks each final version of an artifact once, including internal ones, and
 an artifact is final before any later step uses it. Prepared image requests are the
 exception: image checks are configurable to one (the generated image only) or two (the

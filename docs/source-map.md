@@ -53,6 +53,8 @@ and the adapter; the table does not require unrelated suites for every task.
   [Booklet responsiveness](features/booklet-generation/response-times.md) owns the
   accepted interaction-time targets, responsiveness requirements and decisions, the
   measured baseline and the transport probe (#64).
+  [Booklet responsiveness plan](features/booklet-generation/responsiveness-plan.md)
+  owns the checkpoints that implement it.
   [First-package specification](features/booklet-generation/workflow-package-spec.md)
   owns the detailed operation mapping, proposed contracts, configuration inputs and
   app/MCP/UI change inventory for generating the seven workflows.
