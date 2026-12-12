@@ -1,5 +1,6 @@
 // Runs the Manager draft's decide node alone on a past turn's context, N times at once.
-// Each run is a paid model call; count them against the replay cap.
+// Each run is a paid model call: it needs the owner's approval for paid decision replays
+// (#64 standing approval 4) and counts against its cap of 800 decision calls.
 //
 //   node scripts/dify/decide-replay.mjs <workflow run ID> [turn index, default -1] [N, default 4]
 import { api, MANAGER_APP } from "./dify.mjs";

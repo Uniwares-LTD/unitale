@@ -430,15 +430,23 @@ async function drive(parent, inputs, { onEvent } = {}) {
     answered.add(token);
     last = await collect(follow, log, { until: onEvent, answered });
     // The start of the node after the question: the resume reached the graph. A
-    // snapshot can repeat older node events, so only `store`'s start counts.
+    // snapshot repeats older node events, so only a `store` execution not seen
+    // before the answer counts.
+    const seen = new Set(
+      log
+        .slice(0, mark)
+        .filter((x) => x.e.event === "node_started")
+        .map((x) => x.e.data?.id),
+    );
     const next = log
       .slice(mark)
       .find(
         (x) =>
           x.e.event === "node_started" &&
           x.e.data?.node_id === "store" &&
-          x.t > sent,
+          !seen.has(x.e.data?.id),
       );
+    if (!next) console.log(`answer without a timed resume: run ${runId}`);
     answers.push({
       paused,
       submitted: sent,
@@ -474,6 +482,8 @@ async function run(branch, n) {
       // Steady-state iteration: from the first store's finish to the second's.
       iteration: stores.length >= 2 ? stores[1].t - stores[0].t : undefined,
       exchange: finished(log, "exchange")[1]?.e.data.elapsed_time * 1000,
+      // The loop's own nodes, per run: the iteration without its exchange.
+      loopNodes: undefined,
       route: finished(log, "route")[1]?.e.data.elapsed_time * 1000,
       storeNode: stores[1]?.e.data.elapsed_time * 1000,
       branchNode:
@@ -489,6 +499,8 @@ async function run(branch, n) {
     const second = answers[1];
     if (branch === "ask" && row.iteration !== undefined && second?.nextNode)
       row.iteration -= second.nextNode - second.paused;
+    if (row.iteration !== undefined && row.exchange !== undefined)
+      row.loopNodes = row.iteration - row.exchange;
     if (branch === "child" && child) {
       const found = await findChildRun(child, marker);
       if (found) row.childRun = found.elapsed_time * 1000;
@@ -500,6 +512,7 @@ async function run(branch, n) {
   console.log(`branch ${branch}, ${n} runs, ${LOOPS} iterations each
   iteration (store to store): ${stats(rows.map((r) => r.iteration))}
   exchange node: ${stats(rows.map((r) => r.exchange))}
+  iteration minus exchange: ${stats(rows.map((r) => r.loopNodes))}
   route node: ${stats(rows.map((r) => r.route))}
   store node: ${stats(rows.map((r) => r.storeNode))}`);
   if (branch === "child") {

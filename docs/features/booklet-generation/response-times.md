@@ -11,7 +11,8 @@ Status for #64:
   4.1 s typical for conversation rounds that start a Run (row 2); row 1 at the tighter
   0.1 s / 0.5 s of the strengthenings; the reworded D19 and the R10 exception for a step
   the worker stopped; the derived node counts 5, 15 and 20.
-- **Built so far:** only the per-call timing records and the transport probe.
+- **Built so far:** the per-call timing records, the transport probe, and the
+  [loop probe](#loop-probe-2026-12-12) with the staging Dify scripts in `scripts/dify/`.
 
 ## Outcome
 
@@ -245,12 +246,13 @@ Derived time from the creator's action to the visible result, model time exclude
     MCP node;
   - other Dify nodes 0.5 s for a round, 0.8 s for a text step and 1 s for an image step;
   - delivery to the page 0.5 s;
-  - child workflow start-up is not measured and not included.
+  - child workflow start-up was not measured and is not included here; the
+    [loop probe](#loop-probe-2026-12-12) measured it later at 0.12 s.
 - **What depends on what.**
   - Every row needs the fixed waits removed (S1).
   - The typical targets need the faster model (D16); today's model stays inside the
     worst times.
-  - The margins are 0.1-0.3 s. Child workflow start-up, not yet measured, must fit in
+  - The margins are 0.1-0.3 s. Child workflow start-up, measured later by the loop probe, must fit in
     them or be found elsewhere, for example by merging exchanges or removing code nodes.
 
 ### Definitions
@@ -431,22 +433,29 @@ branch → `store`. No model calls and no booklet data. Draft runs through the c
 API, 20 runs of two iterations per branch; times are event receipt times on the
 operator's machine, median and maximum of the second iteration.
 
-| Measure                                                              | Median | Max    | Command                     |
-| -------------------------------------------------------------------- | ------ | ------ | --------------------------- |
-| Iteration, pass-through branch (store to store)                      | 1.15 s | 1.31 s | `--run pass 20`             |
-| Iteration, child branch                                              | 1.79 s | 2.24 s | `--run child 20`            |
-| Iteration, question branch, without the time the question stood open | 1.59 s | 2.07 s | `--run ask 20`              |
-| MCP tool node (`exchange`), near-zero app time                       | 0.82 s | 1.06 s | all branches                |
-| `turn`, `route` and `store` together (iteration minus the exchange)  | 0.33 s | 0.36 s | `--run pass 20`             |
-| Child tool node, child doing no work                                 | 0.62 s | 0.82 s | `--run child 20`            |
-| Child workflow start-up (tool node minus the child run's own time)   | 0.12 s | 0.23 s | `--run child 20`            |
-| Question: form submitted to the next node's start                    | 2.48 s | 8.83 s | `--run ask 20` (38 answers) |
-| of which the submit call returns                                     | 0.75 s | 2.70 s | `--run ask 20`              |
+| Measure                                                              | Median | Max    | Command                   |
+| -------------------------------------------------------------------- | ------ | ------ | ------------------------- |
+| Iteration, pass-through branch (store to store)                      | 1.15 s | 1.31 s | `--run pass 20`           |
+| Iteration, child branch                                              | 1.79 s | 2.24 s | `--run child 20`          |
+| Iteration, question branch, without the time the question stood open | 1.59 s | 2.07 s | `--run ask 20`            |
+| MCP tool node (`exchange`), near-zero app time                       | 0.82 s | 1.06 s | all branches              |
+| `turn`, `route` and `store` together (iteration minus the exchange)  | 0.33 s | n/a    | `--run pass 20`           |
+| Child tool node, child doing no work                                 | 0.62 s | 0.82 s | `--run child 20`          |
+| Child workflow start-up (tool node minus the child run's own time)   | 0.12 s | 0.23 s | `--run child 20`          |
+| Question: form submitted to the next node's start                    | 2.48 s | 8.83 s | `--run ask 20` (38 of 40) |
+| of which the submit call returns                                     | 0.75 s | 2.70 s | `--run ask 20`            |
 
+- **What these figures leave out.** The loop-node row is the median iteration minus the
+  median exchange, so it has no maximum of its own. Two of the 40 answers had no timed
+  resume and are not counted. After a second answer, the snapshot could repeat the first
+  iteration's `store` start, so an answer could have been timed too short. Both can only
+  make the resume look faster than it is, so the finding below stands. The script now
+  times only a `store` execution it has not seen, reports any answer it could not time,
+  and prints the loop-node time per run.
 - **Routing.** The if-else routes on the MCP tool's top-level variable, with no code
   node; all 60 runs took the intended branch.
 - **Question resume.** Not instant: about 1.7 s passes after the submit call returns
-  before the next node starts, and one answer in 40 took over 8 s. A reconnect to the
+  before the next node starts, and one timed answer in 38 took over 8 s. A reconnect to the
   run's events (`include_state_snapshot=true`) made just after the submit can still
   report the old pause with the answered form; a follower must skip a pause whose form
   it already answered (`continue_on_pause=true` keeps the stream open past it).
@@ -468,7 +477,8 @@ operator's machine, median and maximum of the second iteration.
 Same method as [Budgets inside the targets](#budgets-inside-the-targets), faster model,
 MCP nodes, model and specialist work excluded: 1 s per decision, 0.3 s app time plus
 0.82 s transport per exchange, 0.33 s of loop nodes per iteration, 0.62 s per child
-call, 0.3 s Run start, 0.5 s delivery; an answer inside a Run resumes in 2.48 s
+call, 0.3 s Run start, 0.5 s delivery. A text step counts 3 exchanges, 3 loop
+iterations and 2 child calls; an image step 4, 4 and 3. An answer inside a Run resumes in 2.48 s
 (8.83 s worst) instead of 0.3 s.
 
 | Case                                    | Before the probe | With the probe figures | Target typical / worst |

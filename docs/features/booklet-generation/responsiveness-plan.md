@@ -500,7 +500,7 @@ another folder.
 
 | Checkpoint | Read first                                                                                                                                                                                                                                                                                                                                                        |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0          | `scripts/dify-transport-probe.mjs`, `runs/dify-console-client.ts`, and the working files in `D:\misc\code\uniwares\unitale\output\manager-import` (git-ignored, present only in that working copy)                                                                                                                                                                |
+| 0          | `scripts/dify-transport-probe.mjs`, `runs/dify-console-client.ts`, and `scripts/dify/` (the former git-ignored working files of `output/manager-import`)                                                                                                                                                                                                          |
 | 1          | `mcp/handler.ts`, `ai/worker.ts`, `diagnostics/capabilities/`, [diagnostics API](../../diagnostics-api.md)                                                                                                                                                                                                                                                        |
 | 2a         | `ai/worker.ts`, `ai/jobs.ts`, `ai/dify.ts`, `ai/sse.ts`, `booklets/observations-v2.ts`, `settings.ts`, `src/lib/contracts/settings.ts`, `tests/accounts/dify.test.ts`, `tests/accounts/ai-jobs.test.ts`                                                                                                                                                           |
 | 2b         | `booklets/read-v2.ts`, `booklets/live-run.ts`, `src/app/api/booklets/[productionId]/route.ts`, the book page and library components, [design system](../../design-system.md)                                                                                                                                                                                      |
@@ -1200,5 +1200,12 @@ All three numbers are settings.
   is about 5.4 s against row 2's 5 s worst, and rows 2-4 miss their typical targets.
   Removing nodes cannot recover the resume time, so the decided response is a halt:
   the owner decides on row 2 before checkpoints 3, 4, 6 and 7. Checkpoints 1, 2a and 2b
-  continue. Remaining for checkpoint 0's done rule: two clean reviews, the checks and
-  the PR.
+  continue. The loop probe is its own script, `scripts/dify/loop-probe.mjs`; the
+  transport probe is unchanged.
+- 2026-12-12, checkpoint 0 review (Handbook `5c9a0c4`, `main` merged in): the owner
+  confirmed the D17 relaxation, about 4.1 s for rounds that start a Run, row 1 at
+  0.1 s / 0.5 s and standing approval 11. Checks on `e9737ce`: `tsc`, the booklet-compat
+  and booklet-mcp suites (106 of 106), `node --check` on `scripts/dify/*.mjs` and
+  `check:docs` passed. Review round 1 found nothing blocking; its findings are fixed:
+  the probe now times only a new `store` execution and reports untimed answers, and
+  response-times.md says what the figures leave out.
