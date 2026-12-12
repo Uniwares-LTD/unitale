@@ -118,13 +118,13 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
     if (consent && !entry && !pendingStart) loadEntry();
   }, [consent, entry, pendingStart]);
   // Back from buying credits in the other tab: show the new balance.
-  // #126: the picked size, else the admin default, else the first on sale.
+  // #126: the picked size, else the admin default, else (only when there is a
+  // choice) the first on sale. One size without a default stays unavailable.
   const sizes = entry?.packages ?? [];
   const pack =
     sizes.find((p) => p.catalogId === chosen) ??
     entry?.package ??
-    sizes[0] ??
-    null;
+    (sizes.length > 1 ? sizes[0] : null);
   const short = !!pack && pack.credits > (entry?.availableCredits ?? 0);
   useEffect(() => {
     if (!consent || !short) return;
@@ -430,7 +430,7 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
                       available: entry!.availableCredits,
                     })}
                   </p>
-                  {sizes.length > 1 && (
+                  {sizes.length > 1 && pack.credits > 0 && (
                     // #126: what the balance buys at the picked size.
                     <p className="text-supporting text-muted-foreground">
                       {missing > 0
