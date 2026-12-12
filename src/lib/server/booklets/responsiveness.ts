@@ -45,6 +45,9 @@ export type ResponsivenessRound = {
   durationMs: number;
   release: string;
   receivedAt: Date;
+  // When the result became visible, on the server's clock: the report's arrival
+  // less the page's own delay in sending it. Absent on rounds recorded before it.
+  endedAt?: Date;
   // TTL field: rounds are kept for 30 days.
   createdAt: Date;
   builtAt?: Date;
@@ -104,6 +107,7 @@ export async function recordRound(
           durationMs: input.report.durationMs,
           release: input.release,
           receivedAt: input.now,
+          endedAt: new Date(input.now.getTime() - input.report.reportDelayMs),
           createdAt: input.now,
         },
       },
@@ -154,7 +158,8 @@ export async function buildRoundSummary(
   db: Db,
   round: ResponsivenessRound,
 ): Promise<RoundSummary> {
-  const end = round.receivedAt;
+  // The remaining skew is the report's one-way network time, ahead of `end`.
+  const end = round.endedAt ?? round.receivedAt;
   const start = new Date(end.getTime() - round.durationMs);
   const window = { $gte: start, $lte: end };
   const jobs = await db
@@ -233,6 +238,7 @@ export async function buildRoundSummary(
       operation: "reason",
       createdAt: window,
     }),
+    // Cold is global: the first round of any account after a release or idle time.
     rounds(db).findOne(
       { _id: { $ne: round._id }, receivedAt: { $lt: round.receivedAt } },
       { sort: { receivedAt: -1 }, projection: { receivedAt: 1, release: 1 } },
@@ -311,9 +317,13 @@ export function typicalAndWorst(values: readonly number[]) {
 }
 
 const MAX_LISTED = 500;
-/** The report by row for rounds received in [from, to). Rounds that start a Run and
- * cold rounds are grouped apart; each group gives its median, worst and the rounds
- * over the typical target and over the worst time. */
+const MAX_READ = 5000;
+// Round IDs listed per group over the worst time; the count is always complete.
+export const MAX_OVER_WORST = 100;
+/** The report by row for rounds received in [from, to). Rounds that start a Run,
+ * cold rounds and rounds that ended in a stop are grouped apart; each group gives its
+ * median, worst and the rounds over the typical target and over the worst time. A
+ * stopped round has no target. */
 export async function responsivenessReport(
   db: Db,
   from: Date,
@@ -325,7 +335,7 @@ export async function responsivenessReport(
     rounds(db)
       .find(
         { receivedAt: range, summary: { $type: "object" } },
-        { timeoutMS, sort: { receivedAt: 1 }, limit: 5000 },
+        { timeoutMS, sort: { receivedAt: 1 }, limit: MAX_READ + 1 },
       )
       .toArray(),
     rounds(db).countDocuments(
@@ -337,35 +347,43 @@ export async function responsivenessReport(
       { timeoutMS },
     ),
   ]);
+  // Past the read limit the figures cover only the earliest rounds; `capped` says so.
+  const capped = built.length > MAX_READ;
+  if (capped) built.length = MAX_READ;
   const groups = new Map<string, ResponsivenessRound[]>();
   for (const round of built) {
     const s = round.summary!;
-    const key = `${round.row}|${s.startsRun}|${s.cold}`;
+    const key = `${round.row}|${s.startsRun}|${s.cold}|${round.outcome === "stopped"}`;
     groups.set(key, [...(groups.get(key) ?? []), round]);
   }
   const rows = [...groups.values()].map((members) => {
     const { row } = members[0];
     const { startsRun, cold } = members[0].summary!;
-    const target = roundTarget(row, startsRun);
+    const stopped = members[0].outcome === "stopped";
+    const target = stopped ? null : roundTarget(row, startsRun);
     const totals = members.map((r) => r.durationMs);
+    const over = target
+      ? members.filter((r) => r.durationMs > target.worstMs).map((r) => r._id)
+      : null;
     return {
       row,
       startsRun,
       cold,
+      stopped,
       rounds: members.length,
       ...typicalAndWorst(totals),
       target,
       overTypical: target
         ? totals.filter((ms) => ms > target.typicalMs).length
         : null,
-      overWorst: target
-        ? members.filter((r) => r.durationMs > target.worstMs).map((r) => r._id)
-        : null,
+      overWorstCount: over ? over.length : null,
+      overWorst: over ? over.slice(0, MAX_OVER_WORST) : null,
     };
   });
   rows.sort(
     (a, b) =>
       a.row - b.row ||
+      Number(a.stopped) - Number(b.stopped) ||
       Number(a.startsRun) - Number(b.startsRun) ||
       Number(a.cold) - Number(b.cold),
   );
@@ -382,6 +400,7 @@ export async function responsivenessReport(
     },
     pending,
     failed,
+    capped,
     truncated: built.length > MAX_LISTED,
     rounds: built.slice(-MAX_LISTED).map((r) => ({
       roundId: r._id,
@@ -396,10 +415,15 @@ export async function responsivenessReport(
 }
 
 const day = (date: Date) => date.toISOString().slice(0, 10);
+// Days already reported by this process, and when a failed write may be tried again.
+const dailyDone = new Set<string>();
+let dailyRetryAt = 0;
+const DAILY_DAYS = 3;
 
 /**
- * Worker maintenance: builds settled rounds, then once a day writes the previous
- * UTC day's `responsiveness-daily` runtime record. Returns whether it did work.
+ * Worker maintenance: builds settled rounds, then writes each of the last three UTC
+ * days' `responsiveness-daily` runtime record once all its rounds are built. With
+ * recording off it does neither. Returns whether it did work.
  */
 export async function responsivenessMaintenance(
   db: Db,
@@ -436,46 +460,64 @@ export async function responsivenessMaintenance(
     );
     worked = true;
   }
+  if (now.getTime() < dailyRetryAt) return worked;
   const today = new Date(`${day(now)}T00:00:00.000Z`);
-  const yesterday = new Date(today.getTime() - 86_400_000);
-  const id = `responsiveness-daily:${day(yesterday)}`;
-  if (
-    !(await db
-      .collection<Document>("runtimeLogs")
-      .findOne({ _id: id as never }))
-  ) {
-    const report = await responsivenessReport(db, yesterday, today);
+  for (let back = DAILY_DAYS; back >= 1; back--) {
+    const from = new Date(today.getTime() - back * 86_400_000);
+    const to = new Date(from.getTime() + 86_400_000);
+    const id = `responsiveness-daily:${day(from)}`;
+    const memo = `${db.databaseName}:${id}`;
+    if (dailyDone.has(memo)) continue;
+    if (
+      await db.collection<Document>("runtimeLogs").findOne({ _id: id as never })
+    ) {
+      dailyDone.add(memo);
+      continue;
+    }
     // Waits for the day's last rounds to be built before reporting it.
-    if (!report.pending) {
-      const started = performance.now();
-      const record = runtimeRecord("responsiveness-daily", {
-        status: 200,
-        durationMs: performance.now() - started,
-        requestId: crypto.randomUUID(),
-        daily: {
-          day: day(yesterday),
-          rows: report.rows.map((row) => ({
-            row: row.row,
-            startsRun: row.startsRun,
-            cold: row.cold,
-            rounds: row.rounds,
-            typicalMs: row.typicalMs,
-            worstMs: row.worstMs,
-            overTypical: row.overTypical,
-            overWorst: row.overWorst,
-          })),
-          failed: report.failed,
-        },
-      });
-      try {
-        await writeRuntimeRecord(db, record, 2000, id);
-        console.log(JSON.stringify(record));
-        worked = true;
-      } catch (error) {
-        // Another worker wrote it first.
-        if ((error as { code?: number }).code !== 11000) throw error;
+    if (
+      await rounds(db).countDocuments({
+        receivedAt: { $gte: from, $lt: to },
+        builtAt: { $exists: false },
+      })
+    )
+      continue;
+    const started = performance.now();
+    const report = await responsivenessReport(db, from, to);
+    const record = runtimeRecord("responsiveness-daily", {
+      status: 200,
+      durationMs: performance.now() - started,
+      requestId: crypto.randomUUID(),
+      daily: {
+        day: day(from),
+        rows: report.rows.map((row) => ({
+          row: row.row,
+          startsRun: row.startsRun,
+          cold: row.cold,
+          stopped: row.stopped,
+          rounds: row.rounds,
+          typicalMs: row.typicalMs,
+          worstMs: row.worstMs,
+          overTypical: row.overTypical,
+          overWorstCount: row.overWorstCount,
+          overWorst: row.overWorst,
+        })),
+        failed: report.failed,
+        capped: report.capped,
+      },
+    });
+    try {
+      await writeRuntimeRecord(db, record, 2000, id);
+      console.log(JSON.stringify(record));
+      worked = true;
+    } catch (error) {
+      // Another worker wrote it first; any other failure waits 10 minutes.
+      if ((error as { code?: number }).code !== 11000) {
+        dailyRetryAt = now.getTime() + 600_000;
+        throw error;
       }
     }
+    dailyDone.add(memo);
   }
   return worked;
 }

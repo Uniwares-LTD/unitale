@@ -52,15 +52,19 @@ const dailySchema = z.strictObject({
         row: z.number().int().min(1).max(9),
         startsRun: z.boolean(),
         cold: z.boolean(),
+        stopped: z.boolean(),
         rounds: z.number().int().nonnegative(),
         typicalMs: ms,
         worstMs: ms,
         overTypical: z.number().int().nonnegative().nullable(),
-        overWorst: z.array(z.uuid()).max(500).nullable(),
+        overWorstCount: z.number().int().nonnegative().nullable(),
+        // The caller lists at most 100; the count is complete.
+        overWorst: z.array(z.uuid()).max(100).nullable(),
       }),
     )
     .max(40),
   failed: z.number().int().nonnegative(),
+  capped: z.boolean(),
 });
 export type DailyResponsiveness = z.infer<typeof dailySchema>;
 function safeDaily(value: unknown): { daily?: DailyResponsiveness } {

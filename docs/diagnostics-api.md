@@ -170,19 +170,25 @@ completed workflow from a completed save that did not attach the expected images
 round timings of [issue 64](features/booklet-generation/response-times.md). By row it
 gives the rounds, the median and worst time (the 95th percentile; the maximum below
 20 rounds), the target, the rounds over the typical target and the IDs of rounds over
-the worst time. Rounds that start a Run and cold rounds (the first after a release
-change or 10 idle minutes) form their own groups. It also gives how often a booklet
-context waited for a child's result and the longest wait, the rounds not yet built or
-that failed to build, and up to 500 rounds with their segments, decisions, exchanges,
-turns and node executions. The worker writes the previous UTC day's summary as a
-`responsiveness-daily` runtime record, readable through `reports.search`.
+the worst time (at most 100 IDs; `overWorstCount` is complete). Rounds that start a
+Run, cold rounds (the first of any account after a release change or 10 idle minutes)
+and rounds that ended in a stop (no target) form their own groups. It also gives how
+often a booklet context waited for a child's result and the longest wait, the rounds
+not yet built or that failed to build, and up to 500 rounds with their segments,
+decisions, exchanges, turns and node executions. Figures cover at most 5,000 rounds;
+`capped` says when there were more. The worker writes each UTC day's summary, once all
+its rounds are built, as a `responsiveness-daily` runtime record readable through
+`reports.search`. With `runs.responsivenessRecording` off, no round is recorded or
+built and no daily record is written.
 
 `booklets.inspect {productionId?}` reads booklet configuration without content: each
 booklet Manager's workflow revision, the retry defaults of its policies, and the text
 and image AI modes. With a production ID it adds the production's lifecycle state and
-retry policy; its work rows grouped by status and failure reason and listed (at most 200) with whether each has a usage record and how many references went as stored
+retry policy; its work rows counted by status and failure reason, and the newest 200
+listed with whether each has a usage record and how many references went as stored
 files or as URLs; its usage record and ledger entry counts; and its settlement state
-(the order, charges, consumption workflows and Run statuses).
+(the order, charges, consumption workflows and Run statuses, the newest 1,000 Runs,
+flagged by `runsTruncated`).
 
 Readers live in `src/lib/server/diagnostics` and use dedicated projections. They do
 not call helpers that write as a side effect: `readSettings` seeds defaults, credit

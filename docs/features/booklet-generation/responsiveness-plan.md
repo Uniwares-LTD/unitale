@@ -573,7 +573,8 @@ console API, like the existing transport probe.
 - **Local part:**
   - add `runId`, `productionId` and turn to booklet `mcp-tool` runtime records;
   - the page reports in the background, with `navigator.sendBeacon`, the action time and
-    the time the result became visible, keyed by a round ID the page creates;
+    the time the result became visible, keyed by a round ID the page creates. Built as
+    a `keepalive` fetch: a beacon cannot carry the CSRF header every app write requires;
   - a `responsivenessRounds` collection, one summary per round: row, segments, decision
     and node counts. It has a 30-day TTL and holds no content;
   - the worker builds each summary from the round's run events after the round, off the
@@ -630,7 +631,7 @@ Helps the registered Manager without re-registration.
     (`tests/accounts/dify.test.ts:127`);
   - a reconnected stream that receives no event for 5 s reads the run detail and ends
     when the run has ended. Found by checkpoint 1: in run `09d3d823` a reconnected
-    stream received neither `workflow_finished` nor a close, and the worker waited for
+    stream (as inferred) received neither `workflow_finished` nor a close, and the worker waited for
     its 120 s request deadline, about 79 s after Dify finished, then `pollSeconds`;
   - a reconnect that repeats an answered pause (found by checkpoint 0's probe) is not a
     new pause: the stream reconnects with `continue_on_pause=true`, skips

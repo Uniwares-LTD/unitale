@@ -21,13 +21,14 @@ const P = "a".repeat(64);
 const OTHER = "b".repeat(64);
 const at = (seconds: number) => new Date(Date.UTC(2026, 11, 12, 10, 0, 0) + seconds * 1000);
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const report = (n: number, durationMs: number) =>
+const report = (n: number, durationMs: number, reportDelayMs = 0, outcome = "turn") =>
   bookletRoundReportSchema.parse({
     roundId: uuid(n),
     row: 2,
     action: "reply",
-    outcome: "turn",
+    outcome,
     durationMs,
+    reportDelayMs,
   });
 
 test("typical is the median and worst the maximum below 20 samples, else the 95th percentile", () => {
@@ -61,14 +62,17 @@ test("runtime records keep a tool call's Run, production and turn, and a well-fo
         row: 2,
         startsRun: false,
         cold: false,
+        stopped: false,
         rounds: 1,
         typicalMs: 4000,
         worstMs: 4000,
         overTypical: 1,
+        overWorstCount: 0,
         overWorst: [],
       },
     ],
     failed: 0,
+    capped: false,
   };
   assert.deepEqual(runtimeRecord("responsiveness-daily", { daily }).daily, daily);
   assert(!("daily" in runtimeRecord("responsiveness-daily", { daily: { ...daily, text: "x" } })));
@@ -150,9 +154,10 @@ test("responsiveness rounds: summary, report, daily record and failures that are
       await recordRound(db, {
         uid: "owner",
         productionId: P,
-        report: report(1, 4000),
+        // Seen at 100 s, reported 0.5 s later: the round is placed by its end.
+        report: report(1, 4000, 500),
         release: "r1",
-        now: at(100),
+        now: at(100.5),
       });
       const round = (await rounds(db).findOne({ _id: uuid(1) }))!;
       assert.deepEqual(await buildRoundSummary(db, round), {
@@ -199,6 +204,14 @@ test("responsiveness rounds: summary, report, daily record and failures that are
         release: "r1",
         now: at(220),
       });
+      // A round that ended in a stop has no target and is grouped apart.
+      await recordRound(db, {
+        uid: "owner",
+        productionId: P,
+        report: report(5, 9000, 0, "stopped"),
+        release: "r1",
+        now: at(222),
+      });
       assert.equal(await responsivenessMaintenance(db, at(240), { enabled: false }), false);
       assert.equal(await rounds(db).countDocuments({ builtAt: { $exists: true } }), 0);
       // Round 1 is settled; round 2 is not yet: its runtime records may still be landing.
@@ -211,10 +224,11 @@ test("responsiveness rounds: summary, report, daily record and failures that are
       const result = await responsivenessReport(db, at(0), at(3600));
       assert.equal(result.pending, 0);
       assert.deepEqual(
-        result.rows.map((row) => [row.row, row.startsRun, row.cold, row.rounds, row.overTypical, row.overWorst]),
+        result.rows.map((row) => [row.row, row.startsRun, row.cold, row.stopped, row.rounds, row.overTypical, row.overWorstCount, row.overWorst]),
         [
-          [2, false, false, 1, 1, [uuid(2)]],
-          [2, true, true, 1, 0, []],
+          [2, false, false, false, 1, 1, 1, [uuid(2)]],
+          [2, true, true, false, 1, 0, 0, []],
+          [2, false, false, true, 1, null, null, null],
         ],
       );
       assert.deepEqual(result.rows[1].target, { typicalMs: 4100, worstMs: 5000 });
@@ -224,6 +238,7 @@ test("responsiveness rounds: summary, report, daily record and failures that are
         [
           [uuid(1), 2, 3, 3],
           [uuid(2), 0, 0, 0],
+          [uuid(5), 0, 0, 0],
         ],
       );
       assert(!JSON.stringify(result).includes("Stage"));

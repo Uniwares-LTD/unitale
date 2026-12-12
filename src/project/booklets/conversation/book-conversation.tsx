@@ -391,7 +391,7 @@ export function BookConversation({
   }, [offline]);
 
   async function sendReply(turn: Turn, reply: BookletReply) {
-    timing.start("reply", data.turns.length);
+    timing.start("reply", turn.requestId, data.turns.length);
     setSending(true);
     try {
       const result = await api(
@@ -454,7 +454,7 @@ export function BookConversation({
   // After expiry the typed text restarts the agent, which reads it as the
   // answer (one key per expired question, reused on retry).
   async function sendLate(turn: Turn, text: string) {
-    timing.start("continue", data.turns.length);
+    timing.start("continue", `${turn.requestId}:late`, data.turns.length);
     setSending(true);
     try {
       await api(

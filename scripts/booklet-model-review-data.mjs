@@ -148,7 +148,7 @@ export const documents = [
     status: "I: issue 64 responsivenessRounds; 30-day TTL, no content",
     fields: [
       "_id (page round ID) / uid / productionId / row / action / outcome",
-      "durationMs (page clock) / release / receivedAt / createdAt (TTL)",
+      "durationMs (page clock) / release / receivedAt / endedAt / createdAt (TTL)",
       "builtAt? / summary? {startsRun, cold, segments, decisions, exchanges, turns, nodes, fallback}",
       "Advisory timing only; never a run stage event or usage record",
     ],

@@ -4,6 +4,8 @@ import { csrfSchema } from "@/lib/contracts/profile";
 import type { BookletRoundReport } from "../responsiveness-contract";
 
 type Pending = {
+  // The question or command this round answers; a different one starts a new round.
+  key: string;
   roundId: string;
   action: BookletRoundReport["action"];
   started: number;
@@ -19,15 +21,20 @@ type Pending = {
  */
 export function useRoundTiming(productionId: string) {
   const pending = useRef<Pending | null>(null);
-  const start = useCallback((action: Pending["action"], turns: number) => {
-    // A resend of the same reply keeps the round's first press.
-    pending.current ??= {
-      roundId: crypto.randomUUID(),
-      action,
-      started: performance.now(),
-      turns,
-    };
-  }, []);
+  const start = useCallback(
+    (action: Pending["action"], key: string, turns: number) => {
+      // A resend of the same reply keeps the round's first press.
+      if (pending.current?.key === key) return;
+      pending.current = {
+        key,
+        roundId: crypto.randomUUID(),
+        action,
+        started: performance.now(),
+        turns,
+      };
+    },
+    [],
+  );
   const cancel = useCallback(() => {
     pending.current = null;
   }, []);
@@ -50,19 +57,18 @@ export function useRoundTiming(productionId: string) {
             : null;
       if (!outcome) return;
       pending.current = null;
-      // The next frame is when the change is painted.
-      requestAnimationFrame(() => {
-        const report: BookletRoundReport = {
-          roundId: round.roundId,
-          row: 2,
-          action: round.action,
-          outcome,
-          durationMs: Math.min(
-            3_600_000,
-            Math.max(0, Math.round(performance.now() - round.started)),
-          ),
-        };
-        void send(productionId, report);
+      // Timed when the change is committed to the page, so a hidden tab that
+      // defers painting does not lengthen the round.
+      const ended = performance.now();
+      void send(productionId, ended, {
+        roundId: round.roundId,
+        row: 2,
+        action: round.action,
+        outcome,
+        durationMs: Math.min(
+          3_600_000,
+          Math.max(0, Math.round(ended - round.started)),
+        ),
       });
     },
     [productionId],
@@ -70,9 +76,20 @@ export function useRoundTiming(productionId: string) {
   return useMemo(() => ({ start, cancel, observe }), [start, cancel, observe]);
 }
 
-async function send(productionId: string, report: BookletRoundReport) {
+async function send(
+  productionId: string,
+  ended: number,
+  timing: Omit<BookletRoundReport, "reportDelayMs">,
+) {
   try {
     const csrf = await api("/api/auth/csrf", csrfSchema);
+    const delay = Math.round(performance.now() - ended);
+    // A report held up longer than a minute would misplace the round; drop it.
+    if (delay > 60_000) return;
+    const report: BookletRoundReport = {
+      ...timing,
+      reportDelayMs: Math.max(0, delay),
+    };
     await fetch(`/api/booklets/${encodeURIComponent(productionId)}/rounds`, {
       method: "POST",
       keepalive: true,

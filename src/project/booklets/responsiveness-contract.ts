@@ -13,6 +13,9 @@ export const bookletRoundReportSchema = z.strictObject({
   // What ended the round: a new turn, the finished book, or a stop.
   outcome: z.enum(["turn", "finish", "stopped"]),
   durationMs: z.number().int().min(0).max(3_600_000),
+  // From the result becoming visible to the report being sent; the server subtracts
+  // it from the report's arrival to place the round on its own clock.
+  reportDelayMs: z.number().int().min(0).max(60_000),
 });
 export type BookletRoundReport = z.infer<typeof bookletRoundReportSchema>;
 

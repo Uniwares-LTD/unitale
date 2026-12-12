@@ -283,7 +283,9 @@ include the new row.
 Issue 64 checkpoint 1 adds `responsivenessRounds` and the index-only migration
 `booklets:0007-responsiveness`. The book page times each conversation round on its
 own clock and reports it in the background: a random round ID, row 2, the action
-(`reply` or `continue`), the outcome (`turn`, `finish` or `stopped`) and the duration.
+(`reply` or `continue`), the outcome (`turn`, `finish` or `stopped`), the duration and
+its own delay in sending. The route stores `endedAt`, the report's arrival less that
+delay, so the round sits on the server's clock.
 The rounds route keeps it only for the production's owner and while
 `runs.responsivenessRecording` is on. The AI worker later adds `builtAt` and a
 `summary` built from the round's window of existing records: whether a booklet Run

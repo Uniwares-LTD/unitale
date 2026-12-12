@@ -38,6 +38,7 @@ export const responsivenessReportCapability = define({
 const productionId = z.string().regex(/^[a-f0-9]{64}$/);
 const inspectInput = z.strictObject({ productionId: productionId.optional() });
 const LISTED_WORK = 200;
+const MAX_RUNS = 1000;
 
 /** The parts the go/no-go pass rule reads; identifiers, states and counts only. */
 export const bookletsInspect = define({
@@ -166,29 +167,30 @@ export const bookletsInspect = define({
     });
     if (!production) return { enabled: true, ...global, production: null };
     const uid = production.ownerId;
-    const [work, jobs, order, charges, workflows] = await Promise.all([
-      db
-        .collection<{
-          callId: string;
-          runId?: string;
-          category: string;
-          service: string;
-          operation: string;
-          status: string;
-          failureReason?: string;
-          retryOrdinal?: number;
-          resultObservation?: { executionId: string };
-          requestPayload?: {
-            references?: { nativeFileId?: string; url?: string }[];
-          };
-          createdAt?: Date;
-        }>("bookletWork")
-        .find(
-          { ownerId: uid, productionId: production._id },
-          {
+    const workScope = { ownerId: uid, productionId: production._id };
+    const [work, statuses, jobs, order, charges, workflows] = await Promise.all(
+      [
+        db
+          .collection<{
+            callId: string;
+            runId?: string;
+            category: string;
+            service: string;
+            operation: string;
+            status: string;
+            failureReason?: string;
+            retryOrdinal?: number;
+            resultObservation?: { executionId: string };
+            requestPayload?: {
+              references?: { nativeFileId?: string; url?: string }[];
+            };
+            createdAt?: Date;
+          }>("bookletWork")
+          // The newest rows are listed; the status counts below cover every row.
+          .find(workScope, {
             timeoutMS,
-            sort: { createdAt: 1 },
-            limit: 2000,
+            sort: { createdAt: -1 },
+            limit: LISTED_WORK,
             projection: {
               callId: 1,
               runId: 1,
@@ -203,66 +205,98 @@ export const bookletsInspect = define({
               "requestPayload.references.url": 1,
               createdAt: 1,
             },
-          },
-        )
-        .toArray(),
-      db
-        .collection<{ _id: string; status: string; createdAt: Date }>("aiJobs")
-        .find(
-          {
-            uid,
-            "run.target.adapter": "booklet",
-            "run.target.id": production._id,
-          },
-          { timeoutMS, limit: 200, projection: { status: 1, createdAt: 1 } },
-        )
-        .toArray(),
-      db
-        .collection<{
-          _id: string;
-          value?: {
-            state?: string;
-            chargedCredits?: number;
-            refundedCredits?: number;
-          };
-        }>("consumptionOrders")
-        .findOne(
-          { _id: production.orderId },
-          {
-            timeoutMS,
-            projection: {
-              "value.state": 1,
-              "value.chargedCredits": 1,
-              "value.refundedCredits": 1,
+          })
+          .toArray(),
+        db
+          .collection("bookletWork")
+          .aggregate<{
+            _id: { status: string; failureReason: string | null };
+            rows: number;
+          }>(
+            [
+              { $match: workScope },
+              {
+                $group: {
+                  _id: {
+                    status: "$status",
+                    failureReason: { $ifNull: ["$failureReason", null] },
+                  },
+                  rows: { $sum: 1 },
+                },
+              },
+              { $sort: { rows: -1 } },
+              { $limit: 200 },
+            ],
+            { timeoutMS },
+          )
+          .toArray(),
+        db
+          .collection<{ _id: string; status: string; createdAt: Date }>(
+            "aiJobs",
+          )
+          .find(
+            {
+              uid,
+              "run.target.adapter": "booklet",
+              "run.target.id": production._id,
             },
-          },
-        ),
-      db
-        .collection<{
-          _id: string;
-          kind: string;
-          ledgerId?: string;
-          refunded?: number;
-        }>("consumptionCharges")
-        .find(
-          { orderId: production.orderId, uid },
-          {
-            timeoutMS,
-            limit: 100,
-            projection: { kind: 1, ledgerId: 1, refunded: 1 },
-          },
-        )
-        .toArray(),
-      db
-        .collection<{ _id: string; state: string; outcome?: string }>(
-          "consumptionWorkflows",
-        )
-        .find(
-          { orderId: production.orderId, uid },
-          { timeoutMS, limit: 200, projection: { state: 1, outcome: 1 } },
-        )
-        .toArray(),
-    ]);
+            {
+              timeoutMS,
+              sort: { createdAt: -1 },
+              limit: MAX_RUNS + 1,
+              projection: { status: 1, createdAt: 1 },
+            },
+          )
+          .toArray(),
+        db
+          .collection<{
+            _id: string;
+            value?: {
+              state?: string;
+              chargedCredits?: number;
+              refundedCredits?: number;
+            };
+          }>("consumptionOrders")
+          .findOne(
+            { _id: production.orderId },
+            {
+              timeoutMS,
+              projection: {
+                "value.state": 1,
+                "value.chargedCredits": 1,
+                "value.refundedCredits": 1,
+              },
+            },
+          ),
+        db
+          .collection<{
+            _id: string;
+            kind: string;
+            ledgerId?: string;
+            refunded?: number;
+          }>("consumptionCharges")
+          .find(
+            { orderId: production.orderId, uid },
+            {
+              timeoutMS,
+              limit: 100,
+              projection: { kind: 1, ledgerId: 1, refunded: 1 },
+            },
+          )
+          .toArray(),
+        db
+          .collection<{ _id: string; state: string; outcome?: string }>(
+            "consumptionWorkflows",
+          )
+          .find(
+            { orderId: production.orderId, uid },
+            { timeoutMS, limit: 200, projection: { state: 1, outcome: 1 } },
+          )
+          .toArray(),
+      ],
+    );
+    const runsTruncated = jobs.length > MAX_RUNS;
+    if (runsTruncated) jobs.length = MAX_RUNS;
     const jobIds = jobs.map((j) => j._id);
     const [usage, nodeUsage, ledger] = await Promise.all([
       db
@@ -298,11 +332,6 @@ export const bookletsInspect = define({
       ),
     ]);
     const used = new Set(nodeUsage.map((u) => `${u.jobId}|${u.id}`));
-    const groups = new Map<string, number>();
-    for (const w of work) {
-      const key = `${w.status}|${w.failureReason ?? ""}`;
-      groups.set(key, (groups.get(key) ?? 0) + 1);
-    }
     const count = (values: string[]) =>
       Object.fromEntries(
         [...new Set(values)].map((v) => [
@@ -322,15 +351,14 @@ export const bookletsInspect = define({
         createdAt: iso(production.createdAt),
         updatedAt: iso(production.updatedAt),
         work: {
-          total: work.length,
-          byStatus: [...groups].map(([key, rows]) => {
-            const cut = key.indexOf("|");
-            const status = key.slice(0, cut);
-            const failureReason = key.slice(cut + 1);
-            return { status, failureReason: failureReason || null, rows };
-          }),
-          truncated: work.length > LISTED_WORK,
-          rows: work.slice(-LISTED_WORK).map((w) => {
+          total: statuses.reduce((sum, group) => sum + group.rows, 0),
+          byStatus: statuses.map((group) => ({
+            status: group._id.status,
+            failureReason: group._id.failureReason,
+            rows: group.rows,
+          })),
+          // The newest rows, oldest first.
+          rows: [...work].reverse().map((w) => {
             const refs = w.requestPayload?.references ?? [];
             return {
               callId: w.callId,
@@ -354,6 +382,7 @@ export const bookletsInspect = define({
             };
           }),
         },
+        // Usage records of the newest 1000 Runs when `runsTruncated`.
         usageRecords: usage,
         ledgerEntries: ledger,
         settlement: {
@@ -373,6 +402,7 @@ export const bookletsInspect = define({
             workflows.map((w) => `${w.state}:${w.outcome ?? "-"}`),
           ),
           runs: count(jobs.map((j) => j.status)),
+          runsTruncated,
         },
       },
     };

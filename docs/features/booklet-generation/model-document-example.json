@@ -880,6 +880,7 @@
       "durationMs": 4120,
       "release": "local",
       "receivedAt": "2026-11-07T09:05:00.000Z",
+      "endedAt": "2026-11-07T09:04:59.800Z",
       "createdAt": "2026-11-07T09:05:00.000Z",
       "builtAt": "2026-11-07T09:05:20.000Z",
       "summary": {

@@ -391,8 +391,10 @@ Other measured points:
   checkpoint 1 from the attempt's diagnostics and the worker code: the job's last
   deferral set its next attempt to 02:46:30.95, `pollSeconds` (5 s on staging) after a
   stream attempt that ended about 79 s after Dify finished. That attempt was following
-  the run through a reconnected events stream, which received neither
-  `workflow_finished` nor a close; its only bound is the 120 s request deadline. The
+  the run through a reconnected events stream; its only bound is the 120 s request
+  deadline. That the stream received neither `workflow_finished` nor a close is
+  inferred: a received finish would have ended the attempt without the deferral, and the
+  records are consistent with the stream running to its deadline. The
   attempt then deferred as a running job, and the next claim found the run finished and
   began the trace pass. Checkpoint 2a removes this wait.
 - **Fixed waits on the path** (from the code, 2026-12-11):
