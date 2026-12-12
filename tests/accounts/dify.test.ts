@@ -5,6 +5,7 @@ import {
   createDifyWorkflow,
   parseUsage,
   providerUser,
+  streamTiming,
 } from "../../src/lib/server/ai/dify";
 import { readSse } from "../../src/lib/server/ai/sse";
 import type { ProviderEvent } from "../../src/lib/server/ai/types";
@@ -794,5 +795,222 @@ test("container aggregate usage is not another charge and native node duration s
     assert.equal(usages[2].usage.elapsedMs, 1000);
     if (outcome.kind === "ok")
       assert.equal(outcome.value.usage.cost?.amount, "0.3");
+  }
+});
+
+// Checkpoint 2a (#64): the probe's reconnect sequences.
+const envelope = (event: string, data: unknown) => ({
+  event,
+  workflow_run_id: runId,
+  task_id: taskId,
+  data,
+});
+const form = (token: string) =>
+  envelope("human_input_required", {
+    node_id: "decision",
+    node_title: "Choose",
+    form_token: token,
+  });
+const pause = (token: string) =>
+  envelope("workflow_paused", { reasons: [{ form_token: token }] });
+const node = (event: string, id: string) =>
+  envelope(event, {
+    id,
+    node_id: "store",
+    title: "Store",
+    status: "succeeded",
+    elapsed_time: 0.1,
+  });
+/** A stream that delivers its events and then stays open without a word. */
+function silent(...events: unknown[]) {
+  const bytes = new TextEncoder().encode(
+    events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+  );
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes);
+      },
+      pull: () => new Promise<void>(() => undefined),
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+function reconnecting(
+  events: () => Response,
+  status: string,
+  details = { count: 0 },
+) {
+  return createDifyWorkflow(live, live.bindings[0], async (url) => {
+    if (String(url).includes("/events?")) {
+      assert.ok(String(url).includes("continue_on_pause=true"));
+      return events();
+    }
+    details.count++;
+    return Response.json({ ...detail, status });
+  });
+}
+const answeredA = async (token: string) => token === "form-a";
+const collect = (observed: ProviderEvent[]) => async (event: ProviderEvent) => {
+  observed.push(event);
+};
+
+test("a reconnect skips the answered pause its snapshot repeats and keeps the resumed nodes", async () => {
+  const observed: ProviderEvent[] = [];
+  const outcome = await reconnecting(
+    () =>
+      sse(
+        started,
+        form("form-a"),
+        pause("form-a"),
+        node("node_started", "store-2"),
+        node("node_finished", "store-2"),
+        envelope("workflow_finished", detail),
+      ),
+    "succeeded",
+  ).stream!(runId, input.user, collect(observed), undefined, {
+    answered: answeredA,
+  });
+  assert.equal(outcome.kind, "ok");
+  if (outcome.kind === "ok") assert.equal(outcome.value.status, "succeeded");
+  assert.ok(!observed.some((event) => event.type === "decision"));
+  assert.equal(observed.filter((event) => event.type === "stage").length, 2);
+});
+
+test("a reconnect that ends on the stale answered pause reports the run as running", async () => {
+  const observed: ProviderEvent[] = [];
+  const details = { count: 0 };
+  const outcome = await reconnecting(
+    () => sse(started, form("form-a"), pause("form-a")),
+    "paused",
+    details,
+  ).stream!(runId, input.user, collect(observed), undefined, {
+    answered: answeredA,
+  });
+  assert.equal(details.count, 1);
+  assert.equal(outcome.kind, "ok");
+  if (outcome.kind === "ok") assert.equal(outcome.value.status, "running");
+  assert.ok(!observed.some((event) => event.type === "decision"));
+});
+
+test("a reconnect ends at a new pause and reports its question", async () => {
+  const observed: ProviderEvent[] = [];
+  const outcome = await reconnecting(
+    () =>
+      sse(
+        started,
+        form("form-a"),
+        pause("form-a"),
+        node("node_finished", "store-2"),
+        form("form-b"),
+        pause("form-b"),
+        node("node_finished", "after-pause"),
+      ),
+    "paused",
+  ).stream!(runId, input.user, collect(observed), undefined, {
+    answered: answeredA,
+  });
+  assert.equal(outcome.kind, "ok");
+  if (outcome.kind === "ok") assert.equal(outcome.value.status, "paused");
+  assert.deepEqual(
+    observed.flatMap((event) =>
+      event.type === "decision" ? [event.token] : [],
+    ),
+    ["form-b"],
+  );
+  assert.ok(
+    !observed.some(
+      (event) => event.type === "stage" && event.id === "after-pause",
+    ),
+  );
+});
+
+test("a silent reconnected stream ends once the run detail shows the run ended", async () => {
+  const timing = { ...streamTiming };
+  streamTiming.reconnectIdleMs = 50;
+  try {
+    const details = { count: 0 };
+    const startedAt = performance.now();
+    const outcome = await reconnecting(
+      () => silent(started, node("node_started", "store-2")),
+      "succeeded",
+      details,
+    ).stream!(runId, input.user, async () => undefined);
+    assert.ok(performance.now() - startedAt < 2000);
+    assert.equal(details.count, 1);
+    assert.equal(outcome.kind, "ok");
+    if (outcome.kind === "ok") assert.equal(outcome.value.status, "succeeded");
+  } finally {
+    Object.assign(streamTiming, timing);
+  }
+});
+
+test("a silent reconnected stream keeps waiting while the run still runs", async () => {
+  const timing = { ...streamTiming };
+  streamTiming.reconnectIdleMs = 30;
+  try {
+    let detailReads = 0;
+    let finish: (() => void) | undefined;
+    const provider = createDifyWorkflow(live, live.bindings[0], async (url) => {
+      if (String(url).includes("/events?")) {
+        const bytes = (event: unknown) =>
+          new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(bytes(started));
+              finish = () => {
+                controller.enqueue(
+                  bytes(envelope("workflow_finished", detail)),
+                );
+                controller.close();
+              };
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      if (++detailReads === 2) finish?.();
+      return Response.json({ ...detail, status: "running" });
+    });
+    const outcome = await provider.stream!(
+      runId,
+      input.user,
+      async () => undefined,
+    );
+    assert.ok(detailReads >= 2);
+    assert.equal(outcome.kind, "ok");
+    if (outcome.kind === "ok") assert.equal(outcome.value.status, "succeeded");
+  } finally {
+    Object.assign(streamTiming, timing);
+  }
+});
+
+test("after the finish a reconnected stream stops reading once it is silent", async () => {
+  const timing = { ...streamTiming };
+  streamTiming.finishedIdleMs = 50;
+  try {
+    const observed: ProviderEvent[] = [];
+    const details = { count: 0 };
+    const outcome = await reconnecting(
+      () =>
+        silent(
+          started,
+          envelope("workflow_finished", detail),
+          node("node_finished", "late-node"),
+        ),
+      "succeeded",
+      details,
+    ).stream!(runId, input.user, collect(observed));
+    assert.equal(details.count, 0);
+    assert.equal(outcome.kind, "ok");
+    if (outcome.kind === "ok") assert.equal(outcome.value.status, "succeeded");
+    assert.ok(
+      observed.some(
+        (event) => event.type === "stage" && event.id === "late-node",
+      ),
+    );
+  } finally {
+    Object.assign(streamTiming, timing);
   }
 });

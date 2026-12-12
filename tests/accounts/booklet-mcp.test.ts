@@ -2114,8 +2114,9 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             return new Response(events.map((event) => "data: " + JSON.stringify(event) + "\n\n").join(""),
               { headers: { "content-type": "text/event-stream" } });
           }, undefined, true);
-          const streamed = await provider.start({ user: "fixture", inputs: {} }, (event) =>
-            persistAiEvent(db, parent!, event, new Date(), (job, node, session) => observeBookletNodeV2(db, job, node, session)));
+          const streamed = await provider.start({ user: "fixture", inputs: {} }, async (event) => {
+            await persistAiEvent(db, parent!, event, new Date(), (job, node, session) => observeBookletNodeV2(db, job, node, session));
+          });
           assert.equal(streamed.kind, "unknown"); // Dropped before parent completion; never POST again.
           const captured = await db.collection("bookletWork").findOne({ productionId: production._id, callId: "call-v2" });
           assert.deepEqual(captured!.resultPayload, result);

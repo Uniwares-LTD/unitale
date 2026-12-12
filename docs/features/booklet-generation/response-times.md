@@ -25,6 +25,16 @@ Status for #64:
   CSRF header every app write requires. The report counts against the same per-account
   write limit as replies (30 a minute by default); one report per round keeps it well
   inside.
+  Checkpoint 2a changes the AI worker: it follows up to `runs.workerConcurrency` jobs
+  at once (1 to 3, shipped as 1), wakes for new jobs from a change stream with the 2 s
+  poll kept as the fallback, and reconnects at once (at most once a second) when a
+  stream ends while its Run still runs. A reconnect skips a pause whose form the app
+  already answered, a silent reconnected stream reads the run detail after 5 s and
+  ends when the Run has ended (the 84 s finding), and after the finish it stops
+  reading once 2 s pass without an event. Questions' forms are stored when the
+  question arrives, stage events are written in batches of up to 250 ms, the trace
+  pass skips node executions whose outcome is already recorded, and a shutdown
+  aborts open streams and releases their jobs to the next worker at once.
 
 ## Outcome
 

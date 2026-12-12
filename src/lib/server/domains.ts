@@ -42,7 +42,8 @@ export interface DomainAdapter {
     job: AiJob,
     node: import("./ai/types").ProviderNodeObservation,
     session: ClientSession,
-  ): Promise<void>;
+    // True when the node's outcome is recorded, so a later trace may skip it.
+  ): Promise<boolean | void>;
 }
 // Only trusted server code constructs registries. No persisted or browser-supplied executable names.
 export function domainRegistry(adapters: readonly DomainAdapter[]) {

@@ -341,7 +341,10 @@ notifications, polls overdue orders and settles due credit expiry/holds. Runtime
 logging is allowlisted and advisory; financial/order writes remain mandatory.
 See [payments](payments.md) for configuration, tests and external acceptance.
 The separate `ai-worker` service handles generation and recovery using the same
-image and runtime settings. Live Stripe activation and all actual Play billing remain unverified.
+image and runtime settings. It follows up to `runs.workerConcurrency` jobs at once
+(1 to 3), wakes for new or released jobs from a MongoDB change stream on `aiJobs`
+with a 2 s poll as the fallback, and on SIGTERM aborts its open provider streams and
+releases their leases, so the next worker continues at once; recovery never re-posts. Live Stripe activation and all actual Play billing remain unverified.
 
 ## UI and appearance
 

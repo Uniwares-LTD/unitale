@@ -85,6 +85,8 @@ export const baseSettingsSchema = z
       cleanupDays: z.number().int().min(1).max(3650),
       // Background timing summaries of booklet rounds; never on the reply path (#64).
       responsivenessRecording: z.boolean().default(true),
+      // Jobs one AI worker process follows at once (#64); 1 keeps today's order.
+      workerConcurrency: z.number().int().min(1).max(3).default(1),
     }),
   })
   .superRefine((value, ctx) => {

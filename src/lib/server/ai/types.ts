@@ -94,6 +94,10 @@ export interface WorkflowProvider {
     user: string,
     observe: (event: ProviderEvent) => Promise<void>,
     signal?: AbortSignal,
+    options?: {
+      // Whether the app already answered this form; a reconnect skips its repeat.
+      answered?: (token: string) => Promise<boolean>;
+    },
   ): Promise<ProviderOutcome<ProviderExecution>>;
   form?(token: string): Promise<unknown>;
   submit?(

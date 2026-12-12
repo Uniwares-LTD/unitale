@@ -199,6 +199,28 @@ export function createDifyRequest(
   };
 }
 
+/**
+ * How long a reconnected stream may stay silent (#64). After `workflow_finished` it
+ * stops reading once no event came for `finishedIdleMs`, so resumed nodes that follow
+ * the snapshot are still kept. Before it, a silence of `reconnectIdleMs` reads the run
+ * detail and ends the stream when the run has ended. Tests shorten both.
+ */
+export const streamTiming = { reconnectIdleMs: 5000, finishedIdleMs: 2000 };
+
+/** The form tokens a `workflow_paused` event names. */
+function pauseTokens(data: unknown) {
+  const reasons = z
+    .object({
+      reasons: z
+        .array(z.object({ form_token: z.string().max(256).nullish() }))
+        .max(50),
+    })
+    .safeParse(data);
+  return reasons.success
+    ? reasons.data.reasons.flatMap((r) => (r.form_token ? [r.form_token] : []))
+    : [];
+}
+
 // This adapter performs one HTTP attempt. The durable worker owns retry timing.
 // Never serialize the config/binding or provider errors to a client or log.
 export function createDifyWorkflow(
@@ -207,6 +229,7 @@ export function createDifyWorkflow(
   fetcher: typeof fetch = fetch,
   reconnectRunId?: string,
   nodeObservations = false,
+  answered?: (token: string) => Promise<boolean>,
 ): WorkflowProvider {
   if (binding.kind !== "workflow")
     throw new Error("A workflow binding is required.");
@@ -223,12 +246,14 @@ export function createDifyWorkflow(
     return result;
   }
   return {
-    async stream(runId, user, observe, signal) {
+    async stream(runId, user, observe, signal, options) {
       id.parse(runId);
+      // `continue_on_pause` keeps the stream open past a pause the snapshot repeats
+      // after its form was answered; a new pause still ends the stream below.
       const streamingFetch: typeof fetch = (_url, options) =>
         options?.method === "POST"
           ? fetcher(
-              `${config.baseUrl}/workflow/${runId}/events?user=${encodeURIComponent(user)}&include_state_snapshot=true`,
+              `${config.baseUrl}/workflow/${runId}/events?user=${encodeURIComponent(user)}&include_state_snapshot=true&continue_on_pause=true`,
               { ...options, method: "GET", body: undefined },
             )
           : fetcher(_url, options);
@@ -238,6 +263,7 @@ export function createDifyWorkflow(
         streamingFetch,
         runId,
         nodeObservations,
+        options?.answered,
       ).start({ user, inputs: {} }, observe, signal);
     },
     async form(token) {
@@ -264,7 +290,12 @@ export function createDifyWorkflow(
       }
       await readJson(response);
     },
-    async start(input, observe, signal) {
+    async start(input, observe, callerSignal) {
+      // Ends the read early on an idle stop without aborting the caller's signal.
+      const local = new AbortController();
+      const signal = callerSignal
+        ? AbortSignal.any([callerSignal, local.signal])
+        : local.signal;
       let response: Response;
       try {
         response = await request(
@@ -296,6 +327,9 @@ export function createDifyWorkflow(
       let taskId: string | undefined;
       let persistenceFailed = false;
       let finished: ProviderExecution | undefined;
+      // A form this stream reported as new, and a repeated pause it skipped.
+      let openForm = false;
+      let skippedPause = false;
       async function emit(event: ProviderEvent) {
         try {
           await observe(event);
@@ -304,11 +338,67 @@ export function createDifyWorkflow(
           throw error;
         }
       }
+      const isAnswered = async (token: string) =>
+        !!reconnectRunId && !!answered && (await answered(token));
+      async function detail() {
+        const reply = await request(
+          `/workflows/run/${runId}`,
+          undefined,
+          callerSignal,
+        );
+        if (!reply.ok) {
+          await reply.body?.cancel().catch(() => undefined);
+          return httpFailure(reply, false);
+        }
+        return {
+          kind: "ok" as const,
+          value: checked(await readJson(reply), runId),
+        };
+      }
+      const events = readSse(response.body, {
+        totalBytes: 32 * 1024 * 1024,
+        frameBytes: 16 * 1024 * 1024,
+      });
+      let pending: Promise<IteratorResult<unknown>> | undefined;
+      const idle = Symbol("idle");
+      async function next() {
+        pending ??= events.next();
+        const wait = finished
+          ? streamTiming.finishedIdleMs
+          : reconnectRunId
+            ? streamTiming.reconnectIdleMs
+            : null;
+        if (wait === null) {
+          const result = await pending;
+          pending = undefined;
+          return result;
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const result = await Promise.race([
+          pending,
+          new Promise<typeof idle>((resolve) => {
+            timer = setTimeout(() => resolve(idle), wait);
+          }),
+        ]).finally(() => clearTimeout(timer));
+        if (result !== idle) pending = undefined;
+        return result;
+      }
       try {
-        for await (const raw of readSse(response.body, {
-          totalBytes: 32 * 1024 * 1024,
-          frameBytes: 16 * 1024 * 1024,
-        })) {
+        for (;;) {
+          const step = await next();
+          if (step === idle) {
+            if (finished) return { kind: "ok", value: finished };
+            // A silent reconnected stream: end it if the run has ended.
+            const state = await detail().catch(() => null);
+            if (
+              state?.kind === "ok" &&
+              !["running", "paused"].includes(state.value.status)
+            )
+              return state;
+            continue;
+          }
+          if (step.done) break;
+          const raw = step.value;
           const envelope = z
             .object({
               event: z.string(),
@@ -405,6 +495,9 @@ export function createDifyWorkflow(
                 form_token: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/),
               })
               .parse(envelope.data);
+            // A reconnect's snapshot repeats a form already answered: not a question.
+            if (await isAnswered(form.form_token)) continue;
+            openForm = true;
             await emit({
               type: "decision",
               nodeId: form.node_id,
@@ -485,29 +578,35 @@ export function createDifyWorkflow(
           }
           if (envelope.event === "workflow_paused") {
             if (!runId) throw new Error("Missing execution identity.");
-            // Reconnect replays historical pauses before later resumed nodes.
-            if (reconnectRunId) continue;
-            const detail = await request(
-              `/workflows/run/${runId}`,
-              undefined,
-              signal,
-            );
-            if (!detail.ok) return httpFailure(detail, false);
-            return {
-              kind: "ok",
-              value: checked(await readJson(detail), runId),
-            };
+            if (reconnectRunId) {
+              // A reconnect replays earlier pauses before the resumed nodes. A pause
+              // is new when it names a form not yet answered, or, naming none, when
+              // this stream reported a new form.
+              const tokens = pauseTokens(envelope.data);
+              const repeated = tokens.length
+                ? (await Promise.all(tokens.map(isAnswered))).every(Boolean)
+                : !openForm;
+              if (repeated) {
+                skippedPause = true;
+                continue;
+              }
+            }
+            return await detail();
           }
         }
         if (finished) return { kind: "ok", value: finished };
         if (reconnectRunId && runId) {
-          const detail = await request(
-            `/workflows/run/${runId}`,
-            undefined,
-            signal,
-          );
-          if (!detail.ok) return httpFailure(detail, false);
-          return { kind: "ok", value: checked(await readJson(detail), runId) };
+          const state = await detail();
+          // The run still shows the pause this stream skipped as answered: Dify has
+          // not resumed it yet. It is running; the worker reconnects at once.
+          if (
+            state.kind === "ok" &&
+            state.value.status === "paused" &&
+            skippedPause &&
+            !openForm
+          )
+            return { kind: "ok", value: { ...state.value, status: "running" } };
+          return state;
         }
         return { kind: "unknown", failure: "transport" };
       } catch (error) {
@@ -518,6 +617,12 @@ export function createDifyWorkflow(
           failure:
             failure(error) === "timeout" ? "timeout" : "invalid-response",
         };
+      } finally {
+        // Stop the body: an idle stop leaves a read pending, which only an abort ends.
+        if (pending) {
+          pending.catch(() => undefined);
+          local.abort();
+        } else await events.return(undefined).catch(() => undefined);
       }
     },
     async retrieve(runId, signal) {

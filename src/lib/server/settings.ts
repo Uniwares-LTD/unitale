@@ -46,6 +46,7 @@ export function bootstrapSettings(): BaseSettings {
       imagePixels: 16_000_000,
       cleanupDays: 30,
       responsivenessRecording: true,
+      workerConcurrency: 1,
     },
   });
 }

@@ -131,6 +131,7 @@ const adminFields: Record<string, string> = {
   imagePixels: "Image pixels",
   cleanupDays: "Cleanup days",
   responsivenessRecording: "Responsiveness recording",
+  workerConcurrency: "Worker concurrency",
   mcp: "MCP transport limits",
   execution: "Execution evidence",
   rawLogRetentionDays: "Raw log retention (days)",
