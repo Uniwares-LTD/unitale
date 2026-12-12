@@ -1188,3 +1188,16 @@ All three numbers are settings.
   one owner sitting and a decided go/no-go pass rule. The plan gained start rules, branch
   names and reading lists for medium-capability agents. The owner then granted
   all eleven standing approvals. No implementation has started.
+- 2026-12-12, checkpoint 0 (branch `task/64-cp0-probe`, not yet reviewed, no PR yet):
+  the Dify scripts are committed under `scripts/dify/` with one shared helper; the
+  loop probe ran on staging Dify (20 runs per branch, 2 stops, 1 resync); results in
+  [response-times.md](response-times.md#loop-probe-2026-12-12) and
+  [docs/mcp.md](../../mcp.md#add-and-update-tools). Routing on the tool variable, the
+  child search by marker, the catalog refresh and the workflow tool resync all work
+  through the API, so the owner sitting has no Dify steps. **Finding:** a question's
+  resume takes 2.48 s median and 8.83 s worst, so the derived answer-inside-a-Run round
+  is about 5.4 s against row 2's 5 s worst, and rows 2-4 miss their typical targets.
+  Removing nodes cannot recover the resume time, so the decided response is a halt:
+  the owner decides on row 2 before checkpoints 3, 4, 6 and 7. Checkpoints 1, 2a and 2b
+  continue. Remaining for checkpoint 0's done rule: two clean reviews, the checks and
+  the PR.

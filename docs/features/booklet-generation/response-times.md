@@ -411,6 +411,70 @@ secret variable.
 - Create the app or update its draft: `node scripts/dify-transport-probe.mjs --create`
 - Run it N times and print medians: `node scripts/dify-transport-probe.mjs --run 30`
 
+## Loop probe (2026-12-12)
+
+Checkpoint 0 of the [plan](responsiveness-plan.md#0-probe-on-staging-dify). Two staging
+Dify apps, "Unitale loop probe [staging]" and its child "Unitale loop probe child
+[staging]", built by `node scripts/dify/loop-probe.mjs --create`. The parent is a
+skeleton of the 0.4.0 loop: `turn` → `exchange` (the read-only `get_server_info_v1`
+MCP tool) → `route` (if-else on the tool's top-level `catalogVersion` variable) → one
+branch → `store`. No model calls and no booklet data. Draft runs through the console
+API, 20 runs of two iterations per branch; times are event receipt times on the
+operator's machine, median and maximum of the second iteration.
+
+| Measure                                                              | Median | Max    | Command                     |
+| -------------------------------------------------------------------- | ------ | ------ | --------------------------- |
+| Iteration, pass-through branch (store to store)                      | 1.15 s | 1.31 s | `--run pass 20`             |
+| Iteration, child branch                                              | 1.79 s | 2.24 s | `--run child 20`            |
+| Iteration, question branch, without the time the question stood open | 1.59 s | 2.07 s | `--run ask 20`              |
+| MCP tool node (`exchange`), near-zero app time                       | 0.82 s | 1.06 s | all branches                |
+| `turn`, `route` and `store` together (iteration minus the exchange)  | 0.33 s | 0.36 s | `--run pass 20`             |
+| Child tool node, child doing no work                                 | 0.62 s | 0.82 s | `--run child 20`            |
+| Child workflow start-up (tool node minus the child run's own time)   | 0.12 s | 0.23 s | `--run child 20`            |
+| Question: form submitted to the next node's start                    | 2.48 s | 8.83 s | `--run ask 20` (38 answers) |
+| of which the submit call returns                                     | 0.75 s | 2.70 s | `--run ask 20`              |
+
+- **Routing.** The if-else routes on the MCP tool's top-level variable, with no code
+  node; all 60 runs took the intended branch.
+- **Question resume.** Not instant: about 1.7 s passes after the submit call returns
+  before the next node starts, and one answer in 40 took over 8 s. A reconnect to the
+  run's events (`include_state_snapshot=true`) made just after the submit can still
+  report the old pause with the answered form; a follower must skip a pause whose form
+  it already answered (`continue_on_pause=true` keeps the stream open past it).
+- **Stop with a running child** (`--stop 2`): the parent run ends `stopped`; its
+  child node is recorded `failed` with "Aborted: User requested stop" at once and
+  stays so. The child run carries on and `succeeded` 7-12 s after the stop, with
+  0 tokens. It is found by listing the child app's runs with
+  `triggered_from=debugging` (it inherits the parent's trigger type) and matching the
+  marker in each run's inputs.
+- **Node start time.** `node_started` carries `created_at`, Dify's start time in whole
+  seconds. Staging Dify's clock was about 5 s ahead of the operator's machine. A
+  reconnect with `include_state_snapshot=true` repeats the running child's
+  `node_started` with the same execution ID and `created_at`.
+- **Catalog refresh and workflow tool resync** both have console API calls; see
+  [MCP guidance](../../mcp.md#add-and-update-tools).
+
+### Derived rows recomputed with the probe figures
+
+Same method as [Budgets inside the targets](#budgets-inside-the-targets), faster model,
+MCP nodes, model and specialist work excluded: 1 s per decision, 0.3 s app time plus
+0.82 s transport per exchange, 0.33 s of loop nodes per iteration, 0.62 s per child
+call, 0.3 s Run start, 0.5 s delivery; an answer inside a Run resumes in 2.48 s
+(8.83 s worst) instead of 0.3 s.
+
+| Case                                    | Before the probe | With the probe figures | Target typical / worst |
+| --------------------------------------- | ---------------- | ---------------------- | ---------------------- |
+| Conversation round, answer inside a Run | 3.2 s            | about 5.4 s            | 3.5 s / 5 s            |
+| Conversation round that starts a Run    | 4.1 s            | about 4.4 s            | 4.1 s / 5 s (accepted) |
+| Text step, review passes                | 5.3 s            | about 7.4 s            | 5.5 s / 8 s            |
+| Image step, one check, Prepare included | 6.4 s            | about 9.5 s            | 6.5 s / 10 s           |
+
+The typical targets of rows 2-4 are missed; the question resume alone puts the
+answer-inside-a-Run round over its worst time. These figures were measured from the
+operator's machine over the internet, so the app's worker, next to Dify, may see a
+shorter submit call. The plan's [decided response](responsiveness-plan.md#if-a-figure-misses)
+applies; see its Verified progress for the outcome.
+
 ## For planning
 
 Found by the review; the [implementation plan](responsiveness-plan.md) settles each.
@@ -419,7 +483,7 @@ Found by the review; the [implementation plan](responsiveness-plan.md) settles e
   - parallel branches inside a loop;
   - only if the D17 alternative is taken: routing on an HTTP reply without a code node,
     and the HTTP node time limit, body size and failure branch;
-  - Human Input resume time;
+  - Human Input resume time (measured by the loop probe: 2.48 s median, 8.83 s worst);
   - whether paused time counts toward Dify's 1,200 s Run limit.
 - **Permissive image review (D15).** The Quality Reviewer's image criteria separate
   blocking errors from recorded limitations; the plan names the blocking ones.

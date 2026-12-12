@@ -255,6 +255,24 @@ To add a read-only `get_catalog_item_v1` tool:
 5. Deploy, refresh Dify's catalog, then add/update affected workflow nodes and
    publish. Discovery refresh does not rewrite workflows or enable agent tools.
 
+On staging both Dify steps have console API calls (Dify 1.17.1, found by the #64 loop
+probe on 2026-12-12), so neither needs the Dify UI:
+
+- **Refresh the catalog:** `node scripts/dify/refresh-mcp.mjs --apply` calls
+  `GET /console/api/workspaces/current/tool-provider/mcp/update/<provider UUID>` and
+  prints the tools added, removed and changed. The UUID is listed by
+  `/workspaces/current/tool-providers?type=mcp`; the MCP-only list shows the server
+  identifier in its place. Without `--apply` it only lists the tools.
+- **Bring a workflow tool back in step** after its child app gained or lost an input
+  and was published (Dify then reports the tool `synced: false`):
+  `node scripts/dify/publish-specialists.mjs <service>` publishes the specialist and
+  re-saves its tool through `POST /workspaces/current/tool-provider/workflow/update`
+  with its current parameters, until it reports `synced: true`.
+
+The other staging Dify scripts are in `scripts/dify/`: `sync-draft.mjs` (Manager
+draft), `sync-specialist.mjs`, `decide-replay.mjs` and `loop-probe.mjs`. They read
+the management key from `~/.config/unitale/unitale/staging` and print no key.
+
 Keep compatible additions under the same tool name. For required parameter
 changes, renamed fields, or incompatible result/behavior changes, add a `_v2`
 tool and retain `_v1` until consumers migrate. Roll back by restoring the earlier
