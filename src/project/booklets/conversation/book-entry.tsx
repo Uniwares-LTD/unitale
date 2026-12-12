@@ -11,6 +11,14 @@ import { Notice, SubmitButton } from "@/components/page-patterns";
 import { useLeaveGuard } from "@/components/leave-guard";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Field,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+  FieldTitle,
+} from "@/components/ui/field";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Composer } from "@/project/components/conversation/composer";
 import { InspirationList } from "@/project/components/conversation/inspiration-list";
@@ -67,6 +75,8 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
   const [idea, setIdea] = useState("");
   const [consent, setConsent] = useState(false);
   const [entry, setEntry] = useState<BookletEntry | null>(null);
+  // #126: the size the person picked (null: the admin default).
+  const [chosen, setChosen] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -108,8 +118,14 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
     if (consent && !entry && !pendingStart) loadEntry();
   }, [consent, entry, pendingStart]);
   // Back from buying credits in the other tab: show the new balance.
-  const short =
-    !!entry?.package && entry.package.credits > entry.availableCredits;
+  // #126: the picked size, else the admin default, else the first on sale.
+  const sizes = entry?.packages ?? [];
+  const pack =
+    sizes.find((p) => p.catalogId === chosen) ??
+    entry?.package ??
+    sizes[0] ??
+    null;
+  const short = !!pack && pack.credits > (entry?.availableCredits ?? 0);
   useEffect(() => {
     if (!consent || !short) return;
     const onVisible = () => {
@@ -158,7 +174,6 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
 
   async function start() {
     if (!storageKey || submitting.current) return;
-    const pack = entry?.package;
     let request = pendingStart;
     if (!request) {
       if (!pack) return;
@@ -229,7 +244,6 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
     }
   }
 
-  const pack = entry?.package ?? null;
   const missing = pack ? pack.credits - (entry?.availableCredits ?? 0) : 0;
   const recovering = pendingStart && (!entry || problem !== null);
   // Same condition under which the card shows "Start my book".
@@ -368,6 +382,40 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
             {entry && !pack && (
               <Notice tone="warning" title={t("m391e8b97689b")} />
             )}
+            {pack && sizes.length > 1 && (
+              // #126: one option per size on sale; with one size, no choice.
+              <FieldSet>
+                <FieldLegend variant="label">{t("m89e433e3bc8c")}</FieldLegend>
+                <RadioGroup
+                  value={pack.catalogId}
+                  onValueChange={(value) => {
+                    setChosen(value);
+                    setProblem(null);
+                  }}
+                  disabled={starting}
+                >
+                  {sizes.map((size) => (
+                    <FieldLabel
+                      key={size.catalogId}
+                      htmlFor={`book-size-${size.catalogId}`}
+                    >
+                      <Field orientation="horizontal">
+                        <FieldTitle>
+                          {t("m84301879d7e1", { pages: size.storyPages })}
+                        </FieldTitle>
+                        <span className="text-supporting text-muted-foreground">
+                          {t("me2eaabf3783d", { credits: size.credits })}
+                        </span>
+                        <RadioGroupItem
+                          id={`book-size-${size.catalogId}`}
+                          value={size.catalogId}
+                        />
+                      </Field>
+                    </FieldLabel>
+                  ))}
+                </RadioGroup>
+              </FieldSet>
+            )}
             {pack && (
               <>
                 <div>
@@ -382,6 +430,18 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
                       available: entry!.availableCredits,
                     })}
                   </p>
+                  {sizes.length > 1 && (
+                    // #126: what the balance buys at the picked size.
+                    <p className="text-supporting text-muted-foreground">
+                      {missing > 0
+                        ? t("ma6bb74d189be", { missing })
+                        : t("m8dafde97ea4c", {
+                            count: Math.floor(
+                              entry!.availableCredits / pack.credits,
+                            ),
+                          })}
+                    </p>
+                  )}
                 </div>
                 {problem && (
                   <Notice
