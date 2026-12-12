@@ -228,7 +228,8 @@ function agentEntry(meta, { shared = false, pilot = false, rules = [] } = {}) {
     'Return a missing baseline to the parent before reviewing.'
   ].join('\n') : `Follow the canonical role [${meta.name}](../../.agents/agents/${meta.name}.md).`;
   const text = `---\nname: ${meta.name}\ndescription: ${JSON.stringify(meta.description)}\n${model}tools: Read, Grep, Glob, Bash\n---\n\n${route}\nStay read-only: run only inspection commands; never edit files, commit, push, comment or\nchange issues or project metadata. This reference grants no permissions or authority.\n` +
-    (rules.length ? `\nRules copied from "Session and token economy" in \`${routingGuide}\`:\n\n${rules.join('\n')}\n` : '');
+    // The blank line after the list keeps the managed marker stable under Markdown formatters.
+    (rules.length ? `\nRules copied from "Session and token economy" in \`${routingGuide}\`:\n\n${rules.join('\n')}\n\n` : '');
   return text + `<!-- handbook-managed:${sha(text)} -->\n`;
 }
 
