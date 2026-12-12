@@ -155,6 +155,7 @@ Call `capabilities.list` for the inputs each capability accepts.
 | Artifacts         | `artifact.search`, `artifact.get`, `artifact.revisions`, `artifact.content`*               |
 | Notifications     | `notifications.search`, `notifications.get`                                                |
 | AI administration | `orchestrator.search`, `orchestrator.get`, `persona.search`, `persona.get`, `settings.get` |
+| Booklets          | `responsiveness.report`, `booklets.inspect`                                                |
 
 \* Content capability: requires an exact ID.
 
@@ -164,6 +165,24 @@ These bounded projections exclude image bytes, object-store locations and lease
 tokens. `resultMetadataTruncated` reports incomplete asset/application metadata;
 individual product reference lists also report truncation. This distinguishes a
 completed workflow from a completed save that did not attach the expected images.
+
+`responsiveness.report {from, to}` (dates, at most 31 days) reads the booklet
+round timings of [issue 64](features/booklet-generation/response-times.md). By row it
+gives the rounds, the median and worst time (the 95th percentile; the maximum below
+20 rounds), the target, the rounds over the typical target and the IDs of rounds over
+the worst time. Rounds that start a Run and cold rounds (the first after a release
+change or 10 idle minutes) form their own groups. It also gives how often a booklet
+context waited for a child's result and the longest wait, the rounds not yet built or
+that failed to build, and up to 500 rounds with their segments, decisions, exchanges,
+turns and node executions. The worker writes the previous UTC day's summary as a
+`responsiveness-daily` runtime record, readable through `reports.search`.
+
+`booklets.inspect {productionId?}` reads booklet configuration without content: each
+booklet Manager's workflow revision, the retry defaults of its policies, and the text
+and image AI modes. With a production ID it adds the production's lifecycle state and
+retry policy; its work rows grouped by status and failure reason and listed (at most 200) with whether each has a usage record and how many references went as stored
+files or as URLs; its usage record and ledger entry counts; and its settlement state
+(the order, charges, consumption workflows and Run statuses).
 
 Readers live in `src/lib/server/diagnostics` and use dedicated projections. They do
 not call helpers that write as a side effect: `readSettings` seeds defaults, credit

@@ -280,6 +280,22 @@ evidence, so it can never look like an observed provider result. Existing work,
 assessment, revision and asset shapes are unchanged. The example and both diagrams
 include the new row.
 
+Issue 64 checkpoint 1 adds `responsivenessRounds` and the index-only migration
+`booklets:0007-responsiveness`. The book page times each conversation round on its
+own clock and reports it in the background: a random round ID, row 2, the action
+(`reply` or `continue`), the outcome (`turn`, `finish` or `stopped`) and the duration.
+The rounds route keeps it only for the production's owner and while
+`runs.responsivenessRecording` is on. The AI worker later adds `builtAt` and a
+`summary` built from the round's window of existing records: whether a booklet Run
+was created in it, run events (`nodes`), booklet `mcp-tool` runtime records
+(`exchanges`, `turns`, the app time and the child-result fallback) and Manager
+`reason` work rows (`decisions`). A round that cannot be built keeps
+`summary: null`. Rows hold identifiers, counts and durations only, expire after 30
+days, and are never run stage events or usage records. The same migration adds a
+partial `runtimeLogs` index on `productionId` and `timestamp`; booklet `mcp-tool`
+runtime records now carry optional `runId`, `productionId` and `turn`. The JSON
+example and the complete diagram include the round; the core diagram does not.
+
 ## Outcome
 
 The accepted model uses a **production document with an embedded content index**.

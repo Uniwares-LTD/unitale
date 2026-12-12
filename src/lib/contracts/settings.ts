@@ -83,6 +83,8 @@ export const baseSettingsSchema = z
         .max(8 * 1024 * 1024),
       imagePixels: z.number().int().min(1024).max(16_000_000),
       cleanupDays: z.number().int().min(1).max(3650),
+      // Background timing summaries of booklet rounds; never on the reply path (#64).
+      responsivenessRecording: z.boolean().default(true),
     }),
   })
   .superRefine((value, ctx) => {

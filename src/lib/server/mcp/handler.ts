@@ -23,6 +23,9 @@ type Event = {
   toolName?: string;
   outcome: string;
   phases?: Record<string, number>;
+  runId?: string;
+  productionId?: string;
+  turn?: number;
 };
 type Options = {
   config: McpConfig;
@@ -132,6 +135,9 @@ export async function handleMcp(
         // Per-phase timings: a phase missing from a timed-out call had not finished (#64).
         const phases: Record<string, number> = {};
         let phasesAtTimeout: Record<string, number> | undefined;
+        // The Run, production and turn this call served, for responsiveness rounds (#64).
+        const noted: { runId?: string; productionId?: string; turn?: number } =
+          {};
         try {
           if (!client.permissions.includes(tool.permission)) throw new Error();
           const result = await Promise.race([
@@ -150,6 +156,7 @@ export async function handleMcp(
                     phases.authorize = performance.now() - authorizeStarted;
                   })
                 : undefined;
+              if (ownedRun?.runId) noted.runId = ownedRun.runId;
               signal.throwIfAborted();
               const runStarted = performance.now();
               const output = await tool.run(parsed, {
@@ -160,6 +167,11 @@ export async function handleMcp(
                 signal,
                 phase: (name, ms) => {
                   phases[name] = (phases[name] ?? 0) + ms;
+                },
+                note: (fields) => {
+                  if (fields.productionId)
+                    noted.productionId = fields.productionId;
+                  if (fields.turn !== undefined) noted.turn = fields.turn;
                 },
               });
               phases.run = performance.now() - runStarted;
@@ -241,6 +253,7 @@ export async function handleMcp(
             toolName: tool.name,
             outcome,
             phases: phasesAtTimeout ?? phases,
+            ...noted,
           });
         }
       },

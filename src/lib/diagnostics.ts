@@ -13,6 +13,7 @@ export const events = [
   "ai-maintenance",
   "mcp-request",
   "mcp-tool",
+  "responsiveness-daily",
   "server-error",
   "request-cancelled",
   "browser-error",

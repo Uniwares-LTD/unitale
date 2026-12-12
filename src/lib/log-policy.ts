@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { safeRecord, type DiagnosticEvent } from "./diagnostics";
 
 export function runtimeRecord(event: DiagnosticEvent, input: unknown = {}) {
@@ -17,6 +18,7 @@ export function runtimeRecord(event: DiagnosticEvent, input: unknown = {}) {
     ...(event === "mcp-request" || event === "mcp-tool"
       ? safeMcpFields(fields)
       : {}),
+    ...(event === "responsiveness-daily" ? safeDaily(fields.daily) : {}),
     severity:
       safe.status !== undefined && safe.status >= 500
         ? ("error" as const)
@@ -40,6 +42,32 @@ export function requestErrorOutcome(
 }
 export type RuntimeRecord = ReturnType<typeof runtimeRecord>;
 
+const ms = z.number().int().nonnegative().max(86_400_000).nullable();
+// The daily responsiveness summary (#64): counts, durations and round IDs only.
+const dailySchema = z.strictObject({
+  day: z.iso.date(),
+  rows: z
+    .array(
+      z.strictObject({
+        row: z.number().int().min(1).max(9),
+        startsRun: z.boolean(),
+        cold: z.boolean(),
+        rounds: z.number().int().nonnegative(),
+        typicalMs: ms,
+        worstMs: ms,
+        overTypical: z.number().int().nonnegative().nullable(),
+        overWorst: z.array(z.uuid()).max(500).nullable(),
+      }),
+    )
+    .max(40),
+  failed: z.number().int().nonnegative(),
+});
+export type DailyResponsiveness = z.infer<typeof dailySchema>;
+function safeDaily(value: unknown): { daily?: DailyResponsiveness } {
+  const parsed = dailySchema.safeParse(value);
+  return parsed.success ? { daily: parsed.data } : {};
+}
+
 function safeMcpFields(fields: Record<string, unknown>) {
   const identifier = (value: unknown) =>
     typeof value === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(value)
@@ -58,6 +86,22 @@ function safeMcpFields(fields: Record<string, unknown>) {
       ? { outcome: String(fields.outcome) }
       : {}),
     ...mcpPhases(fields.phases),
+    // The Run, booklet production and Manager turn a tool call served (#64).
+    ...(typeof fields.runId === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      fields.runId,
+    )
+      ? { runId: fields.runId.toLowerCase() }
+      : {}),
+    ...(typeof fields.productionId === "string" &&
+    /^[a-f0-9]{64}$/.test(fields.productionId)
+      ? { productionId: fields.productionId }
+      : {}),
+    ...(Number.isSafeInteger(fields.turn) &&
+    (fields.turn as number) >= 0 &&
+    (fields.turn as number) <= 100_000
+      ? { turn: fields.turn as number }
+      : {}),
   };
 }
 

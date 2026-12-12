@@ -57,6 +57,7 @@ import {
 import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
 import { BookChangeDock } from "./change-dock";
+import { useRoundTiming } from "./round-timing";
 import Link from "next/link";
 import { Library } from "lucide-react";
 
@@ -125,6 +126,7 @@ export function BookConversation({
     completed: initial.completed,
   });
   const refreshing = useRef<Promise<BookletConversation | null> | null>(null);
+  const timing = useRoundTiming(initial.productionId);
   useLeaveGuard({
     dirty: !!draft.trim() || Object.keys(reviewDrafts).length > 0,
   });
@@ -357,6 +359,16 @@ export function BookConversation({
         if (completed) setCompletionReady(true);
       });
   }, [data.turns.length, working, count, data.completed, revealing]);
+  // Background round timing (#64): reports once the round's result is on the page.
+  const lastStatus = last?.status;
+  useLayoutEffect(() => {
+    timing.observe({
+      turns: data.turns.length,
+      ready: lastStatus !== "preparing",
+      completed: data.completed,
+      stopped: paused,
+    });
+  }, [timing, data.turns.length, lastStatus, data.completed, paused]);
 
   // A reply sent while offline goes by itself once the connection returns;
   // its per-turn key makes a resend safe if the first one did arrive.
@@ -379,6 +391,7 @@ export function BookConversation({
   }, [offline]);
 
   async function sendReply(turn: Turn, reply: BookletReply) {
+    timing.start("reply", data.turns.length);
     setSending(true);
     try {
       const result = await api(
@@ -413,6 +426,7 @@ export function BookConversation({
     } catch (error) {
       const code = error instanceof ApiError ? error.code : "";
       if (code === "BOOKLET_CONFLICT" || code === "DECISION_UNAVAILABLE") {
+        timing.cancel();
         await refresh();
         return "changed" as const;
       }
@@ -424,8 +438,10 @@ export function BookConversation({
           "BOOKLET_REPLY_INVALID",
           "RATE_LIMITED",
         ].includes(code)
-      )
+      ) {
+        timing.cancel();
         return "failed" as const;
+      }
       pendingReply.current = { turn, reply };
       setUnconfirmed(true);
       setRetryAvailable(false);
@@ -438,6 +454,7 @@ export function BookConversation({
   // After expiry the typed text restarts the agent, which reads it as the
   // answer (one key per expired question, reused on retry).
   async function sendLate(turn: Turn, text: string) {
+    timing.start("continue", data.turns.length);
     setSending(true);
     try {
       await api(
@@ -459,6 +476,7 @@ export function BookConversation({
       await refresh();
       return null;
     } catch (error) {
+      timing.cancel();
       await refresh();
       return error instanceof ApiError && error.code === "BOOKLET_CONFLICT"
         ? ("changed" as const)

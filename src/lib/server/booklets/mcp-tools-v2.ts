@@ -55,6 +55,7 @@ type Scope = {
   signal: AbortSignal;
   secret: string;
   phase: NonNullable<ToolContext["phase"]>;
+  note: NonNullable<ToolContext["note"]>;
 };
 
 /** Argument paths and fixed messages of a refused shape, never values. */
@@ -149,8 +150,10 @@ export function createBookletMcpToolsV2(
       )
         throw bookletMissing();
       context.signal.throwIfAborted();
+      context.note?.({ productionId: production._id });
       return { db, job, production, actor, signal: context.signal, secret,
-        phase: context.phase ?? (() => undefined) };
+        phase: context.phase ?? (() => undefined),
+        note: context.note ?? (() => undefined) };
     }).finally(() => context.phase?.("scope", performance.now() - started));
   }
   async function mutation(
@@ -604,6 +607,8 @@ export function createBookletMcpToolsV2(
         }
         lap("review");
         const workAttempts = await bookletWorkUsageV2(s.db, s.production);
+        // The Manager turns recorded when this context was read (#64).
+        s.note({ turn: workAttempts.managerTurns });
         lap("usage");
         const costs = await bookletNativeCostsV2(s.db, s.production);
         lap("costs");

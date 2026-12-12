@@ -1333,11 +1333,15 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         assert.equal(getUser.mock.callCount() - accountChecks, 1);
         // Each context section reports its time, so a timed-out call shows the section still running.
         const phaseNames: string[] = [];
+        const noted: { productionId?: string; turn?: number }[] = [];
         const contextTool = bookletMcpToolsV2.find((tool) => tool.name === "booklet_context_v2")!;
         await contextTool.run({ runContext: v2Token, request: "{}" }, {
           clientId: "fixture", appName: "fixture", requestId: "phase-check", signal: new AbortController().signal,
           phase: (name, ms) => { assert.ok(ms >= 0); phaseNames.push(name); },
+          note: (fields) => { noted.push(fields); },
         });
+        // The call's runtime record names its production and Manager turn (#64).
+        assert.deepEqual(noted, [{ productionId: production._id }, { turn: 0 }]);
         // suiteRead and boundsEvents are parts of suite and bounds, recorded first.
         assert.deepEqual(phaseNames, ["scope", "suiteRead", "suite", "facts", "preflight", "corrections", "review", "usage", "costs", "boundsEvents", "bounds"]);
         assert.equal(facts.productionId, production._id);

@@ -13,6 +13,12 @@ Status for #64:
   the worker stopped; the derived node counts 5, 15 and 20.
 - **Built so far:** the per-call timing records, the transport probe, and the
   [loop probe](#loop-probe-2026-12-12) with the staging Dify scripts in `scripts/dify/`.
+  Checkpoint 1 adds round timing (R9, S10, S11): the book page times each
+  conversation round and reports it in the background, the AI worker summarizes it from
+  the app's records, and the diagnostics capability `responsiveness.report` and a
+  daily `responsiveness-daily` runtime record report it. The page reports with a
+  `keepalive` fetch, not `navigator.sendBeacon`, because a beacon cannot carry the
+  CSRF header every app write requires.
 
 ## Outcome
 
