@@ -1234,3 +1234,13 @@ All three numbers are settings.
   `node --check`, Prettier and `check:docs` on every later commit. Three review rounds;
   round 3 found nothing blocking. Its remaining items open checkpoint 1. Next:
   `task/64-cp1-measurement`.
+- 2026-12-12, checkpoint 1 done: branch `task/64-cp1-measurement`, PR #131 (stacked on
+  #130), reviewed head `7553262`. Checks on `7553262`: `tsc`, eslint on the changed
+  files, `check:docs`, and the booklet-compat, booklet-mcp, diagnostics and
+  responsiveness suites (132 of 132); mcp, migrations and server-extensions passed on
+  `47c5f9a`. Two review rounds; neither found anything blocking. The probe's question
+  branch re-run confirms the resume figures (2.60 s median, 8.27 s worst timed answer).
+  Run `09d3d823`'s 84 s came from a reconnected stream held to its 120 s deadline; 2a
+  now removes it. Left for 2a's first commit: guard the page's timing calls, skip
+  empty daily records, back off after a failed daily report, and note that the report
+  shares the per-account mutation limit. Next: `task/64-cp2a-worker`.
