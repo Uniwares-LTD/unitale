@@ -1014,3 +1014,37 @@ test("after the finish a reconnected stream stops reading once it is silent", as
     Object.assign(streamTiming, timing);
   }
 });
+
+test("a pause that names no form is new only after a new question in the same stream", async () => {
+  const bare = envelope("workflow_paused", {});
+  const details = { count: 0 };
+  // Naming no form after an answered one: a repeat; the resumed nodes follow.
+  const observed: ProviderEvent[] = [];
+  const resumed = await reconnecting(
+    () =>
+      sse(
+        started,
+        form("form-a"),
+        bare,
+        node("node_finished", "store-2"),
+        envelope("workflow_finished", detail),
+      ),
+    "succeeded",
+    details,
+  ).stream!(runId, input.user, collect(observed), undefined, {
+    answered: answeredA,
+  });
+  assert.equal(details.count, 0);
+  assert.equal(resumed.kind === "ok" && resumed.value.status, "succeeded");
+  assert.ok(observed.some((e) => e.type === "stage" && e.id === "store-2"));
+  // Naming no form after a new question: the new pause ends the stream.
+  const paused = await reconnecting(
+    () => sse(started, form("form-b"), bare, node("node_finished", "late")),
+    "paused",
+    details,
+  ).stream!(runId, input.user, async () => undefined, undefined, {
+    answered: answeredA,
+  });
+  assert.equal(details.count, 1);
+  assert.equal(paused.kind === "ok" && paused.value.status, "paused");
+});

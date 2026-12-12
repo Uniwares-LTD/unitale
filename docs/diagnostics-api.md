@@ -171,7 +171,8 @@ round timings of [issue 64](features/booklet-generation/response-times.md). By r
 gives the rounds, the median and worst time (the 95th percentile; the maximum below
 20 rounds), the target, the rounds over the typical target and the IDs of rounds over
 the worst time (at most 100 IDs; `overWorstCount` is complete). Rounds that answer
-inside an active Run have no worst target, so both are `null` for them. Rounds that start a
+inside an active Run have no worst target, so `target.worstMs`, `overWorstCount` and
+`overWorst` are `null` for them; their measured worst time is still given. Rounds that start a
 Run, cold rounds (the first of any account after a release change or 10 idle minutes)
 and rounds that ended in a stop (no target) form their own groups. It also gives how
 often a booklet context waited for a child's result and the longest wait, the rounds

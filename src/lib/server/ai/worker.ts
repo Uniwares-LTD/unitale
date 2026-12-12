@@ -63,8 +63,13 @@ export type AiWorkerDependencies = {
 /** Stage events wait this long to be written together with later ones (#64). */
 const STAGE_BATCH_MS = 250;
 const STAGE_BATCH_SIZE = 50;
-/** A stream that ends on a running run reconnects at once, at most once a second. */
+/**
+ * A stream that followed a running run and ended reconnects at once, at most once a
+ * second. One that ended within `QUICK_END_MS` waits that long instead, so a run
+ * Dify never resumes is polled every 2 s, not every second.
+ */
 const RECONNECT_FLOOR_MS = 1000;
+const QUICK_END_MS = 2000;
 
 const nodeKey = (node: ProviderNodeObservation) =>
   `${node.id}:${node.retryIndex ?? 0}`;
@@ -80,7 +85,10 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
   const recorded = new Set<string>();
   // Stage events are written in batches; anything else first writes the batch, so
   // events keep their order.
-  let stages: Extract<ProviderEvent, { type: "stage" }>[] = [];
+  // Each keeps its arrival time, strictly increasing, so history keeps their order.
+  let stages: { event: Extract<ProviderEvent, { type: "stage" }>; at: Date }[] =
+    [];
+  let lastStageAt = 0;
   let stageTimer: ReturnType<typeof setTimeout> | undefined;
   let stageWrite: Promise<void> = Promise.resolve();
   let stageFailure: unknown;
@@ -107,7 +115,8 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
   async function observe(event: ProviderEvent) {
     if (stageFailure) throw stageFailure;
     if (event.type === "stage") {
-      stages.push(event);
+      lastStageAt = Math.max(now().getTime(), lastStageAt + 1);
+      stages.push({ event, at: new Date(lastStageAt) });
       if (stages.length >= STAGE_BATCH_SIZE) await flushStages();
       else stageTimer ??= setTimeout(() => void writeStages(), STAGE_BATCH_MS);
       return;
@@ -120,11 +129,25 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       recorded.add(nodeKey(event.node));
     if (event.type === "decision" && deps.storeForm && provider?.form)
       try {
-        await deps.storeForm(
-          job!,
-          decisionId(job!._id, event.nodeId, event.token),
-          await provider.form(event.token),
-        );
+        const id = decisionId(job!._id, event.nodeId, event.token);
+        // Internal waits the app answers itself need no form.
+        if (
+          await db
+            .collection<{ _id: string }>("runDecisions")
+            .findOne(
+              {
+                _id: id,
+                applicationWait: { $ne: true },
+                form: { $exists: false },
+              },
+              { projection: { _id: 1 } },
+            )
+        )
+          await deps.storeForm(
+            job!,
+            id,
+            await provider.form(event.token, deps.signal),
+          );
       } catch {
         // The question's first read fetches the form instead.
       }
@@ -211,9 +234,12 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       if (eligibleAt && !Number.isFinite(eligibleAt.getTime()))
         throw new Error("Invalid application wait eligibility");
       // A stream that ended while the run still runs reconnects at once (#64).
+      const followed = Date.now() - claimedAt;
       const wait =
         execution.status === "running" && streamed
-          ? Math.max(0, claimedAt + RECONNECT_FLOOR_MS - Date.now())
+          ? followed < QUICK_END_MS
+            ? QUICK_END_MS
+            : Math.max(0, RECONNECT_FLOOR_MS - followed)
           : (job.run?.pollSeconds ?? 5) * 1000;
       await patchAiJob(
         db,

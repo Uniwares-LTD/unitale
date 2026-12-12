@@ -203,7 +203,8 @@ export function createDifyRequest(
  * How long a reconnected stream may stay silent (#64). After `workflow_finished` it
  * stops reading once no event came for `finishedIdleMs`, so resumed nodes that follow
  * the snapshot are still kept. Before it, a silence of `reconnectIdleMs` reads the run
- * detail and ends the stream when the run has ended. Tests shorten both.
+ * detail and ends the stream when the run has ended. A fresh stream (a new run) is
+ * read to its end as before. Tests shorten both.
  */
 export const streamTiming = { reconnectIdleMs: 5000, finishedIdleMs: 2000 };
 
@@ -266,10 +267,14 @@ export function createDifyWorkflow(
         options?.answered,
       ).start({ user, inputs: {} }, observe, signal);
     },
-    async form(token) {
+    async form(token, signal) {
       if (!/^[A-Za-z0-9_-]{1,256}$/.test(token))
         throw new Error("Invalid form token.");
-      const response = await request(`/form/human_input/${token}`, undefined);
+      const response = await request(
+        `/form/human_input/${token}`,
+        undefined,
+        signal,
+      );
       if (!response.ok) {
         await response.body?.cancel();
         throw new Error("Form unavailable.");

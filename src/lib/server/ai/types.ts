@@ -99,7 +99,7 @@ export interface WorkflowProvider {
       answered?: (token: string) => Promise<boolean>;
     },
   ): Promise<ProviderOutcome<ProviderExecution>>;
-  form?(token: string): Promise<unknown>;
+  form?(token: string, signal?: AbortSignal): Promise<unknown>;
   submit?(
     token: string,
     user: string,

@@ -290,8 +290,9 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
         const job = (await aiJobs(db).findOne({ _id: id }))!;
         assert.equal(job.status, "running");
         assert.equal(job.lease, null);
-        // Not after pollSeconds (5 s): within the one-second reconnect floor.
-        assert.ok(job.nextAttemptAt.getTime() <= start.getTime() + 1000);
+        // Not after pollSeconds (5 s). This stream ended at once, so it waits 2 s; one
+        // that followed the run longer reconnects within a second of its claim.
+        assert.equal(job.nextAttemptAt.getTime(), start.getTime() + 2000);
       },
     );
 
@@ -351,6 +352,29 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
       }
     });
 
+    await t.test(
+      "a wake while a slot looked for work is not missed",
+      async () => {
+        const db = await fixture();
+        const stop = new AbortController();
+        const wake = createJobWake(db, stop.signal, 10_000);
+        try {
+          await delay(500);
+          const since = wake.generation();
+          await createAiJob(db, actor, "missed-wake", runRequest, start);
+          // The change arrives before the slot waits; the wait returns at once.
+          for (let i = 0; i < 50 && wake.generation() === since; i++)
+            await delay(50);
+          const started = performance.now();
+          await wake.wait(since);
+          assert.ok(performance.now() - started < 100);
+        } finally {
+          stop.abort();
+          await wake.close();
+        }
+      },
+    );
+
     await t.test("without a wake the poll still ends the wait", async () => {
       const db = await fixture();
       const stop = new AbortController();
@@ -385,11 +409,15 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
               );
           let active = 0;
           let most = 0;
+          // A clock that moves on every read, as a real one does.
+          let tick = 0;
           const deps: AiWorkerDependencies = {
             ...base,
+            now: () => new Date(start.getTime() + tick++),
             provider: (job) => ({
               async start(_input, observe) {
                 const runId = uuidOf(job._id);
+                const logical = job.run!.logicalId;
                 active++;
                 most = Math.max(most, active);
                 try {
@@ -399,9 +427,25 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
                     taskId: uuidOf(`${job._id}:task`),
                   });
                   await observe(stage("draft", "running"));
-                  await delay(40);
                   await observe(stage("draft", "succeeded"));
-                  return { kind: "ok", value: execution(runId, "succeeded") };
+                  // One job asks a question, one fails.
+                  if (logical === "second-b")
+                    await observe({
+                      type: "decision",
+                      nodeId: "question",
+                      title: "Question",
+                      token: "token",
+                    });
+                  await delay(40);
+                  await observe(stage("store", "running"));
+                  await observe(stage("store", "succeeded"));
+                  return {
+                    kind: "ok",
+                    value: execution(
+                      runId,
+                      logical === "third-b" ? "failed" : "succeeded",
+                    ),
+                  };
                 } finally {
                   active--;
                 }
@@ -430,8 +474,24 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
         }
         const uuid =
           /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+        // Times differ between the two drains; the order of each job's events must not.
         const normalize = (value: unknown) =>
-          JSON.stringify(value).replace(uuid, "<uuid>");
+          JSON.stringify(value, (key, field) =>
+            key === "timestamp" || key.endsWith("At") ? undefined : field,
+          ).replace(uuid, "<uuid>");
+        async function history(db: Db) {
+          const events = await db
+            .collection("runEvents")
+            .find()
+            .sort({ timestamp: 1, _id: 1 })
+            .toArray();
+          const byRun: Record<string, string[]> = {};
+          for (const e of events)
+            (byRun[e.logicalId] ??= []).push(
+              `${e.event.type}:${e.event.id ?? e.event.nodeId}:${e.event.status ?? ""}`,
+            );
+          return byRun;
+        }
         async function records(db: Db) {
           const read = async (name: string, drop: string[] = []) =>
             (await db.collection(name).find().toArray())
@@ -461,11 +521,26 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
         assert.equal(one.most, 1);
         assert.equal(three.most, 3);
         assert.deepEqual(await records(three.db), await records(one.db));
+        const order = await history(one.db);
+        assert.deepEqual(await history(three.db), order);
+        assert.deepEqual(order["second-b"], [
+          "stage:draft:running",
+          "stage:draft:succeeded",
+          "decision:question:",
+          "stage:store:running",
+          "stage:store:succeeded",
+        ]);
         assert.equal(
           await three.db
             .collection("aiJobs")
             .countDocuments({ status: "succeeded" }),
-          6,
+          5,
+        );
+        assert.equal(
+          await three.db
+            .collection("aiJobs")
+            .countDocuments({ status: "failed" }),
+          1,
         );
       },
     );

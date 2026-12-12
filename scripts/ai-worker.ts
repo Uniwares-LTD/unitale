@@ -212,6 +212,7 @@ async function main() {
             active: () => concurrency,
             work: () => jobCycle(db, deps),
             wait: wake.wait,
+            generation: wake.generation,
             stopping: () => stopping,
           });
     try {

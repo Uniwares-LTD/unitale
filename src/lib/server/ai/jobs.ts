@@ -423,12 +423,12 @@ const stageEventId = (
 
 /**
  * Writes several stage events in one fenced transaction (#64); the same records as
- * one `persistAiEvent` call each.
+ * one `persistAiEvent` call each, each stamped with the time it arrived.
  */
 export async function persistStageEvents(
   db: Db,
   job: AiJob,
-  events: Extract<ProviderEvent, { type: "stage" }>[],
+  events: { event: Extract<ProviderEvent, { type: "stage" }>; at: Date }[],
   now = new Date(),
 ) {
   if (!events.length) return;
@@ -439,7 +439,7 @@ export async function persistStageEvents(
       if (!current.runId) throw conflict();
       if (!current.run) return;
       await db.collection<Document & { _id: string }>("runEvents").bulkWrite(
-        events.map((event) => ({
+        events.map(({ event, at }) => ({
           updateOne: {
             filter: { _id: stageEventId(job._id, event) },
             update: {
@@ -448,7 +448,7 @@ export async function persistStageEvents(
                 jobId: job._id,
                 logicalId: current.run!.logicalId,
                 event,
-                timestamp: now,
+                timestamp: at,
               },
             },
             upsert: true,
@@ -478,6 +478,7 @@ export async function persistAiEvent(
   const session = db.client.startSession();
   try {
     await session.withTransaction(async () => {
+      recorded = false;
       let current = await patchAiJob(db, job, {}, now, session);
       if (event.type === "identity") {
         if (

@@ -11,9 +11,12 @@ import { aiJobs } from "./jobs";
  */
 export function createJobWake(db: Db, stop: AbortSignal, pollMs = 2000) {
   const waiters = new Set<() => void>();
+  // Counts wakes, so a wake that came while a slot looked for work is not missed.
+  let generation = 0;
   let stream: ChangeStream | undefined;
   let closed = false;
   const notify = () => {
+    generation++;
     for (const wake of [...waiters]) wake();
   };
   async function follow() {
@@ -57,9 +60,11 @@ export function createJobWake(db: Db, stop: AbortSignal, pollMs = 2000) {
   }
   const running = follow();
   return {
-    /** Resolves on a wake, after `pollMs`, or on stop. */
-    wait() {
+    generation: () => generation,
+    /** Resolves on a wake after `since` (a `generation()`), after `pollMs`, or on stop. */
+    wait(since?: number) {
       return new Promise<void>((resolve) => {
+        if (since !== undefined && since !== generation) return resolve();
         const done = () => {
           clearTimeout(timer);
           waiters.delete(done);
@@ -102,14 +107,16 @@ export async function runJobSlots(options: {
   slots: number;
   active: () => number;
   work: () => Promise<boolean>;
-  wait: () => Promise<void>;
+  wait: (since?: number) => Promise<void>;
+  generation?: () => number;
   stopping: () => boolean;
 }) {
   await Promise.all(
     Array.from({ length: options.slots }, async (_, slot) => {
       while (!options.stopping()) {
+        const since = options.generation?.();
         const worked = slot < options.active() ? await options.work() : false;
-        if (!worked && !options.stopping()) await options.wait();
+        if (!worked && !options.stopping()) await options.wait(since);
       }
     }),
   );
