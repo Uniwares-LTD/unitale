@@ -388,10 +388,11 @@ without asking.
 
 - **Never done by an agent:**
   - anything in production;
-  - any Administration action: those of the
+  - any Administration action other than those standing approval 11 allows: the
     [owner sitting](#owner-actions-that-remain), the Fake and Real mode switch, and a
-    rollback's re-registration. The diagnostics API is read-only, so an agent has no way
-    to do them;
+    rollback's re-registration, on staging, through the browser, and only when an
+    administrator sign-in file exists under `~/.config/unitale/staging`. Without that
+    file an agent has no way to do them, because the diagnostics API is read-only;
   - new issues, force pushes, branch deletion;
   - raising a Dify limit, or changing a booklet limit this plan does not name;
   - anything beyond the caps below.

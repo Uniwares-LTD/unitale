@@ -7,6 +7,10 @@ Status for #64:
   including S1-S13. D13-D20 and the strengthenings come from a review from four points
   of view (creator experience, Dify feasibility, app integrity, measurement and
   operations); D17 relaxes rows 2-4 of the targets.
+- **Confirmed** by the product owner on 2026-12-12: the D17 relaxation of rows 2-4; about
+  4.1 s typical for conversation rounds that start a Run (row 2); row 1 at the tighter
+  0.1 s / 0.5 s of the strengthenings; the reworded D19 and the R10 exception for a step
+  the worker stopped; the derived node counts 5, 15 and 20.
 - **Built so far:** only the per-call timing records and the transport probe.
 
 ## Outcome
@@ -23,7 +27,7 @@ Times run from the creator's action to the first visible result in the book page
 
 | #   | Interaction             | Example                                                          | Typical                   | Worst             | May exceed only by                                                 |
 | --- | ----------------------- | ---------------------------------------------------------------- | ------------------------- | ----------------- | ------------------------------------------------------------------ |
-| 1   | Acknowledge an action   | Press Send or Continue; the page shows it is working             | 0.5 s                     | 1 s               | nothing                                                            |
+| 1   | Acknowledge an action   | Press Send or Continue; the page shows it is working             | 0.1 s                     | 0.5 s             | nothing                                                            |
 | 2   | Conversation round      | Answer the audience question; the next question or reply appears | 3.5 s                     | 5 s               | nothing                                                            |
 | 3   | Text generation step    | Concept, outline, manuscript, style or specification             | model time + 5.5 s        | model time + 8 s  | specialist model time, and reviewer model time for a final version |
 | 4   | Image generation step   | Generate one image                                               | model time + 6.5 s        | model time + 10 s | image model time, and reviewer model time where a review applies   |
@@ -33,6 +37,8 @@ Times run from the creator's action to the first visible result in the book page
 Rows 2-4 were relaxed on 2026-12-11 from 3 s / 5 s, model time + 3 s / + 5 s and model
 time + 5 s / + 8 s, because the Manager keeps MCP tool nodes (D17). They follow the
 [derived times](#budgets-inside-the-targets) with the faster model and MCP nodes.
+Row 1 was tightened from 0.5 s / 1 s to the strengthening's 0.1 s / 0.5 s on 2026-12-12: the
+page shows the creator's message and its working state without waiting for the server.
 
 "Model time" is the time the specialist's own model calls take, as Dify reports it for
 the child workflow. Overhead is everything else: Manager turns that make no creative
@@ -198,6 +204,9 @@ measured round.
 
 - **Conversation rounds.** The first message of a new book, Continue, Retry, approving
   and asking for a change are conversation rounds under row 2.
+- **Rounds that start a Run** add the Run's first exchange: they are judged against about
+  4.1 s typical and 5 s worst (accepted 2026-12-11, confirmed 2026-12-12). Answering inside
+  an active Run keeps 3.5 s.
 - **Rows 3 and 4**, a clarification: the clock starts at the creator's action,
   or at the previous visible result when one step follows another in the same run. The
   clarification does not change the allowances.
