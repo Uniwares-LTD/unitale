@@ -1151,6 +1151,38 @@ Helps the registered Manager without re-registration.
   - the replay bar above.
 - **Staging part:** checkpoint 5.
 - **Switch:** revision 29 stays registered until the owner sitting; commitment 10 after it.
+- **Proposed on 2026-12-13, not decided: several questions in one round.** Not part of
+  this checkpoint's work, and unattended agents do not build it, until the owner decides.
+  - **Why:** each extra question inside a Run costs a full answer round, about 5.4 s
+    (row 2): Dify's resume of the paused Run (2.48 s median), a decision and the
+    exchange. [PRD R05](prd.md) already asks the Manager to "combine related
+    questions". Asking N questions that do not depend on each other in one turn saves
+    N−1 rounds and N−1 decisions.
+  - **What would change:**
+    - **Turn contract** (`turn-contract.ts`; checked by the guard port in
+      `guard-v2.ts` and in the package's prompt): a turn may hold up to 4 question
+      parts, each with an `id`, instead of exactly one. A style choice or an approval
+      still stands alone, because its answer decides what comes next.
+    - **Reply:** a new kind `{version: 1, kind: "answers", items: [{partId, reply}]}`,
+      where each `reply` is today's `answer` shape. It still travels as the one
+      raw-v1 `response` of the one Human Input node, so the Dify graph, the held reply,
+      the form matching and the receipt do not change.
+    - **Page:** the questions show one after another ("Question 2 of 3"). Answers stay
+      in the page, with Back, until the last one is answered. They are then sent as one
+      reply. Leaving part-way sends nothing; the question expires as today.
+    - **Manager prompt:** batch questions only when no answer changes another
+      question's wording or options, and never with an approval or a style choice.
+    - **Late reply:** text sent on Continue after expiry answers the first unanswered
+      question; the Manager asks the rest again.
+  - **Where it would land:** the contract, guard, reply and page in this checkpoint,
+    so that package 0.4.0 never sends a turn the released page cannot show. The page
+    is otherwise checkpoint 7's, so this pulls page work into 4.
+  - **Open for the owner:** whether to build it; the maximum per turn (4 proposed);
+    whether a style choice or approval may share a turn with questions; whether the
+    "1 of 3" stepper needs owner wording in English and Arabic; and the go/no-go row it
+    would be measured by (a batched round should cost one answer round).
+  - **Unchanged:** Run, usage and ledger records; the one-pause-per-turn Human Input;
+    the answer and approval kinds that exist today.
 
 ### 5. Release, stage 1 and the go/no-go (stage 2)
 
