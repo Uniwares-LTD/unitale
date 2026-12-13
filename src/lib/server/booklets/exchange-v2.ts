@@ -21,11 +21,16 @@ import {
   consumeRefusal,
   consumeSuccess,
   fitCheckpoint,
-  guardMain,
+  guardMain as guardMainR29,
   guardServices,
+  withGuardOptions,
   type GuardStep,
 } from "./guard-v2";
 import type { Scope } from "./mcp-tools-v2";
+
+/** Revision 29's checks with the exchange's one change: D5, Generate needs no preflight. */
+const guardMain = (...args: Parameters<typeof guardMainR29>) =>
+  withGuardOptions({ generateNeedsPreflight: false }, () => guardMainR29(...args));
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- The checkpoint and facts are untyped JSON, as the Manager reads them. */
 type Obj = Record<string, any>;
@@ -240,7 +245,10 @@ export function bookletExchangeToolV2(deps: {
             if (continued(stored) && depth < 2) {
               // Fake finished a picture at dispatch; store its original, then go on along the chain.
               const callId = stored.request;
-              return exchange({ ...raw, request: JSON.stringify({ childResult: { callId }, fence: stored.fence }) }, context, depth + 1);
+              const next = await exchange({ ...raw, request: JSON.stringify({ childResult: { callId }, fence: stored.fence }) },
+                context, depth + 1);
+              // The reply lists both steps' outcomes; a resend replays both receipts.
+              return { ...next, reply: { ...next.reply, outcomes: [...stored.outcomes, ...next.reply.outcomes] } };
             }
             return await finish(continued(stored) ? { ...stored, next: managerModel().next, request: "" } : stored,
               production, outside, context);

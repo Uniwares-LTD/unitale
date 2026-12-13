@@ -13,6 +13,7 @@ import { parseMcpConfig } from "../../src/lib/config/mcp";
 import { mcpLimitsSchema } from "../../src/lib/contracts/mcp-limits";
 import { bookletMcpToolsV2 } from "../../src/lib/server/booklets/mcp-tools-v2";
 import { productionV2Schema } from "../../src/lib/server/booklets/documents-v2";
+import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { bookDocumentSchema } from "../../src/lib/server/booklets/documents";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
@@ -386,6 +387,14 @@ test("booklet exchange", async (t) => {
       const forged = await exchange({ fence: asked.fence, humanResponse: { requestId: human.requestId, response: "yes" } });
       assert.equal(forged.next, "decide", brief(forged));
       assert.equal((await production()).checkpoint.humanInteraction?.response ?? null, null);
+      // The creator answers through the app; the exchange takes that answer, not the body.
+      await db.collection("runDecisions").insertOne({ _id: randomUUID() as never, uid: "owner", jobId: "run", nodeId: "human",
+        status: "submitted", answerSource: { type: "user" }, intent: { action: "continue", inputs: { response: "Yes, keep it." } },
+        form: { form_content: asked.form + "\n{{#$output.response#}}", inputs: [{ type: "paragraph", output_variable_name: "response" }] } });
+      const answered = await exchange({ fence: forged.fence, humanResponse: { requestId: human.requestId, response: "something else" } });
+      assert.equal(answered.next, "decide", brief(answered));
+      assert.equal((await production()).checkpoint.humanInteraction.response, "Yes, keep it.");
+      assert.ok(JSON.parse(answered.context).checkpoint.humanInteraction.response === "Yes, keep it.");
     });
     await t.test("wait needs a registered retry and returns its form; pause pauses", async () => {
       const refused = await exchange({ fence: await fenceNow(), decision: { reason: "Wait.", actions: [{ action: "wait", callId: "call-fail" }] } });
@@ -413,6 +422,65 @@ test("booklet exchange", async (t) => {
         { action: "complete", manifestRevisionId: "missing-manifest" }] } });
       assert.equal(complete.refusal?.action, "complete", brief(complete));
       assert.equal((await production()).lifecycleState, "in-progress");
+    });
+    await t.test("a picture is one decision: Prepare, Generate, the stored original, its revision and review (Fake)", async () => {
+      await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "fake", image: "fake" } });
+      try {
+        const indexed = await exchange({ fence: await fenceNow(), decision: { reason: "Index the sample.", actions: [{ action: "index",
+          subjects: [{ id: "sample-prepare", kind: "style-sample", label: "Style sample", pageRole: null }],
+          artifacts: [
+            { artifactId: "sample-output", subjectId: "sample-prepare", kind: "reference" },
+            { artifactId: "sample-spec", subjectId: "sample-prepare", kind: "image-spec" },
+            { artifactId: "sample-style", subjectId: "book-subject", kind: "style" },
+          ] }] } });
+        assert.deepEqual(indexed.outcomes.map((o: any) => o.status), ["ok"], brief(indexed));
+        const template = (await db.collection("bookletRevisions").findOne({ productionId: "production" }))!;
+        const contents = [
+          { kind: "image-spec", purpose: "Show the selected style", requiredFeatures: [], style: "watercolor" },
+          { kind: "style", direction: "warm watercolor", letteringDirection: "none", exclusions: [] },
+        ];
+        const sources = contents.map((content, i) => {
+          const row = revisionV2Schema.parse({ ...template, _id: "picture-source-" + i,
+            subjectId: i ? "book-subject" : "sample-prepare", artifactId: i ? "sample-style" : "sample-spec",
+            kind: content.kind, content, contentHash: fingerprint(content), sources: [], assets: [] });
+          return { row, source: { artifactId: row.artifactId, revisionId: row._id, contentHash: row.contentHash, content } };
+        });
+        await db.collection("bookletRevisions").insertMany(sources.map(({ row }) => row) as never);
+        const reply = await exchange({ fence: indexed.fence, decision: { reason: "Draw the style sample.", actions: [{
+          action: "service", final: true, contractVersion: 2, invocationId: "picture-invocation", callId: "picture-prepare",
+          service: "image-executor", operation: "prepare", intent: "create",
+          items: [{ itemId: "prepare-item", targetId: "sample-prepare", input: {
+            imageKind: "style-sample", specification: contents[0], style: contents[1],
+            settings: { mode: "generate", model: "gpt-image-2.5-sunburst", count: 1,
+              canvas: { width: 8, height: 8 }, quality: "high", background: "opaque", format: "png" } } }],
+          sources: sources.map(({ source }) => source), references: [], constraints: {},
+          registration: { targets: ["sample-output"] },
+        }] } });
+        // Prepare is unpaid native work: Dify runs it in every AI mode.
+        assert.equal(reply.next, "child:image-executor", brief(reply));
+        const graph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml", "utf8")).workflow.graph;
+        const prepared = JSON.parse(runCode(graph.nodes.find((node: any) => node.id === "validate").data.code, { request: reply.request }).result);
+        await observe("child-image-executor", "picture-prepare-execution", prepared);
+        const drawn = await exchange({ fence: reply.fence, childResult: { callId: "picture-prepare" } });
+        t.diagnostic(JSON.stringify(drawn.outcomes.map((o: any) => o.action + ":" + o.status)));
+        assert.equal(drawn.refusal, null, brief(drawn));
+        assert.equal(drawn.next, "decide", brief(drawn));
+        // D5: the Fake Generate is dispatched with no passing review of its prepared request; its
+        // original is stored before a second step saves and reviews it.
+        assert.deepEqual(drawn.outcomes.map((o: any) => o.action), ["childResult", "chain:image-executor", "childResult",
+          "chain:save_revision", "chain:quality-reviewer", "chain:record_assessment", "chain:record_acceptance"]);
+        // A resend replays both steps.
+        assert.deepEqual(await exchange({ fence: reply.fence, childResult: { callId: "picture-prepare" } }), drawn);
+        const output = (await production()).subjects.find((subject: any) => subject.id === "sample-prepare")
+          .artifacts.find((artifact: any) => artifact.id === "sample-output");
+        assert.ok(output.currentRevisionId);
+        assert.equal(output.acceptedRevisionId, output.currentRevisionId);
+        const revision = await db.collection("bookletRevisions").findOne({ _id: output.currentRevisionId });
+        assert.equal(revision!.assets.length, 1);
+        assert.equal((await db.collection("bookletAssets").findOne({ _id: revision!.assets[0].assetId }))!.state, "ready");
+      } finally {
+        await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
+      }
     });
     await t.test("a reply over toolResultBytes pauses with the fence it carries", async () => {
       const fence = await fenceNow();

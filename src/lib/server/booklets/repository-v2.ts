@@ -522,7 +522,7 @@ export function bookletRepositoryV2(
         const details = await effect(p, session);
         await save(p, before, session);
         exchangeProduction(db).set(p);
-        return {
+        const result = {
           ...details,
           id: p._id,
           version: p.version,
@@ -531,6 +531,23 @@ export function bookletRepositoryV2(
             ? { fence: p.fenceCounter }
             : {}),
         };
+        // A question is found through its receipt (the page, held replies and
+        // human_response reads), so it keeps the receipt it has today.
+        if (details && "humanRequest" in details)
+          await receipts.insertOne(
+            {
+              _id: fingerprint([actor.uid, "production-v2", p._id, value.key]),
+              ownerId: actor.uid,
+              productionId: p._id,
+              scope: "production-v2:" + p._id,
+              key: value.key,
+              inputHash: fingerprint({ method, input }),
+              result,
+              createdAt: now(),
+            },
+            { session },
+          );
+        return result;
       }
       const identity = fingerprint([
         actor.uid,
