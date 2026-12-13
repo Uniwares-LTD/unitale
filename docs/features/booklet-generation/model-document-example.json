@@ -14,7 +14,8 @@
       "The unchanged bookletAssets format also stores v2 originals: operationId is the observed Generate work callId, outputKey identifies each returned original, and sourceRevisions.sha256 carries its source contentHash. The illustrated v1 receipt remains independent.",
       "A latest confirmed retriable failed v2 work attempt may carry retryAuthorization {key, authorizedAt, consumedByCallId}; one authenticated owner grant permits one extra registration without resetting retry/correction counters. The successful work example omits it.",
       "Failed v2 work may carry failureReason, a redacted string of at most 300 characters set by the native observer when a specialist step ended without a result. The successful work example omits it.",
-      "Confirmed retriable failed/registered retry v2 work may carry retryNotBefore, an ISO representation of the stored Date derived from the original Run timing snapshot and retry ordinal. The successful work example omits it."
+      "Confirmed retriable failed/registered retry v2 work may carry retryNotBefore, an ISO representation of the stored Date derived from the original Run timing snapshot and retry ordinal. The successful work example omits it.",
+      "Dispatched v2 work may carry dispatchedAt, nodeExecutionId and nodeStartedAt (ISO representations of stored Dates for the last two), and work the AI worker stopped at its step limit carries stop {reason: \"step-limit\", stoppedAt, limitSeconds, end?}; end records how the abandoned call ended (succeeded, failed, stopped, running or not-found) with its childRunId, durationMs, tokens and endedAfterRetry. Its Run then carries stopReason \"step-limit\". The successful work example omits them."
     ]
   },
   "externalReferences": [

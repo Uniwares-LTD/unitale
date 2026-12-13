@@ -413,10 +413,10 @@ first two-check booklet on staging (stage 1 of the
 `retryDefaults.paidImage` is the number of extra attempts a picture gets after it
 fails. The product owner keeps it at 0 (2026-12-13), so a failed picture is not retried
 automatically. Change it in Administration → Booklets → retry defaults ("Paid image
-actions", 0 to 10); a saved value applies to booklets created afterwards. Once the
-[step limits](features/booklet-generation/responsiveness-plan.md#targets-and-time-limits)
-of issue #64 are released, the same value decides whether a picture stopped for taking
-too long is retried.
+actions", 0 to 10); a saved value applies to booklets created afterwards. The same
+value decides whether a picture stopped for taking too long is retried (issue #64,
+[stopped steps](runs.md#stopped-steps)): at 0 the creator sees that the step cannot be
+tried again; at 1 it is retried once on Continue.
 
 Last provisioned on 2026-12-05 for Manager package 0.3.0 (#59): Preview and Provision
 passed with orchestrator revision 10, configuration revision 11, Manager workflow

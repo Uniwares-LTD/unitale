@@ -348,6 +348,16 @@ releases their leases, so the next worker continues at once; recovery never re-p
 A shutdown that lands while a Run is being started, before Dify names the Run, leaves
 that job for operator review with its credits held, as any lost start reply does. Live Stripe activation and all actual Play billing remain unverified.
 
+While it follows a booklet Run, the worker checks every second whether a specialist
+step has passed its limit (`runs.imageStepSeconds` for a picture's Generate,
+`runs.otherStepSeconds` otherwise; read live from the settings). The limit counts from
+Dify's node start, stored on the work row, so a restart keeps the timer. At the limit
+the booklet domain fails the work row and marks the job `stopReason: "step-limit"` in
+one transaction, then the worker stops the Dify Run and reads it, so it settles as
+cancelled. A later result of that call is refused. Maintenance looks up the abandoned
+call once a minute and caps and holds its retries; see
+[stopped steps](runs.md#stopped-steps).
+
 ## UI and appearance
 
 Sign-in returns saved theme and style in the session response, using an owner-scoped,

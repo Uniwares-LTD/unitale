@@ -183,6 +183,18 @@ its rounds are built, as a `responsiveness-daily` runtime record readable throug
 `reports.search`. With `runs.responsivenessRecording` off, no round is recorded or
 built and no daily record is written.
 
+The report's `stops` and the daily record's `stops` count [stopped steps](runs.md#stopped-steps):
+steps stopped at their limit by service and reason (`step-limit`, `creator-cancel`,
+`dify-limit`), retries after a stop, abandoned calls by how they ended (`succeeded`,
+`failed`, `stopped`, `running`, `not-found`) with their tokens, and the action keys of
+booklets with a step stopped twice (at most 100). A day with stops but no rounds still
+gets a daily record. The runtime records behind them carry a `step` object and are
+`booklet-step-stopped`, `booklet-step-retried`, `booklet-abandoned-call`,
+`booklet-late-result-refused` and `booklet-step-untimed` (a start that could not be
+timed), plus `booklet-stopped-steps-high` (warning, once an hour while the day's stops
+reach `runs.stoppedStepsWarn`) and `booklet-stop-breaker` (warning, when the retry
+breaker opens or closes). `run.get` gives a Run's `stopReason`.
+
 `booklets.inspect {productionId?}` reads booklet configuration without content: each
 booklet Manager's workflow revision, the retry defaults and image checks (1 or 2, a
 missing value read as 1, anything else as `invalid`) of its policies, and the text and

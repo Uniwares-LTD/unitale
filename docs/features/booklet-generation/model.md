@@ -46,6 +46,19 @@ state. Context exposes `dispatchReady` and ISO timing; owned reads return the IS
 The JSON example notes this optional field and the complete diagram includes it;
 the regenerated core diagram remains abbreviated and unchanged.
 
+Issue #64's step limits (checkpoint 7) add optional work fields: `dispatchedAt` (set
+where a row turns `dispatching`), `nodeExecutionId` and `nodeStartedAt` (from the
+specialist node's start, so a worker restart keeps the timer), and
+`stop {reason: "step-limit", stoppedAt, limitSeconds, end?}`, written with the row's
+failure when the worker stops a step at its limit. `end {at, outcome, childRunId?,
+durationMs?, tokens?, endedAfterRetry?}` is the abandoned-call lookup's result. A step's
+stop count is the number of rows with its `actionKey` that carry `stop`. The Run's
+`aiJobs` row gains optional `stopReason: "step-limit"`. A stopped step is retried only
+while its `retryPolicy` allowance lasts (for a picture, `retryDefaults.paidImage`, 0 by
+default, so a stopped picture is not retried unless an administrator raises it for new
+booklets) and its stop count is under `runs.stoppedStepRetries`. The JSON example notes
+these fields and the complete diagram includes them; see [stopped steps](../../runs.md#stopped-steps).
+
 The native `retry-wait` uses existing opaque checkpoint intent
 `{pending:{action:"wait",callId}}` and existing application-owned `runDecisions`.
 `booklet@2.resumePaused` checks registered work and the exact call-bound presentation,
