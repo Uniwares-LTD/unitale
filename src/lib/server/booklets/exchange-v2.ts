@@ -794,10 +794,10 @@ export function bookletExchangeToolV2(deps: {
 
   /**
    * What revision 29's Manager read with read_document, which has no exchange action: the
-   * brief and configuration, each artifact's current content, the latest work result and a
-   * new paid version's predecessor index
-   * (plan, checkpoint 3: "the context carries their facts"). Two reads, outside the
-   * transaction (three for a new paid version); contents past the bound are named, not sent.
+   * brief and configuration, each artifact's current content, the latest work result, the
+   * latest picture request's settings and a new paid version's predecessor index
+   * (plan, checkpoint 3: "the context carries their facts"). At most four reads, outside the
+   * transaction and in parallel, each only when it has something to find; contents past the bound are named, not sent.
    */
   async function documentFacts(db: Db, production: Obj) {
     const artifacts = (Array.isArray(production.subjects) ? production.subjects : [])
@@ -807,7 +807,7 @@ export function bookletExchangeToolV2(deps: {
     const work = isObj(last.document) && last.document.kind === "work" && typeof last.document.id === "string" ? last.document.id : null;
     const owner = { ownerId: production.ownerId, productionId: production._id, documentVersion: 2 as const };
     const sourceId = typeof production.sourceProductionId === "string" ? production.sourceProductionId : null;
-    const [revisions, latest, source] = await Promise.all([
+    const [revisions, latest, source, picture] = await Promise.all([
       current.length
         ? db.collection("bookletRevisions").find({ ...owner, _id: { $in: current.map((a) => a.currentRevisionId) as never[] } },
           { projection: { _id: 1, content: 1 } }).toArray()
@@ -817,6 +817,11 @@ export function bookletExchangeToolV2(deps: {
       // A new paid version reuses its predecessor's revisions by their IDs.
       sourceId ? db.collection("bookletProductions").findOne({ _id: sourceId as never, ownerId: production.ownerId },
         { projection: { subjects: 1 } }) : null,
+      // The latest picture request's settings, which a correction or the next picture repeats;
+      // read only once a picture is indexed.
+      !artifacts.some((artifact) => artifact.kind === "reference" || artifact.kind === "page-image") ? null
+        : db.collection<WorkV2>("bookletWork").findOne({ ...owner, service: "image-executor", operation: "prepare" },
+        { sort: { createdAt: -1 }, projection: { "requestPayload.items.input.settings": 1 } }),
     ]);
     const byId = new Map(revisions.map((row) => [String(row._id), row.content]));
     const contents: Obj = {};
@@ -841,6 +846,7 @@ export function bookletExchangeToolV2(deps: {
       production: { brief: production.brief ?? null, creativeConfig: production.creativeConfigSnapshot ?? null,
         sourceProductionId: sourceId, ...(source ? { sourceSubjects: source.subjects ?? [] } : {}) },
       contents, contentsOmitted: omitted, latest: result,
+      imageSettings: (picture?.requestPayload as { items?: { input?: { settings?: unknown } }[] } | undefined)?.items?.[0]?.input?.settings ?? null,
     };
   }
 

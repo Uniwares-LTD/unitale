@@ -517,7 +517,8 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
             // Each artifact's current content, for the creator's turns and the picture requests.
             (prompt) => (assert.match(prompt, /"contents":\{"story":\{"kind":"manuscript"/), pause),
           ],
-          answers: [answersTo(brief, ["My son Omar", "Five", "Being brave in the dark"]), approve("story")],
+          // Answers the Fake concept agrees with, so the context holds no conflict to resolve.
+          answers: [answersTo(brief, ["Children aged six to eight", "Six to eight", "A lantern leading its friends home"]), approve("story")],
         });
         noRefusals(run);
       } finally {
@@ -575,7 +576,8 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           .workflow.graph.nodes.find((node: any) => node.id === "validate").data.code;
         noRefusals(await journey({ decisions: [picture, pause],
           children: { "image-executor": (request) => JSON.parse(runCode(validate, { request }, 30000).result) } }));
-        noRefusals(await journey({ decisions: [() => approval("sample-picture", "the style sample"), pause], answers: [approve("sample-picture")] }));
+        noRefusals(await journey({ decisions: [() => approval("sample-picture", "the style sample"),
+          (prompt) => (assert.match(prompt, /"imageSettings":\{"mode":"generate","model":"gpt-image-2.5-sunburst"/), pause)], answers: [approve("sample-picture")] }));
         noRefusals(await journey({ decisions: [() => approval("sample-picture", "the style sample"), pause],
           answers: [changes("sample-picture", "Make the lantern glow brighter.")] }));
       } finally {

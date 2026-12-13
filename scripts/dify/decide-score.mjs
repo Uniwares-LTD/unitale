@@ -7,6 +7,8 @@
 //       lists the text models the staging provider offers (read-only)
 //   node --import tsx scripts/dify/decide-score.mjs --dry-run [selection] [candidate]
 //       prints what a round would replay and the ledger, with no Dify call
+//   node --import tsx scripts/dify/decide-score.mjs --rescore output/decide-replay-....json
+//       scores a saved round's answers against the current labels, with no Dify call
 //   node --import tsx scripts/dify/decide-score.mjs [selection] [candidate]
 //       saves the replay app's draft for the candidate, then replays and scores
 //
@@ -68,17 +70,14 @@ if (ids && selected.length !== ids.length) throw new Error("Unknown corpus id in
 
 const graph = parseYaml(readFileSync(PACKAGE, "utf8")).workflow.graph;
 const strong = graph.nodes.find((n) => n.id === "decide-strong").data;
-const candidate = {
-  ...strong.model,
-  name: value("--model") ?? strong.model.name,
-  completion_params: {
-    ...strong.model.completion_params,
-    ...Object.fromEntries(values("--param").map((p) => {
-      const [k, v] = p.split("=");
-      return [k, /^\d+(\.\d+)?$/.test(v) ? Number(v) : v];
-    })),
-  },
-};
+// --param key=value sets a parameter; --param key= drops one today's model has.
+const params = { ...strong.model.completion_params };
+for (const p of values("--param")) {
+  const [k, v] = p.split("=");
+  if (v === "") delete params[k];
+  else params[k] = /^\d+(\.\d+)?$/.test(v) ? Number(v) : v;
+}
+const candidate = { ...strong.model, name: value("--model") ?? strong.model.name, completion_params: params };
 const label = `${candidate.name} ${JSON.stringify(candidate.completion_params)}`;
 
 console.log(`${selected.length} contexts on ${label}; ledger ${ledger.used} of ${CAP} used`);
@@ -130,8 +129,7 @@ try {
 } catch {
   // A new app has no draft yet.
 }
-await api(`/apps/${app}/workflows/draft`, { method: "POST", body: { graph: draft, features: {}, hash,
-  environment_variables: [], conversation_variables: [] } });
+await api(`/apps/${app}/workflows/draft`, { method: "POST", body: { graph: draft, features: {}, hash, conversation_variables: [] } });
 
 const results = [];
 async function replay(c) {
@@ -177,4 +175,18 @@ writeFileSync(file, JSON.stringify({ model: candidate, results }, null, 1));
 console.log("answers in", file);
 }
 
-await (flag("--models") ? models() : round());
+/** A saved round's answers, scored again against the current labels: no call. */
+async function rescore(file) {
+  const { bookletTurnSchema } = await import("../../src/project/booklets/turn-contract.ts");
+  const validTurn = (turn) => bookletTurnSchema.safeParse(turn).success;
+  const labels = Object.fromEntries(JSON.parse(readFileSync(CORPUS, "utf8")).contexts.map((c) => [c.id, c]));
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  const scored = saved.results.filter((r) => labels[r.id]).map((r) => ({ ...r,
+    ...(r.status === "succeeded" ? score({ actions_json: String(r.answer?.actions_json ?? "") }, labels[r.id], validTurn) : {}) }));
+  for (const r of scored.filter((r) => !r.acceptable)) console.log(`${r.unsafe ? "UNSAFE" : "no  "} ${r.id} ${JSON.stringify(r.sigs ?? [])}`);
+  const ok = scored.filter((r) => r.acceptable).length;
+  console.log(`${saved.model.name}: ${ok} of ${scored.length} acceptable, ${scored.filter((r) => r.unsafe).length} unsafe, median ${
+    median(scored.map((r) => r.seconds))} s`);
+}
+
+await (flag("--models") ? models() : value("--rescore") ? rescore(value("--rescore")) : round());
