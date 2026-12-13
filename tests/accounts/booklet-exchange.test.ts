@@ -22,6 +22,8 @@ import { bookletsServerExtension } from "../../src/project/booklets/server";
 import { createCreditIndexes, grantCredits } from "../../src/lib/server/store/credits";
 import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
+import { checkBookletSteps } from "../../src/lib/server/booklets/step-limits";
+import { bootstrapSettings } from "../../src/lib/server/settings";
 import type { AiJob } from "../../src/lib/server/ai/jobs";
 import { runCode } from "../booklet-compat/guard-compare";
 import example from "../../docs/features/booklet-generation/model-document-example.json";
@@ -782,6 +784,62 @@ test("booklet exchange", async (t) => {
       } finally {
         await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
         await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $unset: { imageChecks: "" } });
+      }
+    });
+    await t.test("after a stopped step, Continue dispatches its retry under a new callId; a breaker hold keeps it for a recall (#64, checkpoint 7)", async () => {
+      await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
+      // Earlier tests locked the story; this one writes it again, then restores the lock.
+      const locks = (await production()).stageLocks;
+      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { "stageLocks.story": null } });
+      const limits = { imageStepSeconds: 300, otherStepSeconds: 180, stoppedStepRetries: 1, stopBreakerPerHour: 5, stoppedStepsWarn: 0 };
+      const breaker = (stopBreakerPerHour: number) => db.collection("baseSettings").updateOne({ _id: "base" as never },
+        { $set: { settings: { ...bootstrapSettings(), runs: { ...bootstrapSettings().runs, stopBreakerPerHour } } } }, { upsert: true });
+      const sent = await exchange({ fence: await fenceNow(), decision: { reason: "Draft.", actions: [write("call-stopped", true)] } });
+      assert.equal(sent.next, "child:manuscript", brief(sent));
+      // The specialist started over three minutes ago: the worker stops the step.
+      await db.collection("bookletWork").updateOne({ callId: "call-stopped" },
+        { $set: { nodeExecutionId: "stopped-node", nodeStartedAt: new Date(Date.now() - 181_000) } });
+      // The worker following the Run holds its lease.
+      await db.collection("aiJobs").updateOne({ _id: "run" as never }, { $set: { lease: "stop-lease", leaseUntil: new Date(Date.now() + 60_000) } });
+      const job = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run" }))!;
+      assert.equal(await checkBookletSteps(db, job, limits), true);
+      const stopped = (await db.collection("bookletWork").findOne({ callId: "call-stopped" }))!;
+      assert.equal(stopped.status, "failed");
+      assert.equal(stopped.retryable, true);
+      // Continue starts a new Run; the fixture reuses its Run, released again.
+      assert.equal((await db.collection<AiJob>("aiJobs").findOne({ _id: "run" }))!.stopReason, "step-limit");
+      await db.collection("aiJobs").updateOne({ _id: "run" as never }, { $set: { cancelRequested: false }, $unset: { stopReason: "", lease: "", leaseUntil: "" } });
+      const retry = { ...write("call-stopped-2", true), registration: { targets: ["story"], retryOf: "call-stopped" } };
+      try {
+        // One stop in the last hour reaches a threshold of 1: the retry is registered and held.
+        await breaker(1);
+        const held = await exchange({ fence: await fenceNow(), decision: { reason: "Retry the draft.", actions: [retry] } });
+        assert.equal(held.next, "pause", brief(held));
+        assert.equal(held.code, "stopped_step_retries_on_hold");
+        assert.equal((await db.collection("bookletWork").findOne({ callId: "call-stopped-2" }))!.status, "registered");
+        assert.equal(await db.collection("runtimeLogs").countDocuments({ event: "booklet-step-retried" }), 0);
+        // Below the threshold, the next Continue recalls the same registered retry and dispatches it,
+        // while the first call's end is still unknown.
+        await breaker(5);
+        const go = await exchange({ fence: await fenceNow(), decision: { reason: "Retry the draft.", actions: [retry] } });
+        assert.equal(go.next, "child:manuscript", brief(go));
+        const dispatched = (await db.collection("bookletWork").findOne({ callId: "call-stopped-2" }))!;
+        assert.equal(dispatched.status, "dispatching");
+        assert.equal(dispatched.retryOf, "call-stopped");
+        assert.equal(dispatched.retryOrdinal, 1);
+        assert.equal(await db.collection("bookletWork").countDocuments({ productionId: "production", retryOf: "call-stopped" }), 1);
+        assert.equal((await db.collection("bookletWork").findOne({ callId: "call-stopped" }))!.stop.end, undefined);
+        // The retried record is written after the commit.
+        for (let i = 0; i < 50 && !(await db.collection("runtimeLogs").countDocuments({ event: "booklet-step-retried" })); i++)
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        // Once only. Its fields are checked in booklet-step-limits: this fixture's production ID is
+        // not a 64-hex ID, so the record policy leaves the step fields out here.
+        assert.equal(await db.collection("runtimeLogs").countDocuments({ event: "booklet-step-retried" }), 1);
+      } finally {
+        await db.collection("baseSettings").deleteOne({ _id: "base" as never });
+        await db.collection("aiJobs").updateOne({ _id: "run" as never }, { $set: { cancelRequested: false }, $unset: { stopReason: "", lease: "", leaseUntil: "" } });
+        await db.collection("bookletWork").deleteMany({ productionId: "production", callId: { $in: ["call-stopped", "call-stopped-2"] } });
+        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { stageLocks: locks } });
       }
     });
     await t.test("a refused registration repeated unchanged pauses, as revision 29 does; service names a specialist", async () => {
