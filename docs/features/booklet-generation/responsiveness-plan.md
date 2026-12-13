@@ -1151,38 +1151,46 @@ Helps the registered Manager without re-registration.
   - the replay bar above.
 - **Staging part:** checkpoint 5.
 - **Switch:** revision 29 stays registered until the owner sitting; commitment 10 after it.
-- **Proposed on 2026-12-13, not decided: several questions in one round.** Not part of
-  this checkpoint's work, and unattended agents do not build it, until the owner decides.
+- **Several questions in one round** (owner decision, 2026-12-13). Build it in this
+  checkpoint, so that package 0.4.0 never sends a turn the released page cannot show.
+  Load the `build-ui` skill before the page work.
   - **Why:** each extra question inside a Run costs a full answer round, about 5.4 s
     (row 2): Dify's resume of the paused Run (2.48 s median), a decision and the
     exchange. [PRD R05](prd.md) already asks the Manager to "combine related
     questions". Asking N questions that do not depend on each other in one turn saves
     N−1 rounds and N−1 decisions.
-  - **What would change:**
-    - **Turn contract** (`turn-contract.ts`; checked by the guard port in
-      `guard-v2.ts` and in the package's prompt): a turn may hold up to 4 question
-      parts, each with an `id`, instead of exactly one. A style choice or an approval
-      still stands alone, because its answer decides what comes next.
-    - **Reply:** a new kind `{version: 1, kind: "answers", items: [{partId, reply}]}`,
-      where each `reply` is today's `answer` shape. It still travels as the one
-      raw-v1 `response` of the one Human Input node, so the Dify graph, the held reply,
-      the form matching and the receipt do not change.
-    - **Page:** the questions show one after another ("Question 2 of 3"). Answers stay
-      in the page, with Back, until the last one is answered. They are then sent as one
-      reply. Leaving part-way sends nothing; the question expires as today.
-    - **Manager prompt:** batch questions only when no answer changes another
-      question's wording or options, and never with an approval or a style choice.
-    - **Late reply:** text sent on Continue after expiry answers the first unanswered
-      question; the Manager asks the rest again.
-  - **Where it would land:** the contract, guard, reply and page in this checkpoint,
-    so that package 0.4.0 never sends a turn the released page cannot show. The page
-    is otherwise checkpoint 7's, so this pulls page work into 4.
-  - **Open for the owner:** whether to build it; the maximum per turn (4 proposed);
-    whether a style choice or approval may share a turn with questions; whether the
-    "1 of 3" stepper needs owner wording in English and Arabic; and the go/no-go row it
-    would be measured by (a batched round should cost one answer round).
-  - **Unchanged:** Run, usage and ledger records; the one-pause-per-turn Human Input;
-    the answer and approval kinds that exist today.
+  - **Turn contract** (`turn-contract.ts`, the guard port in `guard-v2.ts` and the
+    package's prompt and its Python guard): a turn holds either exactly one style
+    choice or approval, as today, or 1 to 4 question parts, each with an `id`. A style
+    choice or an approval still stands alone, because its answer decides what comes
+    next. The guard's message for a turn that breaks this names both forms. The
+    differential test lists the change as an intended difference (this decision).
+  - **Reply:** a new kind `{version: 1, kind: "answers", items: [{partId, reply}]}`,
+    where each `reply` is today's `answer` shape, one item per question in turn order.
+    A turn with one question keeps today's `answer` reply. The reply still travels as
+    the one raw-v1 `response` of the one Human Input node, so the Dify graph, the held
+    reply, the form matching and the receipt do not change.
+  - **Page:** the questions show one after another, headed "Question 2 of 3" (wording
+    approved; under [Creator wording](#creator-wording-s7-s8-s9)). Answers stay in the
+    page, with Back, until the last one is answered; they are then sent as one reply.
+    Leaving part-way sends nothing, and the question expires as today. The
+    conversation shows the sent answers under their questions.
+  - **Late reply:** text the creator sends on Continue after a batched question expired
+    goes to the Manager as today's late answer (`late: true`), with the turn's
+    questions. The Manager decides what to ask again or what to do; the app does not
+    match the text to a question.
+  - **Manager prompt:** batch questions only when no answer changes another question's
+    wording or options, at most 4, and never with an approval or a style choice.
+  - **Unchanged:** Run, usage and ledger records; one pause per turn; the `answer`,
+    `approve` and `changes` replies.
+  - **Acceptance** (added to the list above): contract tests for 1 to 4 questions and
+    the refusals (5 questions, a question with an approval, a duplicate `id`); the
+    `answers` reply checked against its turn (every question answered once, in order);
+    a simulator journey with a batched turn of three questions answered in one round
+    (one decision, one exchange, one Human Input pause); corpus contexts where batching
+    is acceptable and where it is unsafe; the page stepper in English and Arabic at
+    390 px and desktop, with Back and with leaving part-way; and a late reply after a
+    batched question expired reaching the Manager.
 
 ### 5. Release, stage 1 and the go/no-go (stage 2)
 
@@ -1646,6 +1654,7 @@ its PR.
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Text step                                  | "Writing the concept…", "Writing the outline…", "Writing the manuscript…", "Choosing the style…", "Planning the pictures…"                                                                                                         |
 | Review of a text                           | "Checking the outline…", with the artifact's name                                                                                                                                                                                  |
+| Several questions in one turn (approved)   | "Question 2 of 3"; Arabic "السؤال 2 من 3"                                                                                                                                                                                         |
 | Image step                                 | "Picture 2 of 4"                                                                                                                                                                                                                   |
 | Review of a picture                        | "Checking picture 2 of 4…"                                                                                                                                                                                                         |
 | After 20 s without a change                | "This is taking longer than usual. Your work so far is saved."                                                                                                                                                                     |
@@ -1799,3 +1808,26 @@ All three numbers are settings.
   each second. Open for the owner: the charge-failure text says "Press Continue",
   which works only after Administration resolves the settlement. Next:
   `task/64-cp3-exchange`.
+- 2026-12-13, owner decision: several independent questions in one round are built in
+  checkpoint 4, at most 4 per turn, with the approved "Question 2 of 3" wording; a late
+  reply on Continue goes to the Manager, which decides what to ask again. A style
+  choice or an approval still stands alone (the recommendation, not contested). Recorded
+  in checkpoint 4 and under Creator wording.
+- 2026-12-13, checkpoint 3 done: branch `task/64-cp3-exchange`, PR stacked on #133,
+  reviewed head `6283079`. Checks on `6283079`: `tsc`, eslint on the changed files,
+  `test:booklet-compat` 102 of 102 (142 guard calls compared with revision 29's frozen
+  code), `test:accounts` 501 of 501 alone with `PYTHONUTF8=1`, and `check:docs`; on
+  `c7965fd`: `npm run build` and unit tests (164 pass, 0 fail). Two review rounds: round 1
+  (on `c7965fd`) found nothing blocking; its fixes (refusals recorded as revision 29's
+  `consume` records them, a strict human-answer read, `service` limited to the
+  specialists, the reply bounded by `responseBytes`, plain-JSON outcomes, docs notes)
+  are in `6283079`, and round 2 found nothing blocking. **Missed figure:** a
+  three-action exchange makes 33 database round trips against 20; the miss table's
+  step was taken (68 → 33) and the median is about 82 ms, under the 0.8 s halt line.
+  Step 6's sizes are derived from the app's caps and the local suite, because the
+  baseline run's sizes were never recorded; stage 1 measures them. Left for checkpoint
+  4: the stale one-line comment above `guardPending`; refusals the exchange adds itself
+  (S4 order, a non-specialist `service`) are not counted by the guard's repeat check
+  (the idle backstop stops them); no test runs revision 29's `consume` against the
+  port's. The lint error in `booklet-mcp.test.ts:39` is the same on `main`. Next:
+  `task/64-cp4-manager`.
