@@ -782,7 +782,10 @@ imported.
   wait or pause must be the last action.
 - **Checks:** the app runs revision 29's `guard` checks with their messages, except
   that Generate needs no passing image-request review (D5). The actions run in order;
-  the first refusal keeps the actions before it and skips the rest.
+  the first refusal keeps the actions before it and skips the rest. A refusal inside the
+  review chain counts as one for the action that started it: the chain's earlier steps
+  in that exchange roll back with it. A refused service is recorded under `begin_work`,
+  as revision 29 records it, so its repeat checks apply.
 - **Reply:** structured content with `next` (`decide`, `decide-strong`,
   `child:<service>`, `ask`, `wait`, `pause` or `finish`), `model`, `version`, `fence`,
   `outcomes`, `refusal`, `context` (a JSON string), `request` (the child request),
@@ -791,10 +794,13 @@ imported.
   the Run is authorized: an invalid request, a changed resend, a stale fence, a reply
   over the limit or an error inside the app replies `pause` with a `code`
   (`invalid_request`, `changed_exchange`, `stale_fence`, `reply_too_large`,
-  `app_error`) and the fence the booklet has.
+  `app_error`) and the fence the booklet has; a request rejected before the booklet is
+  read replies with `version` and `fence` null.
 - **Repeat safety:** one receipt per exchange, keyed on the Run and the sent fence (or
   `first`). A resend replays the stored reply; a different body under that key pauses.
-  The fence advances once per exchange.
+  The fence advances once per exchange. Provider readback, original storage and
+  `reconcile_work` run before the transaction, so before these checks; they are
+  idempotent, and a later refusal or rollback does not undo them.
 - **Reviews:** after a final result the exchange saves it and dispatches its review;
   the review's exchange records the assessment and, on a complete pass, the acceptance.
   A Fake specialist's result exists at dispatch, so the chain continues in the same

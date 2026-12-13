@@ -537,6 +537,30 @@ test("booklet exchange", async (t) => {
         await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
       }
     });
+    await t.test("a refused registration repeated unchanged pauses, as revision 29 does; service names a specialist", async () => {
+      const bad = { ...write("call-unregistered", true), registration: {} };
+      const first = await exchange({ fence: await fenceNow(), decision: { reason: "Write.", actions: [bad] } });
+      assert.equal(first.refusal?.action, "service", brief(first));
+      assert.match(first.refusal.reason, /registration\.targets/);
+      // The guard rejects it before rewriting, so it is recorded under the service.
+      assert.equal((await production()).checkpoint.refusals.at(-1).action, "manuscript");
+      const second = await exchange({ fence: first.fence, decision: { reason: "Write.", actions: [bad] } });
+      assert.equal(second.next, "pause", brief(second));
+      assert.equal(second.code, "app_refused");
+      // An app refusal of the registration is recorded under the guard's begin_work.
+      const unknown = { ...write("call-unknown-target", true), registration: { targets: ["no-such-artifact"] } };
+      const third = await exchange({ fence: second.fence, decision: { reason: "Write.", actions: [unknown] } });
+      assert.equal(third.refusal?.action, "service", brief(third));
+      assert.equal((await production()).checkpoint.refusals.at(-1).action, "begin_work");
+      const fourth = await exchange({ fence: third.fence, decision: { reason: "Write.", actions: [unknown] } });
+      assert.equal(fourth.next, "pause", brief(fourth));
+      assert.equal(fourth.code, "app_refused");
+      const wrong = await exchange({ fence: fourth.fence, decision: { reason: "Index via service.", actions: [
+        { ...write("call-wrong", true), service: "index" }] } });
+      assert.equal(wrong.refusal?.action, "service", brief(wrong));
+      assert.match(wrong.refusal.reason, /service must name a specialist/);
+      assert.equal(await db.collection("bookletWork").countDocuments({ callId: "call-wrong" }), 0);
+    });
     await t.test("a reply over toolResultBytes pauses with the fence it carries", async () => {
       const fence = await fenceNow();
       const small = mcpLimitsSchema.parse({ ...limits, toolResultBytes: 4096 });
@@ -545,6 +569,11 @@ test("booklet exchange", async (t) => {
       assert.equal(result.structuredContent.next, "pause");
       assert.equal(result.structuredContent.code, "reply_too_large");
       assert.equal(result.structuredContent.fence, (await production()).fenceCounter);
+      // The response holds the structured content twice: it is bounded by responseBytes too.
+      const tight = mcpLimitsSchema.parse({ ...limits, toolResultBytes: 20000, responseBytes: 25000 });
+      const twice = await call("booklet_exchange_v2", { fence: await fenceNow() }, runToken, tight);
+      assert.notEqual(twice.isError, true, JSON.stringify(twice).slice(0, 500));
+      assert.equal(twice.structuredContent.code, "reply_too_large");
     });
     await t.test("an error inside the app rolls back and still replies with a next", async () => {
       const fence = await fenceNow();

@@ -170,10 +170,12 @@ export function bookletExchangeToolV2(deps: {
     if (!limit) return reply;
     const text = Buffer.byteLength(JSON.stringify(reply));
     const pictures = attached.reduce((sum, image) => sum + 4 * Math.ceil(image.data.byteLength / 3) + 64, 0);
-    if (text + pictures <= limit) return reply;
+    // The response carries the structured content twice, plus about 1 KiB of protocol.
+    const response = context.limits?.responseBytes ?? Infinity;
+    if (text + pictures <= limit && 2 * text + pictures + 1024 <= response) return reply;
     return pauseReply(
-      "This booklet step's reply (" + (text + pictures) + " bytes) exceeds the MCP tool result limit of " + limit +
-        " bytes. Raise the limit in Administration, then continue the booklet.",
+      "This booklet step's reply (" + (text + pictures) + " bytes) exceeds the MCP tool result or response limit (" +
+        limit + " and " + response + " bytes). Raise the limits in Administration, then continue the booklet.",
       "reply_too_large", reply.version, reply.fence,
     );
   }
@@ -213,7 +215,10 @@ export function bookletExchangeToolV2(deps: {
     }
     const answer = request.humanResponse
       ? answerOf(await readBookletDocumentV2(db, actor, productionId, { kind: "human_response", id: request.humanResponse.requestId })
-        .catch(() => null))
+        .catch((error) => {
+          if (error instanceof AppError && error.status === 404) return null;
+          throw error;
+        }))
       : null;
     // Network work runs before the transaction: provider readback and original download.
     const early = new Map<number, { result?: unknown; error?: unknown }>();
@@ -367,9 +372,17 @@ export function bookletExchangeToolV2(deps: {
           outcomes.push({ action: name, status: "refused" });
           continue;
         }
+        if (name === "service" && !(guardServices as readonly string[]).includes(guardAction)) {
+          ({ state, refusal } = refuse(state, name, args, null, {
+            rejected: "service must name a specialist: " + guardServices.join(", ") + ".",
+          }));
+          outcomes.push({ action: name, status: "refused" });
+          continue;
+        }
         if (refusedAt?.index === index) {
-          ({ state, refusal } = refuse(state, guardAction, childArgs, guardPending(c, state, guardAction, childArgs, reason),
-            { appReason: refusedAt.reason }));
+          const planned = guardPending(c, state, guardAction, childArgs, reason);
+          ({ state, refusal } = refuse(state, planned?.action ?? guardAction, planned?.request ?? childArgs,
+            planned?.pending ?? null, { appReason: refusedAt.reason }));
           refusal = { action: name, reason: refusal!.reason };
           outcomes.push({ action: name, status: "refused" });
           continue;
@@ -386,7 +399,7 @@ export function bookletExchangeToolV2(deps: {
           continue;
         }
         if (step.action === "rejected") {
-          ({ state, refusal } = refuse(state, guardAction, childArgs, step.checkpoint.state.pending, { rejected: step.reason }));
+          ({ state, refusal } = refuse(state, String(step.request.action), step.request, step.checkpoint.state.pending, { rejected: step.reason }));
           refusal = { action: name, reason: refusal!.reason };
           outcomes.push({ action: name, status: "refused" });
           continue;
@@ -457,7 +470,7 @@ export function bookletExchangeToolV2(deps: {
           const decision = carriedDecision(JSON.stringify(child), c, { generateNeedsPreflight: false });
           const step = guardMain(c, decision, JSON.stringify(child), decision);
           if (step.action === "rejected") {
-            ({ state, refusal } = refuse(state, String(decision.action), child, step.checkpoint.state.pending, { rejected: step.reason }));
+            ({ state, refusal } = refuse(state, String(step.request.action), step.request, step.checkpoint.state.pending, { rejected: step.reason }));
             refusal = { action: label, reason: refusal!.reason };
             outcomes.push({ action: label, status: "refused" });
             return false;
@@ -631,7 +644,7 @@ export function bookletExchangeToolV2(deps: {
         const step = guardMain(c, { action: String(child.service), request_json: JSON.stringify({ ...child, registration: { targets } }),
           reason: "Continue the chain after the previous result." });
         if (step.action === "rejected") {
-          ({ state, refusal } = refuse(state, String(child.service), child, step.checkpoint.state.pending, { rejected: step.reason }));
+          ({ state, refusal } = refuse(state, String(step.request.action), step.request, step.checkpoint.state.pending, { rejected: step.reason }));
           outcomes.push({ action: "chain:" + child.service, status: "refused" });
           return;
         }
@@ -648,7 +661,8 @@ export function bookletExchangeToolV2(deps: {
         .closeExchange(p._id, { fence, expectedCheckpointVersion: s.production.checkpointVersion, state });
       const result: Stored = {
         next: reply.next ?? managerModel().next, version: closed.version, fence: closed.fence ?? fence + 1,
-        outcomes, refusal, request: reply.request ?? "", form: reply.form ?? "", waitForm: reply.waitForm ?? "",
+        // Plain JSON only: an undefined field would fail the reply schema outside the catch.
+        outcomes: JSON.parse(JSON.stringify(outcomes)), refusal, request: reply.request ?? "", form: reply.form ?? "", waitForm: reply.waitForm ?? "",
         reason: reply.reason ?? "", code: reply.code ?? "",
       };
       await receipts.insertOne({ _id: key, ownerId: actor.uid, productionId: p._id, inputHash, result,
@@ -768,10 +782,13 @@ function refuse(state: Obj, action: string, request: Obj, pending: Obj | null,
   return { state: next, refusal: { action, reason: note } };
 }
 /** The pending step the guard would have saved before an app refusal, for its request hash. */
+/** What the guard sent for an action the app then refused: its action (`begin_work` for a
+ * service), its request and its pending step, as revision 29's `consume` records them. */
 function guardPending(c: Obj, state: Obj, name: string, args: Obj, reason: string) {
   try {
     const step = guardMain({ ...c, checkpoint: state }, { action: name, request_json: JSON.stringify(args), reason });
-    return step.checkpoint.state.pending as Obj;
+    if (["rejected", "pause", "wait"].includes(step.action)) return null;
+    return { action: step.action, request: step.request, pending: step.checkpoint.state.pending as Obj };
   } catch {
     return null;
   }
