@@ -811,6 +811,18 @@ export function BookConversation({
             <Notice tone="success" title={t("m47bfa636e9a3")} />
           ) : chargeFailed ? (
             <Notice tone="error" title={t("m73a6872c7f5e")}>
+              {data.state === "in-progress" && (
+                // The message says to press Continue (S8).
+                <Button
+                  type="button"
+                  className="me-2 mt-2 min-h-11"
+                  disabled={continuing}
+                  aria-busy={continuing}
+                  onClick={() => void continueBook()}
+                >
+                  {t("m9939bc8e6272")}
+                </Button>
+              )}
               <Button
                 asChild
                 variant="outline"

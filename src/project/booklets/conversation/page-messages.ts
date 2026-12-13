@@ -64,7 +64,12 @@ export function useLongWait(visible: string, active: boolean) {
   useEffect(() => {
     if (!active) return;
     const timer = setTimeout(() => setLong(visible), LONG_WAIT_MS);
-    return () => clearTimeout(timer);
+    // A wait that ends, or a new line, starts its 20 s again: a Continue that
+    // keeps the Run and the line does not show the long-wait line at once.
+    return () => {
+      clearTimeout(timer);
+      setLong(null);
+    };
   }, [visible, active]);
   return active && long === visible;
 }

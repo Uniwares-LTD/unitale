@@ -18,6 +18,7 @@ async (page) => {
       stopped: "This step took too long, so we stopped it.",
       final: "This step failed and cannot be tried again.",
       continue: "Continue booklet",
+      charge: "We could not confirm the charge for this step.",
     },
     ar: {
       idea: "فكرة قصتك",
@@ -27,6 +28,7 @@ async (page) => {
       stopped: "استغرقت هذه الخطوة وقتًا طويلًا، فأوقفناها.",
       final: "تعذّر إكمال هذه الخطوة ولا يمكن إعادة محاولتها.",
       continue: "تابع الكتيّب",
+      charge: "تعذّر تأكيد الرسوم لهذه الخطوة.",
     },
   };
   page.on("pageerror", (error) => errors.push(error.message));
@@ -95,6 +97,13 @@ async (page) => {
     require(!(await page.getByRole("button", { name: c.continue, exact: true }).count()), `${locale}: Continue shown for a final stop`);
     await page.setViewportSize({ width: 1280, height: 900 });
     await capture("desktop-final");
+    // A charge that could not be made says to press Continue, and offers it.
+    await page.setViewportSize({ width: 390, height: 844 });
+    patch = () => ({ working: false, activity: null, turns: [], step: null, pause: null, state: "in-progress", completed: false, charge: "failed" });
+    await page.goto(conversation);
+    await main.getByText(c.charge, { exact: false }).first().waitFor({ timeout: 30000 });
+    require(await page.getByRole("button", { name: c.continue, exact: true }).count() === 1, `${locale}: Continue missing after a failed charge`);
+    await capture("390-charge-failed");
   }
   require(!errors.length, errors.join("\n"));
   return "booklet waits: en and ar at 390 px and desktop";
