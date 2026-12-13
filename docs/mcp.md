@@ -479,7 +479,9 @@ specialist registration and guarded text/image/preparation dispatch
 through `booklet_begin_work_v2`. Registration accepts sources cited without `content`
 and an omitted `requestHash`: it fills content from the stored revisions, derives the
 hash and returns the completed `childRequest` for dispatch. A read-only `recall` returns
-that stored request again for registered, undispatched work.
+that stored request again for registered, undispatched work. Outside an exchange it
+refuses a Quality Reviewer request whose `constraints.checks` is other than 1: only the
+exchange asks for a picture's request check (#64, checkpoint 6).
 Registration also completes what a caller leaves out, unless the caller sent its own
 `requestHash`: `references` defaults to `[]` and `constraints` to `{}`; `cast` gets
 `maxCharacters`, `locations` gets `maxLocations` and `paginate` gets `canvas`, `direction`,
@@ -588,6 +590,8 @@ reviewed several items). Both forms record the same assessment and replay the sa
 It derives policy/Reviewer identities from the originating Run's server configuration,
 matches an exact retained native proposal, and returns `{assessmentId,complete,fence}`
 through the existing atomic receipt path. It cannot fabricate execution or coverage.
+For a review with `constraints.checks: 2` it records a passing assessment only when both
+items passed (#64, checkpoint 6).
 Issue 59's AI test modes (local only; D1-D12 decided on 2026-12-03) extend four of these tools.
 `booklet_context_v2` also accepts optional `brief: true`, which returns only
 `{productionId,version,state,checkpointVersion,checkpoint,fence,brief,work}` with `work`

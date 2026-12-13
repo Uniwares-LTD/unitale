@@ -135,10 +135,12 @@ function requestCheck(row: WorkV2): string | null {
   const item = (request.items as Obj[]).find((entry) => isObj(entry.input) && isObj(entry.input.prepared));
   return typeof item?.itemId === "string" ? item.itemId : null;
 }
-/** A review request that asks for the checks only the app sets (D5, D15). Revision 29's
- * image reviews carry `prepared` too, so that alone is not a request check. */
+/** A review request that asks for the checks only the app sets (D5, D15); `checks: 1` is
+ * today's path. Revision 29's image reviews carry `prepared` too, so that alone is not a
+ * request check. */
 export function asksTwoChecks(request: unknown): boolean {
-  return isObj(request) && isObj(request.constraints) && "checks" in request.constraints;
+  return isObj(request) && request.service === "quality-reviewer" && isObj(request.constraints) &&
+    "checks" in request.constraints && request.constraints.checks !== 1;
 }
 class ProductionMoved extends Error {}
 

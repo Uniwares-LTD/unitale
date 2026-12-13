@@ -719,7 +719,7 @@ test("booklet exchange", async (t) => {
     });
     await t.test("with imageChecks 1 or missing, a picture's work, usage and Run records are today's", async () => {
       await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "fake", image: "fake" } });
-      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $inc: { "creativeConfigSnapshot.styleSamples": 2 } });
+      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $inc: { "creativeConfigSnapshot.styleSamples": 3 } });
       const imageGraph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml", "utf8")).workflow.graph;
       const prepareCode = imageGraph.nodes.find((node: any) => node.id === "validate").data.code;
       const template = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-spec" }))!;
@@ -767,6 +767,18 @@ test("booklet exchange", async (t) => {
         assert.deepEqual(missing.work.map((w: any) => w.service + ":" + w.operation + ":" + w.items.length), [
           "image-executor:prepare:1", "image-executor:generate:1", "quality-reviewer:image:1"]);
         assert.deepEqual(missing.assessments, [["image", "pass", null]]);
+        // Under Fake, two checks also pass together and the picture is accepted (the test
+        // before this one used both discards).
+        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { imageChecks: 2, discardedImages: 0 } });
+        const two = await draw("checks-two");
+        const review = two.work.find((w: any) => w.service === "quality-reviewer");
+        assert.deepEqual(review.items, ["review", "request"]);
+        assert.deepEqual(review.constraints, { checks: 2 });
+        assert.equal(two.assessments.length, 2);
+        assert.ok(two.assessments.every((row: any) => row[0] === "image" && row[1] === "pass"));
+        assert.equal(two.assessments.filter((row: any) => row[2] !== null).length, 1);
+        assert.ok(two.outcomes.includes("chain:record_acceptance:ok"), JSON.stringify(two.outcomes));
+        assert.equal(two.discarded, 0);
       } finally {
         await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
         await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $unset: { imageChecks: "" } });
