@@ -106,7 +106,9 @@ and the adapter; the table does not require unrelated suites for every task.
   disposable fixture with `tests/integration/booklet-fixture-seed.ts` and run
   `booklet-conversation-browser.js`, `booklet-new-version-credits.js`,
   `booklet-conversation-matrix.js` and `booklet-start-recovery.js` in
-  `tests/integration` through playwright-cli. The checkpoint 10 form and panel
+  `tests/integration` through playwright-cli; `booklet-stepper-browser.js` checks
+  questions asked together, with the preview Manager started with
+  `UNITALE_CHAT_BATCHED=1`. The checkpoint 10 form and panel
   scripts are historical. `npm run test:booklet-modules` runs the
   module-disabled test in `tests/booklet-modules` with Node module mocking.
   `npm run test:booklet-repositories` and `npm run test:booklet-lifecycle-media` verify disposable-database behavior.

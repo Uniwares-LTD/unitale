@@ -1,0 +1,84 @@
+/* eslint-disable @typescript-eslint/no-unused-expressions -- Playwright CLI evaluates the function. */
+// #64, checkpoint 4: questions asked together. Run with the owned browser
+// fixture, booklet seed, the scripted Manager started with
+// UNITALE_CHAT_BATCHED=1, and output/playwright/runs-state.json loaded.
+async (page) => {
+  const origin = "http://127.0.0.1:3101";
+  const errors = [];
+  const require = (condition, message) => {
+    if (!condition) throw new Error(message);
+  };
+  const copy = {
+    en: { idea: "Your story idea", start: "Start my book", send: "Send", back: "Back", chat: "Conversation", of: (n) => `Question ${n} of 3` },
+    ar: { idea: "فكرة قصتك", start: "ابدأ كتابي", send: "إرسال", back: "رجوع", chat: "المحادثة", of: (n) => `السؤال ${n} من 3` },
+  };
+  let sent = 0;
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /^\/api\/booklets\/[^/]+$/.test(new URL(request.url()).pathname)) sent += 1;
+  });
+  const context = page.context();
+  for (const locale of ["en", "ar"]) {
+    const c = copy[locale];
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    // A navigation can briefly keep the previous page's dock; read the current one.
+    const stepper = (n) => page.locator("#main-content").getByText(c.of(n), { exact: true });
+    const back = () => stepper(2).or(stepper(3)).locator("..").getByRole("button", { name: c.back, exact: true });
+    const capture = (name) => page.screenshot({ path: `output/playwright/stepper-${locale}-${name}.png` });
+    await context.clearCookies({ name: "unitale-locale" });
+    await context.addCookies([{ name: "unitale-locale", value: locale, url: origin }]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(origin + "/books/new");
+    const idea = page.getByRole("textbox", { name: c.idea });
+    await idea.fill("A lantern leads its friends home.");
+    await idea.press("Enter");
+    await button(c.start).click();
+    await page.waitForURL(/\/books\/[a-f0-9]{64}$/);
+    const conversation = page.url();
+    require(await page.locator("html").getAttribute("dir") === (locale === "ar" ? "rtl" : "ltr"), `${locale}: direction`);
+    await stepper(1).waitFor({ timeout: 30000 });
+    require(!(await back().count()), `${locale}: Back shows on the first question`);
+    const before = sent;
+    // One question at a time; nothing is sent until the last.
+    await button("My child").click();
+    await button(c.send).click();
+    await stepper(2).waitFor();
+    require(sent === before, `${locale}: an answer was sent before the last question`);
+    await capture("390-second");
+    await back().click();
+    await stepper(1).waitFor();
+    require(await button("My child").getAttribute("aria-pressed") === "true", `${locale}: Back lost the first answer`);
+    await button(c.send).click();
+    await stepper(2).waitFor();
+    await page.locator("#book-reply").fill("She is five");
+    await page.keyboard.press("Enter");
+    await stepper(3).waitFor();
+    require(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${locale}: overflow at 390px`);
+    await capture("390-third");
+    // Leaving part-way sends nothing; coming back starts again.
+    await page.goto(origin + "/books");
+    await page.goto(conversation);
+    await stepper(1).waitFor({ timeout: 30000 });
+    require(sent === before, `${locale}: leaving part-way sent an answer`);
+    // Desktop: answer all three, sent as one reply.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await button("A friend's child").click();
+    await button(c.send).click();
+    await stepper(2).waitFor();
+    await page.getByRole("button", { name: /^4.5$/ }).click();
+    await button(c.send).click();
+    await stepper(3).waitFor();
+    await capture("1440-third");
+    await button("Kindness").click();
+    await button("Friendship").click();
+    await button(c.send).click();
+    const chat = page.getByRole("list", { name: c.chat });
+    // The sent answers, each under its question.
+    await chat.getByText("A friend's child", { exact: true }).waitFor({ timeout: 30000 });
+    require(await chat.getByText("She is five").count() === 0, `${locale}: the abandoned answer was kept`);
+    require(sent === before + 1, `${locale}: ${sent - before} posts for one batched reply`);
+    await stepper(1).waitFor({ state: "detached", timeout: 30000 });
+    await capture("1440-sent");
+  }
+  require(!errors.length, errors.join("\n"));
+}

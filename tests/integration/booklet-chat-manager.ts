@@ -51,6 +51,8 @@ const illustratedDemo = process.env.UNITALE_DEMO_STORYBOOK === "1";
 // UNITALE_FAKE_REPLY=short|long: trim replies to one sentence or add a paragraph.
 const pace = Math.max(0, Number(process.env.UNITALE_FAKE_PACE_MS) || 0);
 const replyLength = process.env.UNITALE_FAKE_REPLY;
+// Asks audience, age and themes in one turn, answered with the stepper (#64).
+const batched = process.env.UNITALE_CHAT_BATCHED === "1";
 const stages = [
   "story-planner",
   "art-director",
@@ -322,6 +324,15 @@ async function tick(db: Db, selected?: AiJob) {
     curious: copy("Curiosity", "الفضول"),
     friends: copy("Friendship", "الصداقة"),
   };
+  // The batched turn's answers: audience and age now, themes as today's reply.
+  if (state.step === "audience" && reply?.kind === "answers") {
+    const [a, g, t] = reply.items.map((item) => item.reply);
+    state.answers.audience = answer(a, audience);
+    state.answers.age = answer(g, ages);
+    state.step = "themes";
+    next = state.step;
+    reply = t;
+  }
   if (state.step === "revision" && reply?.kind === "answer" && reply.text) {
     // R06 page edit: the owner's note applies only to the pages this
     // revision paid for, under the locked story, style and references (no
@@ -373,7 +384,7 @@ async function tick(db: Db, selected?: AiJob) {
         },
       ],
     };
-  } else if (state.step === "audience" && !reply) {
+  } else if (state.step === "audience" && !batched && !reply) {
     turn = {
       version: 1,
       parts: [
@@ -392,6 +403,49 @@ async function tick(db: Db, selected?: AiJob) {
             id,
             label,
           })),
+        },
+      ],
+    };
+  } else if (state.step === "audience" && batched && !reply) {
+    turn = {
+      version: 1,
+      parts: [
+        {
+          type: "prose",
+          text: copy(
+            "What a lovely idea! Three quick questions first.",
+            "فكرة جميلة! ثلاثة أسئلة سريعة أولاً.",
+          ),
+        },
+        {
+          type: "question",
+          id: "audience",
+          kind: "single",
+          prompt: copy("Who is this book for?", "لمن هذا الكتاب؟"),
+          freeText: true,
+          options: Object.entries(audience).map(([id, label]) => ({
+            id,
+            label,
+          })),
+        },
+        {
+          type: "question",
+          id: "age",
+          kind: "single",
+          prompt: copy("How old are they?", "كم عمر الطفل؟"),
+          freeText: true,
+          options: Object.entries(ages).map(([id, label]) => ({ id, label })),
+        },
+        {
+          type: "question",
+          id: "themes",
+          kind: "multiple",
+          prompt: copy(
+            "What should the story celebrate?",
+            "ما القيم التي تحتفي بها القصة؟",
+          ),
+          freeText: true,
+          options: Object.entries(themes).map(([id, label]) => ({ id, label })),
         },
       ],
     };
