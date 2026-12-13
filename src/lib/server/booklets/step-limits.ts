@@ -372,17 +372,7 @@ async function stopStep(
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-/** The index of stopped work rows: the breaker, the warning, the lookup and the report. */
-export async function createStoppedStepIndexes(db: Db) {
-  await db
-    .collection("bookletWork")
-    .createIndex(
-      { status: 1, "stop.stoppedAt": 1 },
-      { name: "booklet_work_stopped" },
-    );
-}
-
-/** Work rows the worker stopped since `from`, through `booklet_work_stopped`. */
+/** Work rows the worker stopped since `from`; the status index narrows the read. */
 export function stoppedSince(db: Db, from: Date) {
   return work(db).countDocuments({
     status: "failed",
