@@ -447,6 +447,43 @@ test("booklet step limits", async (t) => {
     );
 
     await t.test(
+      "a failed signal read after the stop still reports the stop, so the worker aborts the stream",
+      async () => {
+        const db = await fixture();
+        const { job } = await runningJob(db, "signals", true);
+        await work(db).insertOne(
+          row(job._id, "signals", { nodeStartedAt: new Date(Date.now() - 181_000) }),
+        );
+        // The stop record is written; the warning's read of the stop records fails.
+        const failing = new Proxy(db, {
+          get(target, prop) {
+            if (prop === "collection")
+              return (name: string) => {
+                const collection = target.collection(name);
+                if (name !== "runtimeLogs") return collection;
+                return new Proxy(collection, {
+                  get(inner, key) {
+                    if (key === "aggregate")
+                      return () => {
+                        throw new Error("signal read failed");
+                      };
+                    const value = Reflect.get(inner, key, inner);
+                    return typeof value === "function" ? value.bind(inner) : value;
+                  },
+                });
+              };
+            const value = Reflect.get(target, prop, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }) as Db;
+        await assert.rejects(stopSignals(failing, limits, new Date()), /signal read failed/);
+        assert.equal(await checkBookletSteps(failing, job, limits), true);
+        assert.equal((await work(db).findOne({ callId: "signals" }))!.status, "failed");
+        assert.equal((await aiJobs(db).findOne({ _id: job._id }))!.stopReason, "step-limit");
+      },
+    );
+
+    await t.test(
       "with paidImage 0 a stopped picture is not retryable, and a second stop of a step is not retried",
       async () => {
         const db = await fixture();

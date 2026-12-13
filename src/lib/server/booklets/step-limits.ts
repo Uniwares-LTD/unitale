@@ -269,7 +269,10 @@ export async function checkBookletSteps(
       stopRecord(stopped, "step-limit", now, limit),
       fingerprint([stopped._id, "stopped"]),
     );
-    await stopSignals(db, limits, now);
+    // The stop has committed: a failed signal read must not hide it from the worker,
+    // which aborts the stream only when this returns true. Maintenance reads the
+    // signals again on its next cycle.
+    await stopSignals(db, limits, now).catch(() => undefined);
     return true;
   }
   return false;
