@@ -1813,7 +1813,7 @@ All three numbers are settings.
   reply on Continue goes to the Manager, which decides what to ask again. A style
   choice or an approval still stands alone (the recommendation, not contested). Recorded
   in checkpoint 4 and under Creator wording.
-- 2026-12-13, checkpoint 3 done: branch `task/64-cp3-exchange`, PR stacked on #133,
+- 2026-12-13, checkpoint 3 done: branch `task/64-cp3-exchange`, PR #134 (stacked on #133),
   reviewed head `6283079`. Checks on `6283079`: `tsc`, eslint on the changed files,
   `test:booklet-compat` 102 of 102 (142 guard calls compared with revision 29's frozen
   code), `test:accounts` 501 of 501 alone with `PYTHONUTF8=1`, and `check:docs`; on

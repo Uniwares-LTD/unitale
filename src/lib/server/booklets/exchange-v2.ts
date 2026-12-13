@@ -781,7 +781,6 @@ function refuse(state: Obj, action: string, request: Obj, pending: Obj | null,
   const { state: next, note } = consumeRefusal(state, action, request, pending ?? {}, refusal);
   return { state: next, refusal: { action, reason: note } };
 }
-/** The pending step the guard would have saved before an app refusal, for its request hash. */
 /** What the guard sent for an action the app then refused: its action (`begin_work` for a
  * service), its request and its pending step, as revision 29's `consume` records them. */
 function guardPending(c: Obj, state: Obj, name: string, args: Obj, reason: string) {
