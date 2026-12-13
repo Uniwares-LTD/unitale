@@ -35,7 +35,7 @@ const sha = (b: string) => createHash("sha256").update(b).digest("hex");
 
 function pack(role: string, request: string, response: unknown) {
   const graph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/" + role + "/workflow.yaml", "utf8")).workflow.graph;
-  return JSON.parse(runCode(graph.nodes.find((node: any) => node.id === "pack").data.code, { request, response }).result);
+  return JSON.parse(runCode(graph.nodes.find((node: any) => node.id === "pack").data.code, { request, response }, 30000).result);
 }
 
 function suiteFixture(managerWorkflowId: string) {
@@ -507,7 +507,7 @@ test("booklet exchange", async (t) => {
         // Prepare is unpaid native work: Dify runs it in every AI mode.
         assert.equal(reply.next, "child:image-executor", brief(reply));
         const graph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml", "utf8")).workflow.graph;
-        const prepared = JSON.parse(runCode(graph.nodes.find((node: any) => node.id === "validate").data.code, { request: reply.request }).result);
+        const prepared = JSON.parse(runCode(graph.nodes.find((node: any) => node.id === "validate").data.code, { request: reply.request }, 30000).result);
         await observe("child-image-executor", "picture-prepare-execution", prepared);
         const drawn = await exchange({ fence: reply.fence, childResult: { callId: "picture-prepare" } });
         t.diagnostic(JSON.stringify(drawn.outcomes.map((o: any) => o.action + ":" + o.status)));

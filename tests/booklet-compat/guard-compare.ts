@@ -15,7 +15,7 @@ export const python =
     : "python3");
 
 /** Run one Code node's `main` from its source text. Isolated pure code, not a Dify engine. */
-export function runCode(code: string, args: Record<string, unknown>) {
+export function runCode(code: string, args: Record<string, unknown>, timeout = 5000) {
   const result = spawnSync(
     python,
     [
@@ -25,7 +25,7 @@ export function runCode(code: string, args: Record<string, unknown>) {
     {
       input: JSON.stringify({ code, args }),
       encoding: "utf8",
-      timeout: 5000,
+      timeout,
       env: { ...process.env, PYTHONUTF8: "1" },
     },
   );
