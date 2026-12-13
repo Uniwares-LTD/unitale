@@ -15,6 +15,8 @@ export type ToolContext = {
   signal: AbortSignal;
   /** Set only by the MCP handler, after authorizing this exact token, client and tool. */
   ownedRun?: import("../ai/jobs").AiJob;
+  /** The limits this call runs under, so a tool can size its own reply. */
+  limits?: import("../../contracts/mcp-limits").McpLimits;
   /** Adds milliseconds to a named phase of this call's runtime record. */
   phase?: (
     name: Exclude<McpPhaseName, "authorize" | "run">,

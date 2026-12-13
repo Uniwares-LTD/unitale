@@ -11,9 +11,8 @@ import {
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
 import type { McpConfig } from "../../config/mcp";
-import { ZodError } from "zod";
-import { AppError } from "../../auth-policy";
 import { catalogVersion, tools, type RegisteredTool } from "./tools";
+import { refusalReason } from "./refusal";
 
 type Event = {
   event: "mcp-request" | "mcp-tool";
@@ -162,6 +161,7 @@ export async function handleMcp(
               const runStarted = performance.now();
               const output = await tool.run(parsed, {
                 ownedRun,
+                limits,
                 clientId: client.id,
                 appName: options.appName,
                 requestId: callId,
@@ -301,27 +301,4 @@ export async function handleMcp(
   } finally {
     await server.close().catch(() => undefined);
   }
-}
-
-/** A safe refusal message for the calling workflow: application conflict and
- * validation messages are fixed text, and Zod issues name paths, not values. */
-export function refusalReason(error: unknown, input: unknown) {
-  let reason = "";
-  if (error instanceof AppError && [400, 404, 409, 422].includes(error.status))
-    reason = error.message;
-  else if (error instanceof ZodError)
-    reason = error.issues
-      .slice(0, 5)
-      .map(
-        (issue) =>
-          (issue.path.length ? issue.path.join(".") + ": " : "") +
-          issue.message,
-      )
-      .join("; ");
-  reason = reason.replace(/\s+/g, " ").trim().slice(0, 500);
-  const context =
-    input && typeof input === "object" && "runContext" in input
-      ? String((input as { runContext: unknown }).runContext)
-      : "";
-  return context && reason.includes(context) ? "" : reason;
 }

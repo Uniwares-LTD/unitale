@@ -58,6 +58,7 @@ import {
   simulatedEvidenceId,
 } from "./call-origins";
 import { fakeResult } from "./fake-results";
+import { exchangeProduction, exchangeSession } from "./session-db";
 
 type CreateInput = Parameters<
   ReturnType<typeof bookletRepository>["createProduction"]
@@ -510,6 +511,27 @@ export function bookletRepositoryV2(
   ) {
     return context.transaction(async (session) => {
       const p = await owned(productionId, session);
+      const terminalMetadata =
+        method === "checkpoint" || method === "releaseLease";
+      if (exchangeSession(db)) {
+        // A booklet exchange (#64) holds one receipt and checks and advances the
+        // fence once for all of its actions; each action still sees the record as
+        // the previous one left it, and saves it under the version check.
+        mutable(p, p.version, terminalMetadata);
+        const before = p.version;
+        const details = await effect(p, session);
+        await save(p, before, session);
+        exchangeProduction(db).set(p);
+        return {
+          ...details,
+          id: p._id,
+          version: p.version,
+          checkpointVersion: p.checkpointVersion,
+          ...(options.atomicMutations || method === "checkpoint"
+            ? { fence: p.fenceCounter }
+            : {}),
+        };
+      }
       const identity = fingerprint([
         actor.uid,
         "production-v2",
@@ -523,8 +545,6 @@ export function bookletRepositoryV2(
           throw bookletConflict("Changed idempotency payload.");
         return prior.result;
       }
-      const terminalMetadata =
-        method === "checkpoint" || method === "releaseLease";
       if (options.atomicMutations) {
         // Gateway mutations contain local database work only. Check and advance
         // the existing fence in this transaction, leaving no lease across calls.
@@ -2148,6 +2168,29 @@ export function bookletRepositoryV2(
         p.checkpoint = value.state;
         p.checkpointVersion++;
       });
+    },
+    /** Inside an exchange only: save its checkpoint and advance the fence once (#64). */
+    closeExchange(
+      productionId: string,
+      input: { fence: number; expectedCheckpointVersion: number; state: unknown },
+    ) {
+      if (!exchangeSession(db)) throw new Error("closeExchange runs inside a booklet exchange.");
+      const value = z.strictObject({
+        fence: z.number().int().nonnegative().safe(),
+        expectedCheckpointVersion: z.number().int().nonnegative().safe(),
+        state: z.json(),
+      }).parse(input);
+      return mutate(productionId, { key: "exchange", holderId: "exchange", fence: value.fence, expectedVersion: 0 },
+        "checkpoint", value, (p) => {
+          if (p.fenceCounter !== value.fence || (p.mutationLease && p.mutationLease.expiresAt > now()))
+            throw bookletConflict("Mutation fence changed or production is leased.");
+          if (p.checkpointVersion !== value.expectedCheckpointVersion)
+            throw bookletConflict("Checkpoint changed.");
+          p.checkpoint = value.state;
+          p.checkpointVersion++;
+          p.fenceCounter++;
+          p.mutationLease = null;
+        });
     },
     releaseLease(productionId: string, input: Mutation) {
       const value = mutationInput.parse(input);

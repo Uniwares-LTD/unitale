@@ -40,6 +40,8 @@ import { assetIdentitySchema, defaultMaxManagerTurns } from "../../../project/bo
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
+import { exchangeSession } from "./session-db";
+import { bookletExchangeToolV2, type BookletEffectsV2 } from "./exchange-v2";
 
 const count = z.number().int().nonnegative().safe();
 const input = z.strictObject({
@@ -47,7 +49,7 @@ const input = z.strictObject({
   request: z.string().max(1024 * 1024),
 });
 const output = z.strictObject({ result: z.json() });
-type Scope = {
+export type Scope = {
   db: Db;
   job: AiJob;
   production: ProductionV2;
@@ -56,6 +58,8 @@ type Scope = {
   secret: string;
   phase: NonNullable<ToolContext["phase"]>;
   note: NonNullable<ToolContext["note"]>;
+  /** The exchange reads the facts' independent sections in parallel (#64, commitment 5). */
+  parallel?: boolean;
 };
 
 /** Argument paths and fixed messages of a refused shape, never values. */
@@ -68,7 +72,7 @@ function issuePaths(error: z.ZodError) {
 }
 
 /** One context work row. A failed row carries the bounded reason it produced no result. */
-function workFact(row: WorkV2 & { resultAvailable: boolean }) {
+export function workFact(row: WorkV2 & { resultAvailable: boolean }) {
   return {
     callId: row.callId,
     requestHash: row.requestHash,
@@ -111,7 +115,21 @@ export function createBookletMcpToolsV2(
       context.ownedRun ?? (await authorizedRun(db, secret, context.clientId, name));
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     const c = bookletContext(db, actor);
-    return c.transaction(async (session) => {
+    return c.transaction((session) =>
+      readScope(db, authorized, secret, context, session),
+    ).finally(() => context.phase?.("scope", performance.now() - started));
+  }
+  /** The Run, its production, entitlement and workflow, read on `session`. */
+  async function readScope(
+    db: Db,
+    authorized: AiJob,
+    secret: string,
+    context: ToolContext,
+    session: import("mongodb").ClientSession,
+  ): Promise<Scope> {
+    const actor = { uid: authorized.uid, authTime: authorized.authTime };
+    const c = bookletContext(db, actor);
+    {
       // Re-read the native parent and prepaid binding with the owned production.
       const job = await db.collection<AiJob>("aiJobs").findOne(
         {
@@ -154,7 +172,7 @@ export function createBookletMcpToolsV2(
       return { db, job, production, actor, signal: context.signal, secret,
         phase: context.phase ?? (() => undefined),
         note: context.note ?? (() => undefined) };
-    }).finally(() => context.phase?.("scope", performance.now() - started));
+    }
   }
   async function mutation(
     s: Scope,
@@ -163,6 +181,14 @@ export function createBookletMcpToolsV2(
     fence: number,
   ) {
     const key = fingerprint([s.job._id, operation, request]);
+    // In an exchange the exchange's own receipt and fence cover every action (#64).
+    if (exchangeSession(s.db))
+      return {
+        key,
+        holderId: s.job._id,
+        fence: s.production.fenceCounter,
+        expectedVersion: s.production.version,
+      };
     const prior = await s.db
       .collection<{
         _id: string;
@@ -186,6 +212,7 @@ export function createBookletMcpToolsV2(
         : s.production.version,
     };
   }
+  const effects: BookletEffectsV2 = {};
   function tool(
     name: string,
     description: string,
@@ -193,6 +220,7 @@ export function createBookletMcpToolsV2(
     write = true,
   ): RegisteredTool {
     const fullName = `booklet_${name}_v2`;
+    effects[name] = effect;
     return {
       name: fullName,
       description,
@@ -320,9 +348,18 @@ export function createBookletMcpToolsV2(
           s.phase(name, now - lapStarted);
           lapStarted = now;
         };
-        const binding = await readBookletSuiteV2(s.db, s.production, s.job, (ms) =>
-          s.phase("suiteRead", ms));
-        const aiModes = await readAiModes(s.db);
+        // Started together for the exchange; awaited where the sequential reads were.
+        const ahead = s.parallel ? {
+          binding: readBookletSuiteV2(s.db, s.production, s.job),
+          aiModes: readAiModes(s.db),
+          usage: bookletWorkUsageV2(s.db, s.production),
+          costs: bookletNativeCostsV2(s.db, s.production),
+          bounds: bookletRunBoundsV2(s.db, s.production),
+        } : null;
+        for (const pending of Object.values(ahead ?? {})) (pending as Promise<unknown>).catch(() => undefined);
+        const binding = await (ahead?.binding ?? readBookletSuiteV2(s.db, s.production, s.job, (ms) =>
+          s.phase("suiteRead", ms)));
+        const aiModes = await (ahead?.aiModes ?? readAiModes(s.db));
         lap("suite");
         const owned = { ownerId: s.actor.uid, productionId: s.production._id };
         const currentIds = s.production.subjects.flatMap((subject) =>
@@ -606,14 +643,14 @@ export function createBookletMcpToolsV2(
             covered: { pages: covered.pages.size, originals: covered.originals.size, comparisons: covered.comparisons.size } };
         }
         lap("review");
-        const workAttempts = await bookletWorkUsageV2(s.db, s.production);
+        const workAttempts = await (ahead?.usage ?? bookletWorkUsageV2(s.db, s.production));
         // The Manager turns recorded when this context was read (#64).
         s.note({ turn: workAttempts.managerTurns });
         lap("usage");
-        const costs = await bookletNativeCostsV2(s.db, s.production);
+        const costs = await (ahead?.costs ?? bookletNativeCostsV2(s.db, s.production));
         lap("costs");
-        const execution = await bookletRunBoundsV2(s.db, s.production, undefined, (ms) =>
-          s.phase("boundsEvents", ms));
+        const execution = await (ahead?.bounds ?? bookletRunBoundsV2(s.db, s.production, undefined, (ms) =>
+          s.phase("boundsEvents", ms)));
         lap("bounds");
         const textLimit = s.production.creativeConfigSnapshot.execution.maxTextCalls;
         // The next AI step would be refused, so pause instead of reasoning about it.
@@ -1325,6 +1362,7 @@ export function createBookletMcpToolsV2(
         return { result: { references }, images };
       },
     },
+    bookletExchangeToolV2({ getDb, effects, readScope, input, workFact }),
     tool(
       "begin_work",
       "Register child intent or atomically authorize configured text/image work or unpaid preparation, checking ownership, funding, locks and usage.",
