@@ -12,7 +12,7 @@ const invalid = (message: string) => new AppError("INVALID_INPUT", message);
 const reportInput = z.strictObject({ from: dateInput, to: dateInput });
 export const responsivenessReportCapability = define({
   description:
-    "Booklet round timings by row (#64): medians, worst times and rounds over target, with rounds that start a Run and cold rounds apart; the child-result fallback; and each round's decisions, exchanges and node executions. No content.",
+    "Booklet round timings by row (#64): medians, worst times and rounds over target, with rounds that start a Run and cold rounds apart; the child-result fallback; each round's decisions, exchanges and node executions; and stopped steps by service and reason, retries after a stop, abandoned calls by how they ended with their tokens, and booklets with a step stopped twice. No content.",
   inputs: {
     from: "YYYY-MM-DD (inclusive)",
     to: "YYYY-MM-DD (inclusive), at most 31 days after from",

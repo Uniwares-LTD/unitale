@@ -109,6 +109,8 @@ export type AiJob = {
   nextAttemptAt: Date;
   reviewAfter: Date;
   cancelRequested: boolean;
+  // Why the worker, not the creator, asked to stop the Run (#64, checkpoint 7).
+  stopReason?: "step-limit";
   applicationWait?: boolean;
   failure: string | null;
   // Operator-only cause behind a generic failure code; never user-facing.
@@ -397,6 +399,8 @@ export async function patchAiJob(
       | "nextAttemptAt"
       | "applicationWait"
       | "charge"
+      | "cancelRequested"
+      | "stopReason"
     >
   >,
   now = new Date(),

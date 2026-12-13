@@ -10,6 +10,7 @@ import type {
   ProviderEvent,
   ProviderExecution,
   ProviderFailure,
+  ProviderNodeObservation,
   ProviderOutcome,
   UsageObservation,
   WorkflowProvider,
@@ -463,6 +464,31 @@ export function createDifyWorkflow(
               type: "node-observation",
               node: nodeObservation(runId, envelope.data),
             });
+          }
+          if (
+            nodeObservations &&
+            envelope.event === "node_started" &&
+            runId
+          ) {
+            // A specialist step's start, so the worker can time it (#64,
+            // checkpoint 7). Only `child-*` nodes; an unreadable start is skipped.
+            const started = z
+              .object({ node_id: z.string().startsWith("child-") })
+              .passthrough()
+              .safeParse(envelope.data);
+            let node: ProviderNodeObservation | null = null;
+            if (started.success)
+              try {
+                node = nodeObservation(runId, {
+                  ...started.data,
+                  status: "running",
+                  outputs: null,
+                  error: null,
+                });
+              } catch {
+                node = null;
+              }
+            if (node) await emit({ type: "node-observation", node });
           }
           if (["node_started", "node_finished"].includes(envelope.event)) {
             const node = z

@@ -1143,6 +1143,7 @@ export function bookletRepositoryV2(
               $set: {
                 status: simulated ? "succeeded" : "dispatching",
                 ...simulated,
+                ...(simulated ? {} : { dispatchedAt: now() }),
                 ...(p.lifecycleState === "in-progress"
                   ? { runId: value.holderId }
                   : {}),

@@ -47,6 +47,13 @@ export interface DomainAdapter {
   // After the worker recorded a question's decision row and stored its form:
   // submits a reply the owner sent before the row existed (#64). Never throws.
   formStored?(db: Db, job: AiJob, decisionId: string): Promise<void>;
+  // While the worker follows a job (#64, checkpoint 7): stops a step that passed
+  // its limit, recording it before the worker stops the run. True when it did.
+  checkSteps?(
+    db: Db,
+    job: AiJob,
+    limits: import("../contracts/settings").StepLimits,
+  ): Promise<boolean>;
   // After a committed write that changes what the target's page shows (#64).
   // Never throws and never runs inside a transaction.
   changed?(db: Db, job: AiJob): Promise<void>;

@@ -204,6 +204,25 @@ export const workV2Schema = workRegistrationV2Schema.extend({
     authorizedAt: z.date(),
     consumedByCallId: id.nullable(),
   }).optional(),
+  // Step limits (#64, checkpoint 7): set where the row turns dispatching, and from
+  // the specialist node's start, so the worker can time the step.
+  dispatchedAt: z.date().optional(),
+  nodeExecutionId: id.optional(),
+  nodeStartedAt: z.date().optional(),
+  // The worker stopped this step at its limit; `end` is how the abandoned call ended.
+  stop: z.strictObject({
+    reason: z.literal("step-limit"),
+    stoppedAt: z.date(),
+    limitSeconds: z.number().int().positive().safe(),
+    end: z.strictObject({
+      at: z.date(),
+      outcome: z.enum(["succeeded", "failed", "stopped", "running", "not-found"]),
+      childRunId: z.string().uuid().nullable(),
+      durationMs: z.number().int().nonnegative().safe().nullable(),
+      tokens: z.number().int().nonnegative().safe().nullable(),
+      endedAfterRetry: z.boolean().nullable(),
+    }).optional(),
+  }).optional(),
   // Worker-only readback scheduling; never authorizes another provider attempt.
   reconciliation: z.strictObject({
     nextAt: z.date().nullable(),

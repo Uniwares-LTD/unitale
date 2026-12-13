@@ -19,10 +19,12 @@ export function runtimeRecord(event: DiagnosticEvent, input: unknown = {}) {
       ? safeMcpFields(fields)
       : {}),
     ...(event === "responsiveness-daily" ? safeDaily(fields.daily) : {}),
+    ...(stepEvents.includes(event) ? safeStep(fields.step) : {}),
     severity:
       safe.status !== undefined && safe.status >= 500
         ? ("error" as const)
-        : safe.status !== undefined && safe.status >= 400
+        : (safe.status !== undefined && safe.status >= 400) ||
+            warningEvents.includes(event)
           ? ("warn" as const)
           : ("info" as const),
   };
@@ -65,11 +67,90 @@ const dailySchema = z.strictObject({
     .max(40),
   failed: z.number().int().nonnegative(),
   capped: z.boolean(),
+  // Stopped steps of the day (#64, checkpoint 7); absent in older records.
+  stops: z
+    .strictObject({
+      stopped: z
+        .array(
+          z.strictObject({
+            service: z.string().max(64),
+            reason: z.string().max(64),
+            count: z.number().int().nonnegative(),
+          }),
+        )
+        .max(50),
+      retried: z.number().int().nonnegative(),
+      abandoned: z
+        .array(
+          z.strictObject({
+            outcome: z.string().max(64),
+            count: z.number().int().nonnegative(),
+            tokens: z.number().int().nonnegative(),
+          }),
+        )
+        .max(10),
+      stoppedTwice: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(100),
+    })
+    .optional(),
 });
 export type DailyResponsiveness = z.infer<typeof dailySchema>;
 function safeDaily(value: unknown): { daily?: DailyResponsiveness } {
   const parsed = dailySchema.safeParse(value);
   return parsed.success ? { daily: parsed.data } : {};
+}
+
+// Booklet step records (#64, checkpoint 7): identifiers, names, counts and
+// durations only, never content.
+const stepEvents: readonly DiagnosticEvent[] = [
+  "booklet-step-stopped",
+  "booklet-step-retried",
+  "booklet-abandoned-call",
+  "booklet-late-result-refused",
+  "booklet-stopped-steps-high",
+  "booklet-stop-breaker",
+  "booklet-step-untimed",
+];
+const warningEvents: readonly DiagnosticEvent[] = [
+  "booklet-stopped-steps-high",
+  "booklet-stop-breaker",
+];
+const name = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
+const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const counts = z.record(name, z.number().int().nonnegative()).refine(
+  (value) => Object.keys(value).length <= 50,
+);
+const stepSchema = z.strictObject({
+  reason: z.enum(["step-limit", "creator-cancel", "dify-limit"]).optional(),
+  runId: identifier.optional(),
+  productionId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  callId: identifier.optional(),
+  newCallId: identifier.optional(),
+  service: name.optional(),
+  operation: name.optional(),
+  nodeExecutionId: identifier.optional(),
+  nodeStartedAt: z.iso.datetime().optional(),
+  secondsRun: z.number().int().nonnegative().optional(),
+  limitSeconds: z.number().int().nonnegative().optional(),
+  secondsSinceStop: z.number().int().nonnegative().optional(),
+  firstEndKnown: z.boolean().optional(),
+  childRunId: z.uuid().optional(),
+  outcome: z
+    .enum(["succeeded", "failed", "stopped", "running", "not-found"])
+    .optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+  tokens: z.number().int().nonnegative().optional(),
+  endedAfterRetry: z.boolean().optional(),
+  source: z.enum(["stream", "trace", "readback"]).optional(),
+  count: z.number().int().nonnegative().optional(),
+  byService: counts.optional(),
+  byReason: counts.optional(),
+  open: z.boolean().optional(),
+  matches: z.number().int().nonnegative().optional(),
+});
+export type BookletStepRecord = z.infer<typeof stepSchema>;
+function safeStep(value: unknown): { step?: BookletStepRecord } {
+  const parsed = stepSchema.safeParse(value);
+  return parsed.success ? { step: parsed.data } : {};
 }
 
 function safeMcpFields(fields: Record<string, unknown>) {

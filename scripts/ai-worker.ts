@@ -31,7 +31,9 @@ import {
 } from "../src/lib/server/runs/responder";
 import { processOneResultApplication } from "../src/lib/server/domain-results";
 import { responsivenessMaintenance } from "../src/lib/server/booklets/responsiveness";
+import { stepMaintenance } from "../src/lib/server/booklets/abandoned-calls";
 import { moduleEnabled } from "../src/lib/project";
+import type { StepLimits } from "../src/lib/contracts/settings";
 
 loadEnvConfig(process.cwd(), process.env.NODE_ENV !== "production");
 let stopping = false;
@@ -45,6 +47,10 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
 
 // Up to three job slots (runs.workerConcurrency), each in a transaction or a stream.
 const MAX_SLOTS = 3;
+
+// The step limits as last read by the loop (every 2 s), so a change in
+// Administration applies to Runs already going (#64, checkpoint 7).
+let stepLimits: StepLimits | null = null;
 
 function jobDependencies(db: Db): AiWorkerDependencies {
   return {
@@ -64,6 +70,15 @@ function jobDependencies(db: Db): AiWorkerDependencies {
         return domains
           .get(target.adapter, target.version)
           .observeNode?.(db, job, node, session);
+    },
+    checkSteps: async (job) => {
+      const target = jobTarget(job);
+      if (!target || !stepLimits) return false;
+      return (
+        (await domains
+          .get(target.adapter, target.version)
+          .checkSteps?.(db, job, stepLimits)) ?? false
+      );
     },
     formStored: async (job, id) => {
       const target = jobTarget(job);
@@ -161,6 +176,13 @@ async function maintenanceCycle(db: Db, recording: boolean) {
         );
         return false;
       })) || worked;
+  // Stopped steps' abandoned calls and warnings (#64, checkpoint 7); advisory too.
+  if (moduleEnabled("booklets") && stepLimits)
+    worked =
+      (await stepMaintenance(db, new Date(), stepLimits).catch(() => {
+        console.warn('{"event":"step-maintenance-failed","severity":"warn"}');
+        return false;
+      })) || worked;
   return worked;
 }
 
@@ -199,6 +221,9 @@ async function main() {
     if (process.argv.includes("--once")) {
       if (mode !== "disabled") {
         const started = performance.now();
+        stepLimits = await readSettings(db)
+          .then(({ settings }) => settings.runs)
+          .catch(() => null);
         await jobCycle(db, deps);
         try {
           const { settings } = await readSettings(db);
@@ -236,6 +261,7 @@ async function main() {
           try {
             const { settings } = await readSettings(db);
             concurrency = settings.runs.workerConcurrency;
+            stepLimits = settings.runs;
             if (
               await maintenanceCycle(db, settings.runs.responsivenessRecording)
             )

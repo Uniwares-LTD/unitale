@@ -2,6 +2,7 @@ import "server-only";
 import type { Db, Document } from "mongodb";
 import { runtimeRecord } from "../../log-policy";
 import { writeRuntimeRecord } from "../store/runtime";
+import { stoppedStepReport } from "./step-limits";
 import {
   roundTarget,
   type BookletRoundReport,
@@ -331,7 +332,7 @@ export async function responsivenessReport(
   timeoutMS?: number,
 ) {
   const range = { $gte: from, $lt: to };
-  const [built, pending, failed] = await Promise.all([
+  const [built, pending, failed, stops] = await Promise.all([
     rounds(db)
       .find(
         { receivedAt: range, summary: { $type: "object" } },
@@ -346,6 +347,8 @@ export async function responsivenessReport(
       { receivedAt: range, summary: null, builtAt: { $exists: true } },
       { timeoutMS },
     ),
+    // Steps the worker or a cancellation stopped (#64, checkpoint 7).
+    stoppedStepReport(db, from, to, timeoutMS),
   ]);
   // Past the read limit the figures cover only the earliest rounds; `capped` says so.
   const capped = built.length > MAX_READ;
@@ -403,6 +406,7 @@ export async function responsivenessReport(
     pending,
     failed,
     capped,
+    stops,
     truncated: built.length > MAX_LISTED,
     rounds: built.slice(-MAX_LISTED).map((r) => ({
       roundId: r._id,
@@ -499,8 +503,13 @@ async function writeDailyRecords(db: Db, now: Date) {
       continue;
     const started = performance.now();
     const report = await responsivenessReport(db, from, to);
-    // A day without rounds has nothing to report.
-    if (!report.rows.length && !report.failed) {
+    // A day without rounds or stopped steps has nothing to report.
+    if (
+      !report.rows.length &&
+      !report.failed &&
+      !report.stops.stopped.length &&
+      !report.stops.abandoned.length
+    ) {
       dailyDone.add(memo);
       continue;
     }
@@ -524,6 +533,7 @@ async function writeDailyRecords(db: Db, now: Date) {
         })),
         failed: report.failed,
         capped: report.capped,
+        stops: report.stops,
       },
     });
     try {

@@ -50,6 +50,8 @@ export type ProviderNodeObservation = {
   outputsTruncated: boolean | null;
   error: string | null;
   executionMetadata: Record<string, Json> | null;
+  // Dify's start time of the node (`created_at`, whole seconds), when it sent one.
+  startedAt?: Date;
 };
 export type ProviderEvent =
   | { type: "node-observation"; node: ProviderNodeObservation }

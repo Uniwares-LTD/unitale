@@ -57,6 +57,10 @@ export type AiWorkerDependencies = {
   // lease is released for the next worker at once.
   signal?: AbortSignal;
   resumePaused?: (job: AiJob) => Promise<Date | void>;
+  // Checked once a second while a stream is followed (#64, checkpoint 7): true
+  // when a step passed its limit and was recorded as stopped. The worker then
+  // ends the stream and asks the provider to stop the run.
+  checkSteps?: (job: AiJob) => Promise<boolean>;
   now?: () => Date;
   trace?: (job: AiJob) => Promise<import("./types").ProviderEvent[]>;
   terminalOutput?: (
@@ -76,6 +80,9 @@ const STAGE_BATCH_SIZE = 50;
  */
 const RECONNECT_FLOOR_MS = 1000;
 const QUICK_END_MS = 2000;
+
+/** How often a followed job's open steps are checked against their limits. */
+export const STEP_CHECK_MS = 1000;
 
 const nodeKey = (node: ProviderNodeObservation) =>
   `${node.id}:${node.retryIndex ?? 0}`;
@@ -118,6 +125,44 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
     if (stageFailure) throw stageFailure;
   }
   let provider: WorkflowProvider | undefined;
+  // A step stopped at its limit ends this job's stream, not the worker (#64).
+  const stepAbort = new AbortController();
+  const signal = deps.signal
+    ? AbortSignal.any([deps.signal, stepAbort.signal])
+    : stepAbort.signal;
+  let stepStop: Promise<void> | undefined;
+  /** Runs `hold` with the step timer: once a second while the stream is held. */
+  async function timed<T>(hold: () => Promise<T>): Promise<T> {
+    if (!deps.checkSteps) return hold();
+    let checking = false;
+    const timer = setInterval(() => {
+      if (checking || stepStop) return;
+      checking = true;
+      void deps.checkSteps!(job!)
+        .then((stopped) => {
+          if (!stopped || stepStop) return;
+          stepAbort.abort();
+          stepStop = (async () => {
+            // The work row is already failed; now stop the run itself.
+            const current = await aiJobs(db).findOne({ _id: job!._id });
+            if (current?.taskId)
+              await provider
+                ?.stop(current.taskId, providerUser(job!.uid))
+                .catch(() => undefined);
+          })();
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          checking = false;
+        });
+    }, STEP_CHECK_MS);
+    try {
+      return await hold();
+    } finally {
+      clearInterval(timer);
+      await stepStop;
+    }
+  }
   async function observe(event: ProviderEvent) {
     if (stageFailure) throw stageFailure;
     if (event.type === "stage") {
@@ -184,12 +229,10 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
   async function follow(runId: string) {
     streamed = true;
     try {
-      return await provider!.stream!(
-        runId,
-        providerUser(job!.uid),
-        observe,
-        deps.signal,
-        { answered },
+      return await timed(() =>
+        provider!.stream!(runId, providerUser(job!.uid), observe, signal, {
+          answered,
+        }),
       );
     } finally {
       await flushStages();
@@ -512,10 +555,9 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
         },
       });
       try {
-        outcome = await provider.start(
-          { user: providerUser(job.uid), inputs },
-          observe,
-          deps.signal,
+        const user = providerUser(job.uid);
+        outcome = await timed(() =>
+          provider!.start({ user, inputs }, observe, signal),
         );
       } finally {
         await flushStages();
@@ -553,6 +595,10 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
     }
     // Event writes may have supplied identity, outputs and new cancellation state.
     job = (await aiJobs(db).findOne({ _id: job._id, lease: job.lease })) ?? job;
+    // A step stopped at its limit: read the run's state at once instead of
+    // waiting for the next attempt (#64, checkpoint 7).
+    if (stepStop && job.runId && outcome.kind !== "ok")
+      outcome = await provider.retrieve(job.runId, deps.signal);
     if (outcome.kind === "ok") {
       await persistAiEvent(
         db,
@@ -583,7 +629,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       await defer(
         outcome.failure,
         !job.runId,
-        deps.signal?.aborted ? 0 : outcome.retryAfterMs,
+        deps.signal?.aborted || stepStop ? 0 : outcome.retryAfterMs,
       );
     }
   } catch (error) {

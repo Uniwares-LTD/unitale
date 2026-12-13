@@ -27,6 +27,7 @@ export async function writeRuntimeRecord(
       ...(record.productionId ? { productionId: record.productionId } : {}),
       ...(record.turn === undefined ? {} : { turn: record.turn }),
       ...(record.daily ? { daily: record.daily } : {}),
+      ...("step" in record && record.step ? { step: record.step } : {}),
       ...(record.status === undefined ? {} : { status: record.status }),
       ...(record.durationMs === undefined
         ? {}

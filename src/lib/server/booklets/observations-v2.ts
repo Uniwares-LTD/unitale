@@ -9,6 +9,13 @@ import { bootstrapSettings } from "../settings";
 import { baseSettingsSchema } from "../../contracts/settings";
 import { workV2Schema, type WorkV2 } from "./documents-v2";
 import { bookletConflict } from "./context";
+import {
+  otherStopReason,
+  recordChildStart,
+  refuseLateResult,
+  stopRecord,
+  writeStepRecord,
+} from "./step-limits";
 
 const services = [
   "story-planner",
@@ -222,7 +229,24 @@ export async function observeBookletNodeV2(
     (service) => node.nodeId === `child-${service}`,
   );
   if (!service) return true;
+  // A specialist step started: its work row gets the start time for its limit.
+  // Never an outcome, so the node's finish is still observed (#64, checkpoint 7).
+  if (node.status === "running") {
+    await recordChildStart(
+      db,
+      job,
+      target.id,
+      service,
+      node,
+      session,
+      expectedCallId,
+    );
+    return false;
+  }
   if (node.status === "failed" || node.status === "exception") {
+    // The worker stopped this step: its late record changes nothing.
+    if (await refuseLateResult(db, job, target.id, node, session))
+      return false;
     await recordChildFailure(
       db,
       job,
@@ -257,6 +281,11 @@ export async function observeBookletNodeV2(
   );
   if (!raw) return false;
   const row = workV2Schema.parse(raw);
+  // A result under a stopped call's ID is never used (#64, checkpoint 7).
+  if (row.stop) {
+    await refuseLateResult(db, job, target.id, node, session, row);
+    return true;
+  }
   const request = z
     .object({
       invocationId: z.string(),
@@ -524,4 +553,14 @@ async function recordChildFailure(
     outcome,
     { session },
   );
+  // A creator's cancellation or Dify's own time limit stopped a running step: it
+  // stays an ordinary failure, with a record for detection (#64, checkpoint 7).
+  const reason = otherStopReason(job);
+  if (reason)
+    await writeStepRecord(
+      db,
+      "booklet-step-stopped",
+      stopRecord(row, reason, new Date()),
+      fingerprint([row._id, "stopped", reason]),
+    );
 }

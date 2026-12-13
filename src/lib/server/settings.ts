@@ -47,6 +47,11 @@ export function bootstrapSettings(): BaseSettings {
       cleanupDays: 30,
       responsivenessRecording: true,
       workerConcurrency: 1,
+      imageStepSeconds: 300,
+      otherStepSeconds: 180,
+      stoppedStepRetries: 1,
+      stopBreakerPerHour: 5,
+      stoppedStepsWarn: 5,
     },
   });
 }

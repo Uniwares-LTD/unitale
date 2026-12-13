@@ -28,6 +28,7 @@ import {
   type GuardStep,
 } from "./guard-v2";
 import type { Scope } from "./mcp-tools-v2";
+import { stoppedRetry } from "./step-retries";
 
 /** Revision 29's checks with the exchange's changes: D5, Generate needs no preflight; and up to
  * four questions in one turn (owner decision, 2026-12-13). */
@@ -312,7 +313,10 @@ export function bookletExchangeToolV2(deps: {
         let refusedAt: { index: number; reason: string; action: string } | null = null;
         for (;;) {
           try {
-            const { stored, production } = await transaction(request, facts, early, answer, refusedAt, attempt, authorized, secret, context);
+            const later: (() => Promise<void>)[] = [];
+            const { stored, production } = await transaction(request, facts, early, answer, refusedAt, attempt, authorized, secret, context, later);
+            // Records of the committed exchange, off the reply path (#64, checkpoint 7).
+            for (const write of later) void write().catch(() => undefined);
             if (continued(stored) && depth < 2) {
               // Fake finished a picture at dispatch; store its original, then go on along the chain.
               const callId = stored.request;
@@ -346,10 +350,12 @@ export function bookletExchangeToolV2(deps: {
     authorized: AiJob,
     secret: string,
     context: ToolContext,
+    later: (() => Promise<void>)[] = [],
   ): Promise<{ stored: Stored; production: Obj }> {
     const db = deps.getDb();
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     return bookletContext(db, actor).transaction(async (session) => {
+      later.length = 0;
       const bound = sessionDb(db, session);
       const s = await deps.readScope(bound, authorized, secret, context, session);
       const p = s.production;
@@ -569,6 +575,15 @@ export function bookletExchangeToolV2(deps: {
           }
           first = step;
         }
+        // The retry of a step the worker stopped waits while the breaker is open
+        // (#64, checkpoint 7). The registered work stays, for a later recall.
+        const retry = await stoppedRetry(db, bound, actor.uid, p._id, String(first.request.callId), session);
+        if (retry?.hold) {
+          reply = { next: "pause", reason: retry.hold, code: "stopped_step_retries_on_hold" };
+          outcomes.push({ action: label, status: "ok" });
+          return false;
+        }
+        if (retry && "record" in retry) later.push(retry.record);
         // One paid authorization per call: registered → dispatching (S5).
         await refresh();
         const dispatched = await run("begin_work", {

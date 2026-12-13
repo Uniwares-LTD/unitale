@@ -1048,3 +1048,55 @@ test("a pause that names no form is new only after a new question in the same st
   assert.equal(details.count, 1);
   assert.equal(paused.kind === "ok" && paused.value.status, "paused");
 });
+
+test("a specialist node's start reaches the worker with Dify's start time (#64, checkpoint 7)", async () => {
+  const observed: ProviderEvent[] = [];
+  const node = (id: string, nodeId: string, extra: object = {}) => ({
+    event: "node_started",
+    workflow_run_id: runId,
+    task_id: taskId,
+    data: { id, node_id: nodeId, node_type: "tool", title: nodeId, ...extra },
+  });
+  const provider = createDifyWorkflow(
+    live,
+    live.bindings[0],
+    async () =>
+      sse(
+        started,
+        node("child-execution", "child-manuscript", {
+          created_at: 1_900_000_000,
+          inputs: { request: "private" },
+        }),
+        // Not a specialist step: no observation.
+        node("decide-execution", "decide"),
+        // An unreadable start is skipped, and the stream goes on.
+        node("child-bad", "child-image-executor", { retry_index: -1 }),
+        {
+          event: "workflow_finished",
+          workflow_run_id: runId,
+          task_id: taskId,
+          data: detail,
+        },
+      ),
+    undefined,
+    true,
+  );
+  const result = await provider.start(input, async (event) => {
+    observed.push(event);
+  });
+  assert.equal(result.kind, "ok");
+  const starts = observed.flatMap((event) =>
+    event.type === "node-observation" ? [event.node] : [],
+  );
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].id, "child-execution");
+  assert.equal(starts[0].status, "running");
+  assert.equal(starts[0].startedAt?.getTime(), 1_900_000_000_000);
+  // Inputs never enter the observation.
+  assert.equal(JSON.stringify(starts[0]).includes("private"), false);
+  // The stage events are unchanged.
+  assert.equal(
+    observed.filter((event) => event.type === "stage").length,
+    3,
+  );
+});
