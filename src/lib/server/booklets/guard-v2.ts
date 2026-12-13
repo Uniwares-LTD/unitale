@@ -298,7 +298,8 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
     // recall the app-completed request instead of trusting a copy; the next turn dispatches it.
     if (get(work, "status") !== "registered" || ![null, action].includes(get(work, "service")))
       throw new GuardReject("Work " + pyStr(get(request, "callId")) + " already exists with status " + pyStr(get(work, "status")) +
-        ". Only registered, undispatched work can be dispatched: use a new callId for new work, retry failed retryable work with registration.retryOf, or reconcile_work/read its document.");
+        ". Only registered, undispatched work can be dispatched: use a new callId for new work, retry failed retryable work with registration.retryOf, or " +
+        (options.noReads ? "reconcile_work." : "reconcile_work/read its document."));
     let exact = false;
     if (iterable(get(request, "sources", [])).every((s) => isObj(s) && Object.hasOwn(s, "content"))) {
       const probe: Obj = Object.fromEntries(Object.entries(request).filter(([k]) => k !== "registration"));
@@ -375,7 +376,8 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
     requestHash = digest(meaningful);
     if (get(work, "status") !== "registered" || get(work, "requestHash") !== requestHash) {
       if (isCarried) throw new GuardInvalid("Unregistered/changed/already dispatched or unknown work; reconcile before replay");
-      throw new GuardReject("Work " + pyStr(get(request, "callId")) + " is unregistered, changed, already dispatched or unknown; reconcile_work or read its document before any replay.");
+      throw new GuardReject("Work " + pyStr(get(request, "callId")) + " is unregistered, changed, already dispatched or unknown; " +
+        (options.noReads ? "reconcile_work before any replay." : "reconcile_work or read its document before any replay."));
     }
     if (get(work, "dispatchReady") === false)
       throw new GuardReject("Retry backoff pending; preserve this call and use wait {callId} until retryNotBefore.");
