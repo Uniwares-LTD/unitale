@@ -122,11 +122,11 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       return;
     }
     await flushStages();
-    // An event written right after a batch of stages takes a later time than the
-    // batch's last stage, so history keeps the order the events arrived in.
-    const at = lastStageAt
-      ? new Date((lastStageAt = Math.max(now().getTime(), lastStageAt + 1)))
-      : now();
+    // Every event takes a later time than the one before it, also right after a
+    // batch of stages, so history keeps the order the events arrived in.
+    const at = new Date(
+      (lastStageAt = Math.max(now().getTime(), lastStageAt + 1)),
+    );
     if (
       (await persistAiEvent(db, job!, event, at, deps.observeNode)) &&
       event.type === "node-observation"

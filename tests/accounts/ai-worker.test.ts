@@ -233,18 +233,21 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
         const events = await db
           .collection("runEvents")
           .find({ jobId: saved._id })
+          .sort({ timestamp: 1 })
           .toArray();
+        // A frozen clock still gives every event its own, later time, so the
+        // question stays after the stages written before it.
+        for (let i = 1; i < events.length; i++)
+          assert.ok(events[i].timestamp > events[i - 1].timestamp);
         assert.deepEqual(
-          events
-            .map(
-              (e) =>
-                `${e.event.type}:${e.event.id ?? e.event.nodeId}:${e.event.status ?? ""}`,
-            )
-            .sort(),
+          events.map(
+            (e) =>
+              `${e.event.type}:${e.event.id ?? e.event.nodeId}:${e.event.status ?? ""}`,
+          ),
           [
-            "decision:question:",
             "stage:draft:running",
             "stage:draft:succeeded",
+            "decision:question:",
             "stage:store:running",
             "stage:store:succeeded",
           ],
