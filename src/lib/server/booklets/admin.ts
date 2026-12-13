@@ -12,6 +12,7 @@ import {
 import { id } from "./documents";
 import { bookletSettings, defaultBookletPackageId } from "./settings";
 import { aiModesAdminView } from "./ai-modes";
+import { managerModelAdminView } from "./manager-model";
 import { simulatedSummary } from "./call-origins";
 
 type Actor = { uid: string; auth_time: number };
@@ -57,6 +58,7 @@ export async function bookletAdminView(db: Db, actor: Actor) {
         : null;
       return {
         aiModes: await aiModesAdminView(db, session),
+        managerModel: await managerModelAdminView(db, session),
         simulated: await simulatedSummary(db, session),
         defaultPackage: {
           catalogId: setting?.catalogId ?? null,

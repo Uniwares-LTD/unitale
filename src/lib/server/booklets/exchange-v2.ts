@@ -13,6 +13,7 @@ import { readBookletDocumentV2 } from "./read-v2";
 import { bookletMedia } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
+import { readManagerModel, type ManagerModel } from "./manager-model";
 import { id } from "./documents";
 import type { WorkV2 } from "./documents-v2";
 import {
@@ -52,11 +53,14 @@ const exchangeRequest = z.strictObject({
     .strictObject({ actions: z.array(action).min(1).max(8), reason: z.string().max(4000).default("") })
     .optional(),
   childResult: z.strictObject({ callId: id }).optional(),
-  humanResponse: z.strictObject({ requestId: id, response: z.json() }).optional(),
+  // The answer itself is read from the app's record; a sent response is ignored.
+  humanResponse: z.strictObject({ requestId: id, response: z.json().optional() }).optional(),
   expectedVersion: count.optional(),
   fence: count.optional(),
 });
-export type ExchangeRequest = z.infer<typeof exchangeRequest>;
+/** A decision the graph sent as its own parameter, unreadable: refused, not paused. */
+export type ExchangeRequest = z.infer<typeof exchangeRequest> & { unreadable?: string };
+const decisionActions = exchangeRequest.shape.decision.unwrap().shape.actions;
 
 const outcome = z.strictObject({
   action: z.string(),
@@ -77,9 +81,13 @@ export const exchangeReply = z.strictObject({
   waitForm: z.string(),
   reason: z.string(),
   code: z.string(),
+  /** The next exchange's request, authored here: the graph stores it and sends it back. */
+  carry: z.string(),
+  /** The Run's outcome when the loop ends (pause or finish), as revision 29 wrote it. */
+  result: z.string(),
 });
 export type ExchangeReply = z.infer<typeof exchangeReply>;
-type Stored = Omit<ExchangeReply, "context" | "model">;
+type Stored = Omit<ExchangeReply, "context" | "model" | "carry" | "result">;
 
 /** How the exchange waits for a dispatched call's result (see the plan's "result wait"). */
 export const exchangeResultWait = {
@@ -88,12 +96,17 @@ export const exchangeResultWait = {
   readbackAfterMs: 300,
   secondReadbackAfterMs: 3500,
   readbackTimeoutMs: 20000,
+  /** How long an exchange after a question waits for the page to record the answer. */
+  answerMs: 3000,
   readback: reconcileBookletWorkV2 as (...args: Parameters<typeof reconcileBookletWorkV2>) => Promise<unknown>,
 };
 
-/** Until checkpoint 4 adds the setting, every decision uses the strong model (plan, "The model setting"). */
-function managerModel(): { next: "decide" | "decide-strong"; model: "fast" | "strong" } {
-  return { next: "decide", model: "strong" };
+/** Inside a turn, "decide" means a decision follows; the reply names the node (commitment 6). */
+const decides = "decide";
+function managerModel(setting: ManagerModel, refused: boolean): { next: "decide" | "decide-strong"; model: ManagerModel } {
+  // A refused decision goes to the strong model once.
+  const model = refused ? "strong" : setting;
+  return { next: model === "fast" ? "decide" : "decide-strong", model };
 }
 
 class ActionRefused extends Error {
@@ -107,9 +120,13 @@ const chained = -1;
 const chainSteps = 12;
 class ProductionMoved extends Error {}
 
-const empty = { context: "", request: "", form: "", waitForm: "", reason: "", code: "" };
+const empty = { context: "", request: "", form: "", waitForm: "", reason: "", code: "", carry: "", result: "" };
+/** Revision 29's `pause` node outcome. */
+const pauseResult = (reason: string, code: string) =>
+  JSON.stringify({ status: "partial", reason, code: code || "paused", message: reason.slice(0, 600) });
 function pauseReply(reason: string, code: string, version: number | null, fence: number | null): ExchangeReply {
-  return { next: "pause", model: managerModel().model, version, fence, outcomes: [], refusal: null, ...empty, reason, code };
+  return { next: "pause", model: "strong", version, fence, outcomes: [], refusal: null, ...empty, reason, code,
+    result: pauseResult(reason, code) };
 }
 const isRefusal = (error: unknown) =>
   error instanceof ZodError || (error instanceof AppError && error.status >= 400 && error.status < 500 &&
@@ -183,18 +200,30 @@ export function bookletExchangeToolV2(deps: {
   async function exchange(raw: Record<string, unknown>, context: ToolContext, depth = 0): Promise<{
     reply: ExchangeReply; images: { data: Uint8Array; mimeType: string }[];
   }> {
-    const value = deps.input.parse(raw) as { runContext: string; request: string };
+    const value = deps.input.parse(raw) as { runContext: string; request: string; decision?: string; reason?: string;
+      executionReady?: string };
     const authorized = context.ownedRun;
     if (!authorized?.run?.target) throw bookletConflict("The exchange needs the Run the handler authorized.");
     const secret = value.runContext;
-    if (value.request.includes(secret))
+    if (value.request.includes(secret) || value.decision?.includes(secret) || value.reason?.includes(secret))
       return { reply: pauseReply("Private Run context cannot enter the request payload.", "invalid_request", null, null), images: [] };
     const parsed = exchangeRequest.safeParse(safeJson(value.request));
     if (!parsed.success)
       return { reply: pauseReply("The booklet manager sent an exchange the app cannot read (" +
         refusalReason(parsed.error, raw) + "). Continue the booklet to try again.", "invalid_request", null, null), images: [] };
-    const request = parsed.data;
+    const request: ExchangeRequest = parsed.data;
+    if (value.decision) {
+      // Package 0.4.0 sends the decide node's actions_json beside the app-authored carry.
+      if (request.decision)
+        return { reply: pauseReply("The booklet manager sent two decisions in one exchange. Continue the booklet to try again.",
+          "invalid_request", null, null), images: [] };
+      const actions = decisionActions.safeParse(safeJson(value.decision));
+      if (actions.success) request.decision = { actions: actions.data, reason: value.reason ?? "" };
+      else request.unreadable = "The decision's actions_json must be a JSON list of 1 to 8 actions, each with an \"action\" name (" +
+        refusalReason(actions.error, raw) + "). Send the actions again as that list.";
+    }
     const db = deps.getDb();
+    const setting = await readManagerModel(db);
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     const productionId = authorized.run.target.id;
     const outside = (production: Obj): Scope => ({
@@ -213,13 +242,19 @@ export function bookletExchangeToolV2(deps: {
       // A final picture's original is stored before the transaction: storage is not transactional.
       await retainPicture(db, actor, started as Obj, request.childResult.callId, outside);
     }
-    const answer = request.humanResponse
-      ? answerOf(await readBookletDocumentV2(db, actor, productionId, { kind: "human_response", id: request.humanResponse.requestId })
+    const readAnswer = async (requestId: string) =>
+      answerOf(await readBookletDocumentV2(db, actor, productionId, { kind: "human_response", id: requestId })
         .catch((error) => {
           if (error instanceof AppError && error.status === 404) return null;
           throw error;
-        }))
-      : null;
+        }));
+    let answer = request.humanResponse ? await readAnswer(request.humanResponse.requestId) : null;
+    // The page records its submission just after Dify accepts it, while Dify already resumes.
+    for (const started = performance.now(); request.humanResponse && answer?.status !== "submitted" &&
+      performance.now() - started < exchangeResultWait.answerMs && !context.signal.aborted;) {
+      await new Promise((resolve) => setTimeout(resolve, exchangeResultWait.pollMs));
+      answer = await readAnswer(request.humanResponse.requestId);
+    }
     // Network work runs before the transaction: provider readback and original download.
     const early = new Map<number, { result?: unknown; error?: unknown }>();
     let facts: Obj | null = null;
@@ -255,8 +290,8 @@ export function bookletExchangeToolV2(deps: {
               // The reply lists both steps' outcomes; a resend replays both receipts.
               return { ...next, reply: { ...next.reply, outcomes: [...stored.outcomes, ...next.reply.outcomes] } };
             }
-            return await finish(continued(stored) ? { ...stored, next: managerModel().next, request: "" } : stored,
-              production, outside, context);
+            return await finish(continued(stored) ? { ...stored, next: decides, request: "" } : stored,
+              production, outside, context, setting, value.executionReady);
           } catch (error) {
             if (!(error instanceof ActionRefused) || refusedAt) throw error;
             // No savepoints: abort, then commit the actions before it with the refusal (D13).
@@ -310,7 +345,7 @@ export function bookletExchangeToolV2(deps: {
       const c: Obj = facts ? structuredClone(facts) : productionFacts(s);
       const outcomes: Stored["outcomes"] = [];
       let refusal: Stored["refusal"] = null;
-      let reply: Partial<Stored> = { next: managerModel().next };
+      let reply: Partial<Stored> = { next: decides };
       const refresh = async () => {
         s.production = await bookletContext(bound, actor).owned(p._id, session, 2);
       };
@@ -352,6 +387,10 @@ export function bookletExchangeToolV2(deps: {
         state.humanInteraction = { ...state.humanInteraction, response: answer.response };
         outcomes.push({ action: "humanResponse", status: "ok" });
       }
+      // A decision made on an answer the app has not recorded is not applied (hostile or lost reply).
+      const unread = request.unreadable ?? (request.humanResponse && request.decision && outcomes.at(-1)?.action !== "humanResponse"
+        ? "No answer to the question is recorded, so this decision was not applied. Ask the question again or pause." : null);
+      if (unread) ({ state, refusal } = refuse(state, "decision", {}, null, { rejected: unread }));
 
       const actions = request.decision?.actions ?? [];
       const reason = request.decision?.reason ?? "";
@@ -360,7 +399,7 @@ export function bookletExchangeToolV2(deps: {
         const guardAction = name === "service" ? String(args.service ?? "") : name;
         const final = name === "service" && args.final === true;
         const childArgs = name === "service" ? omit(args, ["final"]) : args;
-        if (refusal || reply.next !== managerModel().next) {
+        if (refusal || reply.next !== decides) {
           outcomes.push({ action: name, status: "skipped" });
           continue;
         }
@@ -639,7 +678,7 @@ export function bookletExchangeToolV2(deps: {
       }
       /** Register and dispatch app-built work through the same checks as a Manager's service action. */
       async function start(child: Obj, targets: string[], extra: Obj, index: number) {
-        if (refusal || (reply.next !== managerModel().next)) return;
+        if (refusal || reply.next !== decides) return;
         c.checkpoint = state;
         const step = guardMain(c, { action: String(child.service), request_json: JSON.stringify({ ...child, registration: { targets } }),
           reason: "Continue the chain after the previous result." });
@@ -660,7 +699,7 @@ export function bookletExchangeToolV2(deps: {
       const closed = await bookletRepositoryV2(bound, actor, undefined, { atomicMutations: true })
         .closeExchange(p._id, { fence, expectedCheckpointVersion: s.production.checkpointVersion, state });
       const result: Stored = {
-        next: reply.next ?? managerModel().next, version: closed.version, fence: closed.fence ?? fence + 1,
+        next: reply.next ?? decides, version: closed.version, fence: closed.fence ?? fence + 1,
         // Plain JSON only: an undefined field would fail the reply schema outside the catch.
         outcomes: JSON.parse(JSON.stringify(outcomes)), refusal, request: reply.request ?? "", form: reply.form ?? "", waitForm: reply.waitForm ?? "",
         reason: reply.reason ?? "", code: reply.code ?? "",
@@ -677,20 +716,43 @@ export function bookletExchangeToolV2(deps: {
     production: Obj,
     outside: (production: Obj) => Scope,
     context: ToolContext,
+    setting: ManagerModel,
+    executionReady: string | undefined,
   ) {
-    const model = managerModel();
-    let reply: ExchangeReply = { ...stored, model: model.model, context: "" };
+    const model = managerModel(setting, stored.refusal !== null);
+    const decide = stored.next === decides || stored.next === "decide-strong";
+    let reply: ExchangeReply = { ...stored, ...(decide ? { next: model.next } : {}), model: model.model, context: "",
+      carry: "", result: "" };
     let attached: { data: Uint8Array; mimeType: string }[] = [];
-    if (reply.next === "decide" || reply.next === "decide-strong" || reply.next === "ask") {
+    if (decide || reply.next === "ask") {
       const facts = (await deps.effects.context({ aiModeProtocol: 1 }, outside(production))) as Obj;
-      // The facts node's gate: reason only while usage, cancellation and the lease allow it.
+      // The facts node's gate: reason only while activation, usage, cancellation and the lease allow it.
+      // Package 0.4.0 passes its execution_ready variable; a direct call without it is not gated by it.
       const canReason = facts.usage?.canReason ?? facts.usage?.canDispatch;
-      if (reply.next !== "ask" && (facts.state === "completed" || !canReason || facts.cancelled || facts.leaseHeld))
-        reply = { ...reply, next: "pause", code: facts.state === "completed" ? "completed" : "usage_gate",
-          reason: facts.state === "completed" ? "The booklet is complete."
-            : "The booklet manager cannot take another step now: its calls, spending, limits, AI mode or cancellation do not allow it. Continue the booklet once that changes." };
+      const completed = facts.state === "completed";
+      if (decide && (completed || !canReason || facts.cancelled || facts.leaseHeld ||
+        (executionReady !== undefined && executionReady !== "true")))
+        reply = { ...reply, next: "pause", code: completed ? "completed" : "usage_gate",
+          reason: completed ? "The booklet is complete."
+            : "The booklet manager cannot take another step now: its calls, spending, limits, AI mode or cancellation do not allow it. Continue the booklet once that changes.",
+          // Revision 29's facts node: report a committed completion, or the gate.
+          result: JSON.stringify(completed
+            ? { status: "complete", lastAction: "complete", checkpointVersion: facts.checkpointVersion }
+            : { status: "partial", reason: "activation_or_usage_or_cancellation_gate", checkpointVersion: facts.checkpointVersion }) };
       else reply = { ...reply, context: JSON.stringify(facts) };
     }
+    // What the next exchange is sent, after the branch the reply names; nothing when the loop ends.
+    const fence = reply.fence ?? undefined;
+    const checkpoint = isObj(production.checkpoint) ? production.checkpoint : {};
+    if (reply.next === "pause") reply.result ||= pauseResult(reply.reason, reply.code);
+    else if (reply.next === "finish")
+      reply.result = JSON.stringify({ status: "complete", lastAction: "complete", checkpointVersion: production.checkpointVersion });
+    else if (reply.next.startsWith("child:"))
+      reply.carry = JSON.stringify({ childResult: { callId: String((safeJson(reply.request) as Obj | undefined)?.callId ?? "") }, fence });
+    else if (reply.next === "ask")
+      reply.carry = JSON.stringify({ humanResponse: { requestId: String(checkpoint.humanInteraction?.requestId ??
+        checkpoint.lastResult?.document?.id ?? "") }, fence });
+    else reply.carry = JSON.stringify({ fence });
     if (reply.next.startsWith("child:") && reply.request) {
       const child = JSON.parse(reply.request) as Obj;
       const references = bookletReferencesV2Schema.safeParse(child.references ?? []);

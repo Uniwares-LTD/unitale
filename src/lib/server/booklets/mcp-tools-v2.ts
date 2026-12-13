@@ -1365,7 +1365,12 @@ export function createBookletMcpToolsV2(
         return { result: { references }, images };
       },
     },
-    bookletExchangeToolV2({ getDb, effects, readScope, input, workFact }),
+    bookletExchangeToolV2({ getDb, effects, readScope, workFact, input: input.extend({
+      // Package 0.4.0: the decide node's actions_json and reason, and its execution_ready variable.
+      decision: z.string().max(256 * 1024).optional(),
+      reason: z.string().max(4000).optional(),
+      executionReady: z.string().max(16).optional(),
+    }) }),
     tool(
       "begin_work",
       "Register child intent or atomically authorize configured text/image work or unpaid preparation, checking ownership, funding, locks and usage.",

@@ -76,13 +76,13 @@ test("booklet exchange", async (t) => {
       permissions: ["extension:booklets:read", "extension:booklets:write"] }]),
   }, "http://localhost:3000");
   const limits = mcpLimitsSchema.parse({ requestBytes: 2 * 1024 * 1024, toolResultBytes: 512 * 1024, responseBytes: 2 * 1024 * 1024 });
-  const call = async (name: string, request: unknown, token = runToken, callLimits = limits) => {
+  const call = async (name: string, request: unknown, token = runToken, callLimits = limits, extra: Record<string, string> = {}) => {
     const response = await handleMcp(new Request("http://localhost:3000/api/mcp", {
       method: "POST",
       headers: { Authorization: `Bearer ${serviceToken}`, "Content-Type": "application/json",
         Accept: "application/json, text/event-stream" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
-        name, arguments: { runContext: token, request: JSON.stringify(request) } } }),
+        name, arguments: { runContext: token, request: JSON.stringify(request), ...extra } } }),
     }), { config, appName: "Fixture", log() {}, limits: callLimits });
     assert.equal(response.status, 200);
     return (await response.json()).result;
@@ -140,6 +140,8 @@ test("booklet exchange", async (t) => {
     await bookletsServerExtension.indexes!(db);
     await grantCredits(db, "owner", "fixture", { amount: 100, source: "purchase", reference: "fixture" });
     await db.collection("bookletSettings").insertOne({ _id: "ai-modes" as never, text: "real", image: "real", updatedAt: new Date() });
+    // The fast decide node, as the checkpoint 3 tests expect; a test below covers the strong one.
+    await db.collection("bookletSettings").insertOne({ _id: "manager-model" as never, value: "fast", updatedAt: new Date() });
     const source = example.collections.bookletProductions[0];
     const now = new Date();
     await db.collection("bookletBooks").insertOne(bookDocumentSchema.parse({
@@ -189,7 +191,7 @@ test("booklet exchange", async (t) => {
     await t.test("a Run's first exchange carries no decision and returns the context", async () => {
       const reply = await exchange({});
       assert.equal(reply.next, "decide");
-      assert.equal(reply.model, "strong");
+      assert.equal(reply.model, "fast");
       assert.equal(reply.fence, 1);
       const context = JSON.parse(reply.context);
       assert.equal(context.productionId, "production");
@@ -200,7 +202,7 @@ test("booklet exchange", async (t) => {
       assert.equal((await production()).fenceCounter, 1);
     });
 
-    await t.test("a three-action exchange's round trips stay at most 33 (the plan's 20 missed) and its median under 0.3 s", async () => {
+    await t.test("a three-action exchange's round trips stay at most 34 (the plan's 20 missed) and its median under 0.3 s", async () => {
       const commands: string[] = [];
       const times: number[] = [];
       const started = (event: CommandStartedEvent) => {
@@ -231,8 +233,9 @@ test("booklet exchange", async (t) => {
       // transaction and drop those the actions do not need (done), and halt only above
       // 0.8 s. What remains is the Run authorization (3), the wallet transaction that makes
       // a racing suspension conflict (8), the scope reads (5), the receipt and record
-      // writes (6) and the next decision's context (11). This ceiling keeps it from growing.
-      assert.ok(commands.length <= 33, commands.length + " commands: " + commands.join(", "));
+      // writes (6), the next decision's context (11) and the Manager-model setting (1,
+      // checkpoint 4). This ceiling keeps it from growing.
+      assert.ok(commands.length <= 34, commands.length + " commands: " + commands.join(", "));
       assert.ok(median < 300, "median " + median);
     });
     await t.test("a final result is saved, reviewed and accepted without another decision (Fake)", async () => {
@@ -374,7 +377,9 @@ test("booklet exchange", async (t) => {
       ] } });
       assert.deepEqual(reply.outcomes.map((o: any) => o.status), ["ok", "ok", "refused", "skipped"], brief(reply));
       assert.equal(reply.refusal.action, "record_acceptance");
-      assert.equal(reply.next, "decide");
+      // A refused decision goes to the strong model once (commitment 6).
+      assert.equal(reply.next, "decide-strong");
+      assert.equal(reply.model, "strong");
       const after = await production();
       assert.equal(after.fenceCounter, fence + 1);
       assert.equal(reply.fence, fence + 1);
@@ -429,6 +434,8 @@ test("booklet exchange", async (t) => {
       assert.equal(asked.next, "ask", brief(asked));
       // The form travels once, in `form`; the outcome names the answer's document.
       const human = { requestId: asked.outcomes[0].result.document.id };
+      // Package 0.4.0 stores carry and sends it back after the answer (commitment 1).
+      assert.deepEqual(JSON.parse(asked.carry), { humanResponse: { requestId: human.requestId }, fence: asked.fence });
       assert.match(asked.form, /^```unibase-ui\n/);
       assert.match(asked.form, /Is the story right\?/);
       // A forged answer is not trusted: only the app's authenticated record counts.
@@ -464,7 +471,7 @@ test("booklet exchange", async (t) => {
         { action: "index", subjects: [], artifacts: [] }] } });
       assert.equal(order.refusal?.action, "pause", brief(order));
       assert.deepEqual(order.outcomes.map((o: any) => o.status), ["refused", "skipped"]);
-      assert.equal(order.next, "decide");
+      assert.equal(order.next, "decide-strong");
       // complete checks coverage before anything is written.
       const complete = await exchange({ fence: order.fence, decision: { reason: "Done?", actions: [
         { action: "complete", manifestRevisionId: "missing-manifest" }] } });
@@ -592,6 +599,64 @@ test("booklet exchange", async (t) => {
       const after = await production();
       assert.equal(after.fenceCounter, fence);
       assert.ok(!after.subjects.some((subject: any) => subject.id === "rolled-back"));
+    });
+    await t.test("package 0.4.0's inputs: carry, the decision beside it, the activation gate and the model setting", async () => {
+      // The graph sends the app-authored carry as the request and the decide node's actions_json beside it.
+      const graph = async (carry: string, extra: Record<string, string>) => {
+        const result = await call("booklet_exchange_v2", JSON.parse(carry), runToken, limits, { executionReady: "true", ...extra });
+        assert.notEqual(result.isError, true, JSON.stringify(result));
+        return result.structuredContent;
+      };
+      const start = await graph(JSON.stringify({ fence: await fenceNow() }), {});
+      assert.deepEqual(JSON.parse(start.carry), { fence: start.fence });
+      assert.equal(start.result, "");
+      const indexed = await graph(start.carry, { reason: "Add a place.", decision: JSON.stringify([
+        { action: "index", subjects: [{ id: "graph-place", kind: "location", label: "Graph place", pageRole: null }], artifacts: [] }]) });
+      assert.deepEqual(indexed.outcomes.map((o: any) => o.status), ["ok"], brief(indexed));
+      assert.equal(indexed.next, "decide");
+      assert.deepEqual(JSON.parse(indexed.carry), { fence: indexed.fence });
+      // An unreadable actions_json is refused back to the strong model, not paused.
+      const unreadable = await graph(indexed.carry, { reason: "Oops.", decision: "{\"action\": \"index\"" });
+      assert.equal(unreadable.refusal?.action, "decision", brief(unreadable));
+      assert.match(unreadable.refusal.reason, /actions_json must be a JSON list/);
+      assert.equal(unreadable.next, "decide-strong");
+      assert.equal(unreadable.fence, indexed.fence + 1);
+      // A decision on an answer the app never recorded is not applied.
+      const wait = exchangeResultWait.answerMs;
+      exchangeResultWait.answerMs = 200;
+      try {
+        const unanswered = await graph(JSON.stringify({ humanResponse: { requestId: "never-asked" }, fence: unreadable.fence }),
+          { reason: "They said yes.", decision: JSON.stringify([{ action: "pause" }]) });
+        assert.equal(unanswered.refusal?.action, "decision", brief(unanswered));
+        assert.match(unanswered.refusal.reason, /No answer to the question is recorded/);
+        assert.deepEqual(unanswered.outcomes.map((o: any) => o.status), ["skipped"]);
+        assert.equal(unanswered.next, "decide-strong");
+        // Two decisions in one exchange are not read.
+        const twice = await call("booklet_exchange_v2", { fence: unanswered.fence, decision: { actions: [{ action: "pause" }] } },
+          runToken, limits, { decision: JSON.stringify([{ action: "pause" }]) });
+        assert.equal(twice.structuredContent.code, "invalid_request");
+        // The strong setting names decide-strong; the reply's model follows it.
+        await db.collection("bookletSettings").updateOne({ _id: "manager-model" as never }, { $set: { value: "strong" } });
+        const strong = await graph(unanswered.carry, {});
+        assert.equal(strong.next, "decide-strong");
+        assert.equal(strong.model, "strong");
+        await db.collection("bookletSettings").updateOne({ _id: "manager-model" as never }, { $set: { value: "fast" } });
+        // execution_ready other than "true" pauses before any decision, as revision 29's facts node.
+        const gated = await graph(strong.carry, { executionReady: "false" });
+        assert.equal(gated.next, "pause");
+        assert.equal(gated.code, "usage_gate");
+        assert.equal(gated.carry, "");
+        assert.deepEqual(JSON.parse(gated.result), { status: "partial", reason: "activation_or_usage_or_cancellation_gate",
+          checkpointVersion: JSON.parse(strong.context).checkpointVersion + 1 });
+        // A pause carries revision 29's pause outcome for the finish node.
+        const paused = await graph(gated.carry || JSON.stringify({ fence: gated.fence }), { reason: "Stop.", decision: JSON.stringify([
+          { action: "pause", reason: "Waiting for the creator." }]) });
+        assert.equal(paused.next, "pause", brief(paused));
+        assert.equal(JSON.parse(paused.result).status, "partial");
+        assert.equal(paused.carry, "");
+      } finally {
+        exchangeResultWait.answerMs = wait;
+      }
     });
     await t.test("a suspension racing an exchange conflicts, and the exchange writes nothing", async () => {
       const fence = await fenceNow();

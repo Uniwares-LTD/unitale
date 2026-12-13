@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AppError } from "../../../auth-policy";
 import { moduleEnabled } from "../../../project";
 import { readAiModes } from "../../booklets/ai-modes";
+import { readManagerModel } from "../../booklets/manager-model";
 import { responsivenessReport } from "../../booklets/responsiveness";
 import { dateInput, define, iso, type DiagnosticContext } from "../context";
 
@@ -102,6 +103,7 @@ export const bookletsInspect = define({
       )
       .toArray();
     const modes = await readAiModes(db).catch(() => null);
+    const managerModel = await readManagerModel(db).catch(() => null);
     const global = {
       managers: managers.map((m) => ({
         orchestratorId: m._id,
@@ -129,6 +131,7 @@ export const bookletsInspect = define({
             reason: modes.reason,
           }
         : null,
+      managerModel,
     };
     if (!input.productionId) {
       context.target({ resource: "booklets" });
