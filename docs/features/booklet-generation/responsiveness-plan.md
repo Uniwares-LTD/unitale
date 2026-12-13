@@ -1859,3 +1859,25 @@ All three numbers are settings.
   not by the 48 KiB contents bound. Open for the owner: confirm the five relabelled
   contexts; on the labels as first committed today's model scores 57 of 62 with 3 unsafe.
   Next: `task/64-cp6-image-checks`.
+- **Checkpoint 6 (2026-12-13):** branch `task/64-cp6-image-checks`, PR #136 (stacked
+  on #135), head `6b30448`. `imageChecks` (1 or 2, missing as 1) is a policy setting with
+  its admin edit, audit event `booklet-image-checks-updated`, provisioning field and
+  `booklets.inspect` value; productions store it outside `creationHash`, with
+  `discardedImages`. With two checks the app sends one two-item review, the picture and
+  its prepared request, and the Quality Reviewer runs them as parallel branches joined by
+  a code node; two checks pass only together. A request check that asks for repair
+  discards the picture inside the exchange's transaction, at most twice a booklet, then
+  one check is used; the replacement is a first attempt and the discarded Generate stays
+  an ordinary `paidImage` row. With one check or none, work, usage, assessment and Run
+  records are today's. Where the plan's settled details differ: the number of checks
+  travels as `constraints.checks: 2` in the review request, not as a Start input
+  `checks`, so the workflow tool's inputs and the Manager YAML stay unchanged; the join
+  is a code node because a variable-aggregator outputs only its first existing value.
+  Checks: `tsc`, eslint on the changed files, unit tests (165 pass, 1 skipped), `test:booklet-compat`
+  119 of 119, `test:accounts` 524 pass, 0 fail (61 files, one at a time), `npm run build`,
+  `check:docs`, `check:i18n`. Review round 1 found nothing blocking. Its notes were
+  fixed: one-check results are parsed as leniently as before, `docs/mcp.md` says only
+  a repair discards, and `booklets.inspect` is tested. Round 2 found nothing blocking.
+  Left as notes: the real Dify join is first tested at stage 1; the admin route and
+  form are tested through their functions only. Stage 1 runs `publish-specialists.mjs
+  quality-reviewer` and raises `maxImageCalls` by 2. Next: `task/64-cp7-page-waits`.
