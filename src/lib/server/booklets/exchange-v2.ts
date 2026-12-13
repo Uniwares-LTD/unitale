@@ -135,11 +135,10 @@ function requestCheck(row: WorkV2): string | null {
   const item = (request.items as Obj[]).find((entry) => isObj(entry.input) && isObj(entry.input.prepared));
   return typeof item?.itemId === "string" ? item.itemId : null;
 }
-/** A review request that carries the request check the app alone adds (D5, D15). */
+/** A review request that asks for the checks only the app sets (D5, D15). Revision 29's
+ * image reviews carry `prepared` too, so that alone is not a request check. */
 export function asksTwoChecks(request: unknown): boolean {
-  if (!isObj(request)) return false;
-  return (isObj(request.constraints) && "checks" in request.constraints) ||
-    (Array.isArray(request.items) && request.items.some((entry) => isObj(entry) && isObj(entry.input) && "prepared" in entry.input));
+  return isObj(request) && isObj(request.constraints) && "checks" in request.constraints;
 }
 class ProductionMoved extends Error {}
 
@@ -453,7 +452,7 @@ export function bookletExchangeToolV2(deps: {
         if (guardAction === "quality-reviewer" && asksTwoChecks(childArgs)) {
           // D15: only the app asks for two image checks, so a discard is always the one it counts.
           ({ state, refusal } = refuse(state, name, args, null, {
-            rejected: "The app asks for the request check of a picture itself; send the review without checks or prepared.",
+            rejected: "The app asks for the request check of a picture itself; send the review without constraints.checks.",
           }));
           outcomes.push({ action: name, status: "refused" });
           continue;

@@ -1451,7 +1451,7 @@ export function createBookletMcpToolsV2(
         };
         // D15: only an exchange asks for two image checks, so each discard is one it counted.
         if (!exchangeSession(s.db) && asksTwoChecks(childRequest))
-          throw bookletConflict("Only the app asks for the request check of a picture; register the review without checks or prepared.");
+          throw bookletConflict("Only the app asks for the request check of a picture; register the work without constraints.checks.");
         const m = await mutation(s, "registerWork", request, fence);
         const receipt = await registerBookletWorkV2(
           s.db,

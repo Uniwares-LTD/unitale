@@ -753,8 +753,9 @@ also shows these internal collections:
   one check. The discarded Generate stays an ordinary `paidImage` work row. Two checks
   pass only together: when either fails or is inconclusive, neither passing check can be
   recorded, by the exchange or through `record_assessment`. Only the exchange asks for
-  the request check: a Manager review carrying `constraints.checks` or `prepared` is
-  refused.
+  the request check: a Manager review carrying `constraints.checks` is refused, and only
+  a repair from a review with `checks: 2` lets the next Generate skip correction
+  metadata (revision 29's image reviews carry `prepared` and `requestHash` too).
 - Policy provisioning (issue #21) is that trusted writer:
   **Administration → Booklets → Provision workflow policy**
   (`src/lib/server/booklets/provisioning.ts`).

@@ -256,9 +256,10 @@ export function bookletRepositoryV2(
     }
     return history;
   }
-  /** The Generate calls in `history` whose picture a request check discarded: an image
-   * assessment that carries the prepared request's hash (only the request check sets it)
-   * and asks for repair. */
+  /** The Generate calls in `history` whose picture a request check discarded: a repair
+   * image assessment that carries the prepared request's hash, from a review with
+   * `constraints.checks: 2`, which only the exchange sends (revision 29's image reviews
+   * carry the hash too, and their repair still asks for correction metadata). */
   async function discardedPictures(p: ProductionV2, history: WorkV2[], session: ClientSession) {
     const byHash = new Map<string, string>();
     for (const previous of history) {
@@ -271,8 +272,14 @@ export function bookletRepositoryV2(
     const found = await assessments.find({
       ownerId: actor.uid, productionId: p._id, "assessment.mode": "image",
       "assessment.requestHash": { $in: [...byHash.keys()] }, "assessment.disposition": "repair",
-    }, { session, projection: { "assessment.requestHash": 1 } }).toArray();
-    return new Set(found.map((row) => byHash.get(String(row.assessment.requestHash))!));
+    }, { session, projection: { "assessment.requestHash": 1, callId: 1 } }).toArray();
+    if (!found.length) return new Set<string>();
+    const checked = new Set((await work.find({
+      ownerId: actor.uid, productionId: p._id, service: "quality-reviewer",
+      callId: { $in: found.map((row) => row.callId) }, "requestPayload.constraints.checks": 2,
+    }, { session, projection: { callId: 1 } }).toArray()).map((row) => row.callId));
+    return new Set(found.filter((row) => checked.has(row.callId))
+      .map((row) => byHash.get(String(row.assessment.requestHash))!));
   }
   function correctionActions(history: WorkV2[], targetId: string) {
     return new Set(
