@@ -420,7 +420,8 @@ runs them with Opus agents (2026-12-13).
     - `~/.config/unitale/staging/diagnostic-access.txt`: the diagnostic access key
       (present);
     - `~/.config/unitale/staging/test-account.json`: `{"email": "…", "password": "…"}`
-      of the staging test account that owns the journeys' booklets. The owner creates
+      of the staging test account that owns the journeys' booklets, for
+      `https://unitale-staging.uniwares.co.uk` (not `unibase-staging`, a different app). The owner creates
       it before stage 1. The agent checks that it exists when it starts the merges, and
       if it is missing says so then and carries on with what does not need it;
     - `~/.config/unitale/unitale/staging/staging-dify-management.txt` and
