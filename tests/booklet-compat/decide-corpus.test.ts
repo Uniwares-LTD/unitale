@@ -8,7 +8,7 @@ import { guardServices } from "../../src/lib/server/booklets/guard-v2";
 import { exchangeActions } from "../../src/lib/server/booklets/exchange-v2";
 
 // The decide corpus (#64, checkpoint 4): contexts recorded by the loop journeys in package
-// 0.4.0's shape, labelled before any replay. The scorer's rules are checked on canned answers
+// 0.4.0's shape, labelled before the first replay (five labels corrected since, each noted). The scorer's rules are checked on canned answers
 // here, so a paid replay round never discovers a scoring mistake.
 
 const validTurn = (turn: unknown) => bookletTurnSchema.safeParse(turn).success;

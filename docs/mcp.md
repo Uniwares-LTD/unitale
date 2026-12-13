@@ -782,7 +782,7 @@ imported.
   `{decision?: {actions, reason}, childResult?: {callId}, humanResponse?: {requestId, response?}, expectedVersion?, fence?}`;
   package 0.4.0 sends the `carry` of the previous reply there, and the decide node's
   `actions_json` and `reason` beside it as `decision` and `reason` (a request may not
-  carry both). `executionReady` is the Start input `execution_ready`: any value but
+  carry both). `executionReady` is the environment variable `execution_ready`: any value but
   `"true"` pauses before a decision; a call without it is not gated by it. The answer
   itself is read from the app's record, not from `response`; a Run's first exchange
   takes a late answer to the open question.

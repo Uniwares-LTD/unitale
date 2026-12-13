@@ -90,9 +90,11 @@ test("package 0.4.0: a stub exchange walks every edge of the loop, and each iter
   const reply = (next: string, extra: object = {}) => ({ next, model: "fast", version: 1, fence: 1, outcomes: [], refusal: null,
     context: "{}", request: '{"callId":"c"}', form: "Question?", waitForm: "Booklet retry wait x", reason: "", code: "",
     carry: '{"fence":1}', result: '{"status":"partial","reason":"r","code":"paused","message":"r"}', ...extra });
-  const runs: { replies: any[]; human?: ("continue" | "timeout")[]; fail?: string[] }[] = [
-    { replies: [reply("decide"), reply("finish", { result: '{"status":"complete","lastAction":"complete","checkpointVersion":2}' })] },
-    { replies: [reply("decide-strong", { model: "strong" }), reply("pause")] },
+  const runs: { replies: any[]; human?: ("continue" | "timeout")[]; fail?: string[]; outcome?: string }[] = [
+    // A finish and a pause share the route's stop edge; the Run's outcome tells them apart.
+    { replies: [reply("decide"), reply("finish", { result: '{"status":"complete","lastAction":"complete","checkpointVersion":2}' })],
+      outcome: "success" },
+    { replies: [reply("decide-strong", { model: "strong" }), reply("pause")], outcome: "partial" },
     { replies: [...services.map((s) => reply("child:" + s)), reply("pause")] },
     { replies: [reply("ask"), reply("ask", { model: "strong" }), reply("pause")], human: ["continue", "continue"] },
     { replies: [reply("ask")], human: ["timeout"] },
@@ -123,18 +125,21 @@ test("package 0.4.0: a stub exchange walks every edge of the loop, and each iter
         return next === "timeout" ? "timeout" : { action: "continue", inputs: { response: '{"version":1,"kind":"answer","choices":[],"text":"Yes"}' } };
       },
     });
-    assert.ok(["success", "partial", "failed"].includes(JSON.parse(out.result as string).outcome));
+    const outcome = JSON.parse(out.result as string).outcome;
+    assert.ok(["success", "partial", "failed"].includes(outcome));
+    if (script.outcome) assert.equal(outcome, script.outcome);
     // The first exchange sends the loop's initial carry and no decision (commitment 9).
     assert.deepEqual([sent[0].request, sent[0].decision, sent[0].executionReady], ["{}", "", "true"]);
     let last: string | undefined;
     for (const t of sim.trace) {
       if (last) walked.add(last + ">" + t.node);
-      last = t.node;
+      last = t.node + "@" + t.handle;
     }
   }
   // Every edge inside the loop was taken by some run.
   const inLoop = new Set(graph.nodes.filter((n: any) => n.data.isInLoop).map((n: any) => n.id));
-  const missing = graph.edges.filter((e: any) => inLoop.has(e.source) && !walked.has(e.source + ">" + e.target))
+  // Keyed by the edge's handle too: one target reached by two cases needs both.
+  const missing = graph.edges.filter((e: any) => inLoop.has(e.source) && !walked.has(e.source + "@" + e.sourceHandle + ">" + e.target))
     .map((e: any) => e.source + ">" + e.target + "@" + e.sourceHandle);
   assert.deepEqual(missing, []);
 });

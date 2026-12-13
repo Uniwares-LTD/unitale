@@ -1831,3 +1831,29 @@ All three numbers are settings.
   (the idle backstop stops them); no test runs revision 29's `consume` against the
   port's. The lint error in `booklet-mcp.test.ts:39` is the same on `main`. Next:
   `task/64-cp4-manager`.
+- 2026-12-13, checkpoint 4 done: branch `task/64-cp4-manager`, stacked on #134; the PR
+  number and reviewed head are in the PR. Package 0.4.0's loop, prompt (17,373
+  characters, now the cap), exchange inputs and reply, the `manager-model` setting
+  and its card, and several questions in one round (stepper with Back, one `answers`
+  reply, at most 4). Because 0.4.0 has no reads, the decision context carries the
+  brief, bounded contents, the latest work result and the latest picture settings.
+  Decision replays used **579 of the 800** calls: today's model (`gpt-6-luna`,
+  reasoning low) gives 60 of 62 acceptable answers with none unsafe in two rounds on
+  the final prompt (96.8%, median 2.1 and 2.2 s); no fast candidate passed (best
+  fast: 34 of 62, 3 unsafe), so both decide nodes keep today's model and the setting
+  ships as Strong, as the miss table decides. Five corpus labels were corrected after
+  reading replay answers; their notes say why. Checks: `tsc`, eslint on the changed
+  files, unit tests, `test:booklet-compat` 113 of 113, `test:accounts` 519 of 519
+  (and 117 of 117 for the loop, exchange, MCP, AI-modes and application suites after
+  review round 1), `npm run build`, `check:docs`, `check:i18n`, and
+  `tests/integration/booklet-stepper-browser.js` in English and Arabic at 390 px and
+  desktop. Review round 1 found two blocking items, both fixed: several long answers
+  could pass the 4,000-character raw response cap after the reply was held (now
+  refused before, `too-long`), and the image step lacked its with-children journey
+  (added: 1 decision, 4 exchanges, 20 nodes). The two-check journeys are checkpoint
+  6's, where the two checks are built and its details test them in this simulator.
+  A failing review has no Fake variant, because the Fake reviewer always passes.
+  Left as notes: earlier answers in the stepper are not leave-guarded (leaving sends
+  nothing, as decided); `production`, `creativeConfig`, `sourceSubjects` and
+  `imageSettings` are bounded by their own schemas and the reply by `responseBytes`,
+  not by the 48 KiB contents bound. Next: `task/64-cp6-image-checks`.

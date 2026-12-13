@@ -205,6 +205,8 @@ export type GuardOptions = {
   generateNeedsPreflight?: boolean;
   /** Owner decision 2026-12-13: a turn may ask 1 to 4 questions instead of one interaction. */
   batchedQuestions?: boolean;
+  /** Package 0.4.0 has no read actions, so a refusal does not tell it to read. */
+  noReads?: boolean;
 };
 let options: GuardOptions = {};
 export function withGuardOptions<T>(value: GuardOptions, run: () => T): T {
@@ -434,7 +436,9 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
         get(review, "contentHash") === get(request, "contentHash") && truthy(get(request, "targetIds")) && subset() && sameAssets();
     }
     if (!accepted)
-      throw new GuardReject("Review exact artifact before acceptance: context.acceptanceReview must show a complete pass for this revisionId and contentHash. It appears on the turn after you record that revision's assessment or read that revision (read_document {kind:\"revision\",id}); then copy revisionId, contentHash and assetIds from it.");
+      throw new GuardReject(options.noReads
+        ? "Review exact artifact before acceptance: context.acceptanceReview must show a complete pass for this revisionId and contentHash. It appears after that revision's review is recorded; then copy revisionId, contentHash and assetIds from it."
+        : "Review exact artifact before acceptance: context.acceptanceReview must show a complete pass for this revisionId and contentHash. It appears on the turn after you record that revision's assessment or read that revision (read_document {kind:\"revision\",id}); then copy revisionId, contentHash and assetIds from it.");
   }
   if (action === "complete" && !wholeBookPass(get(request, "manifestRevisionId")))
     throw new GuardReject("Whole-book selected-revision actual-page/continuity coverage incomplete: context.manifestReview must cover every page, original and comparison of this manifest before complete.");

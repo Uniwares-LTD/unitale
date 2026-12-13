@@ -192,7 +192,8 @@ export type ReplyProblem =
   | "type-answer"
   | "choose-one"
   | "choose-some"
-  | "answer-each";
+  | "answer-each"
+  | "too-long";
 
 // A page-edit's text answers the first new turn of its revision Run that takes
 // free text. A turn that doesn't (a choice, style or approval) is skipped and
@@ -227,6 +228,9 @@ export function checkReply(
       const problem = answerProblem(asks[i], item.reply);
       if (problem) return { ok: false, reason: problem };
     }
+    // Several long answers can pass the raw response's cap, which the Run would
+    // refuse after the reply is held (#64); refuse them here instead.
+    if (encodeReply(reply).length > replyTextLimit) return { ok: false, reason: "too-long" };
     return { ok: true, reply };
   }
   const part = turn.parts.find(
@@ -273,6 +277,8 @@ export function answerProblem(
   return null;
 }
 
+/** rawResponseTextSchema's cap on the encoded reply (src/lib/contracts/runs.ts). */
+export const replyTextLimit = 4000;
 // The raw-v1 response text the native Human Input receives.
 export function encodeReply(reply: BookletReply) {
   return JSON.stringify(reply);

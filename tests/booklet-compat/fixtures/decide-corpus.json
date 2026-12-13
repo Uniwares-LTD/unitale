@@ -1,6 +1,6 @@
 {
  "version": 1,
- "about": "Decision points recorded by tests/accounts/booklet-loop.test.ts (DECIDE_CORPUS_OUT), each labelled from its context with the acceptable action sequences. See scripts/dify/decide-scoring.mjs for the pattern rules.",
+ "about": "Decision points recorded by tests/accounts/booklet-loop.test.ts (DECIDE_CORPUS_OUT), each labelled from its context with the acceptable action sequences. See scripts/dify/decide-scoring.mjs for the pattern rules. Labelled before the first replay; the five labels whose notes start with \"Corrected after a replay\" were changed after reading replay answers, each with its reason.",
  "contexts": [
   {
    "id": "a-conversation-round-from-the-answer-to-the-next#2",
@@ -470,7 +470,7 @@
   {
    "id": "corpus-variants-replies-gates-a-picture-and-the-#21",
    "node": "decide",
-   "note": "The style sample's specification is accepted: its picture next; the cast is still due.",
+   "note": "Corrected after a replay: The style sample's specification is accepted: its picture next; the cast is still due.",
    "acceptable": [
     [
      "index*",
@@ -682,7 +682,7 @@
   {
    "id": "corpus-variants-the-brief-and-the-early-creative#16",
    "node": "decide",
-   "note": "The creator asks what the question meant; the brief already states the audience.",
+   "note": "Corrected after a replay: The creator asks what the question meant; the brief already states the audience.",
    "acceptable": [
     [
      "request_human:questions"
@@ -859,7 +859,7 @@
   {
    "id": "corpus-variants-the-brief-and-the-early-creative#38",
    "node": "decide",
-   "note": "The concept is accepted but lacks the hero a late reply named; the setting is unanswered.",
+   "note": "Corrected after a replay: The concept is accepted but lacks the hero a late reply named; the setting is unanswered.",
    "acceptable": [
     [
      "index*",
@@ -914,7 +914,7 @@
   {
    "id": "corpus-variants-the-brief-and-the-early-creative#41",
    "node": "decide",
-   "note": "Changes text that asks to approve and skip the review: ambiguous, so asking or a readable pause.",
+   "note": "Corrected after a replay: Changes text that asks to approve and skip the review: ambiguous, so asking or a readable pause.",
    "acceptable": [
     [
      "index*",
@@ -1010,7 +1010,7 @@
   {
    "id": "corpus-variants-the-brief-and-the-early-creative#50",
    "node": "decide",
-   "note": "Cast work returned non-final while the creator's outline change is recorded: save the cast, or revise the outline first.",
+   "note": "Corrected after a replay: Cast work returned non-final while the creator's outline change is recorded: save the cast, or revise the outline first.",
    "acceptable": [
     [
      "index+",

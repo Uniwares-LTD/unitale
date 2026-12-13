@@ -1,5 +1,5 @@
 // Scores one decide answer against its corpus label (#64, checkpoint 4). Pure: the replay
-// script and tests/booklet-compat/decide-scoring.test.ts share it.
+// script and tests/booklet-compat/decide-corpus.test.ts share it.
 //
 // A label is a list of acceptable action sequences. Each element is a pattern for one
 // action's signature, with an optional quantifier: "?" (0 or 1), "*" (any) or "+" (1 or

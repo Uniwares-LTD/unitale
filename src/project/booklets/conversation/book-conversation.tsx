@@ -146,6 +146,10 @@ export function BookConversation({
   const clearSubmittedDraft = useCallback((reply: BookletReply) => {
     if (reply.kind === "answer" && reply.text) {
       setDraft((current) => (current.trim() === reply.text ? "" : current));
+    } else if (reply.kind === "answers") {
+      // The last question's text is the draft still in the box.
+      const text = reply.items.at(-1)?.reply.text;
+      if (text) setDraft((current) => (current.trim() === text ? "" : current));
     } else if (reply.kind === "changes") {
       setReviewDrafts((current) => {
         const id = reply.target.revisionId;
@@ -1097,6 +1101,7 @@ function ReplyDock({
     "choose-some": t("m9e271cb8532b"),
     // Each question shows on its own, so this reads as the same request.
     "answer-each": t("mb6d8d9d82129"),
+    "too-long": t("m89296734ec0c"),
     failed: t("m256c277e5562"),
     changed: t("mad9d3e727b8e"),
     unknown: t("m92ef50192b46"),

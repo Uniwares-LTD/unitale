@@ -6,9 +6,11 @@ import {
   encodeReply,
   heldChangeReply,
   readTurn,
+  replyTextLimit,
   turnReferences,
   type BookletTurn,
 } from "../src/project/booklets/turn-contract";
+import { rawResponseText } from "../src/lib/contracts/runs";
 
 const target = {
   artifactId: "story",
@@ -278,8 +280,16 @@ test("a turn asks up to four independent questions, and one reply answers each i
   assert.deepEqual(checkReply(turn(ask("only")), answers([["only", answer(["a"])], ["only", answer(["b"])]])),
     { ok: false, reason: "answer-question" });
   assert.equal(checkReply(turn(ask("only")), answer(["a"])).ok, true);
-  // The reply still fits one raw-v1 response.
-  assert.ok(encodeReply(checkReply(three, good).ok ? good as never : (null as never)).length < 4000);
+  // The encoded reply must fit one raw-v1 response, or the Run refuses it after it is
+  // held: long answers together are refused before that.
+  const two = turn(ask("one", "text"), ask("two", "text"));
+  const long = answers([["one", answer([], "a".repeat(2000))], ["two", answer([], "b".repeat(2000))]]);
+  assert.deepEqual(checkReply(two, long), { ok: false, reason: "too-long" });
+  assert.throws(() => rawResponseText(encodeReply(long as never)));
+  const fits = answers([["one", answer([], "a".repeat(1900))], ["two", answer([], "b".repeat(1900))]]);
+  assert.equal(checkReply(two, fits).ok, true);
+  assert.ok(encodeReply(fits as never).length <= replyTextLimit);
+  assert.equal(rawResponseText(encodeReply(fits as never)), encodeReply(fits as never));
   // A page edit's text never answers a batched turn; it waits for one that takes it.
   assert.equal(heldChangeReply({ text: "Make it shorter.", known: new Set() }, { requestId: "r", turn: three }), null);
 });

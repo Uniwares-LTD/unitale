@@ -32,7 +32,7 @@ import type { Scope } from "./mcp-tools-v2";
 /** Revision 29's checks with the exchange's changes: D5, Generate needs no preflight; and up to
  * four questions in one turn (owner decision, 2026-12-13). */
 const guardMain = (...args: Parameters<typeof guardMainR29>) =>
-  withGuardOptions({ generateNeedsPreflight: false, batchedQuestions: true }, () => guardMainR29(...args));
+  withGuardOptions({ generateNeedsPreflight: false, batchedQuestions: true, noReads: true }, () => guardMainR29(...args));
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- The checkpoint and facts are untyped JSON, as the Manager reads them. */
 type Obj = Record<string, any>;

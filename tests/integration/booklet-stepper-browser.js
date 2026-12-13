@@ -71,6 +71,7 @@ async (page) => {
     await capture("1440-third");
     await button("Kindness").click();
     await button("Friendship").click();
+    await page.locator("#book-reply").fill("And sharing");
     await button(c.send).click();
     const chat = page.getByRole("list", { name: c.chat });
     // The sent answers, each under its question.
@@ -78,6 +79,11 @@ async (page) => {
     require(await chat.getByText("She is five").count() === 0, `${locale}: the abandoned answer was kept`);
     require(sent === before + 1, `${locale}: ${sent - before} posts for one batched reply`);
     await stepper(1).waitFor({ state: "detached", timeout: 30000 });
+    // The last answer's text does not carry into the next turn.
+    await chat.getByText("And sharing").waitFor();
+    // It is cleared once the server accepts the reply.
+    await page.waitForFunction(() => document.querySelector("#book-reply")?.value === "", null, { timeout: 15000 })
+      .catch(() => { throw new Error(`${locale}: the last answer stayed in the reply box`); });
     await capture("1440-sent");
   }
   require(!errors.length, errors.join("\n"));

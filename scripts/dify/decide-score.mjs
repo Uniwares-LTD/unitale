@@ -51,11 +51,17 @@ async function models() {
 async function round() {
 
 const ledger = (() => {
+  let text;
   try {
-    return JSON.parse(readFileSync(LEDGER, "utf8"));
-  } catch {
-    return { cap: CAP, used: 0, calls: [] };
+    text = readFileSync(LEDGER, "utf8");
+  } catch (error) {
+    // Only a missing ledger starts at 0; an unreadable one stops the round.
+    if (error.code === "ENOENT") return { cap: CAP, used: 0, calls: [] };
+    throw error;
   }
+  const read = JSON.parse(text);
+  if (!Number.isInteger(read.used) || !Array.isArray(read.calls)) throw new Error("The ledger is unreadable; nothing was sent.");
+  return read;
 })();
 const save = () => {
   mkdirSync("output", { recursive: true });

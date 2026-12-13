@@ -2326,6 +2326,6 @@ test("package 0.4.0's prompt: several actions, the final marker, batched questio
   ]) assert.ok(prompt.includes(rule), rule);
   // Gone with the separate turns: reads, begin_work, record_assessment, fences and request_json.
   assert.doesNotMatch(prompt, /read_document|begin_work|record_assessment \{|request_json|,fence\}|integration-handoff|executionLocator/);
-  // Every decision pays for this text; it may not grow past revision 29's.
-  assert.ok(prompt.length <= 17385, prompt.length + " characters");
+  // Every decision pays for this text; the cap is 0.4.0's prompt as replayed (revision 29's was 17385).
+  assert.ok(prompt.length <= 17373, prompt.length + " characters");
 });

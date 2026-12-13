@@ -76,11 +76,12 @@ tests that run its Code nodes read them from there. The
   independent questions, answered together as one `answers` reply (owner decision,
   2026-12-13).
 
-**Replays** (`scripts/dify/decide-score.mjs`, 517 of the 800 approved decision calls):
+**Replays** (`scripts/dify/decide-score.mjs`, 579 of the 800 approved decision calls):
 the corpus is 62 contexts in `tests/booklet-compat/fixtures/decide-corpus.json`,
 recorded by `tests/accounts/booklet-loop.test.ts` and labelled with the acceptable
-action sequences. On the final prompt today's model (`gpt-6-luna`, reasoning `low`)
-gives 60 acceptable answers and no unsafe one, median 2.1 s. No fast candidate reached the
+action sequences; five labels were corrected after reading replay answers, and their notes
+say why. On the final prompt today's model (`gpt-6-luna`, reasoning `low`) gives 60
+acceptable answers and no unsafe one in each of two rounds, median 2.1 s and 2.2 s. No fast candidate reached the
 bar of 95% acceptable, none unsafe and a median under 1 s: `gpt-6-luna` without
 reasoning 34 of 62 with 3 unsafe (0.88 s), `gpt-5.4-mini` without reasoning 28 of 62
 with 20 unsafe (0.99 s), and `gpt-6-luna` low at the priority tier 59 of 62 with none
