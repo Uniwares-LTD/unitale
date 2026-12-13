@@ -108,7 +108,8 @@ and the adapter; the table does not require unrelated suites for every task.
   `booklet-conversation-matrix.js` and `booklet-start-recovery.js` in
   `tests/integration` through playwright-cli; `booklet-stepper-browser.js` checks
   questions asked together, with the preview Manager started with
-  `UNITALE_CHAT_BATCHED=1`. The checkpoint 10 form and panel
+  `UNITALE_CHAT_BATCHED=1`; `booklet-waits-browser.js` checks the step line, the
+  long-wait line and the pause messages. The checkpoint 10 form and panel
   scripts are historical. `npm run test:booklet-modules` runs the
   module-disabled test in `tests/booklet-modules` with Node module mocking.
   `npm run test:booklet-repositories` and `npm run test:booklet-lifecycle-media` verify disposable-database behavior.
@@ -147,6 +148,12 @@ and the adapter; the table does not require unrelated suites for every task.
   `tests/booklet-compat/guard-differential.test.ts` against the frozen
   `tests/booklet-compat/fixtures/manager-rev29.yaml`). The Manager-model setting is
   `manager-model.ts`, with its admin card `src/project/booklets/manager-model-card.tsx`.
+  Stopped steps (#64, checkpoint 7) are `step-limits.ts` (limits, stop, late results,
+  breaker, records), `step-retries.ts` (the capped retry) and `abandoned-calls.ts` (the
+  console lookup), tested by `tests/accounts/booklet-step-limits.test.ts`. The book
+  page's step line, stages and pause messages come from `page-state.ts`,
+  `src/project/booklets/page-progress.ts` and `conversation/page-messages.ts`, tested by
+  `tests/booklet-page-progress.test.ts`.
   Manager package 0.4.0's loop runs in `tests/booklet-compat/loop-simulator.ts`, walked
   with the real exchange by `tests/accounts/booklet-loop.test.ts`, which also records the
   decide corpus (`tests/booklet-compat/fixtures/decide-corpus.json`). The staging Dify
