@@ -1754,3 +1754,16 @@ All three numbers are settings.
   administrator raises it; checkpoint 7 makes the help text and guides say so. The
   go/no-go pass rule is kept as it is. The plan's fingerprint changed again; the
   handoff holds the new value.
+- 2026-12-13, checkpoint 2b done: branch `task/64-cp2b-page`, PR #133 (stacked on
+  #132), reviewed head `bc43f59`. Checks on `bc43f59`: `tsc`, eslint on the changed
+  files, booklet-mcp, booklet-application, booklet-compat, ai-worker, ai-jobs, runs and
+  responsiveness (180 of 180), `npm run build`, and the booklet browser checks on a
+  fresh fixture (conversation 3 of 3 with the reveal required, new-version credits,
+  conversation matrix, start recovery). On `5393dbf`: unit tests, `check:docs`,
+  `check:i18n`, `check:skills`, and `test:accounts` 483 of 485 (two Windows
+  Python-encoding failures, unrelated). Two review rounds, neither blocking; round 1's
+  items are fixed in `bc43f59`. Left for checkpoint 7's page work: after a long poll
+  reports a change and the read fails, fall back to the 2 s poll instead of retrying
+  each second. Open for the owner: the charge-failure text says "Press Continue",
+  which works only after Administration resolves the settlement. Next:
+  `task/64-cp3-exchange`.
