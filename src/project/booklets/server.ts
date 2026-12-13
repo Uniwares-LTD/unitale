@@ -15,6 +15,7 @@ import {
 } from "../../lib/server/booklets/call-origins";
 import { creativeFieldsSchema } from "../../lib/server/booklets/documents";
 import { createResponsivenessIndexes } from "../../lib/server/booklets/responsiveness";
+import { createStoppedStepIndexes } from "../../lib/server/booklets/step-limits";
 import { verifyIndexes } from "../../lib/server/migration-verifiers";
 async function indexes(db: Parameters<typeof createBookletIndexes>[0]) {
   await createBookletIndexes(db);
@@ -34,6 +35,7 @@ export const bookletsServerExtension = defineServerExtension({
     await createCallOriginIndexes(db);
     await createFakeRunIndexes(db);
     await createResponsivenessIndexes(db);
+    await createStoppedStepIndexes(db);
   },
   domainAdapters: [bookletDomain, bookletDomainV2],
   mcpTools: [...bookletMcpTools, ...bookletMcpToolsV2],
@@ -128,6 +130,20 @@ export const bookletsServerExtension = defineServerExtension({
         },
       ]),
       run: createResponsivenessIndexes,
+    },
+    {
+      id: "booklets:0008-stopped-steps",
+      description:
+        "Add an index of booklet work rows by status and stop time for stopped steps, without converting records.",
+      releasePhase: "before-release",
+      verify: verifyIndexes([
+        {
+          collection: "bookletWork",
+          name: "booklet_work_stopped",
+          key: { status: 1, "stop.stoppedAt": 1 },
+        },
+      ]),
+      run: createStoppedStepIndexes,
     },
   ],
 });

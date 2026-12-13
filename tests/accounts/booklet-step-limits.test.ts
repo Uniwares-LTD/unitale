@@ -37,6 +37,7 @@ import {
 import { workV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { workflowFailure } from "../../src/lib/server/ai/provider-errors";
 import { bookletPageState } from "../../src/lib/server/booklets/page-state";
+import { bookletsServerExtension } from "../../src/project/booklets/server";
 
 // Checkpoint 7 (#64, D19): step limits, the worker's stop, late results, the retry
 // cap and breaker, the records, the abandoned-call lookup and the report.
@@ -213,6 +214,32 @@ test("booklet step limits", async (t) => {
   }
 
   try {
+    await t.test("the stopped-step index is added once and serves the breaker, the lookup and the report", async () => {
+      const db = await fixture();
+      const migration = bookletsServerExtension.migrations!.find(
+        (m) => m.id === "booklets:0008-stopped-steps",
+      )!;
+      await migration.run(db);
+      await migration.run(db);
+      assert.equal(migration.releasePhase, "before-release");
+      await migration.verify!(db);
+      const winning = async (filter: object, sort?: Record<string, 1>) => {
+        const plan = (await work(db).find(filter, sort ? { sort } : {}).explain()) as {
+          queryPlanner: { winningPlan: unknown };
+        };
+        return JSON.stringify(plan.queryPlanner.winningPlan);
+      };
+      const since = new Date(Date.now() - 3_600_000);
+      assert.match(await winning({ status: "failed", "stop.stoppedAt": { $gte: since } }), /booklet_work_stopped/);
+      assert.match(
+        await winning(
+          { status: "failed", "stop.reason": "step-limit", "stop.end": { $exists: false } },
+          { "stop.stoppedAt": 1 },
+        ),
+        /booklet_work_stopped/,
+      );
+    });
+
     await t.test("the five settings have defaults and ranges", () => {
       const runs = bootstrapSettings().runs;
       assert.equal(runs.imageStepSeconds, 300);

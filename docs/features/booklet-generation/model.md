@@ -56,7 +56,10 @@ stop count is the number of rows with its `actionKey` that carry `stop`. The Run
 `aiJobs` row gains optional `stopReason: "step-limit"`. A stopped step is retried only
 while its `retryPolicy` allowance lasts (for a picture, `retryDefaults.paidImage`, 0 by
 default, so a stopped picture is not retried unless an administrator raises it for new
-booklets) and its stop count is under `runs.stoppedStepRetries`. The JSON example notes
+booklets) and its stop count is under `runs.stoppedStepRetries`. The index-only
+migration `booklets:0008-stopped-steps` adds `booklet_work_stopped`
+`{status, stop.stoppedAt}` on `bookletWork` for the retry breaker, the warning, the
+abandoned-call lookup and the report. The JSON example notes
 these fields and the complete diagram includes them; see [stopped steps](../../runs.md#stopped-steps).
 
 The native `retry-wait` uses existing opaque checkpoint intent
