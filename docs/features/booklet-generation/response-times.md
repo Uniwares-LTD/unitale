@@ -159,6 +159,10 @@ Made by the product owner on 2026-12-11, after the review:
     guard against stuck work; they are not targets. An administrator can change each in
     Application settings → Runs without a release, and 0 turns one off (owner,
     2026-12-13).
+  - A step stopped at its limit is retried on Continue only while its retry allowance
+    lasts. For pictures the allowance is 0 by default, so a stopped picture is not
+    retried; an administrator can raise it in Administration → Booklets → retry
+    defaults, for booklets created afterwards (owner, 2026-12-13).
   - Timing records are kept 30 days.
   - A deployment restart resumes a run within 30 s.
 - **D20. The targets hold while 3 booklets are active at once on staging.** This sets

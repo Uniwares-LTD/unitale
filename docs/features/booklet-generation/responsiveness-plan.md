@@ -496,7 +496,8 @@ works without it.
 Decided now, so that stage 2 needs the owner only when it fails. Every line is read
 through the diagnostics API: the `responsiveness.report` and `booklets.inspect`
 capabilities of checkpoint 1. The agent continues to stage 3 when all of these hold, and
-halts with the report otherwise:
+halts with the report otherwise. The owner kept this rule on 2026-12-13, after
+considering a report-only go/no-go:
 
 - every Fake journey finishes its booklet: `booklets.inspect` shows the production as
   complete;
@@ -1364,13 +1365,14 @@ Helps the registered Manager without re-registration.
       affected. Revision 29 does not use the exchange, so there only the cap applies;
     - a "Stopped steps" section in [docs/runs.md](../../runs.md) with this table:
 
-    | Signal in the report                                         | Meaning                                    | Action                                                                                  |
-    | ------------------------------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------- |
-    | Abandoned calls mostly succeeded shortly after the stop      | The limit is too low                       | Raise that limit setting                                                                |
-    | Abandoned calls ran on for many minutes, failed or not found | The provider was stuck; the limit is right | Check the provider. A lower Dify time limit ends stuck calls sooner (separate approval) |
-    | The breaker opened                                           | Many steps are slow at once                | Check the provider; retries resume by themselves                                        |
-    | A booklet has a step stopped twice                           | That step cannot finish inside the limit   | Look at the booklet's request; raise the limit or correct the booklet                   |
-    | The double cost is not acceptable                            |                                            | Set `runs.stoppedStepRetries` to 0, so a stopped step is not retried, or a limit to 0   |
+    | Signal in the report                                         | Meaning                                    | Action                                                                                                |
+    | ------------------------------------------------------------ | ------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+    | Abandoned calls mostly succeeded shortly after the stop      | The limit is too low                       | Raise that limit setting                                                                              |
+    | Abandoned calls ran on for many minutes, failed or not found | The provider was stuck; the limit is right | Check the provider. A lower Dify time limit ends stuck calls sooner (separate approval)               |
+    | The breaker opened                                           | Many steps are slow at once                | Check the provider; retries resume by themselves                                                      |
+    | A booklet has a step stopped twice                           | That step cannot finish inside the limit   | Look at the booklet's request; raise the limit or correct the booklet                                 |
+    | The double cost is not acceptable                            |                                            | Set `runs.stoppedStepRetries` to 0, so a stopped step is not retried, or a limit to 0                 |
+    | A stopped picture should get another try                     | The picture allowance is 0, its default    | Administration → Booklets → retry defaults: set "Paid image actions" to 1. It applies to new booklets |
 
   - pictures (row 8): each turn's pictures get a placeholder sized from the canvas when
     the turn appears; the image loads from the media route with cache headers.
@@ -1435,12 +1437,27 @@ Helps the registered Manager without re-registration.
     start time carries the timer over. A limit can only be noticed while a worker
     follows the job, so with one job at a time and a queue it may fire late; the PR
     says so.
-  - **The retry and the allowance.** The accepted rule stands: a stopped step is
-    retried only while its retry allowance lasts and its stop count is under
-    `runs.stoppedStepRetries`. Staging's policy gives pictures no retries
-    (`retryDefaults.paidImage` is 0), so there a stopped picture is not retried and
-    shows the message for a step that cannot be tried again. The PR and the stage 1
-    report name this, so the owner can raise the allowance when provisioning.
+  - **The retry and the allowance (owner, 2026-12-13).** A stopped step is retried
+    only while its retry allowance lasts and its stop count is under
+    `runs.stoppedStepRetries`. For a picture the allowance is the policy's
+    `retryDefaults.paidImage`, which an administrator already changes in
+    Administration → Booklets → retry defaults ("Paid image actions", 0 to 10). The
+    owner keeps its default at 0. So, as shipped, a picture that fails or is stopped
+    at its limit is not retried, and the creator sees the message for a step that
+    cannot be tried again. Raising the value to 1 lets a stopped picture be retried
+    once on Continue. A saved value applies to booklets created afterwards, because
+    each booklet copies the allowance when it is created. This checkpoint builds no
+    new setting for it. It makes the existing one clear:
+    - the help text of "Paid image actions" in
+      `src/project/booklets/admin-booklets.tsx` becomes "Extra attempts after a paid
+      picture fails or is stopped for taking too long. 0 means no retry. Applies to
+      new booklets.", and the text one's help names stopped steps too;
+    - the "Stopped steps" section of [docs/runs.md](../../runs.md), the policy note
+      in [staging-first-deployment.md](../../staging-first-deployment.md) and the
+      model guide's `retryDefaults` paragraph say the same;
+    - the stage 1 report states the value in force;
+    - a test: with `paidImage` 0 a stopped picture is not retryable; with 1 it is
+      retried once.
   - **Settlement and charging need no change.** A Run Dify reports as stopped settles
     as cancelled with `terminationEvidence: "provider-stopped"`. Booklet Runs carry no
     credits of their own, so nothing is charged, and the step counts toward the call
@@ -1627,6 +1644,10 @@ D19 says a long step pauses with its reason. Accepted on 2026-12-12:
 
 Approved on 2026-12-12 as standing approval 10:
 
+- **picture retries (owner, 2026-12-13).** A stopped step is retried only while its
+  retry allowance lasts. The allowance for pictures stays 0 by default and is changed
+  in Administration → Booklets → retry defaults, so a stopped picture is retried only
+  after an administrator raises it;
 - **one retry after a stop.** A step stopped twice by a limit is not tried a third time;
   the page shows the message for a step that cannot be tried again. This caps the double
   cost at one extra call per step;
@@ -1726,3 +1747,9 @@ All three numbers are settings.
   Owner-visible consequence recorded in checkpoint 7: staging's policy gives pictures
   no retries, so a stopped picture is not retried there. The plan's fingerprint
   changed with this revision; the handoff holds the new value. Next: checkpoint 2b.
+- 2026-12-13, two more owner decisions. Picture retries stay configurable in
+  Administration (the policy's `retryDefaults.paidImage`, already editable under
+  Booklets) with the default 0, so a stopped picture is retried only after an
+  administrator raises it; checkpoint 7 makes the help text and guides say so. The
+  go/no-go pass rule is kept as it is. The plan's fingerprint changed again; the
+  handoff holds the new value.

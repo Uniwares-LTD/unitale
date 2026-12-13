@@ -393,6 +393,14 @@ The policy card shows only part of the capacity, so the full values are kept her
 Update this block in the same change as any new profile revision, retry default or
 reviewer policy.
 
+`retryDefaults.paidImage` is the number of extra attempts a picture gets after it
+fails. The product owner keeps it at 0 (2026-12-13), so a failed picture is not retried
+automatically. Change it in Administration → Booklets → retry defaults ("Paid image
+actions", 0 to 10); a saved value applies to booklets created afterwards. Once the
+[step limits](features/booklet-generation/responsiveness-plan.md#targets-and-time-limits)
+of issue #64 are released, the same value decides whether a picture stopped for taking
+too long is retried.
+
 Last provisioned on 2026-12-05 for Manager package 0.3.0 (#59): Preview and Provision
 passed with orchestrator revision 10, configuration revision 11, Manager workflow
 `40c77b8d-c723-403d-805b-fac9c35e1c75`, suite fingerprint
