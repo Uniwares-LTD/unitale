@@ -451,6 +451,15 @@ live in `bookletRepositoryWrites`; identical retries return the original result
 after current access/ownership checks. Different input conflicts. Receipts are
 operational history, not generation operations or customer charges.
 
+A booklet exchange (`booklet_exchange_v2`, #64) writes one receipt for all of its
+actions, with the same fields: `scope` is `exchange-v2:<productionId>`, `key` is the
+sent fence (or `first`) and the Run ID, and `result` is the stored reply. Its actions
+write no receipts of their own, except `request_human`, which keeps the
+`production-v2` receipt the question is found by. The exchange keeps the Manager's
+counters in the opaque checkpoint as revision 29's `consume` node does, and adds
+`final` and `review` to `pending` for the review chain. These are existing fields
+with new values, so the JSON example and both diagrams are unchanged.
+
 V2 `requestHuman` receipts additionally retain `result.humanRequest`: request ID,
 original Manager Run, immutable target tuples, `{mode:"raw-v1"}` response contract,
 exact native form body and presentation hash. The question card's metadata

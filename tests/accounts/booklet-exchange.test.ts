@@ -86,9 +86,17 @@ test("booklet exchange", async (t) => {
     assert.equal(response.status, 200);
     return (await response.json()).result;
   };
+  // Step 6: the largest reply, its context, and the JSON-string escaping the context adds.
+  const sizes = { reply: 0, context: 0, escaped: 0 };
   const exchange = async (request: unknown) => {
     const result = await call("booklet_exchange_v2", request);
     assert.notEqual(result.isError, true, JSON.stringify(result));
+    const context = Buffer.byteLength(result.structuredContent.context ?? "");
+    sizes.reply = Math.max(sizes.reply, Buffer.byteLength(JSON.stringify(result.structuredContent)));
+    if (context > sizes.context) {
+      sizes.context = context;
+      sizes.escaped = Buffer.byteLength(JSON.stringify(result.structuredContent.context)) / context;
+    }
     return result.structuredContent;
   };
   const production = () => db.collection("bookletProductions").findOne({ _id: "production" as never }) as Promise<any>;
@@ -532,6 +540,8 @@ test("booklet exchange", async (t) => {
         await db.collection("accountAccess").updateOne({ _id: "owner" as never }, { $set: { status: "active" } });
       }
     });
+    t.diagnostic("largest reply " + sizes.reply + " bytes; largest context " + sizes.context +
+      " bytes, escaped x" + sizes.escaped.toFixed(2));
   } finally {
     await client.close();
     delete (globalThis as any).unibaseMongo;

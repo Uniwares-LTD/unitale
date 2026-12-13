@@ -764,3 +764,62 @@ Migration `booklets:0003-mcp` adds indexes without changing existing records. Th
 staging and receipts. `npm run test:booklet-mcp` uses the real handler, fake identity
 provider and disposable MongoDB replica set (cached test binary required), with no
 secrets or paid calls. Live Dify acceptance remains T28.
+
+### Booklet exchange (#64)
+
+`booklet_exchange_v2` runs one Manager turn in one call and one booklet transaction.
+Nothing calls it until Manager package 0.4.0 is registered; the other v2 tools are
+unchanged. It is in the v2 list, under `extension:booklets:write`, so the catalog
+version stays the same. Refresh the Dify catalog when the package that uses it is
+imported.
+
+- **Input:** `{runContext, request}`, where `request` is a JSON string of
+  `{decision?: {actions, reason}, childResult?: {callId}, humanResponse?: {requestId, response}, expectedVersion?, fence?}`.
+  A decision has 1 to 8 actions: `save_revision`, `index`, `request_human`,
+  `record_acceptance`, `complete`, `service` (register and dispatch together, with
+  `final`), `retain_original`, `reconcile_work`, `wait` and `pause`. Each action takes
+  the same fields as the tool it replaces, without `fence`. A specialist, question,
+  wait or pause must be the last action.
+- **Checks:** the app runs revision 29's `guard` checks with their messages, except
+  that Generate needs no passing image-request review (D5). The actions run in order;
+  the first refusal keeps the actions before it and skips the rest.
+- **Reply:** structured content with `next` (`decide`, `decide-strong`,
+  `child:<service>`, `ask`, `wait`, `pause` or `finish`), `model`, `version`, `fence`,
+  `outcomes`, `refusal`, `context` (a JSON string), `request` (the child request),
+  `form`, `waitForm`, `reason` and `code`. The next child's reference originals follow
+  as MCP image blocks, in request order. The tool never answers with an MCP error once
+  the Run is authorized: an invalid request, a changed resend, a stale fence, a reply
+  over the limit or an error inside the app replies `pause` with a `code`
+  (`invalid_request`, `changed_exchange`, `stale_fence`, `reply_too_large`,
+  `app_error`) and the fence the booklet has.
+- **Repeat safety:** one receipt per exchange, keyed on the Run and the sent fence (or
+  `first`). A resend replays the stored reply; a different body under that key pauses.
+  The fence advances once per exchange.
+- **Reviews:** after a final result the exchange saves it and dispatches its review;
+  the review's exchange records the assessment and, on a complete pass, the acceptance.
+  A Fake specialist's result exists at dispatch, so the chain continues in the same
+  call. A picture's original is stored before the transaction that saves it, so a
+  Fake picture takes two steps in one call, and the reply lists both.
+- **Result wait:** for `childResult`, the exchange polls the work row every 200 ms,
+  starts the provider readback at 300 ms and again at 3.5 s, and stops at 7 s. It then
+  replies `decide` with the row as it is.
+
+**Limits it needs.** The settings in the
+[integration handoff](features/booklet-generation/workflow-package/integration-handoff.md)
+(`requestBytes` at least 2 MiB, `toolResultBytes` 16 MiB, `responseBytes` 32 MiB,
+`timeoutMs` 10 s) cover the exchange; it changes no default. The bounds come from the
+caps the app enforces:
+
+| Part of the reply | Cap | After JSON-string escaping |
+| --- | --- | --- |
+| `context` | 128 KiB | at most 256 KiB, about 141 KiB typical (×1.10 measured) |
+| `request` (child envelope) | 256 KiB | at most 512 KiB |
+| `form` | about 98 KB | at most about 196 KB |
+| outcomes | 8 actions and 12 chain steps | a few KiB |
+| reference originals | 16 originals, 8 MiB in all | about 10.7 MiB of base64 |
+
+So one reply needs at most about 12 MiB of `toolResultBytes`, and with the structured
+content counted twice at most about 13 MiB of `responseBytes`. The local suite's largest
+reply was 16 KB, with a 13 KB context; the default 31 KiB `toolResultBytes` is too small
+for a real booklet's context. The result wait (7 s at most) and the actions fit inside
+the 10 s `timeoutMs`. `npm run test:accounts` runs `tests/accounts/booklet-exchange.test.ts`.
