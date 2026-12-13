@@ -1881,3 +1881,30 @@ All three numbers are settings.
   Left as notes: the real Dify join is first tested at stage 1; the admin route and
   form are tested through their functions only. Stage 1 runs `publish-specialists.mjs
   quality-reviewer` and raises `maxImageCalls` by 2. Next: `task/64-cp7-page-waits`.
+- **Checkpoint 7 (2026-12-14):** branch `task/64-cp7-page-waits`, PR #137 (stacked
+  on #136), head `3097d8f`. The book page shows the running step ("Picture 2 of 5"),
+  a four-stage indicator that never moves back (a review shows inside its artifact's
+  stage), the long-wait line after 20 s, and a drafted message with one next action
+  for every pause. Continue is offered where the message offers it, with a new key per
+  press. A booklet step past its limit is stopped atomically. Its late result is
+  refused and logged with no row change, and settlement completes. A second stop of
+  the same step is not retried, and the breaker holds retries above its threshold.
+  The abandoned call is looked up for 65 minutes. The work row gains `stop` fields
+  and the Run `aiJobs.stopReason`, as the plan names; stop records have fixed IDs
+  and are written outside the transaction. No index is added: an index on
+  `bookletWork` for the breaker, added in review round 1's fixes, was reverted,
+  because standing approval 6 covers indexes on the two new collections only; the
+  breaker counts on the existing status index. Pictures are served `private,
+  max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
+  tests (170 pass, 1 skipped), `test:booklet-compat` 119 of 119, `test:accounts`
+  540 tests, 0 fail (61 files, one at a time; booklet-mcp 41 of 41 when run alone,
+  after a run competing for memory stalled it), `npm run build` in a full checkout,
+  `check:docs`, `check:i18n`, and `tests/integration/booklet-waits-browser.js` in
+  English and Arabic at 390 px and desktop. Reviews: round 1 found one blocking item
+  (a failed charge offered no Continue), fixed; round 2 found nothing blocking but
+  the index outside approval 6, reverted; round 3 found nothing blocking. After
+  round 3 only the browser script's trailing semicolon changed. Left as notes: the
+  lookup's page and batch limits, `endedAfterRetry` computed once, "cancel requested"
+  on the admin Run screens for a stopped step, and "Press Continue" against the
+  "Continue booklet" label. Next: checkpoint 5's staging stages, which wait for the
+  owner.
