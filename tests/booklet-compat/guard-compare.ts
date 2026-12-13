@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { parse as parseYaml } from "yaml";
 import {
   GuardInvalid,
   guardMain,
@@ -34,11 +35,12 @@ export function runCode(code: string, args: Record<string, unknown>, timeout = 5
   return JSON.parse(result.stdout);
 }
 
-/** Revision 29's `guard` node, frozen: package 0.4.0 removes it (#64, checkpoint 3). */
-export const frozenGuard = readFileSync(
-  resolve("tests/booklet-compat/fixtures/guard-r29.py"),
-  "utf8",
-);
+/** Revision 29's Manager, frozen whole: package 0.4.0 removes most of its nodes (#64). */
+export const managerRev29Path = "tests/booklet-compat/fixtures/manager-rev29.yaml";
+/** Revision 29's `guard` node, as frozen in that fixture. */
+export const frozenGuard = (
+  parseYaml(readFileSync(resolve(managerRev29Path), "utf8")).workflow.graph.nodes as { id: string; data: { code?: string } }[]
+).find((node) => node.id === "guard")!.data.code!;
 
 // A malformed request is refused by both, but the Python text names its own exception
 // (KeyError, AttributeError); the port names the JavaScript one. Intended difference.

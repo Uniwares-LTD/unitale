@@ -145,7 +145,9 @@ const sha = (b: Buffer | string) =>
 function runNativeCode(role: string, id: string, args: Record<string, unknown>) {
   const python = process.env.BOOKLET_PYTHON ?? (existsSync("output/tooling/python312/python.exe")
     ? resolve("output/tooling/python312/python.exe") : "python3");
-  const graph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/" + role + "/workflow.yaml", "utf8")).workflow.graph;
+  // Revision 29's code nodes run from the frozen fixture; 0.4.0 removes them (#64).
+  const graph = parseYaml(readFileSync(role === "manager" ? "tests/booklet-compat/fixtures/manager-rev29.yaml"
+    : "docs/features/booklet-generation/workflow-package/" + role + "/workflow.yaml", "utf8")).workflow.graph;
   const executed = spawnSync(python, ["-c",
     "import json,sys; v=json.load(sys.stdin); s={}; exec(v['code'],s); print(json.dumps(s['main'](**v['args']),ensure_ascii=False))"], {
     input: JSON.stringify({ code: graph.nodes.find((node: { id: string; data: Record<string, unknown> }) => node.id === id)!.data.code, args }),
@@ -2265,7 +2267,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const waiting = runNativeCode("manager", "guard", { context: JSON.stringify(current), decision: { action: "wait",
             request_json: JSON.stringify({ callId: retried.callId }), reason: "Wait automatically for the registered retry" } });
           await successful("checkpoint", JSON.parse(waiting.checkpoint));
-          const graph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/manager/workflow.yaml", "utf8")).workflow.graph;
+          const graph = parseYaml(readFileSync("tests/booklet-compat/fixtures/manager-rev29.yaml", "utf8")).workflow.graph;
           const waitTemplate = graph.nodes.find((node: { id: string }) => node.id === "retry-wait").data.form_content;
           const formContent = waitTemplate.replace("{{#guard.waitForm#}}", waiting.waitForm);
           const originalParent = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run-v2" }))!;
@@ -2890,7 +2892,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           await successful("checkpoint", checkpoint);
           const read = () => successful("read_document", { kind: "human_response", id: human.requestId });
           assert.equal((await read()).value.status, "pending");
-          const yaml = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/manager/workflow.yaml", "utf8"));
+          const yaml = parseYaml(readFileSync("tests/booklet-compat/fixtures/manager-rev29.yaml", "utf8"));
           const template = yaml.workflow.graph.nodes.find((node: { id: string }) => node.id === "human").data.form_content;
           const formContent = template.replace("{{#consume.form#}}", consumed.form);
           assert.equal(fingerprint(formContent), human.presentationHash);

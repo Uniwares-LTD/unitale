@@ -61,7 +61,8 @@ function runNativeCode(
 ) {
   const graph = parseYaml(
     readFileSync(
-      `docs/features/booklet-generation/workflow-package/${role}/workflow.yaml`,
+      // Revision 29's code nodes run from the frozen fixture; 0.4.0 removes them (#64).
+      role === "manager" ? "tests/booklet-compat/fixtures/manager-rev29.yaml" : `docs/features/booklet-generation/workflow-package/${role}/workflow.yaml`,
       "utf8",
     ),
   ).workflow.graph;
@@ -192,7 +193,8 @@ function fixtureProduction(
 test("the Manager skips the specialist only when the app says the step is simulated", () => {
   const graph = parseYaml(
     readFileSync(
-      "docs/features/booklet-generation/workflow-package/manager/workflow.yaml",
+      // Revision 29's graph, frozen (#64).
+      "tests/booklet-compat/fixtures/manager-rev29.yaml",
       "utf8",
     ),
   ).workflow.graph as {
