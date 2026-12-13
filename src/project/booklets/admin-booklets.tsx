@@ -49,12 +49,12 @@ const fields: { key: keyof Defaults; label: string; help: string }[] = [
   {
     key: "paidLlm",
     label: "Paid LLM actions",
-    help: "Extra automatic attempts after a retriable paid text failure.",
+    help: "Extra automatic attempts after a retriable paid text failure or a step stopped for taking too long.",
   },
   {
     key: "paidImage",
     label: "Paid image actions",
-    help: "Extra automatic attempts after a retriable paid image failure.",
+    help: "Extra attempts after a paid picture fails or is stopped for taking too long. 0 means no retry. Applies to new booklets.",
   },
   {
     key: "nonPaid",
