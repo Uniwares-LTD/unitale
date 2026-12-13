@@ -94,6 +94,32 @@ counts decisions and keeps its value; `maxTextCalls`, `spendingCeiling` and
 `retryDefaults` are unchanged; `maxImageCalls` becomes the purchased pictures plus
 the correction allowance plus 2 for discards (D15).
 
+## Quality Reviewer: two image checks (#64, checkpoint 6, unpublished)
+
+The [responsiveness plan](../responsiveness-plan.md#6-image-checks) owns the design;
+the Manager does not change.
+
+- **The number of checks travels in the request.** The app asks for two with
+  `constraints.checks: 2` on an image review of two items: the picture (`review`), then
+  its exact prepared request (`request`, whose input adds `prepared`). Without it, or with
+  1, `validate` returns `checks: "1"` and `route` takes today's path, `assess` → `pack`
+  or `unknown` → `result`, unchanged, so revision 29's requests run as before.
+- **Two checks run as parallel branches.** `validate` splits the request into one-item
+  requests, `picture` and `asked`. `assess-picture` and `assess-asked` run side by side,
+  each with its own `pack`/`unknown` pair and aggregator. A variable-aggregator outputs
+  the first of its variables that exists, so it cannot merge two live branches: `join`
+  reads both aggregators and returns one result in the request's order, `unknown` if
+  either branch failed. `result` takes `pack`, `unknown` or `join`, whichever ran.
+- **Both items are image assessments of the same version.** `pack` sets
+  `requestHash` from `prepared`, so only the request check's assessment carries it.
+  Producer, evidence and assessment binding are unchanged.
+- **Permissive criteria (D15).** All three `assess` nodes share one prompt, which names
+  the blocking problems of the plan's owner inputs. Anything else is an advisory
+  finding, because a pass allows no limitation. The request check asks for repair only
+  when the request itself causes a blocking problem.
+- **Discards are the app's.** A request check that asks for repair discards the picture
+  (at most two per booklet), and the Manager sees the failed review as for any picture.
+
 ## Configuration and limits
 
 All model execution defaults to disabled through `execution_ready=false`. Prepare is

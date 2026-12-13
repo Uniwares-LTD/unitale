@@ -143,3 +143,106 @@ test("package 0.4.0: a stub exchange walks every edge of the loop, and each iter
     .map((e: any) => e.source + ">" + e.target + "@" + e.sourceHandle);
   assert.deepEqual(missing, []);
 });
+
+test("parallel branches: taken edges fan out, a join waits for both, and skipped branches skip what only they reach", async () => {
+  const tool = (id: string) => node(id, { type: "tool", tool_name: id, tool_parameters: {} });
+  const graph: Graph = {
+    nodes: [node("start", { type: "start" }),
+      node("route", { type: "if-else", cases: [{ case_id: "two", logical_operator: "and",
+        conditions: [{ variable_selector: ["start", "checks"], comparison_operator: "is", value: "2" }] }] }),
+      tool("left"), tool("right"), tool("join"), tool("single"),
+      node("result", { type: "variable-aggregator", output_type: "string", variables: [["single", "value"], ["join", "value"]] }),
+      node("end", { type: "end", outputs: [{ variable: "result", value_selector: ["result", "output"] }] })],
+    edges: [edge("start", "route"), edge("route", "left", "two"), edge("route", "right", "two"), edge("route", "single", "false"),
+      edge("left", "join"), edge("right", "join"), edge("join", "result"), edge("single", "result"), edge("result", "end")],
+  };
+  const order: string[] = [];
+  const handlers = { ...quiet, tool: async (n: any) => {
+    order.push(n.id);
+    // The left branch is slower: the join still waits for it.
+    if (n.id === "left") await new Promise((resolve) => setTimeout(resolve, 20));
+    return { structured: { value: n.id } };
+  } };
+  const two = simulator(graph, {}, { checks: "2" });
+  assert.deepEqual(await two.run(handlers), { result: "join" });
+  assert.deepEqual(order, ["left", "right", "join"]);
+  // Both branches started before either ended.
+  assert.deepEqual(two.trace.map((t) => t.node), ["start", "route", "right", "left", "join", "result", "end"]);
+  order.length = 0;
+  const one = simulator(graph, {}, { checks: "1" });
+  assert.deepEqual(await one.run(handlers), { result: "single" });
+  assert.deepEqual(order, ["single"]);
+  assert.deepEqual(one.trace.map((t) => t.node), ["start", "route", "single", "result", "end"]);
+});
+
+test("a variable-aggregator outputs the first of its variables that exists, not a merge of two live branches", async () => {
+  const tool = (id: string) => node(id, { type: "tool", tool_name: id, tool_parameters: {} });
+  const graph: Graph = {
+    nodes: [node("start", { type: "start" }), tool("a"), tool("b"),
+      node("pick", { type: "variable-aggregator", output_type: "string", variables: [["ghost", "value"], ["b", "value"], ["a", "value"]] }),
+      node("end", { type: "end", outputs: [{ variable: "picked", value_selector: ["pick", "output"] }] })],
+    edges: [edge("start", "a"), edge("start", "b"), edge("a", "pick"), edge("b", "pick"), edge("pick", "end")],
+  };
+  const sim = simulator(graph, {}, {});
+  assert.deepEqual(await sim.run({ ...quiet, tool: async (n: any) => ({ structured: { value: n.id } }) }), { picked: "b" });
+  assert.equal(sim.trace.filter((t) => t.node === "pick").length, 1);
+});
+
+test("the Quality Reviewer's graph: one check runs today's path; two run the picture and request checks in parallel and join them", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { parse } = await import("yaml");
+  const graph = parse(readFileSync("docs/features/booklet-generation/workflow-package/quality-reviewer/workflow.yaml", "utf8")).workflow.graph;
+  const hash = (c: string) => c.repeat(64);
+  const scope = { targetIds: ["picture"], targetHash: hash("a"), referencePositions: [0], continuityPairs: [] };
+  const prepared = { callId: "prepare", imageKind: "style-sample", prompt: "Draw it.", settings: {}, sources: [], references: [], requestHash: hash("b") };
+  const request = (checks: 1 | 2 | undefined) => JSON.stringify({ contractVersion: 2, invocationId: "review-invocation", callId: "review",
+    service: "quality-reviewer", operation: "image", intent: "create",
+    items: [{ itemId: "review", input: scope }, ...(checks === 2 ? [{ itemId: "request", input: { ...scope, prepared } }] : [])],
+    sources: [{ artifactId: "picture", revisionId: "revision", contentHash: hash("a"), content: { kind: "reference", asset: { assetId: "asset", sha256: hash("c") } } }],
+    references: [{ assetId: "asset", sha256: hash("c"), bytes: 10, nativeFileId: "file-1" }],
+    constraints: checks === undefined ? {} : { checks } });
+  const verdict = (item: any, disposition: string) => ({ itemId: item.itemId, status: "succeeded", limitations: [], proposals: [{ kind: "assessment",
+    subjectId: "picture", content: JSON.stringify({ coverage: { targetIds: item.input.targetIds, referencePositions: item.input.referencePositions },
+      disposition, limitations: [], findings: disposition === "repair" ? [{ id: "finding-1", criterion: "text", classification: "confirmed",
+        targetId: "picture", expected: "No lettering", observed: "The request asks for a signature", correction: "Remove the signature." }] : [] }) }] });
+  async function review(sent: string, dispositions: Record<string, string>, fail: string[] = []) {
+    const asked: { node: string; items: string[]; system: string }[] = [];
+    const sim = simulator(graph, { execution_ready: "true" }, { request: sent, references: [{ id: "file-1" }] });
+    const out = await sim.run({ ...quiet, async llm(n) {
+      const r = JSON.parse(n.messages[1].text);
+      asked.push({ node: n.id, items: r.items.map((i: any) => i.itemId), system: n.messages[0].text });
+      if (fail.includes(n.id)) throw new Error("model failed");
+      return { items: r.items.map((i: any) => verdict(i, dispositions[i.itemId])) };
+    } });
+    return { result: JSON.parse(out.result as string), trace: sim.trace.map((t) => t.node), asked };
+  }
+  // One check, with or without constraints.checks 1: the path and result of today's graph.
+  for (const sent of [request(undefined), request(1)]) {
+    const one = await review(sent, { review: "pass" });
+    assert.deepEqual(one.trace, ["start", "validate", "route", "assess", "pack", "result", "end"]);
+    assert.deepEqual(one.asked.map((a) => a.items), [["review"]]);
+    assert.equal(one.result.status, "succeeded");
+  }
+  const two = await review(request(2), { review: "pass", request: "repair" });
+  assert.deepEqual(two.asked.map((a) => [a.node, a.items]).sort(), [["assess-asked", ["request"]], ["assess-picture", ["review"]]]);
+  assert.ok(!two.trace.includes("assess") && two.trace.filter((n) => n === "join").length === 1);
+  assert.deepEqual(two.trace.slice(-3), ["join", "result", "end"]);
+  // One result, in the request's order; each assessment is an image assessment of the same
+  // version, and only the request check's carries the prepared request's hash.
+  assert.equal(two.result.callId, "review");
+  assert.equal(two.result.status, "succeeded");
+  assert.deepEqual(two.result.items.map((i: any) => [i.itemId, i.proposals[0].content.mode, i.proposals[0].content.disposition,
+    i.proposals[0].content.targetHash, i.proposals[0].content.requestHash]),
+  [["review", "image", "pass", hash("a"), null], ["request", "image", "repair", hash("a"), hash("b")]]);
+  // Every check reads the same policy, with the blocking problems (D15).
+  assert.equal(new Set(two.asked.map((a) => a.system)).size, 1);
+  // A failed model in one branch makes the joined result unknown, as a failed single check does.
+  const lost = await review(request(2), { review: "pass", request: "pass" }, ["assess-asked"]);
+  assert.ok(lost.trace.includes("unknown-asked") && lost.trace.includes("pack-picture"));
+  assert.equal(lost.result.status, "unknown");
+  // A two-check request must be an image review of the picture, then of its exact request.
+  const broken = JSON.parse(request(2));
+  broken.items.reverse();
+  await assert.rejects(review(JSON.stringify(broken), {}), /Two checks need/);
+  await assert.rejects(review(JSON.stringify({ ...JSON.parse(request(1)), constraints: { checks: 3 } }), {}), /checks must be 1 or 2/);
+});

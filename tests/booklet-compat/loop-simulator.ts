@@ -14,7 +14,14 @@
 //   `files` and `json` (`mcp_tool/tool.py`);
 // - a node with error_strategy fail-branch takes its `fail-branch` edge when it fails;
 //   otherwise a failure fails the Run;
-// - Dify stops a Run past 500 node executions; the count restarts when a pause resumes.
+// - Dify stops a Run past 500 node executions; the count restarts when a pause resumes;
+// - (checkpoint 6) edges leaving a node's chosen handle are taken, its other edges are
+//   skipped; a node runs once every incoming edge is resolved and at least one was taken,
+//   and a node whose incoming edges were all skipped is skipped in turn, so its own edges
+//   are skipped (`graph_engine` edge processing and skip propagation); several taken edges
+//   from one node start parallel branches, run here side by side;
+// - a variable-aggregator outputs the first of its variables that exists
+//   (`variable_aggregator_node.py`), so it picks one branch and does not merge two.
 import { runCode } from "./guard-compare";
 
 export type Graph = { nodes: any[]; edges: any[] };
@@ -165,6 +172,20 @@ export function simulator(graph: Graph, environment: Record<string, string>, inp
         pool.set(id, { ...answer.inputs, __action_id: answer.action });
         return record(answer.action);
       }
+      case "variable-aggregator": {
+        let output: unknown;
+        for (const selector of data.variables) {
+          try {
+            output = select(selector);
+            break;
+          } catch (error) {
+            if (!(error instanceof SelectorMissing)) throw error;
+          }
+        }
+        if (output === undefined) throw new Error("Aggregator " + id + " found none of its variables");
+        pool.set(id, { output });
+        return record("source");
+      }
       case "code": {
         const args = Object.fromEntries(data.variables.map((v: any) => [v.variable, select(v.value_selector)]));
         let result: Record<string, unknown>;
@@ -198,14 +219,30 @@ export function simulator(graph: Graph, environment: Record<string, string>, inp
     }
   }
 
-  /** Follows one path from a node until no edge leaves it. No parallel branches here. */
+  /** Runs a scope (the top graph or one loop iteration) from its start node, edge by edge. */
   async function walk(id: string, iteration?: number) {
-    let current: string | undefined = id;
-    while (current) {
-      const handle = await step(current, iteration);
-      const next = outgoing(current, handle);
-      if (next.length > 1) throw new Error(`Parallel branches from ${current} are not modelled (checkpoint 6 adds them)`);
-      current = next[0];
+    const scope = nodes.get(id)?.parentId;
+    const inScope = (nodeId: string) => nodes.get(nodeId)?.parentId === scope;
+    const edges = graph.edges.filter((e) => inScope(e.source) && inScope(e.target));
+    const state = new Map<object, "taken" | "skipped">();
+    const done = new Set<string>([id]);
+    let ready: string[] = [id];
+    const resolve = (source: string, handle: string | null) => {
+      for (const e of edges.filter((x) => x.source === source)) state.set(e, handle !== null && e.sourceHandle === handle ? "taken" : "skipped");
+      for (const target of new Set(edges.filter((x) => x.source === source).map((x) => x.target as string))) {
+        if (done.has(target)) continue;
+        const incoming = edges.filter((x) => x.target === target);
+        if (!incoming.every((x) => state.has(x))) continue;
+        done.add(target);
+        if (incoming.some((x) => state.get(x) === "taken")) ready.push(target);
+        else resolve(target, null);
+      }
+    };
+    while (ready.length) {
+      const batch = ready;
+      ready = [];
+      // Parallel branches run side by side; each node's edges resolve when it ends.
+      await Promise.all(batch.map(async (current) => resolve(current, await step(current, iteration))));
     }
   }
 
