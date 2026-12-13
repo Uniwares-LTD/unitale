@@ -1831,8 +1831,8 @@ All three numbers are settings.
   (the idle backstop stops them); no test runs revision 29's `consume` against the
   port's. The lint error in `booklet-mcp.test.ts:39` is the same on `main`. Next:
   `task/64-cp4-manager`.
-- 2026-12-13, checkpoint 4 done: branch `task/64-cp4-manager`, stacked on #134; the PR
-  number and reviewed head are in the PR. Package 0.4.0's loop, prompt (17,373
+- 2026-12-13, checkpoint 4 done: branch `task/64-cp4-manager`, PR #135 (stacked on #134),
+  reviewed head `e988b3c`, two review rounds (round 2 clean). Package 0.4.0's loop, prompt (17,373
   characters, now the cap), exchange inputs and reply, the `manager-model` setting
   and its card, and several questions in one round (stepper with Back, one `answers`
   reply, at most 4). Because 0.4.0 has no reads, the decision context carries the
@@ -1856,4 +1856,6 @@ All three numbers are settings.
   Left as notes: earlier answers in the stepper are not leave-guarded (leaving sends
   nothing, as decided); `production`, `creativeConfig`, `sourceSubjects` and
   `imageSettings` are bounded by their own schemas and the reply by `responseBytes`,
-  not by the 48 KiB contents bound. Next: `task/64-cp6-image-checks`.
+  not by the 48 KiB contents bound. Open for the owner: confirm the five relabelled
+  contexts; on the labels as first committed today's model scores 57 of 62 with 3 unsafe.
+  Next: `task/64-cp6-image-checks`.
