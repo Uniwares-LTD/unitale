@@ -1246,9 +1246,10 @@ Helps the registered Manager without re-registration.
   - the `imageChecks` policy field: the provisioning schema, `configuration()`, the
     production snapshot, the administration edit, the staging provisioning JSON in
     [staging-first-deployment.md](../../staging-first-deployment.md) and the model docs;
-  - the Quality Reviewer child's two parallel branches. The child takes the number of
-    checks as an optional input; without it, it runs one check and accepts revision 29's
-    requests unchanged, so it can be published before the new Manager is registered;
+  - the Quality Reviewer child's two parallel branches. The child reads the number of
+    checks from the review request's `constraints.checks`; without it, it runs one check
+    and accepts revision 29's requests unchanged, so it can be published before the new
+    Manager is registered;
   - permissive image criteria in its prompt, from the blocking list under
     [Owner inputs](#owner-inputs-drafted-for-one-approval). Everything else is recorded
     as a limitation;
@@ -1271,10 +1272,13 @@ Helps the registered Manager without re-registration.
     `maxImageCalls` on the staging Commerce package becomes today's value plus 2; the
     stage 1 report gives the number.
   - **Two checks, one result.** One reviewer call carries two items, the picture and
-    its request. Each is assessed by its own parallel branch, and a
-    variable-aggregator joins them; `record_assessment` already takes an `itemId` for
-    a call that reviewed several items. The number of checks is an optional Start
-    input, `checks`. After the YAML changes, stage 1 runs
+    its request. Each is assessed by its own parallel branch, and a code node joins
+    them, because a variable-aggregator outputs only its first existing value;
+    `record_assessment` already takes an `itemId` for a call that reviewed several
+    items. The number of checks travels in the review request as `constraints.checks: 2`,
+    which only the app sends, so the workflow tool's inputs and the Manager stay
+    unchanged (amended as built; the owner accepted it on 2026-12-14). After the YAML
+    changes, stage 1 runs
     `scripts/dify/publish-specialists.mjs quality-reviewer`, which also re-saves the
     workflow tool.
   - **Tests.** There is no graph executor for specialists today: their code nodes run
@@ -1908,3 +1912,8 @@ All three numbers are settings.
   on the admin Run screens for a stopped step, and "Press Continue" against the
   "Continue booklet" label. Next: checkpoint 5's staging stages, which wait for the
   owner.
+- **Owner decisions (2026-12-14):** the five corpus labels corrected after a replay in
+  checkpoint 4 are confirmed. Checkpoint 6's design as built (`constraints.checks` and a
+  code-node join) is accepted, and its settled details above are amended to match.
+  Checkpoint 7 gets one extra review round of the commits after round 3. Next: the owner
+  merges #125 and #130 to #137 in order, then approves stage 1.
