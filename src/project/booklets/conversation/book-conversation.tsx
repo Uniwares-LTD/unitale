@@ -61,7 +61,20 @@ import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
 import { BookChangeDock } from "./change-dock";
 import { useRoundTiming } from "./round-timing";
-import { afterLongPoll, nextDelivery, type Delivery } from "./delivery";
+import {
+  afterLongPoll,
+  afterRead,
+  nextDelivery,
+  type Delivery,
+} from "./delivery";
+import {
+  continuable,
+  useLongWait,
+  useLongWaitText,
+  usePauseText,
+  useStepText,
+} from "./page-messages";
+import { bookStages, forwardStage } from "../page-progress";
 import Link from "next/link";
 import { Library } from "lucide-react";
 
@@ -92,6 +105,7 @@ export function BookConversation({
   const t = useTranslations("ui");
   const [data, setData] = useState(initial);
   const [sending, setSending] = useState(false);
+  const [continuing, setContinuing] = useState(false);
   const [awaiting, setAwaiting] = useState(false);
   const [offline, setOffline] = useState(false);
   const [reconnected, setReconnected] = useState(false);
@@ -213,23 +227,49 @@ export function BookConversation({
     working: t("ma5f833424699"),
     confirming: t("m08d20ade842d"),
   };
-  // The book's real stages, in the order the Manager runs them.
-  const stageOrder = ["story", "art", "layout", "images", "review"] as const;
-  const bookSteps = (activity: (typeof data)["activity"]) => {
-    const current = stageOrder.indexOf(activity as (typeof stageOrder)[number]);
-    if (current < 0) return undefined;
-    return {
-      label: t("m585ee1d48321"),
-      labels: [
-        t("me9e509dcd358"),
-        t("m75df3579c730"),
-        t("ma511909161e1"),
-        t("m1e6245009d67"),
-        t("maff0766a5290"),
-      ],
-      current,
-    };
-  };
+  // The step's drafted line (S9), else the stage's text.
+  const stepText = useStepText();
+  const pauseText = usePauseText();
+  const waitText =
+    stepText(data.step) ?? waitCopy[data.activity ?? "working"];
+  // After 20 s without a visible change the line says so (D19).
+  const longWait = useLongWait(
+    `${data.runId}|${waitText}|${data.turns.length}`,
+    waiting,
+  );
+  const longWaitText = useLongWaitText();
+  // The book's real stages, in the order the Manager runs them. A review shows
+  // inside its artifact's stage, and the indicator never moves back in a Run (S7).
+  const shownStage = useRef<{ runId: string | null; stage: number } | null>(
+    null,
+  );
+  const activityStage =
+    data.activity === "story" ||
+    data.activity === "art" ||
+    data.activity === "layout" ||
+    data.activity === "images"
+      ? data.activity
+      : null;
+  const stageNow = bookStages.indexOf(
+    (data.step?.stage ?? activityStage) as (typeof bookStages)[number],
+  );
+  const stageShown = forwardStage(shownStage.current, data.runId, stageNow);
+  useEffect(() => {
+    shownStage.current = { runId: data.runId, stage: stageShown };
+  }, [data.runId, stageShown]);
+  const bookSteps =
+    stageShown < 0
+      ? undefined
+      : {
+          label: t("m585ee1d48321"),
+          labels: [
+            t("me9e509dcd358"),
+            t("m75df3579c730"),
+            t("ma511909161e1"),
+            t("m1e6245009d67"),
+          ],
+          current: stageShown,
+        };
 
   const refresh = useCallback(() => {
     if (refreshing.current) return refreshing.current;
@@ -347,7 +387,9 @@ export function BookConversation({
         }
         const next = afterLongPoll(delivery, outcome, startedAt, Date.now());
         delivery = next.state;
-        if (next.refresh) await refresh();
+        // A change whose read failed moves to the 2 s poll, not a retry each second.
+        if (next.refresh)
+          delivery = afterRead(delivery, !!(await refresh()), Date.now());
         await sleep(next.delayMs, stop.signal);
       }
     })();
@@ -536,6 +578,32 @@ export function BookConversation({
       setSending(false);
     }
   }
+  // Continue after a pause, with one key per stopped Run so a lost response
+  // never starts two. Book details shows why a refused Continue cannot go on.
+  async function continueBook() {
+    timing.start("continue", `${data.runId}:continue`, data.turns.length);
+    setContinuing(true);
+    try {
+      await api(
+        `/api/booklets/${encodeURIComponent(data.productionId)}`,
+        bookletRunReferenceSchema,
+        {
+          method: "POST",
+          timeoutMs: 60000,
+          body: { action: "continue", key: keyFor(`${data.runId}:continue`) },
+        },
+      );
+      pinned.current = true;
+      setAwaiting(true);
+    } catch {
+      timing.cancel();
+      setDetailsFocus(null);
+      setDetailsOpen(true);
+    } finally {
+      setContinuing(false);
+      await refresh();
+    }
+  }
   async function checkPending() {
     const next = await refresh();
     setRetryAvailable(
@@ -597,6 +665,7 @@ export function BookConversation({
             >
               <TurnParts
                 productionId={data.productionId}
+                canvas={data.canvas}
                 turn={turn.turn}
                 lang={data.language}
                 simulatedParts={data.simulatedParts}
@@ -633,7 +702,7 @@ export function BookConversation({
           <li>
             <AgentMessage name={agentName} working>
               <WaitRow
-                steps={bookSteps(data.activity)}
+                steps={bookSteps}
                 artwork={
                   data.activity === "art" ||
                   data.activity === "layout" ||
@@ -642,7 +711,12 @@ export function BookConversation({
                     : undefined
                 }
               >
-                {waitCopy[data.activity ?? "working"]}
+                {waitText}
+                {longWait && (
+                  <span className="mt-1 block text-caption font-normal text-muted-foreground">
+                    {longWaitText}
+                  </span>
+                )}
               </WaitRow>
             </AgentMessage>
           </li>
@@ -710,7 +784,9 @@ export function BookConversation({
       </ol>
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {waiting
-          ? waitCopy[data.activity ?? "working"]
+          ? longWait
+            ? `${waitText} ${longWaitText}`
+            : waitText
           : revealTurn && !revealing
             ? spoken
             : ""}
@@ -764,13 +840,29 @@ export function BookConversation({
             // Expired or stopped: say so plainly and offer the way out.
             <Notice
               tone={expired ? "warning" : "info"}
-              title={expired ? t("m28220663726d") : t("md49bc7868bc1")}
+              title={
+                expired ? t("m28220663726d") : pauseText(data.pause ?? "general")
+              }
             >
               {expired && (
                 // The alert balances short text on phones, which breaks this
                 // one sentence oddly; wrap it like the wider layouts do.
                 <p className="text-pretty">{t("m1a313d9b59e5")}</p>
               )}
+              {!expired &&
+                data.state === "in-progress" &&
+                continuable.includes(data.pause ?? "general") && (
+                  // The message's one next action (S8).
+                  <Button
+                    type="button"
+                    className="me-2 mt-2 min-h-11"
+                    disabled={continuing}
+                    aria-busy={continuing}
+                    onClick={() => void continueBook()}
+                  >
+                    {t("m9939bc8e6272")}
+                  </Button>
+                )}
               <Button
                 asChild
                 variant="outline"

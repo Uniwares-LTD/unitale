@@ -41,3 +41,12 @@ export function afterLongPoll(
     delayMs: Math.max(0, startedAt + LONG_POLL_SPACING_MS - now),
   };
 }
+
+/**
+ * After the read a changed long poll asked for: a failed read moves the page to
+ * the 2 s poll for a minute, like a failed long poll, instead of a new long poll
+ * that reports the same change again each second (#64, from checkpoint 2b).
+ */
+export function afterRead(state: Delivery, ok: boolean, now: number): Delivery {
+  return ok ? state : { fallbackUntil: now + FALLBACK_MS };
+}

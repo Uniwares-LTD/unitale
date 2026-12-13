@@ -1,0 +1,75 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
+import {
+  LONG_WAIT_MS,
+  type BookletStep,
+  type PauseMessage,
+  type StepLine,
+} from "../page-progress";
+
+/** The drafted progress line of a step (#64, checkpoint 7, S9). */
+export function useStepText() {
+  const t = useTranslations("ui");
+  const place = (step: BookletStep) => ({
+    index: step.index ?? 1,
+    total: step.total ?? 1,
+  });
+  const lines: Record<StepLine, (step: BookletStep) => string> = {
+    concept: () => t("m71541b1738c9"),
+    outline: () => t("mad03fa5548df"),
+    manuscript: () => t("mb58855ca27ed"),
+    style: () => t("m6952802afb71"),
+    "plan-pictures": () => t("m1cb9f82c55f7"),
+    picture: (step) => t("m2858b0042b4c", place(step)),
+    "check-concept": () => t("mcd30dc0c5052"),
+    "check-outline": () => t("m703beb783f5e"),
+    "check-manuscript": () => t("ma161a76bb1c9"),
+    "check-style": () => t("m66000b0cecd2"),
+    "check-picture": (step) => t("m3d877dcef98d", place(step)),
+  };
+  return (step: BookletStep | null) =>
+    step?.line ? lines[step.line](step) : null;
+}
+
+/** The drafted pause and failure messages (S8): what stopped, that work is saved,
+ * whether anything was charged, and one next action. */
+export function usePauseText() {
+  const t = useTranslations("ui");
+  const messages: Record<PauseMessage, string> = {
+    "step-too-long": t("m9b03850d75bc"),
+    "step-cannot-retry": t("mfb88df52d6b7"),
+    "retries-on-hold": t("m2610a0a7b0ef"),
+    "book-limit": t("m206d172003a8"),
+    "provider-error": t("md31e32ba4cbb"),
+    "charge-failed": t("m73a6872c7f5e"),
+    general: t("m6192bc948174"),
+  };
+  return (message: PauseMessage) => messages[message];
+}
+
+/** Messages whose one next action is Continue; the others say to contact us. */
+export const continuable: readonly PauseMessage[] = [
+  "step-too-long",
+  "retries-on-hold",
+  "provider-error",
+  "general",
+];
+
+/** True after `LONG_WAIT_MS` without a change to `visible` while `active` (D19). */
+export function useLongWait(visible: string, active: boolean) {
+  const [long, setLong] = useState<string | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setTimeout(() => setLong(visible), LONG_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [visible, active]);
+  return active && long === visible;
+}
+
+/** The long-wait line. */
+export function useLongWaitText() {
+  const t = useTranslations("ui");
+  return t("m5b45d9f952b8");
+}

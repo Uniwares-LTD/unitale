@@ -36,6 +36,7 @@ import {
 } from "../../src/lib/server/booklets/abandoned-calls";
 import { workV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { workflowFailure } from "../../src/lib/server/ai/provider-errors";
+import { bookletPageState } from "../../src/lib/server/booklets/page-state";
 
 // Checkpoint 7 (#64, D19): step limits, the worker's stop, late results, the retry
 // cap and breaker, the records, the abandoned-call lookup and the report.
@@ -503,6 +504,71 @@ test("booklet step limits", async (t) => {
           true,
         );
         assert.equal((await work(db).findOne({ callId: "text-3" }))!.retryable, false);
+      },
+    );
+
+    await t.test(
+      "the book page names the running step, and why a stopped step paused",
+      async () => {
+        const db = await fixture();
+        const production = {
+          _id: productionId,
+          subjects: [
+            { id: "p1", kind: "page", artifacts: [{ id: "image-1", kind: "page-image" }] },
+            { id: "p2", kind: "page", artifacts: [{ id: "image-2", kind: "page-image" }] },
+          ],
+        };
+        const picture = await runningJob(db, "page-picture", true);
+        await work(db).insertOne(
+          row(picture.job._id, "page-picture", {
+            service: "image-executor",
+            operation: "generate",
+            category: "paidImage",
+            targetIds: ["image-2"],
+            nodeStartedAt: new Date(Date.now() - 301_000),
+          }),
+        );
+        assert.deepEqual(await bookletPageState(db, uid, production, picture.job, true), {
+          step: { stage: "images", line: "picture", index: 2, total: 2 },
+          pause: null,
+        });
+        // paidImage 0: the stopped picture cannot be tried again.
+        assert.equal(await checkBookletSteps(db, picture.job, limits), true);
+        const stopped = (await aiJobs(db).findOne({ _id: picture.job._id }))!;
+        assert.equal(
+          (await bookletPageState(db, uid, production, stopped, false)).pause,
+          "step-cannot-retry",
+        );
+        // A text step with its allowance left can be tried again.
+        const text = await runningJob(db, "page-text", true);
+        await work(db).insertOne(
+          row(text.job._id, "page-text", { nodeStartedAt: new Date(Date.now() - 181_000) }),
+        );
+        assert.equal(await checkBookletSteps(db, text.job, limits), true);
+        const textStopped = (await aiJobs(db).findOne({ _id: text.job._id }))!;
+        assert.equal(
+          (await bookletPageState(db, uid, production, textStopped, false)).pause,
+          "step-too-long",
+        );
+        // The Manager's pause code decides when nothing was stopped.
+        const held = {
+          ...textStopped,
+          stopReason: undefined,
+          execution: {
+            ...textStopped.execution!,
+            outputs: {
+              booklet_result: JSON.stringify({ status: "partial", code: "stopped_step_retries_on_hold" }),
+            },
+          },
+        } as AiJob;
+        assert.equal(
+          (await bookletPageState(db, uid, production, held, false)).pause,
+          "retries-on-hold",
+        );
+        assert.deepEqual(await bookletPageState(db, uid, production, null, false), {
+          step: null,
+          pause: null,
+        });
       },
     );
 

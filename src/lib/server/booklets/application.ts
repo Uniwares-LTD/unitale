@@ -83,6 +83,7 @@ import { readSettings } from "../settings";
 import { accessPermitsSession, accountAccess } from "../store/access";
 import { readWallet } from "../store/credits";
 import { readDefaultBookletPackage } from "./settings";
+import { bookletPageState } from "./page-state";
 
 // Trusted application settings on the existing `bookletWorkflowPolicies` row.
 // Capacity is immutable per execution profile revision; retry defaults affect
@@ -2134,6 +2135,12 @@ export function bookletApplication(
         state: p.lifecycleState,
         working,
         activity,
+        // The progress line and pause message (#64, checkpoint 7).
+        ...(await bookletPageState(db, actor.uid, p, latest, working)),
+        canvas: {
+          width: p.creativeConfigSnapshot.canvas.width,
+          height: p.creativeConfigSnapshot.canvas.height,
+        },
         runId: latest?.run?.logicalId ?? null,
         completed: p.currentManifestRevisionId !== null,
         charge,

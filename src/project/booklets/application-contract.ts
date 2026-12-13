@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { bookStages, pauseMessages, stepLines } from "./page-progress";
 import { bookletIdSchema, briefSchema } from "./contracts";
 import { bookletReplySchema, bookletTurnSchema } from "./turn-contract";
 
@@ -349,6 +350,24 @@ export const bookletConversationSchema = z.object({
       "confirming",
     ])
     .nullable(),
+  // The step that runs now and its drafted line (#64, checkpoint 7, S9); null
+  // when nothing is dispatched or the operation has no drafted line.
+  step: z
+    .object({
+      stage: z.enum(bookStages).nullable(),
+      line: z.enum(stepLines).nullable(),
+      index: z.number().int().positive().nullable(),
+      total: z.number().int().positive().nullable(),
+    })
+    .nullable()
+    .default(null),
+  // Why a stopped book stopped, as one of the drafted messages (S8).
+  pause: z.enum(pauseMessages).nullable().default(null),
+  // The book's picture size, so a picture's place is kept before it loads (row 8).
+  canvas: z
+    .object({ width: positive, height: positive })
+    .nullable()
+    .default(null),
   runId: z.string().nullable(),
   completed: z.boolean(),
   // The latest Run finished; its charge is being settled, is settled, or could

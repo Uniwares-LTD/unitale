@@ -40,12 +40,15 @@ export function useBookArtworkLabels(): ArtworkLabels {
 // in the history so a question-only turn never shows an empty agent row.
 export function TurnParts({
   productionId,
+  canvas,
   turn,
   revealCount,
   lang,
   simulatedParts,
 }: {
   productionId: string;
+  /** The book's picture size: a picture keeps its place before it loads. */
+  canvas?: { width: number; height: number } | null;
   turn: BookletTurn;
   /** Revision and picture IDs the server marked as simulated. */
   simulatedParts: readonly string[];
@@ -73,6 +76,7 @@ export function TurnParts({
       <Part
         key={index}
         productionId={productionId}
+        canvas={canvas}
         part={part}
         artwork={artwork}
         simulated={
@@ -94,11 +98,13 @@ export function TurnParts({
 
 function Part({
   productionId,
+  canvas,
   part,
   artwork,
   simulated,
 }: {
   productionId: string;
+  canvas?: { width: number; height: number } | null;
   part: BookletTurnPart;
   artwork: ArtworkLabels;
   simulated: boolean;
@@ -190,8 +196,8 @@ function Part({
             image={{
               src: assetUrl(productionId, part.assetId),
               alt: part.alt,
-              width: 640,
-              height: 640,
+              width: canvas?.width ?? 640,
+              height: canvas?.height ?? 640,
             }}
             labels={artwork}
             className="mx-auto w-full [&_img]:max-h-[65svh]"
