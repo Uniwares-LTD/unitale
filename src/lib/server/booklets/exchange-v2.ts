@@ -60,7 +60,11 @@ const exchangeRequest = z.strictObject({
   fence: count.optional(),
 });
 /** A decision the graph sent as its own parameter, unreadable: refused, not paused. */
-export type ExchangeRequest = z.infer<typeof exchangeRequest> & { unreadable?: string };
+export type ExchangeRequest = z.infer<typeof exchangeRequest> & {
+  unreadable?: string;
+  /** The open question a Run's first exchange takes an answer to; not part of the request's hash. */
+  inferredAnswer?: string;
+};
 const decisionActions = exchangeRequest.shape.decision.unwrap().shape.actions;
 
 const outcome = z.strictObject({
@@ -249,7 +253,14 @@ export function bookletExchangeToolV2(deps: {
           if (error instanceof AppError && error.status === 404) return null;
           throw error;
         }));
-    let answer = request.humanResponse ? await readAnswer(request.humanResponse.requestId) : null;
+    // A Run's first exchange takes an answer to the last question that arrived without the
+    // Run: text typed on Continue after it expired (revision 29's Manager read it itself).
+    if (request.fence === undefined && !request.humanResponse && !request.childResult && !request.decision) {
+      const open = (await readProduction())?.checkpoint?.humanInteraction;
+      if (isObj(open) && typeof open.requestId === "string" && open.response === undefined) request.inferredAnswer = open.requestId;
+    }
+    const asked = request.humanResponse?.requestId ?? request.inferredAnswer;
+    let answer = asked ? await readAnswer(asked) : null;
     // The page records its submission just after Dify accepts it, while Dify already resumes.
     for (const started = performance.now(); request.humanResponse && answer?.status !== "submitted" &&
       performance.now() - started < exchangeResultWait.answerMs && !context.signal.aborted;) {
@@ -326,7 +337,7 @@ export function bookletExchangeToolV2(deps: {
       const receipts = bound.collection<{ _id: string; ownerId: string; productionId: string; inputHash: string; result: Stored }>(
         "bookletRepositoryWrites");
       const key = fingerprint([actor.uid, "exchange-v2", p._id, authorized._id, request.fence ?? "first"]);
-      const inputHash = fingerprint(request);
+      const inputHash = fingerprint(omit(request, ["inferredAnswer"]));
       const prior = await receipts.findOne({ _id: key });
       const done = (result: Stored) => ({ stored: result, production: exchangeProduction(bound).get(p._id) ?? s.production });
       if (prior) {
@@ -383,9 +394,9 @@ export function bookletExchangeToolV2(deps: {
         } else outcomes.push({ action: "childResult", status: "skipped" });
       }
       // A creator's answer, read from the app's authenticated record, not the request body.
-      if (request.humanResponse && isObj(state.humanInteraction) &&
-        state.humanInteraction.requestId === request.humanResponse.requestId && answer?.status === "submitted") {
-        state.humanInteraction = { ...state.humanInteraction, response: answer.response };
+      const asked = request.humanResponse?.requestId ?? request.inferredAnswer;
+      if (asked && isObj(state.humanInteraction) && state.humanInteraction.requestId === asked && answer?.status === "submitted") {
+        state.humanInteraction = { ...state.humanInteraction, response: answer.response, ...(answer.late ? { late: true } : {}) };
         outcomes.push({ action: "humanResponse", status: "ok" });
       }
       // A decision made on an answer the app has not recorded is not applied (hostile or lost reply).
