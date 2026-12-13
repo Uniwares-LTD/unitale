@@ -578,8 +578,10 @@ export function BookConversation({
       setSending(false);
     }
   }
-  // Continue after a pause, with one key per stopped Run so a lost response
-  // never starts two. Book details shows why a refused Continue cannot go on.
+  // Continue after a pause, with a new key per press as Book details does: a
+  // Run that follows a Continue can keep its logical ID, so a key per Run could
+  // replay the earlier Continue. The button is disabled while one is in flight.
+  // Book details shows why a refused Continue cannot go on.
   async function continueBook() {
     timing.start("continue", `${data.runId}:continue`, data.turns.length);
     setContinuing(true);
@@ -590,7 +592,7 @@ export function BookConversation({
         {
           method: "POST",
           timeoutMs: 60000,
-          body: { action: "continue", key: keyFor(`${data.runId}:continue`) },
+          body: { action: "continue", key: crypto.randomUUID() },
         },
       );
       pinned.current = true;
@@ -841,7 +843,11 @@ export function BookConversation({
             <Notice
               tone={expired ? "warning" : "info"}
               title={
-                expired ? t("m28220663726d") : pauseText(data.pause ?? "general")
+                expired
+                  ? t("m28220663726d")
+                  : data.state === "in-progress"
+                    ? pauseText(data.pause ?? "general")
+                    : t("md49bc7868bc1")
               }
             >
               {expired && (

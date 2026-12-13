@@ -54,6 +54,7 @@ export const continuable: readonly PauseMessage[] = [
   "step-too-long",
   "retries-on-hold",
   "provider-error",
+  "charge-failed",
   "general",
 ];
 

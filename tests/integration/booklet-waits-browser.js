@@ -38,6 +38,14 @@ async (page) => {
     const body = await response.json();
     await route.fulfill({ response, json: patch ? { ...body, ...patch(body) } : body });
   });
+  // The page starts from its server-rendered state; while a patch is set, the
+  // long poll reports a change at once, so the page reads the patched state.
+  let changes = 0;
+  await page.route(/\/api\/booklets\/[a-f0-9]{64}\?section=changes/, async (route) => {
+    if (!patch) return route.continue();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.fulfill({ json: { stamp: `patched-${++changes}` } });
+  });
   for (const locale of ["en", "ar"]) {
     const c = copy[locale];
     const main = page.locator("#main-content");
