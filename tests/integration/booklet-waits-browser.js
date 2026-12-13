@@ -107,4 +107,4 @@ async (page) => {
   }
   require(!errors.length, errors.join("\n"));
   return "booklet waits: en and ar at 390 px and desktop";
-};
+}
