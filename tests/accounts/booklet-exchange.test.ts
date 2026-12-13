@@ -18,6 +18,9 @@ import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
 import { createCreditIndexes, grantCredits } from "../../src/lib/server/store/credits";
 import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
+import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
+import type { AiJob } from "../../src/lib/server/ai/jobs";
+import { runCode } from "../booklet-compat/guard-compare";
 import example from "../../docs/features/booklet-generation/model-document-example.json";
 
 // The booklet exchange (#64, checkpoint 3): one Manager turn in one call and one
@@ -27,6 +30,11 @@ import example from "../../docs/features/booklet-generation/model-document-examp
 const serviceToken = "s".repeat(43);
 const runToken = "x".repeat(43);
 const sha = (b: string) => createHash("sha256").update(b).digest("hex");
+
+function pack(role: string, request: string, response: unknown) {
+  const graph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/" + role + "/workflow.yaml", "utf8")).workflow.graph;
+  return JSON.parse(runCode(graph.nodes.find((node: any) => node.id === "pack").data.code, { request, response }).result);
+}
 
 function suiteFixture(managerWorkflowId: string) {
   const exported = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/manager/workflow.yaml", "utf8"));
@@ -44,6 +52,8 @@ test("booklet exchange", async (t) => {
   const mongo = await MongoMemoryReplSet.create({
     binary: { downloadDir: ".cache/mongodb-binaries" },
     replSet: { count: 1, ip: "127.0.0.1", storageEngine: "wiredTiger" },
+    // The app-error test fails one command with a fail point.
+    instanceOpts: [{ args: ["--setParameter", "enableTestCommands=1"] }],
   });
   const oldEnv = { ...process.env };
   Object.assign(process.env, {
@@ -64,14 +74,14 @@ test("booklet exchange", async (t) => {
       permissions: ["extension:booklets:read", "extension:booklets:write"] }]),
   }, "http://localhost:3000");
   const limits = mcpLimitsSchema.parse({ requestBytes: 2 * 1024 * 1024, toolResultBytes: 512 * 1024, responseBytes: 2 * 1024 * 1024 });
-  const call = async (name: string, request: unknown, token = runToken) => {
+  const call = async (name: string, request: unknown, token = runToken, callLimits = limits) => {
     const response = await handleMcp(new Request("http://localhost:3000/api/mcp", {
       method: "POST",
       headers: { Authorization: `Bearer ${serviceToken}`, "Content-Type": "application/json",
         Accept: "application/json, text/event-stream" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
         name, arguments: { runContext: token, request: JSON.stringify(request) } } }),
-    }), { config, appName: "Fixture", log() {}, limits });
+    }), { config, appName: "Fixture", log() {}, limits: callLimits });
     assert.equal(response.status, 200);
     return (await response.json()).result;
   };
@@ -81,6 +91,35 @@ test("booklet exchange", async (t) => {
     return result.structuredContent;
   };
   const production = () => db.collection("bookletProductions").findOne({ _id: "production" as never }) as Promise<any>;
+  const fenceNow = async () => (await production()).fenceCounter as number;
+  // The worker records each child's output; the exchange reads it by call id.
+  const observe = async (nodeId: string, executionId: string, result: unknown) => {
+    const job = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run" }))!;
+    const session = client.startSession();
+    try {
+      await session.withTransaction(async () => observeBookletNodeV2(db, job, {
+        runId: job.runId!, id: executionId, nodeId, nodeType: "tool", status: "succeeded",
+        retryIndex: null, iterationId: null, loopId: null, outputs: { json: [{ result: JSON.stringify(result) }] },
+        outputsTruncated: false, error: null, executionMetadata: null,
+      }, session));
+    } finally { await session.endSession(); }
+  };
+  const write = (callId: string, final: boolean) => ({
+    action: "service", final, contractVersion: 2, invocationId: "invocation-" + callId, callId,
+    service: "manuscript", operation: "write", intent: "create",
+    items: [{ itemId: "item-1", targetId: "book-subject", input: { instruction: "Write the story." } }],
+    sources: [], references: [], constraints: {}, registration: { targets: ["story"] },
+  });
+  const story = (request: string, text: string) => pack("manuscript", request, { items: [{
+    itemId: "item-1", status: "succeeded", proposals: [{ subjectId: "book-subject", kind: "manuscript",
+      content: { units: [{ id: "u", texts: [{ id: "t", kind: "narration", text }] }] } }] }] });
+  const verdict = (request: string, disposition: "pass" | "repair" | "inconclusive") => pack("quality-reviewer", request, { items: [{
+    itemId: JSON.parse(request).items[0].itemId, status: "succeeded", proposals: [{ kind: "assessment", subjectId: "story",
+      content: { coverage: { targetIds: ["story"], referencePositions: [] }, disposition,
+        findings: disposition === "repair" ? [{ id: "finding-1", classification: "confirmed", criterion: "names",
+          targetId: "story", expected: "One name", observed: "Two names" }] : [],
+        limitations: disposition === "inconclusive" ? ["The ending was unreadable."] : [] } }] }] });
+  const brief = (reply: any) => JSON.stringify({ ...reply, context: undefined });
 
   try {
     await createCreditIndexes(db);
@@ -116,7 +155,7 @@ test("booklet exchange", async (t) => {
     const managerWorkflowId = randomUUID();
     await db.collection("aiJobs").insertOne({
       _id: "run" as never, uid: "owner", authTime: 1, status: "running", cancelRequested: false, runId: "native-run",
-      execution: { status: "running" }, consumption: { orderId: "order", workflowId: "flow" },
+      execution: { status: "running", workflowId: managerWorkflowId }, consumption: { orderId: "order", workflowId: "flow" },
       run: { logicalId: "logical", configurationRevision: 1,
         orchestrator: { id: "booklet-v2", responseMode: "raw-v1", workflowId: managerWorkflowId },
         target: { adapter: "booklet", version: "2", kind: "booklet-production", id: "production" } },
@@ -204,6 +243,225 @@ test("booklet exchange", async (t) => {
         assert.equal(context.checkpoint.lastAction, "record_acceptance");
       } finally {
         await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
+      }
+    });
+    await t.test("a real child result is saved, reviewed by a dispatched reviewer and accepted", async () => {
+      // A fresh story: the Fake test above already wrote one for the same target.
+      await db.collection("bookletWork").deleteMany({ productionId: "production" });
+      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { subjects: p.subjects } });
+      const sent = await exchange({ fence: (await production()).fenceCounter, decision: { reason: "Write the story.", actions: [{
+        action: "service", final: true, contractVersion: 2, invocationId: "invocation-real", callId: "call-real",
+        service: "manuscript", operation: "write", intent: "create",
+        items: [{ itemId: "item-1", targetId: "book-subject", input: { instruction: "Write the story." } }],
+        sources: [], references: [], constraints: {}, registration: { targets: ["story"] },
+      }] } });
+      assert.equal(sent.next, "child:manuscript", JSON.stringify({ ...sent, context: undefined }));
+      assert.equal(JSON.parse(sent.request).callId, "call-real");
+      await observe("child-manuscript", "manuscript-execution", pack("manuscript", sent.request, { items: [{
+        itemId: "item-1", status: "succeeded", proposals: [{ subjectId: "book-subject", kind: "manuscript",
+          content: { units: [{ id: "u", texts: [{ id: "t", kind: "narration", text: "Real story" }] }] } }] }] }));
+      const reviewing = await exchange({ fence: sent.fence, childResult: { callId: "call-real" } });
+      t.diagnostic(JSON.stringify(reviewing.outcomes.map((o: any) => o.action + ":" + o.status)));
+      assert.equal(reviewing.next, "child:quality-reviewer", JSON.stringify({ ...reviewing, context: undefined }));
+      const review = JSON.parse(reviewing.request);
+      const story = (await production()).subjects[0].artifacts[0];
+      assert.ok(story.currentRevisionId);
+      assert.equal(story.acceptedRevisionId, null);
+      await observe("child-quality-reviewer", "review-execution", pack("quality-reviewer", reviewing.request, { items: [{
+        itemId: review.items[0].itemId, status: "succeeded", proposals: [{ kind: "assessment", subjectId: "story",
+          content: { coverage: { targetIds: ["story"], referencePositions: [] }, disposition: "pass", findings: [], limitations: [] } }] }] }));
+      const accepted = await exchange({ fence: reviewing.fence, childResult: { callId: review.callId } });
+      t.diagnostic(JSON.stringify(accepted.outcomes));
+      assert.equal(accepted.next, "decide", JSON.stringify({ ...accepted, context: undefined }));
+      const after = (await production()).subjects[0].artifacts[0];
+      assert.equal(after.acceptedRevisionId, story.currentRevisionId);
+    });
+    await t.test("a non-final result goes back to the Manager, and a dispatch is authorized once per call id", async () => {
+      await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
+      const request = { fence: await fenceNow(), decision: { reason: "Draft the story.", actions: [write("call-draft", false)] } };
+      const sent = await exchange(request);
+      assert.equal(sent.next, "child:manuscript", brief(sent));
+      const dispatched = await db.collection("bookletWork").findOne({ callId: "call-draft" });
+      assert.equal(dispatched!.status, "dispatching");
+      // A resend replays the stored reply; nothing is authorized again.
+      assert.deepEqual(await exchange(request), sent);
+      assert.deepEqual(await db.collection("bookletWork").findOne({ callId: "call-draft" }), dispatched);
+      await observe("child-manuscript", "draft-execution", story(sent.request, "A draft"));
+      const before = (await production()).subjects[0].artifacts[0].currentRevisionId;
+      const back = await exchange({ fence: sent.fence, childResult: { callId: "call-draft" } });
+      assert.equal(back.next, "decide", brief(back));
+      assert.deepEqual(back.outcomes.map((o: any) => o.action + ":" + o.status), ["childResult:ok"]);
+      assert.equal((await production()).subjects[0].artifacts[0].currentRevisionId, before);
+      assert.equal(JSON.parse(back.context).checkpoint.lastResult.document.id, "call-draft");
+      // The same call id under a new fence is refused, and the row stays as it was.
+      const observed = await db.collection("bookletWork").findOne({ callId: "call-draft" });
+      const again = await exchange({ fence: back.fence, decision: { reason: "Draft again.", actions: [write("call-draft", false)] } });
+      assert.equal(again.refusal?.action, "service", brief(again));
+      assert.deepEqual(await db.collection("bookletWork").findOne({ callId: "call-draft" }), observed);
+    });
+    await t.test("a failed or inconclusive review replies decide with the review, and a repeat review carries the attempt", async () => {
+      await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
+      const sent = await exchange({ fence: await fenceNow(), decision: { reason: "Write it again.", actions: [write("call-again", true)] } });
+      assert.equal(sent.next, "child:manuscript", brief(sent));
+      // The same text as the real-path test: the same content hash, so this is its second review.
+      await observe("child-manuscript", "again-execution", story(sent.request, "Real story"));
+      const reviewing = await exchange({ fence: sent.fence, childResult: { callId: "call-again" } });
+      assert.equal(reviewing.next, "child:quality-reviewer", brief(reviewing));
+      const review = JSON.parse(reviewing.request);
+      assert.deepEqual(review.constraints, { attempt: 2 });
+      const saved = (await production()).subjects[0].artifacts[0];
+      await observe("child-quality-reviewer", "inconclusive-execution", verdict(reviewing.request, "inconclusive"));
+      const back = await exchange({ fence: reviewing.fence, childResult: { callId: review.callId } });
+      t.diagnostic(JSON.stringify(back.outcomes));
+      assert.equal(back.next, "decide", brief(back));
+      assert.deepEqual(back.outcomes.map((o: any) => o.action + ":" + o.status), ["childResult:ok", "chain:record_assessment:ok"]);
+      const after = (await production()).subjects[0].artifacts[0];
+      assert.equal(after.acceptedRevisionId, saved.acceptedRevisionId);
+      assert.notEqual(after.acceptedRevisionId, after.currentRevisionId);
+      const context = JSON.parse(back.context);
+      assert.equal(context.checkpoint.lastAction, "record_assessment");
+      // A failed review goes the same way.
+      await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
+      const failed = await exchange({ fence: back.fence, decision: { reason: "Once more.", actions: [write("call-fail", true)] } });
+      await observe("child-manuscript", "fail-execution", story(failed.request, "A failing story"));
+      const rereview = await exchange({ fence: failed.fence, childResult: { callId: "call-fail" } });
+      assert.equal(rereview.next, "child:quality-reviewer", brief(rereview));
+      await observe("child-quality-reviewer", "fail-review-execution", verdict(rereview.request, "repair"));
+      const end = await exchange({ fence: rereview.fence, childResult: { callId: JSON.parse(rereview.request).callId } });
+      assert.equal(end.next, "decide", brief(end));
+      assert.deepEqual(end.outcomes.map((o: any) => o.action + ":" + o.status), ["childResult:ok", "chain:record_assessment:ok"]);
+    });
+    await t.test("actions run in order; a refusal keeps the actions before it and skips the rest", async () => {
+      const fence = await fenceNow();
+      const work = await db.collection("bookletWork").findOne({ callId: "call-fail" });
+      const reply = await exchange({ fence, decision: { reason: "Index, save, then a bad acceptance.", actions: [
+        { action: "index", subjects: [{ id: "ordered-a", kind: "character", label: "Ordered A", pageRole: null }], artifacts: [] },
+        { action: "reconcile_work", callId: "call-fail" },
+        { action: "record_acceptance", revisionId: "missing-revision", contentHash: "0".repeat(64), targetIds: ["story"], assetIds: [] },
+        { action: "index", subjects: [{ id: "ordered-b", kind: "character", label: "Ordered B", pageRole: null }], artifacts: [] },
+      ] } });
+      assert.deepEqual(reply.outcomes.map((o: any) => o.status), ["ok", "ok", "refused", "skipped"], brief(reply));
+      assert.equal(reply.refusal.action, "record_acceptance");
+      assert.equal(reply.next, "decide");
+      const after = await production();
+      assert.equal(after.fenceCounter, fence + 1);
+      assert.equal(reply.fence, fence + 1);
+      const ids = after.subjects.map((subject: any) => subject.id);
+      assert.ok(ids.includes("ordered-a"));
+      assert.ok(!ids.includes("ordered-b"));
+      assert.equal(after.checkpoint.refusals.length, 1);
+      assert.equal((await db.collection("bookletWork").findOne({ callId: "call-fail" }))!.status, work!.status);
+      // A changed body under the same key pauses instead of running.
+      const changed = await exchange({ fence, decision: { reason: "Something else.", actions: [{ action: "pause" }] } });
+      assert.equal(changed.next, "pause");
+      assert.equal(changed.code, "changed_exchange");
+      assert.equal((await production()).fenceCounter, fence + 1);
+      // An older fence has its receipt, so only a fence the app never issued is stale.
+      const stale = await exchange({ fence: fence + 5, decision: { reason: "Old.", actions: [{ action: "pause" }] } });
+      assert.equal(stale.next, "pause");
+      assert.equal(stale.code, "stale_fence");
+    });
+    await t.test("save_revision and record_acceptance apply; request_human asks; a creator's answer is read from the app", async () => {
+      const saved = await exchange({ fence: await fenceNow(), decision: { reason: "Keep the draft.", actions: [
+        { action: "save_revision", artifactId: "story", content: { callId: "call-fail" } }] } });
+      assert.deepEqual(saved.outcomes.map((o: any) => o.status), ["ok"], brief(saved));
+      const revision = saved.outcomes[0].result;
+      // Revision 29's guard accepts only a revision the context shows a complete pass for;
+      // this one's review asked for a repair. The chain tests cover an accepted pass.
+      const accepted = await exchange({ fence: saved.fence, decision: { reason: "Accept it.", actions: [
+        { action: "record_acceptance", revisionId: revision.revisionId, contentHash: revision.contentHash, targetIds: ["story"], assetIds: [] }] } });
+      assert.equal(accepted.refusal?.action, "record_acceptance", brief(accepted));
+      assert.match(accepted.refusal.reason, /context\.acceptanceReview must show a complete pass/);
+      assert.notEqual((await production()).subjects[0].artifacts[0].acceptedRevisionId, revision.revisionId);
+      const asked = await exchange({ fence: accepted.fence, decision: { reason: "Ask the creator.", actions: [
+        { action: "request_human", question: "Is the story right?", targets: [], responseContract: { mode: "raw-v1" },
+          presentation: { version: 1, cards: [] }, turn: { version: 1, parts: [{ type: "prose", text: "The story is ready." },
+            { type: "question", kind: "text", prompt: "Is the story right?", options: [], freeText: true }] } }] } });
+      assert.equal(asked.next, "ask", brief(asked));
+      // The form travels once, in `form`; the outcome names the answer's document.
+      const human = { requestId: asked.outcomes[0].result.document.id };
+      assert.match(asked.form, /^```unibase-ui\n/);
+      assert.match(asked.form, /Is the story right\?/);
+      // A forged answer is not trusted: only the app's authenticated record counts.
+      const forged = await exchange({ fence: asked.fence, humanResponse: { requestId: human.requestId, response: "yes" } });
+      assert.equal(forged.next, "decide", brief(forged));
+      assert.equal((await production()).checkpoint.humanInteraction?.response ?? null, null);
+    });
+    await t.test("wait needs a registered retry and returns its form; pause pauses", async () => {
+      const refused = await exchange({ fence: await fenceNow(), decision: { reason: "Wait.", actions: [{ action: "wait", callId: "call-fail" }] } });
+      assert.equal(refused.refusal?.action, "wait", brief(refused));
+      const template = (await db.collection("bookletWork").findOne({ callId: "call-fail" }))!;
+      const rest: any = { ...template };
+      delete rest.resultPayload;
+      delete rest.resultObservation;
+      await db.collection("bookletWork").insertOne({ ...rest, _id: randomUUID() as never, callId: "call-retry", actionKey: sha("call-retry"),
+        status: "registered", retryNotBefore: new Date(Date.now() + 60000) });
+      const waiting = await exchange({ fence: refused.fence, decision: { reason: "Wait.", actions: [{ action: "wait", callId: "call-retry" }] } });
+      assert.equal(waiting.next, "wait", brief(waiting));
+      assert.match(waiting.waitForm, /^Booklet retry wait [a-f0-9]{64}$/);
+      await db.collection("bookletWork").deleteOne({ callId: "call-retry" });
+      const paused = await exchange({ fence: waiting.fence, decision: { reason: "Stop here.", actions: [{ action: "pause" }] } });
+      assert.equal(paused.next, "pause", brief(paused));
+      // A Dify step must be the last action (S4).
+      const order = await exchange({ fence: paused.fence, decision: { reason: "Out of order.", actions: [{ action: "pause" },
+        { action: "index", subjects: [], artifacts: [] }] } });
+      assert.equal(order.refusal?.action, "pause", brief(order));
+      assert.deepEqual(order.outcomes.map((o: any) => o.status), ["refused", "skipped"]);
+      assert.equal(order.next, "decide");
+      // complete checks coverage before anything is written.
+      const complete = await exchange({ fence: order.fence, decision: { reason: "Done?", actions: [
+        { action: "complete", manifestRevisionId: "missing-manifest" }] } });
+      assert.equal(complete.refusal?.action, "complete", brief(complete));
+      assert.equal((await production()).lifecycleState, "in-progress");
+    });
+    await t.test("a reply over toolResultBytes pauses with the fence it carries", async () => {
+      const fence = await fenceNow();
+      const small = mcpLimitsSchema.parse({ ...limits, toolResultBytes: 4096 });
+      const result = await call("booklet_exchange_v2", { fence }, runToken, small);
+      assert.notEqual(result.isError, true);
+      assert.equal(result.structuredContent.next, "pause");
+      assert.equal(result.structuredContent.code, "reply_too_large");
+      assert.equal(result.structuredContent.fence, (await production()).fenceCounter);
+    });
+    await t.test("an error inside the app rolls back and still replies with a next", async () => {
+      const fence = await fenceNow();
+      const admin = client.db("admin");
+      await admin.command({ configureFailPoint: "failCommand", mode: { times: 1 },
+        data: { failCommands: ["insert"], errorCode: 2, errorLabels: [] } });
+      try {
+        const reply = await exchange({ fence, decision: { reason: "Index.", actions: [
+          { action: "index", subjects: [{ id: "rolled-back", kind: "character", label: "Rolled back", pageRole: null }], artifacts: [] }] } });
+        assert.equal(reply.next, "pause", brief(reply));
+        assert.equal(reply.code, "app_error");
+        assert.equal(reply.fence, fence);
+      } finally {
+        await admin.command({ configureFailPoint: "failCommand", mode: "off" });
+      }
+      const after = await production();
+      assert.equal(after.fenceCounter, fence);
+      assert.ok(!after.subjects.some((subject: any) => subject.id === "rolled-back"));
+    });
+    await t.test("a suspension racing an exchange conflicts, and the exchange writes nothing", async () => {
+      const fence = await fenceNow();
+      const session = client.startSession();
+      let pending: Promise<any> | undefined;
+      try {
+        session.startTransaction();
+        await db.collection("accountAccess").updateOne({ _id: "owner" as never }, { $set: { status: "suspended" } }, { session });
+        pending = call("booklet_exchange_v2", { fence, decision: { reason: "Index.", actions: [
+          { action: "index", subjects: [{ id: "raced", kind: "character", label: "Raced", pageRole: null }], artifacts: [] }] } });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await session.commitTransaction();
+        const result = await pending;
+        // The retried exchange sees the suspension: no valid Run, no write.
+        assert.ok(result.isError === true || result.structuredContent.next === "pause", JSON.stringify(result));
+        const after = await production();
+        assert.equal(after.fenceCounter, fence);
+        assert.ok(!after.subjects.some((subject: any) => subject.id === "raced"));
+      } finally {
+        await pending?.catch(() => undefined);
+        await session.endSession();
+        await db.collection("accountAccess").updateOne({ _id: "owner" as never }, { $set: { status: "active" } });
       }
     });
   } finally {

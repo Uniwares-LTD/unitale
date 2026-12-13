@@ -142,8 +142,15 @@ export function bookletExchangeToolV2(deps: {
           code: (error as { code?: unknown } | null)?.code ?? null,
         });
         const reason = error instanceof AppError || error instanceof ZodError ? refusalReason(error, raw) : "";
+        // The rollback left the fence where it was; the reply carries it (commitment 1).
+        const target = context.ownedRun?.run?.target;
+        const current = target ? await deps.getDb().collection("bookletProductions").findOne(
+          { _id: target.id as never, ownerId: context.ownedRun!.uid },
+          { projection: { version: 1, fenceCounter: 1 } }).catch(() => null) : null;
         reply = pauseReply("The app could not complete this booklet step" + (reason ? ": " + reason : ".") +
-          " Continue the booklet to try again.", "app_error", null, null);
+          " Continue the booklet to try again.", "app_error",
+          typeof current?.version === "number" ? current.version : null,
+          typeof current?.fenceCounter === "number" ? current.fenceCounter : null);
       }
       const sized = fit(reply, attached, context);
       if (sized !== reply) attached = [];
@@ -209,8 +216,9 @@ export function bookletExchangeToolV2(deps: {
     for (let attempt = 0; ; attempt++) {
       const continued = (stored: Stored) => stored.next === "continue";
       const actions = request.decision?.actions ?? [];
-      // Only these actions' checks read facts beyond the production itself (commitment 5).
-      const needsFacts = actions.some((item) => factActions.includes(item.action));
+      // Only these actions' checks read facts beyond the production itself (commitment 5);
+      // a child result can chain into a reviewer and an acceptance, which read them too.
+      const needsFacts = Boolean(request.childResult) || actions.some((item) => factActions.includes(item.action));
       const needsEarly = early.size === 0 && actions.some((item) => earlyActions.includes(item.action));
       const before = needsFacts || needsEarly ? ((await readProduction()) as Obj | null) : null;
       if ((needsFacts || needsEarly) && !before) throw bookletConflict("The booklet is unavailable.");
@@ -333,7 +341,6 @@ export function bookletExchangeToolV2(deps: {
 
       const actions = request.decision?.actions ?? [];
       const reason = request.decision?.reason ?? "";
-      const lastStep = actions.findIndex((item) => difySteps.includes(item.action));
       for (const [index, item] of actions.entries()) {
         const { action: name, ...args } = item;
         const guardAction = name === "service" ? String(args.service ?? "") : name;
@@ -343,8 +350,8 @@ export function bookletExchangeToolV2(deps: {
           outcomes.push({ action: name, status: "skipped" });
           continue;
         }
-        if (lastStep !== -1 && index > lastStep) {
-          // S4: a specialist, question, wait or pause ends the decision.
+        if (difySteps.includes(name) && index < actions.length - 1) {
+          // S4: a specialist, question, wait or pause ends the decision; the actions before it stand.
           ({ state, refusal } = refuse(state, name, args, null, {
             rejected: "A specialist, question, wait or pause must be the decision's last action.",
           }));
