@@ -4215,11 +4215,15 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const current = await ok("context", {});
           const plan = runNativeCode("manager", "guard", { context: JSON.stringify(current), decision: { action: "complete",
             request_json: JSON.stringify({ manifestRevisionId: manifest.revisionId, fence: current.fence }), reason: "Complete the selected booklet" } });
-          const intent = await ok("checkpoint", JSON.parse(plan.checkpoint));
-          const ready = JSON.parse(runNativeCode("manager", "saved", { raw: { result: intent }, context: JSON.stringify(current),
-            request: plan.request, dispatch: plan.dispatch, action: "complete" }).request);
-          const completed = await ok("complete", ready);
-          assert.deepEqual(await ok("complete", ready), completed);
+          assert.equal(plan.action, "complete");
+          // The exchange (#64) completes it: the same checks and the same records as below.
+          const exchange = { fence: current.fence, decision: { reason: "Complete the selected booklet",
+            actions: [{ action: "complete", manifestRevisionId: manifest.revisionId }] } };
+          const finished = await invoke("exchange", exchange, token);
+          assert.notEqual(finished.isError, true, JSON.stringify(finished));
+          assert.equal(finished.structuredContent.next, "finish", JSON.stringify(finished.structuredContent));
+          assert.equal(finished.structuredContent.outcomes[0].result.status, "complete");
+          assert.deepEqual((await invoke("exchange", exchange, token)).structuredContent, finished.structuredContent);
           assert.equal((await repo.getProduction(productionId)).lifecycleState, "completed");
           assert.equal((await repo.getProduction(productionId)).currentManifestRevisionId, manifest.revisionId);
           assert.equal(await db.collection("consumptionCharges").countDocuments({ orderId }), 1);

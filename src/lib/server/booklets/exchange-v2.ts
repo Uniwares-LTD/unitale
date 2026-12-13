@@ -332,7 +332,8 @@ export function bookletExchangeToolV2(deps: {
             ...(available ? {} : { resultAvailable: false }) };
           state = consumeSuccess(state, pending.action, { callId: row.callId }, {}, saved);
           outcomes.push({ action: "childResult", status: "ok", result: saved });
-          if (available && (pending.final === true || isObj(pending.review))) {
+          // A review's result is always recorded: the exchange has no record_assessment action.
+          if (available && (pending.final === true || isObj(pending.review) || pending.action === "quality-reviewer")) {
             if (refusedAt?.index === chained) {
               ({ state, refusal } = refuse(state, refusedAt.action, { callId: row.callId }, null, { appReason: refusedAt.reason }));
               outcomes.push({ action: refusedAt.action, status: "refused" });
@@ -488,7 +489,7 @@ export function bookletExchangeToolV2(deps: {
           state = consumeSuccess(state, first.action, first.request, dispatched, saved);
           outcomes.push({ action: label, status: "ok", result: saved });
           const row = await workRow(first.request.callId);
-          if (row && (final || isObj(extra.review))) await afterResult(row, pending, index);
+          if (row && (final || isObj(extra.review) || row.service === "quality-reviewer")) await afterResult(row, pending, index);
           return true;
         }
         state = { ...state, pending };
@@ -508,6 +509,8 @@ export function bookletExchangeToolV2(deps: {
       async function afterResult(row: WorkV2, info: Obj, index: number) {
         if (++steps > chainSteps || !["succeeded", "partial"].includes(row.status)) return;
         if (isObj(info.review)) return reviewed(row, info.review, index);
+        // A review the Manager sent: record it; the Manager decides on acceptance.
+        if (row.service === "quality-reviewer") return reviewed(row, null, index);
         if (row.service === "image-executor" && row.operation === "prepare") return generate(row, index);
         const revisions: Obj[] = [];
         if (row.service === "image-executor") {
@@ -601,7 +604,7 @@ export function bookletExchangeToolV2(deps: {
           artifactId: revision.artifactId, assetIds: revision.assets.map((asset) => asset.assetId), queue: rest } }, index);
       }
       /** A review's result: record each assessment, and accept the version on a complete pass. */
-      async function reviewed(row: WorkV2, info: Obj, index: number) {
+      async function reviewed(row: WorkV2, info: Obj | null, index: number) {
         const items = z.object({ items: z.array(z.object({ itemId: id, status: z.string() })) }).safeParse(row.resultPayload);
         let passed = items.success && items.data.items.some((item) => item.status === "succeeded");
         for (const item of items.success ? items.data.items : []) {
@@ -614,7 +617,7 @@ export function bookletExchangeToolV2(deps: {
           if (assessment?.assessment?.disposition !== "pass" || assessment.complete !== true) passed = false;
         }
         // A failed or inconclusive review goes back to the Manager with the review in its context.
-        if (!passed) return;
+        if (!passed || !info) return;
         const accepted = await run("record_acceptance", { revisionId: info.revisionId, contentHash: info.contentHash,
           targetIds: [info.artifactId], assetIds: info.assetIds }, index);
         state = consumeSuccess(state, "record_acceptance", { revisionId: info.revisionId }, accepted, accepted);

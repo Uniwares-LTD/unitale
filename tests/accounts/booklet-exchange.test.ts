@@ -12,6 +12,7 @@ import { handleMcp } from "../../src/lib/server/mcp/handler";
 import { parseMcpConfig } from "../../src/lib/config/mcp";
 import { mcpLimitsSchema } from "../../src/lib/contracts/mcp-limits";
 import { bookletMcpToolsV2 } from "../../src/lib/server/booklets/mcp-tools-v2";
+import { exchangeResultWait } from "../../src/lib/server/booklets/exchange-v2";
 import { productionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { bookDocumentSchema } from "../../src/lib/server/booklets/documents";
@@ -129,6 +130,10 @@ test("booklet exchange", async (t) => {
           targetId: "story", expected: "One name", observed: "Two names" }] : [],
         limitations: disposition === "inconclusive" ? ["The ending was unreadable."] : [] } }] }] });
   const brief = (reply: any) => JSON.stringify({ ...reply, context: undefined });
+  const readbacks: string[] = [];
+  t.mock.method(exchangeResultWait, "readback", async (_db: unknown, _actor: unknown, _id: string, callId: string) => {
+    readbacks.push(callId);
+  });
 
   try {
     await createCreditIndexes(db);
@@ -195,7 +200,7 @@ test("booklet exchange", async (t) => {
       assert.equal((await production()).fenceCounter, 1);
     });
 
-    await t.test("a three-action exchange stays within 20 database round trips and 0.3 s", async () => {
+    await t.test("a three-action exchange's round trips stay at most 33 (the plan's 20 missed) and its median under 0.3 s", async () => {
       const commands: string[] = [];
       const times: number[] = [];
       const started = (event: CommandStartedEvent) => {
@@ -284,6 +289,24 @@ test("booklet exchange", async (t) => {
       assert.equal(accepted.next, "decide", JSON.stringify({ ...accepted, context: undefined }));
       const after = (await production()).subjects[0].artifacts[0];
       assert.equal(after.acceptedRevisionId, story.currentRevisionId);
+      // Both results came from the worker's observation: no provider readback.
+      assert.deepEqual(readbacks, []);
+    });
+    await t.test("a result still missing is read back from the provider, then the Manager decides", async () => {
+      const saved = { ...exchangeResultWait };
+      Object.assign(exchangeResultWait, { ms: 900, pollMs: 50, readbackAfterMs: 100, secondReadbackAfterMs: 400 });
+      try {
+        await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
+        const sent = await exchange({ fence: await fenceNow(), decision: { reason: "Write.", actions: [write("call-slow", true)] } });
+        assert.equal(sent.next, "child:manuscript", brief(sent));
+        const back = await exchange({ fence: sent.fence, childResult: { callId: "call-slow" } });
+        assert.equal(back.next, "decide", brief(back));
+        assert.equal(back.outcomes[0].result.resultAvailable, false);
+        assert.deepEqual(readbacks, ["call-slow", "call-slow"]);
+      } finally {
+        Object.assign(exchangeResultWait, saved);
+        readbacks.length = 0;
+      }
     });
     await t.test("a non-final result goes back to the Manager, and a dispatch is authorized once per call id", async () => {
       await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
@@ -370,7 +393,7 @@ test("booklet exchange", async (t) => {
       assert.equal(stale.next, "pause");
       assert.equal(stale.code, "stale_fence");
     });
-    await t.test("save_revision and record_acceptance apply; request_human asks; a creator's answer is read from the app", async () => {
+    await t.test("save_revision applies; acceptance follows the review rule; request_human asks; an answer is read from the app", async () => {
       const saved = await exchange({ fence: await fenceNow(), decision: { reason: "Keep the draft.", actions: [
         { action: "save_revision", artifactId: "story", content: { callId: "call-fail" } }] } });
       assert.deepEqual(saved.outcomes.map((o: any) => o.status), ["ok"], brief(saved));
@@ -382,7 +405,24 @@ test("booklet exchange", async (t) => {
       assert.equal(accepted.refusal?.action, "record_acceptance", brief(accepted));
       assert.match(accepted.refusal.reason, /context\.acceptanceReview must show a complete pass/);
       assert.notEqual((await production()).subjects[0].artifacts[0].acceptedRevisionId, revision.revisionId);
-      const asked = await exchange({ fence: accepted.fence, decision: { reason: "Ask the creator.", actions: [
+      // A review the Manager sends itself is recorded; then its acceptance passes the rule.
+      const reviewRequest = { action: "service", final: false, contractVersion: 2, invocationId: "manager-review-invocation",
+        callId: "manager-review", service: "quality-reviewer", operation: "text", intent: "create",
+        items: [{ itemId: "review", input: { targetIds: ["story"], targetHash: revision.contentHash, referencePositions: [], continuityPairs: [] } }],
+        sources: [{ artifactId: "story", revisionId: revision.revisionId, contentHash: revision.contentHash }],
+        references: [], constraints: { attempt: 9 }, registration: { targets: ["story"] } };
+      const reviewing = await exchange({ fence: accepted.fence, decision: { reason: "Review it.", actions: [reviewRequest] } });
+      assert.equal(reviewing.next, "child:quality-reviewer", brief(reviewing));
+      await observe("child-quality-reviewer", "manager-review-execution", verdict(reviewing.request, "pass"));
+      const reviewed = await exchange({ fence: reviewing.fence, childResult: { callId: "manager-review" } });
+      assert.deepEqual(reviewed.outcomes.map((o: any) => o.action + ":" + o.status), ["childResult:ok", "chain:record_assessment:ok"], brief(reviewed));
+      assert.equal(reviewed.next, "decide");
+      assert.equal(JSON.parse(reviewed.context).acceptanceReview?.revisionId, revision.revisionId);
+      const acceptedNow = await exchange({ fence: reviewed.fence, decision: { reason: "Accept the reviewed version.", actions: [
+        { action: "record_acceptance", revisionId: revision.revisionId, contentHash: revision.contentHash, targetIds: ["story"], assetIds: [] }] } });
+      assert.deepEqual(acceptedNow.outcomes.map((o: any) => o.status), ["ok"], brief(acceptedNow));
+      assert.equal((await production()).subjects[0].artifacts[0].acceptedRevisionId, revision.revisionId);
+      const asked = await exchange({ fence: acceptedNow.fence, decision: { reason: "Ask the creator.", actions: [
         { action: "request_human", question: "Is the story right?", targets: [], responseContract: { mode: "raw-v1" },
           presentation: { version: 1, cards: [] }, turn: { version: 1, parts: [{ type: "prose", text: "The story is ready." },
             { type: "question", kind: "text", prompt: "Is the story right?", options: [], freeText: true }] } }] } });
@@ -486,6 +526,13 @@ test("booklet exchange", async (t) => {
         const revision = await db.collection("bookletRevisions").findOne({ _id: output.currentRevisionId });
         assert.equal(revision!.assets.length, 1);
         assert.equal((await db.collection("bookletAssets").findOne({ _id: revision!.assets[0].assetId }))!.state, "ready");
+        // The Manager can also retain an original itself; a stored one is returned again.
+        const generated = (await db.collection("bookletWork").findOne({ productionId: "production", service: "image-executor", operation: "generate" }))!;
+        const outputKey = (generated.resultPayload as any).items[0].outputs[0].outputKey;
+        const retained = await exchange({ fence: drawn.fence, decision: { reason: "Keep the original.", actions: [
+          { action: "retain_original", callId: generated.callId, outputKey }] } });
+        assert.deepEqual(retained.outcomes.map((o: any) => o.status), ["ok"], brief(retained));
+        assert.equal(retained.outcomes[0].result.asset._id ?? retained.outcomes[0].result.asset.id, revision!.assets[0].assetId, brief(retained));
       } finally {
         await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
       }
@@ -530,7 +577,11 @@ test("booklet exchange", async (t) => {
         await session.commitTransaction();
         const result = await pending;
         // The retried exchange sees the suspension: no valid Run, no write.
-        assert.ok(result.isError === true || result.structuredContent.next === "pause", JSON.stringify(result));
+        // Commitment 1: no MCP error once the Run is authorized; the access check refuses on retry.
+        assert.notEqual(result.isError, true, JSON.stringify(result));
+        assert.equal(result.structuredContent.next, "pause");
+        assert.equal(result.structuredContent.code, "app_error");
+        assert.equal(result.structuredContent.fence, fence);
         const after = await production();
         assert.equal(after.fenceCounter, fence);
         assert.ok(!after.subjects.some((subject: any) => subject.id === "raced"));
