@@ -1759,9 +1759,9 @@ All three numbers are settings.
   files, booklet-mcp, booklet-application, booklet-compat, ai-worker, ai-jobs, runs and
   responsiveness (180 of 180), `npm run build`, and the booklet browser checks on a
   fresh fixture (conversation 3 of 3 with the reveal required, new-version credits,
-  conversation matrix, start recovery). On `5393dbf`: unit tests, `check:docs`,
-  `check:i18n`, `check:skills`, and `test:accounts` 483 of 485 (two Windows
-  Python-encoding failures, unrelated). Two review rounds, neither blocking; round 1's
+  conversation matrix, start recovery), and `test:accounts` 485 of 485 with
+  `PYTHONUTF8=1`. On an uncommitted tree before `5393dbf`: unit tests, `check:docs`,
+  `check:i18n` and `check:skills`. Two review rounds, neither blocking; round 1's
   items are fixed in `bc43f59`. Left for checkpoint 7's page work: after a long poll
   reports a change and the read fails, fall back to the 2 s poll instead of retrying
   each second. Open for the owner: the charge-failure text says "Press Continue",
