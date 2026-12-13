@@ -486,10 +486,16 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
             .sort({ timestamp: 1, _id: 1 })
             .toArray();
           const byRun: Record<string, string[]> = {};
-          for (const e of events)
+          const last: Record<string, number> = {};
+          for (const e of events) {
+            // Every Run's events have strictly increasing times.
+            const at = (e.timestamp as Date).getTime();
+            assert.ok(at > (last[e.logicalId] ?? -Infinity), e.logicalId);
+            last[e.logicalId] = at;
             (byRun[e.logicalId] ??= []).push(
               `${e.event.type}:${e.event.id ?? e.event.nodeId}:${e.event.status ?? ""}`,
             );
+          }
           return byRun;
         }
         async function records(db: Db) {
@@ -523,13 +529,22 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
         assert.deepEqual(await records(three.db), await records(one.db));
         const order = await history(one.db);
         assert.deepEqual(await history(three.db), order);
-        assert.deepEqual(order["second-b"], [
-          "stage:draft:running",
-          "stage:draft:succeeded",
-          "decision:question:",
-          "stage:store:running",
-          "stage:store:succeeded",
-        ]);
+        // Every Run keeps the order its events arrived in.
+        for (const uid of accounts)
+          for (const key of ["a", "b"]) {
+            const logical = `${uid}-${key}`;
+            assert.deepEqual(
+              order[logical],
+              [
+                "stage:draft:running",
+                "stage:draft:succeeded",
+                ...(logical === "second-b" ? ["decision:question:"] : []),
+                "stage:store:running",
+                "stage:store:succeeded",
+              ],
+              logical,
+            );
+          }
         assert.equal(
           await three.db
             .collection("aiJobs")
