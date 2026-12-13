@@ -19,8 +19,9 @@
   - **structured content:** an MCP tool reply as named fields under a declared schema;
   - **long poll:** a page request that the server holds open until something changes;
   - **change stream:** MongoDB's feed of changes to a collection.
-- **Handbook baseline:** `D:\misc\code\uniwares\handbook` at
-  `a0f19d37dbb913ca6e5b55197340852b57016acc`.
+- **Handbook baseline:** `C:\misc\code\uniwares\handbook` at
+  `5c9a0c43951e13461de4845ce12825e2a320e832`, since checkpoint 0's review. The plan was
+  drafted at `a0f19d37dbb913ca6e5b55197340852b57016acc`.
 - **Scope:** the booklet Manager package, the app's booklet MCP tools, the AI worker's
   run following and settlement, the book page and library reads, policy and
   administration settings, and measurement.
@@ -29,6 +30,36 @@
   - HTTP request nodes (D17);
   - a control to stop a running step;
   - production deployment, which follows the existing release process.
+
+### Targets and time limits
+
+Decided by the owner on 2026-12-13. The implementing agent does not reopen it.
+
+- **A target is a goal.** The times in [response-times.md](response-times.md) are what
+  the work aims for and what the reports measure. No code stops, fails or restarts a
+  booklet action because it passed a target time. A round over its target is recorded
+  and reported, and nothing else happens to it.
+- **Only these stop work that is running,** and each is a guard against stuck work:
+
+  | Guard                                 | Value                                    | What happens                                                                 |
+  | ------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------- |
+  | Step limit, a picture's Generate call | 5 minutes (`runs.imageStepSeconds`, 300) | The worker stops the Run; the creator sees a pause and can continue (D19)    |
+  | Step limit, any other specialist call | 3 minutes (`runs.otherStepSeconds`, 180) | The same                                                                     |
+  | Dify's own Run limits                 | 1,200 s and 500 steps on staging         | Dify stops the Run; it pauses as today. This plan does not change them       |
+  | One MCP call                          | 10 s (`mcp.timeoutMs`)                   | The tool node fails, the Run fails, and Continue resumes from the saved work |
+
+  The owner kept the two step limits at 5 and 3 minutes and asked that they can be
+  changed in Administration → Application settings → Runs, without a release. 0 turns
+  one off. Checkpoint 7 builds them.
+
+- **Waits that only look again.** Every other time in this plan ends a wait, not the
+  work: the worker's 5 s and 2 s stream waits read the run's state and follow it again,
+  the long poll's 25 s returns empty and the page asks again, and the 20 s "taking
+  longer than usual" line is a message. A new wait added during implementation follows
+  the same rule: when it passes, look again or tell the creator, and leave the work
+  running.
+- **The go/no-go is a report, not a guard.** Its [pass rule](#gono-go-pass-rule) decides
+  whether the rollout goes on without the owner. It never stops a Run.
 
 ### How the targets are met
 
@@ -167,8 +198,8 @@ These are settled here; the implementing agent does not reopen them.
    - A picture is one decision: the image action chains Prepare, Generate under its own
      `callId`, and the checks, each started by the exchange that receives the previous
      result.
-3. **One transaction per exchange.** It keeps what `readWallet` guarantees
-   (`src/lib/server/store/credits.ts:275-292`):
+3. **One transaction per exchange.** It keeps what the credit transaction and its
+   `readWallet` guarantee (`src/lib/server/store/credits.ts`):
    - the access document and the wallet are written once per exchange, so a suspension
      racing the exchange still conflicts and retries;
    - `getWork`, `getRevision`, `getCorrection` and `getProduction` take the exchange's
@@ -181,7 +212,8 @@ These are settled here; the implementing agent does not reopen them.
    - The worker records `child-*` node observations as soon as their event arrives (see
      checkpoint 2a).
    - The exchange looks for that observation. If it is missing after 300 ms, it starts the
-     provider readback at once, not after 1 s and 3.5 s.
+     provider readback at once, not after 1 s. Checkpoint 3 says what happens when the
+     result is still missing later.
    - The readback reads the run's node list and picks the execution by its ID; Dify has
      no read of a single execution. The go/no-go reports how often the fallback ran and
      its time against the 1 s worst.
@@ -341,10 +373,18 @@ runs against staging Dify first to reduce that, and the fix releases cover the r
 
 ### Rules for unattended work
 
-Written so that an agent of medium capability can do one checkpoint in one session
-without asking.
+Written so that an agent can do every remaining checkpoint without asking. The owner
+runs them with Opus agents (2026-12-13).
 
-- **Starting a checkpoint.** In a fresh session:
+- **One session, no stop for context.** The agent goes from one checkpoint to the next
+  in the same session and does not stop to ask for a fresh session or a compaction.
+  The client compacts the context by itself. So that nothing is lost when it does, the
+  agent writes the checkpoint's entry under
+  [Verified progress](#verified-progress-and-resume) before starting the next one, and
+  after a compaction reads that entry, this section and the next checkpoint's section
+  again before it acts. This replaces the Handbook's pause above about 200K tokens, by
+  the owner's decision of 2026-12-13; the written record is still required.
+- **Starting a checkpoint.** In a fresh session, or after a compaction:
   1. run `npm run handbook:check` and read what it lists; load the `work-on-task` skill;
   2. read this plan's [Contract](#contract-and-decisions),
      [Design commitments](#design-commitments), [Checks](#checks), the checkpoint's own
@@ -375,10 +415,19 @@ without asking.
   - a "decided response" above says to halt;
   - reviews are still not clean after three rounds;
   - a settlement, ledger or Run-record result differs from today's for the same input;
-  - an access or credential is missing. The agent needs two files under
-    `~/.config/unitale/staging`: the diagnostic access key, and the sign-in of the
-    staging test account that owns the journeys' booklets. Neither is ever asked for or
-    shown in chat;
+  - an access or credential is missing. Local parts need none. The staging parts need
+    these files, which are never asked for, printed or committed:
+    - `~/.config/unitale/staging/diagnostic-access.txt`: the diagnostic access key
+      (present);
+    - `~/.config/unitale/staging/test-account.json`: `{"email": "…", "password": "…"}`
+      of the staging test account that owns the journeys' booklets. The owner creates
+      it before stage 1. The agent checks that it exists when it starts the merges, and
+      if it is missing says so then and carries on with what does not need it;
+    - `~/.config/unitale/unitale/staging/staging-dify-management.txt` and
+      `staging-mcp-token-dify.txt`: read by `scripts/dify/dify.mjs` (present);
+    - optional, for standing approval 11:
+      `~/.config/unitale/staging/administrator.json`, in the same shape as the test
+      account's file;
   - a cap of the standing approvals is reached;
   - the go/no-go [pass rule](#gono-go-pass-rule) fails.
 
@@ -421,7 +470,7 @@ approvals the owner granted and their caps, and the agent works only within thos
 
 | Action                              | When                                 | What the owner does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ----------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Test account sign-in                | Before checkpoint 0, once            | Puts the staging test account's sign-in in a file under `~/.config/unitale/staging`, if it is not there already                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Test account sign-in                | Before stage 1, once                 | Creates `~/.config/unitale/staging/test-account.json` with the staging test account's `email` and `password`                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Owner sitting, about 15 minutes     | After the stage 1 report             | In staging Administration: (1) Application settings → Runs: set worker concurrency to 3; (2) Orchestrators: re-register the Manager copy, choosing **Saved draft**; (3) Booklets: provision the workflow policy with `imageChecks` 2, using the JSON in the stage 1 report; (4) Commerce: set the booklet package's `maxImageCalls` to the value in that report; (5) Booklets: set both AI modes, text and image, to Fake. Steps 2 and 3 follow [staging-first-deployment.md](../../staging-first-deployment.md) |
 | Dify steps, only if the report asks | At the sitting, before step 2        | In Dify: refresh the MCP tools, or re-save the Quality Reviewer's workflow tool. Needed only if checkpoint 0 found no API for them                                                                                                                                                                                                                                                                                                                                                                               |
 | Mode switch, about a minute         | After the stage 2a message           | Administration → Booklets: set both AI modes to Real                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -500,17 +549,17 @@ that would recover it.
 Files to read before editing. Paths are under `src/lib/server` unless they start with
 another folder.
 
-| Checkpoint | Read first                                                                                                                                                                                                                                                                                                                                                        |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0          | `scripts/dify-transport-probe.mjs`, `runs/dify-console-client.ts`, and `scripts/dify/` (the former git-ignored working files of `output/manager-import`)                                                                                                                                                                                                          |
-| 1          | `mcp/handler.ts`, `ai/worker.ts`, `diagnostics/capabilities/`, [diagnostics API](../../diagnostics-api.md)                                                                                                                                                                                                                                                        |
-| 2a         | `ai/worker.ts`, `ai/jobs.ts`, `ai/dify.ts`, `ai/sse.ts`, `booklets/observations-v2.ts`, `settings.ts`, `src/lib/contracts/settings.ts`, `tests/accounts/dify.test.ts`, `tests/accounts/ai-jobs.test.ts`                                                                                                                                                           |
-| 2b         | `booklets/read-v2.ts`, `booklets/live-run.ts`, `src/app/api/booklets/[productionId]/route.ts`, the book page and library components, [design system](../../design-system.md)                                                                                                                                                                                      |
-| 3          | `booklets/mcp-tools-v2.ts`, `booklets/repository-v2.ts`, `booklets/work-v2.ts`, `booklets/usage-v2.ts`, `booklets/call-origins.ts`, `store/credits.ts`, `mcp/handler.ts`, the `guard` node in `manager/workflow.yaml`                                                                                                                                             |
-| 4          | `workflow-package/manager/workflow.yaml`, `workflow-package/README.md`, `tests/booklet-compat/`, `booklets/observations-v2.ts`, `booklets/reconcile-v2.ts`, `booklets/admin.ts`, `booklets/ai-modes.ts`                                                                                                                                                           |
-| 6          | `workflow-package/quality-reviewer/workflow.yaml`, `booklets/provisioning.ts`, `booklets/application.ts`, `booklets/admin.ts`, `tests/booklet-compat/specialist-contracts.test.ts`                                                                                                                                                                                |
-| 7          | `ai/worker.ts`, `ai/dify.ts`, `ai/jobs.ts`, `ai/types.ts`, `booklets/observations-v2.ts`, `booklets/repository-v2.ts` (retry admission, lines 811-834 and 1014-1033), `booklets/retry-v2.ts`, `booklets/read-v2.ts`, `booklets/documents-v2.ts`, `src/project/booklets/domain.ts`, `runs/dify-console-client.ts`, the book page components and their dictionaries |
-| 8          | [deployment guidance](../../deployment.md#current-staging-release), [response-times.md](response-times.md), `promote-to-environment` skill                                                                                                                                                                                                                        |
+| Checkpoint | Read first                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0          | `scripts/dify-transport-probe.mjs`, `runs/dify-console-client.ts`, and `scripts/dify/` (the former git-ignored working files of `output/manager-import`)                                                                                                                                                                                                                                                                                                                                                                              |
+| 1          | `mcp/handler.ts`, `ai/worker.ts`, `diagnostics/capabilities/`, [diagnostics API](../../diagnostics-api.md)                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| 2a         | `ai/worker.ts`, `ai/jobs.ts`, `ai/dify.ts`, `ai/sse.ts`, `booklets/observations-v2.ts`, `settings.ts`, `src/lib/contracts/settings.ts`, `tests/accounts/dify.test.ts`, `tests/accounts/ai-jobs.test.ts`                                                                                                                                                                                                                                                                                                                               |
+| 2b         | `booklets/application.ts`, `booklets/read-v2.ts`, `booklets/repository-v2.ts` (`requestHuman`, `mutate`), `booklets/documents-v2.ts`, `runs/service.ts`, `ai/worker.ts`, `ai/worker-loop.ts`, `scripts/ai-worker.ts`, `src/project/booklets/application-contract.ts`, `src/project/booklets/conversation/book-conversation.tsx`, `src/app/books/page.tsx`, `src/app/api/booklets/[productionId]/route.ts`, `messages/en.json`, [design system](../../design-system.md)                                                                |
+| 3          | `booklets/mcp-tools-v2.ts`, `booklets/repository-v2.ts`, `booklets/work-v2.ts`, `booklets/usage-v2.ts`, `booklets/call-origins.ts`, `booklets/context.ts`, `booklets/retry-v2.ts`, `booklets/reconcile-v2.ts`, `booklets/observations-v2.ts`, `store/credits.ts`, `mcp/handler.ts`, `runs/capabilities.ts`, `src/lib/contracts/mcp-limits.ts`, the `guard`, `consume`, `pause` and `retry-wait` nodes in `manager/workflow.yaml`                                                                                                      |
+| 4          | `workflow-package/manager/workflow.yaml`, `workflow-package/README.md`, `workflow-package/manifest.json`, `scripts/dify/`, `tests/booklet-compat/`, `tests/accounts/booklet-ai-modes.test.ts`, `booklets/fake-results.ts`, `booklets/suite-v2.ts`, `diagnostics/capabilities/booklets.ts`, `src/project/booklets/admin-booklets.tsx`, `booklets/observations-v2.ts`, `booklets/reconcile-v2.ts`, `booklets/admin.ts`, `booklets/ai-modes.ts`                                                                                          |
+| 6          | `workflow-package/quality-reviewer/workflow.yaml`, `booklets/provisioning.ts`, `booklets/application.ts`, `booklets/admin.ts`, `booklets/documents-v2.ts`, `booklets/repository-v2.ts` (`createProduction`, `creationHash`), `src/project/booklets/admin-booklets.tsx`, `scripts/dify/publish-specialists.mjs`, `tests/booklet-compat/specialist-contracts.test.ts`                                                                                                                                                                   |
+| 7          | `ai/worker.ts`, `ai/dify.ts`, `ai/node-observation.ts`, `ai/jobs.ts`, `ai/types.ts`, `scripts/ai-worker.ts`, `booklets/application.ts`, `booklets/runs.ts`, `src/components/runs/admin-editors.tsx`, `src/lib/diagnostics.ts`, `booklets/observations-v2.ts`, `booklets/repository-v2.ts` (retry admission, lines 811-834 and 1014-1033), `booklets/retry-v2.ts`, `booklets/read-v2.ts`, `booklets/documents-v2.ts`, `src/project/booklets/domain.ts`, `runs/dify-console-client.ts`, the book page components and their dictionaries |
+| 8          | [deployment guidance](../../deployment.md#current-staging-release), [response-times.md](response-times.md), `promote-to-environment` skill                                                                                                                                                                                                                                                                                                                                                                                            |
 
 ## Checkpoints
 
@@ -668,38 +717,144 @@ Helps the registered Manager without re-registration.
 ### 2b. Question, finish and page delivery
 
 - **Requirements:** S1, S2, rows 1, 6, 7 and 9.
+- **Where things are today.** Names, not line numbers, because the files move:
+  - `conversation()`, `humanRequests()`, `loadPendingForms()`, `nativeDecisions()`,
+    `reply()` and `activeStatuses` are in `src/lib/server/booklets/application.ts`; the
+    page contract is `src/project/booklets/application-contract.ts`;
+  - a question's `request_human` record is not a document of its own. It is the receipt
+    in `bookletRepositoryWrites`, under `result.humanRequest`, written by
+    `requestHuman` through `mutate` in `repository-v2.ts`. Its schema,
+    `humanRequestV2Schema` in `documents-v2.ts`, is strict;
+  - the page is `src/project/booklets/conversation/book-conversation.tsx` (the 2 s
+    poll, the reveal lock, the pending reply); the library is `src/app/books/page.tsx`;
+  - the submit is `submitAuthorizedDecision` in `src/lib/server/runs/service.ts`;
+  - since 2a the worker stores each form through `storeForm` (`scripts/ai-worker.ts`,
+    called from `observe` in `ai/worker.ts`), and `settleAiJob` in `ai/jobs.ts` settles
+    at the end of `finish()` in `ai/worker.ts`.
+- **First commit, left by 2a's second review:**
+  - in the worker's `observe`, an event that is not a stage and is written right after
+    a batch of stages takes the time `max(now, lastStageAt + 1)`, and advances
+    `lastStageAt`;
+  - the equivalence test in `tests/accounts/ai-worker.test.ts` asserts the event order
+    and strictly increasing times of every Run, not only one.
 - **Local part:**
   - **Question shown from the app's record (S2):**
-    - a question is open as soon as its `request_human` record exists, with its reply
-      box enabled;
-    - a form made by the exchange carries the question's `requestId`, and the decision
-      row is matched to its `request_human` record by it. A form without one, from
-      revision 29's unchanged tool, is matched by its content as today;
-    - on Send, the reply is stored on the `request_human` record with an idempotency
-      key. If the decision row is there, the server submits at once as today. If not,
-      the worker submits the stored reply as soon as it writes the decision row, and the
-      page shows the reply as sent;
+    - a turn whose `request_human` record exists and whose Run is active has the status
+      `open`, with its reply box enabled, also when no decision row exists yet. Today
+      it is `preparing`. Everything that reads `preparing` is updated: the activity
+      line, `working`, the page's own `preparing` state, round timing's `ready` and
+      `libraryStatus`;
+    - **matching.** One shared matcher replaces the three copies in `conversation()`,
+      `nativeDecisions()` and `reply()`. Every form already carries the question's ID
+      as its first card's ID, `request-<requestId>`. The matcher reads that ID and also
+      requires the content equality used today. No field is added to `runDecisions`.
+      Checkpoint 3's exchange makes its forms through the same `requestHuman`, so the
+      rule holds for both Manager revisions;
+    - **the held reply.** On Send the server stores the reply on the receipt document
+      as a top-level field beside `result`, never inside it, because `result` is
+      strict and is returned verbatim on a replay:
+      `reply: {key, hash, response, authTime, at}`. The key is the page's per-turn
+      command key, which `reply()` already uses as the intent key. The write is
+      conditional on no stored reply. The same key with the same hash returns success;
+      a different reply gets the existing "already pending or submitted" conflict;
+    - **submitting.** After storing, the server looks for the decision row and, when it
+      is there, submits at once as today. The worker, right after `storeForm`, calls a
+      new optional dependency (wired in `scripts/ai-worker.ts` through the booklet
+      domain adapter, like `observeNode`) that looks for a held reply and submits it
+      with `submitAuthorizedDecision`, using the stored `authTime`, the stored key and
+      the action `continue`. The order is fixed so that a race cannot lose the reply:
+      the server stores, then looks for the row; the worker writes the row and form,
+      then looks for a reply. When both submit, the second gets the idempotent return
+      or `DECISION_CONFLICT`; the worker treats both as done. A held reply is found
+      through the existing `{ownerId, scope, key}` index, from the job's owner and
+      production. No index is added to an existing collection: standing approval 6
+      covers indexes on the two new collections only;
+    - a turn with a stored or submitted reply has the new status `sent`, with the reply
+      text filled. `confirming` is not reused, because it shows the "latest step is
+      being confirmed" notice;
+    - `conversation()` no longer calls `loadPendingForms()`. A form the worker failed to
+      store is fetched by `submitAuthorizedDecision`, which already fetches a missing
+      form, so the reply path still works;
     - the reveal no longer disables the answer controls;
-    - the creator's own message appears in the transcript at once (row 1).
+    - the creator's own message appears in the transcript at once (row 1), from the
+      page's pending reply.
   - **Finish before settlement (row 6, S1):**
-    - the page shows a finish, pause or failure from the production state and the job's
-      terminal execution;
-    - until settlement, the charge line says it is being confirmed;
-    - if settlement then fails or defers, the page replaces the result with the failure
-      message for that reason (S8);
-    - settlement (`worker.ts:135-171`) keeps its order and accounting.
-  - **Page:** the long poll of commitment 8.
+    - "the job's terminal execution" is `aiJobs.execution.status` being `succeeded`,
+      `failed`, `stopped` or `partial-succeeded`. It is written when
+      `workflow_finished` arrives, while the job's own status stays `running` or
+      `paused` until `settleAiJob`;
+    - when the execution is terminal, `conversation()` reports `working: false` and the
+      result from the production state, and a new contract field
+      `charge: "confirming" | "settled" | "failed"`;
+    - `charge` is `confirming` until settlement, and the page shows "Confirming the
+      charge…";
+    - `charge` is `failed` when the job's failure code is `decision-outcome-unconfirmed`,
+      `reconciliation-deadline`, `usage-unavailable`, `reservation-closed`,
+      `settlement-blocked` or `settlement-failed`. The page then replaces the result
+      with "Failure: the charge could not be made" from
+      [Creator wording](#creator-wording-s7-s8-s9). Any other failure keeps today's
+      message. Only `status` and `failure` are read; nothing is written (S8);
+    - settlement keeps its order and accounting.
+  - **Page:** the long poll of commitment 8, with these details:
+    - **the signal.** One helper upserts `bookletSignals` after a commit, for booklet
+      jobs only, and swallows its own failure. It is called after: the worker's
+      `persistAiEvent` and `storeForm` in `observe`; the job status writes in `finish`
+      and `defer`; `settleAiJob`; `submitAuthorizedDecision`; each booklet MCP tool
+      mutation; a work row's status change from `observeNode`; and the application's
+      commands (start, reply, continue, retry). Batches of stage events do not signal,
+      because the page does not show them. `bookletSignals` has one document per
+      booklet and no TTL;
+    - **the route** reuses the booklet API's `endpoint` helper, checks ownership with
+      `getProduction` before waiting and on waking, and stops waiting when
+      `request.signal` aborts. The shared change stream follows the pattern of
+      `createJobWake` in `ai/worker-loop.ts`;
+    - **the page** fetches the conversation as soon as a long poll returns a new stamp,
+      and starts its next long poll no sooner than 1 s after the previous one started.
+      With the fetch that keeps it inside the account's read limit of 120 a minute. A
+      429 or any other failure puts the page on the 2 s poll for a minute, then it
+      tries the long poll again. That choice is a pure function, so that it can be
+      tested without a browser;
+    - the 25 s wait and the 1 s fallback check are constants, not settings.
   - **Book and library reads (row 7):**
-    - `conversation()` no longer fetches Dify forms, because the worker stores them, so
-      opening a book is database reads only;
-    - `/books` reads a light summary per book in one query, instead of `conversation()`
-      per book.
+    - opening a book is database reads only, as above;
+    - `/books` no longer calls `conversation()` per book. A summary read gives, for
+      all books at once, what the page uses: title, completed, the inputs of
+      `libraryStatus`, locks, the simulated mark and the cover asset. "One query" means
+      one batched read per kind of document (`$in` over the books), not one per book.
+  - **Wording.** "Confirming the charge…" and the charge failure text are added to
+    `messages/en.json` and `messages/ar.json` in this checkpoint, then
+    `npm run check:i18n`.
+  - **Docs.** `bookletSignals` is added to `src/project/booklets/extension.ts` and to
+    the model guide, its JSON example, both diagrams and
+    `scripts/booklet-model-review-data.mjs`; `responsivenessRounds` is added to
+    `extension.ts` if it is still missing there. The model guide's statement that
+    answers live only in `runDecisions` is updated for the held reply. The comment
+    above `loadPendingForms()` and the one in `ai/worker.ts` about forms "fetched when
+    first read" are corrected.
 - **Boundaries:**
   - no change to settlement, accounting or Run records;
-  - no server-sent events and no CSP change.
-- **Acceptance:** tests for the long poll and both fallbacks, the held Send, a reply sent
-  twice, a finish shown before settlement with a later settlement failure, and the
-  library summary.
+  - no server-sent events and no CSP change;
+  - no new index on an existing collection and no new setting.
+- **Acceptance:**
+  - a question opens from its record with no decision row, and its reply is held, then
+    submitted by the worker's hook;
+  - the server and the worker submitting the same reply at once end with one
+    submission;
+  - a reply sent twice with the same key succeeds once; a different reply is refused;
+  - a form the worker could not store is still answered;
+  - a finish shown before settlement, then each settlement failure code;
+  - the long poll: a wake on a signal, the 25 s empty return, ownership refused before
+    and after the wait, the once-a-second fallback with the change stream closed, and
+    the page's fallback function;
+  - the library summary equals what `conversation()` gave for the same books;
+  - the existing tests that assert `preparing`, the form loader stub or `confirming`
+    are updated: `tests/accounts/booklet-mcp.test.ts`, `tests/booklet-library-status.test.ts`,
+    `tests/booklet-paused.test.ts`, `tests/booklet-turns.test.ts`,
+    `tests/booklet-contracts.test.ts`, `tests/accounts/booklet-application.test.ts`,
+    `tests/accounts/ai-worker.test.ts`, `tests/accounts/runs.test.ts`,
+    `tests/accounts/responsiveness.test.ts` and `tests/integration/booklet-chat-manager.ts`;
+  - the browser check of the book page, per the adapter's UI rules: the reply box is
+    usable during the reveal, and the creator's message shows at once.
 - **Staging part (stage 1),** on revision 29:
   - a finish is visible within 2 s;
   - page delivery takes under 1 s;
@@ -729,6 +884,83 @@ Helps the registered Manager without re-registration.
      baseline run and records the settings the exchange needs in
      [docs/mcp.md](../../mcp.md). The global `timeoutMs` of 10 s already covers the 1 s
      worst result wait plus the actions.
+- **Details settled on 2026-12-13,** from a code survey. They fill in the commitments
+  and change none of them:
+  - **Input.** Like every v2 tool, the tool takes `{runContext, request}`; the handler
+    needs `runContext`. `request` is
+    `{decision?: {actions: [{action, …}], reason}, childResult?: {callId}, humanResponse?: {requestId, response}, expectedVersion?, fence?}`.
+    Each action reuses the strict schema of the tool it replaces, without `fence`.
+  - **The child's execution ID** is not sent: no Manager variable carries it.
+    `childResult` is `{callId}`, and the app takes the execution ID from the work
+    row's `resultObservation`, which the 2a worker writes.
+  - **Reply.** Its own top-level output schema, with no key named `text`, `files` or
+    `json`. Beside the keys of commitment 1 it carries what the unchanged nodes read
+    today: `form` (the Human Input text, equal to the stored `formContent`), `waitForm`
+    (the retry wait's text, which `resumeBookletRetryV2` matches), and `reason` and
+    `code` for a pause. Image bytes travel as MCP image blocks, never in the schema or
+    the receipt; a replay reads them again.
+  - **Actions.** `wait` and `pause` are accepted as the last action of a decision, as
+    S4 says. `wait` keeps today's meaning, a retry backoff only: it needs a registered
+    row with `retryNotBefore`, sets the checkpoint's pending wait and returns
+    `waitForm`. It is never the reply for a result that is still missing.
+  - **A result that is still missing.** The wait is a target, not a cap (see
+    [Targets and time limits](#targets-and-time-limits)). The exchange polls the work
+    row every 200 ms, starts the readback at 300 ms and again at 3.5 s, and stops at
+    7 s, today's cap, which stays inside the 10 s call limit. It then replies
+    `next: decide` with the row marked as it is today when no result is available, so
+    the Manager decides as revision 29 does. The 1 s worst time is what the go/no-go
+    reports.
+  - **Receipt and fence.** One outer receipt per exchange, keyed on the Run and the
+    expected fence, or on the Run and `first` when none is sent. The actions run on
+    the exchange's session with their own fence and receipt checks off; the fence is
+    checked and advanced once. A changed body under the same key replies `next: pause`
+    with the reason; it does not throw as `mutate` does.
+  - **Refusal and rollback.** A refusal commits the actions before it, the refusal
+    record and the new fence. An unexpected error rolls everything back.
+  - **Counters the guard reads.** Revision 29's `consume` node keeps the checkpoint's
+    `refusals`, `idle`, `journal` and `lastResult`. The exchange keeps them in the
+    production's checkpoint inside its transaction, with the same caps.
+  - **"One paid authorization per call"** is the work row's `registered` to
+    `dispatching` change in `repository-v2.ts`, which `bookletWorkUsageV2` counts.
+    There is no ledger write per dispatch, and none is added.
+  - **One transaction.** Today `scope()` in `mcp-tools-v2.ts` opens a transaction of
+    its own before the tool's. The exchange reads the job, production, entitlement and
+    workflow inside its single transaction, or the round-trip bar cannot be met. The
+    session-taking reads are the repository's `getProduction`, `getWork`,
+    `getCorrection` and `getRevision`; `readWallet` is reached through
+    `bookletContext().transaction` in `booklets/context.ts`.
+  - **The three aggregates** of commitment 5 run in parallel in the pre-read, without
+    a session, because a session cannot run operations in parallel. The production
+    version check inside the transaction catches a change made in between.
+  - **The model setting** does not exist until checkpoint 4. Until then the exchange
+    replies `decide` and `model: "strong"`.
+  - **Tools without an action.** `read_document`, `record_evidence`, `lease`,
+    `sources`, `transfer` and `recall` have no exchange action; the context carries
+    their facts. The differential test lists each as an intended difference.
+    `record_assessment` happens inside the review chain.
+  - **Limits.** `mcpLimitsSchema` in `src/lib/contracts/mcp-limits.ts` sets
+    `requestBytes`, `responseBytes`, `toolResultBytes` and `timeoutMs`; all four are
+    editable in Administration. Structured output counts twice toward
+    `responseBytes`, so the measurement of step 6 covers it too. The checkpoint
+    records the values the exchange needs in [docs/mcp.md](../../mcp.md) and in the
+    stage 1 report; it does not change the defaults.
+  - **Registration.** Adding the tool to the list in `createBookletMcpToolsV2` is
+    enough. `extension:booklets:write` already covers it and the catalog version does
+    not change, so commitment 1's "allowlist and catalog version" need no edit. The
+    Dify catalog refresh is a stage 1 action.
+  - **The frozen guard.** `tests/booklet-compat/fixtures/guard-r29.py` holds the
+    `guard` node's code as it is on this branch, which is revision 29's. The existing
+    helpers that run a code node through `BOOKLET_PYTHON` (`run` in
+    `native-package.test.ts`, `runNativeCode` in `booklet-mcp.test.ts`) gain a variant
+    that takes the code as text. `workflow.yaml` is not changed in this checkpoint.
+  - **Counting round trips.** Every database command of the call counts, including
+    the Run's authorization and the commit. The test builds the tools on a client
+    created with `monitorCommands: true` and counts `commandStarted` events, as
+    `result-application.test.ts` does.
+  - **"A child result read without a whole-run trace"** means the normal path, which
+    uses the worker's observation. The fallback still reads the run's node list.
+  - **Docs.** [docs/mcp.md](../../mcp.md): the tool, its limits and the wait. The model
+    guide only if the checkpoint or receipt shape changes.
 - **Boundaries:**
   - existing tools stay unchanged;
   - producer and evidence binding, assessment binding, revalidation and manifest checks
@@ -775,8 +1007,8 @@ Helps the registered Manager without re-registration.
     (commitment 6);
   - `loop_count` set so that the longest iteration times `loop_count` stays under
     Dify's 500 executions, checked by the tests;
-  - the draft sync and the replay scorer that checkpoint 0 committed under
-    `scripts/dify/`, updated for the 0.4.0 package;
+  - the draft sync that checkpoint 0 committed under `scripts/dify/`, updated for the
+    0.4.0 package, and a new replay scorer (see the details below);
   - a **loop simulator** in `tests/booklet-compat`. Local Fake mode does not run the
     Manager's graph, so this is the local proof of the loop. It is a new, small
     interpreter for the node types the loop uses (loop, tool, if-else, assigner, LLM,
@@ -825,6 +1057,84 @@ Helps the registered Manager without re-registration.
     `booklet-repositories.test.ts` (line 864): the `decide` node lookups, extended to
     `decide-strong`, and the `guard` node lookups, moved to the frozen fixture;
   - the manifest hash and size, refreshed by hand.
+- **Details settled on 2026-12-13,** from a code survey:
+  - **Revision 29 as a fixture.** The first commit copies the current
+    `manager/workflow.yaml` whole to `tests/booklet-compat/fixtures/manager-rev29.yaml`,
+    after `node scripts/dify/sync-draft.mjs` without flags (read-only) shows it equal
+    to staging's copy. Every existing test that runs a node 0.4.0 removes points at the
+    fixture: about 60 code-node runs in `tests/accounts/booklet-mcp.test.ts` (`guard`,
+    `consume`, `saved`, `bind-originals`, `facts`, `finish`, `gated`, `dispatch-saved`),
+    those in `tests/accounts/booklet-ai-modes.test.ts` and
+    `booklet-repositories.test.ts`. Checkpoint 3's `guard-r29.py` is then read from it.
+  - **Loop wiring the probe did not cover:**
+    - the exchange request carries `execution_ready`, which the removed `facts` node
+      gates today;
+    - a decide node's output is one string, `actions_json`, so an assigner can store
+      it in the string loop variable;
+    - each branch has its own assigner (`store`, `store-child`, and so on), because a
+      selector to a node that did not run is unreliable. The tests treat every
+      `store*` node as the end of a turn;
+    - `finish` and `end` stay outside the loop, with today's outputs `result` and
+      `booklet_result`;
+    - the retry wait's form text stays exactly "Booklet retry wait" and its hash,
+      taken from the exchange reply's `waitForm`;
+    - the `model` if-else reads the exchange's `model` in the same iteration;
+    - `loop_count` is the smaller of 100, which is staging's `LOOP_NODE_MAX_COUNT`,
+      and 499 divided by the longest iteration's node count, rounded down.
+  - **The two decide nodes.** `decide-strong` is a copy of `decide`'s data with
+    today's model and parameters; `decide` takes the fast candidate, or today's model
+    when none passes. A test holds them identical except for the model. The
+    Manager-reason work row stores the node ID, so the readback can tell them apart.
+  - **The simulator** is new; there is no graph executor for this package today.
+    `candidates.ts` is a linear harness for the first package and its `fakeAdapter`
+    checks the old inputs. The simulator handles start, end, loop, tool, if-else,
+    assigner, LLM, Human Input, code (Python, through the existing `BOOKLET_PYTHON`
+    runner), variable-aggregator, `mixed` template parameters and fail-branch edges.
+    Fake results come from `fakeResult` in `src/lib/server/booklets/fake-results.ts`.
+    Checkpoint 6 adds parallel fan-out and join for the reviewer.
+  - **The corpus** and its labels are `tests/booklet-compat/fixtures/decide-corpus.json`,
+    outside the package manifest. A label is the acceptable sequences of action names
+    and the app validator's verdict.
+  - **The replay app and the scorer do not exist yet.** `scripts/dify/decide-replay.mjs`
+    only repeats one past turn on the registered Manager; it stays as it is. This
+    checkpoint adds `scripts/dify/decide-score.mjs`, which:
+    - creates or finds one app, "Unitale decide replay [staging]", the way
+      `loop-probe.mjs` creates its apps. Its draft holds `decide` and `decide-strong`
+      copied from the package YAML, and a code node with the ID `exchange` and a
+      `context` output, so that the decide nodes' selectors resolve. If Dify refuses
+      a single-node run with that stand-in, the script passes the context as the
+      node's input instead; either way no other model call is made;
+    - with `--models`, lists the models the staging provider offers, read-only. A
+      candidate is a model with its parameters. The models recorded as active are in
+      the package [README](workflow-package/README.md);
+    - runs one node per context, scores the answer against the labels, and prints
+      the share acceptable, every unsafe answer and the median of Dify's own node
+      time;
+    - **counts every call,** failed ones too, in `output/decide-replay-ledger.json`
+      (git-ignored), and refuses a round that would pass 800. The count starts at 0.
+      One round of 60 contexts on today's model and three candidates is 240 calls, so
+      three full rounds fit; later rounds run only the models still in question. The
+      PR and the progress entry state the count.
+  - **`manager-model`** copies `booklets/ai-modes.ts`: a new `booklets/manager-model.ts`
+    with the row `{_id: "manager-model", value, updatedAt}`, a missing row read as the
+    shipped default, the audit event `booklet-manager-model-updated`, a PUT route
+    beside `src/app/api/admin/booklets/ai-modes/route.ts` and a card beside
+    `AiModesCard` in `src/project/booklets/admin-booklets.tsx`. `booklets.inspect`
+    shows the value. Administration is English only; its labels are inline.
+  - **Package version.** Only `packageVersion` in `manifest.json` becomes 0.4.0; the
+    YAML's `version` is Dify's format version. The manifest's hash and size of each
+    changed `workflow.yaml` are refreshed with `sha256sum` and `wc -c`, because
+    `sync.mjs` refuses a YAML that differs from them. The README gains a 0.4.0
+    section, and [docs/mcp.md](../../mcp.md) and
+    [staging-first-deployment.md](../../staging-first-deployment.md) say that Manager
+    0.4.0 needs the app release that adds `booklet_exchange_v2`.
+  - **Docs that go stale:** the "20 turns of at most 24 steps" statements in the
+    README and `staging-first-deployment.md`, that guide's "no repository script does
+    this" (now `sync-draft.mjs`), the script list in `docs/mcp.md` and its note that
+    the catalog refresh is unverified (checkpoint 0 used it), the `bookletSettings`
+    rows in the model guide, and `docs/source-map.md`.
+  - **Checks for this checkpoint** also run `tests/accounts/booklet-ai-modes.test.ts`
+    and `tests/accounts/booklet-repositories.test.ts`.
 - **Registration:** unchanged. `context` is bound only to `runContext`; there is no
   secret variable.
 - **Acceptance:**
@@ -903,6 +1213,36 @@ Helps the registered Manager without re-registration.
   - the discard rules: the platform pays; a cap of 2 per booklet, counted on the
     production, after which one check is used; the replacement counted as a first
     attempt.
+- **Details settled on 2026-12-13,** from a code survey:
+  - **The field.** `imageChecks` is 1 or 2 in `bookletPolicyDefaultsSchema`
+    (`booklets/application.ts`) and the provisioning schema
+    (`booklets/provisioning.ts`), optional in a stored row; a missing value means 1, so
+    policies provisioned before the release still parse. Its edit and audit event,
+    `booklet-image-checks-updated`, copy the retry defaults in `booklets/admin.ts`
+    and `admin-booklets.tsx`, whose provisioning JSON example gains the field.
+    `booklets.inspect` shows it.
+  - **The snapshot.** The production stores it as an optional field that is not part
+    of `creationHash`. Inside the hash, a repeated creation request for a booklet made
+    before the release would conflict.
+  - **Discards.** Nothing counts them today. The production gains an optional
+    `discardedImages`, 0 when missing, raised inside the exchange's transaction.
+    `maxImageCalls` on the staging Commerce package becomes today's value plus 2; the
+    stage 1 report gives the number.
+  - **Two checks, one result.** One reviewer call carries two items, the picture and
+    its request. Each is assessed by its own parallel branch, and a
+    variable-aggregator joins them; `record_assessment` already takes an `itemId` for
+    a call that reviewed several items. The number of checks is an optional Start
+    input, `checks`. After the YAML changes, stage 1 runs
+    `scripts/dify/publish-specialists.mjs quality-reviewer`, which also re-saves the
+    workflow tool.
+  - **Tests.** There is no graph executor for specialists today: their code nodes run
+    one at a time. The two branches are tested in checkpoint 4's simulator, extended
+    with the parallel fan-out and join. New tests: the blocking list of
+    [Owner inputs](#blocking-problems-for-an-image-check-d15) appears in the reviewer's
+    prompt, and a policy without `imageChecks` runs one check.
+  - **Docs.** The model guide (policy fields, the production's new fields), the
+    provisioning JSON in `staging-first-deployment.md`, `docs/diagnostics-api.md` and
+    the manifest's hash and size for the reviewer.
 - **Boundaries:**
   - stage locks still apply when an image call is sent;
   - the correction rules change only for a replacement after a discard;
@@ -934,7 +1274,8 @@ Helps the registered Manager without re-registration.
     (`src/lib/server/ai/types.ts`) and is stored on the work row when the node starts,
     so the timers survive a reconnect or a restart. The limits are two settings,
     `runs.imageStepSeconds` (300, for a picture's Generate call) and
-    `runs.otherStepSeconds` (180, for text, Prepare or a review); 0 turns one off;
+    `runs.otherStepSeconds` (180, for text, Prepare or a review); 0 turns one off. An
+    administrator changes them in Application settings → Runs (owner, 2026-12-13);
   - **how the worker knows.** Today the provider reports a child node only when it
     finishes (`ai/dify.ts:362-371`). It gains an observation for a `child-*` node's
     start, with the node execution ID and Dify's start time. Checkpoint 0 confirms that
@@ -1033,6 +1374,117 @@ Helps the registered Manager without re-registration.
 
   - pictures (row 8): each turn's pictures get a placeholder sized from the canvas when
     the turn appears; the image loads from the media route with cache headers.
+- **Details settled on 2026-12-13,** from a code survey after checkpoint 2a. Line
+  numbers above this block were taken before 2a rewrote the worker; where they
+  disagree with the code, the names below hold:
+  - **The settings and Administration.** The Runs form is generated from the stored
+    settings (`BaseSettingsEditor` in `src/components/runs/admin-editors.tsx`), so a
+    new key needs only its schema default in `src/lib/contracts/settings.ts`, its value
+    in `src/lib/server/settings.ts` and its label in `src/lib/admin-labels.ts`. That is
+    what makes the limits changeable without a release (owner, 2026-12-13). All are
+    whole numbers:
+
+    | Setting                   | Default | Range             | Label                                       |
+    | ------------------------- | ------- | ----------------- | ------------------------------------------- |
+    | `runs.imageStepSeconds`   | 300     | 0, or 60 to 1,800 | "Picture step limit (seconds, 0 = off)"     |
+    | `runs.otherStepSeconds`   | 180     | 0, or 60 to 1,800 | "Other step limit (seconds, 0 = off)"       |
+    | `runs.stoppedStepRetries` | 1       | 0 to 3            | "Retries after a stopped step"              |
+    | `runs.stopBreakerPerHour` | 5       | 0 to 100          | "Stopped steps an hour before retries wait" |
+    | `runs.stoppedStepsWarn`   | 5       | 0 to 1,000        | "Stopped steps a day before a warning"      |
+
+    A cleared number field is saved as 0, which here means off; the labels say so. A
+    limit above Dify's own 1,200 s has no effect on staging, and the Runs docs say so.
+
+  - **Read live.** A Run copies `settings.runs` when it starts (`booklets/runs.ts`).
+    The worker does not use that copy for these five: its loop already reads the
+    settings every 2 s and passes them to the job through a getter, so a change in
+    Administration applies to Runs that are already going.
+  - **Which limit applies.** Node IDs cannot tell a picture's Generate from its
+    Prepare; both run through `child-image-executor`. The matched work row decides:
+    `service === "image-executor"` with `operation === "generate"` takes the picture
+    limit, everything else the other limit.
+  - **Where things are.** `cancelRequested` is read in `ai/worker.ts` (the
+    resume gate, the queued-job settle, a responder's parent, the dispatch fence, the
+    stop and the follow guard), `booklets/retry-v2.ts`, `booklets/mcp-tools-v2.ts`
+    (the context's `cancelled` fact and the Run query), `booklets/read-v2.ts`,
+    `booklets/repository-v2.ts` and `runs/capabilities.ts` (Run queries),
+    `runs/service.ts`, `runs/responder.ts`, `runs/provider.ts`, the diagnostics Run
+    view and `src/components/runs/run-ui.tsx`. The queries that require
+    `cancelRequested: false` refuse the Manager's calls after a stop, which is wanted.
+    The existing stop is `provider.stop` on a re-claim in `ai/worker.ts`; Dify's stop
+    API is in `ai/dify.ts`. `recordChildFailure` and the observer's throw for a
+    different outcome are in `booklets/observations-v2.ts`. `patchAiJob` in
+    `ai/jobs.ts` is widened to write `cancelRequested` and `stopReason`.
+  - **The start observation.** `node_started` reaches the provider today only as a
+    stage event without a time, and `nodeObservation` in `ai/node-observation.ts`
+    drops `created_at`. Both gain it, and `tracingForRun` in `runs/provider.ts` passes
+    it too, so a restart restores start times. The observer returns `false` for a
+    start, so that 2a's "outcome recorded" set does not skip the node's finish.
+  - **The work row.** `workV2Schema` is strict. It gains optional `nodeExecutionId`
+    and `nodeStartedAt`, written at the start, and
+    `stop: {reason: "step-limit", stoppedAt, limitSeconds, end?}`, where `end` is the
+    lookup's result. The stop count of a step is the number of rows with the same
+    `actionKey` that carry `stop`. `failureReason` stays free text for the Manager.
+  - **A start older than its dispatch.** There is no dispatch time on the row. It
+    gains `dispatchedAt`, set where the row turns `dispatching`. A start more than
+    30 s before it is ignored; the 30 s covers Dify's clock, which ran about 5 s ahead,
+    and its whole-second times.
+  - **The timer** runs inside `processOneAiJob` while `start()` or `follow()` holds
+    the stream: a 1 s interval and a per-job abort signal joined with the worker's.
+    A stream cut at its 120 s deadline is deferred and followed again, and the stored
+    start time carries the timer over. A limit can only be noticed while a worker
+    follows the job, so with one job at a time and a queue it may fire late; the PR
+    says so.
+  - **The retry and the allowance.** The accepted rule stands: a stopped step is
+    retried only while its retry allowance lasts and its stop count is under
+    `runs.stoppedStepRetries`. Staging's policy gives pictures no retries
+    (`retryDefaults.paidImage` is 0), so there a stopped picture is not retried and
+    shows the message for a step that cannot be tried again. The PR and the stage 1
+    report name this, so the owner can raise the allowance when provisioning.
+  - **Settlement and charging need no change.** A Run Dify reports as stopped settles
+    as cancelled with `terminationEvidence: "provider-stopped"`. Booklet Runs carry no
+    credits of their own, so nothing is charged, and the step counts toward the call
+    limits because usage counts every row that left `registered`.
+  - **Telling the stops apart.** `stopReason: "step-limit"` is the worker's stop;
+    `cancelRequested` without it is the creator's; a failed Run whose failure maps to
+    the timeout message in `runs/provider-errors.ts` is Dify's limit.
+  - **Messages.** There is no enum of finish codes today. The mapping test covers the
+    job `failure` values set in `ai/worker.ts`, the `ProviderFailure` values in
+    `ai/types.ts`, the job statuses, the context's usage reasons
+    (`ai_modes_unavailable`, `manager_turn_bound_reached`,
+    `production_usage_bound_reached`) and every refusal reason of checkpoint 3's
+    exchange. Anything else gets the general message.
+  - **Progress lines.** The `activity` in `conversation()`
+    (`booklets/application.ts`, contract in `application-contract.ts`) gains the
+    operation and, for pictures, the index and the total, which is the number of
+    picture targets of the current stage. Specification and compose operations say
+    "Planning the pictures…"; an operation without a drafted line keeps today's stage
+    text. Locales are `en` and `ar`: `messages/en.json` and `messages/ar.json`, then
+    `node scripts/i18n-client-sections.mjs` and `npm run check:i18n`.
+  - **The lookup.** `runs/dify-console-client.ts` has only the generic `difyJson`.
+    The lookup lists `GET /apps/{appId}/workflow-runs` with `triggered_from=app-run`
+    first and `debugging` second, as `scripts/dify/loop-probe.mjs` does, pages with
+    `last_id` until a run is older than the node start minus 60 s, and reads each
+    candidate's detail. The `callId` is inside the JSON string `inputs.request`. The
+    specialist's app ID comes from the policy's `suite.children[service].appId`.
+    Maintenance runs every 2 s; the lookup throttles itself to once a minute and does
+    not depend on `runs.responsivenessRecording`.
+  - **Tests** need a scripted provider, as in `tests/accounts/ai-worker.test.ts`,
+    because Fake specialists finish at dispatch and have no stream.
+  - **Pictures.** The asset route answers `private, no-store` today. It changes to
+    `private, max-age=31536000, immutable`, because an asset's ID never points to
+    different content.
+  - **Records and docs.** Each new runtime record is added to the event list in
+    `src/lib/diagnostics.ts`, its fields to `log-policy.ts` and `store/runtime.ts`,
+    and its label to `admin-labels.ts`. The daily record and the report gain their
+    fields, with [docs/diagnostics-api.md](../../diagnostics-api.md). The model guide,
+    its JSON example and both diagrams gain the work row's new fields and
+    `aiJobs.stopReason`. [docs/architecture.md](../../architecture.md) gains the
+    worker's step limits.
+  - **Tests to extend:** `tests/accounts/ai-worker.test.ts`, `dify.test.ts`,
+    `dify-tracing.test.ts`, `dify-console.test.ts`, `booklet-mcp.test.ts` (the
+    observer's throw becomes a refusal), `booklet-repositories.test.ts` (admission and
+    the cap), `responsiveness.test.ts` (the daily fields) and the settings defaults.
 - **Boundaries:**
   - page-scoped dictionaries and the RTL rules;
   - the design system and the `build-ui` skill;
@@ -1262,3 +1714,15 @@ All three numbers are settings.
   non-stage event written right after a stage burst takes a time after the burst's
   last stage, and the equivalence test asserts every Run's event order. Next:
   `task/64-cp2b-page`.
+- 2026-12-13, owner decisions and plan revision (branch `task/64-cp2b-page`, before any
+  2b code). The owner decided that targets are goals and that only guards against
+  stuck work stop a Run; kept the step limits at 5 and 3 minutes, changeable in
+  Administration; asked that agents do not stop for context compaction; and runs the
+  remaining checkpoints with Opus agents. Recorded in
+  [Targets and time limits](#targets-and-time-limits), the rules for unattended work
+  and D19. Four read-only code surveys then checked checkpoints 2b, 3, 4, 6 and 7
+  against the code after 2a; their findings are the "Details settled on 2026-12-13"
+  blocks and the rewritten 2b section. No commitment or accepted decision changed.
+  Owner-visible consequence recorded in checkpoint 7: staging's policy gives pictures
+  no retries, so a stopped picture is not retried there. The plan's fingerprint
+  changed with this revision; the handoff holds the new value. Next: checkpoint 2b.

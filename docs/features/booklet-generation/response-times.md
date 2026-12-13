@@ -15,6 +15,10 @@ Status for #64:
   a conversation round that answers a question inside an active Run is judged against
   about 5.4 s typical. Its worst time is reported but is not a target, because Dify's
   resume of the paused Run sets it. The Manager keeps MCP tool nodes (D17 unchanged).
+- **Decided** by the product owner on 2026-12-13: the targets are goals, and no running
+  booklet action is stopped for passing one. Only the guards against stuck work stop a
+  Run: D19's two step limits, kept at 5 and 3 minutes and changeable in Administration,
+  and Dify's own Run limits.
 - **Built so far:** the per-call timing records, the transport probe, and the
   [loop probe](#loop-probe-2026-12-12) with the staging Dify scripts in `scripts/dify/`.
   Checkpoint 1 adds round timing (R9, S10, S11): the book page times each
@@ -151,7 +155,10 @@ Made by the product owner on 2026-12-11, after the review:
   - After 20 s without a visible change the progress line says the step is taking longer
     than usual.
   - A step pauses with the reason shown when one of its specialist calls runs too long:
-    5 minutes for generating a picture, 3 minutes for any other call.
+    5 minutes for generating a picture, 3 minutes for any other call. These two limits
+    guard against stuck work; they are not targets. An administrator can change each in
+    Application settings → Runs without a release, and 0 turns one off (owner,
+    2026-12-13).
   - Timing records are kept 30 days.
   - A deployment restart resumes a run within 30 s.
 - **D20. The targets hold while 3 booklets are active at once on staging.** This sets
