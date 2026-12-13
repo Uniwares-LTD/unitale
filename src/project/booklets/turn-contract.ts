@@ -15,6 +15,8 @@ const option = z.strictObject({ id: optionId, label });
 const prose = z.strictObject({ type: z.literal("prose"), text: body(4000) });
 const question = z.strictObject({
   type: z.literal("question"),
+  // Names the question when a turn asks several; a reply's item cites it.
+  id: optionId.optional(),
   kind: z.enum(["text", "single", "multiple"]),
   prompt: body(500),
   options: z.array(option).max(12),
@@ -80,6 +82,11 @@ export const bookletTurnPartSchema = z.discriminatedUnion("type", [
 ]);
 export type BookletTurnPart = z.infer<typeof bookletTurnPartSchema>;
 const interactive = new Set(["question", "styles", "approval"]);
+/** Questions asked together in one turn (owner decision, 2026-12-13). */
+export const maxTurnQuestions = 4;
+type Question = Extract<BookletTurnPart, { type: "question" }>;
+export const turnQuestions = (turn: { parts: BookletTurnPart[] }) =>
+  turn.parts.filter((p): p is Question => p.type === "question");
 const unique = (values: string[]) => new Set(values).size === values.length;
 
 export const bookletTurnSchema = z
@@ -90,9 +97,13 @@ export const bookletTurnSchema = z
   .superRefine((turn, ctx) => {
     const issue = (message: string) =>
       ctx.addIssue({ code: "custom", message });
-    // One reply answers one thing: exactly one question, style choice or approval.
-    if (turn.parts.filter((p) => interactive.has(p.type)).length !== 1)
-      issue("A turn needs exactly one question, style choice or approval.");
+    // One reply answers one style choice or approval, or up to four independent questions.
+    const asks = turnQuestions(turn);
+    const choices = turn.parts.filter((p) => p.type === "styles" || p.type === "approval").length;
+    if (choices ? choices !== 1 || asks.length : !asks.length || asks.length > maxTurnQuestions)
+      issue("A turn needs exactly one style choice or approval, or 1 to 4 questions.");
+    else if (asks.length > 1 && !(asks.every((q) => q.id) && unique(asks.map((q) => q.id!))))
+      issue("Each question in a turn with several needs its own id.");
     if (turn.parts.filter((p) => p.type === "milestone").length > 1)
       issue("A turn has at most one milestone.");
     for (const part of turn.parts) {
@@ -137,12 +148,22 @@ export function turnReferences(turn: BookletTurn) {
   });
 }
 
+const answer = z.strictObject({
+  version: z.literal(1),
+  kind: z.literal("answer"),
+  choices: z.array(optionId).max(12),
+  text: z.string().trim().max(2000),
+});
 export const bookletReplySchema = z.discriminatedUnion("kind", [
+  answer,
+  // Several questions answered together: one item per question, in turn order.
   z.strictObject({
     version: z.literal(1),
-    kind: z.literal("answer"),
-    choices: z.array(optionId).max(12),
-    text: z.string().trim().max(2000),
+    kind: z.literal("answers"),
+    items: z
+      .array(z.strictObject({ partId: optionId, reply: answer }))
+      .min(2)
+      .max(maxTurnQuestions),
   }),
   z.strictObject({ version: z.literal(1), kind: z.literal("approve"), target }),
   // Feedback is never approval: a change request names its target and text.
@@ -170,7 +191,8 @@ export type ReplyProblem =
   | "offered-only"
   | "type-answer"
   | "choose-one"
-  | "choose-some";
+  | "choose-some"
+  | "answer-each";
 
 // A page-edit's text answers the first new turn of its revision Run that takes
 // free text. A turn that doesn't (a choice, style or approval) is skipped and
@@ -195,6 +217,18 @@ export function checkReply(
   const parsed = bookletReplySchema.safeParse(raw);
   if (!parsed.success) return { ok: false, reason: "unsupported" };
   const reply = parsed.data;
+  const asks = turnQuestions(turn);
+  if (asks.length > 1) {
+    // Every question answered once, in turn order.
+    if (reply.kind !== "answers") return { ok: false, reason: reply.kind === "answer" ? "answer-each" : "answer-question" };
+    if (reply.items.length !== asks.length || reply.items.some((item, i) => item.partId !== asks[i].id))
+      return { ok: false, reason: "answer-each" };
+    for (const [i, item] of reply.items.entries()) {
+      const problem = answerProblem(asks[i], item.reply);
+      if (problem) return { ok: false, reason: problem };
+    }
+    return { ok: true, reply };
+  }
   const part = turn.parts.find(
     (
       p,
@@ -204,30 +238,39 @@ export function checkReply(
     > => interactive.has(p.type),
   )!;
   if (part.type === "approval") {
-    if (reply.kind === "answer")
+    if (reply.kind === "answer" || reply.kind === "answers")
       return { ok: false, reason: "approve-or-change" };
     return sameTarget(reply.target, part.target)
       ? { ok: true, reply }
       : { ok: false, reason: "different-version" };
   }
   if (reply.kind !== "answer") return { ok: false, reason: "answer-question" };
+  const problem = answerProblem(part, reply);
+  return problem ? { ok: false, reason: problem } : { ok: true, reply };
+}
+
+// Why one answer does not fit its question or style choice, or null.
+export function answerProblem(
+  part: Extract<BookletTurnPart, { type: "question" | "styles" }>,
+  reply: z.infer<typeof answer>,
+): ReplyProblem | null {
   const kind = part.type === "styles" ? "single" : part.kind;
   const freeText = part.type === "styles" ? false : part.freeText;
   const offered = new Set(part.options.map((o) => o.id));
   if (!unique(reply.choices) || reply.choices.some((c) => !offered.has(c)))
-    return { ok: false, reason: "offered-only" };
-  if (reply.text && !freeText) return { ok: false, reason: "offered-only" };
+    return "offered-only";
+  if (reply.text && !freeText) return "offered-only";
   if (kind === "text" && (reply.choices.length || !reply.text))
-    return { ok: false, reason: "type-answer" };
+    return "type-answer";
   // One option at most; a typed note may go with it (the Manager reads both).
   if (
     kind === "single" &&
     (reply.choices.length > 1 || (!reply.choices.length && !reply.text))
   )
-    return { ok: false, reason: "choose-one" };
+    return "choose-one";
   if (kind === "multiple" && !reply.choices.length && !reply.text)
-    return { ok: false, reason: "choose-some" };
-  return { ok: true, reply };
+    return "choose-some";
+  return null;
 }
 
 // The raw-v1 response text the native Human Input receives.

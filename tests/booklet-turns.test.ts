@@ -244,3 +244,42 @@ test("a page edit's text waits for a turn that takes free text", () => {
     answer([], "Make the fox orange."),
   );
 });
+
+test("a turn asks up to four independent questions, and one reply answers each in order", () => {
+  const ask = (id: string, kind: "text" | "single" | "multiple" = "single") => ({ ...question(kind), id });
+  for (const count of [1, 2, 3, 4])
+    assert.ok(bookletTurnSchema.safeParse({ version: 1, parts: [{ type: "prose", text: "A few things." },
+      ...Array.from({ length: count }, (_, i) => ask("q" + i))] }).success, String(count));
+  for (const parts of [
+    // Five questions; a question with an approval or a style choice; a missing or duplicate id.
+    Array.from({ length: 5 }, (_, i) => ask("q" + i)),
+    [ask("q1"), { type: "approval", target, subject: "the outline" }],
+    [ask("q1"), { type: "styles", prompt: "Pick one.", options: [
+      { id: "s1", label: "One", target, assetId: "asset-1" }, { id: "s2", label: "Two", target, assetId: "asset-2" }] }],
+    [ask("q1"), question("text")],
+    [ask("q1"), ask("q1", "text")],
+  ])
+    assert.equal(bookletTurnSchema.safeParse({ version: 1, parts }).success, false, JSON.stringify(parts.map((p) => ("id" in p ? p.id : p.type))));
+  const three = turn(ask("who"), ask("where", "text"), ask("what", "multiple"));
+  const answers = (items: [string, unknown][]) =>
+    ({ version: 1, kind: "answers", items: items.map(([partId, reply]) => ({ partId, reply })) });
+  const good = answers([["who", answer(["a"])], ["where", answer([], "By the sea")], ["what", answer(["a", "b"])]]);
+  assert.deepEqual(checkReply(three, good), { ok: true, reply: good });
+  // Every question answered once, in turn order, each by its own rule.
+  assert.deepEqual(checkReply(three, answer(["a"])), { ok: false, reason: "answer-each" });
+  assert.deepEqual(checkReply(three, answers([["who", answer(["a"])], ["where", answer([], "x")]])), { ok: false, reason: "answer-each" });
+  assert.deepEqual(checkReply(three, answers([["where", answer([], "x")], ["who", answer(["a"])], ["what", answer(["a"])]])),
+    { ok: false, reason: "answer-each" });
+  assert.deepEqual(checkReply(three, answers([["who", answer(["a", "b"])], ["where", answer([], "x")], ["what", answer(["a"])]])),
+    { ok: false, reason: "choose-one" });
+  assert.deepEqual(checkReply(three, answers([["who", answer(["a"])], ["where", answer(["a"])], ["what", answer(["a"])]])),
+    { ok: false, reason: "offered-only" });
+  // A single question keeps today's answer reply.
+  assert.deepEqual(checkReply(turn(ask("only")), answers([["only", answer(["a"])], ["only", answer(["b"])]])),
+    { ok: false, reason: "answer-question" });
+  assert.equal(checkReply(turn(ask("only")), answer(["a"])).ok, true);
+  // The reply still fits one raw-v1 response.
+  assert.ok(encodeReply(checkReply(three, good).ok ? good as never : (null as never)).length < 4000);
+  // A page edit's text never answers a batched turn; it waits for one that takes it.
+  assert.equal(heldChangeReply({ text: "Make it shorter.", known: new Set() }, { requestId: "r", turn: three }), null);
+});

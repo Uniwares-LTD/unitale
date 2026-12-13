@@ -69,6 +69,9 @@ function unpack(outputs: ProviderNodeObservation["outputs"]) {
   return resultSchema.safeParse(value);
 }
 
+/** The Manager's decision nodes; the reason row keeps which one ran (commitment 6). */
+export const managerDecideNodes: readonly string[] = ["decide", "decide-strong"];
+
 /** Called only by the native worker observation hook, in its fenced transaction.
  * Retention is independent of current dispatch/entitlement, so late bytes can survive
  * cancellation. It cannot publish revisions, grant retries, or invoke a provider. */
@@ -90,7 +93,8 @@ export async function observeBookletNodeV2(
     job.execution?.workflowId !== job.run.orchestrator.workflowId
   )
     return false;
-  if (node.nodeType === "llm" && node.nodeId === "decide") {
+  // Package 0.4.0 has a fast `decide` and a strong `decide-strong`; revision 29 only `decide`.
+  if (node.nodeType === "llm" && managerDecideNodes.includes(node.nodeId)) {
     if (!["succeeded", "failed", "exception"].includes(node.status))
       return false;
     const identity = {

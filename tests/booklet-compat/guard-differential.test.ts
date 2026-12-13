@@ -197,7 +197,23 @@ export const intendedDifferences = [
   { what: "read_document, record_evidence, lease, sources, transfer and recall have no exchange action; the context carries their facts", why: "merged action" },
   { what: "record_assessment runs inside the review chain, not as a Manager action", why: "merged action (commitment 2)" },
   { what: "The text of a malformed-request refusal names the JavaScript error, not the Python one", why: "port" },
+  { what: "A turn may ask 1 to 4 questions instead of exactly one interaction; a style choice or approval still stands alone", why: "owner decision, 2026-12-13" },
 ] as const;
+
+test("batched questions: with the exchange's options, a turn asks up to four questions", () => {
+  const ask = (id: string) => ({ type: "question", id, kind: "text", prompt: "Who?", options: [], freeText: true });
+  const approval = { type: "approval", target: { artifactId: "a", revisionId: "r", contentHash: "0".repeat(64) }, subject: "it" };
+  const batched = (parts: unknown[]) => withGuardOptions({ batchedQuestions: true }, () => guardMain(context(), decision("request_human", human(parts))));
+  // Revision 29 refuses two questions; the exchange asks them together.
+  assert.equal(guardMain(context(), decision("request_human", human([ask("a"), ask("b")]))).action, "rejected");
+  for (const count of [1, 2, 4])
+    assert.equal(batched(Array.from({ length: count }, (_, i) => ask("q" + i))).action, "request_human", String(count));
+  for (const parts of [Array.from({ length: 5 }, (_, i) => ask("q" + i)), [ask("a"), approval], [approval, approval]]) {
+    const step = batched(parts);
+    assert.equal(step.action, "rejected");
+    assert.match(step.reason, /exactly one styles or approval part, or 1 to 4 question parts/);
+  }
+});
 
 test("D5: with the exchange's options, Generate goes on without a request review", () => {
   const prepared: any = { callId: "prepare-1", prompt: "a lantern" };

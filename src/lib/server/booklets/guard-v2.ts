@@ -203,6 +203,8 @@ function hasPrivate(v: unknown): boolean {
 export type GuardOptions = {
   /** D5: Generate no longer needs a passing review of its prepared request. */
   generateNeedsPreflight?: boolean;
+  /** Owner decision 2026-12-13: a turn may ask 1 to 4 questions instead of one interaction. */
+  batchedQuestions?: boolean;
 };
 let options: GuardOptions = {};
 export function withGuardOptions<T>(value: GuardOptions, run: () => T): T {
@@ -323,9 +325,16 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
   if (action === "request_human") {
     const turn = get(request, "turn");
     const parts = isObj(turn) ? get(turn, "parts") : null;
+    const count = (types: string[]) => Array.isArray(parts) ? parts.filter((part: Obj) => isObj(part) && types.includes(get(part, "type"))).length : 0;
+    const questions = count(["question"]), choices = count(["styles", "approval"]);
+    const fits = options.batchedQuestions
+      ? (choices === 1 && questions === 0) || (choices === 0 && questions >= 1 && questions <= 4)
+      : questions + choices === 1;
     if (!Array.isArray(parts) || !isInt(get(turn, "version")) || typeof turn.version === "boolean" || turn.version !== 1 ||
-      !parts.every(isObj) || parts.filter((part: Obj) => ["question", "styles", "approval"].includes(get(part, "type"))).length !== 1)
-      throw new GuardReject("Human Input requires turn {version:1, parts:[...]} with exactly one question, styles or approval part.");
+      !parts.every(isObj) || !fits)
+      throw new GuardReject(options.batchedQuestions
+        ? "Human Input requires turn {version:1, parts:[...]} with exactly one styles or approval part, or 1 to 4 question parts."
+        : "Human Input requires turn {version:1, parts:[...]} with exactly one question, styles or approval part.");
     if (canonical(get(request, "presentation")) !== canonical({ version: 1, cards: [] }))
       throw new GuardReject('request_human.presentation must be exactly {"version":1,"cards":[]}: the app derives conversational fallback cards.');
   }
@@ -558,7 +567,10 @@ export function consumeSuccess(checkpoint: Obj, action: string, request: Obj, re
     // Keep the small interaction available while later reads replace lastResult.
     const interaction = (get(get(request, "turn") || {}, "parts", []) as Obj[])
       .find((part) => ["question", "styles", "approval"].includes(get(part, "type"))) ?? null;
-    state.humanInteraction = interaction ? { requestId: result.requestId, part: interaction } : null;
+    // Questions asked together: the first stays `part`, as revision 29 keeps it; all are listed.
+    const questions = (get(get(request, "turn") || {}, "parts", []) as Obj[]).filter((part) => get(part, "type") === "question");
+    state.humanInteraction = interaction
+      ? { requestId: result.requestId, part: interaction, ...(questions.length > 1 ? { questions } : {}) } : null;
   }
   const r = request;
   const ref = get(r, "callId") || get(get(r, "childRequest") || {}, "callId") || get(result, "revisionId") ||

@@ -133,7 +133,8 @@ function turnFallbackCards(turn: BookletTurn) {
     if (part.type === "image") lines.push(part.alt);
     if (part.type === "approval") lines.push(`Approve ${part.subject}, or describe the changes you want.`);
     if (part.type === "question" || part.type === "styles")
-      cards.push({ id: "turn-question", content: { type: "question", version: 1, data: {
+      // Questions asked together keep unique card IDs; a single question's stays "turn-question".
+      cards.push({ id: cards.length ? "turn-question-" + (cards.length + 1) : "turn-question", content: { type: "question", version: 1, data: {
         kind: part.type === "styles" ? "single" : part.kind, title: part.prompt, explanation: "",
         options: part.options.map((o) => ({ id: o.id, label: o.label })),
       } } });

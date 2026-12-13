@@ -37,11 +37,15 @@ test("the Manager registers with no browser inputs, as booklet Runs send none", 
 test("the Manager cannot choose a lease step; writes carry their own fence", () => {
   const { graph } = suiteFixture();
   const node = (id: string) => graph.nodes.find((n) => n.id === id)!.data as Record<string, any>;
-  const actions: string[] = node("decide").structured_output.schema.properties.action.enum;
+  // Package 0.4.0: the app's exchange actions are the prompt's list; neither offers a lease.
+  const prompt = node("decide").prompt_template[0].text as string;
+  const actions = prompt.match(/^Allowed actions: (.*)$/m)![1].split(", ");
   assert.ok(actions.includes("request_human") && !actions.includes("lease"));
-  assert.match(node("guard").code, /^ACTIONS = \[(?![^\]]*"lease")[^\]]*\]$/m);
-  const prompt = JSON.stringify(node("decide").prompt_template);
-  assert.doesNotMatch(prompt, /Reacquire short leases|Allowed actions:[^\n]*\blease\b/);
+  assert.doesNotMatch(prompt, /Reacquire short leases|\blease\b \{/);
+  // Revision 29's guard, still registered until the switch, refuses one too.
+  const rev29 = parseYaml(readFileSync("tests/booklet-compat/fixtures/manager-rev29.yaml", "utf8")).workflow.graph.nodes
+    .find((n: { id: string }) => n.id === "guard").data;
+  assert.match(rev29.code, /^ACTIONS = \[(?![^\]]*"lease")[^\]]*\]$/m);
   refused(() => runNativeCode("manager", "guard", { context: "{}", decision: {
     action: "lease", request_json: JSON.stringify({ action: "acquire", fence: 0 }), reason: "test" } }),
     /Unsupported (Manager )?action/);

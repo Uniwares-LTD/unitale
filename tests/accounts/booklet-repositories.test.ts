@@ -871,10 +871,14 @@ test("booklet repositories preserve embedded identities and transactional bounda
           await observe(reason);
           await observe(reason);
           await observe({ ...reason, retryIndex: null });
+          // Package 0.4.0's strong node counts as a decision too, under its own node ID (commitment 6).
+          await observe({ ...reason, id: "manager-reason-strong", nodeId: "decide-strong" });
+          assert.equal((await f.db.collection("bookletWork").findOne({ productionId: p._id, service: "manager",
+            "resultObservation.executionId": "manager-reason-strong" }))?.resultObservation?.nodeId, "decide-strong");
           const after = await repo.getProduction(p._id);
           assert.equal(after.version, before.version);
           const measured = await bookletWorkUsageV2(f.db, after);
-          assert.equal(measured.managerTurns, counts.managerTurns + 1);
+          assert.equal(measured.managerTurns, counts.managerTurns + 2);
           assert.equal(measured.paidLlm, counts.paidLlm);
           assert.equal(after.fenceCounter, before.fenceCounter);
           const stored = await f.db.collection("bookletWork").findOne({ ownerId: actor.uid, productionId: p._id, service: "manager" });
@@ -893,11 +897,22 @@ test("booklet repositories preserve embedded identities and transactional bounda
           const reconciled = await bookletWorkUsageV2(f.db, await repo.getProduction(p._id));
           assert.equal(reconciled.unresolved, measured.unresolved);
           assert.equal(reconciled.managerTurns, measured.managerTurns + 1);
+          // The readback finds a strong decision under its own node ID.
+          await observe({ ...reason, id: "manager-strong-failed", nodeId: "decide-strong", status: "failed", outputs: null });
+          const strongFailed = await f.db.collection("bookletWork").findOne({ ownerId: actor.uid, productionId: p._id,
+            "resultObservation.executionId": "manager-strong-failed" });
+          const strongRecovered = await reconcileBookletWorkV2(f.db, actor, p._id, strongFailed!.callId, AbortSignal.timeout(5000), {
+            execution: async () => ({ kind: "ok", value: execution }),
+            trace: async () => [{ type: "node-observation", node: { ...reason, id: "manager-strong-failed", nodeId: "decide", status: "succeeded" } },
+              { type: "node-observation", node: { ...reason, id: "manager-strong-failed", nodeId: "decide-strong", status: "succeeded" } }],
+          });
+          assert.equal(strongRecovered.status, "succeeded");
+          assert.equal((await f.db.collection("bookletWork").findOne({ _id: strongFailed!._id }))!.resultObservation.nodeId, "decide-strong");
           await observe({ ...reason, id: "manager-large", outputs: { values: Array(400000).fill(0) } });
           const oversized = await f.db.collection("bookletWork").findOne({ ownerId: actor.uid, productionId: p._id, "resultObservation.executionId": "manager-large" });
           assert.equal(oversized!.resultPayload, undefined);
           assert.ok(BSON.calculateObjectSize(oversized!) < 4 * 1024 * 1024);
-          assert.equal((await bookletWorkUsageV2(f.db, await repo.getProduction(p._id))).managerTurns, reconciled.managerTurns + 1);
+          assert.equal((await bookletWorkUsageV2(f.db, await repo.getProduction(p._id))).managerTurns, reconciled.managerTurns + 2);
           await observe({ ...reason, id: "manager-truncated", outputsTruncated: true });
           const partial = await f.db.collection("bookletWork").findOne({ ownerId: actor.uid, productionId: p._id, "resultObservation.executionId": "manager-truncated" });
           assert.equal(partial!.resultPayload, undefined);

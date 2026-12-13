@@ -48,6 +48,8 @@ import {
   type BookletReply,
   type BookletTurn,
   type ReplyProblem,
+  answerProblem,
+  turnQuestions,
 } from "../turn-contract";
 import {
   ReplyText,
@@ -956,7 +958,13 @@ function ReplyDock({
   );
   const [attempt, setAttempt] = useState<BookletReply | null>(null);
   const [focused, setFocused] = useState(false);
-  const interaction = turn ? interactionOf(turn.turn) : null;
+  // Questions asked together show one after another; the answers stay here,
+  // with Back, until the last one is sent as one reply. Leaving sends nothing.
+  const asks = turn ? turnQuestions(turn.turn) : [];
+  const batched = asks.length > 1;
+  const [step, setStep] = useState(0);
+  const [answered, setAnswered] = useState<{ choices: string[]; text: string }[]>([]);
+  const interaction = turn ? (batched ? asks[step] : interactionOf(turn.turn)) : null;
   const approval = interaction?.type === "approval" ? interaction : null;
   const multiple =
     interaction?.type === "question" && interaction.kind === "multiple";
@@ -1032,8 +1040,39 @@ function ReplyDock({
         });
       return;
     }
-    if (text || choices.length)
-      void submit({ version: 1, kind: "answer", choices, text });
+    if (!text && !choices.length) return;
+    if (batched) {
+      const current = { choices, text };
+      const unfit = answerProblem(asks[step], { version: 1, kind: "answer", ...current });
+      if (unfit) return setProblem(unfit);
+      setProblem(null);
+      const kept = [...answered.slice(0, step), current, ...answered.slice(step + 1)];
+      if (step < asks.length - 1) return goTo(step + 1, kept);
+      setAnswered(kept);
+      void submit({
+        version: 1,
+        kind: "answers",
+        items: asks.map((ask, i) => ({
+          partId: ask.id!,
+          reply: { version: 1, kind: "answer", ...kept[i] },
+        })),
+      });
+      return;
+    }
+    void submit({ version: 1, kind: "answer", choices, text });
+  }
+  function goTo(next: number, kept: { choices: string[]; text: string }[]) {
+    setAnswered(kept);
+    setStep(next);
+    setChoices(kept[next]?.choices ?? []);
+    setDraft(kept[next]?.text ?? "");
+    setProblem(null);
+  }
+  function back() {
+    if (step === 0) return;
+    const kept = [...answered];
+    kept[step] = { choices, text: draftText.trim() };
+    goTo(step - 1, kept);
   }
   function updateDraft(value: string) {
     if (!approval) return setDraft(value);
@@ -1056,6 +1095,8 @@ function ReplyDock({
     "type-answer": t("ma9c0a994cdc4"),
     "choose-one": t("m336bcb612c43"),
     "choose-some": t("m9e271cb8532b"),
+    // Each question shows on its own, so this reads as the same request.
+    "answer-each": t("mb6d8d9d82129"),
     failed: t("m256c277e5562"),
     changed: t("mad9d3e727b8e"),
     unknown: t("m92ef50192b46"),
@@ -1068,6 +1109,27 @@ function ReplyDock({
 
   return (
     <ConversationDock>
+      {batched && (
+        <div className="flex min-h-(--control-touch-sm) items-center justify-between gap-2">
+          <p className="text-caption text-muted-foreground" aria-live="polite">
+            {t("mc2ac24c71401", {
+              current: String(step + 1),
+              total: String(asks.length),
+            })}
+          </p>
+          {step > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={!answerable}
+              onClick={back}
+            >
+              {t("m76900f1bfd16")}
+            </Button>
+          )}
+        </div>
+      )}
       {interaction && interaction.type !== "approval" && (
         <ChoiceGroup
           legendId="book-question"

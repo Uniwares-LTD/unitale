@@ -229,7 +229,7 @@ test("Manager terminal view uses the Run contract without exposing domain eviden
     () => run("manager", "finish", { result: "[]", done: true }),
     /outcome object/,
   );
-  const end = apps.manager.workflow.graph.nodes.find(
+  const end = managerRev29.workflow.graph.nodes.find(
     (node: any) => node.id === "end",
   );
   assert.deepEqual(
@@ -291,7 +291,7 @@ test("Manager action branches use the fence confirmed by the pre-action checkpoi
   const lease = run("manager", "saved", { ...args, action: "lease", request: JSON.stringify({ action: "acquire" }) });
   assert.deepEqual(JSON.parse(lease.request), { action: "acquire", fence: 8 });
   assert.throws(() => run("manager", "saved", { ...args, context: JSON.stringify({ ...c, checkpointVersion: 0 }), raw: [{ result: { checkpointVersion: true, fence: 8 } }] }), /not durably/);
-  const nodes = apps.manager.workflow.graph.nodes;
+  const nodes = managerRev29.workflow.graph.nodes;
   const branches = nodes.filter((node: any) => node.id.startsWith("app-"));
   assert.equal(branches.length, 14);
   for (const node of branches)
@@ -300,7 +300,7 @@ test("Manager action branches use the fence confirmed by the pre-action checkpoi
   assert.deepEqual(nodes.find((node: any) => node.id === "before").data.tool_parameters.request.value, ["guard", "checkpoint"]);
 });
 test("Manager private Start is recognized by existing Run capability inspection", () => {
-  const nodes = apps.manager.workflow.graph.nodes;
+  const nodes = managerRev29.workflow.graph.nodes;
   // Isolate actual exported nodes: other planned tools are not registered yet.
   // This proves private-input compatibility, not full candidate registration.
   const graph = { nodes: ["start", "app-save_revision", "end"].map(id => nodes.find((node: any) => node.id === id)) };
@@ -438,19 +438,19 @@ test("seven readable native candidates preserve private bindings and disable nod
     }
   }
   // Dify aborts a Run at 500 node executions, mid-write. The loop bound ends it cleanly first (#64).
+  // Package 0.4.0: an iteration ends at any `store*` assigner; the loop start runs every iteration.
   const graph = apps.manager.workflow.graph;
   const inLoop = new Set(graph.nodes.filter((n: any) => n.data.isInLoop).map((n: any) => n.id));
-  // Longest path from a node to the end of a turn that repeats (`store`); -Infinity when it cannot reach it.
-  const longest = (id: string): number => id === "store" ? 1 :
-    1 + Math.max(-Infinity, ...graph.edges.filter((e: any) => e.source === id && inLoop.has(e.target)).map((e: any) => longest(e.target)));
-  const perTurn = longest("turn") - 1; // the loop start runs once
-  const outside = graph.nodes.filter((n: any) => !n.data.isInLoop).length + 1;
+  const longest = (id: string, seen: string[] = []): number => id.startsWith("store") ? 1 : seen.includes(id) ? -Infinity :
+    1 + Math.max(-Infinity, ...graph.edges.filter((e: any) => e.source === id && inLoop.has(e.target))
+      .map((e: any) => longest(e.target, [...seen, id])));
+  const perIteration = longest("turn");
   const turns = graph.nodes.find((n: any) => n.data.type === "loop").data.loop_count;
-  assert.equal(perTurn, 24); // a specialist dispatch (23 nodes), counted as if it could also ask the creator
-  assert.equal(turns, 20);
-  // Two spare steps cover a last turn that ends through a timeout branch instead of `store`.
-  assert.ok(perTurn * turns + outside + 2 <= 501, `${perTurn} nodes x ${turns} turns + ${outside} must stay within Dify's 500 steps`);
-  assert.ok(perTurn * (turns + 1) + outside > 500, "the bound is as large as the step limit allows");
+  // The Ask branch: turn, exchange, route, human, model, decide, store.
+  assert.equal(perIteration, 7);
+  // The plan: the smaller of staging's LOOP_NODE_MAX_COUNT (100) and 499 over the longest iteration.
+  assert.equal(turns, Math.min(100, Math.floor(499 / perIteration)));
+  assert.ok(perIteration * turns <= 499);
 });
 
 test("native retry wait binds only a registered call and leaves retry authority in the application", () => {
@@ -465,7 +465,7 @@ test("native retry wait binds only a registered call and leaves retry authority 
   rejected(() => guard("wait", { callId: "foreign" }, c), /owned registered retry/);
   c.work[0].status = "unknown";
   rejected(() => guard("wait", { callId: r.callId }, c), /owned registered retry/);
-  const graph = apps.manager.workflow.graph;
+  const graph = managerRev29.workflow.graph;
   const node = graph.nodes.find((node: any) => node.id === "retry-wait");
   assert.equal(node.data.type, "human-input");
   assert.match(node.data.form_content, /guard.waitForm/);
@@ -474,7 +474,7 @@ test("native retry wait binds only a registered call and leaves retry authority 
 });
 
 test("native failure branches stop deterministically without another reasoning call or implicit retry", () => {
-  const graph = apps.manager.workflow.graph;
+  const graph = managerRev29.workflow.graph;
   for (const node of graph.nodes.filter((node: any) => ["tool", "llm"].includes(node.data.type))) {
     assert.equal(node.data.retry_config.retry_enabled, false);
     // A specialist that ends without a result gets its own readable outcome.
@@ -931,7 +931,7 @@ test("the workflow registers new specialist work and dispatches the app-complete
   }).carry, "");
 
   // Wiring: can-reason sends a carried call to `carried`; both it and `decide` feed `guard`.
-  const graph = apps.manager.workflow.graph;
+  const graph = managerRev29.workflow.graph;
   const to = (source: string, handle = "source") =>
     graph.edges.filter((e: any) => e.source === source && e.sourceHandle === handle).map((e: any) => e.target);
   const node = (id: string) => graph.nodes.find((n: any) => n.id === id).data;
@@ -1276,7 +1276,7 @@ test("Human Input uses the actual correlated presentation and cannot fabricate o
   assert.ok(Buffer.byteLength(retained.checkpoint) < 1024);
   assert.deepEqual(JSON.parse(retained.checkpoint).state.lastResult.document,
     { kind: "human_response", id: "human-1" });
-  const human = apps.manager.workflow.graph.nodes.find(
+  const human = managerRev29.workflow.graph.nodes.find(
     (n: any) => n.id === "human",
   );
   assert.ok(human.data.form_content.includes("{{#consume.form#}}"));
@@ -1306,7 +1306,7 @@ test("Manager sends a typed turn through the checkpoint fence and renders the re
     presentation: { version: 1, cards: [] },
     fence: 7,
   };
-  const tool = apps.manager.workflow.graph.nodes.find(
+  const tool = managerRev29.workflow.graph.nodes.find(
     (node: any) => node.id === "app-request_human",
   );
   assert.deepEqual(tool.data.tool_parameters.request.value, [
@@ -1518,7 +1518,7 @@ test("Manager keeps the owner's answer in view while it reads another document",
   ])
     assert.deepEqual(state.humanInteraction, asked);
   assert.match(
-    apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data
+    managerRev29.workflow.graph.nodes.find((n: any) => n.id === "decide").data
       .prompt_template[0].text,
     /humanInteraction\.response is present, that interaction is answered/,
   );
@@ -1866,7 +1866,7 @@ test("an app refusal that Dify hides reaches the model, and an unchanged repeat 
   });
   assert.equal(unasked.form, "");
   assert.equal(JSON.parse(unasked.checkpoint).state.lastResult.refused, true);
-  assert.deepEqual(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "wait-or-repeat").data.cases[0].conditions.map((x: any) => [x.variable_selector.join("."), x.comparison_operator]),
+  assert.deepEqual(managerRev29.workflow.graph.nodes.find((n: any) => n.id === "wait-or-repeat").data.cases[0].conditions.map((x: any) => [x.variable_selector.join("."), x.comparison_operator]),
     [["guard.action", "is"], ["consume.form", "not empty"]]);
   // When the app names its reason, the note passes it on (#64, run ff8c0300).
   const reasoned = run("manager", "consume", {
@@ -1874,7 +1874,7 @@ test("an app refusal that Dify hides reaches the model, and an unchanged repeat 
     action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
   });
   assert.match(JSON.parse(reasoned.checkpoint).state.lastResult.note, /refused this index request: Child subject escapes the registered artifact scope\./);
-  const graph = apps.manager.workflow.graph;
+  const graph = managerRev29.workflow.graph;
   // consume reads the text of the app tool that ran, by action name; other turns' texts are ignored (#64).
   assert.deepEqual(graph.edges.filter((e: any) => e.source === "action-result").map((e: any) => e.target), ["after-context"]);
   const consumeNode = graph.nodes.find((n: any) => n.id === "consume").data;
@@ -1891,7 +1891,7 @@ test("an app refusal that Dify hides reaches the model, and an unchanged repeat 
     raw: [{ data: [], error: "x" }], action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
   }));
   // The prompt states the index argument shape the app validates.
-  const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
+  const prompt = JSON.stringify(managerRev29.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
   assert.match(prompt, /index \{subjects:\[\{id,kind,label,pageRole\}\],artifacts:\[\{subjectId,artifactId,kind\}\],fence\}/);
   assert.match(prompt, /Item targetId\/targetIds name subject IDs, never artifact IDs/);
 });
@@ -1951,7 +1951,7 @@ test("refusals survive reads, and a request refused twice pauses instead of loop
   const loopPause = guard("read_document", { kind: "production", id: "p1" }, looping);
   assert.equal(loopPause.action, "pause");
   assert.deepEqual(JSON.parse(loopPause.checkpoint).state.refusals, []);
-  const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
+  const prompt = JSON.stringify(managerRev29.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
   assert.match(prompt, /Index only what is missing/);
   assert.match(prompt, /checkpoint\.refusals lists requests the app refused/);
 });
@@ -2025,7 +2025,7 @@ test("an unchanged re-read is marked, and a third identical read pauses instead 
   assert.equal(paged.checkpoint.lastResult.unchanged, true);
   assert.equal(guard("read_document", { kind: "work", id: "w" }, paged).action, "read_document");
   // The prompt says answers never rewrite the brief.
-  const prompt = JSON.stringify(apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
+  const prompt = JSON.stringify(managerRev29.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
   assert.match(prompt, /Answers never rewrite the stored brief/);
 });
 
@@ -2057,7 +2057,7 @@ test("a model mistake becomes a note for the model, and repeated refusals pause 
   assert.equal(pending.action, "rejected");
   const node = run("manager", "rejected", { reason: first.reason });
   assert.deepEqual(node.json, [{ data: [] }]);
-  const graph = apps.manager.workflow.graph;
+  const graph = managerRev29.workflow.graph;
   const targets = (source: string, handle: string) => graph.edges.filter((e: any) => e.source === source && e.sourceHandle === handle).map((e: any) => e.target);
   assert.deepEqual(targets("route", "rejected"), ["rejected"]);
   assert.deepEqual(targets("rejected", "source"), ["action-result"]);
@@ -2182,7 +2182,7 @@ test("the checkpoint keeps the last document, a journal and an idle count; an in
 });
 
 test("the Manager offers only actions it can perform, by reference, and refreshes with a brief context", () => {
-  const node = (id: string) => apps.manager.workflow.graph.nodes.find((n: any) => n.id === id).data;
+  const node = (id: string) => managerRev29.workflow.graph.nodes.find((n: any) => n.id === id).data;
   const offered = node("decide").structured_output.schema.properties.action.enum;
   for (const hidden of ["transfer", "sources", "record_evidence", "lease"]) assert.ok(!offered.includes(hidden), hidden);
   assert.deepEqual(JSON.parse(node("guard").code.match(/^ACTIONS = (\[.*\])$/m)![1]), offered);
@@ -2213,4 +2213,119 @@ test("the Manager offers only actions it can perform, by reference, and refreshe
   assert.equal(JSON.parse(consumed.checkpoint).state.lastResult.document.id, r.callId);
   // The turn-start context still must be complete.
   assert.throws(() => run("manager", "facts", { raw: [{ result: brief }], execution_ready: "true" }), /Authoritative context incomplete/);
+});
+
+test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
+  const graph = apps.manager.workflow.graph;
+  const node = (id: string) => graph.nodes.find((n: any) => n.id === id)?.data;
+  const to = (source: string, handle = "source") =>
+    graph.edges.filter((e: any) => e.source === source && e.sourceHandle === handle).map((e: any) => e.target).sort();
+  const loop = node("actions");
+  assert.deepEqual(loop.loop_variables.map((v: any) => [v.label, v.var_type, v.value]), [
+    ["done", "boolean", false],
+    ["result", "string", JSON.stringify({ status: "partial", reason: "action_bound_reached", code: "step_budget" })],
+    ["carry", "string", "{}"], ["decision", "string", ""], ["reason", "string", ""],
+  ]);
+  // No code node runs inside the loop; finish stays outside with today's outputs.
+  assert.deepEqual(graph.nodes.filter((n: any) => n.data.type === "code").map((n: any) => n.id), ["finish"]);
+  assert.equal(node("finish").code, code("manager", "finish"));
+  assert.deepEqual(to("actions"), ["finish"]);
+  // The exchange: the carry the previous reply authored, the decision beside it, the gate and the Run context.
+  const exchange = node("exchange");
+  assert.equal(exchange.tool_name, "booklet_exchange_v2");
+  assert.equal(exchange.error_strategy, undefined);
+  assert.deepEqual(exchange.tool_parameters, {
+    request: { type: "variable", value: ["actions", "carry"] },
+    decision: { type: "variable", value: ["actions", "decision"] },
+    reason: { type: "variable", value: ["actions", "reason"] },
+    executionReady: { type: "variable", value: ["env", "execution_ready"] },
+    runContext: { type: "variable", value: ["start", "context"] },
+  });
+  assert.deepEqual(to("turn"), ["exchange"]);
+  assert.deepEqual(to("exchange"), ["route"]);
+  // Every next the exchange can reply has an edge; anything else stops as uncertain.
+  const nexts = ["decide", "decide-strong", "child:story-planner", "child:manuscript", "child:art-director", "child:page-composer",
+    "child:image-executor", "child:quality-reviewer", "ask", "wait", "pause", "finish"];
+  assert.deepEqual(node("route").cases.map((c: any) => c.conditions.map((x: any) => [x.variable_selector.join("."), x.value])),
+    nexts.map((next) => [["exchange.next", next]]));
+  const branch = (next: string) => to("route", node("route").cases.find((c: any) => c.conditions[0].value === next).case_id);
+  assert.deepEqual(nexts.map(branch), [["decide"], ["decide-strong"], ...nexts.slice(2, 8).map((n) => ["child-" + n.slice(6)]),
+    ["human"], ["retry-wait"], ["stop"], ["stop"]]);
+  assert.deepEqual(to("route", "false"), ["uncertain"]);
+  // Ask: the answer resumes into the model choice the exchange named, then a decision.
+  assert.equal(node("human").form_content, "{{#exchange.form#}}\n{{#$output.response#}}");
+  assert.deepEqual(to("human", "continue"), ["model"]);
+  assert.deepEqual(node("model").cases[0].conditions.map((x: any) => [x.variable_selector.join("."), x.value]), [["exchange.model", "fast"]]);
+  assert.deepEqual([to("model", "fast"), to("model", "false")], [["decide"], ["decide-strong"]]);
+  // The two decide nodes are identical except for the model and the title.
+  const strip = (data: any) => ({ ...data, model: undefined, title: undefined });
+  assert.deepEqual(strip(node("decide")), strip(node("decide-strong")));
+  assert.deepEqual(node("decide-strong").model, managerRev29.workflow.graph.nodes.find((n: any) => n.id === "decide").data.model);
+  // The creator's reply reaches decide through its context slot, which is empty when no question ran.
+  assert.deepEqual(node("decide").context, { enabled: true, variable_selector: ["human", "response"] });
+  assert.match(node("decide").prompt_template[1].text, /\{\{#exchange\.context#\}\}[\s\S]*\{\{#context#\}\}/);
+  assert.deepEqual(Object.keys(node("decide").structured_output.schema.properties), ["actions_json", "reason"]);
+  // Each branch has its own store, reading only nodes that ran in it; model text never enters a template.
+  const items = (id: string) => node(id).items.map((i: any) => [i.variable_selector[1], i.input_type, i.value]);
+  for (const id of ["decide", "decide-strong"]) {
+    const store = id === "decide" ? "store" : "store-strong";
+    assert.deepEqual(to(id), [store]);
+    assert.deepEqual(to(id, "fail-branch"), ["uncertain"]);
+    assert.deepEqual(items(store), [["decision", "variable", [id, "structured_output", "actions_json"]],
+      ["reason", "variable", [id, "structured_output", "reason"]], ["carry", "variable", ["exchange", "carry"]]]);
+  }
+  for (const service of nexts.slice(2, 8).map((n) => n.slice(6))) {
+    const child = node("child-" + service);
+    assert.deepEqual(child.tool_parameters, { request: { type: "variable", value: ["exchange", "request"] },
+      references: { type: "variable", value: ["exchange", "files"] } });
+    assert.deepEqual([to("child-" + service), to("child-" + service, "fail-branch")], [["store-child"], ["specialist-failed"]]);
+  }
+  for (const store of ["store-child", "store-wait"])
+    assert.deepEqual(items(store), [["decision", "constant", ""], ["reason", "constant", ""], ["carry", "variable", ["exchange", "carry"]]]);
+  // Wait: the form text stays the guard's "Booklet retry wait" line, from the exchange.
+  assert.equal(node("retry-wait").form_content, "{{#exchange.waitForm#}}\n{{#$output.response#}}");
+  assert.deepEqual([to("retry-wait", "continue"), to("retry-wait", "__timeout"), to("human", "__timeout")], [["store-wait"], ["uncertain"], ["uncertain"]]);
+  // Pause and finish end the loop with the exchange's outcome; failures with revision 29's.
+  assert.deepEqual(items("stop"), [["done", "constant", true], ["result", "variable", ["exchange", "result"]]]);
+  for (const [id, old] of [["uncertain", "uncertain"], ["specialist-failed", "specialist-failed"]]) {
+    const expected = run("manager", old, {});
+    // finish parses and re-serializes the outcome, so only its value must match revision 29's.
+    assert.deepEqual(items(id).map(([key, type]: any) => [key, type]), [["done", "constant"], ["result", "constant"]]);
+    assert.deepEqual([node(id).items[0].value, JSON.parse(node(id).items[1].value)], [true, JSON.parse(expected.result)]);
+    assert.equal(parseResult(run("manager", "finish", { result: expected.result, done: true })).outcome, "partial");
+  }
+  for (const end of ["stop", "uncertain", "specialist-failed", "store", "store-strong", "store-child", "store-wait"]) assert.deepEqual(to(end), []);
+  // The private Run context enters only the exchange's runContext.
+  const inspected = inspectDifyWorkflow({ nodes: ["start", "exchange", "end"].map((id) => graph.nodes.find((n: any) => n.id === id)) }, "raw-v1");
+  assert.equal(inspected.contextInput, true);
+  assert.deepEqual(inspected.privateTools, ["booklet_exchange_v2"]);
+});
+
+test("package 0.4.0's prompt: several actions, the final marker, batched questions, and the app's action list", () => {
+  const prompt = apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template[0].text as string;
+  const exchange = readFileSync("src/lib/server/booklets/exchange-v2.ts", "utf8");
+  const actions = JSON.parse("[" + exchange.match(/export const exchangeActions = \[([^\]]*)\]/)![1].replace(/,\s*$/, "") + "]");
+  // The prompt, its action list and the app's accepted actions stay identical (commitment 1).
+  assert.deepEqual(prompt.match(/^Allowed actions: (.*)$/m)![1].split(", "), actions);
+  for (const rule of [
+    "Return actions_json, a JSON list of 1 to 8 action objects",
+    "A service, request_human, wait or pause action ends the decision: put at most one of them, and only last.",
+    'A service action carries "final": true or false.',
+    "A picture is one decision: choose image-executor prepare with final true",
+    "A turn holds either exactly one styles or approval part, or 1 to 4 question parts.",
+    "Ask at most 4 together, and never together with an approval or a style choice",
+    '{version:1,kind:"answers",items:[{partId,reply}]}',
+    "A late reply (late:true) is text the creator sent on Continue",
+    "humanInteraction.response is present, that interaction is answered",
+    "Answers never rewrite the stored brief",
+    "Index only what is missing",
+    "checkpoint.refusals lists requests the app refused",
+    "Item targetId/targetIds name subject IDs, never artifact IDs",
+    "then adds the context.sources tuples of what it was made from",
+    'constraints {"attempt":2} (the app refuses an identical repeat)',
+  ]) assert.ok(prompt.includes(rule), rule);
+  // Gone with the separate turns: reads, begin_work, record_assessment, fences and request_json.
+  assert.doesNotMatch(prompt, /read_document|begin_work|record_assessment \{|request_json|,fence\}|integration-handoff|executionLocator/);
+  // Every decision pays for this text; it may not grow past revision 29's.
+  assert.ok(prompt.length <= 17385, prompt.length + " characters");
 });

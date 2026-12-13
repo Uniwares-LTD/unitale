@@ -14,7 +14,7 @@ import { fingerprint } from "../foundation/canonical";
 import { retainEvidence } from "../execution/measurements";
 import { bootstrapSettings } from "../settings";
 import { baseSettingsSchema } from "../../contracts/settings";
-import { observeBookletNodeV2 } from "./observations-v2";
+import { managerDecideNodes, observeBookletNodeV2 } from "./observations-v2";
 import { bookletConflict, bookletMissing } from "./context";
 
 /** Read existing native execution only. The caller cannot select a provider/app,
@@ -48,7 +48,11 @@ export async function reconcileBookletWorkV2(
   const before = await readWork();
   const reasoning =
     before.service === "manager" && before.operation === "reason";
-  const nodeId = reasoning ? "decide" : `child-${before.service}`;
+  // A reason row names the decide node that ran: `decide` or `decide-strong`.
+  const observed = before.resultObservation?.nodeId;
+  const nodeId = reasoning
+    ? observed && managerDecideNodes.includes(observed) ? observed : "decide"
+    : `child-${before.service}`;
   const summary = (
     row: typeof before,
     reason?: string,

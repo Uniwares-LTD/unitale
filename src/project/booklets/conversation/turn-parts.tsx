@@ -15,6 +15,7 @@ import type {
   BookletTurn,
   BookletTurnPart,
 } from "../turn-contract";
+import { turnQuestions } from "../turn-contract";
 
 export const assetUrl = (productionId: string, assetId: string) =>
   `/api/booklets/${encodeURIComponent(productionId)}/assets/${encodeURIComponent(assetId)}`;
@@ -218,7 +219,6 @@ export function ReplyText({
   reply: BookletReply;
 }) {
   const t = useTranslations("ui");
-  const format = useFormatter();
   const interactive = turn.parts.find(
     (p) =>
       p.type === "question" || p.type === "styles" || p.type === "approval",
@@ -238,10 +238,44 @@ export function ReplyText({
         <ReplyValue value={reply.text} />
       </>
     );
+  if (reply.kind === "answers") {
+    // Questions asked together: each sent answer under its question.
+    const asks = turnQuestions(turn);
+    return (
+      <span className="block space-y-2">
+        {reply.items.map((item) => {
+          const question = asks.find((q) => q.id === item.partId);
+          return (
+            <span key={item.partId} className="block">
+              <span
+                dir="auto"
+                className="mb-1 block text-caption text-muted-foreground"
+              >
+                {question?.prompt}
+              </span>
+              <AnswerText options={question?.options ?? []} reply={item.reply} />
+            </span>
+          );
+        })}
+      </span>
+    );
+  }
   const options =
     interactive?.type === "question" || interactive?.type === "styles"
       ? interactive.options
       : [];
+  return <AnswerText options={options} reply={reply} />;
+}
+
+/** One answer: the chosen labels, then any typed text. */
+function AnswerText({
+  options,
+  reply,
+}: {
+  options: { id: string; label: string }[];
+  reply: { choices: string[]; text: string };
+}) {
+  const format = useFormatter();
   // Locale list formatting; labels are Manager content, never joined by hand.
   // Typed text goes on its own line so a list word ("و", "and") never joins
   // two answers in different scripts.
