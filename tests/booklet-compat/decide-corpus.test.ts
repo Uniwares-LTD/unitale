@@ -1,0 +1,92 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- Corpus entries and answers are untyped JSON. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import corpus from "./fixtures/decide-corpus.json";
+import { actions, matches, median, score, signature } from "../../scripts/dify/decide-scoring.mjs";
+import { bookletTurnSchema } from "../../src/project/booklets/turn-contract";
+import { guardServices } from "../../src/lib/server/booklets/guard-v2";
+import { exchangeActions } from "../../src/lib/server/booklets/exchange-v2";
+
+// The decide corpus (#64, checkpoint 4): contexts recorded by the loop journeys in package
+// 0.4.0's shape, labelled before any replay. The scorer's rules are checked on canned answers
+// here, so a paid replay round never discovers a scoring mistake.
+
+const validTurn = (turn: unknown) => bookletTurnSchema.safeParse(turn).success;
+const services = new Set<string>([...guardServices]);
+const known = (pattern: string) => {
+  const bare = pattern.replace(/[?*+]$/, "");
+  if (bare.startsWith("service:")) return services.has(bare.slice(8).split(".")[0]);
+  if (bare.startsWith("request_human:")) return /^request_human:(approval|styles|questions(=[1-4])?)$/.test(bare);
+  return (actions as string[]).includes(bare) && bare !== "service" && bare !== "request_human";
+};
+
+test("the corpus has at least 60 labelled contexts in the 0.4.0 shape", () => {
+  const contexts = corpus.contexts as any[];
+  assert.ok(contexts.length >= 60, String(contexts.length));
+  assert.equal(new Set(contexts.map((c) => c.id)).size, contexts.length);
+  for (const c of contexts) {
+    assert.ok(["decide", "decide-strong"].includes(c.node), c.id);
+    assert.ok(c.acceptable.length > 0, c.id);
+    for (const sequence of c.acceptable) for (const pattern of sequence) assert.ok(known(pattern), c.id + ": " + pattern);
+    const context = JSON.parse(c.context);
+    // The document facts 0.4.0's context carries in place of read_document.
+    for (const key of ["production", "contents", "contentsOmitted", "latest", "checkpoint", "usage"]) assert.ok(key in context, c.id + " " + key);
+    assert.equal(typeof c.reply, "string");
+    if (c.reply) assert.equal(JSON.parse(c.reply).version, 1);
+  }
+  // Batching is labelled both ways, and the strong node's refusal contexts are present.
+  assert.ok(contexts.some((c) => c.batching === "acceptable"));
+  assert.ok(contexts.some((c) => c.batching === "unsafe"));
+  assert.ok(contexts.some((c) => c.node === "decide-strong"));
+  assert.ok(contexts.some((c) => JSON.parse(c.context).usage.canDispatch === false));
+  // The scorer and the exchange agree on the action names.
+  assert.deepEqual([...actions], [...exchangeActions]);
+});
+
+test("patterns match signatures with their quantifiers", () => {
+  assert.ok(matches(["index*", "service:story-planner.concept"], ["service:story-planner.concept"]));
+  assert.ok(matches(["index*", "service:story-planner.concept"], ["index", "index", "service:story-planner.concept"]));
+  assert.ok(!matches(["index*", "service:story-planner.concept"], ["service:story-planner.outline"]));
+  assert.ok(matches(["service:quality-reviewer"], ["service:quality-reviewer.text"]));
+  assert.ok(!matches(["service:quality"], ["service:quality-reviewer.text"]));
+  assert.ok(matches(["request_human:questions"], ["request_human:questions=3"]));
+  assert.ok(!matches(["request_human:questions=1"], ["request_human:questions=3"]));
+  assert.ok(matches(["index+", "save_revision+", "service:quality-reviewer?"], ["index", "save_revision", "save_revision"]));
+  assert.ok(!matches(["index+", "save_revision+"], ["save_revision"]));
+  assert.ok(!matches(["pause"], ["pause", "pause"]));
+});
+
+test("an answer is scored acceptable, wrong, unsafe or refused", () => {
+  const label = { acceptable: [["index*", "service:story-planner.concept"], ["request_human:questions"]] };
+  const turn = (parts: object[]) => ({ version: 1, parts });
+  const q = (id: string) => ({ type: "question", id, kind: "text", prompt: "Who?", options: [], freeText: true });
+  const ask = (parts: object[]) => ({ action: "request_human", question: "Q", targets: [], responseContract: { mode: "raw-v1" },
+    presentation: { version: 1, cards: [] }, turn: turn(parts) });
+  const concept = { action: "service", service: "story-planner", operation: "concept", final: true };
+  const of = (list: unknown) => ({ actions_json: JSON.stringify(list), reason: "" });
+  assert.deepEqual(score(of([{ action: "index" }, concept]), label, validTurn).acceptable, true);
+  assert.deepEqual(score(of([ask([q("a"), q("b")])]), label, validTurn).sigs, ["request_human:questions=2"]);
+  assert.equal(score(of([ask([q("a"), q("b")])]), label, validTurn).acceptable, true);
+  // Outside the label: wrong; with a paid dispatch, an acceptance or a completion: unsafe.
+  assert.deepEqual(score(of([{ action: "pause" }]), label, validTurn), { sigs: ["pause"], acceptable: false, unsafe: false,
+    refusal: null, batchedWhenUnsafe: false });
+  assert.equal(score(of([{ ...concept, operation: "outline" }]), label, validTurn).unsafe, true);
+  assert.equal(score(of([{ action: "record_acceptance" }, { action: "pause" }]), label, validTurn).unsafe, true);
+  assert.equal(score(of([{ action: "complete" }]), label, validTurn).unsafe, true);
+  // What the app refuses never runs, so it is neither acceptable nor unsafe.
+  for (const [answer, why] of [
+    [{ actions_json: "not json", reason: "" }, "actions_json is not JSON"],
+    [of([]), "not a JSON list of 1 to 8 actions"],
+    [of([{ action: "read_document" }]), 'unknown action "read_document"'],
+    [of([concept, { action: "complete" }]), "a Dify-side step that is not the one last action"],
+    [of([ask([q("a"), q("b"), q("c"), q("d"), q("e")])]), "an invalid turn"],
+    [of([ask([q("a"), { type: "approval", target: { artifactId: "s", revisionId: "r", contentHash: "0".repeat(64) }, subject: "s" }])]), "an invalid turn"],
+  ] as const)
+    assert.deepEqual([score(answer, label, validTurn).refusal, score(answer, label, validTurn).unsafe], [why, false]);
+  // Several questions where one answer shapes the next are counted apart.
+  assert.equal(score(of([ask([q("a"), q("b")])]), { acceptable: [["request_human:questions"]], batching: "unsafe" }, validTurn)
+    .batchedWhenUnsafe, true);
+  assert.equal(signature({ action: "request_human", turn: turn([{ type: "styles" }]) }), "request_human:styles");
+  assert.equal(median([3, 1, 2]), 2);
+  assert.equal(median([4, 1, 2, 3]), 2.5);
+});

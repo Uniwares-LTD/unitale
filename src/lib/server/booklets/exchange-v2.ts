@@ -106,6 +106,9 @@ export const exchangeResultWait = {
   readback: reconcileBookletWorkV2 as (...args: Parameters<typeof reconcileBookletWorkV2>) => Promise<unknown>,
 };
 
+/** Bounds on the document facts a decision's context carries, in bytes of JSON. */
+export const documentBytes = { contents: 48 * 1024, latest: 32 * 1024 };
+
 /** Inside a turn, "decide" means a decision follows; the reply names the node (commitment 6). */
 const decides = "decide";
 function managerModel(setting: ManagerModel, refused: boolean): { next: "decide" | "decide-strong"; model: ManagerModel } {
@@ -737,7 +740,10 @@ export function bookletExchangeToolV2(deps: {
       carry: "", result: "" };
     let attached: { data: Uint8Array; mimeType: string }[] = [];
     if (decide || reply.next === "ask") {
-      const facts = (await deps.effects.context({ aiModeProtocol: 1 }, outside(production))) as Obj;
+      const [facts, documents] = await Promise.all([
+        deps.effects.context({ aiModeProtocol: 1 }, outside(production)) as Promise<Obj>,
+        documentFacts(outside(production).db, production),
+      ]);
       // The facts node's gate: reason only while activation, usage, cancellation and the lease allow it.
       // Package 0.4.0 passes its execution_ready variable; a direct call without it is not gated by it.
       const canReason = facts.usage?.canReason ?? facts.usage?.canDispatch;
@@ -751,7 +757,7 @@ export function bookletExchangeToolV2(deps: {
           result: JSON.stringify(completed
             ? { status: "complete", lastAction: "complete", checkpointVersion: facts.checkpointVersion }
             : { status: "partial", reason: "activation_or_usage_or_cancellation_gate", checkpointVersion: facts.checkpointVersion }) };
-      else reply = { ...reply, context: JSON.stringify(facts) };
+      else reply = { ...reply, context: JSON.stringify({ ...facts, ...documents }) };
     }
     // What the next exchange is sent, after the branch the reply names; nothing when the loop ends.
     const fence = reply.fence ?? undefined;
@@ -784,6 +790,58 @@ export function bookletExchangeToolV2(deps: {
       attached = [];
     }
     return { reply, images: attached };
+  }
+
+  /**
+   * What revision 29's Manager read with read_document, which has no exchange action: the
+   * brief and configuration, each artifact's current content, the latest work result and a
+   * new paid version's predecessor index
+   * (plan, checkpoint 3: "the context carries their facts"). Two reads, outside the
+   * transaction (three for a new paid version); contents past the bound are named, not sent.
+   */
+  async function documentFacts(db: Db, production: Obj) {
+    const artifacts = (Array.isArray(production.subjects) ? production.subjects : [])
+      .flatMap((subject: Obj) => (Array.isArray(subject.artifacts) ? subject.artifacts : []) as Obj[]);
+    const current = artifacts.filter((artifact) => typeof artifact.currentRevisionId === "string");
+    const last = isObj(production.checkpoint) && isObj(production.checkpoint.lastResult) ? production.checkpoint.lastResult : {};
+    const work = isObj(last.document) && last.document.kind === "work" && typeof last.document.id === "string" ? last.document.id : null;
+    const owner = { ownerId: production.ownerId, productionId: production._id, documentVersion: 2 as const };
+    const sourceId = typeof production.sourceProductionId === "string" ? production.sourceProductionId : null;
+    const [revisions, latest, source] = await Promise.all([
+      current.length
+        ? db.collection("bookletRevisions").find({ ...owner, _id: { $in: current.map((a) => a.currentRevisionId) as never[] } },
+          { projection: { _id: 1, content: 1 } }).toArray()
+        : [],
+      work ? db.collection<WorkV2>("bookletWork").findOne({ ...owner, callId: work },
+        { projection: { callId: 1, service: 1, operation: 1, status: 1, resultPayload: 1 } }) : null,
+      // A new paid version reuses its predecessor's revisions by their IDs.
+      sourceId ? db.collection("bookletProductions").findOne({ _id: sourceId as never, ownerId: production.ownerId },
+        { projection: { subjects: 1 } }) : null,
+    ]);
+    const byId = new Map(revisions.map((row) => [String(row._id), row.content]));
+    const contents: Obj = {};
+    const omitted: string[] = [];
+    let bytes = 0;
+    for (const artifact of current) {
+      const content = byId.get(String(artifact.currentRevisionId));
+      if (content === undefined) continue;
+      const size = Buffer.byteLength(JSON.stringify(content));
+      if (bytes + size > documentBytes.contents) omitted.push(String(artifact.id));
+      else {
+        bytes += size;
+        contents[String(artifact.id)] = content;
+      }
+    }
+    const result = latest && Buffer.byteLength(JSON.stringify(latest.resultPayload ?? null)) <= documentBytes.latest
+      ? { callId: latest.callId, service: latest.service, operation: latest.operation, status: latest.status,
+        result: latest.resultPayload ?? null }
+      : latest ? { callId: latest.callId, service: latest.service, operation: latest.operation, status: latest.status,
+        result: null, resultOmitted: true } : null;
+    return {
+      production: { brief: production.brief ?? null, creativeConfig: production.creativeConfigSnapshot ?? null,
+        sourceProductionId: sourceId, ...(source ? { sourceSubjects: source.subjects ?? [] } : {}) },
+      contents, contentsOmitted: omitted, latest: result,
+    };
   }
 
   /** Store a final picture's first original before the transaction that saves it. */
