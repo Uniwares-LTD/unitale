@@ -34,6 +34,10 @@ import {
   updateBookletRetryDefaults,
 } from "../../src/lib/server/booklets/admin";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
+import { libraryStatus } from "../../src/project/booklets/application-contract";
+import { signalBooklet } from "../../src/lib/server/booklets/signals";
+import { stopBookletSignalWatch } from "../../src/lib/server/booklets/signal-watch";
+import { setTimeout as delay } from "node:timers/promises";
 
 const admin = { uid: "admin", auth_time: 1 };
 const owner = { uid: "owner", authTime: 1 };
@@ -216,6 +220,25 @@ test("booklet application facade", async (t) => {
     brief,
     ...overrides,
   });
+  // The library's one summary read equals what conversation() gives (#64, row 7).
+  async function assertLibraryMatches(
+    app: ReturnType<typeof bookletApplication>,
+  ) {
+    const rows = (await app.picker()).rows;
+    const summary = await app.library(rows.map((row) => row.id));
+    for (const row of rows) {
+      const c = await app.conversation(row.id);
+      assert.deepEqual(summary.get(row.id), {
+        title: c.title,
+        completed: c.completed,
+        status: libraryStatus(c),
+        locks: c.locks,
+        simulated: c.simulated,
+        coverAssetId: c.reader?.pages[0].assetId ?? null,
+      });
+    }
+    return rows.length;
+  }
   const charges = (db: Db) =>
     db.collection("consumptionCharges").countDocuments();
   const jobs = (db: Db) => db.collection("aiJobs").countDocuments();
@@ -777,6 +800,117 @@ test("booklet application facade", async (t) => {
     }
 
     await t.test(
+      "#64: a finished Run shows before settlement, then each charge failure",
+      async () => {
+        const { db, app, id } = await finishedBook(80);
+        assert.equal((await app.conversation(id)).charge, null);
+        const job = (await db
+          .collection<{ _id: string }>("aiJobs")
+          .findOne({ "run.target.id": id }, { sort: { createdAt: -1 } }))!;
+        const set = (fields: object) =>
+          db
+            .collection<{ _id: string }>("aiJobs")
+            .updateOne({ _id: job._id }, { $set: fields });
+        // The Run's execution ended; settlement has not run yet.
+        await set({
+          status: "running",
+          execution: { runId: randomUUID(), status: "succeeded" },
+        });
+        let c = await app.conversation(id);
+        assert.deepEqual(
+          [c.working, c.charge, c.activity],
+          [false, "confirming", null],
+        );
+        assert.equal(libraryStatus(c), "working");
+        await assertLibraryMatches(app);
+        for (const failure of [
+          "decision-outcome-unconfirmed",
+          "reconciliation-deadline",
+          "usage-unavailable",
+          "reservation-closed",
+          "settlement-blocked",
+          "settlement-failed",
+        ]) {
+          await set({ status: "needs-review", failure });
+          c = await app.conversation(id);
+          assert.deepEqual([c.charge, c.activity], ["failed", null], failure);
+          await assertLibraryMatches(app);
+        }
+        // Any other failure keeps today's confirming message.
+        await set({ status: "needs-review", failure: "partial-success" });
+        c = await app.conversation(id);
+        assert.deepEqual([c.charge, c.activity], [null, "confirming"]);
+        await set({ status: "succeeded", failure: null });
+        assert.equal((await app.conversation(id)).charge, "settled");
+        await assertLibraryMatches(app);
+      },
+    );
+
+    await t.test(
+      "#64: the long poll wakes on a signal, returns empty and checks ownership",
+      async () => {
+        const { db, catalog } = await fixture(30);
+        const quick = bookletApplication(db, owner, {
+          types,
+          longPoll: { timeoutMs: 400 },
+        });
+        const app = bookletApplication(db, owner, {
+          types,
+          longPoll: { timeoutMs: 10_000 },
+        });
+        try {
+          const id = (await app.start(start(catalog))).productionId;
+          const { stamp } = await app.conversation(id);
+          // No change: empty after the wait.
+          assert.deepEqual(await quick.changes(id, stamp), { stamp: null });
+          // A signal wakes the waiting request at once.
+          let started = performance.now();
+          const waiting = app.changes(id, stamp);
+          await delay(300);
+          await signalBooklet(db, id);
+          const woke = await waiting;
+          assert.ok(woke.stamp && woke.stamp !== stamp);
+          assert.ok(performance.now() - started < 3000);
+          // The page's next read carries the new stamp, so it waits again.
+          assert.equal((await app.conversation(id)).stamp, woke.stamp);
+          // Ownership is checked before the wait...
+          await assert.rejects(
+            bookletApplication(db, stranger, { types }).changes(id, ""),
+            /not found/i,
+          );
+          // ...and again after it.
+          const during = app.changes(id, woke.stamp!);
+          await delay(200);
+          await db
+            .collection("bookletBooks")
+            .updateOne(
+              { ownerId: owner.uid },
+              { $set: { "deletion.deletedAt": new Date() } },
+            );
+          await signalBooklet(db, id);
+          await assert.rejects(during, /not found/i);
+          await db
+            .collection("bookletBooks")
+            .updateOne(
+              { ownerId: owner.uid },
+              { $set: { "deletion.deletedAt": null } },
+            );
+          // Without the change stream, the stamp is checked once a second.
+          await stopBookletSignalWatch(db);
+          const { stamp: current } = await app.conversation(id);
+          started = performance.now();
+          const fallback = app.changes(id, current);
+          await delay(200);
+          await signalBooklet(db, id);
+          assert.ok((await fallback).stamp);
+          assert.ok(performance.now() - started < 2500);
+        } finally {
+          await stopBookletSignalWatch(db);
+        }
+      },
+    );
+
+    await t.test(
       "R06: a finished book refuses an in-place Story revision",
       async () => {
         const { db, app, id } = await finishedBook(30);
@@ -1097,6 +1231,7 @@ test("booklet application facade", async (t) => {
         assert.deepEqual((await app.picker()).rows, [
           { id, title: "The lantern" },
         ]);
+        assert.equal(await assertLibraryMatches(app), 1);
       },
     );
 
@@ -1189,6 +1324,7 @@ test("booklet application facade", async (t) => {
         assert.equal(old.newVersion, false);
         assert.deepEqual(old.actions.revisions, []);
         assert.equal((await app.conversation(id)).locks.pages, "newer-version");
+        await assertLibraryMatches(app);
         const later = { ...scope, requestId: randomUUID() };
         await assert.rejects(
           app.command(id, {

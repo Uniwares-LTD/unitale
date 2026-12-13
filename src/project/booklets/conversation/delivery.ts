@@ -1,0 +1,43 @@
+// How the book page learns about changes (#64, commitment 8): a long poll,
+// or the 2 s poll for a minute after the long poll failed. Pure, so it is
+// tested without a browser.
+
+/** The 2 s poll that replaces the long poll after a failure. */
+export const POLL_MS = 2_000;
+/** How long the page stays on the 2 s poll after a long poll failed. */
+export const FALLBACK_MS = 60_000;
+/** A long poll starts no sooner than this after the previous one started. */
+export const LONG_POLL_SPACING_MS = 1_000;
+
+export type Delivery = { fallbackUntil: number };
+
+/** What the page does next: a long poll, or one 2 s poll step. */
+export function nextDelivery(state: Delivery, now: number) {
+  return now < state.fallbackUntil
+    ? ({ kind: "poll", delayMs: POLL_MS } as const)
+    : ({ kind: "long-poll" } as const);
+}
+
+/**
+ * After a long poll: whether to read the conversation, how long to wait before
+ * the next step, and the new state. A 429 or any other failure moves the page
+ * to the 2 s poll for a minute, then it tries the long poll again.
+ */
+export function afterLongPoll(
+  state: Delivery,
+  outcome: "changed" | "unchanged" | "failed",
+  startedAt: number,
+  now: number,
+) {
+  if (outcome === "failed")
+    return {
+      state: { fallbackUntil: now + FALLBACK_MS },
+      refresh: false,
+      delayMs: 0,
+    };
+  return {
+    state,
+    refresh: outcome === "changed",
+    delayMs: Math.max(0, startedAt + LONG_POLL_SPACING_MS - now),
+  };
+}

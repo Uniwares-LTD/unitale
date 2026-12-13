@@ -44,6 +44,12 @@ export interface DomainAdapter {
     session: ClientSession,
     // True when the node's outcome is recorded, so a later trace may skip it.
   ): Promise<boolean | void>;
+  // After the worker recorded a question's decision row and stored its form:
+  // submits a reply the owner sent before the row existed (#64). Never throws.
+  formStored?(db: Db, job: AiJob, decisionId: string): Promise<void>;
+  // After a committed write that changes what the target's page shows (#64).
+  // Never throws and never runs inside a transaction.
+  changed?(db: Db, job: AiJob): Promise<void>;
 }
 // Only trusted server code constructs registries. No persisted or browser-supplied executable names.
 export function domainRegistry(adapters: readonly DomainAdapter[]) {

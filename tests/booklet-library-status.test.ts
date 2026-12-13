@@ -9,6 +9,7 @@ const base = {
   completed: false,
   working: false,
   activity: null,
+  charge: null,
   turns: [],
 } as unknown as BookletConversation;
 const turn = (status: string) =>
@@ -23,7 +24,13 @@ test("library cards tell a waiting question from work in progress", () => {
   );
   assert.equal(status({ working: true }), "working");
   assert.equal(status({ activity: "queued" }), "working");
-  assert.equal(status({ turns: [turn("preparing")] }), "working");
+  // A reply the owner sent (held or being submitted) is work in progress.
+  assert.equal(status({ turns: [turn("sent")] }), "working");
+  // A finished Run whose charge is still settling is not paused (#64).
+  assert.equal(status({ completed: true, charge: "confirming" }), "working");
+  assert.equal(status({ charge: "confirming" }), "working");
+  assert.equal(status({ completed: true, charge: "settled" }), "ready");
+  assert.equal(status({ charge: "failed" }), "paused");
   assert.equal(
     status({ activity: "confirming", turns: [turn("confirming")] }),
     "working",

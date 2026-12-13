@@ -6,6 +6,9 @@ import { requireSession, requireVerified } from "@/lib/server/session";
 export const dynamic = "force-dynamic";
 
 // GET: the owned, allowlisted production view, or `section=history` pages.
+// `section=changes&after=<stamp>` is the book page's long poll (#64): it waits
+// up to 25 s for a change, checking the session and ownership before the wait
+// and again after it.
 export async function GET(
   request: Request,
   context: { params: Promise<{ productionId: string }> },
@@ -15,6 +18,15 @@ export async function GET(
     const { productionId } = await context.params;
     const query = new URL(request.url).searchParams;
     const app = requestBookletApplication(session);
+    if (query.get("section") === "changes") {
+      const changes = await app.changes(
+        productionId,
+        query.get("after"),
+        request.signal,
+      );
+      requireVerified(await requireSession(false));
+      return json(changes);
+    }
     return json(
       query.get("section") === "conversation"
         ? await app.conversation(productionId)

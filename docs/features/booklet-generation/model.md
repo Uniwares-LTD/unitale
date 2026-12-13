@@ -298,6 +298,19 @@ partial `runtimeLogs` index on `productionId` and `timestamp`; booklet `mcp-tool
 runtime records now carry optional `runId`, `productionId` and `turn`. The JSON
 example and the complete diagram include the round; the core diagram does not.
 
+Issue 64 checkpoint 2b adds `bookletSignals`, one document per booklet:
+`{_id: productionId, stamp, updatedAt}`. After a committed write the book page shows
+(a worker event, form or job status of a booklet Run, a booklet MCP tool write, or a
+creator command), the writer upserts it with a new random stamp; a failed upsert is
+logged and ignored. The web process watches the collection with one change stream
+and holds the page's long poll until the stamp changes, for at most 25 s. The stamp is
+opaque and carries no content. The collection has no TTL and no index beyond `_id`.
+The same checkpoint adds an optional top-level `reply` to a `requestHuman` receipt in
+`bookletRepositoryWrites`: `{key, hash, response, authTime, at}`, the owner's reply
+held until its native question exists. It sits beside `result`, never inside it, so
+a replayed receipt returns `result` unchanged. The JSON example and the complete
+diagram include both; the core diagram does not.
+
 ## Outcome
 
 The accepted model uses a **production document with an embedded content index**.
@@ -443,9 +456,12 @@ original Manager Run, immutable target tuples, `{mode:"raw-v1"}` response contra
 exact native form body and presentation hash. The question card's metadata
 ID identifies the request without displaying technical IDs. The form reserves the
 existing native response placeholder; its hash includes that placeholder exactly
-once. This reuses the receipt rather than adding another request collection. Actual
-answers remain in `runDecisions`; owned reads match the original Run, native `human`
-node and exact presentation. Only a submitted authenticated user intent is returned
+once. This reuses the receipt rather than adding another request collection. A reply
+sent before the native question exists is held on the receipt (`reply`, issue 64) and
+submitted when the question's decision row is written; submitted answers remain in
+`runDecisions`, and only those count as answers. Owned reads match the original Run,
+the native `human` node, the question ID on the form's first card and the exact
+presentation. Only a submitted authenticated user intent is returned
 as an answer. Unknown submissions remain pending, and changed targets are stale.
 Manager acceptance remains separate. The JSON example and complete diagram include
 this optional receipt result.

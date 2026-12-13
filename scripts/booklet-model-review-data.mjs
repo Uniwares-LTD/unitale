@@ -154,6 +154,16 @@ export const documents = [
     ],
   },
   {
+    name: "Booklet signal",
+    group: "lifecycle",
+    status: "I: issue 64 bookletSignals; one per booklet, no TTL, no content",
+    fields: [
+      "_id (productionId) / stamp (opaque, new per write) / updatedAt",
+      "Upserted after a committed write the book page shows; a failure is ignored",
+      "Watched by one change stream in the web process for the page's long poll",
+    ],
+  },
+  {
     name: "Repository write receipt",
     group: "core",
     status: "I: T14 bookletRepositoryWrites",
@@ -161,6 +171,7 @@ export const documents = [
       "_id / ownerId / scope / key / inputHash",
       "result {id, version, revisionId?, ordinal?, fence?, expiresAt?, humanRequest?}",
       "v2 humanRequest {requestId, runId, targets[], responseContract, turn?, presentationHash, formContent}",
+      "reply? {key, hash, response, authTime, at} (issue 64: held until submitted; beside result)",
       "createdAt",
       "Internal idempotency; not a charge or operation",
     ],
@@ -546,6 +557,7 @@ export const relationships = [
   ["Manager acceptance", "Production", "accepted pointer updated atomically"],
   ["Call origin", "Production", "records each call's Real or Fake source"],
   ["Responsiveness round", "Production", "times one owned round"],
+  ["Booklet signal", "Production", "_id is the productionId"],
   ["MCP transfer", "Production", "owned productionId"],
   ["MCP transfer part", "MCP transfer", "transferId"],
   [

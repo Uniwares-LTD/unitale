@@ -65,6 +65,18 @@ function jobDependencies(db: Db): AiWorkerDependencies {
           .get(target.adapter, target.version)
           .observeNode?.(db, job, node, session);
     },
+    formStored: async (job, id) => {
+      const target = jobTarget(job);
+      if (target)
+        await domains
+          .get(target.adapter, target.version)
+          .formStored?.(db, job, id);
+    },
+    changed: async (job) => {
+      const target = jobTarget(job);
+      if (target)
+        await domains.get(target.adapter, target.version).changed?.(db, job);
+    },
     storeForm: async (job, id, form) => {
       await db.collection<{ _id: string }>("runDecisions").updateOne(
         {

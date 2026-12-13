@@ -660,7 +660,6 @@
     "m8abe9e0ba6b6": "Switch to dark theme",
     "m2f740f4cf688": "Switch to light theme",
     "mab589cc2e969": "Your book is queued.",
-    "mb45ce3c3ef0b": "Preparing your next question…",
     "md4ae3e4a2dc0": "Writing your story…",
     "ma37eb951b34b": "Planning the illustrations…",
     "m8f9f10387377": "Laying out your pages…",
@@ -750,7 +749,9 @@
     "md1636c646e66": "See progress",
     "m4023863988ff": "Only the latest version of a book can be changed. Open the newest version.",
     "mba170f4811a0": "Wait until the work in progress on this book finishes.",
-    "m092f7abfeb87": "Tap to show controls"
+    "m092f7abfeb87": "Tap to show controls",
+    "m04909618e7e3": "Confirming the charge…",
+    "m73a6872c7f5e": "We could not confirm the charge for this step. Your work so far is saved. Nothing was charged. Press Continue to try again."
   },
   "locale": {
     "heading": "Language and region",

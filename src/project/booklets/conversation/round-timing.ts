@@ -77,7 +77,6 @@ export function useRoundTiming(productionId: string) {
 
 type Seen = {
   turns: number;
-  ready: boolean;
   completed: boolean;
   stopped: boolean;
 };
@@ -85,7 +84,8 @@ type Seen = {
 /** What ended the round, or null while it is still open. */
 function outcomeOf(round: Pending, state: Seen) {
   if (state.completed) return "finish" as const;
-  if (state.turns > round.turns && state.ready) return "turn" as const;
+  // A new turn is answerable as soon as it shows (#64, S2).
+  if (state.turns > round.turns) return "turn" as const;
   if (state.stopped) return "stopped" as const;
   return null;
 }

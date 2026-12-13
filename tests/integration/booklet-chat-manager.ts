@@ -20,7 +20,13 @@ import {
 import { renderPlaceholder } from "../../src/lib/server/booklets/placeholder";
 import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
 import { bookletRepositoryV2 } from "../../src/lib/server/booklets/repository-v2";
-import { persistAiEvent, type AiJob } from "../../src/lib/server/ai/jobs";
+import {
+  decisionId,
+  persistAiEvent,
+  type AiJob,
+} from "../../src/lib/server/ai/jobs";
+import { signalBooklet } from "../../src/lib/server/booklets/signals";
+import { submitHeldReply } from "../../src/lib/server/booklets/held-replies";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import type {
   ProductionV2,
@@ -234,6 +240,7 @@ async function tick(db: Db, selected?: AiJob) {
           },
         },
       );
+      await signalBooklet(db, productionId);
       console.log(`Question expired; ended ${productionId.slice(0, 12)}`);
       return;
     }
@@ -265,6 +272,8 @@ async function tick(db: Db, selected?: AiJob) {
   const write = async <T extends { version: number }>(effect: Promise<T>) => {
     const result = await effect;
     p = await repo.getProduction(productionId);
+    // As the booklet MCP tools do, so the page's long poll wakes (#64).
+    await signalBooklet(db, productionId);
     return result;
   };
   const answer = (r: BookletReply | null, labels: Record<string, string>) =>
@@ -562,6 +571,8 @@ async function tick(db: Db, selected?: AiJob) {
       { _id: productionId },
       { $set: { step: "production", requestId: null, producingSince: now } },
     );
+    // As the worker does after a work row changes (#64).
+    await signalBooklet(db, productionId);
     return;
   } else if (
     state.step === "production" ||
@@ -581,6 +592,7 @@ async function tick(db: Db, selected?: AiJob) {
           $set: { service: stages[Math.floor(elapsed / pace)], updatedAt: now },
         },
       );
+      await signalBooklet(db, productionId);
       return;
     }
     if (pace === 0 && elapsed < 4000) return;
@@ -661,6 +673,7 @@ async function tick(db: Db, selected?: AiJob) {
   } else {
     await deliverLocalBook(db, p, current);
     await states.updateOne({ _id: productionId }, { $set: { step: "done" } });
+    await signalBooklet(db, productionId);
     return;
   }
 
@@ -727,6 +740,13 @@ async function tick(db: Db, selected?: AiJob) {
       },
     },
   );
+  // As the worker does after storing a form: a reply sent before the row
+  // existed is submitted now (#64).
+  const asking = (await db.collection<AiJob>("aiJobs").findOne({
+    _id: current._id,
+  }))!;
+  await submitHeldReply(db, asking, decisionId(asking._id, "human", token));
+  await signalBooklet(db, productionId);
   await states.updateOne(
     { _id: productionId },
     {

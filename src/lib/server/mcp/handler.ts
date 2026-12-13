@@ -2,6 +2,7 @@ import "server-only";
 import { mcpLimitsSchema, type McpLimits } from "../../contracts/mcp-limits";
 import { authorizedRun } from "../runs/capabilities";
 import { database } from "../mongo";
+import { signalBooklet } from "../booklets/signals";
 import { moduleEnabled, project } from "../../project";
 import { limitRequest, RateLimitError } from "../rate-limit";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
@@ -244,6 +245,9 @@ export async function handleMcp(
         } finally {
           clearTimeout(timer);
           controller.abort();
+          // The book page's long poll wakes after a booklet tool wrote (#64).
+          if (tool.write && noted.productionId)
+            void signalBooklet(database(), noted.productionId);
           log({
             event: "mcp-tool",
             started: callStarted,

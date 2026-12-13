@@ -33,13 +33,29 @@ async (page) => {
   await page.waitForURL(/\/books\/[a-f0-9]{64}$/);
   const conversation = page.url();
   await page.locator('p[aria-hidden="true"]').filter({ hasText: "What a" }).waitFor();
+  // #64: the answer controls work while the turn's text is still revealed.
+  await button("My child").waitFor();
+  require(await button("My child").isEnabled(), "The reveal disabled the answer controls");
   await page.keyboard.press("Shift");
   await button("My child").waitFor();
   await capture("question");
   // Choices are a draft until Send.
   await button("My child").click();
   require(await button("My child").getAttribute("aria-pressed") === "true", "Single choice is not a draft");
+  // #64, row 1: the owner's own message shows at once, before the server answers.
+  const replyApi = origin + "/api/booklets/" + new URL(conversation).pathname.split("/").at(-1);
+  const slowReply = async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  };
+  await page.route(replyApi, slowReply);
+  const answered = page.waitForResponse((response) =>
+    response.request().method() === "POST" && response.url() === replyApi);
   await send.click();
+  await chat.getByText("My child", { exact: true }).waitFor({ timeout: 1000 });
+  await answered;
+  await page.unroute(replyApi, slowReply);
   await page.getByRole("button", { name: /^4.5$/ }).click();
   await send.click();
   await button("Kindness").click();

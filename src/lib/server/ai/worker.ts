@@ -45,8 +45,14 @@ export type AiWorkerDependencies = {
     session: ClientSession,
   ) => Promise<boolean | void>;
   // Stores a decision's form as soon as its question arrives (#64). A failure is
-  // ignored: the form is then fetched when the question is first read.
+  // ignored: submitting a reply fetches the form instead.
   storeForm?: (job: AiJob, decisionId: string, form: unknown) => Promise<void>;
+  // Runs after a question's decision row is written and its form stored, also
+  // when storing failed: submits a reply the owner already sent (#64).
+  formStored?: (job: AiJob, decisionId: string) => Promise<void>;
+  // Called after a committed write the job's page shows: an event, a form, and
+  // the job's own status at the end of each attempt. Never inside a transaction.
+  changed?: (job: AiJob) => Promise<void>;
   // Aborted when the worker shuts down: open provider calls end, and the job's
   // lease is released for the next worker at once.
   signal?: AbortSignal;
@@ -132,9 +138,12 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       event.type === "node-observation"
     )
       recorded.add(nodeKey(event.node));
-    if (event.type === "decision" && deps.storeForm && provider?.form)
+    const id =
+      event.type === "decision"
+        ? decisionId(job!._id, event.nodeId, event.token)
+        : undefined;
+    if (id && event.type === "decision" && deps.storeForm && provider?.form)
       try {
-        const id = decisionId(job!._id, event.nodeId, event.token);
         // Internal waits the app answers itself need no form.
         if (
           await db
@@ -154,8 +163,10 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
             await provider.form(event.token, deps.signal),
           );
       } catch {
-        // The question's first read fetches the form instead.
+        // A reply's submission fetches the form instead.
       }
+    if (id) await deps.formStored?.(job!, id);
+    await deps.changed?.(job!);
   }
   // Forms Dify accepted an answer for: a reconnect's snapshot repeats them. An
   // uncertain submission (`unknown`, `submitting`) is not one, so a pause still
@@ -664,6 +675,10 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       // persisted dispatch intent; a caught exception never authorizes re-dispatch.
       throw error;
     }
+  } finally {
+    // The job's status writes of this attempt (finish, defer, settlement) are
+    // committed; the page is told once.
+    await deps.changed?.(job);
   }
   return true;
 }

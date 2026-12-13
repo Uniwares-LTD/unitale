@@ -399,7 +399,9 @@ logical Run IDs, linked predecessors and provider run/task IDs. `runEvents`,
 `runDecisions`, `runResults` and `runAssets` hold normalized progress, server-only
 form tokens/intent, safe outputs and private bytes/references. Queries always use
 the verified session UID. Server pages read services directly; clients poll
-uncached owned HTTP snapshots.
+uncached owned HTTP snapshots. The booklet book page instead holds a long poll that
+returns when the booklet's `bookletSignals` stamp changes, and falls back to the
+2 s poll when it fails (#64).
 
 Run detail keeps read failures separate from command failures. Successful manual
 refresh or polling clears a recovered read warning; it does not dismiss a failed

@@ -34,6 +34,7 @@ import {
   WaitRow,
 } from "@/project/components/conversation/messages";
 import {
+  bookletChangesSchema,
   bookletConversationSchema,
   bookletReplyResultSchema,
   bookletRunReferenceSchema,
@@ -58,6 +59,7 @@ import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
 import { BookChangeDock } from "./change-dock";
 import { useRoundTiming } from "./round-timing";
+import { afterLongPoll, nextDelivery, type Delivery } from "./delivery";
 import Link from "next/link";
 import { Library } from "lucide-react";
 
@@ -113,6 +115,13 @@ export function BookConversation({
   const [draft, setDraft] = useState("");
   const [reviewDrafts, setReviewDrafts] = useState<ReviewDrafts>({});
   const pendingReply = useRef<PendingReply | null>(null);
+  // The owner's message shows in the transcript as soon as Send is pressed (row 1).
+  const [shown, setShown] = useState<{
+    requestId: string;
+    reply: BookletReply;
+  } | null>(null);
+  // The stamp of the conversation on screen; the long poll waits for a newer one.
+  const stamp = useRef(initial.stamp);
   // Re-edit prototype: the confirmed change waits for the Manager's first new
   // question; the reader opens again once the new version is delivered.
   const heldChange = useRef<{ text: string; known: Set<string> } | null>(null);
@@ -149,19 +158,22 @@ export function BookConversation({
   const refocusReply = useRef(false);
   const open = data.turns.findLast((turn) => turn.status === "open") ?? null;
   const last = data.turns.at(-1) ?? null;
-  const preparing = data.turns.some((turn) => turn.status === "preparing");
   // A saved manifest stays readable while a paid/included revision is active.
-  const working = data.working || preparing || awaiting;
+  const working = data.working || awaiting;
   const confirming = data.activity === "confirming";
+  // The Run finished; its charge is settling, or could not be made (#64).
+  const chargeConfirming = data.charge === "confirming";
+  const chargeFailed = data.charge === "failed";
   const expired = last?.status === "expired";
   // Nothing the person can do here moves the book on (expired or stopped).
   const paused = conversationPaused(data) && !awaiting && !sending;
-  const reader = data.reader;
+  // A charge that could not be made replaces the result (S8).
+  const reader = chargeFailed ? null : data.reader;
   const cover = Number(reader?.pages[0].cover ?? false);
   const revealTurn =
     data.turns.length > initial.turns.length &&
     last &&
-    (last.status === "open" || last.status === "preparing")
+    (last.status === "open" || last.status === "sent")
       ? last
       : null;
   const prose =
@@ -186,7 +198,6 @@ export function BookConversation({
   const waiting = working && !revealing && !confirming && !expired;
   const waitCopy = {
     queued: t("mab589cc2e969"),
-    "preparing-question": t("mb45ce3c3ef0b"),
     story: t("md4ae3e4a2dc0"),
     art: t("ma37eb951b34b"),
     layout: t("m8f9f10387377"),
@@ -223,6 +234,7 @@ export function BookConversation({
       .then(
         (next) => {
           setOffline(false);
+          stamp.current = next.stamp;
           setData(next);
           // A reply is acknowledged; wait until the Manager's next turn opens.
           if (
@@ -287,22 +299,54 @@ export function BookConversation({
     }
   }, [change, data.state, data.working, open]);
 
-  const openId = open?.requestId;
+  const listening =
+    working ||
+    confirming ||
+    unconfirmed ||
+    chargeConfirming ||
+    data.turns.some((turn) => turn.status === "open" || turn.status === "sent");
+  // Changes arrive through a long poll (#64): the page reads the conversation
+  // as soon as its stamp changes. After a failure it polls every 2 s for a
+  // minute, then tries the long poll again.
   useEffect(() => {
-    if (!working && !confirming && !unconfirmed && !openId) return;
-    // A hidden tab skips the reads; coming back catches up at once.
-    const timer = setInterval(() => {
-      if (!document.hidden) void refresh();
-    }, 2000);
-    const onVisible = () => {
-      if (!document.hidden) void refresh();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [working, confirming, unconfirmed, openId, refresh]);
+    if (!listening) return;
+    const stop = new AbortController();
+    let delivery: Delivery = { fallbackUntil: 0 };
+    void (async () => {
+      while (!stop.signal.aborted) {
+        // A hidden tab waits; coming back catches up at once.
+        if (document.hidden) {
+          await visible(stop.signal);
+          if (!stop.signal.aborted) await refresh();
+          continue;
+        }
+        const step = nextDelivery(delivery, Date.now());
+        if (step.kind === "poll") {
+          await sleep(step.delayMs, stop.signal);
+          if (!stop.signal.aborted && !document.hidden) await refresh();
+          continue;
+        }
+        const startedAt = Date.now();
+        let outcome: "changed" | "unchanged" | "failed";
+        try {
+          const result = await api(
+            `/api/booklets/${encodeURIComponent(initial.productionId)}?section=changes&after=${encodeURIComponent(stamp.current)}`,
+            bookletChangesSchema,
+            { signal: stop.signal, timeoutMs: 35000 },
+          );
+          outcome = result.stamp === null ? "unchanged" : "changed";
+        } catch {
+          if (stop.signal.aborted) return;
+          outcome = "failed";
+        }
+        const next = afterLongPoll(delivery, outcome, startedAt, Date.now());
+        delivery = next.state;
+        if (next.refresh) await refresh();
+        await sleep(next.delayMs, stop.signal);
+      }
+    })();
+    return () => stop.abort();
+  }, [listening, refresh, initial.productionId]);
 
   // The sticky dock sits in flow at the page end, so the page bottom shows the
   // latest message fully above it.
@@ -360,15 +404,13 @@ export function BookConversation({
       });
   }, [data.turns.length, working, count, data.completed, revealing]);
   // Background round timing (#64): reports once the round's result is on the page.
-  const lastStatus = last?.status;
   useLayoutEffect(() => {
     timing.observe({
       turns: data.turns.length,
-      ready: lastStatus !== "preparing",
       completed: data.completed,
       stopped: paused,
     });
-  }, [timing, data.turns.length, lastStatus, data.completed, paused]);
+  }, [timing, data.turns.length, data.completed, paused]);
 
   // A reply sent while offline goes by itself once the connection returns;
   // its per-turn key makes a resend safe if the first one did arrive.
@@ -392,6 +434,7 @@ export function BookConversation({
 
   async function sendReply(turn: Turn, reply: BookletReply) {
     timing.start("reply", turn.requestId, data.turns.length);
+    setShown({ requestId: turn.requestId, reply });
     setSending(true);
     try {
       const result = await api(
@@ -427,6 +470,7 @@ export function BookConversation({
       const code = error instanceof ApiError ? error.code : "";
       if (code === "BOOKLET_CONFLICT" || code === "DECISION_UNAVAILABLE") {
         timing.cancel();
+        setShown(null);
         await refresh();
         return "changed" as const;
       }
@@ -440,6 +484,7 @@ export function BookConversation({
         ].includes(code)
       ) {
         timing.cancel();
+        setShown(null);
         return "failed" as const;
       }
       pendingReply.current = { turn, reply };
@@ -556,11 +601,22 @@ export function BookConversation({
                 }
               />
             </AgentMessage>
-            {turn.reply && (
-              <UserMessage author={t("m08b041935798")}>
-                <ReplyText turn={turn.turn} reply={turn.reply} />
-              </UserMessage>
-            )}
+            {(() => {
+              // The owner's own message shows at once, before the server has it.
+              const reply =
+                turn.reply ??
+                (shown?.requestId === turn.requestId &&
+                ["open", "sent", "confirming"].includes(turn.status)
+                  ? shown.reply
+                  : null);
+              return (
+                reply && (
+                  <UserMessage author={t("m08b041935798")}>
+                    <ReplyText turn={turn.turn} reply={reply} />
+                  </UserMessage>
+                )
+              );
+            })()}
           </li>
         ))}
         {waiting && (
@@ -656,6 +712,8 @@ export function BookConversation({
 
       {(offline ||
         reconnected ||
+        chargeFailed ||
+        chargeConfirming ||
         confirming ||
         last?.status === "stale" ||
         paused) && (
@@ -667,6 +725,21 @@ export function BookConversation({
             />
           ) : reconnected && !paused ? (
             <Notice tone="success" title={t("m47bfa636e9a3")} />
+          ) : chargeFailed ? (
+            <Notice tone="error" title={t("m73a6872c7f5e")}>
+              <Button
+                asChild
+                variant="outline"
+                className="mt-2 min-h-11 text-foreground! no-underline!"
+              >
+                <Link href="/books" onNavigate={guarded("/books")}>
+                  <Library aria-hidden="true" />
+                  {t("m1ad84286274b")}
+                </Link>
+              </Button>
+            </Notice>
+          ) : chargeConfirming ? (
+            <Notice tone="info" title={t("m04909618e7e3")} />
           ) : confirming ? (
             <Notice tone="warning" title={t("m08d20ade842d")}>
               {t("m8d854a95e855")}
@@ -746,24 +819,28 @@ export function BookConversation({
             />
           </div>
         )}
-        {data.completed && !open && !working && !confirming && (
-          <BookChangeDock
-            productionId={data.productionId}
-            draft={draft}
-            setDraft={setDraft}
-            onStarted={(text) => {
-              heldChange.current = {
-                text,
-                known: new Set(data.turns.map((turn) => turn.requestId)),
-              };
-              setReopenReader(false);
-              setChange("started");
-              pinned.current = true;
-              setAwaiting(true);
-              void refresh();
-            }}
-          />
-        )}
+        {data.completed &&
+          !open &&
+          !working &&
+          !confirming &&
+          !chargeConfirming && (
+            <BookChangeDock
+              productionId={data.productionId}
+              draft={draft}
+              setDraft={setDraft}
+              onStarted={(text) => {
+                heldChange.current = {
+                  text,
+                  known: new Set(data.turns.map((turn) => turn.requestId)),
+                };
+                setReopenReader(false);
+                setChange("started");
+                pinned.current = true;
+                setAwaiting(true);
+                void refresh();
+              }}
+            />
+          )}
         {(!data.completed || open || working || confirming) &&
           (!paused || expired) && (
             <ReplyDock
@@ -771,8 +848,9 @@ export function BookConversation({
               productionId={data.productionId}
               simulatedParts={data.simulatedParts}
               language={data.language}
-              turn={revealing ? null : open}
-              working={working || revealing || confirming}
+              // The reply box stays usable while the new turn's text is revealed.
+              turn={open}
+              working={working || confirming}
               sending={sending}
               unconfirmed={unconfirmed}
               draft={draft}
@@ -788,6 +866,33 @@ export function BookConversation({
       </div>
     </div>
   );
+}
+
+function sleep(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
+/** Resolves when the tab is visible again, or on abort. */
+function visible(signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      if (document.hidden && !signal.aborted) return;
+      document.removeEventListener("visibilitychange", done);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    document.addEventListener("visibilitychange", done);
+    signal.addEventListener("abort", done, { once: true });
+  });
 }
 
 function requestedTurn(

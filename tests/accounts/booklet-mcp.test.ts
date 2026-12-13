@@ -2705,8 +2705,9 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           await db.collection("aiJobs").updateOne({ _id: "run-v2" as never }, { $set: {
             "run.orchestrator.responseMode": "raw-v1", leaseUntil: new Date(Date.now() + 180000) } });
           const parent = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run-v2" }))!;
-          // The worker records the pause without its form. The conversation loads it,
-          // as the generic decision view does with the provider's form endpoint.
+          // A question shows from its record as soon as the Manager asks (#64, S2),
+          // before the worker writes its decision row. The page never fetches a form;
+          // a reply loads it when the worker could not store it.
           const loaded: string[] = [];
           const app = bookletApplication(db, { uid: "owner", authTime: 1 }, { types: [],
             loadDecisionForm: async (decision, job) => {
@@ -2725,16 +2726,8 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             status: "pending", createdAt: new Date(Date.UTC(2020, 0, 1 + i)) }));
           await db.collection("runDecisions").insertMany(stale as never[]);
           const before = await app.conversation(production._id);
-          assert.deepEqual(before.turns.map((x) => [x.status, x.reply]), [["preparing", null]]);
-          loaded.length = 0;
-          await persistAiEvent(db, parent, { type: "decision", nodeId: "human", title: "Booklet conversation", token });
-          assert.equal((await db.collection("runDecisions").findOne({ jobId: parent._id, token }))!.form, undefined);
-          assert.equal((await app.conversation(production._id)).turns[0].status, "open");
-          assert.equal(loaded[0], `${parent._id}:${token}`); // Newest first, within the bound of five.
-          await db.collection("runDecisions").deleteMany({ _id: { $in: stale.map((s) => s._id) } as never });
-          loaded.length = 0;
-          await app.conversation(production._id);
-          assert.deepEqual(loaded, []); // A stored form is never fetched again.
+          assert.deepEqual(before.turns.map((x) => [x.status, x.reply]), [["open", null]]);
+          assert.deepEqual(loaded, []);
           const reply = { version: 1 as const, kind: "approve" as const, target };
           const command = { action: "reply" as const, key: randomUUID(), requestId: human.requestId, reply };
           await assert.rejects(app.command(production._id, { ...command,
@@ -2743,9 +2736,31 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             reply: { ...reply, target: { ...target, contentHash: "0".repeat(64) } } }), /different-version/);
           await assert.rejects(bookletApplication(db, { uid: "foreign", authTime: 1 }, { types: [] })
             .command(production._id, command), /not found/i);
-          await app.command(production._id, command);
-          // Same key and reply: idempotent; a different reply loses to the first.
-          await app.command(production._id, command);
+          // Sent before the decision row exists: the reply is held on the question.
+          assert.deepEqual(await app.command(production._id, command), { status: "held" });
+          assert.deepEqual((await app.conversation(production._id)).turns.map((x) => [x.status, x.reply]),
+            [["sent", reply]]);
+          // Same key and reply: a retry; a different reply loses to the first.
+          assert.deepEqual(await app.command(production._id, command), { status: "held" });
+          await assert.rejects(app.command(production._id, { ...command, key: randomUUID(),
+            reply: { version: 1, kind: "changes", target, text: "Shorter" } }), /already pending or submitted/);
+          // While nothing matched, each reply tried the Run's formless rows (all stale here).
+          assert.ok(loaded.length && (loaded as string[]).every((x) => x.includes(":stale-")));
+          loaded.length = 0;
+          // The worker writes the row but could not store its form. The page still
+          // shows the reply as sent, without fetching anything.
+          await persistAiEvent(db, parent, { type: "decision", nodeId: "human", title: "Booklet conversation", token });
+          assert.equal((await db.collection("runDecisions").findOne({ jobId: parent._id, token }))!.form, undefined);
+          assert.equal((await app.conversation(production._id)).turns[0].status, "sent");
+          assert.deepEqual(loaded, []);
+          // A resend loads the Run's pending forms and submits the held reply.
+          assert.deepEqual(await app.command(production._id, command), { status: "submitted" });
+          assert.equal(loaded[0], `${parent._id}:${token}`); // Newest first, within the bound of five.
+          await db.collection("runDecisions").deleteMany({ _id: { $in: stale.map((s) => s._id) } as never });
+          loaded.length = 0;
+          assert.deepEqual(await app.command(production._id, command), { status: "submitted" });
+          await app.conversation(production._id);
+          assert.deepEqual(loaded, []); // A stored form is never fetched again.
           await assert.rejects(app.command(production._id, { ...command, key: randomUUID(),
             reply: { version: 1, kind: "changes", target, text: "Shorter" } }), /already pending or submitted/);
           const answered = await successful("read_document", { kind: "human_response", id: human.requestId });
@@ -2756,12 +2771,14 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           assert.equal(after.idea, (await db.collection("bookletProductions").findOne({ _id: production._id as never }))!.brief.idea);
           const decisions = db.collection<Decision>("runDecisions");
           const decisionKey = { jobId: parent._id, token };
-          for (const status of ["submitting", "unknown"]) {
-            await decisions.updateOne(decisionKey, { $set: { status } });
-            const pending = await app.conversation(production._id);
-            assert.equal(pending.activity, "confirming");
-            assert.deepEqual(pending.turns.map((x) => [x.status, x.reply]), [["confirming", null]]);
-          }
+          // Being submitted, the reply shows as sent; an uncertain submission is confirmed.
+          await decisions.updateOne(decisionKey, { $set: { status: "submitting" } });
+          assert.deepEqual((await app.conversation(production._id)).turns.map((x) => [x.status, x.reply]),
+            [["sent", reply]]);
+          await decisions.updateOne(decisionKey, { $set: { status: "unknown" } });
+          const uncertain = await app.conversation(production._id);
+          assert.equal(uncertain.activity, "confirming");
+          assert.deepEqual(uncertain.turns.map((x) => [x.status, x.reply]), [["confirming", null]]);
           await decisions.updateOne(decisionKey, { $set: {
             status: "submitted", confirmedInputs: { response: "different response" },
           } });
@@ -2790,6 +2807,58 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           await db.collection("aiJobs").deleteOne({ _id: "late-successor" as never });
           await decisions.updateOne(decisionKey, { $set: { status: "submitted", "form.expiration_time": null,
             confirmedInputs: { response: JSON.stringify(reply) } } });
+          // Later questions of the same Run, asked the way the Manager asks.
+          async function ask() {
+            const context = await successful("context", {});
+            const again = { ...request, fence: context.fence };
+            const plan = runNativeCode("manager", "guard", { context: JSON.stringify(context), decision: {
+              action: "request_human", request_json: JSON.stringify(again), reason: "Ask again" } });
+            const intent = await successful("checkpoint", JSON.parse(plan.checkpoint));
+            const ready = JSON.parse(runNativeCode("manager", "saved", { raw: { result: intent },
+              context: JSON.stringify(context), request: plan.request, dispatch: plan.dispatch,
+              action: "request_human" }).request);
+            const asked = await successful("request_human", ready);
+            const consumed = runNativeCode("manager", "consume", { raw: { result: asked }, action: "request_human",
+              request: JSON.stringify(ready), context: await successful("context", {}),
+              version: intent.checkpointVersion });
+            await successful("checkpoint", JSON.parse(consumed.checkpoint));
+            return asked;
+          }
+          // The worker writes a question's row and stores its form, as `observe` does.
+          async function nativeQuestion(asked: { formContent: string }, nativeToken: string) {
+            await persistAiEvent(db, parent, { type: "decision", nodeId: "human", title: "Booklet conversation",
+              token: nativeToken });
+            const row = (await decisions.findOne({ jobId: parent._id, token: nativeToken }))!;
+            await decisions.updateOne({ _id: row._id }, { $set: { form: {
+              form_content: asked.formContent + "\n{{#$output.response#}}",
+              inputs: [{ type: "paragraph", output_variable_name: "response" }],
+              user_actions: [{ id: "continue", title: "Continue" }], resolved_default_values: {},
+            } } });
+            return row._id;
+          }
+          // A reply held before the row existed is submitted by the worker's hook.
+          const second = await ask();
+          const secondCommand = { action: "reply" as const, key: randomUUID(), requestId: second.requestId, reply };
+          assert.deepEqual(await app.command(production._id, secondCommand), { status: "held" });
+          const secondRow = await nativeQuestion(second, "second-turn-token");
+          await bookletDomainV2.formStored!(db, parent, secondRow);
+          const hooked = (await decisions.findOne({ _id: secondRow }))!;
+          assert.deepEqual([hooked.status, hooked.intent?.key], ["submitted", secondCommand.key]);
+          assert.deepEqual(await app.command(production._id, secondCommand), { status: "submitted" });
+          // The server and the worker submit the same reply at once: one submission.
+          const third = await ask();
+          const thirdCommand = { action: "reply" as const, key: randomUUID(), requestId: third.requestId, reply };
+          assert.deepEqual(await app.command(production._id, thirdCommand), { status: "held" });
+          const thirdRow = await nativeQuestion(third, "third-turn-token");
+          const [, raced] = await Promise.all([
+            bookletDomainV2.formStored!(db, parent, thirdRow),
+            app.command(production._id, thirdCommand),
+          ]);
+          assert.ok(["submitted", "submitting"].includes((raced as { status: string }).status));
+          const once = (await decisions.findOne({ _id: thirdRow }))!;
+          assert.deepEqual([once.status, once.intent?.key], ["submitted", thirdCommand.key]);
+          assert.deepEqual((await app.conversation(production._id)).turns.map((x) => x.status),
+            ["answered", "answered", "answered"]);
         });
         await t.test("human requests bind native presentation and authenticated first-wins responses", async () => {
           const initial = await successful("context", {});
