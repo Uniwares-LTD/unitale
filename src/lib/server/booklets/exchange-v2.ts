@@ -708,14 +708,17 @@ export function bookletExchangeToolV2(deps: {
       }
       /** A review's result: record each assessment, and accept the version on a complete pass. */
       async function reviewed(row: WorkV2, info: Obj | null, index: number) {
-        const items = z.object({ items: z.array(z.object({ itemId: id, status: z.string(),
-          proposals: z.array(z.object({ content: z.object({ disposition: z.string() }) })).default([]) })) })
+        // Parsed as leniently as before two checks: proposals are read only for a two-check review.
+        const items = z.object({ items: z.array(z.object({ itemId: id, status: z.string(), proposals: z.unknown() })) })
           .safeParse(row.resultPayload);
         const asked = requestCheck(row);
+        /** The disposition of an item's only proposal, when it has exactly one. */
+        const verdict = (item: { proposals: unknown }) => Array.isArray(item.proposals) && item.proposals.length === 1 &&
+          isObj(item.proposals[0]) && isObj(item.proposals[0].content) ? item.proposals[0].content.disposition : undefined;
         // Two checks pass only together: when either fails or is inconclusive, neither passing
         // check is recorded (the repository refuses it too), so the version never shows a pass.
         const together = items.success && items.data.items.every((item) => item.status === "succeeded" &&
-          item.proposals.length === 1 && item.proposals[0].content.disposition === "pass");
+          verdict(item) === "pass");
         let passed = items.success && (asked
           ? together
           : items.data.items.some((item) => item.status === "succeeded"));
@@ -726,7 +729,7 @@ export function bookletExchangeToolV2(deps: {
         let discard = false;
         for (const item of ordered) {
           if (item.status !== "succeeded" || discard) continue;
-          if (asked && !together && item.proposals[0]?.content.disposition === "pass") continue;
+          if (asked && !together && verdict(item) === "pass") continue;
           const recorded = await run("record_assessment", { callId: row.callId, itemId: item.itemId }, index);
           state = consumeSuccess(state, "record_assessment", { callId: row.callId }, recorded, recorded);
           outcomes.push({ action: "chain:record_assessment", status: "ok", result: recorded as never });
@@ -734,6 +737,8 @@ export function bookletExchangeToolV2(deps: {
             { projection: { "assessment.disposition": 1, complete: 1 } });
           if (assessment?.assessment?.disposition !== "pass" || assessment.complete !== true) passed = false;
           // D15: a request check that asks for repair discards the picture, at most twice a booklet.
+          // `two` sends the request check only below the cap, so this test holds for every request
+          // check sent; it is repeated so a repair is never counted past the cap.
           if (item.itemId === asked && assessment?.assessment?.disposition === "repair" &&
             (s.production.discardedImages ?? 0) + discarded < discardCap) discard = true;
         }

@@ -482,6 +482,9 @@ hash and returns the completed `childRequest` for dispatch. A read-only `recall`
 that stored request again for registered, undispatched work. Outside an exchange it
 refuses a Quality Reviewer request whose `constraints.checks` is other than 1: only the
 exchange asks for a picture's request check (#64, checkpoint 6).
+Only a request check that asks for repair discards the picture, and only below the cap of
+two discards a booklet; a blocked or inconclusive request check is recorded and goes back to
+the Manager without a discard.
 Registration also completes what a caller leaves out, unless the caller sent its own
 `requestHash`: `references` defaults to `[]` and `constraints` to `{}`; `cast` gets
 `maxCharacters`, `locations` gets `maxLocations` and `paginate` gets `canvas`, `direction`,

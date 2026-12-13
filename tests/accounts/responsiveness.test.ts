@@ -332,6 +332,17 @@ test("responsiveness rounds: summary, report, daily record and failures that are
       assert.deepEqual(row.references, { count: 2, files: 1, locators: 1 });
       assert(!JSON.stringify(full).includes("SECRET PROMPT"));
       assert(!JSON.stringify(full).includes("https://x"));
+      // D5: a production without the field runs one check; a stored value other than 1 or 2 is invalid.
+      const checks = async () => ((await bookletsInspect.run(context, { productionId: P })) as {
+        production: { imageChecks: unknown; discardedImages: unknown } }).production;
+      assert.deepEqual(await checks(), { ...(await checks()), imageChecks: 1, discardedImages: 0 });
+      await db.collection("bookletProductions").updateOne({ _id: P as never }, { $set: { imageChecks: 2, discardedImages: 1 } });
+      const two = await checks();
+      assert.equal(two.imageChecks, 2);
+      assert.equal(two.discardedImages, 1);
+      await db.collection("bookletProductions").updateOne({ _id: P as never }, { $set: { imageChecks: 3 } });
+      assert.equal((await checks()).imageChecks, "invalid");
+      await db.collection("bookletProductions").updateOne({ _id: P as never }, { $unset: { imageChecks: "", discardedImages: "" } });
     });
   } finally {
     await client.close();
