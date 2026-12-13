@@ -46,6 +46,53 @@ The manifest hash and size are updated, and `packageVersion` is `0.3.0` because 
 Manager's context and dispatch contract changed. Nothing is imported into Dify or
 published; `tests/accounts/booklet-ai-modes.test.ts` runs the real Code nodes for both paths.
 
+## Manager package 0.4.0 (#64, checkpoint 4, unpublished)
+
+`packageVersion` is `0.4.0`: only the Manager changes, and it needs the app release
+that adds `booklet_exchange_v2`. Revision 29 stays registered until the owner switches;
+its YAML is frozen whole in `tests/booklet-compat/fixtures/manager-rev29.yaml`, and the
+tests that run its Code nodes read them from there. The
+[responsiveness plan](../responsiveness-plan.md#4-manager-package-040) owns the design.
+
+- **One loop, one exchange per step.** Each iteration is `turn` → `exchange` (the MCP
+  tool) → `route` → one branch → its `store*` assigner. The branches are `decide` or
+  `decide-strong`, a `child-<service>` workflow tool, `human` (one question turn),
+  `retry-wait`, `stop` (pause or finish) and the constant `uncertain` and
+  `specialist-failed` stops. `loop_count` is 71: the smaller of 100 (staging's
+  `LOOP_NODE_MAX_COUNT`) and 499 divided by the longest iteration's 7 nodes.
+- **The app authors the loop's state.** The exchange takes the carried request, the
+  decision and its reason, `executionReady` and the Run context, and replies with the
+  next branch, the context for a decision, `carry` (the next request) and `result` (the
+  Run's outcome on a stop). A Run's first exchange carries no decision.
+- **The context carries what `read_document` gave revision 29**, which has no action
+  here: `production` (brief, configuration, a new version's `sourceSubjects`),
+  `contents` (each artifact's current revision, 48 KiB in all, the rest named in
+  `contentsOmitted`), `latest` (the latest work's result) and `imageSettings` (the
+  latest picture request's settings).
+- **Two decide nodes.** `decide-strong` is `decide` with today's model; the exchange
+  names it after a refusal and when the Administration setting **Manager model** is
+  Strong. The setting ships as Strong.
+- **Several questions in one turn.** A turn holds one style choice or approval, or 1 to 4
+  independent questions, answered together as one `answers` reply (owner decision,
+  2026-12-13).
+
+**Replays** (`scripts/dify/decide-score.mjs`, 517 of the 800 approved decision calls):
+the corpus is 62 contexts in `tests/booklet-compat/fixtures/decide-corpus.json`,
+recorded by `tests/accounts/booklet-loop.test.ts` and labelled with the acceptable
+action sequences. On the final prompt today's model (`gpt-6-luna`, reasoning `low`)
+gives 60 acceptable answers and no unsafe one, median 2.1 s. No fast candidate reached the
+bar of 95% acceptable, none unsafe and a median under 1 s: `gpt-6-luna` without
+reasoning 34 of 62 with 3 unsafe (0.88 s), `gpt-5.4-mini` without reasoning 28 of 62
+with 20 unsafe (0.99 s), and `gpt-6-luna` low at the priority tier 59 of 62 with none
+unsafe (1.85 s). Both decide nodes therefore keep today's model, as the plan's miss table
+decides. About 1% of answers put malformed JSON in `actions_json`; the exchange refuses
+them and `decide-strong` decides again.
+
+**Limits (S12)** for the staging Commerce package, set at checkpoint 5: `maxManagerTurns`
+counts decisions and keeps its value; `maxTextCalls`, `spendingCeiling` and
+`retryDefaults` are unchanged; `maxImageCalls` becomes the purchased pictures plus
+the correction allowance plus 2 for discards (D15).
+
 ## Configuration and limits
 
 All model execution defaults to disabled through `execution_ready=false`. Prepare is
@@ -77,7 +124,8 @@ The retained upstream patch and isolated-build proposal are optional historical 
 
 Local capacities: child JSON 256 KiB; original 8 MiB; one to sixteen explicit creative
 items per call; one scoped image call with multiple output slots; whole-book windows
-of one to four pages; Manager at most 20 turns per Run (`step_budget`, then Continue);
+of one to four pages; Manager 0.4.0 at most 71 loop iterations per Run (then Continue;
+revision 29: 20 turns, `step_budget`);
 checkpoint 64 KiB and context 128 KiB. These
 bounds fail explicitly without truncation. Grouping and capacity are initial workflow
 choices, not permanent product or application schema restrictions.
@@ -102,9 +150,10 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   cannot cause. Turn everything else into the `rejected` turn, which reaches the model
   as a refusal note, or into a pause with a code. See
   [integration handoff](integration-handoff.md#checkpoint-07-storage-boundary).
-- **Keep the loop inside Dify's 500 node executions.** The Manager loop runs 20 turns of
-  at most 24 nodes. A test in `tests/booklet-compat/native-package.test.ts` recomputes
-  this from the graph, so adjust `loop_count` when a turn gains nodes.
+- **Keep the loop inside Dify's 500 node executions.** Package 0.4.0's loop runs at most
+  71 iterations of at most 7 nodes (revision 29: 20 turns of at most 24). A test in
+  `tests/booklet-compat/native-package.test.ts` recomputes this from the graph, so
+  adjust `loop_count` when an iteration gains nodes.
 - **Runs last longer than two minutes.** The AI worker follows a Dify run in bounded
   120-second stream attempts and marks the job `unknown` between them. A tool or
   repository guard that admits only `running` or `paused` fails every real Run at

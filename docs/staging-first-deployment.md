@@ -323,19 +323,20 @@ are not rehearsed:
      gh workflow run "Check Unitale deployment" --ref _staging -f environment=staging
      ```
 
-  2. Replace the Manager copy's draft by hand through the console API (no repository script
-     does this): `GET`, then `POST /console/api/apps/{id}/workflows/draft`, with
-     `Authorization: Bearer <management key>` and `X-WORKSPACE-ID` (Dify answers 401
-     without it). Copy the draft's MCP and Workflow Tool bindings into the new graph and
-     send the previous draft `hash`. If `execution_ready` is no longer `"true"` afterwards,
-     restore it through `POST …/workflows/draft/environment-variables`. Read the draft back
-     and check that its graph matches the package. Don't publish it.
+  2. Replace the Manager copy's draft with `node scripts/dify/sync-draft.mjs`: without
+     flags it only previews; `--apply` replaces the draft, keeping the copy's MCP and
+     Workflow Tool bindings and `execution_ready`, and reads it back. It uses
+     `POST /console/api/apps/{id}/workflows/draft` with the management key and
+     `X-WORKSPACE-ID` (Dify answers 401 without it) and the previous draft `hash`.
+     Don't publish it. Manager package 0.4.0 needs the app release that adds
+     `booklet_exchange_v2`, and a Dify catalog refresh after it.
   3. Re-register and provision as in steps 3-4 of **Activating `execution_ready`** above.
 - **A Run ends with "Paused to stay within this run's step limit":** staging's Dify sets
   only `LOOP_NODE_MAX_COUNT=100` (read 2026-12-07). `WORKFLOW_MAX_EXECUTION_STEPS` and
   `WORKFLOW_MAX_EXECUTION_TIME` keep their defaults of 500 steps and 1,200 seconds. The
-  Manager loop therefore ends itself after 20 turns of at most 24 steps (code
-  `step_budget`), and everything is saved. The owner continues the booklet. Raising the
+  Manager loop therefore ends itself, and everything is saved: package 0.4.0 after 71
+  iterations of at most 7 steps, revision 29 after 20 turns of at most 24 (code
+  `step_budget`). The owner continues the booklet. Raising the
   limits changes the Dify host and needs separate approval.
 - **The book shows no effect of a Manager change:** the app runs the registered version,
   not the latest Dify publication. Compare the Run's workflow version in Dify with the

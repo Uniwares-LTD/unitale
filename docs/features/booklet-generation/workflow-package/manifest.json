@@ -1,5 +1,5 @@
 {
-  "packageVersion": "0.3.0",
+  "packageVersion": "0.4.0",
   "contractVersion": 2,
   "status": "locally-validated-candidate",
   "implementationBase": "713da2d2c3730686504627f3ba76724d07a57768",
@@ -28,8 +28,8 @@
     {
       "service": "manager",
       "path": "manager/workflow.yaml",
-      "sha256": "29bc76797f56e11225221911bbdefb33ef085243666607d6bd71bf1f56e041d2",
-      "bytes": 163417,
+      "sha256": "503947aca7181f78dcbbf37f03a3981f8cc5bce20990128383bea6780dd6cded",
+      "bytes": 74626,
       "publicationId": null,
       "workflowToolId": null
     },

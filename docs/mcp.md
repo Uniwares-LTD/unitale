@@ -269,12 +269,16 @@ probe on 2026-12-12), so neither needs the Dify UI:
   re-saves its tool through `POST /workspaces/current/tool-provider/workflow/update`
   with its current parameters, and prints whether it now reports `synced: true`.
 
-Only the resync has been exercised so far (on the loop probe's child app); the catalog
-refresh call is unverified until its first use on staging.
+Both have been exercised: the resync on the loop probe's child app, and the catalog
+refresh at checkpoint 0 of the [responsiveness plan](features/booklet-generation/responsiveness-plan.md).
 
 The other staging Dify scripts are in `scripts/dify/`: `sync-draft.mjs` (Manager
-draft), `sync-specialist.mjs`, `decide-replay.mjs` and `loop-probe.mjs`. They read
-the management key from `~/.config/unitale/unitale/staging` and print no key.
+draft), `sync-specialist.mjs`, `decide-replay.mjs`, `loop-probe.mjs` and
+`decide-score.mjs` (replays the decide corpus on the replay app "Unitale decide replay
+[staging]" and scores it with `decide-scoring.mjs`; every call counts against the
+approved cap in `output/decide-replay-ledger.json`; `--models`, `--dry-run` and
+`--rescore` make no model call). They read the management key from
+`~/.config/unitale/unitale/staging` and print no key.
 
 Keep compatible additions under the same tool name. For required parameter
 changes, renamed fields, or incompatible result/behavior changes, add a `_v2`
@@ -768,13 +772,20 @@ secrets or paid calls. Live Dify acceptance remains T28.
 ### Booklet exchange (#64)
 
 `booklet_exchange_v2` runs one Manager turn in one call and one booklet transaction.
-Nothing calls it until Manager package 0.4.0 is registered; the other v2 tools are
-unchanged. It is in the v2 list, under `extension:booklets:write`, so the catalog
+Nothing calls it until Manager package 0.4.0 is registered, and that package needs the
+app release that adds it; the other v2 tools are unchanged. It is in the v2 list, under `extension:booklets:write`, so the catalog
 version stays the same. Refresh the Dify catalog when the package that uses it is
 imported.
 
-- **Input:** `{runContext, request}`, where `request` is a JSON string of
-  `{decision?: {actions, reason}, childResult?: {callId}, humanResponse?: {requestId, response}, expectedVersion?, fence?}`.
+- **Input:** `{runContext, request, decision?, reason?, executionReady?}`. `request` is a
+  JSON string of
+  `{decision?: {actions, reason}, childResult?: {callId}, humanResponse?: {requestId, response?}, expectedVersion?, fence?}`;
+  package 0.4.0 sends the `carry` of the previous reply there, and the decide node's
+  `actions_json` and `reason` beside it as `decision` and `reason` (a request may not
+  carry both). `executionReady` is the Start input `execution_ready`: any value but
+  `"true"` pauses before a decision; a call without it is not gated by it. The answer
+  itself is read from the app's record, not from `response`; a Run's first exchange
+  takes a late answer to the open question.
   A decision has 1 to 8 actions: `save_revision`, `index`, `request_human`,
   `record_acceptance`, `complete`, `service` (register and dispatch together, with
   `final`), `retain_original`, `reconcile_work`, `wait` and `pause`. Each action takes
@@ -787,9 +798,17 @@ imported.
   in that exchange roll back with it. A refused service is recorded under `begin_work`,
   as revision 29 records it, so its repeat checks apply.
 - **Reply:** structured content with `next` (`decide`, `decide-strong`,
-  `child:<service>`, `ask`, `wait`, `pause` or `finish`), `model`, `version`, `fence`,
-  `outcomes`, `refusal`, `context` (a JSON string), `request` (the child request),
-  `form`, `waitForm`, `reason` and `code`. The next child's reference originals follow
+  `child:<service>`, `ask`, `wait`, `pause` or `finish`), `model` (`fast` or `strong`, from
+  the Administration setting **Manager model**; a refusal always names `decide-strong`),
+  `version`, `fence`, `outcomes`, `refusal`, `context` (a JSON string), `request`
+  (the child request), `form`, `waitForm`, `reason`, `code`, `carry` (the next
+  request, for the branch `next` names) and `result` (the Run's outcome JSON on
+  `pause` and `finish`). The context adds, to revision 29's facts, what
+  `read_document` gave it: `production` (brief, configuration, a new version's
+  `sourceSubjects`), `contents` (each artifact's current revision, 48 KiB in all, the
+  rest named in `contentsOmitted`), `latest` (the latest work's result, up to 32 KiB)
+  and `imageSettings` (the latest picture request's settings). They take up to four
+  reads after the transaction, in parallel, each only when there is something to find. The next child's reference originals follow
   as MCP image blocks, in request order. The tool never answers with an MCP error once
   the Run is authorized: an invalid request, a changed resend, a stale fence, a reply
   over the limit or an error inside the app replies `pause` with a `code`
@@ -818,7 +837,7 @@ caps the app enforces:
 
 | Part of the reply | Cap | After JSON-string escaping |
 | --- | --- | --- |
-| `context` | 128 KiB | at most 256 KiB, about 141 KiB typical (×1.10 measured) |
+| `context` | 128 KiB of facts, plus 48 KiB of contents and 32 KiB of the latest result | at most about 420 KiB, about 141 KiB typical for the facts (×1.10 measured) |
 | `request` (child envelope) | 256 KiB | at most 512 KiB |
 | `form` | about 98 KB | at most about 196 KB |
 | outcomes | 8 actions and 12 chain steps | a few KiB |

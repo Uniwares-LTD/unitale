@@ -139,6 +139,16 @@ and the adapter; the table does not require unrelated suites for every task.
   V2 transfer reuses `mcp-transfers.ts` with server-selected versioned ownership.
   `reconcile-v2.ts` performs non-paid accepted-parent readback through existing provider
   retrieval/tracing, without rewriting worker leases or granting dispatch authority.
+  Issue 64's exchange is `src/lib/server/booklets/exchange-v2.ts` (`booklet_exchange_v2`,
+  tested by `tests/accounts/booklet-exchange.test.ts`), checking actions with
+  `guard-v2.ts`, the port of revision 29's `guard` node (differential test
+  `tests/booklet-compat/guard-differential.test.ts` against the frozen
+  `tests/booklet-compat/fixtures/manager-rev29.yaml`). The Manager-model setting is
+  `manager-model.ts`, with its admin card `src/project/booklets/manager-model-card.tsx`.
+  Manager package 0.4.0's loop runs in `tests/booklet-compat/loop-simulator.ts`, walked
+  with the real exchange by `tests/accounts/booklet-loop.test.ts`, which also records the
+  decide corpus (`tests/booklet-compat/fixtures/decide-corpus.json`). The staging Dify
+  scripts, including the corpus replay `decide-score.mjs`, are in `scripts/dify`.
   Regenerate the simple/complete Mermaid versions with `npm run docs:booklet-model` whenever model relationships change.
   The [offline Dify harness](features/booklet-generation/dify-compatibility.md) owns
   candidate graph/adapter compatibility evidence and `test:booklet-compat`;

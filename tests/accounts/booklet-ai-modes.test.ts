@@ -29,6 +29,7 @@ import {
   simulatedEvidenceId,
 } from "../../src/lib/server/booklets/call-origins";
 import { fakeResult } from "../../src/lib/server/booklets/fake-results";
+import { readManagerModel, updateManagerModel } from "../../src/lib/server/booklets/manager-model";
 import { renderPlaceholder } from "../../src/lib/server/booklets/placeholder";
 import { createBookletMcpToolsV2 } from "../../src/lib/server/booklets/mcp-tools-v2";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
@@ -2066,6 +2067,42 @@ test("the same journey works in all four modes through the real tools", async (t
         const summary = (await bookletAdminView(db, admin)).simulated;
         assert.ok(summary.text > 0 && summary.image > 0 && summary.reviews > 0);
         assert.ok(summary.books.length >= 3);
+      },
+    );
+
+    await t.test(
+      "only admins change the Manager model; changes are audited, conflicts stop and a bad row reads as Strong",
+      async () => {
+        const view = async () => (await bookletAdminView(db, admin)).managerModel;
+        const audits = () => db.collection("auditEvents").countDocuments({ event: "booklet-manager-model-updated" });
+        const opened = await view();
+        assert.deepEqual([opened.value, opened.stored, opened.shipped], ["strong", null, "strong"]);
+        assert.equal(await readManagerModel(db), "strong");
+        const change = { value: "fast", expectedVersion: opened.version };
+        await assert.rejects(updateManagerModel(db, { uid: owner, auth_time: 1 }, change), /Administrator access is required/);
+        for (const bad of [{ ...change, value: "quick" }, { ...change, extra: 1 }, { value: "fast" }])
+          await assert.rejects(updateManagerModel(db, admin, bad), /Check the submitted values/);
+        assert.equal(await audits(), 0);
+        const saved = await updateManagerModel(db, admin, change);
+        assert.deepEqual([saved.value, saved.history[0].actorUid, saved.history[0].previous, saved.history[0].next],
+          ["fast", admin.uid, null, "fast"]);
+        assert.equal(await readManagerModel(db), "fast");
+        await assert.rejects(updateManagerModel(db, admin, change), /changed after you opened/);
+        await updateManagerModel(db, admin, { ...change, expectedVersion: saved.version }); // No change, no audit.
+        assert.equal(await audits(), 1);
+        // The setting and its audit row are saved together or not at all.
+        await db.command({ collMod: "auditEvents", validator: { blocked: true }, validationLevel: "strict" });
+        await assert.rejects(updateManagerModel(db, admin, { value: "strong", expectedVersion: saved.version }));
+        await db.command({ collMod: "auditEvents", validator: {} });
+        assert.equal(await readManagerModel(db), "fast");
+        // A malformed row reads as the shipped model and is repaired by the next save.
+        await db.collection("bookletSettings").updateOne({ _id: "manager-model" as never }, { $set: { value: 7 } });
+        const broken = await view();
+        assert.deepEqual([broken.value, broken.storedState], ["strong", "invalid"]);
+        assert.equal(await readManagerModel(db), "strong");
+        const repaired = await updateManagerModel(db, admin, { value: "strong", expectedVersion: broken.version });
+        assert.deepEqual([repaired.value, repaired.storedState], ["strong", "valid"]);
+        await db.collection("bookletSettings").deleteOne({ _id: "manager-model" as never });
       },
     );
   } finally {
