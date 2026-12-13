@@ -1251,3 +1251,14 @@ All three numbers are settings.
   resume of the paused Run sets it. The Manager keeps MCP tool nodes (D17 unchanged).
   The [pass rule](#gono-go-pass-rule) and `responsiveness.report` use the new target.
   Checkpoints 3, 4, 6 and 7 are no longer held; they follow 2a and 2b in order.
+- 2026-12-13, checkpoint 2a done: branch `task/64-cp2a-worker`, PR #132 (stacked on
+  #131), reviewed head `69476af`. Checks on `69476af`: `tsc`, eslint on the changed
+  files, `check:docs`; dify, ai-worker and ai-jobs (49 of 49); booklet-compat,
+  booklet-mcp, responsiveness, runs and ai-pricing (135 of 135). Two review rounds:
+  round 1 found batched stage events sharing one timestamp (fixed: each keeps its
+  arrival time, strictly increasing); round 2 found nothing blocking. Deviation: a
+  stream that ends within 2 s of its claim waits 2 s before reconnecting, so a Run
+  Dify never resumes is not polled every second. Left for 2b's first commit: a
+  non-stage event written right after a stage burst takes a time after the burst's
+  last stage, and the equivalence test asserts every Run's event order. Next:
+  `task/64-cp2b-page`.
