@@ -32,10 +32,9 @@ async (page) => {
   await button("Start my book").click();
   await page.waitForURL(/\/books\/[a-f0-9]{64}$/);
   const conversation = page.url();
-  await page.locator('p[aria-hidden="true"]').filter({ hasText: "What a" }).waitFor();
-  // #64: the answer controls work while the turn's text is still revealed.
-  await button("My child").waitFor();
-  require(await button("My child").isEnabled(), "The reveal disabled the answer controls");
+  // #64, S2: a question already asked when the page loads shows in full at
+  // once; one that arrives later is revealed (checked at the outline below).
+  await chat.getByText(/What a lovely idea/).waitFor();
   await page.keyboard.press("Shift");
   await button("My child").waitFor();
   await capture("question");
@@ -82,10 +81,24 @@ async (page) => {
   require(await reply.evaluate((element) => document.activeElement === element), "Validation moved focus away from the reply");
   require(await button("Kindness").getAttribute("aria-pressed") === "true", "Validation cleared the selected choices");
   await page.unroute(productionApi, rejectReply);
+  // #64: the reply box works while a new turn's text is still revealed. The
+  // reveal lasts about half a second, so record it from inside the page.
+  await page.evaluate(() => {
+    const seen = { reveal: false, disabled: false };
+    window.__reveal = seen;
+    new MutationObserver(() => {
+      if (!document.querySelector('ol p[aria-hidden="true"]')) return;
+      seen.reveal = true;
+      if (document.querySelector("#book-reply")?.disabled) seen.disabled = true;
+    }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
   await button("Try again").click();
 
   const approve = button("Approve this version");
   await approve.waitFor();
+  const reveal = await page.evaluate(() => window.__reveal);
+  // A reveal can end before its first frame; when it showed, the box stayed usable.
+  require(!reveal.disabled, "The reveal disabled the reply box");
   await capture("outline");
   await reply.click();
   await reply.fill("Set the story by the sea.");
@@ -190,5 +203,5 @@ async (page) => {
   await page.goto(conversation);
   require(errors.length === 0, errors.join("\n"));
   require(sent === 8, `Expected seven accepted replies and one fixture refusal, saw ${sent} submissions`);
-  return { conversation, sent, knownReplyRefusal: true, historyPreserved: true, pageErrors: errors };
+  return { conversation, sent, revealSeen: reveal.reveal, knownReplyRefusal: true, historyPreserved: true, pageErrors: errors };
 }

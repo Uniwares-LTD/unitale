@@ -300,9 +300,9 @@ example and the complete diagram include the round; the core diagram does not.
 
 Issue 64 checkpoint 2b adds `bookletSignals`, one document per booklet:
 `{_id: productionId, stamp, updatedAt}`. After a committed write the book page shows
-(a worker event, form or job status of a booklet Run, a booklet MCP tool write, or a
-creator command), the writer upserts it with a new random stamp; a failed upsert is
-logged and ignored. The web process watches the collection with one change stream
+(a worker event, form or job status of a booklet Run, its settlement, an answer
+submitted to it, a booklet MCP tool write, or a creator command), the writer upserts it
+with a new random stamp; a failed upsert is logged and ignored. The web process watches the collection with one change stream
 and holds the page's long poll until the stamp changes, for at most 25 s. The stamp is
 opaque and carries no content. The collection has no TTL and no index beyond `_id`.
 The same checkpoint adds an optional top-level `reply` to a `requestHuman` receipt in

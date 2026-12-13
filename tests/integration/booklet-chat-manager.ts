@@ -87,6 +87,14 @@ async function main() {
   if (names.length !== 1) throw new Error("Expected one fixture database.");
   const db = client.db(names[0]);
   console.log("Scripted local Manager watching " + names[0]);
+  // The in-process worker wakes on a new job at once (#64, 2a) and the fake
+  // provider ends it within milliseconds, so wake on each insert too and take
+  // the attempt over before it does.
+  let wake = () => {};
+  db.collection("aiJobs")
+    .watch([{ $match: { operationType: "insert" } }])
+    .on("change", () => wake())
+    .on("error", (error) => console.error(error));
   for (;;) {
     try {
       if (illustratedDemo) {
@@ -105,7 +113,10 @@ async function main() {
     } catch (error) {
       console.error(error);
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await new Promise<void>((resolve) => {
+      wake = resolve;
+      setTimeout(resolve, 250);
+    });
   }
 }
 

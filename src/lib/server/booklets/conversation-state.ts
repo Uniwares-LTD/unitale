@@ -66,6 +66,8 @@ export function conversationState(input: {
   now: number;
 }) {
   const { production, asked, decisions, statusOf, latest, late, now } = input;
+  const terminal =
+    !!latest?.execution && terminalExecutions.includes(latest.execution.status);
   const turns: Turn[] = asked.map(({ human, createdAt, reply: held }) => {
     const matches = decisions.filter((d) => matchesRequest(d, human));
     const decision = matches.length === 1 ? matches[0] : undefined;
@@ -86,7 +88,11 @@ export function conversationState(input: {
             text: lateText,
           }
         : null;
-    const active = activeStatuses.includes(statusOf.get(human.runId) ?? "");
+    // A Run whose execution ended answers nothing more, though it may still
+    // be settling.
+    const active =
+      activeStatuses.includes(statusOf.get(human.runId) ?? "") &&
+      !(terminal && latest?._id === human.runId);
     let status: Turn["status"];
     if (answered) status = "answered";
     else if (isStale(production, human.targets)) status = "stale";
@@ -126,8 +132,6 @@ export function conversationState(input: {
       reply: answered ?? (sent?.ok ? (sent.reply as BookletReply) : null),
     };
   });
-  const terminal =
-    !!latest?.execution && terminalExecutions.includes(latest.execution.status);
   let charge: BookletConversation["charge"] = null;
   if (terminal && latest) {
     if (chargeFailures.includes(latest.failure ?? "")) charge = "failed";

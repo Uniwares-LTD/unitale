@@ -165,6 +165,19 @@ function composition() {
 export const domains = {
   get: (id: string, version: string) => composition().registry.get(id, version),
 };
+/**
+ * Tells the job's target that what its page shows changed (#64). Call after the
+ * write commits. Never throws: the page's fallback poll still finds the change.
+ */
+export async function targetChanged(db: Db, job: AiJob) {
+  try {
+    const target = jobTarget(job);
+    if (target)
+      await domains.get(target.adapter, target.version).changed?.(db, job);
+  } catch {
+    // A missing adapter or a failed signal leaves the page on its fallback poll.
+  }
+}
 export function jobTarget(job: AiJob): OwnedTarget | undefined {
   return (
     job.run?.target ??

@@ -1468,7 +1468,11 @@ export function bookletApplication(
     /** Resumable: book → queued order → v2 production → paid start → Run. */
     async start(raw: unknown): Promise<BookletRunReference> {
       requireModule("booklets");
-      return beginProduction(bookletStartCommandSchema.parse(raw));
+      const started = await beginProduction(
+        bookletStartCommandSchema.parse(raw),
+      );
+      await signalBooklet(db, started.productionId);
+      return started;
     },
 
     /** Allowlisted owned view: saved progress and selected (accepted) results. */

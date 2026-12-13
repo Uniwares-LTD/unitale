@@ -920,6 +920,9 @@ export async function settleAiJob(
       },
     );
   } else await readWallet(db, job.uid, { now, persist });
+  // After the commit, so the target's page shows the settled state (#64).
+  const { targetChanged } = await import("../domains");
+  await targetChanged(db, job);
 }
 
 export async function resolveAiJob(

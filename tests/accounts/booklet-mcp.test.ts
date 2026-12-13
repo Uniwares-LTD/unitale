@@ -2728,6 +2728,13 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const before = await app.conversation(production._id);
           assert.deepEqual(before.turns.map((x) => [x.status, x.reply]), [["open", null]]);
           assert.deepEqual(loaded, []);
+          // A Run whose execution ended answers nothing more while it settles.
+          await db.collection("aiJobs").updateOne({ _id: "run-v2" as never },
+            { $set: { execution: { runId: "ended", status: "succeeded" } } });
+          const ended = await app.conversation(production._id);
+          assert.deepEqual([ended.turns.map((x) => x.status), ended.charge], [["closed"], "confirming"]);
+          await db.collection("aiJobs").updateOne({ _id: "run-v2" as never }, parent.execution
+            ? { $set: { execution: parent.execution } } : { $unset: { execution: "" } });
           const reply = { version: 1 as const, kind: "approve" as const, target };
           const command = { action: "reply" as const, key: randomUUID(), requestId: human.requestId, reply };
           await assert.rejects(app.command(production._id, { ...command,
