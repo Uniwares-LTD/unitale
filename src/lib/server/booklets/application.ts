@@ -88,6 +88,8 @@ import { readDefaultBookletPackage } from "./settings";
 // Capacity is immutable per execution profile revision; retry defaults affect
 // only productions created after an edit (each production snapshots its own).
 const retryAllowance = z.number().int().min(0).max(10);
+/** D5: one check reviews the picture; two also review its exact request, in parallel. */
+export const imageChecksSchema = z.union([z.literal(1), z.literal(2)]);
 export const bookletPolicyDefaultsSchema = z.strictObject({
   capacity: executionCapacitySchema,
   retryDefaults: z.strictObject({
@@ -95,6 +97,8 @@ export const bookletPolicyDefaultsSchema = z.strictObject({
     paidImage: retryAllowance,
     nonPaid: retryAllowance,
   }),
+  // Optional in a stored row: policies provisioned before it existed run one check.
+  imageChecks: imageChecksSchema.optional(),
 });
 export type BookletPolicyDefaults = z.infer<typeof bookletPolicyDefaultsSchema>;
 
@@ -190,6 +194,7 @@ async function configuration(
   const parsed = bookletPolicyDefaultsSchema.safeParse({
     capacity: row.capacity,
     retryDefaults: row.retryDefaults,
+    imageChecks: row.imageChecks,
   });
   if (
     !parsed.success ||
@@ -1110,6 +1115,7 @@ export function bookletApplication(
             : {}),
         },
         config.retryDefaults,
+        config.imageChecks === undefined ? {} : { imageChecks: config.imageChecks },
       );
     } else if (
       existing.documentVersion !== 2 ||

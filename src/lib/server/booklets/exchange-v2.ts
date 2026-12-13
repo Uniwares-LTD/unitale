@@ -126,6 +126,15 @@ class ActionRefused extends Error {
 const chained = -1;
 /** Bound on the steps one exchange runs along a chain (review, picture). */
 const chainSteps = 12;
+/** D15: pictures discarded per booklet, after which it uses one check. */
+export const discardCap = 2;
+/** The item of a two-check review that checks the picture's request, or null (D5). */
+function requestCheck(row: WorkV2): string | null {
+  const request = row.requestPayload as Obj | undefined;
+  if (row.operation !== "image" || request?.constraints?.checks !== 2 || !Array.isArray(request.items)) return null;
+  const item = (request.items as Obj[]).find((entry) => isObj(entry.input) && isObj(entry.input.prepared));
+  return typeof item?.itemId === "string" ? item.itemId : null;
+}
 class ProductionMoved extends Error {}
 
 const empty = { context: "", request: "", form: "", waitForm: "", reason: "", code: "", carry: "", result: "" };
@@ -373,6 +382,8 @@ export function bookletExchangeToolV2(deps: {
         }
       };
       let steps = 0;
+      /** Pictures this exchange discarded (D15), counted in its closing write. */
+      let discarded = 0;
 
       // A specialist's result, as the worker recorded it from the Run's events (R10).
       if (request.childResult) {
@@ -603,7 +614,9 @@ export function bookletExchangeToolV2(deps: {
             sources: row.sources, evidence: row.evidenceIds, mutationKey: fingerprint(["exchange-picture", row.callId, first!.outputKey]) }, index);
           state = consumeSuccess(state, "save_revision", { artifactId: target }, saved, saved);
           outcomes.push({ action: "chain:save_revision", status: "ok", result: saved as never });
-          revisions.push({ ...saved, artifactId: target });
+          // The exact request this picture was drawn from, for a second check (D5).
+          const prepared = (row.requestPayload as Obj | undefined)?.items?.[0]?.input?.prepared;
+          revisions.push({ ...saved, artifactId: target, ...(isObj(prepared) ? { prepared } : {}) });
         } else
           for (const target of row.targetIds) {
             await refresh();
@@ -652,6 +665,13 @@ export function bookletExchangeToolV2(deps: {
             { projection: { bytes: 1, sha256: 1 } });
           if (row) references.push({ assetId: asset.assetId, sha256: String(row.sha256), bytes: Number(row.bytes) });
         }
+        const scope = { targetIds: [revision.artifactId], targetHash: revision.contentHash,
+          referencePositions: references.map((_, position) => position), continuityPairs: [] };
+        // D5, D15: with two checks, and fewer than two pictures discarded, the same call also
+        // checks the picture's exact request. Both items are image assessments of this version;
+        // the request item carries `prepared`, so its assessment carries the request's hash.
+        const two = image && isObj(next.prepared) && s.production.imageChecks === 2 &&
+          (s.production.discardedImages ?? 0) + discarded < discardCap;
         const child = {
           contractVersion: 2,
           invocationId: fingerprint(["exchange-review-invocation", revision._id, attempt]),
@@ -659,13 +679,14 @@ export function bookletExchangeToolV2(deps: {
           service: "quality-reviewer",
           operation,
           intent: "create",
-          items: [{ itemId: "review", input: { targetIds: [revision.artifactId], targetHash: revision.contentHash,
-            referencePositions: references.map((_, position) => position), continuityPairs: [] } }],
+          items: [{ itemId: "review", input: scope },
+            ...(two ? [{ itemId: "request", input: { ...scope, prepared: next.prepared } }] : [])],
           sources: [{ artifactId: revision.artifactId, revisionId: revision._id, contentHash: revision.contentHash },
             ...revision.sources.filter((source) => source.revisionId !== revision._id)],
           references,
-          // A repeat review of the same version carries the attempt marker (commitment 2).
-          constraints: attempt > 1 ? { attempt } : {},
+          // A repeat review of the same version carries the attempt marker (commitment 2);
+          // `checks` tells the reviewer to run its two branches.
+          constraints: { ...(attempt > 1 ? { attempt } : {}), ...(two ? { checks: 2 } : {}) },
         };
         await start(child, [revision.artifactId], { review: { revisionId: revision._id, contentHash: revision.contentHash,
           artifactId: revision.artifactId, assetIds: revision.assets.map((asset) => asset.assetId), queue: rest } }, index);
@@ -673,15 +694,31 @@ export function bookletExchangeToolV2(deps: {
       /** A review's result: record each assessment, and accept the version on a complete pass. */
       async function reviewed(row: WorkV2, info: Obj | null, index: number) {
         const items = z.object({ items: z.array(z.object({ itemId: id, status: z.string() })) }).safeParse(row.resultPayload);
-        let passed = items.success && items.data.items.some((item) => item.status === "succeeded");
-        for (const item of items.success ? items.data.items : []) {
-          if (item.status !== "succeeded") continue;
+        const asked = requestCheck(row);
+        let passed = items.success && (asked
+          // Two checks pass only together.
+          ? items.data.items.every((item) => item.status === "succeeded")
+          : items.data.items.some((item) => item.status === "succeeded"));
+        // The request check is recorded first: when it discards the picture, the picture's own
+        // assessment is not recorded, so a discarded version can never show a passing review.
+        const ordered = items.success
+          ? [...items.data.items].sort((a, b) => Number(b.itemId === asked) - Number(a.itemId === asked)) : [];
+        let discard = false;
+        for (const item of ordered) {
+          if (item.status !== "succeeded" || discard) continue;
           const recorded = await run("record_assessment", { callId: row.callId, itemId: item.itemId }, index);
           state = consumeSuccess(state, "record_assessment", { callId: row.callId }, recorded, recorded);
           outcomes.push({ action: "chain:record_assessment", status: "ok", result: recorded as never });
           const assessment = await bound.collection("bookletAssessments").findOne({ _id: recorded.assessmentId as never },
             { projection: { "assessment.disposition": 1, complete: 1 } });
           if (assessment?.assessment?.disposition !== "pass" || assessment.complete !== true) passed = false;
+          // D15: a request check that asks for repair discards the picture, at most twice a booklet.
+          if (item.itemId === asked && assessment?.assessment?.disposition === "repair" &&
+            (s.production.discardedImages ?? 0) + discarded < discardCap) discard = true;
+        }
+        if (discard) {
+          discarded++;
+          outcomes.push({ action: "chain:discard_image", status: "ok", result: { callId: row.callId } });
         }
         // A failed or inconclusive review goes back to the Manager with the review in its context.
         if (!passed || !info) return;
@@ -712,7 +749,8 @@ export function bookletExchangeToolV2(deps: {
 
       state = fitCheckpoint(p.checkpointVersion, fence, state);
       const closed = await bookletRepositoryV2(bound, actor, undefined, { atomicMutations: true })
-        .closeExchange(p._id, { fence, expectedCheckpointVersion: s.production.checkpointVersion, state });
+        .closeExchange(p._id, { fence, expectedCheckpointVersion: s.production.checkpointVersion, state,
+          ...(discarded ? { discarded } : {}) });
       const result: Stored = {
         next: reply.next ?? decides, version: closed.version, fence: closed.fence ?? fence + 1,
         // Plain JSON only: an undefined field would fail the reply schema outside the catch.

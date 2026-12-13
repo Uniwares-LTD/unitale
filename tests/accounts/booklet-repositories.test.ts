@@ -2610,7 +2610,14 @@ test("booklet repositories preserve embedded identities and transactional bounda
           v2.createProduction(input, { paidLlm: 1 }),
           /Changed production/,
         );
+        // imageChecks is outside creationHash: a booklet made before the field existed
+        // takes a repeated creation request from a policy that has it without conflict.
+        assert.deepEqual(await v2.createProduction(input, {}, { imageChecks: 2 }), {
+          id: "production-v2",
+          version: 1,
+        });
         const p = await v2.getProduction(input.id);
+        assert.equal(p.imageChecks, undefined);
         assert.equal(p.documentVersion, 2);
         assert.deepEqual(p.retryPolicy, {
           paidLlm: 2,

@@ -230,7 +230,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           const respond = script.children?.[service];
           if (!respond) throw new Error("No scripted result for " + service);
           const request = String(node.params.request);
-          await observeAs(jobId, node.id, "execution-" + ++executions, respond(request));
+          await observeAs(jobId, node.id, "execution-" + ++executions, await respond(request));
           return { structured: {} };
         },
         async llm(node) {
@@ -508,6 +508,95 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         globalThis.fetch = previousFetch;
         if (previousMode === undefined) delete process.env.DIFY_MODE; else process.env.DIFY_MODE = previousMode;
         if (previousBase === undefined) delete process.env.DIFY_BASE_URL; else process.env.DIFY_BASE_URL = previousBase;
+      }
+    });
+    await named("an image step with two checks, with children: the reviewer's graph checks the picture and its request in parallel; a failed request check discards it", async () => {
+      const graphOf = (role: string) => parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/" + role + "/workflow.yaml", "utf8")).workflow.graph;
+      const code = (role: string, nodeId: string) => graphOf(role).nodes.find((node: any) => node.id === nodeId).data.code;
+      const reviewerGraph = graphOf("quality-reviewer");
+      const template = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "loop-spec" }))!;
+      const style = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "loop-style" }))!;
+      const spec = revisionV2Schema.parse({ ...template, _id: "loop-picture-source-checks", subjectId: "loop-sample-checks", artifactId: "loop-spec-checks" });
+      await db.collection("bookletProductions").updateOne({ _id: "production" as never },
+        { $inc: { "creativeConfigSnapshot.styleSamples": 1 }, $set: { imageChecks: 2 } });
+      const related = randomUUID();
+      const nativeFile = { id: "original", type: "image", transfer_method: "tool_file", related_id: related,
+        url: `https://offline.invalid/files/tools/${related}.png?timestamp=1&nonce=fixture&sign=fixture` };
+      const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: "blue" } }).png().toBuffer();
+      const previousFetch = globalThis.fetch;
+      const previousMode = process.env.DIFY_MODE, previousBase = process.env.DIFY_BASE_URL;
+      globalThis.fetch = (async (url: string | URL | Request, options?: RequestInit) => String(url) === nativeFile.url
+        ? new Response(new Uint8Array(bytes), { headers: { "content-type": "image/png" } }) : previousFetch(url, options)) as typeof fetch;
+      process.env.DIFY_MODE = "live";
+      process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
+      // The reviewer child is its own graph, walked by the simulator: each check's model is scripted.
+      const verdicts: Record<string, "pass" | "repair">[] = [{ review: "pass", request: "repair" }, { review: "pass", request: "pass" }];
+      const reviewerTraces: string[][] = [];
+      const reviewer = async (request: string) => {
+        const r = JSON.parse(request);
+        // Dify attaches the originals as files; the request names them.
+        r.references = r.references.map((ref: any, i: number) => ({ ...ref, nativeFileId: "file-" + i }));
+        const dispositions = verdicts.shift()!;
+        const sim = simulator(reviewerGraph, { execution_ready: "true" },
+          { request: JSON.stringify(r), references: r.references.map((_: unknown, i: number) => ({ id: "file-" + i })) });
+        const out = await sim.run({ tool: async () => ({}), human: async () => "timeout", async llm(n) {
+          const part = JSON.parse(n.messages[1].text);
+          return { items: part.items.map((item: any) => ({ itemId: item.itemId, status: "succeeded", limitations: [], proposals: [{
+            kind: "assessment", subjectId: item.input.targetIds[0], content: JSON.stringify({ coverage: { targetIds: item.input.targetIds,
+              referencePositions: item.input.referencePositions }, disposition: dispositions[item.itemId], limitations: [],
+            findings: dispositions[item.itemId] === "repair" ? [{ id: "finding-1", classification: "confirmed", criterion: "lettering",
+              targetId: item.input.targetIds[0], expected: "No lettering", observed: "The request asks for a signature",
+              correction: "Remove the signature." }] : [] }) }] })) };
+        } });
+        reviewerTraces.push(sim.trace.map((step) => step.node));
+        return JSON.parse(String(out.result));
+      };
+      const prepare = (callId: string, quality: string) => [{ action: "service", final: true, contractVersion: 2,
+        invocationId: callId + "-invocation", callId, service: "image-executor", operation: "prepare", intent: "create",
+        items: [{ itemId: "prepare-item", targetId: "loop-sample-checks", input: { imageKind: "style-sample", specification: spec.content,
+          style: style.content, settings: { mode: "generate", model: "gpt-image-2.5-sunburst", count: 1, canvas: { width: 8, height: 8 },
+            quality, background: "opaque", format: "png" } } }],
+        sources: [spec, style].map((row: any) => ({ artifactId: row.artifactId, revisionId: row._id, contentHash: row.contentHash, content: row.content })),
+        references: [], constraints: {}, registration: { targets: ["loop-output-checks"] } }];
+      try {
+        const run = await journey({
+          decisions: [
+            [{ action: "index", subjects: [{ id: "loop-sample-checks", kind: "style-sample", label: "Loop sample", pageRole: null }],
+              artifacts: [{ artifactId: "loop-output-checks", subjectId: "loop-sample-checks", kind: "reference" },
+                { artifactId: "loop-spec-checks", subjectId: "loop-sample-checks", kind: "image-spec" }] }],
+            async () => (await db.collection("bookletRevisions").insertOne(spec as never), prepare("loop-checks-1", "high")),
+            // The discarded picture's review comes back to the Manager, which prepares a replacement.
+            (prompt) => (assert.match(prompt, /The request asks for a signature/), prepare("loop-checks-2", "medium")),
+            pause,
+          ],
+          children: {
+            "image-executor": (request) => JSON.parse(JSON.parse(request).operation === "prepare"
+              ? runCode(code("image-executor", "validate"), { request }, 30000).result
+              : runCode(code("image-executor", "generate-result"), { request, files: [nativeFile] }, 30000).result),
+            "quality-reviewer": reviewer,
+          },
+        });
+        // Both pictures' reviews ran both branches and joined them.
+        assert.equal(reviewerTraces.length, 2);
+        for (const trace of reviewerTraces) {
+          assert.ok(["assess-picture", "assess-asked", "join"].every((node) => trace.includes(node)) && !trace.includes("assess"), trace.join(","));
+        }
+        // Two checks cost the loop nothing: the same window as one check.
+        const discarded = counts(run, after(run, "route", 1), (next) => next.startsWith("decide"));
+        const replaced = counts(run, after(run, "route", 5), (next) => next.startsWith("decide"));
+        assert.deepEqual([discarded, replaced], [{ decisions: 1, exchanges: 4, nodes: 20 }, { decisions: 1, exchanges: 4, nodes: 20 }],
+          JSON.stringify(run.replies.map((r) => r.next)));
+        references.imageTwoChecks = replaced;
+        const book = await production();
+        assert.equal(book.discardedImages, 1);
+        const output = book.subjects.find((subject: any) => subject.id === "loop-sample-checks")
+          .artifacts.find((artifact: any) => artifact.id === "loop-output-checks");
+        assert.equal(output.acceptedRevisionId, output.currentRevisionId);
+      } finally {
+        globalThis.fetch = previousFetch;
+        if (previousMode === undefined) delete process.env.DIFY_MODE; else process.env.DIFY_MODE = previousMode;
+        if (previousBase === undefined) delete process.env.DIFY_BASE_URL; else process.env.DIFY_BASE_URL = previousBase;
+        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $unset: { imageChecks: "" } });
       }
     });
     await named("text sent on Continue after a batched question expired reaches the Manager as a late reply", async () => {

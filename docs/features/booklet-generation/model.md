@@ -735,6 +735,22 @@ also shows these internal collections:
   repaired). Row `_id` may be an ObjectId or a string. Each edit writes a
   `booklet-retry-defaults-updated` audit event; capacity, suite, provider and reviewer
   fields are never changed there.
+  Issue #64 (checkpoint 6, D5 and D15) adds an optional `imageChecks` (1 or 2) beside
+  `retryDefaults`: provisioned with the policy, editable on the same card under the same
+  version rule, with a `booklet-image-checks-updated` audit event. A row without it runs
+  one check; an invalid value makes the package unavailable, as for `retryDefaults`. New
+  productions snapshot it as an optional `imageChecks` that is not part of
+  `creationHash`, so a repeated creation request for a booklet made before the field
+  existed does not conflict; a production without it uses one check. With two, the
+  exchange's review of a new picture is one Quality Reviewer call with two image items:
+  the picture (`review`) and its exact prepared request (`request`, whose input carries
+  `prepared`, so its assessment carries the request's `requestHash`), and
+  `constraints.checks: 2`. A request check that asks for repair discards the picture:
+  the production's optional `discardedImages` (0 when missing) rises by one in the same
+  write as the exchange's checkpoint, only that assessment is recorded, so the discarded
+  version never shows a passing review, and the replacement's Generate is a first attempt
+  (dispatch does not ask it for correction metadata). After two discards the booklet uses
+  one check. The discarded Generate stays an ordinary `paidImage` work row.
 - Policy provisioning (issue #21) is that trusted writer:
   **Administration → Booklets → Provision workflow policy**
   (`src/lib/server/booklets/provisioning.ts`).

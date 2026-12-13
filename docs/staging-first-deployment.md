@@ -387,12 +387,28 @@ The policy card shows only part of the capacity, so the full values are kept her
     "languages": [{ "tag": "en", "direction": "ltr" }]
   },
   "retryDefaults": { "paidLlm": 1, "paidImage": 0, "nonPaid": 2 },
+  "imageChecks": 2,
   "reviewer": { "id": "unitale-quality-default", "revision": 1 }
 }
 ```
 
-Update this block in the same change as any new profile revision, retry default or
-reviewer policy.
+Update this block in the same change as any new profile revision, retry default,
+image-check setting or reviewer policy.
+
+`imageChecks` (issue #64, D5) is 1 or 2 and optional; a policy without it, such as one
+provisioned before the field existed, runs one check. With 2, each new picture is
+reviewed together with its exact request in one Quality Reviewer call, and a failed
+request check discards the picture, at most twice per booklet, after which the booklet
+uses one check. Change it in Administration → Booklets → Image checks; a saved value
+applies to booklets created afterwards, and setting 1 is the switch back. Before the
+first two-check booklet on staging (stage 1 of the
+[responsiveness plan](features/booklet-generation/responsiveness-plan.md#5-release-stage-1-and-the-gono-go-stage-2)):
+
+- publish the reviewer's two branches with
+  `node scripts/dify/publish-specialists.mjs quality-reviewer`, which also re-saves its
+  workflow tool;
+- raise `maxImageCalls` on the staging Commerce package to today's value plus 2, the
+  discard cap, and give the new number in the stage 1 report.
 
 `retryDefaults.paidImage` is the number of extra attempts a picture gets after it
 fails. The product owner keeps it at 0 (2026-12-13), so a failed picture is not retried
@@ -421,7 +437,7 @@ const { MongoClient } = require("mongodb");
   const db = c.db(process.env.MONGODB_DATABASE || "unitale_staging");
   const rows = await db.collection("bookletWorkflowPolicies")
     .find({ profileId: "unitale-staging-acceptance", profileRevision: 1 },
-          { projection: { _id: 0, orchestratorId: 1, configurationRevision: 1, capacity: 1, retryDefaults: 1, reviewer: 1 } })
+          { projection: { _id: 0, orchestratorId: 1, configurationRevision: 1, capacity: 1, retryDefaults: 1, imageChecks: 1, reviewer: 1 } })
     .sort({ configurationRevision: -1 }).limit(1).toArray();
   console.log(JSON.stringify(rows[0], null, 2));
   await c.close();

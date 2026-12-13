@@ -184,9 +184,10 @@ its rounds are built, as a `responsiveness-daily` runtime record readable throug
 built and no daily record is written.
 
 `booklets.inspect {productionId?}` reads booklet configuration without content: each
-booklet Manager's workflow revision, the retry defaults of its policies, and the text
-and image AI modes. With a production ID it adds the production's lifecycle state and
-retry policy; its work rows counted by status and failure reason, and the newest 200
+booklet Manager's workflow revision, the retry defaults and image checks (1 or 2, a
+missing value read as 1, anything else as `invalid`) of its policies, and the text and
+image AI modes. With a production ID it adds the production's lifecycle state, retry
+policy, image checks and discarded pictures (`discardedImages`, 0 when missing); its work rows counted by status and failure reason, and the newest 200
 listed with whether each has a usage record and how many references went as stored
 files or as URLs; its usage record and ledger entry counts; and its settlement state
 (the order, charges, consumption workflows and Run statuses, the newest 1,000 Runs,

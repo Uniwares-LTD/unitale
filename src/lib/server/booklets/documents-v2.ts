@@ -42,6 +42,10 @@ export const productionV2Schema = productionDocumentSchema
     subjects: z.array(subjectV2),
     creationHash: z.string().regex(/^[a-f0-9]{64}$/),
     retryPolicy: bookletRetryPolicySchema,
+    // D5, snapshotted from the policy at creation; missing means one check.
+    imageChecks: z.union([z.literal(1), z.literal(2)]).optional(),
+    // D15: pictures discarded by a failed request check; missing means none.
+    discardedImages: z.number().int().nonnegative().safe().optional(),
     checkpointVersion: z.number().int().nonnegative().safe(),
     checkpoint: z.json().nullable(),
   })

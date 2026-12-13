@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { MongoClient, type CommandStartedEvent } from "mongodb";
 import { parse as parseYaml } from "yaml";
+import sharp from "sharp";
 import { database } from "../../src/lib/server/mongo";
 import { adminAuth } from "../../src/lib/server/firebase";
 import { handleMcp } from "../../src/lib/server/mcp/handler";
@@ -524,6 +525,12 @@ test("booklet exchange", async (t) => {
         // original is stored before a second step saves and reviews it.
         assert.deepEqual(drawn.outcomes.map((o: any) => o.action), ["childResult", "chain:image-executor", "childResult",
           "chain:save_revision", "chain:quality-reviewer", "chain:record_assessment", "chain:record_acceptance"]);
+        // A production without imageChecks runs one check: one item, no checks constraint.
+        assert.equal((await production()).imageChecks, undefined);
+        const reviewed = (await db.collection("bookletWork").findOne({ productionId: "production", service: "quality-reviewer",
+          targetIds: "sample-output" }))!;
+        assert.deepEqual([(reviewed.requestPayload as any).items.map((item: any) => item.itemId), (reviewed.requestPayload as any).constraints],
+          [["review"], {}]);
         // A resend replays both steps.
         assert.deepEqual(await exchange({ fence: reply.fence, childResult: { callId: "picture-prepare" } }), drawn);
         const output = (await production()).subjects.find((subject: any) => subject.id === "sample-prepare")
@@ -542,6 +549,193 @@ test("booklet exchange", async (t) => {
         assert.equal(retained.outcomes[0].result.asset._id ?? retained.outcomes[0].result.asset.id, revision!.assets[0].assetId, brief(retained));
       } finally {
         await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
+      }
+    });
+    await t.test("two image checks: one call reviews the picture and its request; a failed request check discards it, at most twice", async () => {
+      // Real children with scripted results: a Fake picture would get a Fake review, which always passes.
+      await db.collection("bookletProductions").updateOne({ _id: "production" as never },
+        { $set: { imageChecks: 2 }, $inc: { "creativeConfigSnapshot.styleSamples": 1 } });
+      const imageGraph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml", "utf8")).workflow.graph;
+      const imageCode = (id: string) => imageGraph.nodes.find((node: any) => node.id === id).data.code;
+      // The generated original, a Dify tool file served here in place of the provider.
+      const related = randomUUID();
+      const nativeFile = { id: "original", type: "image", transfer_method: "tool_file", related_id: related,
+        url: `https://offline.invalid/files/tools/${related}.png?timestamp=1&nonce=fixture&sign=fixture` };
+      const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: "red" } }).png().toBuffer();
+      const previousFetch = globalThis.fetch;
+      const previousMode = process.env.DIFY_MODE, previousBase = process.env.DIFY_BASE_URL;
+      globalThis.fetch = (async (url: string | URL | Request, options?: RequestInit) => String(url) === nativeFile.url
+        ? new Response(new Uint8Array(bytes), { headers: { "content-type": "image/png" } }) : previousFetch(url, options)) as typeof fetch;
+      process.env.DIFY_MODE = "live";
+      process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
+      let executions = 0;
+      try {
+        const indexed = await exchange({ fence: await fenceNow(), decision: { reason: "Index the sample.", actions: [{ action: "index",
+          subjects: [{ id: "checked-sample", kind: "style-sample", label: "Checked sample", pageRole: null }],
+          artifacts: [{ artifactId: "checked-output", subjectId: "checked-sample", kind: "reference" },
+            { artifactId: "checked-spec", subjectId: "checked-sample", kind: "image-spec" }] }] } });
+        assert.equal(indexed.refusal, null, brief(indexed));
+        const template = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-spec" }))!;
+        const style = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-style" }))!;
+        // A long specification: the two-item request and its result must fit their caps.
+        const spec = revisionV2Schema.parse({ ...template, _id: "checked-spec-revision", subjectId: "checked-sample", artifactId: "checked-spec",
+          content: { ...template.content, purpose: "Show the selected style. ".repeat(400) } });
+        spec.contentHash = fingerprint(spec.content);
+        await db.collection("bookletRevisions").insertOne(spec as never);
+        const picture = async (fence: number, callId: string, quality: string) => {
+          const reply = await exchange({ fence, decision: { reason: "Draw the sample.", actions: [{
+            action: "service", final: true, contractVersion: 2, invocationId: callId + "-invocation", callId,
+            service: "image-executor", operation: "prepare", intent: "create",
+            items: [{ itemId: "prepare-item", targetId: "checked-sample", input: { imageKind: "style-sample", specification: spec.content,
+              style: style.content, settings: { mode: "generate", model: "gpt-image-2.5-sunburst", count: 1, canvas: { width: 8, height: 8 },
+                quality, background: "opaque", format: "png" } } }],
+            sources: [spec, style].map((row: any) => ({ artifactId: row.artifactId, revisionId: row._id, contentHash: row.contentHash, content: row.content })),
+            references: [], constraints: {}, registration: { targets: ["checked-output"] } }] } });
+          assert.equal(reply.next, "child:image-executor", brief(reply));
+          await observe("child-image-executor", "checked-" + ++executions, JSON.parse(runCode(imageCode("validate"), { request: reply.request }, 30000).result));
+          const drawing = await exchange({ fence: reply.fence, childResult: { callId } });
+          assert.equal(drawing.next, "child:image-executor", brief(drawing));
+          await observe("child-image-executor", "checked-" + ++executions,
+            JSON.parse(runCode(imageCode("generate-result"), { request: drawing.request, files: [nativeFile] }, 30000).result));
+          const reviewing = await exchange({ fence: drawing.fence, childResult: { callId: JSON.parse(drawing.request).callId } });
+          assert.equal(reviewing.next, "child:quality-reviewer", brief(reviewing));
+          return reviewing;
+        };
+        // Each check's verdict, packed by the reviewer's own code over both items, as the join returns them.
+        const checked = (request: string, dispositions: Record<string, "pass" | "repair">) => pack("quality-reviewer", request, {
+          items: JSON.parse(request).items.map((item: any) => ({ itemId: item.itemId, status: "succeeded", limitations: [], proposals: [{
+            kind: "assessment", subjectId: "checked-output", content: { coverage: { targetIds: item.input.targetIds,
+              referencePositions: item.input.referencePositions }, disposition: dispositions[item.itemId], limitations: [],
+            findings: dispositions[item.itemId] === "repair" ? [{ id: "finding-1", classification: "confirmed", criterion: "lettering",
+              targetId: "checked-output", expected: "No lettering", observed: "The request asks for a signature",
+              correction: "Remove the signature from the specification." }] : [] } }] })) });
+        const decided = async (reviewing: any, dispositions: Record<string, "pass" | "repair">) => {
+          const request = JSON.parse(reviewing.request);
+          await observe("child-quality-reviewer", "checked-" + ++executions, checked(reviewing.request, dispositions));
+          const back = await exchange({ fence: reviewing.fence, childResult: { callId: request.callId } });
+          assert.equal(back.next, "decide", brief(back));
+          return back;
+        };
+        const discards = async () => (await production()).discardedImages ?? 0;
+        const output = async () => (await production()).subjects.find((s: any) => s.id === "checked-sample").artifacts
+          .find((a: any) => a.id === "checked-output");
+
+        // First picture: two items, the picture first, its exact request second.
+        const first = await picture(indexed.fence, "checked-1", "high");
+        const review = JSON.parse(first.request);
+        assert.deepEqual(review.items.map((item: any) => item.itemId), ["review", "request"]);
+        assert.deepEqual(review.constraints, { checks: 2 });
+        const generate = (await db.collection("bookletWork").findOne({ productionId: "production", callId: fingerprint(["exchange-generate", "checked-1"]) }))!;
+        assert.deepEqual(review.items[1].input.prepared, (generate.requestPayload as any).items[0].input.prepared);
+        assert.deepEqual(omitPrepared(review.items[1].input), review.items[0].input);
+        assert.ok(Buffer.byteLength(first.request) < 256 * 1024 && Buffer.byteLength(JSON.stringify(first)) < limits.toolResultBytes);
+        assert.ok(Buffer.byteLength(JSON.stringify(checked(first.request, { review: "pass", request: "pass" }))) < 256 * 1024);
+        // One reviewer call, recorded as one paid text call.
+        assert.equal(await db.collection("bookletWork").countDocuments({ productionId: "production", service: "quality-reviewer",
+          "reviewScope.targetHash": review.items[0].input.targetHash }), 1);
+        const discarded = await decided(first, { review: "pass", request: "repair" });
+        assert.deepEqual(discarded.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["childResult:ok", "chain:record_assessment:ok", "chain:discard_image:ok"]);
+        assert.equal(await discards(), 1);
+        // A resend replays the receipt and does not count the discard again.
+        assert.deepEqual(await exchange({ fence: first.fence, childResult: { callId: review.callId } }), discarded);
+        assert.equal(await discards(), 1);
+        // Only the request check is recorded, so the discarded version has no passing review.
+        const recorded = await db.collection("bookletAssessments").find({ callId: review.callId }).toArray();
+        assert.deepEqual(recorded.map((row: any) => [row.assessment.mode, row.assessment.disposition, row.assessment.requestHash]),
+          [["image", "repair", review.items[1].input.prepared.requestHash]]);
+        const current = await output();
+        assert.notEqual(current.acceptedRevisionId, current.currentRevisionId);
+        const revision = (await db.collection("bookletRevisions").findOne({ _id: current.currentRevisionId }))!;
+        const accept = await exchange({ fence: discarded.fence, decision: { reason: "Accept it anyway.", actions: [{ action: "record_acceptance",
+          revisionId: revision._id, contentHash: revision.contentHash, targetIds: ["checked-output"],
+          assetIds: revision.assets.map((asset: any) => asset.assetId) }] } });
+        assert.equal(accept.refusal?.action, "record_acceptance", brief(accept));
+        assert.doesNotMatch(accept.refusal.reason, /read_document|read its document/);
+
+        // The replacement is a first attempt: its Generate needs no correction metadata.
+        const second = await picture(accept.fence, "checked-2", "medium");
+        assert.deepEqual(JSON.parse(second.request).constraints, { checks: 2 });
+        const generated = await db.collection("bookletWork").findOne({ callId: fingerprint(["exchange-generate", "checked-2"]) });
+        assert.equal(generated!.correction ?? null, null);
+        const again = await decided(second, { review: "repair", request: "repair" });
+        assert.equal(await discards(), 2);
+        assert.equal(again.outcomes.filter((o: any) => o.action === "chain:record_assessment").length, 1);
+
+        // After two discards the booklet uses one check, and a failing picture is an ordinary failed review.
+        const third = await picture(again.fence, "checked-3", "low");
+        const single = JSON.parse(third.request);
+        assert.deepEqual(single.items.map((item: any) => item.itemId), ["review"]);
+        assert.deepEqual(single.constraints, {});
+        const passed = await decided(third, { review: "pass" });
+        assert.deepEqual(passed.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["childResult:ok", "chain:record_assessment:ok", "chain:record_acceptance:ok"]);
+        assert.equal(await discards(), 2);
+        const accepted = await output();
+        assert.equal(accepted.acceptedRevisionId, accepted.currentRevisionId);
+        // The discarded pictures stay ordinary paid image calls, settled as any other.
+        assert.equal(await db.collection("bookletWork").countDocuments({ productionId: "production", targetIds: "checked-output",
+          service: "image-executor", operation: "generate", category: "paidImage" }), 3);
+      } finally {
+        globalThis.fetch = previousFetch;
+        if (previousMode === undefined) delete process.env.DIFY_MODE; else process.env.DIFY_MODE = previousMode;
+        if (previousBase === undefined) delete process.env.DIFY_BASE_URL; else process.env.DIFY_BASE_URL = previousBase;
+        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $unset: { imageChecks: "" } });
+      }
+    });
+    await t.test("with imageChecks 1 or missing, a picture's work, usage and Run records are today's", async () => {
+      await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "fake", image: "fake" } });
+      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $inc: { "creativeConfigSnapshot.styleSamples": 2 } });
+      const imageGraph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml", "utf8")).workflow.graph;
+      const prepareCode = imageGraph.nodes.find((node: any) => node.id === "validate").data.code;
+      const template = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-spec" }))!;
+      const style = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-style" }))!;
+      const usage = async () => Object.fromEntries((await db.collection("bookletWork").aggregate([{ $match: { productionId: "production" } },
+        { $group: { _id: "$category", n: { $sum: 1 } } }]).toArray()).map((row: any) => [row._id, row.n]));
+      // One Fake picture for `name`; returns its records with identities removed.
+      const draw = async (name: string) => {
+        const indexed = await exchange({ fence: await fenceNow(), decision: { reason: "Index.", actions: [{ action: "index",
+          subjects: [{ id: name, kind: "style-sample", label: name, pageRole: null }],
+          artifacts: [{ artifactId: name + "-output", subjectId: name, kind: "reference" }, { artifactId: name + "-spec", subjectId: name, kind: "image-spec" }] }] } });
+        const spec = revisionV2Schema.parse({ ...template, _id: name + "-spec-revision", subjectId: name, artifactId: name + "-spec" });
+        await db.collection("bookletRevisions").insertOne(spec as never);
+        const before = await usage();
+        const reply = await exchange({ fence: indexed.fence, decision: { reason: "Draw.", actions: [{
+          action: "service", final: true, contractVersion: 2, invocationId: name + "-invocation", callId: name + "-prepare",
+          service: "image-executor", operation: "prepare", intent: "create",
+          items: [{ itemId: "prepare-item", targetId: name, input: { imageKind: "style-sample", specification: spec.content, style: style.content,
+            settings: { mode: "generate", model: "gpt-image-2.5-sunburst", count: 1, canvas: { width: 8, height: 8 }, quality: "high",
+              background: "opaque", format: "png" } } }],
+          sources: [spec, style].map((row: any) => ({ artifactId: row.artifactId, revisionId: row._id, contentHash: row.contentHash, content: row.content })),
+          references: [], constraints: {}, registration: { targets: [name + "-output"] } }] } });
+        await observe("child-image-executor", name + "-execution", JSON.parse(runCode(prepareCode, { request: reply.request }, 30000).result));
+        const drawn = await exchange({ fence: reply.fence, childResult: { callId: name + "-prepare" } });
+        const after = await usage();
+        const rows = await db.collection("bookletWork").find({ productionId: "production", targetIds: name + "-output" }).sort({ createdAt: 1 }).toArray();
+        const strip = (value: unknown) => JSON.parse(JSON.stringify(value).replaceAll(name, "NAME"));
+        return {
+          outcomes: drawn.outcomes.map((o: any) => o.action + ":" + o.status), next: drawn.next,
+          usage: Object.fromEntries(Object.keys(after).map((k) => [k, after[k] - (before[k] ?? 0)])),
+          work: rows.map((row: any) => strip({ service: row.service, operation: row.operation, category: row.category, status: row.status,
+            retryOrdinal: row.retryOrdinal, correction: row.correction ?? null, items: row.requestPayload.items.map((i: any) => i.itemId),
+            constraints: row.requestPayload.constraints, targetIds: row.targetIds })),
+          assessments: (await db.collection("bookletAssessments").find({ "assessment.coverage.targetIds": name + "-output" }).toArray())
+            .map((row: any) => [row.assessment.mode, row.assessment.disposition, row.assessment.requestHash]),
+          discarded: (await production()).discardedImages ?? 0,
+          job: strip(omitVolatile((await db.collection("aiJobs").findOne({ _id: "run" as never }))!)),
+        };
+      };
+      try {
+        const missing = await draw("checks-missing");
+        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { imageChecks: 1 } });
+        const one = await draw("checks-one");
+        assert.deepEqual(one, missing);
+        assert.deepEqual(missing.work.map((w: any) => w.service + ":" + w.operation + ":" + w.items.length), [
+          "image-executor:prepare:1", "image-executor:generate:1", "quality-reviewer:image:1"]);
+        assert.deepEqual(missing.assessments, [["image", "pass", null]]);
+      } finally {
+        await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
+        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $unset: { imageChecks: "" } });
       }
     });
     await t.test("a refused registration repeated unchanged pauses, as revision 29 does; service names a specialist", async () => {
@@ -694,3 +888,12 @@ test("booklet exchange", async (t) => {
     process.env = oldEnv;
   }
 });
+
+function omitPrepared(input: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(input).filter(([key]) => key !== "prepared"));
+}
+
+/** A Run record without the fields that change with time or with every write. */
+function omitVolatile(job: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(job).filter(([key]) => !["updatedAt", "createdAt", "heartbeatAt", "leaseUntil", "_id"].includes(key)));
+}

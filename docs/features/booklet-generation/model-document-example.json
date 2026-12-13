@@ -420,7 +420,8 @@
         "paidLlm": 2,
         "paidImage": 0,
         "nonPaid": 3
-      }
+      },
+      "imageChecks": 2
     },
     "bookletReviewRequests": {
       "_id": "12345678-1234-4234-9234-123456789abc",
@@ -650,6 +651,8 @@
         "paidImage": 0,
         "nonPaid": 3
       },
+      "imageChecks": 2,
+      "discardedImages": 0,
       "checkpointVersion": 0,
       "checkpoint": null
     },

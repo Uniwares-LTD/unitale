@@ -408,6 +408,22 @@ export async function registerBookletWorkV2(
           })
         )
           throw bookletConflict("Review omitted its target original.");
+        // D5: an image review's request check carries the exact retained preparation the
+        // picture was drawn from, for the same targets.
+        if (request.operation === "image" && scope.prepared !== undefined) {
+          const prepared = z.object({ callId: id, requestHash: hash }).catchall(z.json()).safeParse(scope.prepared);
+          const { requestHash: claimed, ...body } = prepared.success ? prepared.data : { requestHash: "" };
+          const preparation = prepared.success ? await db.collection<WorkV2>("bookletWork").findOne({
+            ownerId: actor.uid, productionId: p._id, callId: prepared.data.callId,
+            service: "image-executor", operation: "prepare", category: "nonPaid", status: "succeeded",
+          }) : null;
+          const retained = z.object({ items: z.array(z.object({ prepared: z.json() })).length(1) })
+            .safeParse(preparation?.resultPayload);
+          if (!prepared.success || fingerprint(body) !== claimed || !retained.success ||
+            fingerprint(retained.data.items[0].prepared) !== fingerprint(prepared.data) ||
+            fingerprint([...preparation!.targetIds].sort()) !== fingerprint([...scope.targetIds].sort()))
+            throw bookletConflict("A request check needs the exact retained preparation of its picture.");
+        }
         if (
           request.operation === "correction" &&
           (!scope.before ||

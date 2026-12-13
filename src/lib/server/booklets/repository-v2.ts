@@ -256,6 +256,24 @@ export function bookletRepositoryV2(
     }
     return history;
   }
+  /** The Generate calls in `history` whose picture a request check discarded: an image
+   * assessment that carries the prepared request's hash (only the request check sets it)
+   * and asks for repair. */
+  async function discardedPictures(p: ProductionV2, history: WorkV2[], session: ClientSession) {
+    const byHash = new Map<string, string>();
+    for (const previous of history) {
+      if (previous.service !== "image-executor" || previous.operation !== "generate") continue;
+      const prepared = z.object({ items: z.array(z.object({ input: z.object({
+        prepared: z.object({ requestHash: z.string() }) }) })).length(1) }).safeParse(previous.requestPayload);
+      if (prepared.success) byHash.set(prepared.data.items[0].input.prepared.requestHash, previous.callId);
+    }
+    if (!byHash.size) return new Set<string>();
+    const found = await assessments.find({
+      ownerId: actor.uid, productionId: p._id, "assessment.mode": "image",
+      "assessment.requestHash": { $in: [...byHash.keys()] }, "assessment.disposition": "repair",
+    }, { session, projection: { "assessment.requestHash": 1 } }).toArray();
+    return new Set(found.map((row) => byHash.get(String(row.assessment.requestHash))!));
+  }
   function correctionActions(history: WorkV2[], targetId: string) {
     return new Set(
       history
@@ -610,6 +628,9 @@ export function bookletRepositoryV2(
     async createProduction(
       input: CreateInput,
       rawRetryPolicy: z.input<typeof bookletRetryPolicySchema> = {},
+      // Snapshotted like the retry policy but outside creationHash: a repeated creation
+      // request for a booklet made before the field existed must not conflict.
+      snapshot: { imageChecks?: 1 | 2 } = {},
     ) {
       const retryPolicy = bookletRetryPolicySchema.parse(rawRetryPolicy);
       const creationHash = fingerprint(
@@ -669,6 +690,7 @@ export function bookletRepositoryV2(
           sourceProductionId: sourceProductionId ?? null,
           creationHash,
           retryPolicy,
+          ...(snapshot.imageChecks === undefined ? {} : { imageChecks: snapshot.imageChecks }),
           checkpointVersion: 0,
           checkpoint: null,
         });
@@ -1033,6 +1055,9 @@ export function bookletRepositoryV2(
             row.service !== "quality-reviewer"
           ) {
             const history = await correctionHistory(p, row, funding, session);
+            // D15: a picture its request check discarded leaves nothing to correct, so its
+            // replacement is a first attempt. Read only once a booklet has discarded one.
+            const discarded = p.discardedImages ? await discardedPictures(p, history, session) : new Set<string>();
             // A step that failed without any result left nothing to correct: a changed
             // request for the same target is a first attempt, not a correction. A
             // returned failed result was produced and paid for, so it still needs
@@ -1043,7 +1068,8 @@ export function bookletRepositoryV2(
               history.some(
                 (previous) =>
                   previous.actionKey !== row.actionKey &&
-                  !(previous.status === "failed" && previous.resultPayload === undefined),
+                  !(previous.status === "failed" && previous.resultPayload === undefined) &&
+                  !discarded.has(previous.callId),
               )
             )
               throw bookletConflict(
@@ -2190,13 +2216,15 @@ export function bookletRepositoryV2(
     /** Inside an exchange only: save its checkpoint and advance the fence once (#64). */
     closeExchange(
       productionId: string,
-      input: { fence: number; expectedCheckpointVersion: number; state: unknown },
+      input: { fence: number; expectedCheckpointVersion: number; state: unknown; discarded?: number },
     ) {
       if (!exchangeSession(db)) throw new Error("closeExchange runs inside a booklet exchange.");
       const value = z.strictObject({
         fence: z.number().int().nonnegative().safe(),
         expectedCheckpointVersion: z.number().int().nonnegative().safe(),
         state: z.json(),
+        // D15: pictures this exchange discarded, counted in the same write as its checkpoint.
+        discarded: z.number().int().min(1).max(2).optional(),
       }).parse(input);
       return mutate(productionId, { key: "exchange", holderId: "exchange", fence: value.fence, expectedVersion: 0 },
         "checkpoint", value, (p) => {
@@ -2205,6 +2233,7 @@ export function bookletRepositoryV2(
           if (p.checkpointVersion !== value.expectedCheckpointVersion)
             throw bookletConflict("Checkpoint changed.");
           p.checkpoint = value.state;
+          if (value.discarded) p.discardedImages = (p.discardedImages ?? 0) + value.discarded;
           p.checkpointVersion++;
           p.fenceCounter++;
           p.mutationLease = null;

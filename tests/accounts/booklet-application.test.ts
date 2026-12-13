@@ -32,6 +32,7 @@ import {
   bookletAdminView,
   updateBookletDefaultPackage,
   updateBookletRetryDefaults,
+  updateBookletImageChecks,
 } from "../../src/lib/server/booklets/admin";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
 import { libraryStatus } from "../../src/project/booklets/application-contract";
@@ -1897,6 +1898,99 @@ test("booklet application facade", async (t) => {
             next: retryDefaults,
           }),
           (error: unknown) => (error as { status?: number }).status === 404,
+        );
+      },
+    );
+
+    await t.test(
+      "administration sets one or two image checks for new productions; a policy without it runs one",
+      async () => {
+        const { db, catalog, app } = await fixture();
+        const adminActor = { uid: admin.uid, auth_time: 1 };
+        const repo = bookletRepositoryV2(db, owner);
+        // A policy provisioned before the field: one check, nothing snapshotted.
+        const before = await app.start(start(catalog));
+        assert.equal(
+          (await repo.getProduction(before.productionId)).imageChecks,
+          undefined,
+        );
+        const [row] = (await bookletAdminView(db, adminActor)).policies;
+        assert.deepEqual(
+          [row.imageChecks, row.imageChecksState],
+          [1, "missing"],
+        );
+        await assert.rejects(
+          updateBookletImageChecks(
+            db,
+            { uid: owner.uid, auth_time: 1 },
+            {
+              policyId: row.id,
+              expectedVersion: row.imageChecksVersion,
+              next: 2,
+            },
+          ),
+          /Administrator access is required/,
+        );
+        await assert.rejects(
+          updateBookletImageChecks(db, adminActor, {
+            policyId: row.id,
+            expectedVersion: row.imageChecksVersion,
+            next: 3,
+          }),
+          (error: unknown) => (error as { status?: number }).status === 400,
+        );
+        const saved = await updateBookletImageChecks(db, adminActor, {
+          policyId: row.id,
+          expectedVersion: row.imageChecksVersion,
+          next: 2,
+        });
+        assert.equal(saved.imageChecks, 2);
+        await assert.rejects(
+          updateBookletImageChecks(db, adminActor, {
+            policyId: row.id,
+            expectedVersion: row.imageChecksVersion,
+            next: 1,
+          }),
+          (error: unknown) => (error as { status?: number }).status === 409,
+        );
+        const event = await db
+          .collection("auditEvents")
+          .findOne({ event: "booklet-image-checks-updated" });
+        assert.deepEqual(
+          [event!.previous, event!.next, event!.actorUid],
+          ["missing", 2, admin.uid],
+        );
+        const stored = (await db
+          .collection("bookletWorkflowPolicies")
+          .findOne({}))!;
+        assert.equal(stored.imageChecks, 2);
+        assert.ok(stored.retryDefaults && stored.capacity);
+        // Existing productions keep theirs; a new one snapshots two checks.
+        assert.equal(
+          (await repo.getProduction(before.productionId)).imageChecks,
+          undefined,
+        );
+        const after = await app.start(start(catalog));
+        assert.equal(
+          (await repo.getProduction(after.productionId)).imageChecks,
+          2,
+        );
+        const view = (await bookletAdminView(db, adminActor)).policies[0];
+        assert.deepEqual(
+          [view.imageChecks, view.imageChecksState, view.imageChecksVersion],
+          [2, "valid", saved.imageChecksVersion],
+        );
+        // A malformed stored value is shown as invalid and stops new productions, like retry defaults.
+        await db
+          .collection("bookletWorkflowPolicies")
+          .updateOne({}, { $set: { imageChecks: "two" } });
+        assert.deepEqual(
+          [
+            (await bookletAdminView(db, adminActor)).policies[0]
+              .imageChecksState,
+            (await bookletAdminView(db, adminActor)).policies[0].imageChecks,
+          ],
+          ["invalid", null],
         );
       },
     );

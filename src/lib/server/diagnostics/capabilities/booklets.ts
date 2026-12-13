@@ -85,6 +85,7 @@ export const bookletsInspect = define({
         orchestratorId: string;
         configurationRevision: number;
         retryDefaults?: unknown;
+        imageChecks?: unknown;
       }>("bookletWorkflowPolicies")
       .find(
         { orchestratorId: { $in: managers.map((m) => m._id) } },
@@ -98,6 +99,7 @@ export const bookletsInspect = define({
             orchestratorId: 1,
             configurationRevision: 1,
             retryDefaults: 1,
+            imageChecks: 1,
           },
         },
       )
@@ -123,6 +125,8 @@ export const bookletsInspect = define({
             m.revision === p.configurationRevision,
         ),
         retryDefaults: retryCounts(p.retryDefaults),
+        // D5: missing means one check; anything else stored is reported as invalid.
+        imageChecks: imageChecksOf(p.imageChecks),
       })),
       aiModes: modes
         ? {
@@ -145,6 +149,8 @@ export const bookletsInspect = define({
         lifecycleState: string;
         documentVersion?: number;
         retryPolicy?: unknown;
+        imageChecks?: unknown;
+        discardedImages?: unknown;
         createdAt?: Date;
         updatedAt?: Date;
       }>("bookletProductions")
@@ -158,6 +164,8 @@ export const bookletsInspect = define({
             lifecycleState: 1,
             documentVersion: 1,
             retryPolicy: 1,
+            imageChecks: 1,
+            discardedImages: 1,
             createdAt: 1,
             updatedAt: 1,
           },
@@ -351,6 +359,11 @@ export const bookletsInspect = define({
         documentVersion: production.documentVersion ?? 1,
         lifecycleState: production.lifecycleState,
         retryPolicy: retryCounts(production.retryPolicy),
+        imageChecks: imageChecksOf(production.imageChecks),
+        discardedImages:
+          typeof production.discardedImages === "number"
+            ? production.discardedImages
+            : 0,
         createdAt: iso(production.createdAt),
         updatedAt: iso(production.updatedAt),
         work: {
@@ -422,4 +435,13 @@ function retryCounts(value: unknown) {
     })
     .safeParse(value);
   return parsed.success ? parsed.data : null;
+}
+
+// The number of image checks: 1 or 2, missing as 1, anything else as "invalid".
+function imageChecksOf(value: unknown) {
+  return value === undefined
+    ? 1
+    : value === 1 || value === 2
+      ? value
+      : "invalid";
 }
