@@ -376,8 +376,10 @@ export function bookletApplication(
   /** `latestRun` for several productions in one read (#64). */
   async function latestRuns(productionIds: string[]) {
     if (!productionIds.length) return new Map<string, AiJob>();
-    const rows = await aiJobs(db)
-      .aggregate<{ _id: string; job: AiJob }>([
+    // Sort only the keys, then read the chosen jobs: whole job documents never
+    // pass through the in-memory sort.
+    const latest = await aiJobs(db)
+      .aggregate<{ _id: string; jobId: string }>([
         {
           $match: {
             uid: actor.uid,
@@ -386,11 +388,24 @@ export function bookletApplication(
             "run.target.id": { $in: productionIds },
           },
         },
+        { $project: { _id: 1, createdAt: 1, "run.target.id": 1 } },
         { $sort: { createdAt: -1, _id: -1 } },
-        { $group: { _id: "$run.target.id", job: { $first: "$$ROOT" } } },
+        { $group: { _id: "$run.target.id", jobId: { $first: "$_id" } } },
       ])
       .toArray();
-    return new Map(rows.map((row) => [row._id, row.job]));
+    const jobs = new Map(
+      (
+        await aiJobs(db)
+          .find({ _id: { $in: latest.map((row) => row.jobId) }, uid: actor.uid })
+          .toArray()
+      ).map((job) => [job._id, job]),
+    );
+    return new Map(
+      latest.flatMap((row) => {
+        const job = jobs.get(row.jobId);
+        return job ? [[row._id, job] as const] : [];
+      }),
+    );
   }
 
   async function enqueue(
@@ -1935,7 +1950,7 @@ export function bookletApplication(
             { projection: { status: 1 } },
           )
           .toArray(),
-        nativeDecisions(humans),
+        nativeDecisions(humans, ownedIds.length),
         lateRepliesOf(
           ownedIds,
           humans.map((h) => h.requestId),
@@ -2134,27 +2149,48 @@ export function bookletApplication(
   /** Validated conversational requests of several productions, in one read. */
   async function humanRequestsOf(productionIds: string[], requestId?: string) {
     if (!productionIds.length) return [];
-    const rows = await receipts()
-      .find(
-        {
-          ownerId: actor.uid,
-          productionId: { $in: productionIds },
-          ...(requestId
-            ? { "result.humanRequest.requestId": requestId }
-            : { "result.humanRequest.turn": { $type: "object" } }),
-        },
-        {
-          projection: {
-            productionId: 1,
-            "result.humanRequest": 1,
-            reply: 1,
-            createdAt: 1,
+    // The first 200 questions of each book, in one read for many books (#64).
+    const groups = await receipts()
+      .aggregate<{
+        rows: {
+          _id: string;
+          productionId: string;
+          result: { humanRequest?: unknown };
+          reply?: unknown;
+          createdAt: Date;
+        }[];
+      }>(
+        [
+          {
+            $match: {
+              ownerId: actor.uid,
+              productionId: { $in: productionIds },
+              ...(requestId
+                ? { "result.humanRequest.requestId": requestId }
+                : { "result.humanRequest.turn": { $type: "object" } }),
+            },
           },
-          sort: { createdAt: 1, _id: 1 },
-          limit: 200 * productionIds.length,
-        },
+          { $sort: { createdAt: 1, _id: 1 } },
+          {
+            $group: {
+              _id: "$productionId",
+              rows: {
+                $push: {
+                  _id: "$_id",
+                  productionId: "$productionId",
+                  result: { humanRequest: "$result.humanRequest" },
+                  reply: "$reply",
+                  createdAt: "$createdAt",
+                },
+              },
+            },
+          },
+          { $project: { rows: { $slice: ["$rows", 200] } } },
+        ],
+        { allowDiskUse: true },
       )
       .toArray();
+    const rows = groups.flatMap((group) => group.rows);
     return rows.flatMap((row) => {
       const human = humanRequestV2Schema.safeParse(row.result.humanRequest);
       const reply = heldReplySchema.safeParse(row.reply);
@@ -2228,7 +2264,11 @@ export function bookletApplication(
 
   // Candidates for the shared matcher (`matchesRequest`): the original Manager
   // Run, the native `human` node and the exact form.
-  function nativeDecisions(humans: { runId: string; formContent: string }[]) {
+  function nativeDecisions(
+    humans: { runId: string; formContent: string }[],
+    // The library reads many books at once; each keeps a single book's bound.
+    books = 1,
+  ) {
     if (!humans.length) return Promise.resolve([] as Decision[]);
     return db
       .collection<Decision>("runDecisions")
@@ -2240,7 +2280,7 @@ export function bookletApplication(
           $in: humans.map((h) => h.formContent + formPlaceholder),
         },
       })
-      .limit(400)
+      .limit(400 * books)
       .toArray();
   }
 

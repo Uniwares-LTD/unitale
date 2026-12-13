@@ -678,7 +678,8 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
   } finally {
     // The job's status writes of this attempt (finish, defer, settlement) are
     // committed; the page is told once.
-    await deps.changed?.(job);
+    // Never masks the attempt's own error.
+    await deps.changed?.(job).catch(() => undefined);
   }
   return true;
 }

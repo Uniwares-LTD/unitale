@@ -97,7 +97,7 @@ async (page) => {
   const approve = button("Approve this version");
   await approve.waitFor();
   const reveal = await page.evaluate(() => window.__reveal);
-  // A reveal can end before its first frame; when it showed, the box stayed usable.
+  require(reveal.reveal, "The outline was not revealed");
   require(!reveal.disabled, "The reveal disabled the reply box");
   await capture("outline");
   await reply.click();
