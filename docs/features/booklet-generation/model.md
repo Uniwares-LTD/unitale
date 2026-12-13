@@ -750,7 +750,11 @@ also shows these internal collections:
   write as the exchange's checkpoint, only that assessment is recorded, so the discarded
   version never shows a passing review, and the replacement's Generate is a first attempt
   (dispatch does not ask it for correction metadata). After two discards the booklet uses
-  one check. The discarded Generate stays an ordinary `paidImage` work row.
+  one check. The discarded Generate stays an ordinary `paidImage` work row. Two checks
+  pass only together: when either fails or is inconclusive, neither passing check can be
+  recorded, by the exchange or through `record_assessment`. Only the exchange asks for
+  the request check: a Manager review carrying `constraints.checks` or `prepared` is
+  refused.
 - Policy provisioning (issue #21) is that trusted writer:
   **Administration → Booklets → Provision workflow policy**
   (`src/lib/server/booklets/provisioning.ts`).

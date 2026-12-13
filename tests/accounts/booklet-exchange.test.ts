@@ -554,7 +554,7 @@ test("booklet exchange", async (t) => {
     await t.test("two image checks: one call reviews the picture and its request; a failed request check discards it, at most twice", async () => {
       // Real children with scripted results: a Fake picture would get a Fake review, which always passes.
       await db.collection("bookletProductions").updateOne({ _id: "production" as never },
-        { $set: { imageChecks: 2 }, $inc: { "creativeConfigSnapshot.styleSamples": 1 } });
+        { $set: { imageChecks: 2 }, $inc: { "creativeConfigSnapshot.styleSamples": 2 } });
       const imageGraph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml", "utf8")).workflow.graph;
       const imageCode = (id: string) => imageGraph.nodes.find((node: any) => node.id === id).data.code;
       // The generated original, a Dify tool file served here in place of the provider.
@@ -571,9 +571,9 @@ test("booklet exchange", async (t) => {
       let executions = 0;
       try {
         const indexed = await exchange({ fence: await fenceNow(), decision: { reason: "Index the sample.", actions: [{ action: "index",
-          subjects: [{ id: "checked-sample", kind: "style-sample", label: "Checked sample", pageRole: null }],
-          artifacts: [{ artifactId: "checked-output", subjectId: "checked-sample", kind: "reference" },
-            { artifactId: "checked-spec", subjectId: "checked-sample", kind: "image-spec" }] }] } });
+          subjects: ["checked", "mixed"].map((name) => ({ id: name + "-sample", kind: "style-sample", label: name, pageRole: null })),
+          artifacts: ["checked", "mixed"].flatMap((name) => [{ artifactId: name + "-output", subjectId: name + "-sample", kind: "reference" },
+            { artifactId: name + "-spec", subjectId: name + "-sample", kind: "image-spec" }]) }] } });
         assert.equal(indexed.refusal, null, brief(indexed));
         const template = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-spec" }))!;
         const style = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-style" }))!;
@@ -582,15 +582,18 @@ test("booklet exchange", async (t) => {
           content: { ...template.content, purpose: "Show the selected style. ".repeat(400) } });
         spec.contentHash = fingerprint(spec.content);
         await db.collection("bookletRevisions").insertOne(spec as never);
-        const picture = async (fence: number, callId: string, quality: string) => {
+        const mixedSpec = { ...spec, _id: "mixed-spec-revision", subjectId: "mixed-sample", artifactId: "mixed-spec" };
+        await db.collection("bookletRevisions").insertOne(mixedSpec as never);
+        const picture = async (fence: number, callId: string, quality: string, name = "checked") => {
+          const specification = name === "checked" ? spec : mixedSpec;
           const reply = await exchange({ fence, decision: { reason: "Draw the sample.", actions: [{
             action: "service", final: true, contractVersion: 2, invocationId: callId + "-invocation", callId,
             service: "image-executor", operation: "prepare", intent: "create",
-            items: [{ itemId: "prepare-item", targetId: "checked-sample", input: { imageKind: "style-sample", specification: spec.content,
+            items: [{ itemId: "prepare-item", targetId: name + "-sample", input: { imageKind: "style-sample", specification: specification.content,
               style: style.content, settings: { mode: "generate", model: "gpt-image-2.5-sunburst", count: 1, canvas: { width: 8, height: 8 },
                 quality, background: "opaque", format: "png" } } }],
-            sources: [spec, style].map((row: any) => ({ artifactId: row.artifactId, revisionId: row._id, contentHash: row.contentHash, content: row.content })),
-            references: [], constraints: {}, registration: { targets: ["checked-output"] } }] } });
+            sources: [specification, style].map((row: any) => ({ artifactId: row.artifactId, revisionId: row._id, contentHash: row.contentHash, content: row.content })),
+            references: [], constraints: {}, registration: { targets: [name + "-output"] } }] } });
           assert.equal(reply.next, "child:image-executor", brief(reply));
           await observe("child-image-executor", "checked-" + ++executions, JSON.parse(runCode(imageCode("validate"), { request: reply.request }, 30000).result));
           const drawing = await exchange({ fence: reply.fence, childResult: { callId } });
@@ -604,10 +607,10 @@ test("booklet exchange", async (t) => {
         // Each check's verdict, packed by the reviewer's own code over both items, as the join returns them.
         const checked = (request: string, dispositions: Record<string, "pass" | "repair">) => pack("quality-reviewer", request, {
           items: JSON.parse(request).items.map((item: any) => ({ itemId: item.itemId, status: "succeeded", limitations: [], proposals: [{
-            kind: "assessment", subjectId: "checked-output", content: { coverage: { targetIds: item.input.targetIds,
+            kind: "assessment", subjectId: item.input.targetIds[0], content: { coverage: { targetIds: item.input.targetIds,
               referencePositions: item.input.referencePositions }, disposition: dispositions[item.itemId], limitations: [],
             findings: dispositions[item.itemId] === "repair" ? [{ id: "finding-1", classification: "confirmed", criterion: "lettering",
-              targetId: "checked-output", expected: "No lettering", observed: "The request asks for a signature",
+              targetId: item.input.targetIds[0], expected: "No lettering", observed: "The request asks for a signature",
               correction: "Remove the signature from the specification." }] : [] } }] })) });
         const decided = async (reviewing: any, dispositions: Record<string, "pass" | "repair">) => {
           const request = JSON.parse(reviewing.request);
@@ -620,8 +623,39 @@ test("booklet exchange", async (t) => {
         const output = async () => (await production()).subjects.find((s: any) => s.id === "checked-sample").artifacts
           .find((a: any) => a.id === "checked-output");
 
+        // A failed picture check with a passing request check, or the reverse: neither passing
+        // check is recorded, by the chain or by the Manager, so the picture is never accepted.
+        const mixed = await picture(indexed.fence, "mixed-1", "high", "mixed");
+        const mixedReview = JSON.parse(mixed.request);
+        const failed = await decided(mixed, { review: "repair", request: "pass" });
+        assert.deepEqual(failed.outcomes.map((o: any) => o.action + ":" + o.status), ["childResult:ok", "chain:record_assessment:ok"]);
+        assert.deepEqual((await db.collection("bookletAssessments").find({ callId: mixedReview.callId }).toArray())
+          .map((row: any) => [row.assessment.disposition, row.assessment.requestHash ?? null]), [["repair", null]]);
+        assert.equal(await discards(), 0);
+        // The repository refuses the passing check too, whoever asks for it.
+        const forced = await call("booklet_record_assessment_v2", { callId: mixedReview.callId, itemId: "request", fence: failed.fence });
+        assert.equal(forced.isError, true, JSON.stringify(forced));
+        assert.match(JSON.stringify(forced.content), /Both image checks must pass/);
+        const mixedOutput = (await production()).subjects.find((s: any) => s.id === "mixed-sample").artifacts.find((a: any) => a.id === "mixed-output");
+        const mixedRevision = (await db.collection("bookletRevisions").findOne({ _id: mixedOutput.currentRevisionId }))!;
+        const mixedAccept = await exchange({ fence: await fenceNow(), decision: { reason: "Accept it anyway.", actions: [{ action: "record_acceptance",
+          revisionId: mixedRevision._id, contentHash: mixedRevision.contentHash, targetIds: ["mixed-output"],
+          assetIds: mixedRevision.assets.map((asset: any) => asset.assetId) }] } });
+        assert.equal(mixedAccept.refusal?.action, "record_acceptance", brief(mixedAccept));
+        // Only the app asks for the request check, so the Manager cannot add one to count as a discard.
+        const sent = await exchange({ fence: mixedAccept.fence, decision: { reason: "Check the request.", actions: [{
+          action: "service", final: true, ...mixedReview, invocationId: "manager-request-check-invocation",
+          callId: "manager-request-check", registration: { targets: ["mixed-output"] } }] } });
+        assert.equal(sent.refusal?.action, "service", brief(sent));
+        assert.match(sent.refusal.reason, /asks for the request check of a picture itself/);
+        const outside = await call("booklet_begin_work_v2", { action: "register", fence: sent.fence,
+          childRequest: { ...mixedReview, invocationId: "manager-request-check-invocation", callId: "manager-request-check" } });
+        assert.equal(outside.isError, true, JSON.stringify(outside));
+        assert.match(JSON.stringify(outside.content), /Only the app asks for the request check of a picture/);
+        assert.equal(await db.collection("bookletWork").countDocuments({ callId: "manager-request-check" }), 0);
+
         // First picture: two items, the picture first, its exact request second.
-        const first = await picture(indexed.fence, "checked-1", "high");
+        const first = await picture(sent.fence, "checked-1", "high");
         const review = JSON.parse(first.request);
         assert.deepEqual(review.items.map((item: any) => item.itemId), ["review", "request"]);
         assert.deepEqual(review.constraints, { checks: 2 });

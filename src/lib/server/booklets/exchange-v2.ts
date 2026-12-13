@@ -135,6 +135,12 @@ function requestCheck(row: WorkV2): string | null {
   const item = (request.items as Obj[]).find((entry) => isObj(entry.input) && isObj(entry.input.prepared));
   return typeof item?.itemId === "string" ? item.itemId : null;
 }
+/** A review request that carries the request check the app alone adds (D5, D15). */
+export function asksTwoChecks(request: unknown): boolean {
+  if (!isObj(request)) return false;
+  return (isObj(request.constraints) && "checks" in request.constraints) ||
+    (Array.isArray(request.items) && request.items.some((entry) => isObj(entry) && isObj(entry.input) && "prepared" in entry.input));
+}
 class ProductionMoved extends Error {}
 
 const empty = { context: "", request: "", form: "", waitForm: "", reason: "", code: "", carry: "", result: "" };
@@ -444,6 +450,14 @@ export function bookletExchangeToolV2(deps: {
           outcomes.push({ action: name, status: "refused" });
           continue;
         }
+        if (guardAction === "quality-reviewer" && asksTwoChecks(childArgs)) {
+          // D15: only the app asks for two image checks, so a discard is always the one it counts.
+          ({ state, refusal } = refuse(state, name, args, null, {
+            rejected: "The app asks for the request check of a picture itself; send the review without checks or prepared.",
+          }));
+          outcomes.push({ action: name, status: "refused" });
+          continue;
+        }
         if (refusedAt?.index === index) {
           const planned = guardPending(c, state, guardAction, childArgs, reason);
           ({ state, refusal } = refuse(state, planned?.action ?? guardAction, planned?.request ?? childArgs,
@@ -693,11 +707,16 @@ export function bookletExchangeToolV2(deps: {
       }
       /** A review's result: record each assessment, and accept the version on a complete pass. */
       async function reviewed(row: WorkV2, info: Obj | null, index: number) {
-        const items = z.object({ items: z.array(z.object({ itemId: id, status: z.string() })) }).safeParse(row.resultPayload);
+        const items = z.object({ items: z.array(z.object({ itemId: id, status: z.string(),
+          proposals: z.array(z.object({ content: z.object({ disposition: z.string() }) })).default([]) })) })
+          .safeParse(row.resultPayload);
         const asked = requestCheck(row);
+        // Two checks pass only together: when either fails or is inconclusive, neither passing
+        // check is recorded (the repository refuses it too), so the version never shows a pass.
+        const together = items.success && items.data.items.every((item) => item.status === "succeeded" &&
+          item.proposals.length === 1 && item.proposals[0].content.disposition === "pass");
         let passed = items.success && (asked
-          // Two checks pass only together.
-          ? items.data.items.every((item) => item.status === "succeeded")
+          ? together
           : items.data.items.some((item) => item.status === "succeeded"));
         // The request check is recorded first: when it discards the picture, the picture's own
         // assessment is not recorded, so a discarded version can never show a passing review.
@@ -706,6 +725,7 @@ export function bookletExchangeToolV2(deps: {
         let discard = false;
         for (const item of ordered) {
           if (item.status !== "succeeded" || discard) continue;
+          if (asked && !together && item.proposals[0]?.content.disposition === "pass") continue;
           const recorded = await run("record_assessment", { callId: row.callId, itemId: item.itemId }, index);
           state = consumeSuccess(state, "record_assessment", { callId: row.callId }, recorded, recorded);
           outcomes.push({ action: "chain:record_assessment", status: "ok", result: recorded as never });

@@ -231,3 +231,19 @@ test("D5: with the exchange's options, Generate goes on without a request review
   assert.equal(carriedDecision(carry, c, { generateNeedsPreflight: false }).action, "image-executor");
   assert.ok(intendedDifferences.length >= 6);
 });
+
+test("for the 0.4.0 Manager, a refusal of existing work names reconcile_work, never a document read", () => {
+  // The other refusal that named a read ("is unregistered, changed ...") needs a request whose hash
+  // matched registered work and then differs, which only a carried decision reaches; that path
+  // fails as invalid without a note.
+  const r = child();
+  const c = registered(context(), r);
+  c.work[0].status = "succeeded";
+  const refusal = (noReads: boolean) => withGuardOptions({ noReads }, () => guardMain(structuredClone(c), decision("manuscript", r)));
+  const quiet = refusal(true);
+  assert.equal(quiet.action, "rejected");
+  assert.match(String(quiet.reason), /already exists with status succeeded.*reconcile_work\.$/);
+  assert.doesNotMatch(String(quiet.reason), /read_document|read its document/);
+  // Revision 29's wording stays for the carried Manager.
+  assert.match(String(refusal(false).reason), /reconcile_work\/read its document\.$/);
+});

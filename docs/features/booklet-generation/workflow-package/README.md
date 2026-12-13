@@ -112,7 +112,9 @@ the Manager does not change.
   either branch failed. `result` takes `pack`, `unknown` or `join`, whichever ran.
 - **Both items are image assessments of the same version.** `pack` sets
   `requestHash` from `prepared`, so only the request check's assessment carries it.
-  Producer, evidence and assessment binding are unchanged.
+  Producer, evidence and assessment binding are unchanged. The app records a passing
+  check only when both pass, and refuses a review carrying `checks` or `prepared` that
+  the Manager sends itself.
 - **Permissive criteria (D15).** All three `assess` nodes share one prompt, which names
   the blocking problems of the plan's owner inputs. Anything else is an advisory
   finding, because a pass allows no limitation. The request check asks for repair only

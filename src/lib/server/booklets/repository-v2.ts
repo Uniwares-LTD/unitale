@@ -1332,6 +1332,25 @@ export function bookletRepositoryV2(
               throw bookletConflict(
                 "Assessment differs from its retained native proposal.",
               );
+            // D5, D15: a review with two image checks passes only when both pass, so a
+            // picture one check failed can never show a passing assessment.
+            const constraints = (
+              observed.requestPayload as { constraints?: { checks?: unknown } }
+            ).constraints;
+            if (
+              observed.operation === "image" &&
+              constraints?.checks === 2 &&
+              value.assessment.disposition === "pass" &&
+              !retained!.items.every(
+                (result) =>
+                  result.status === "succeeded" &&
+                  result.proposals.length === 1 &&
+                  result.proposals[0].content.disposition === "pass",
+              )
+            )
+              throw bookletConflict(
+                "Both image checks must pass before either passing check is recorded; record the check that failed.",
+              );
           }
           if (
             value.evidenceIds.some(
