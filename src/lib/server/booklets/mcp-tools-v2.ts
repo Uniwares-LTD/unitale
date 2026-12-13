@@ -60,6 +60,8 @@ export type Scope = {
   note: NonNullable<ToolContext["note"]>;
   /** The exchange reads the facts' independent sections in parallel (#64, commitment 5). */
   parallel?: boolean;
+  /** Before an exchange's transaction: store the original, leaving the fence to the exchange. */
+  retainOnly?: boolean;
 };
 
 /** Argument paths and fixed messages of a refused shape, never values. */
@@ -959,8 +961,9 @@ export function createBookletMcpToolsV2(
             : selected[0].nativeFile === undefined || (request.nativeFile !== undefined &&
               fingerprint(selected[0].nativeFile) !== fingerprint(request.nativeFile))))
           throw bookletConflict("Retain only the exact observed native image output.");
-        const m = await mutation(s, "refreshFence", request, request.fence);
-        const receipt = await repo.refreshFence(s.production._id, m);
+        const receipt = s.retainOnly
+          ? { fence: request.fence }
+          : await repo.refreshFence(s.production._id, await mutation(s, "refreshFence", request, request.fence));
         const media = bookletMedia(s.db, s.actor, { documentVersion: 2, maxBytes: 8 * 1024 * 1024 });
         const assetId = fingerprint([s.actor.uid, s.production._id, request.callId, request.outputKey, null]);
         const prior = await s.db.collection("bookletAssets").findOne({

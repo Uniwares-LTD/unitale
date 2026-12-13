@@ -40,6 +40,7 @@ export const exchangeActions = [
 const difySteps: readonly string[] = ["service", "request_human", "wait", "pause"];
 const factActions: readonly string[] = ["service", "wait", "record_acceptance", "complete"];
 const earlyActions: readonly string[] = ["retain_original", "reconcile_work"];
+const textKinds: readonly string[] = ["concept", "outline", "description", "roster", "manuscript"];
 const action = z.object({ action: z.enum(exchangeActions) }).catchall(z.json());
 const exchangeRequest = z.strictObject({
   decision: z
@@ -91,10 +92,14 @@ function managerModel(): { next: "decide" | "decide-strong"; model: "fast" | "st
 }
 
 class ActionRefused extends Error {
-  constructor(readonly index: number, readonly reason: string) {
+  constructor(readonly index: number, readonly reason: string, readonly action: string) {
     super(reason);
   }
 }
+/** The chain index of a step that follows a specialist's result, not a Manager action. */
+const chained = -1;
+/** Bound on the steps one exchange runs along a chain (review, picture). */
+const chainSteps = 12;
 class ProductionMoved extends Error {}
 
 const empty = { context: "", request: "", form: "", waitForm: "", reason: "", code: "" };
@@ -161,7 +166,9 @@ export function bookletExchangeToolV2(deps: {
     );
   }
 
-  async function exchange(raw: Record<string, unknown>, context: ToolContext) {
+  async function exchange(raw: Record<string, unknown>, context: ToolContext, depth = 0): Promise<{
+    reply: ExchangeReply; images: { data: Uint8Array; mimeType: string }[];
+  }> {
     const value = deps.input.parse(raw) as { runContext: string; request: string };
     const authorized = context.ownedRun;
     if (!authorized?.run?.target) throw bookletConflict("The exchange needs the Run the handler authorized.");
@@ -189,6 +196,8 @@ export function bookletExchangeToolV2(deps: {
       const started = await readProduction();
       if (!started) throw bookletConflict("The booklet is unavailable.");
       await waitForResult(db, actor, started as Obj, request.childResult.callId, context);
+      // A final picture's original is stored before the transaction: storage is not transactional.
+      await retainPicture(db, actor, started as Obj, request.childResult.callId, outside);
     }
     const answer = request.humanResponse
       ? answerOf(await readBookletDocumentV2(db, actor, productionId, { kind: "human_response", id: request.humanResponse.requestId })
@@ -198,6 +207,7 @@ export function bookletExchangeToolV2(deps: {
     const early = new Map<number, { result?: unknown; error?: unknown }>();
     let facts: Obj | null = null;
     for (let attempt = 0; ; attempt++) {
+      const continued = (stored: Stored) => stored.next === "continue";
       const actions = request.decision?.actions ?? [];
       // Only these actions' checks read facts beyond the production itself (commitment 5).
       const needsFacts = actions.some((item) => factActions.includes(item.action));
@@ -210,19 +220,26 @@ export function bookletExchangeToolV2(deps: {
           if (item.action !== "retain_original" && item.action !== "reconcile_work") continue;
           const { action: name, ...args } = item;
           const effect = effects[name];
-          early.set(index, await effect(name === "retain_original" ? { ...args, fence: before.fenceCounter } : args, outside(before))
+          early.set(index, await effect(name === "retain_original" ? { ...args, fence: before.fenceCounter } : args,
+            { ...outside(before), retainOnly: true })
             .then((result) => ({ result }), (error) => ({ error })));
         }
       try {
-        let refusedAt: { index: number; reason: string } | null = null;
+        let refusedAt: { index: number; reason: string; action: string } | null = null;
         for (;;) {
           try {
             const { stored, production } = await transaction(request, facts, early, answer, refusedAt, attempt, authorized, secret, context);
-            return await finish(stored, production, outside, context);
+            if (continued(stored) && depth < 2) {
+              // Fake finished a picture at dispatch; store its original, then go on along the chain.
+              const callId = stored.request;
+              return exchange({ ...raw, request: JSON.stringify({ childResult: { callId }, fence: stored.fence }) }, context, depth + 1);
+            }
+            return await finish(continued(stored) ? { ...stored, next: managerModel().next, request: "" } : stored,
+              production, outside, context);
           } catch (error) {
             if (!(error instanceof ActionRefused) || refusedAt) throw error;
             // No savepoints: abort, then commit the actions before it with the refusal (D13).
-            refusedAt = { index: error.index, reason: error.reason };
+            refusedAt = { index: error.index, reason: error.reason, action: error.action };
           }
         }
       } catch (error) {
@@ -237,7 +254,7 @@ export function bookletExchangeToolV2(deps: {
     facts: Obj | null,
     early: Map<number, { result?: unknown; error?: unknown }>,
     answer: Obj | null,
-    refusedAt: { index: number; reason: string } | null,
+    refusedAt: { index: number; reason: string; action: string } | null,
     attempt: number,
     authorized: AiJob,
     secret: string,
@@ -280,10 +297,11 @@ export function bookletExchangeToolV2(deps: {
         try {
           return (await effects[name]({ ...args, fence }, s)) as Obj;
         } catch (error) {
-          if (isRefusal(error)) throw new ActionRefused(index, refusalReason(error, args));
+          if (isRefusal(error)) throw new ActionRefused(index, refusalReason(error, args), name);
           throw error;
         }
       };
+      let steps = 0;
 
       // A specialist's result, as the worker recorded it from the Run's events (R10).
       if (request.childResult) {
@@ -298,6 +316,12 @@ export function bookletExchangeToolV2(deps: {
             ...(available ? {} : { resultAvailable: false }) };
           state = consumeSuccess(state, pending.action, { callId: row.callId }, {}, saved);
           outcomes.push({ action: "childResult", status: "ok", result: saved });
+          if (available && (pending.final === true || isObj(pending.review))) {
+            if (refusedAt?.index === chained) {
+              ({ state, refusal } = refuse(state, refusedAt.action, { callId: row.callId }, null, { appReason: refusedAt.reason }));
+              outcomes.push({ action: refusedAt.action, status: "refused" });
+            } else await afterResult(row, pending, chained);
+          }
         } else outcomes.push({ action: "childResult", status: "skipped" });
       }
       // A creator's answer, read from the app's authenticated record, not the request body.
@@ -399,7 +423,7 @@ export function bookletExchangeToolV2(deps: {
       }
 
       /** Register new work, recall registered work, then dispatch it, as the carried node did. */
-      async function service(first: GuardStep, final: boolean, index: number): Promise<boolean> {
+      async function service(first: GuardStep, final: boolean, index: number, extra: Obj = {}, label = "service"): Promise<boolean> {
         let child: Obj;
         if (first.action === "begin_work") {
           await refresh();
@@ -418,20 +442,20 @@ export function bookletExchangeToolV2(deps: {
           const step = guardMain(c, decision, JSON.stringify(child), decision);
           if (step.action === "rejected") {
             ({ state, refusal } = refuse(state, String(decision.action), child, step.checkpoint.state.pending, { rejected: step.reason }));
-            refusal = { action: "service", reason: refusal!.reason };
-            outcomes.push({ action: "service", status: "refused" });
+            refusal = { action: label, reason: refusal!.reason };
+            outcomes.push({ action: label, status: "refused" });
             return false;
           }
           if (step.action === "pause") {
             state = step.checkpoint.state;
             reply = { next: "pause", reason: step.reason, code: step.code };
-            outcomes.push({ action: "service", status: "ok" });
+            outcomes.push({ action: label, status: "ok" });
             return false;
           }
           if (step.action === "wait") {
             state = { ...step.checkpoint.state };
             reply = { next: "wait", waitForm: step.waitForm };
-            outcomes.push({ action: "service", status: "ok" });
+            outcomes.push({ action: label, status: "ok" });
             return false;
           }
           first = step;
@@ -441,19 +465,164 @@ export function bookletExchangeToolV2(deps: {
         const dispatched = await run("begin_work", {
           action: "dispatch", callId: first.request.callId, requestHash: first.dispatch.requestHash, aiModeProtocol: 1,
         }, index);
-        const pending = { ...first.checkpoint.state.pending, ...(final ? { final: true } : {}) };
+        const pending = { ...first.checkpoint.state.pending, ...(final ? { final: true } : {}), ...extra };
         if (dispatched.simulated === true) {
           // Fake: the app finished this step at dispatch; the exchange goes on in the same call.
           const saved = { document: { kind: "work", id: first.request.callId }, requestHash: dispatched.requestHash,
             status: dispatched.status, simulated: true };
           state = consumeSuccess(state, first.action, first.request, dispatched, saved);
-          outcomes.push({ action: "service", status: "ok", result: saved });
+          outcomes.push({ action: label, status: "ok", result: saved });
+          const row = await workRow(first.request.callId);
+          if (row && (final || isObj(extra.review))) await afterResult(row, pending, index);
           return true;
         }
         state = { ...state, pending };
         reply = { next: "child:" + first.action, request: JSON.stringify(first.request) };
-        outcomes.push({ action: "service", status: "ok", result: { callId: dispatched.callId, status: dispatched.status } });
+        outcomes.push({ action: label, status: "ok", result: { callId: dispatched.callId, status: dispatched.status } });
         return true;
+      }
+
+      async function workRow(callId: string) {
+        return bound.collection<WorkV2>("bookletWork").findOne({ ownerId: actor.uid, productionId: p._id, callId });
+      }
+
+      /**
+       * Commitment 2 (S3, D14): a final result is saved and reviewed, and a passing review
+       * is accepted, without another decision. A picture's Prepare goes on to its Generate.
+       */
+      async function afterResult(row: WorkV2, info: Obj, index: number) {
+        if (++steps > chainSteps || !["succeeded", "partial"].includes(row.status)) return;
+        if (isObj(info.review)) return reviewed(row, info.review, index);
+        if (row.service === "image-executor" && row.operation === "prepare") return generate(row, index);
+        const revisions: Obj[] = [];
+        if (row.service === "image-executor") {
+          const output = z.object({ items: z.array(z.object({ outputs: z.array(z.object({ outputKey: id })) })).length(1) })
+            .safeParse(row.resultPayload);
+          const first = output.success ? output.data.items[0].outputs[0] : undefined;
+          const assetId = first && fingerprint([actor.uid, p._id, row.callId, first.outputKey, null]);
+          const asset = assetId ? await bound.collection("bookletAssets").findOne({
+            _id: assetId as never, ownerId: actor.uid, productionId: p._id, state: "ready", originalAssetId: null,
+          }) : null;
+          if (!asset) {
+            // Its original is not stored yet: end this transaction and store it first.
+            state = { ...state, pending: { action: "image-executor", callId: row.callId, requestHash: row.requestHash,
+              invocationId: null, final: true } };
+            reply = { next: "continue", request: row.callId };
+            return;
+          }
+          const target = row.targetIds[0];
+          await refresh();
+          const kind = artifactOf(target)?.kind;
+          const identity = { assetId: String(asset._id), sha256: String(asset.sha256) };
+          const saved = await run("save_revision", { artifactId: target, content: { kind, asset: identity }, assets: [identity],
+            sources: row.sources, evidence: row.evidenceIds, mutationKey: fingerprint(["exchange-picture", row.callId, first!.outputKey]) }, index);
+          state = consumeSuccess(state, "save_revision", { artifactId: target }, saved, saved);
+          outcomes.push({ action: "chain:save_revision", status: "ok", result: saved as never });
+          revisions.push({ ...saved, artifactId: target });
+        } else
+          for (const target of row.targetIds) {
+            await refresh();
+            if (!artifactOf(target)) continue;
+            const saved = await run("save_revision", { artifactId: target, content: { callId: row.callId } }, index);
+            state = consumeSuccess(state, "save_revision", { artifactId: target }, saved, saved);
+            outcomes.push({ action: "chain:save_revision", status: "ok", result: saved as never });
+            revisions.push({ ...saved, artifactId: target });
+          }
+        if (revisions.length) await review(revisions, index);
+      }
+      function artifactOf(artifactId: string) {
+        for (const subject of s.production.subjects)
+          for (const artifact of subject.artifacts) if (artifact.id === artifactId) return artifact;
+        return undefined;
+      }
+      /** A Prepare's final request goes on to its Generate under its own callId. */
+      async function generate(prepare: WorkV2, index: number) {
+        const result = z.object({ items: z.array(z.object({ prepared: z.record(z.string(), z.json()) })).length(1) })
+          .safeParse(prepare.resultPayload);
+        const asked = z.record(z.string(), z.json()).safeParse(prepare.requestPayload);
+        if (!result.success || !asked.success) return;
+        const request = asked.data as Obj;
+        const child = {
+          ...request,
+          invocationId: fingerprint(["exchange-generate-invocation", prepare.callId]),
+          callId: fingerprint(["exchange-generate", prepare.callId]),
+          operation: "generate",
+          items: [{ itemId: request.items?.[0]?.itemId ?? "item-1", input: { prepared: result.data.items[0].prepared } }],
+        };
+        await start(child, prepare.targetIds, { final: true }, index);
+      }
+      /** Review one saved revision; the others wait in the review's queue. */
+      async function review(queue: Obj[], index: number) {
+        const [next, ...rest] = queue;
+        const revision = await bookletRepositoryV2(bound, actor).getRevision(p._id, next.revisionId);
+        const image = revision.kind === "reference" || revision.kind === "page-image";
+        const operation = image ? "image" : textKinds.includes(revision.kind) ? "text" : "specification";
+        const earlier = await bound.collection("bookletWork").countDocuments({
+          ownerId: actor.uid, productionId: p._id, service: "quality-reviewer", "reviewScope.targetHash": revision.contentHash,
+        });
+        const attempt = earlier + 1;
+        const references: Obj[] = [];
+        for (const asset of revision.assets) {
+          const row = await bound.collection("bookletAssets").findOne({ _id: asset.assetId as never, ownerId: actor.uid },
+            { projection: { bytes: 1, sha256: 1 } });
+          if (row) references.push({ assetId: asset.assetId, sha256: String(row.sha256), bytes: Number(row.bytes) });
+        }
+        const child = {
+          contractVersion: 2,
+          invocationId: fingerprint(["exchange-review-invocation", revision._id, attempt]),
+          callId: fingerprint(["exchange-review", revision._id, attempt]),
+          service: "quality-reviewer",
+          operation,
+          intent: "create",
+          items: [{ itemId: "review", input: { targetIds: [revision.artifactId], targetHash: revision.contentHash,
+            referencePositions: references.map((_, position) => position), continuityPairs: [] } }],
+          sources: [{ artifactId: revision.artifactId, revisionId: revision._id, contentHash: revision.contentHash },
+            ...revision.sources.filter((source) => source.revisionId !== revision._id)],
+          references,
+          // A repeat review of the same version carries the attempt marker (commitment 2).
+          constraints: attempt > 1 ? { attempt } : {},
+        };
+        await start(child, [revision.artifactId], { review: { revisionId: revision._id, contentHash: revision.contentHash,
+          artifactId: revision.artifactId, assetIds: revision.assets.map((asset) => asset.assetId), queue: rest } }, index);
+      }
+      /** A review's result: record each assessment, and accept the version on a complete pass. */
+      async function reviewed(row: WorkV2, info: Obj, index: number) {
+        const items = z.object({ items: z.array(z.object({ itemId: id, status: z.string() })) }).safeParse(row.resultPayload);
+        let passed = items.success && items.data.items.some((item) => item.status === "succeeded");
+        for (const item of items.success ? items.data.items : []) {
+          if (item.status !== "succeeded") continue;
+          const recorded = await run("record_assessment", { callId: row.callId, itemId: item.itemId }, index);
+          state = consumeSuccess(state, "record_assessment", { callId: row.callId }, recorded, recorded);
+          outcomes.push({ action: "chain:record_assessment", status: "ok", result: recorded as never });
+          const assessment = await bound.collection("bookletAssessments").findOne({ _id: recorded.assessmentId as never },
+            { projection: { "assessment.disposition": 1, complete: 1 } });
+          if (assessment?.assessment?.disposition !== "pass" || assessment.complete !== true) passed = false;
+        }
+        // A failed or inconclusive review goes back to the Manager with the review in its context.
+        if (!passed) return;
+        const accepted = await run("record_acceptance", { revisionId: info.revisionId, contentHash: info.contentHash,
+          targetIds: [info.artifactId], assetIds: info.assetIds }, index);
+        state = consumeSuccess(state, "record_acceptance", { revisionId: info.revisionId }, accepted, accepted);
+        outcomes.push({ action: "chain:record_acceptance", status: "ok", result: accepted as never });
+        if (Array.isArray(info.queue) && info.queue.length) await review(info.queue, index);
+      }
+      /** Register and dispatch app-built work through the same checks as a Manager's service action. */
+      async function start(child: Obj, targets: string[], extra: Obj, index: number) {
+        if (refusal || (reply.next !== managerModel().next)) return;
+        c.checkpoint = state;
+        const step = guardMain(c, { action: String(child.service), request_json: JSON.stringify({ ...child, registration: { targets } }),
+          reason: "Continue the chain after the previous result." });
+        if (step.action === "rejected") {
+          ({ state, refusal } = refuse(state, String(child.service), child, step.checkpoint.state.pending, { rejected: step.reason }));
+          outcomes.push({ action: "chain:" + child.service, status: "refused" });
+          return;
+        }
+        if (step.action === "pause") {
+          state = step.checkpoint.state;
+          reply = { next: "pause", reason: step.reason, code: step.code };
+          return;
+        }
+        await service(step, extra.final === true, index, omit(extra, ["final"]), "chain:" + child.service);
       }
 
       state = fitCheckpoint(p.checkpointVersion, fence, state);
@@ -509,6 +678,22 @@ export function bookletExchangeToolV2(deps: {
       attached = [];
     }
     return { reply, images: attached };
+  }
+
+  /** Store a final picture's first original before the transaction that saves it. */
+  async function retainPicture(db: Db, actor: { uid: string; authTime: number }, production: Obj, callId: string,
+    outside: (production: Obj) => Scope) {
+    const pending = isObj(production.checkpoint) ? production.checkpoint.pending : null;
+    if (!isObj(pending) || pending.callId !== callId || pending.action !== "image-executor" || pending.final !== true) return;
+    const row = await db.collection<WorkV2>("bookletWork").findOne({ ownerId: actor.uid, productionId: production._id, callId });
+    if (!row || row.operation !== "generate" || !["succeeded", "partial"].includes(row.status)) return;
+    const output = z.object({ items: z.array(z.object({ outputs: z.array(z.object({ outputKey: id })) })).length(1) })
+      .safeParse(row.resultPayload);
+    const first = output.success ? output.data.items[0].outputs[0] : undefined;
+    if (!first) return;
+    // A failure leaves the original missing; the chain then stops and the Manager decides.
+    await effects.retain_original({ callId, outputKey: first.outputKey, fence: production.fenceCounter },
+      { ...outside(production), retainOnly: true }).catch(() => undefined);
   }
 
   /** Wait for the worker to record a dispatched call's result; read the provider if it is slow. */

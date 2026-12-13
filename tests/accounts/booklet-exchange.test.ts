@@ -182,6 +182,30 @@ test("booklet exchange", async (t) => {
       assert.ok(commands.length <= 33, commands.length + " commands: " + commands.join(", "));
       assert.ok(median < 300, "median " + median);
     });
+    await t.test("a final result is saved, reviewed and accepted without another decision (Fake)", async () => {
+      await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "fake", image: "fake" } });
+      try {
+        const fence = (await production()).fenceCounter;
+        const reply = await exchange({ fence, decision: { reason: "Write the story.", actions: [{
+          action: "service", final: true, contractVersion: 2, invocationId: "invocation-story", callId: "call-story",
+          service: "manuscript", operation: "write", intent: "create",
+          items: [{ itemId: "item-1", targetId: "book-subject", input: { instruction: "Write the story." } }],
+          sources: [], references: [], constraints: {}, registration: { targets: ["story"] },
+        }] } });
+        t.diagnostic(JSON.stringify(reply.outcomes.map((o: any) => o.action + ":" + o.status)));
+        assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
+        assert.equal(reply.next, "decide");
+        assert.deepEqual(reply.outcomes.map((o: any) => o.action), ["service", "chain:save_revision",
+          "chain:quality-reviewer", "chain:record_assessment", "chain:record_acceptance"]);
+        const story = (await production()).subjects[0].artifacts[0];
+        assert.ok(story.currentRevisionId);
+        assert.equal(story.acceptedRevisionId, story.currentRevisionId);
+        const context = JSON.parse(reply.context);
+        assert.equal(context.checkpoint.lastAction, "record_acceptance");
+      } finally {
+        await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
+      }
+    });
   } finally {
     await client.close();
     delete (globalThis as any).unibaseMongo;
