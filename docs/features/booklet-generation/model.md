@@ -34,8 +34,9 @@ missing request bodies remain ineligible. Work DTOs expose the timestamp/consumi
 without the authorization key. The JSON example notes this optional field and the
 complete Mermaid includes it; the regenerated core Mermaid's abbreviated fields are unchanged.
 
-Failed work may carry `failureReason`: at most 300 characters, redacted, set only by the
-native observer when a specialist step ended without a result (#64). Context and
+Failed work may carry `failureReason`: at most 300 characters, redacted, set by the
+native observer when a specialist step ended without a result, or by worker readback when
+the dispatch's Run ended without starting it (#64). Context and
 `reconcile_work` return it so the Manager can retry within the retry policy or pause.
 
 Work may also carry `retryNotBefore` (a database Date). A trusted confirmed retriable

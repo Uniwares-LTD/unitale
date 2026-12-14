@@ -195,7 +195,8 @@ export const workV2Schema = workRegistrationV2Schema.extend({
   retryable: z.boolean(),
   retryNotBefore: z.date().optional(),
   // Why confirmed failed work produced no result: a bounded, redacted line the
-  // Manager can read. Set only by the native observer.
+  // Manager can read. Set by the native observer, or by worker readback for a
+  // dispatch its ended Run never started.
   failureReason: z.string().max(300).optional(),
   evidenceIds: ids,
   updatedAt: z.date(),

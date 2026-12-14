@@ -669,6 +669,14 @@ reconciliation answers at once instead of leaving the row `dispatching`. It is `
 while the stored retry policy for its category allows, and a retry is a new registration
 with `retryOf`; a failed earlier attempt needs no correction metadata. Context `work[]`
 rows and the reconcile summary both carry `failureReason`.
+A dispatch its Run never started is released the same way (#64): when the worker's
+readback finds the parent execution ended, the row never started and every node of its
+service in the trace recorded on another row, it reads once more, and on the second such
+readback records the row `failed` with reason `child_not_started`. This covers an exchange
+whose reply step failed or paused after the dispatch committed, so the Manager never ran
+the child. The trace must show at least one node, so a trace not yet loaded is not taken
+for an empty one. A node the trace has that no row records counts as this row's start. The
+released row counts as one attempt under the retry policy, as any failed dispatch does.
 Replies expose status, result availability and a typed work-document locator; they
 do not copy large bodies into the Manager checkpoint. Missing/uncertain evidence never
 grants safe replay. This is non-paid readback, not automatic worker recovery or cost
@@ -807,7 +815,9 @@ imported.
 - **Reply:** structured content with `next` (`decide`, `decide-strong`,
   `child:<service>`, `ask`, `wait`, `pause` or `finish`), `model` (`fast` or `strong`, from
   the Administration setting **Manager model**; a refusal always names `decide-strong`),
-  `version`, `fence`, `outcomes`, `refusal`, `context` (a JSON string), `request`
+  `version`, `fence`, `outcomes`, `refusal`, `context` (a JSON string, for a decision only:
+  empty otherwise, a question's included, since the Manager's `human` node reads only the
+  form), `request`
   (the child request), `form`, `waitForm`, `reason`, `code`, `carry` (the next
   request, for the branch `next` names) and `result` (the Run's outcome JSON on
   `pause` and `finish`). The context adds, to revision 29's facts, what
@@ -828,8 +838,8 @@ imported.
   stays recorded, and the next Run's context lists it for the Manager to save. A reply that
   follows earlier steps of a chain is sized with their outcomes. A `decide` reply over the limit
   still pauses after its commit, which leaves nothing waiting: each Continue pauses the same way
-  until the limits are raised. An `ask` reply is not sized before its commit yet, because its
-  context is read after it.
+  until the limits are raised. An `ask` reply carries no context, so it is sized before its
+  commit too: one over the limit rolls back, and no question shows that cannot be answered.
 - **Repeat safety:** one receipt per exchange, keyed on the Run and the sent fence (or
   `first`). A resend replays the stored reply, except its `context`, `model`, `carry` and
   `result`, which are read again from the booklet as it is now. A different body under that key pauses.

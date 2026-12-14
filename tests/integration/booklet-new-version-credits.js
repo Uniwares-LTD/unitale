@@ -60,7 +60,7 @@ async (page) => {
     await button("Book details").click();
     await run(page.locator("#new-version-change"));
     require(posts === 0, "Returning from credits started work");
-    // A finished book whose charge failed shows no change box (#64): it cannot continue.
+    // A finished book whose charge failed shows no change box (#64): Continue only retries the charge.
     // A finished book reads its conversation again only on a request, so the Book
     // details view read fails once and its Try again reads both.
     await page.keyboard.press("Escape");

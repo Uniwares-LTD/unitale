@@ -149,6 +149,12 @@ export const twoChecksRefusal =
 class ProductionMoved extends Error {}
 /** A dispatch whose reply would be over the limit: the exchange rolls back, so nothing is dispatched. */
 class ReplyTooLarge extends Error {}
+
+/** What an ask reply carries to the next exchange: the question it asked, and the fence. */
+function askCarry(checkpoint: Obj, fence: number | null | undefined) {
+  return JSON.stringify({ humanResponse: { requestId: String(checkpoint.humanInteraction?.requestId ??
+    checkpoint.lastResult?.document?.id ?? "") }, fence: fence ?? undefined });
+}
 /** An image block's bytes in the result: base64, plus its framing. */
 const pictureBytes = (bytes: number) => 4 * Math.ceil(bytes / 3) + 64;
 /** Why a reply with these images does not fit the call's limits, or null when it does. */
@@ -821,16 +827,19 @@ export function bookletExchangeToolV2(deps: {
         outcomes: JSON.parse(JSON.stringify(outcomes)), refusal, request: reply.request ?? "", form: reply.form ?? "", waitForm: reply.waitForm ?? "",
         reason: reply.reason ?? "", code: reply.code ?? "",
       };
-      if (result.next.startsWith("child:")) {
-        // A dispatch's reply is known before the commit, its originals by their stored bytes.
-        // One over the limit rolls back: no paid call is left waiting for a child the Manager
-        // never runs, and the step can be sent again after Continue.
-        const references = bookletReferencesV2Schema.safeParse((safeJson(result.request) as Obj | undefined)?.references ?? []);
-        const pictures = references.success ? references.data.reduce((sum, ref) => sum + pictureBytes(ref.bytes), 0) : 0;
+      if (result.next.startsWith("child:") || result.next === "ask") {
+        // A dispatch's or a question's reply is known before the commit, a dispatch's
+        // originals by their stored bytes. One over the limit rolls back: no paid call is
+        // left waiting for a child the Manager never runs, no question shows that cannot
+        // be answered, and the step can be sent again after Continue.
+        const references = result.next === "ask" ? null
+          : bookletReferencesV2Schema.safeParse((safeJson(result.request) as Obj | undefined)?.references ?? []);
+        const pictures = references?.success ? references.data.reduce((sum, ref) => sum + pictureBytes(ref.bytes), 0) : 0;
         // The reply as finish sends it, after the chain's earlier outcomes.
         const over = overLimit({ ...result, outcomes: [...sizing.prior, ...result.outcomes],
           model: managerModel(await sizing.setting, result.refusal !== null).model, context: "", result: "",
-          carry: childCarry(result.request, result.fence) }, pictures, context);
+          carry: result.next === "ask" ? askCarry(state, result.fence) : childCarry(result.request, result.fence) },
+          pictures, context);
         if (over) throw new ReplyTooLarge(over);
       }
       await receipts.insertOne({ _id: key, ownerId: actor.uid, productionId: p._id, inputHash, result,
@@ -853,7 +862,8 @@ export function bookletExchangeToolV2(deps: {
     let reply: ExchangeReply = { ...stored, ...(decide ? { next: model.next } : {}), model: model.model, context: "",
       carry: "", result: "" };
     let attached: { data: Uint8Array; mimeType: string }[] = [];
-    if (decide || reply.next === "ask") {
+    // Only a decision reads the context: the Manager's human node reads only the form.
+    if (decide) {
       const [facts, documents] = await Promise.all([
         deps.effects.context({ aiModeProtocol: 1 }, outside(production)) as Promise<Obj>,
         documentFacts(outside(production).db, production),
@@ -882,8 +892,7 @@ export function bookletExchangeToolV2(deps: {
     else if (reply.next.startsWith("child:"))
       reply.carry = childCarry(reply.request, fence);
     else if (reply.next === "ask")
-      reply.carry = JSON.stringify({ humanResponse: { requestId: String(checkpoint.humanInteraction?.requestId ??
-        checkpoint.lastResult?.document?.id ?? "") }, fence });
+      reply.carry = askCarry(checkpoint, fence);
     else reply.carry = JSON.stringify({ fence });
     if (reply.next.startsWith("child:") && reply.request) {
       const child = JSON.parse(reply.request) as Obj;

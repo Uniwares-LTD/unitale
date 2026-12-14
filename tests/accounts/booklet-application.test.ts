@@ -19,6 +19,7 @@ import {
 } from "../../src/lib/server/store/credits";
 import { readSettings } from "../../src/lib/server/settings";
 import { orchestratorSchema } from "../../src/lib/contracts/runs";
+import type { AiJob } from "../../src/lib/server/ai/jobs";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import { creativeFieldsSchema } from "../../src/lib/server/booklets/documents";
 import {
@@ -844,6 +845,60 @@ test("booklet application facade", async (t) => {
         await set({ status: "succeeded", failure: null });
         assert.equal((await app.conversation(id)).charge, "settled");
         await assertLibraryMatches(app);
+      },
+    );
+
+    await t.test(
+      "#64: Continue on a finished book whose charge failed only retries the charge (question a)",
+      async () => {
+        const { db, app, id } = await finishedBook(80);
+        const job = (await db
+          .collection<AiJob>("aiJobs")
+          .findOne({ "run.target.id": id }, { sort: { createdAt: -1 } }))!;
+        const read = async () =>
+          (await db.collection<AiJob>("aiJobs").findOne({ _id: job._id }))!;
+        const set = (fields: object) =>
+          db.collection<AiJob>("aiJobs").updateOne({ _id: job._id }, { $set: fields });
+        await set({
+          status: "needs-review",
+          failure: "settlement-failed",
+          execution: { runId: randomUUID(), status: "succeeded" },
+          leaseUntil: new Date(0),
+        });
+        assert.equal((await app.conversation(id)).charge, "failed");
+        const before = [await jobs(db), await charges(db)];
+        const continued = await app.command(id, { action: "continue", key: randomUUID() });
+        assert.deepEqual(continued, { productionId: id, runId: job.run!.logicalId });
+        // The parked job goes back to the worker once, keeping its execution and hold.
+        const retried = await read();
+        assert.equal(retried.status, "unknown");
+        assert.equal(retried.failure, undefined);
+        assert.ok(retried.nextAttemptAt.getTime() <= Date.now());
+        assert.deepEqual(retried.execution, (await read()).execution);
+        const c = await app.conversation(id);
+        assert.deepEqual([c.charge, c.activity], ["confirming", "confirming"]);
+        await assertLibraryMatches(app);
+        // A repeat press changes nothing; no Run starts and nothing is charged.
+        assert.deepEqual(
+          await app.command(id, { action: "continue", key: randomUUID() }),
+          continued,
+        );
+        assert.deepEqual(await read(), retried);
+        assert.deepEqual([await jobs(db), await charges(db)], before);
+        // A settlement the worker still retries on its own is left to it.
+        await set({ failure: "settlement-failed" });
+        assert.deepEqual(
+          await app.command(id, { action: "continue", key: randomUUID() }),
+          continued,
+        );
+        assert.equal((await read()).status, "unknown");
+        // Only a charge that could not be confirmed is retried.
+        await set({ status: "needs-review", failure: "partial-success" });
+        await assert.rejects(
+          app.command(id, { action: "continue", key: randomUUID() }),
+          /Only unfinished production can continue/,
+        );
+        assert.equal((await read()).status, "needs-review");
       },
     );
 

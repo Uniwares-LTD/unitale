@@ -119,7 +119,7 @@ async (page) => {
   // panel explains the existing Cancel run and offers no revision or continue.
   await page.getByRole("heading", { name: "Next steps", level: 3 }).waitFor();
   const working = await page.getByText(/^The booklet is working\./).isVisible();
-  const continuing = await page.getByRole("button", { name: "Continue booklet" }).isVisible();
+  const continuing = await page.getByRole("button", { name: "Continue", exact: true }).isVisible();
   assert(working !== continuing, "either active guidance or continue, never both");
   if (working)
     assert(!(await page.getByRole("group", { name: "Request changes" }).isVisible()), "no revision while running");

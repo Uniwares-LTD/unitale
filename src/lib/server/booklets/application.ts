@@ -67,6 +67,7 @@ import {
 } from "./read-v2";
 import {
   activeStatuses,
+  chargeFailures,
   conversationState,
   isStale,
   type AskedQuestion,
@@ -1118,6 +1119,49 @@ export function bookletApplication(
     return enqueue(productionId, runKey, workflowId, predecessorId, inputs);
   }
 
+  /**
+   * Continue on a finished book whose last charge could not be confirmed (#64,
+   * question a): it only retries that confirmation. The parked job goes back to
+   * the worker once, which settles it from its saved execution or parks it
+   * again; the credits stay held throughout. A repeat press changes nothing.
+   */
+  async function retryCharge(
+    productionId: string,
+  ): Promise<BookletRunReference> {
+    const job = await latestRun(productionId);
+    const ended =
+      !!job?.execution &&
+      !["running", "paused"].includes(job.execution.status);
+    if (!job?.run || !ended)
+      throw bookletConflict("Only unfinished production can continue.");
+    const reference = { productionId, runId: job.run.logicalId };
+    // Already with the worker: requeued by an earlier press, or still retried on
+    // its own backoff after a failed settlement. Nothing to change.
+    if (job.status === "unknown") return reference;
+    const now = new Date();
+    const retried =
+      ["needs-review", "settlement-blocked"].includes(job.status) &&
+      chargeFailures.includes(job.failure ?? "") &&
+      (
+        await aiJobs(db).updateOne(
+          {
+            _id: job._id,
+            uid: actor.uid,
+            status: job.status,
+            failure: job.failure,
+            leaseUntil: { $lte: now },
+          },
+          {
+            $set: { status: "unknown", nextAttemptAt: now, updatedAt: now },
+            $unset: { failure: "" },
+          },
+        )
+      ).modifiedCount === 1;
+    if (!retried)
+      throw bookletConflict("Only unfinished production can continue.");
+    return reference;
+  }
+
   /** A late reply answers only the last question, and only once it expired. */
   async function lateInputs(
     productionId: string,
@@ -1831,6 +1875,12 @@ export function bookletApplication(
           };
         }
         case "continue":
+          if (
+            !command.lateReply &&
+            (await repo.getProduction(productionId)).lifecycleState ===
+              "completed"
+          )
+            return await retryCharge(productionId);
           return continueWith(productionId, command.key, command.lateReply);
         case "resume":
           return resumeFlow(productionId);

@@ -574,9 +574,14 @@ Raised while building and fixing checkpoints 0-7. The owner answered all of them
 | k   | Fixed after the go/no-go: a question reply stops carrying the unused `context` (the Manager's `human` node reads only the form) and is sized before its save. Fix release |
 | l   | Fixed after the go/no-go: the next Run's reconcile or Continue releases a `dispatching` row whose Run ended without starting it, with an account test. Fix release        |
 
-**Fix release after the go/no-go, before stage 3:** the items marked "Fix release" above,
-(a), (d), (f), (i), (k) and (l), in one release. None changes the Manager, so the Fake
-journeys are not repeated; each needs its tests and the browser scripts it touches.
+**Fix release, moved before stage 1 (owner, 2026-12-14):** the items marked "Fix release"
+above ship with the staging release instead of after the go/no-go, so stage 2 measures the
+fixed build. All six are on `task/64-fix-release`, each with its tests and the browser
+scripts it touches. For (a) the owner chose a requeue: Continue on a finished book moves
+the last job, parked for review after a charge failure, back to the worker once (status
+`unknown`, same execution, credits still held). The worker settles it from its saved
+execution, or parks it again; no Run starts and nothing new is charged. None changes the
+Manager, so the Fake journeys run once, at stage 2.
 
 ### Go/no-go pass rule
 
@@ -1421,8 +1426,8 @@ Helps the registered Manager without re-registration.
   - reviews shown inside their artifact's stage, with a stage indicator that never moves
     back;
   - "taking longer than usual" after 20 s without a visible change;
-  - a finished book whose charge failed shows the charge message with no Continue and
-    no change box, because `continue` refuses a finished book (owner question (a));
+  - a finished book whose charge failed shows the charge message with Continue and no
+    change box; Continue there only retries the charge (owner question (a), fix release);
   - pause and failure messages with four parts: what stopped, that work is saved,
     whether anything was charged, one next action. They come from the run's finish code
     and the exchange's refusal reason;
@@ -1845,5 +1850,6 @@ field or index, so the model guide, its JSON example and both diagrams stand
 | 6 Image checks                 | Done                                             | PR #136, head `6b30448`                                                        | The real Dify join first runs at stage 1 or 2b; two checks need `imageChecks` 2                                           |
 | 7 Page experience, long waits  | Done                                             | PR #137, head `3097d8f`; extra round and full review at `fed70d8`              | None: the owner's extra review round and a full review (2026-12-14) found nothing blocking                                |
 | Fixes after checkpoint 7       | Done                                             | Commits `3a8f45b` to `053268a`                                                 | None                                                                                                                      |
+| Fix release (a, d, f, i, k, l) | Done, not yet released                           | Branch `task/64-fix-release`                                                   | Review, then a PR into `main` and a new promotion to `_staging`                                                          |
 | 5 Release, stage 1, stage 2    | Released to `_staging`, blocked on its migration | #138 merged as `7bbcd50`; promotion #139 as `162b3af`; Release run 49272038744 | The owner prepares and applies the plan for `booklets:0007-responsiveness`, then the `release` job is rerun; then stage 1 |
-| 8 Acceptance and documentation | Not started                                      | The [checkpoint](#8-acceptance-and-documentation-stage-3)                      | After stage 2 and the [fix release](#owner-questions-open-2026-12-14)                                                     |
+| 8 Acceptance and documentation | Not started                                      | The [checkpoint](#8-acceptance-and-documentation-stage-3)                      | After stage 2                                                                                                             |
