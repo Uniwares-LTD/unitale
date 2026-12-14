@@ -674,7 +674,9 @@ readback finds the parent execution ended, the row never started and every node 
 service in the trace recorded on another row, it reads once more, and on the second such
 readback records the row `failed` with reason `child_not_started`. This covers an exchange
 whose reply step failed or paused after the dispatch committed, so the Manager never ran
-the child. A node the trace has that no row records counts as this row's start.
+the child. The trace must show at least one node, so a trace not yet loaded is not taken
+for an empty one. A node the trace has that no row records counts as this row's start. The
+released row counts as one attempt under the retry policy, as any failed dispatch does.
 Replies expose status, result availability and a typed work-document locator; they
 do not copy large bodies into the Manager checkpoint. Missing/uncertain evidence never
 grants safe replay. This is non-paid readback, not automatic worker recovery or cost

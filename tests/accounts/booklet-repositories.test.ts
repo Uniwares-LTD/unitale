@@ -837,9 +837,9 @@ test("booklet repositories preserve embedded identities and transactional bounda
         const mismatched = await reconcile(async () => ({ kind: "ok", value: { ...execution, workflowId: crypto.randomUUID() } }));
         assert.equal(mismatched.reconciliation, "execution_identity_mismatch");
         assert.equal(traces, 0);
-        // The stopped Run shows no node for it yet: read again, not released on one read.
+        // An empty trace may not have loaded yet: it never releases the row.
         const missing = await reconcile(async () => ({ kind: "ok", value: execution }));
-        assert.equal(missing.reconciliation, "child_not_started");
+        assert.equal(missing.reconciliation, "child_result_pending");
         assert.equal(missing.status, "dispatching");
         const recovered = await reconcile(async () => ({ kind: "ok", value: execution }), [node]);
         assert.equal(recovered.resultAvailable, true);

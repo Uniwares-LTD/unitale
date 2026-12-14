@@ -198,10 +198,12 @@ export async function reconcileBookletWorkV2(
   // A dispatch whose Run ended without starting it (#64, question l): the exchange
   // committed the dispatch, then its reply step failed or paused, so the Manager never
   // ran the child. The Run's own readback has ended, the row never started, and every
-  // node of this service in the trace is another row's. Released as failed on the
-  // second such readback in a row, so a trace that lags its execution is read again.
+  // node of this service in the trace is another row's. The trace must show a node,
+  // so it has loaded. Released as failed on the second such readback in a row, so a
+  // trace that lags its execution is read again.
   if (
     !reasoning &&
+    events.some((event) => event.type === "node-observation") &&
     before.status === "dispatching" &&
     !before.nodeStartedAt &&
     before.resultPayload === undefined &&

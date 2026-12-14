@@ -110,8 +110,9 @@ export function BookConversation({
   // the page says at once that the book starts again (#64, question d). Holds
   // the number of turns at the press.
   const [restarting, setRestarting] = useState<number | null>(null);
-  // While Continue is sent, a read of the page from before it keeps the line.
+  // While Continue is sent, and for a read begun before the press, the line holds.
   const posting = useRef(false);
+  const pressedAt = useRef(0);
   const [awaiting, setAwaiting] = useState(false);
   const [offline, setOffline] = useState(false);
   const [reconnected, setReconnected] = useState(false);
@@ -282,6 +283,7 @@ export function BookConversation({
 
   const refresh = useCallback(() => {
     if (refreshing.current) return refreshing.current;
+    const began = performance.now();
     const read = api(
       `/api/booklets/${encodeURIComponent(initial.productionId)}?section=conversation`,
       bookletConversationSchema,
@@ -291,7 +293,7 @@ export function BookConversation({
           setOffline(false);
           stamp.current = next.stamp;
           setData(next);
-          if (!posting.current)
+          if (!posting.current && began > pressedAt.current)
             setRestarting((at) =>
               at !== null &&
               (next.step || next.turns.length !== at || !next.working)
@@ -607,6 +609,7 @@ export function BookConversation({
     setContinuing(true);
     setRestarting(data.turns.length);
     posting.current = true;
+    pressedAt.current = performance.now();
     try {
       await api(
         `/api/booklets/${encodeURIComponent(data.productionId)}`,
