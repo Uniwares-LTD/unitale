@@ -19,21 +19,59 @@ export const uuidOf = (value: string) => {
 /** A specialist's result, as its `pack` code node returns it. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function pack(role: string, request: string, response: unknown): any {
-  const graph = parseYaml(readFileSync(packageDir + role + "/workflow.yaml", "utf8")).workflow.graph;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return JSON.parse(runCode(graph.nodes.find((node: any) => node.id === "pack").data.code, { request, response }, 30000).result);
+  const graph = parseYaml(
+    readFileSync(packageDir + role + "/workflow.yaml", "utf8"),
+  ).workflow.graph;
+  return JSON.parse(
+    runCode(
+      graph.nodes.find((node: { id: string }) => node.id === "pack").data.code,
+      { request, response },
+      30000,
+    ).result,
+  );
 }
 
 /** The Manager graph with its children configured, and the policy suite for it. */
 export function suiteFixture(managerWorkflowId: string = randomUUID()) {
-  const exported = parseYaml(readFileSync(packageDir + "manager/workflow.yaml", "utf8"));
-  const graph = exported.workflow.graph as { nodes: { id: string; data: Record<string, unknown> }[] };
-  const children = Object.fromEntries(graph.nodes.filter((node) => node.id.startsWith("child-") && node.data.provider_type === "workflow").map((node) => {
-    node.data.provider_id = "configured-" + node.id;
-    return [node.id.slice(6), { appId: randomUUID(), workflowId: randomUUID(), providerId: node.data.provider_id, toolName: node.data.tool_name }];
-  }));
-  const manifest = JSON.parse(readFileSync(packageDir + "manifest.json", "utf8"));
-  return { suite: { managerWorkflowId, children,
-    providerPackages: manifest.requiredPlugins.map((plugin: { installedPackageIdentifier: string }) => plugin.installedPackageIdentifier) as string[] },
-  graph, workflowId: managerWorkflowId };
+  const exported = parseYaml(
+    readFileSync(packageDir + "manager/workflow.yaml", "utf8"),
+  );
+  const graph = exported.workflow.graph as {
+    nodes: { id: string; data: Record<string, unknown> }[];
+  };
+  const children = Object.fromEntries(
+    graph.nodes
+      .filter(
+        (node) =>
+          node.id.startsWith("child-") &&
+          node.data.provider_type === "workflow",
+      )
+      .map((node) => {
+        node.data.provider_id = "configured-" + node.id;
+        return [
+          node.id.slice(6),
+          {
+            appId: randomUUID(),
+            workflowId: randomUUID(),
+            providerId: node.data.provider_id,
+            toolName: node.data.tool_name,
+          },
+        ];
+      }),
+  );
+  const manifest = JSON.parse(
+    readFileSync(packageDir + "manifest.json", "utf8"),
+  );
+  return {
+    suite: {
+      managerWorkflowId,
+      children,
+      providerPackages: manifest.requiredPlugins.map(
+        (plugin: { installedPackageIdentifier: string }) =>
+          plugin.installedPackageIdentifier,
+      ) as string[],
+    },
+    graph,
+    workflowId: managerWorkflowId,
+  };
 }

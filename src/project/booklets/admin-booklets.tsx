@@ -831,9 +831,7 @@ export function AdminBooklets({ initial }: { initial: View }) {
               <TableBody>
                 {initial.retryEvidence.map((row, index) => (
                   <TableRow key={index}>
-                    <TableCell>
-                      {recordedTime(row.at)}
-                    </TableCell>
+                    <TableCell>{recordedTime(row.at)}</TableCell>
                     <TableCell dir="ltr" className="font-mono text-xs">
                       {row.productionId.slice(0, 16)}
                     </TableCell>
