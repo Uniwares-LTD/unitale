@@ -1027,6 +1027,53 @@ test("booklet step limits", async (t) => {
         await stepMaintenance(db, new Date(now.getTime() + 66 * 60_000), limits, failing);
         assert.equal((await work(db).findOne({ callId: "slow" }))!.stop?.end?.outcome, "not-found");
 
+        // The cycle's console budget: each request takes 4 s of a 10 s budget.
+        // The first row finishes; the second runs out of time and is left,
+        // without a not-found, for the next minute.
+        await work(db).insertMany([
+          row(job._id, "first", { status: "failed", stop: stop(4), nodeStartedAt: started(4) }),
+          row(job._id, "second", { status: "failed", stop: stop(3), nodeStartedAt: started(3) }),
+        ]);
+        const timed = [
+          { id: randomUUID(), call: "first", status: "succeeded", minutes: 4 },
+          { id: randomUUID(), call: "second", status: "succeeded", minutes: 3 },
+        ];
+        let clock = 0;
+        const budgeted: string[] = [];
+        const slowConsole = (async (path: string) => {
+          clock += 4000;
+          budgeted.push(path);
+          const call = path.includes("/workflow-runs?")
+            ? null
+            : timed.find((r) => path.endsWith(r.id))!;
+          if (!call)
+            return {
+              data: timed.map((run) => ({
+                id: run.id,
+                created_at: Math.floor(started(run.minutes).getTime() / 1000),
+              })),
+              has_more: false,
+            };
+          return {
+            id: call.id,
+            status: call.status,
+            inputs: { request: JSON.stringify({ callId: call.call }) },
+            finished_at: Math.floor(now.getTime() / 1000),
+          };
+        }) as never;
+        const budget = { budgetMs: 10_000, clock: () => clock };
+        resetStepMaintenance();
+        await stepMaintenance(db, now, limits, slowConsole, budget);
+        assert.equal((await work(db).findOne({ callId: "first" }))!.stop?.end?.outcome, "succeeded");
+        assert.equal((await work(db).findOne({ callId: "second" }))!.stop?.end, undefined);
+        // List and detail for the first row, then one list for the second.
+        assert.equal(budgeted.length, 3);
+        resetStepMaintenance();
+        await stepMaintenance(db, now, limits, slowConsole, budget);
+        assert.equal((await work(db).findOne({ callId: "second" }))!.stop?.end?.outcome, "succeeded");
+        await work(db).deleteMany({ callId: { $in: ["first", "second"] } });
+        await db.collection("runtimeLogs").deleteMany({ event: "booklet-abandoned-call", "step.callId": { $in: ["first", "second"] } });
+
         // The report counts each of them.
         await writeStepRecord(db, "booklet-step-retried", { callId: "ok", newCallId: "ok-retry" });
         const second = row(job._id, "twice", {

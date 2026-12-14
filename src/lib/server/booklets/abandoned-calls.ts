@@ -21,6 +21,15 @@ const EARLY_MS = 60_000;
 const PAGE = 20;
 const MAX_PAGES = 5;
 const BATCH = 10;
+/**
+ * A cycle's console requests stop after this long; the rows left wait a minute.
+ * The cycle's first row always finishes, so the oldest stop is never starved.
+ */
+export const LOOKUP_BUDGET_MS = 10_000;
+
+/** The cycle's budget ran out before the lookup finished. */
+class OutOfTime extends Error {}
+type Budget = { deadline: number | null; clock: () => number };
 
 const listSchema = z.object({
   data: z
@@ -97,11 +106,17 @@ async function childAppId(db: Db, row: WorkV2) {
 
 /** Lists the app's runs from newest to the node start minus a minute. */
 async function findCall(
-  request: typeof difyJson,
+  send: typeof difyJson,
   appId: string,
   callId: string,
   startedAt: Date,
+  budget: Budget,
 ): Promise<Detail | null> {
+  const request: typeof difyJson = (path, options) => {
+    if (budget.deadline !== null && budget.clock() >= budget.deadline)
+      throw new OutOfTime();
+    return send(path, options);
+  };
   const oldest = (startedAt.getTime() - EARLY_MS) / 1000;
   // A child inherits its parent's trigger type: a published Run is `app-run`.
   for (const trigger of ["app-run", "debugging"]) {
@@ -142,7 +157,8 @@ async function lookUp(
   row: WorkV2,
   now: Date,
   request: typeof difyJson,
-) {
+  budget: Budget,
+): Promise<"out-of-time" | void> {
   const stop = row.stop!;
   const startedAt = row.nodeStartedAt ?? stop.stoppedAt;
   const expired = now.getTime() >= startedAt.getTime() + LOOKUP_WINDOW_MS;
@@ -150,8 +166,11 @@ async function lookUp(
   let appId: string | null = null;
   try {
     appId = await childAppId(db, row);
-    if (appId) detail = await findCall(request, appId, row.callId, startedAt);
-  } catch {
+    if (appId)
+      detail = await findCall(request, appId, row.callId, startedAt, budget);
+  } catch (error) {
+    // Out of time: the lookup was not finished, so nothing is known yet.
+    if (error instanceof OutOfTime) return "out-of-time";
     // No console connection or an unreadable reply: try again next minute.
     if (!expired) return;
   }
@@ -231,13 +250,15 @@ export const LOOKUP_EVERY_MS = 60_000;
 /**
  * Worker maintenance (every 2 s): once a minute, looks up stopped steps whose
  * first call has no known end, and checks the stop warnings and the breaker.
- * Independent of `runs.responsivenessRecording`. Returns whether it did work.
+ * The lookups share a `LOOKUP_BUDGET_MS` budget per cycle. Independent of
+ * `runs.responsivenessRecording`. Returns whether it did work.
  */
 export async function stepMaintenance(
   db: Db,
   now: Date,
   limits: StepLimits,
   request: typeof difyJson = difyJson,
+  { budgetMs = LOOKUP_BUDGET_MS, clock = Date.now } = {},
 ) {
   const key = db.databaseName;
   if (now.getTime() - (lastLookup.get(key) ?? 0) < LOOKUP_EVERY_MS)
@@ -254,7 +275,13 @@ export async function stepMaintenance(
       { sort: { "stop.stoppedAt": 1 }, limit: BATCH },
     )
     .toArray();
-  for (const raw of rows) await lookUp(db, workV2Schema.parse(raw), now, request);
+  const deadline = clock() + budgetMs;
+  for (const [index, raw] of rows.entries()) {
+    if (index && clock() >= deadline) break;
+    const budget = { deadline: index ? deadline : null, clock };
+    const result = await lookUp(db, workV2Schema.parse(raw), now, request, budget);
+    if (result === "out-of-time") break;
+  }
   await stopSignals(db, limits, now);
   return rows.length > 0;
 }

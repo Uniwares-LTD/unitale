@@ -1396,7 +1396,9 @@ Helps the registered Manager without re-registration.
     first call has no known end. It lists the specialist app's runs that started within
     a minute of the node start, through the console API
     (`runs/dify-console-client.ts`), reads each run's detail and matches the `callId` in
-    its inputs. It stops when the run has ended or 65 minutes after the node start. The
+    its inputs. It stops when the run has ended or 65 minutes after the node start. A
+    cycle's console requests share a 10 s budget; the first stop of a cycle always
+    finishes, and the ones left wait for the next minute. The
     specialist's Dify app ID comes from the Manager registration's workflow tools; if
     the registration does not hold it, the lookup records `not-found` and the PR says so;
   - **the report.** `responsiveness.report` and the daily record gain: stopped steps by
