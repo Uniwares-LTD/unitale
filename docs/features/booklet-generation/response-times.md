@@ -555,7 +555,7 @@ the round to about 4.7 s, inside the worst time but over the typical one; it doe
 change the resume itself. These figures were measured from the
 operator's machine over the internet, so the app's worker, next to Dify, may see a
 shorter submit call. The plan's [decided response](responsiveness-plan.md#if-a-figure-misses)
-applies; see its Verified progress for the outcome.
+applies; see its [shipped strong model view](responsiveness-plan.md#shipped-strong-model-view) for the outcome.
 
 ## For planning
 
