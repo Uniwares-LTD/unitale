@@ -9,8 +9,8 @@ async (page) => {
     if (!condition) throw new Error(message);
   };
   const copy = {
-    en: { idea: "Your story idea", start: "Start my book", send: "Send", back: "Back", chat: "Conversation", of: (n) => `Question ${n} of 3` },
-    ar: { idea: "فكرة قصتك", start: "ابدأ كتابي", send: "إرسال", back: "رجوع", chat: "المحادثة", of: (n) => `السؤال ${n} من 3` },
+    en: { idea: "Your story idea", start: "Start my book", send: "Send", back: "Back", chat: "Conversation", of: (n) => `Question ${n} of 3`, age: "How old are they?" },
+    ar: { idea: "فكرة قصتك", start: "ابدأ كتابي", send: "إرسال", back: "رجوع", chat: "المحادثة", of: (n) => `السؤال ${n} من 3`, age: "كم عمر الطفل؟" },
   };
   let sent = 0;
   page.on("pageerror", (error) => errors.push(error.message));
@@ -24,6 +24,12 @@ async (page) => {
     // A navigation can briefly keep the previous page's dock; read the current one.
     const stepper = (n) => page.locator("#main-content").getByText(c.of(n), { exact: true });
     const back = () => stepper(2).or(stepper(3)).locator("..").getByRole("button", { name: c.back, exact: true });
+    // #64: a step change keeps focus in the dock, on the new question's first control.
+    const focusInDock = () => page.evaluate(() => {
+      const active = document.activeElement;
+      return !!active && active !== document.body && !active.disabled &&
+        !!active.closest("[data-slot=conversation-dock]") && !active.closest("[data-stepper]");
+    });
     const capture = (name) => page.screenshot({ path: `output/playwright/stepper-${locale}-${name}.png` });
     await context.clearCookies({ name: "unitale-locale" });
     await context.addCookies([{ name: "unitale-locale", value: locale, url: origin }]);
@@ -44,9 +50,15 @@ async (page) => {
     await button(c.send).click();
     await stepper(2).waitFor();
     require(sent === before, `${locale}: an answer was sent before the last question`);
+    await page.waitForFunction(() => document.activeElement !== document.body, null, { timeout: 3000 }).catch(() => undefined);
+    require(await focusInDock(), `${locale}: Next dropped focus`);
+    // The live text names the place and the question.
+    require((await page.locator("[data-stepper] [aria-live]").textContent()).includes(c.age), `${locale}: the question is not announced`);
     await capture("390-second");
     await back().click();
     await stepper(1).waitFor();
+    await page.waitForFunction(() => document.activeElement !== document.body, null, { timeout: 3000 }).catch(() => undefined);
+    require(await focusInDock(), `${locale}: Back dropped focus`);
     require(await button("My child").getAttribute("aria-pressed") === "true", `${locale}: Back lost the first answer`);
     await button(c.send).click();
     await stepper(2).waitFor();

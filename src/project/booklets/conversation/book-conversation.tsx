@@ -1028,6 +1028,9 @@ function requestedTurn(
     : undefined;
 }
 
+/** The dock's controls a keyboard user can land on. */
+const dockControls = "button:not(:disabled), textarea:not(:disabled)";
+
 // One key per turn reply, reused on retry so a lost response never duplicates.
 const replyKeys = new Map<string, string>();
 function keyFor(requestId: string) {
@@ -1113,11 +1116,24 @@ function ReplyDock({
     if (active && active !== document.body) return;
     field.current
       ?.closest("[data-slot=conversation-dock]")
-      ?.querySelector<HTMLElement>(
-        "button:not(:disabled), textarea:not(:disabled)",
-      )
+      ?.querySelector<HTMLElement>(dockControls)
       ?.focus();
   }, [answerable, refocusRef]);
+  // A step of questions asked together: Back leaves on the first one and Send
+  // turns off, so focus moves to the new question's first control (#64).
+  const stepped = useRef(false);
+  useEffect(() => {
+    if (!stepped.current) return;
+    stepped.current = false;
+    const controls = [
+      ...(field.current
+        ?.closest("[data-slot=conversation-dock]")
+        ?.querySelectorAll<HTMLElement>(dockControls) ?? []),
+    ];
+    (controls.find((control) => !control.closest("[data-stepper]")) ??
+      controls[0]
+    )?.focus();
+  }, [step]);
 
   async function submit(reply: BookletReply) {
     if (!turn || !answerable) return;
@@ -1184,6 +1200,7 @@ function ReplyDock({
     void submit({ version: 1, kind: "answer", choices, text });
   }
   function goTo(next: number, kept: { choices: string[]; text: string }[]) {
+    stepped.current = true;
     setAnswered(kept);
     setStep(next);
     setChoices(kept[next]?.choices ?? []);
@@ -1233,12 +1250,22 @@ function ReplyDock({
   return (
     <ConversationDock>
       {batched && (
-        <div className="flex min-h-(--control-touch-sm) items-center justify-between gap-2">
-          <p className="text-caption text-muted-foreground" aria-live="polite">
+        <div
+          data-stepper=""
+          className="flex min-h-(--control-touch-sm) items-center justify-between gap-2"
+        >
+          <p className="text-caption text-muted-foreground">
             {t("mc2ac24c71401", {
               current: String(step + 1),
               total: String(asks.length),
             })}
+          </p>
+          {/* Screen readers hear the place and the question it moved to. */}
+          <p className="sr-only" aria-live="polite" aria-atomic="true">
+            {`${t("mc2ac24c71401", {
+              current: String(step + 1),
+              total: String(asks.length),
+            })} ${interaction && "prompt" in interaction ? interaction.prompt : ""}`}
           </p>
           {step > 0 && (
             <Button
