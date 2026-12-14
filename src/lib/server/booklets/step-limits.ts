@@ -402,30 +402,33 @@ export async function breakerOpen(
  * (at most one record an hour), and the breaker opening or closing (a record on
  * each change of state). Called after a stop and by maintenance.
  */
+/** The stop records in `timestamp`, counted by service and reason. */
+function stopCounts(db: Db, timestamp: Record<string, Date>, timeoutMS?: number) {
+  return db
+    .collection("runtimeLogs")
+    .aggregate<{
+      _id: { service: string | null; reason: string | null };
+      count: number;
+    }>(
+      [
+        { $match: { event: "booklet-step-stopped", timestamp } },
+        {
+          $group: {
+            _id: { service: "$step.service", reason: "$step.reason" },
+            count: { $sum: 1 },
+          },
+        },
+      ],
+      { timeoutMS },
+    )
+    .toArray();
+}
+
 export async function stopSignals(db: Db, limits: StepLimits, now: Date) {
   // Every stop reason counts toward the warning, read from the stop records.
   const [day, hour] = await Promise.all([
     limits.stoppedStepsWarn
-      ? db
-          .collection("runtimeLogs")
-          .aggregate<{
-            _id: { service: string | null; reason: string | null };
-            count: number;
-          }>([
-            {
-              $match: {
-                event: "booklet-step-stopped",
-                timestamp: { $gte: new Date(now.getTime() - DAY) },
-              },
-            },
-            {
-              $group: {
-                _id: { service: "$step.service", reason: "$step.reason" },
-                count: { $sum: 1 },
-              },
-            },
-          ])
-          .toArray()
+      ? stopCounts(db, { $gte: new Date(now.getTime() - DAY) })
       : Promise.resolve([]),
     stoppedSince(db, new Date(now.getTime() - HOUR)),
   ]);
@@ -473,23 +476,7 @@ export async function stoppedStepReport(
   const logs = db.collection("runtimeLogs");
   const range = { $gte: from, $lt: to };
   const [stops, retried, calls, twice] = await Promise.all([
-    logs
-      .aggregate<{
-        _id: { service: string | null; reason: string | null };
-        count: number;
-      }>(
-        [
-          { $match: { event: "booklet-step-stopped", timestamp: range } },
-          {
-            $group: {
-              _id: { service: "$step.service", reason: "$step.reason" },
-              count: { $sum: 1 },
-            },
-          },
-        ],
-        { timeoutMS },
-      )
-      .toArray(),
+    stopCounts(db, range, timeoutMS),
     logs.countDocuments(
       { event: "booklet-step-retried", timestamp: range },
       { timeoutMS },
