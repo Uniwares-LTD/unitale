@@ -98,6 +98,7 @@ export default async function RootLayout({
                   <AppShell
                     appName={publicConfig.appName}
                     signedIn={viewer.hasSession}
+                    isAdmin={viewer.isAdmin}
                     accountMenu={<AccountMenuControls {...viewer} />}
                   >
                     {children}

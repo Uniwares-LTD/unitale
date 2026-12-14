@@ -45,7 +45,7 @@ export default async function UsersPage({
       <div className="page-stack">
         <PageHeader
           title="Users"
-          description="Find an account to review its profile, access and credit balance."
+          description="Accounts, roles and credit balances."
         />
         <form method="get" className="flex max-w-xl flex-wrap items-end gap-3">
           <Field className="min-w-0 flex-1 space-y-2">
@@ -92,7 +92,16 @@ export default async function UsersPage({
                     </Badge>
                   </TableCell>
                   <TableCell>
-                    <StateLabel value={user.status} />
+                    <Badge
+                      variant="outline"
+                      className={
+                        user.status === "active"
+                          ? "border-transparent bg-success text-success-foreground"
+                          : "border-transparent bg-warning text-warning-foreground"
+                      }
+                    >
+                      <StateLabel value={user.status} />
+                    </Badge>
                     {user.providerDisabled && (
                       <p className="text-xs">Disabled in Firebase</p>
                     )}
@@ -113,7 +122,7 @@ export default async function UsersPage({
         ) : (
           <EmptyState
             title="No matching accounts."
-            description="Search by exact email or UID, or clear the search to browse accounts."
+            description="Search by exact email or UID."
           />
         )}
         {(pageToken || nextPageToken) && (

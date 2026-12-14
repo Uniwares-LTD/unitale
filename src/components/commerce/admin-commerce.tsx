@@ -1,11 +1,19 @@
 "use client";
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { z } from "zod";
 import { api, ApiError } from "@/lib/client/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, FieldLabel } from "@/components/ui/field";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { SchemaFields, initialValue, type FormSchema } from "./schema-fields";
 import type { commerceAdminView } from "@/lib/server/commerce/admin";
 import { SubmitButton } from "@/components/page-patterns";
@@ -13,7 +21,13 @@ import { useLeaveGuard } from "@/components/leave-guard";
 import type { SaveResult } from "@/lib/design-helpers";
 type View = Awaited<ReturnType<typeof commerceAdminView>>;
 const responseSchema = z.record(z.string(), z.unknown());
-export function AdminCommerce({ initial }: { initial: View }) {
+export function AdminCommerce({
+  initial,
+  initialUid = "",
+}: {
+  initial: View;
+  initialUid?: string;
+}) {
   const [view, setView] = useState(initial);
   const [definition, setDefinition] = useState<unknown>(null);
   const draftForm = useRef<HTMLFormElement>(null);
@@ -29,7 +43,7 @@ export function AdminCommerce({ initial }: { initial: View }) {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [uid, setUid] = useState("");
+  const [uid, setUid] = useState(initialUid);
   const [refund, setRefund] = useState<{
     chargeId: string;
     uid: string;
@@ -146,6 +160,7 @@ export function AdminCommerce({ initial }: { initial: View }) {
           (section) => (
             <Button
               key={section}
+              size="sm"
               variant={view.section === section ? "default" : "outline"}
               disabled={busy}
               onClick={() => {
@@ -201,109 +216,140 @@ export function AdminCommerce({ initial }: { initial: View }) {
           Create catalog entry
         </Button>
       )}
-      <div className="grid gap-4 lg:grid-cols-2">
-        {view.rows.map((row) => (
-          <Card key={String(row._id)}>
-            <CardHeader>
-              <CardTitle className="break-all text-base">
-                {String(row._id)}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <p className="text-sm">
-                {view.section === "catalogs"
-                  ? `Draft revision ${row.revision}; published ${row.publishedRevision ?? "never"}`
-                  : view.section === "orders"
-                    ? `${row.amount} credits charged; ${row.refunded} refunded`
-                    : `State: ${row.state}`}
-              </p>
-              {row.uid !== undefined && (
-                <p className="break-all text-sm">
-                  Account: <bdi>{String(row.uid)}</bdi>
-                </p>
-              )}
-              <details>
-                <summary className="cursor-pointer text-sm">
-                  View accepted terms and identifiers
-                </summary>
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">
-                  {JSON.stringify(row, null, 2)}
-                </pre>
-              </details>
-              {view.section === "catalogs" && (
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    disabled={busy}
-                    variant="outline"
-                    onClick={() => edit(row)}
+      {view.rows.length > 0 && (
+        <div className="rounded-xl border bg-card">
+          <Table className="min-w-[52rem]">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col" className="w-[30%]">
+                  Entry
+                </TableHead>
+                <TableHead scope="col">Summary</TableHead>
+                <TableHead scope="col">Details</TableHead>
+                <TableHead scope="col">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {view.rows.map((row) => (
+                <TableRow key={String(row._id)}>
+                  <TableHead
+                    scope="row"
+                    className="h-auto py-3 align-top font-mono text-xs break-all whitespace-normal text-foreground"
                   >
-                    Edit draft
-                  </Button>
-                  <Button
-                    disabled={busy}
-                    onClick={() => {
-                      setSelected(String(row._id));
-                      setDefinition(null);
-                      setProviderPreview(null);
-                      void run({ action: "preview", id: row._id }, setPreview);
-                    }}
-                  >
-                    Preview publication
-                  </Button>
-                  <Button
-                    disabled={busy}
-                    variant="outline"
-                    onClick={() => {
-                      setSelected(String(row._id));
-                      setDefinition(null);
-                      setProviderDraft(
-                        initialValue(view.providerSchema as FormSchema),
-                      );
-                      setProviderPreview(null);
-                      setPreview(null);
-                    }}
-                  >
-                    Provider catalog
-                  </Button>
-                </div>
-              )}
-              {view.section === "publications" && row.state !== "verified" && (
-                <Button
-                  disabled={busy}
-                  onClick={() =>
-                    void run({ action: "provider-reconcile", id: row._id })
-                  }
-                >
-                  Read provider status
-                </Button>
-              )}
-              {view.section === "orders" &&
-                Number(row.amount) > Number(row.refunded) && (
-                  <Button
-                    disabled={busy}
-                    variant="outline"
-                    onClick={() =>
-                      setRefund({
-                        chargeId: String(row._id),
-                        uid: String(row.uid),
-                        amount: Number(row.amount) - Number(row.refunded),
-                        reason: "",
-                        key: crypto.randomUUID(),
-                      })
-                    }
-                  >
-                    Refund credits
-                  </Button>
-                )}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+                    <bdi>{String(row._id)}</bdi>
+                  </TableHead>
+                  <TableCell className="space-y-1 py-3 align-top text-sm whitespace-normal">
+                    <p>
+                      {view.section === "catalogs"
+                        ? `Draft revision ${row.revision}; published ${row.publishedRevision ?? "never"}`
+                        : view.section === "orders"
+                          ? `${row.amount} credits charged; ${row.refunded} refunded`
+                          : `State: ${row.state}`}
+                    </p>
+                    {row.uid !== undefined && (
+                      <p className="break-all">
+                        Account:{" "}
+                        <Link
+                          className="underline"
+                          href={`/admin/users/${encodeURIComponent(String(row.uid))}`}
+                        >
+                          <bdi>{String(row.uid)}</bdi>
+                        </Link>
+                      </p>
+                    )}
+                  </TableCell>
+                  <TableCell className="max-w-xs py-3 align-top whitespace-normal">
+                    <details>
+                      <summary className="cursor-pointer text-sm">
+                        Terms and identifiers
+                      </summary>
+                      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">
+                        {JSON.stringify(row, null, 2)}
+                      </pre>
+                    </details>
+                  </TableCell>
+                  <TableCell className="py-3 align-top whitespace-normal">
+                    {view.section === "catalogs" && (
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          disabled={busy}
+                          variant="outline"
+                          onClick={() => edit(row)}
+                        >
+                          Edit draft
+                        </Button>
+                        <Button
+                          disabled={busy}
+                          onClick={() => {
+                            setSelected(String(row._id));
+                            setDefinition(null);
+                            setProviderPreview(null);
+                            void run(
+                              { action: "preview", id: row._id },
+                              setPreview,
+                            );
+                          }}
+                        >
+                          Preview publication
+                        </Button>
+                        <Button
+                          disabled={busy}
+                          variant="outline"
+                          onClick={() => {
+                            setSelected(String(row._id));
+                            setDefinition(null);
+                            setProviderDraft(
+                              initialValue(view.providerSchema as FormSchema),
+                            );
+                            setProviderPreview(null);
+                            setPreview(null);
+                          }}
+                        >
+                          Provider catalog
+                        </Button>
+                      </div>
+                    )}
+                    {view.section === "publications" &&
+                      row.state !== "verified" && (
+                        <Button
+                          disabled={busy}
+                          onClick={() =>
+                            void run({
+                              action: "provider-reconcile",
+                              id: row._id,
+                            })
+                          }
+                        >
+                          Read provider status
+                        </Button>
+                      )}
+                    {view.section === "orders" &&
+                      Number(row.amount) > Number(row.refunded) && (
+                        <Button
+                          disabled={busy}
+                          variant="outline"
+                          onClick={() =>
+                            setRefund({
+                              chargeId: String(row._id),
+                              uid: String(row.uid),
+                              amount: Number(row.amount) - Number(row.refunded),
+                              reason: "",
+                              key: crypto.randomUUID(),
+                            })
+                          }
+                        >
+                          Refund credits
+                        </Button>
+                      )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
       {view.rows.length === 0 && (
-        <p className="text-muted-foreground">
-          No entries. Catalogs are created by administrators; no production
-          offers are seeded.
-        </p>
+        <p className="text-muted-foreground">No entries yet.</p>
       )}
       {view.next && (
         <Button

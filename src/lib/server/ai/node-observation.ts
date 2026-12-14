@@ -15,6 +15,8 @@ const nodeSchema = z.object({
   outputs_truncated: z.boolean().nullish(),
   error: z.string().max(16384).nullish(),
   execution_metadata: z.record(z.string(), z.json()).nullish(),
+  // Dify's start time in whole Unix seconds (#64, checkpoint 0).
+  created_at: z.number().nonnegative().finite().nullish(),
 });
 export function nodeObservation(
   runId: string,
@@ -34,6 +36,9 @@ export function nodeObservation(
     outputsTruncated: node.outputs_truncated ?? null,
     error: node.error ?? null,
     executionMetadata: node.execution_metadata ?? null,
+    ...(typeof node.created_at === "number"
+      ? { startedAt: new Date(node.created_at * 1000) }
+      : {}),
   };
   if (Buffer.byteLength(JSON.stringify(value)) > 1024 * 1024)
     throw new Error("Node observation size limit.");

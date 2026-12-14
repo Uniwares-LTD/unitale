@@ -8,8 +8,10 @@ type Index = {
   name?: string;
   unique?: boolean;
   partialFilterExpression?: Document;
+  // A TTL index names its expiry; any other index must have none.
+  expireAfterSeconds?: number;
 };
-// Read actual index definitions, including uniqueness, predicates, and absence of TTL.
+// Read actual index definitions, including uniqueness, predicates and TTL.
 export const verifyIndexes = (definitions: Index[]) => async (db: Db) => {
   for (const expected of definitions) {
     const name =
@@ -33,7 +35,7 @@ export const verifyIndexes = (definitions: Index[]) => async (db: Db) => {
         actual.partialFilterExpression,
         expected.partialFilterExpression,
       ) ||
-      actual.expireAfterSeconds !== undefined ||
+      actual.expireAfterSeconds !== expected.expireAfterSeconds ||
       !!actual.sparse ||
       !!actual.hidden ||
       (actual.collation !== undefined && actual.collation.locale !== "simple")

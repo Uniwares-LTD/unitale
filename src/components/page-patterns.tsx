@@ -152,9 +152,10 @@ export function EmptyState({
   description: string;
 }) {
   return (
-    <Card className="border-dashed bg-muted/30 shadow-none">
+    <Card data-empty-state className="border-dashed bg-muted/30 shadow-none">
       <CardHeader className="py-8">
-        <CardTitle className="text-card-title! leading-(--text-card-title--line-height)! font-(number:--text-card-title--font-weight)!">
+        {/* On admin pages, inside another card it is a plain line, smaller than that card's title. */}
+        <CardTitle className="text-card-title! leading-(--text-card-title--line-height)! font-(number:--text-card-title--font-weight)! [[data-admin]_[data-slot=card]_[data-slot=card]_&]:text-sm! [[data-admin]_[data-slot=card]_[data-slot=card]_&]:leading-snug!">
           {title}
         </CardTitle>
         <CardDescription className="reading-copy">

@@ -33,6 +33,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { radioCard, recordedTime } from "./admin-choice";
 
 type Modes = NonNullable<AiModesAdminView["modes"]>;
 type Mode = Modes["text"];
@@ -67,7 +68,6 @@ const pair = (value: Modes | null) =>
     : "Not set or invalid";
 const usesFake = (value: Modes | null) =>
   value?.text === "fake" || value?.image === "fake";
-const time = (at: string | null) => at?.replace("T", " ").slice(0, 16) ?? "—";
 
 const choices: { key: keyof Modes; legend: string; help: string }[] = [
   {
@@ -262,7 +262,7 @@ export function AiModesCard({
                     <FieldLabel
                       key={mode}
                       htmlFor={`ai-mode-${key}-${mode}`}
-                      className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border bg-card p-3 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[[data-state=checked]]:border-primary"
+                      className={radioCard}
                     >
                       <RadioGroupItem
                         id={`ai-mode-${key}-${mode}`}
@@ -353,7 +353,7 @@ export function AiModesCard({
               <TableBody>
                 {view.history.map((row) => (
                   <TableRow key={row.id}>
-                    <TableCell>{time(row.at)}</TableCell>
+                    <TableCell>{recordedTime(row.at)}</TableCell>
                     <TableCell dir="ltr" className="font-mono text-xs">
                       {row.actorUid}
                     </TableCell>

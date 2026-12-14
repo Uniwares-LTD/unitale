@@ -24,9 +24,7 @@ export function DataOperationsPanel({ status }: { status: Status | null }) {
     <Card>
       <CardHeader>
         <CardTitle>Deployment data operations</CardTitle>
-        <CardDescription>
-          Last recorded evidence. Refresh manually for new reports.
-        </CardDescription>
+        <CardDescription>Last recorded evidence.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <AdminRefresh />
@@ -77,9 +75,7 @@ export function DataOperationsPanel({ status }: { status: Status | null }) {
               </Notice>
             )}
             <p className="text-muted-foreground">
-              Ledger IDs alone do not establish verification. When a final
-              report is missing, verification is not recorded here. Investigate
-              active or unknown operations through workflow and host status.
+              A missing final report means not verified.
             </p>
             {status.reports.length ? (
               <Table>

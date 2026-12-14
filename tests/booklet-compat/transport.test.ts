@@ -120,7 +120,7 @@ test("application starts only parent, submits human answer and reconnects to the
       }
       if (
         path ===
-          `/workflow/${runId}/events?user=${encodeURIComponent(input.user)}&include_state_snapshot=true` &&
+          `/workflow/${runId}/events?user=${encodeURIComponent(input.user)}&include_state_snapshot=true&continue_on_pause=true` &&
         options?.method === "GET"
       ) {
         assert.ok(resumed);

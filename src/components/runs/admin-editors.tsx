@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/select";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { SubmitButton } from "@/components/page-patterns";
+import { Button } from "@/components/ui/button";
 import { TransientNotice } from "@/components/transient-notice";
 
 type Json = z.infer<ReturnType<typeof z.json>>;
@@ -82,7 +83,7 @@ export function SettingsField({
   const projectControlsStyle = name === "defaultStyle" && project.theme;
   if (Array.isArray(value))
     return (
-      <Field className="space-y-2">
+      <Field className="col-span-full space-y-2">
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
         <Textarea
           id={id}
@@ -114,13 +115,15 @@ export function SettingsField({
         >
           {invalid
             ? "Enter a valid JSON list."
-            : "Credit pack definitions: ID, label, credits, and optional payment product references."}
+            : name === "packs"
+              ? "ID, label, credits and optional payment product IDs."
+              : "A JSON list."}
         </p>
       </Field>
     );
   if (value !== null && typeof value === "object")
     return (
-      <fieldset className="space-y-3 rounded-lg border p-4">
+      <fieldset className="col-span-full grid items-end gap-x-4 gap-y-3 rounded-lg border p-4 sm:grid-cols-2 xl:grid-cols-3">
         <legend className="px-2 font-semibold">{label}</legend>
         {Object.entries(value)
           .filter(
@@ -235,11 +238,15 @@ export function SettingsField({
 }
 export function BaseSettingsEditor({
   initial,
+  diagnostics,
 }: {
   initial: Awaited<ReturnType<typeof settingsView>>;
+  diagnostics?: React.ReactNode;
 }) {
   const [settings, setSettings] = useState(initial.settings);
   const [baseline, setBaseline] = useState(initial.settings);
+  const groups = Object.keys(initial.settings);
+  const [group, setGroup] = useState(groups[0] ?? "status");
   const [reason, setReason] = useState("");
   const [message, setMessage] = useState<{
     tone: "success" | "error";
@@ -249,7 +256,15 @@ export function BaseSettingsEditor({
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   async function save(): Promise<SaveResult> {
-    if (busy || !formRef.current?.checkValidity()) return "failed";
+    if (busy) return "failed";
+    const invalid = formRef.current?.querySelector(":invalid");
+    if (invalid) {
+      // Show the tab that holds the bad field instead of failing silently.
+      const owner = invalid.closest("[data-group]")?.getAttribute("data-group");
+      if (owner) setGroup(owner);
+      requestAnimationFrame(() => formRef.current?.reportValidity());
+      return "failed";
+    }
     setBusy(true);
     setMessage(null);
     try {
@@ -282,25 +297,61 @@ export function BaseSettingsEditor({
       <form
         ref={formRef}
         className="space-y-5"
+        // save() checks validity itself, so a bad field on a hidden tab is shown.
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           void save();
         }}
       >
-        <SettingsField
-          name="settings"
-          value={settings}
-          onChange={(value) => setSettings(value as typeof settings)}
-        />
-        <FieldLabel htmlFor="settings-reason">
-          Change reason (optional)
-        </FieldLabel>
-        <Input
-          id="settings-reason"
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-        />
-        <SubmitButton pending={busy}>Save settings</SubmitButton>
+        <div className="flex flex-wrap gap-2">
+          {[...groups, "status", ...(diagnostics ? ["diagnostics"] : [])].map(
+            (key) => (
+              <Button
+                key={key}
+                type="button"
+                size="sm"
+                variant={key === group ? "default" : "outline"}
+                aria-pressed={key === group}
+                onClick={() => setGroup(key)}
+              >
+                {key === "status"
+                  ? "Status and history"
+                  : key === "diagnostics"
+                    ? "Diagnostic access"
+                    : adminFieldLabel(key)}
+              </Button>
+            ),
+          )}
+        </div>
+        {groups.map((key) => (
+          // Every group stays mounted so a half-typed list survives a tab switch.
+          <div key={key} data-group={key} hidden={key !== group}>
+            <SettingsField
+              name={key}
+              value={(settings as Record<string, Json>)[key]}
+              onChange={(value) =>
+                setSettings(
+                  (current) =>
+                    ({ ...current, [key]: value }) as typeof settings,
+                )
+              }
+            />
+          </div>
+        ))}
+        {group !== "diagnostics" && (
+          <>
+            <FieldLabel htmlFor="settings-reason">
+              Change reason (optional)
+            </FieldLabel>
+            <Input
+              id="settings-reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+            <SubmitButton pending={busy}>Save settings</SubmitButton>
+          </>
+        )}
       </form>
       {message && (
         <TransientNotice
@@ -309,47 +360,52 @@ export function BaseSettingsEditor({
           title={message.text}
         />
       )}
-      <Card>
-        <CardHeader>
-          <CardTitle>Configuration status</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
-            {(
-              [
-                ["Dify", initial.configuration.difyMode],
-                [
-                  "Management",
-                  initial.configuration.managementConfigured
-                    ? "configured"
-                    : "disabled",
-                ],
-                ["Storage", initial.configuration.storage],
-                ["Payments", initial.configuration.payments],
-              ] as const
-            ).map(([term, value]) => (
-              <div key={term} className="contents">
-                <dt className="text-muted-foreground">{term}</dt>
-                <dd>
-                  <StateLabel value={value} />
-                </dd>
-              </div>
+      {group === "diagnostics" && diagnostics}
+      {group === "status" && (
+        <>
+          <Card>
+            <CardHeader>
+              <CardTitle>Configuration status</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+                {(
+                  [
+                    ["Dify", initial.configuration.difyMode],
+                    [
+                      "Management",
+                      initial.configuration.managementConfigured
+                        ? "configured"
+                        : "disabled",
+                    ],
+                    ["Storage", initial.configuration.storage],
+                    ["Payments", initial.configuration.payments],
+                  ] as const
+                ).map(([term, value]) => (
+                  <div key={term} className="contents">
+                    <dt className="text-muted-foreground">{term}</dt>
+                    <dd>
+                      <StateLabel value={value} />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-3 text-sm text-muted-foreground">
+                Credentials are set on the server.
+              </p>
+            </CardContent>
+          </Card>
+          <section>
+            <h2 className="font-semibold">Revision history</h2>
+            <p>Current revision: {initial.revision}</p>
+            {initial.history.map((row) => (
+              <p key={row.revision}>
+                Revision {row.revision} · <DateLabel value={row.updatedAt} />
+              </p>
             ))}
-          </dl>
-          <p className="mt-3 text-sm text-muted-foreground">
-            Credentials and connection settings are configured on the server.
-          </p>
-        </CardContent>
-      </Card>
-      <section>
-        <h2 className="font-semibold">Revision history</h2>
-        <p>Current revision: {initial.revision}</p>
-        {initial.history.map((row) => (
-          <p key={row.revision}>
-            Revision {row.revision} · <DateLabel value={row.updatedAt} />
-          </p>
-        ))}
-      </section>
+          </section>
+        </>
+      )}
     </div>
   );
 }

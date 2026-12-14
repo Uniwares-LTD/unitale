@@ -63,6 +63,25 @@ export default async function UserPage({
             <bdi>{user.uid}</bdi>
           </p>
         </div>
+        <nav
+          aria-label="This account elsewhere"
+          className="flex flex-wrap gap-2"
+        >
+          <Button asChild size="sm" variant="outline">
+            <Link
+              href={`/admin/commerce?section=orders&uid=${encodeURIComponent(uid)}`}
+            >
+              Charges and refunds
+            </Link>
+          </Button>
+          <Button asChild size="sm" variant="outline">
+            <Link
+              href={`/admin/reports?kind=audit&targetUid=${encodeURIComponent(uid)}`}
+            >
+              Admin history
+            </Link>
+          </Button>
+        </nav>
         <AdminUserControls user={user} actorUid={actor.uid} />
         <CreditSummary
           account={account}
