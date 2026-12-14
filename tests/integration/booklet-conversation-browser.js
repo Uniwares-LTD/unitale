@@ -96,6 +96,8 @@ async (page) => {
 
   const approve = button("Approve this version");
   await approve.waitFor();
+  // Approve shows with the turn, about 0.1 s before the first words: wait for them.
+  await page.waitForFunction(() => window.__reveal.reveal, null, { timeout: 3000 }).catch(() => undefined);
   const reveal = await page.evaluate(() => window.__reveal);
   require(reveal.reveal, "The outline was not revealed");
   require(!reveal.disabled, "The reveal disabled the reply box");
