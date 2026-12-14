@@ -64,6 +64,7 @@ async (page) => {
     // A finished book reads its conversation again only on a request, so the Book
     // details view read fails once and its Try again reads both.
     await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
     const conversationRead = /\/api\/booklets\/[a-f0-9]{64}\?section=conversation$/;
     const viewRead = /\/api\/booklets\/[a-f0-9]{64}$/;
     let viewFails = 1;
@@ -81,7 +82,7 @@ async (page) => {
       await button("Try again").click();
       await page.getByText(/We could not confirm the charge/).first().waitFor();
       await page.keyboard.press("Escape");
-      await page.waitForTimeout(500);
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
       require(!(await button("Start a new version").count()) && !(await page.locator("#book-change").count()),
         "The change box shows after a failed charge");
     } finally {
