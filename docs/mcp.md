@@ -822,8 +822,10 @@ imported.
   (`invalid_request`, `changed_exchange`, `stale_fence`, `reply_too_large`,
   `app_error`) and the fence the booklet has; a request rejected before the booklet is
   read replies with `version` and `fence` null. A dispatch whose reply would be over the
-  limit is sized before the commit and rolls back, so no work waits for a child that never
-  runs; once the limits are raised, the step sent again after Continue is dispatched once.
+  limit, the Manager's or a review the app builds after a result, is sized before the commit
+  and rolls back, so no work waits for a child that never runs. Once the limits are raised,
+  the step sent again after Continue is dispatched once; a result whose exchange rolled back
+  stays recorded, and the next Run's context lists it for the Manager to save.
 - **Repeat safety:** one receipt per exchange, keyed on the Run and the sent fence (or
   `first`). A resend replays the stored reply, except its `context`, `model`, `carry` and
   `result`, which are read again from the booklet as it is now. A different body under that key pauses.

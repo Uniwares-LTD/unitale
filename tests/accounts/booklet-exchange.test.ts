@@ -990,6 +990,57 @@ test("booklet exchange", async (t) => {
         await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { stageLocks: locks } });
       }
     });
+    await t.test("a review the app would dispatch over the limit rolls back with its result's save; the next Run saves the result", async () => {
+      await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
+      const locks = (await production()).stageLocks;
+      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { "stageLocks.story": null } });
+      const nextToken = "z".repeat(43);
+      try {
+        const sent = await exchange({ fence: await fenceNow(), decision: { reason: "Write.", actions: [write("call-chained", true)] } });
+        assert.equal(sent.next, "child:manuscript", brief(sent));
+        await observe("child-manuscript", "chained-execution", story(sent.request, "A chained story"));
+        const revision = (await production()).subjects[0].artifacts[0].currentRevisionId;
+        const reviews = () => db.collection("bookletWork").countDocuments({ productionId: "production", service: "quality-reviewer" });
+        const reviewsBefore = await reviews();
+        // The result's exchange saves the story and builds its review: a reply of about 1.7 KB.
+        const small = mcpLimitsSchema.parse({ ...limits, toolResultBytes: 1100 });
+        const paused = (await call("booklet_exchange_v2", { fence: sent.fence, childResult: { callId: "call-chained" } },
+          runToken, small)).structuredContent;
+        assert.equal(paused.code, "reply_too_large", brief(paused));
+        // All of it rolls back: no review, no saved revision, the result still pending, the same fence.
+        assert.equal(paused.fence, sent.fence);
+        assert.equal(await fenceNow(), sent.fence);
+        assert.equal(await reviews(), reviewsBefore);
+        assert.equal((await production()).subjects[0].artifacts[0].currentRevisionId, revision);
+        assert.equal((await production()).checkpoint.pending.callId, "call-chained");
+        assert.equal((await db.collection("bookletWork").findOne({ callId: "call-chained" }))!.status, "succeeded");
+        // Continue: the new Run sends no childResult. The recorded result is in its context,
+        // as for a Run that ended before its result's exchange, and the Manager saves it.
+        const job = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run" }))!;
+        await db.collection("aiJobs").insertOne({ ...job, _id: "run-chained", runId: "native-run-chained" } as never);
+        await db.collection("runCapabilities").insertOne({ _id: sha(nextToken) as never, uid: "owner", jobId: "run-chained",
+          clientId: "fixture", operations: bookletMcpToolsV2.map((tool) => tool.name), expiresAt: new Date(Date.now() + 300000) });
+        await db.collection("consumptionWorkflows").updateOne({ _id: "flow" as never }, { $set: { jobId: "run-chained" } });
+        const resume = async (request: unknown) => {
+          const result = await call("booklet_exchange_v2", request, nextToken);
+          assert.notEqual(result.isError, true, JSON.stringify(result));
+          return result.structuredContent;
+        };
+        const first = await resume({});
+        assert.equal(first.next, "decide", brief(first));
+        const work = JSON.parse(first.context).work.find((row: any) => row.callId === "call-chained");
+        assert.deepEqual([work.status, work.resultAvailable], ["succeeded", true]);
+        const saved = await resume({ fence: first.fence, decision: { reason: "Save the story.", actions: [
+          { action: "save_revision", artifactId: "story", content: { callId: "call-chained" } }] } });
+        assert.deepEqual(saved.outcomes.map((o: any) => o.action + ":" + o.status), ["save_revision:ok"], brief(saved));
+        assert.notEqual((await production()).subjects[0].artifacts[0].currentRevisionId, revision);
+      } finally {
+        await db.collection("consumptionWorkflows").updateOne({ _id: "flow" as never }, { $set: { jobId: "run" } });
+        await db.collection("runCapabilities").deleteOne({ _id: sha(nextToken) as never });
+        await db.collection("aiJobs").deleteOne({ _id: "run-chained" as never });
+        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { stageLocks: locks } });
+      }
+    });
     await t.test("an error inside the app rolls back and still replies with a next", async () => {
       const fence = await fenceNow();
       const admin = client.db("admin");
