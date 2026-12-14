@@ -52,45 +52,28 @@ const MAX_SLOTS = 3;
 // Administration applies to Runs already going (#64, checkpoint 7).
 let stepLimits: StepLimits | null = null;
 
+/** The job's domain extension, or none for a job without a target. */
+function hook(job: Parameters<typeof jobTarget>[0]) {
+  const target = jobTarget(job);
+  return target ? domains.get(target.adapter, target.version) : undefined;
+}
+
 function jobDependencies(db: Db): AiWorkerDependencies {
   return {
     provider: (job) => providerForRun(job, db),
     trace: tracingForRun,
     signal: stop.signal,
-    resumePaused: async (job) => {
-      const target = jobTarget(job);
-      if (target)
-        return domains
-          .get(target.adapter, target.version)
-          .resumePaused?.(db, job);
-    },
-    observeNode: async (job, node, session) => {
-      const target = jobTarget(job);
-      if (target)
-        return domains
-          .get(target.adapter, target.version)
-          .observeNode?.(db, job, node, session);
-    },
-    checkSteps: async (job) => {
-      const target = jobTarget(job);
-      if (!target || !stepLimits) return false;
-      return (
-        (await domains
-          .get(target.adapter, target.version)
-          .checkSteps?.(db, job, stepLimits)) ?? false
-      );
-    },
+    resumePaused: async (job) => hook(job)?.resumePaused?.(db, job),
+    observeNode: async (job, node, session) =>
+      hook(job)?.observeNode?.(db, job, node, session),
+    checkSteps: async (job) =>
+      (stepLimits && (await hook(job)?.checkSteps?.(db, job, stepLimits))) ??
+      false,
     formStored: async (job, id) => {
-      const target = jobTarget(job);
-      if (target)
-        await domains
-          .get(target.adapter, target.version)
-          .formStored?.(db, job, id);
+      await hook(job)?.formStored?.(db, job, id);
     },
     changed: async (job) => {
-      const target = jobTarget(job);
-      if (target)
-        await domains.get(target.adapter, target.version).changed?.(db, job);
+      await hook(job)?.changed?.(db, job);
     },
     storeForm: async (job, id, form) => {
       await db.collection<{ _id: string }>("runDecisions").updateOne(
