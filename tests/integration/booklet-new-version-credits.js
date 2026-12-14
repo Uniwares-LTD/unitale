@@ -64,4 +64,4 @@ async (page) => {
   } finally {
     await page.unroute(price);
   }
-};
+}
