@@ -1807,7 +1807,7 @@ record, unchanged.
    - First, tell the causes apart: log each stream attempt (start, end, reason, events
      received, snapshot or live, and each event's delay against Dify's own time), replay
      a recorded snapshot in a fixture, and follow one staging run over the internal
-     address of item 13 as well as the public one.
+     address of item 12 as well as the public one.
    - Whatever the cause, the worker reads the run's detail every 5 s while it follows a
      run and ends the stream when the run has ended.
    - A stream that follows a run has no total deadline; it ends on the run's end or on 5 s
