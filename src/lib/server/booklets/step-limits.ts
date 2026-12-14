@@ -339,16 +339,17 @@ async function stopStep(
         row.service !== "manager" &&
         row.retryOrdinal < allowance &&
         previousStops < limits.stoppedStepRetries;
-      const next = workV2Schema.parse({
-        ...row,
-        status: "failed",
+      const changes = {
+        status: "failed" as const,
         retryable,
         failureReason: STOPPED_REASON,
-        stop: { reason: "step-limit", stoppedAt: now, limitSeconds },
+        stop: { reason: "step-limit" as const, stoppedAt: now, limitSeconds },
         ...(retryable ? { retryNotBefore: now } : {}),
         updatedAt: now,
-      });
-      const replaced = await work(db).replaceOne(
+      };
+      const next = workV2Schema.parse({ ...row, ...changes });
+      // Only the stop's fields: a write to another field since the read stays.
+      const updated = await work(db).updateOne(
         {
           _id: row._id,
           ownerId: row.ownerId,
@@ -357,10 +358,10 @@ async function stopStep(
           stop: { $exists: false },
           resultPayload: { $exists: false },
         },
-        next,
+        { $set: changes },
         { session },
       );
-      if (!replaced.modifiedCount) throw new NotStopped();
+      if (!updated.modifiedCount) throw new NotStopped();
       stopped = next;
     });
     return stopped as WorkV2 | null;
