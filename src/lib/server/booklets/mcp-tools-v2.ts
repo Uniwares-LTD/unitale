@@ -131,50 +131,48 @@ export function createBookletMcpToolsV2(
   ): Promise<Scope> {
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     const c = bookletContext(db, actor);
-    {
-      // Re-read the native parent and prepaid binding with the owned production.
-      const job = await db.collection<AiJob>("aiJobs").findOne(
-        {
-          _id: authorized._id,
-          uid: actor.uid,
-          cancelRequested: false,
-          status: { $in: [...liveManagerStatuses] },
-          "run.target.adapter": "booklet",
-          "run.target.version": "2",
-        },
-        { session },
-      );
-      if (
-        !job ||
-        !isLiveManagerJob(job) ||
-        !job.run?.target ||
-        job.run.answerer
-      )
-        throw bookletMissing();
-      const production = await c.owned(job.run.target.id, session, 2);
-      const order = await c.entitled(production, session);
-      const flow = await db.collection("consumptionWorkflows").findOne(
-        {
-          _id: order.activeWorkflow as never,
-          uid: actor.uid,
-          orderId: production.orderId,
-          state: "active",
-          jobId: job._id,
-        },
-        { session },
-      );
-      if (
-        !flow ||
-        job.consumption?.orderId !== production.orderId ||
-        job.consumption.workflowId !== order.activeWorkflow
-      )
-        throw bookletMissing();
-      context.signal.throwIfAborted();
-      context.note?.({ productionId: production._id });
-      return { db, job, production, actor, signal: context.signal, secret,
-        phase: context.phase ?? (() => undefined),
-        note: context.note ?? (() => undefined) };
-    }
+    // Re-read the native parent and prepaid binding with the owned production.
+    const job = await db.collection<AiJob>("aiJobs").findOne(
+      {
+        _id: authorized._id,
+        uid: actor.uid,
+        cancelRequested: false,
+        status: { $in: [...liveManagerStatuses] },
+        "run.target.adapter": "booklet",
+        "run.target.version": "2",
+      },
+      { session },
+    );
+    if (
+      !job ||
+      !isLiveManagerJob(job) ||
+      !job.run?.target ||
+      job.run.answerer
+    )
+      throw bookletMissing();
+    const production = await c.owned(job.run.target.id, session, 2);
+    const order = await c.entitled(production, session);
+    const flow = await db.collection("consumptionWorkflows").findOne(
+      {
+        _id: order.activeWorkflow as never,
+        uid: actor.uid,
+        orderId: production.orderId,
+        state: "active",
+        jobId: job._id,
+      },
+      { session },
+    );
+    if (
+      !flow ||
+      job.consumption?.orderId !== production.orderId ||
+      job.consumption.workflowId !== order.activeWorkflow
+    )
+      throw bookletMissing();
+    context.signal.throwIfAborted();
+    context.note?.({ productionId: production._id });
+    return { db, job, production, actor, signal: context.signal, secret,
+      phase: context.phase ?? (() => undefined),
+      note: context.note ?? (() => undefined) };
   }
   async function mutation(
     s: Scope,
