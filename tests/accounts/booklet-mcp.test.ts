@@ -23,9 +23,9 @@ test("the Manager registers with no browser inputs, as booklet Runs send none", 
 });
 test("the Manager cannot choose a lease step; writes carry their own fence", () => {
   const { graph } = suiteFixture();
-  const node = (id: string) => graph.nodes.find((n) => n.id === id)!.data as Record<string, any>;
+  const node = (id: string) => graph.nodes.find((n) => n.id === id)!.data as { prompt_template: { text: string }[] };
   // Package 0.4.0: the app's exchange actions are the prompt's list; neither offers a lease.
-  const prompt = node("decide").prompt_template[0].text as string;
+  const prompt = node("decide").prompt_template[0].text;
   const actions = prompt.match(/^Allowed actions: (.*)$/m)![1].split(", ");
   assert.ok(actions.includes("request_human") && !actions.includes("lease"));
   assert.doesNotMatch(prompt, /Reacquire short leases|\blease\b \{/);
