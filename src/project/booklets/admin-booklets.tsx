@@ -41,6 +41,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { radioCard, recordedTime } from "./admin-choice";
 
 type View = Awaited<ReturnType<typeof bookletAdminView>>;
 type Policy = View["policies"][number];
@@ -160,7 +161,7 @@ function ImageChecksForm({ policy }: { policy: Policy }) {
             <FieldLabel
               key={option}
               htmlFor={`${id}-${option}`}
-              className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border bg-card p-3 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[[data-state=checked]]:border-primary"
+              className={radioCard}
             >
               <RadioGroupItem id={`${id}-${option}`} value={String(option)} />
               {option === 1 ? "One check" : "Two checks"}
@@ -831,7 +832,7 @@ export function AdminBooklets({ initial }: { initial: View }) {
                 {initial.retryEvidence.map((row, index) => (
                   <TableRow key={index}>
                     <TableCell>
-                      {row.at?.replace("T", " ").slice(0, 16) ?? "—"}
+                      {recordedTime(row.at)}
                     </TableCell>
                     <TableCell dir="ltr" className="font-mono text-xs">
                       {row.productionId.slice(0, 16)}

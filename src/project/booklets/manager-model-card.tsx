@@ -31,6 +31,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { radioCard, recordedTime } from "./admin-choice";
 
 type Model = ManagerModelAdminView["value"];
 const model = z.enum(["fast", "strong"]);
@@ -53,7 +54,6 @@ const savedView: z.ZodType<ManagerModelAdminView> = z.object({
 
 const label = (value: Model | null) =>
   value === "fast" ? "Fast" : value === "strong" ? "Strong" : "None";
-const time = (at: string | null) => at?.replace("T", " ").slice(0, 16) ?? "—";
 const help: Record<Model, string> = {
   fast: "The faster model that passed the decision replay. A refused decision is always retried on the strong model.",
   strong: "The model every decision used before this setting existed.",
@@ -181,7 +181,7 @@ export function ManagerModelCard({
                 <FieldLabel
                   key={option}
                   htmlFor={`manager-model-${option}`}
-                  className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border bg-card p-3 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[[data-state=checked]]:border-primary"
+                  className={radioCard}
                 >
                   <RadioGroupItem id={`manager-model-${option}`} value={option} />
                   {label(option)}
@@ -216,7 +216,7 @@ export function ManagerModelCard({
               <TableBody>
                 {view.history.map((row) => (
                   <TableRow key={row.id}>
-                    <TableCell>{time(row.at)}</TableCell>
+                    <TableCell>{recordedTime(row.at)}</TableCell>
                     <TableCell dir="ltr" className="font-mono text-xs">
                       {row.actorUid}
                     </TableCell>
