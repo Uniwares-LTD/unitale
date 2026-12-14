@@ -823,7 +823,8 @@ imported.
   `app_error`) and the fence the booklet has; a request rejected before the booklet is
   read replies with `version` and `fence` null.
 - **Repeat safety:** one receipt per exchange, keyed on the Run and the sent fence (or
-  `first`). A resend replays the stored reply; a different body under that key pauses.
+  `first`). A resend replays the stored reply, except its `context`, `model`, `carry` and
+  `result`, which are read again from the booklet as it is now. A different body under that key pauses.
   The fence advances once per exchange. Provider readback, original storage and
   `reconcile_work` run before the transaction, so before these checks; they are
   idempotent, and a later refusal or rollback does not undo them.
