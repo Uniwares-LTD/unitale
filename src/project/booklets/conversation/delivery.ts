@@ -11,6 +11,11 @@ export const LONG_POLL_SPACING_MS = 1_000;
 
 export type Delivery = { fallbackUntil: number };
 
+/** What is left of the spacing after a long poll that started at `startedAt`. */
+export function spacingLeft(startedAt: number, now: number) {
+  return Math.max(0, startedAt + LONG_POLL_SPACING_MS - now);
+}
+
 /** What the page does next: a long poll, or one 2 s poll step. */
 export function nextDelivery(state: Delivery, now: number) {
   return now < state.fallbackUntil
@@ -38,7 +43,7 @@ export function afterLongPoll(
   return {
     state,
     refresh: outcome === "changed",
-    delayMs: Math.max(0, startedAt + LONG_POLL_SPACING_MS - now),
+    delayMs: spacingLeft(startedAt, now),
   };
 }
 

@@ -65,6 +65,7 @@ import {
   afterLongPoll,
   afterRead,
   nextDelivery,
+  spacingLeft,
   type Delivery,
 } from "./delivery";
 import {
@@ -390,7 +391,11 @@ export function BookConversation({
         // A change whose read failed moves to the 2 s poll, not a retry each second.
         if (next.refresh)
           delivery = afterRead(delivery, !!(await refresh()), Date.now());
-        await sleep(next.delayMs, stop.signal);
+        // Only what is left of the spacing: the read's own time counts toward it.
+        await sleep(
+          next.refresh ? spacingLeft(startedAt, Date.now()) : next.delayMs,
+          stop.signal,
+        );
       }
     })();
     return () => stop.abort();

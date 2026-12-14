@@ -5,6 +5,7 @@ import {
   POLL_MS,
   afterLongPoll,
   nextDelivery,
+  spacingLeft,
 } from "../src/project/booklets/conversation/delivery";
 
 // #64, commitment 8: the book page long-polls, and falls back to the 2 s poll
@@ -18,6 +19,9 @@ test("the book page long-polls, and polls for a minute after a failure", () => {
     refresh: true,
     delayMs: 800,
   });
+  // After the read, only what is left: a 300 ms read leaves 500 ms, a slow one none.
+  assert.equal(spacingLeft(10_000, 10_500), 500);
+  assert.equal(spacingLeft(10_000, 11_400), 0);
   // Empty after 25 s: no read, and the next long poll starts at once.
   assert.deepEqual(afterLongPoll(start, "unchanged", 10_000, 35_000), {
     state: start,
