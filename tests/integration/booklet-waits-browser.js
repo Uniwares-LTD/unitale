@@ -104,6 +104,12 @@ async (page) => {
     await main.getByText(c.charge, { exact: false }).first().waitFor({ timeout: 30000 });
     require(await page.getByRole("button", { name: c.continue, exact: true }).count() === 1, `${locale}: Continue missing after a failed charge`);
     await capture("390-charge-failed");
+    // A finished book cannot continue: no Continue, and no change starts from it.
+    patch = () => ({ working: false, activity: null, turns: [], step: null, pause: null, state: "completed", completed: true, charge: "failed" });
+    await page.goto(conversation);
+    await main.getByText(c.charge, { exact: false }).first().waitFor({ timeout: 30000 });
+    require(!(await page.getByRole("button", { name: c.continue, exact: true }).count()), `${locale}: Continue shown for a finished book`);
+    require(!(await page.locator("#book-change").count()), `${locale}: change box shown after a failed charge`);
   }
   require(!errors.length, errors.join("\n"));
   return "booklet waits: en and ar at 390 px and desktop";

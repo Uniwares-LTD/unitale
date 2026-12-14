@@ -940,11 +940,14 @@ export function BookConversation({
             />
           </div>
         )}
+        {/* A charge that could not be made replaces the result (S8): no change
+            starts from it. */}
         {data.completed &&
           !open &&
           !working &&
           !confirming &&
-          !chargeConfirming && (
+          !chargeConfirming &&
+          !chargeFailed && (
             <BookChangeDock
               productionId={data.productionId}
               draft={draft}
