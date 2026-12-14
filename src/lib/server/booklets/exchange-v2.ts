@@ -145,7 +145,7 @@ export function asksTwoChecks(request: unknown): boolean {
 }
 /** The refusal of a review that asks for the app's request check (D15), from either tool. */
 export const twoChecksRefusal =
-  "Only the app asks for the request check of a picture; send the review without constraints.checks.";
+  "Only the app asks for the request check of a picture; send the request without constraints.checks.";
 class ProductionMoved extends Error {}
 
 const empty = { context: "", request: "", form: "", waitForm: "", reason: "", code: "", carry: "", result: "" };
