@@ -619,6 +619,7 @@ test("booklet step limits", async (t) => {
         assert.deepEqual(await bookletPageState(db, uid, production, picture.job, true), {
           step: { stage: "images", line: "picture", index: 2, total: 2 },
           pause: null,
+          service: "image-executor",
         });
         // paidImage 0: the stopped picture cannot be tried again.
         assert.equal(await checkBookletSteps(db, picture.job, limits), true);
@@ -656,6 +657,7 @@ test("booklet step limits", async (t) => {
         assert.deepEqual(await bookletPageState(db, uid, production, null, false), {
           step: null,
           pause: null,
+          service: null,
         });
       },
     );

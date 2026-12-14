@@ -13,7 +13,9 @@ import {
  * The book page's progress line and pause message (#64, checkpoint 7). The step
  * comes from the Run's newest dispatched work row; the message from the Run's
  * finish (its job status, failure and the Manager's outcome code) and, for a step
- * the worker stopped, whether that step can be tried again.
+ * the worker stopped, whether that step can be tried again. `service` is that work
+ * row's service, also read when `readStep` asks for it outside a wait: the page's
+ * stage activity comes from it.
  */
 export async function bookletPageState(
   db: Db,
@@ -28,29 +30,41 @@ export async function bookletPageState(
   },
   latest: AiJob | null,
   working: boolean,
-): Promise<{ step: BookletStep | null; pause: PauseMessage | null }> {
-  if (!latest) return { step: null, pause: null };
+  readStep = working,
+): Promise<{
+  step: BookletStep | null;
+  pause: PauseMessage | null;
+  service: string | null;
+}> {
+  if (!latest) return { step: null, pause: null, service: null };
   const work = db.collection<{
     service: string;
     operation: string;
     targetIds: string[];
     retryable: boolean;
   }>("bookletWork");
-  if (working) {
-    const row = await work.findOne(
-      {
-        ownerId: uid,
-        productionId: production._id,
-        runId: latest._id,
-        status: "dispatching",
-      },
-      {
-        sort: { updatedAt: -1 },
-        projection: { service: 1, operation: 1, targetIds: 1 },
-      },
-    );
-    return { step: row ? stepOf(row, production.subjects) : null, pause: null };
-  }
+  const row =
+    working || readStep
+      ? await work.findOne(
+          {
+            ownerId: uid,
+            productionId: production._id,
+            runId: latest._id,
+            status: "dispatching",
+          },
+          {
+            sort: { updatedAt: -1 },
+            projection: { service: 1, operation: 1, targetIds: 1 },
+          },
+        )
+      : null;
+  const service = row?.service ?? null;
+  if (working)
+    return {
+      step: row ? stepOf(row, production.subjects) : null,
+      pause: null,
+      service,
+    };
   let stopped: "retryable" | "final" | null = null;
   if (latest.stopReason === "step-limit") {
     const row = await work.findOne(
@@ -74,6 +88,7 @@ export async function bookletPageState(
   }
   return {
     step: null,
+    service,
     pause: pauseMessageFor({
       status: latest.status,
       failure: latest.failure,

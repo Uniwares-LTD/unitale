@@ -2040,20 +2040,19 @@ export function bookletApplication(
         now: Date.now(),
       });
       const { turns, working, charge } = state;
+      // The progress line and pause message (#64, checkpoint 7), and the work
+      // row's service for the stage activity, from one read.
+      const { service, ...progress } = await bookletPageState(
+        db,
+        actor.uid,
+        p,
+        latest,
+        working,
+        state.activity === "work",
+      );
       let activity: BookletConversation["activity"] =
         state.activity === "work" ? null : state.activity;
       if (state.activity === "work" && latest) {
-        const work = await db
-          .collection<{ service: string }>("bookletWork")
-          .findOne(
-            {
-              ownerId: actor.uid,
-              productionId,
-              runId: latest._id,
-              status: "dispatching",
-            },
-            { sort: { updatedAt: -1 }, projection: { service: 1 } },
-          );
         const activities = new Map<string, BookletConversation["activity"]>([
           ["story-planner", "story"],
           ["manuscript", "story"],
@@ -2062,7 +2061,7 @@ export function bookletApplication(
           ["image-executor", "images"],
           ["quality-reviewer", "review"],
         ]);
-        activity = activities.get(work?.service ?? "") ?? "working";
+        activity = activities.get(service ?? "") ?? "working";
       }
       let reader: BookletConversation["reader"] = null;
       if (p.currentManifestRevisionId) {
@@ -2135,8 +2134,7 @@ export function bookletApplication(
         state: p.lifecycleState,
         working,
         activity,
-        // The progress line and pause message (#64, checkpoint 7).
-        ...(await bookletPageState(db, actor.uid, p, latest, working)),
+        ...progress,
         canvas: {
           width: p.creativeConfigSnapshot.canvas.width,
           height: p.creativeConfigSnapshot.canvas.height,
