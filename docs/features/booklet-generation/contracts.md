@@ -19,7 +19,10 @@ per-production ceilings are safeguards; signed execution grants and provider-spe
 reservations are not required. Reported costs replace labelled estimates for the same
 call without double counting. Unknown calls are not replayed, but independent work
 may continue. These decisions do not alter existing purchase/credit or entitlement
-contracts and are not implemented by the current v1 schemas.
+contracts and are not implemented by the current v1 schemas. Because the ceilings are
+safeguards, a booklet may pass one by the call already under way when it is reached
+(owner, 2026-12-14, [D21](response-times.md#decisions-accepted)); the planned
+non-blocking checks are in [checkpoint 9](responsiveness-plan.md#9-remove-then-slim-owner-review-2026-12-14).
 
 The opt-in v1 schemas in [contracts.ts](../../../src/project/booklets/contracts.ts)
 and [workflow-contracts.ts](../../../src/project/booklets/workflow-contracts.ts) are

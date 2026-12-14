@@ -73,7 +73,8 @@ choice, app calls, Dify code nodes, transport and the AI worker.
 
 ## Decisions (accepted)
 
-Made by the product owner in the #64 session on 2026-12-11.
+Made by the product owner in the #64 session on 2026-12-11; D21 and D22 on 2026-12-14,
+after the stage 1 Runs.
 
 - **D1. The Manager stays a Dify workflow,** for flexibility. Moving its loop into the
   app is out of scope.
@@ -172,6 +173,21 @@ Made by the product owner on 2026-12-11, after the review:
   Cara's steps; today the AI worker handles one job per cycle, so she would queue behind
   them. How many booklets an environment can serve at once is a separate capacity limit,
   set by worker count, Dify workers and provider rate limits.
+- **D21. A small overshoot of a booklet's usage limits is accepted for speed** (owner,
+  2026-12-14). Step, cost and picture-call limits are checked against counters kept on
+  the production, updated in the same write as the work they count, not by aggregating
+  usage records inside each call. Usage records are written after the reply, so a call
+  that starts before the previous one's usage is counted may pass a limit by that one
+  call. Settlement still reads the usage records exactly at the end, and the purchase,
+  credit and entitlement contracts are unchanged: a booklet's credits are reserved when
+  its order starts.
+- **D22. The Manager alone decides what to ask, when and in which order** (owner,
+  2026-12-14). The app holds no questioning policy: it neither collects answers ahead of
+  the Manager (for example the audience on the start form) nor names the questions due.
+  The audience may come from the first message, from later context, or not be asked at
+  all, and a change to that order is a Manager package change, never an app change. See
+  [PRD R05](prd.md#r05--orchestration-and-human-decisions) and the
+  [authoring rules](workflow-package/README.md#authoring-rules-from-staging-acceptance).
 
 ## Requirements (accepted)
 
