@@ -60,7 +60,35 @@ async (page) => {
     await button("Book details").click();
     await run(page.locator("#new-version-change"));
     require(posts === 0, "Returning from credits started work");
-    return { dock: true, details: true, posts };
+    // A finished book whose charge failed shows no change box (#64): it cannot continue.
+    // A finished book reads its conversation again only on a request, so the Book
+    // details view read fails once and its Try again reads both.
+    await page.keyboard.press("Escape");
+    const conversationRead = /\/api\/booklets\/[a-f0-9]{64}\?section=conversation$/;
+    const viewRead = /\/api\/booklets\/[a-f0-9]{64}$/;
+    let viewFails = 1;
+    await page.route(conversationRead, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), charge: "failed" } });
+    });
+    await page.route(viewRead, async (route) => {
+      if (route.request().method() !== "GET" || viewFails-- <= 0) return route.continue();
+      await route.abort();
+    });
+    try {
+      require(await button("Start a new version").count() === 1, "The change box is missing before the failed charge");
+      await button("Book details").click();
+      await button("Try again").click();
+      await page.getByText(/We could not confirm the charge/).first().waitFor();
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(500);
+      require(!(await button("Start a new version").count()) && !(await page.locator("#book-change").count()),
+        "The change box shows after a failed charge");
+    } finally {
+      await page.unroute(conversationRead);
+      await page.unroute(viewRead);
+    }
+    return { dock: true, details: true, chargeFailed: true, posts };
   } finally {
     await page.unroute(price);
   }
