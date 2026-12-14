@@ -399,6 +399,99 @@ is proven only by the local contract tests.
 problem that only staging shows is found later than with three releases. Checkpoint 0
 runs against staging Dify first to reduce that, and the fix releases cover the rest.
 
+### Rules for unattended work
+
+Written so that an agent can do every remaining checkpoint without asking. The owner
+runs them with Opus agents (2026-12-13).
+
+- **One session, no stop for context.** The agent goes from one checkpoint to the next
+  in the same session and does not stop to ask for a fresh session or a compaction.
+  The client compacts the context by itself. So that nothing is lost when it does, the
+  agent writes the checkpoint's entry under
+  [Verified progress](responsiveness-history.md#progress-diary) before starting the next one, and
+  after a compaction reads that entry, this section and the next checkpoint's section
+  again before it acts. This replaces the Handbook's pause above about 200K tokens, by
+  the owner's decision of 2026-12-13; the written record is still required.
+- **Starting a checkpoint.** In a fresh session, or after a compaction:
+  1. run `npm run handbook:check` and read what it lists; load the `work-on-task` skill;
+  2. read this plan's [Contract](#contract-and-decisions),
+     [Design commitments](#design-commitments), [Checks](#checks), the checkpoint's own
+     section and its row in [Where each checkpoint starts](#where-each-checkpoint-starts);
+  3. read the last entry under [Verified progress](responsiveness-history.md#progress-diary) and
+     start from the branch it names.
+- **Branches.** One branch and one PR per checkpoint, each stacked on the one before:
+  `task/64-cp0-probe`, `task/64-cp1-measurement`, `task/64-cp2a-worker`,
+  `task/64-cp2b-page`, `task/64-cp3-exchange`, `task/64-cp4-manager`,
+  `task/64-cp6-image-checks`, `task/64-cp7-page-waits`, `task/64-cp8-acceptance`. The
+  first is stacked on `origin/plan/64-requirements-review`; a local branch of that name
+  may be out of date. Each PR targets `main` and names the
+  PR it is stacked on.
+- **When the plan is silent.** Choose the option that leaves accepted decisions, design
+  commitments and existing Run, usage and ledger records unchanged, and that changes the
+  least code. Record the choice under "Decisions made" in the PR. This is not a halt.
+- **A local part is done when:**
+  - every check under [Checks](#checks) passes;
+  - the checkpoint's acceptance tests pass;
+  - two clean read-only reviews of the same state find nothing blocking;
+  - docs are updated in the same change;
+  - the work is committed, pushed and its PR opened;
+  - one line is added under [Verified progress](responsiveness-history.md#progress-diary): the
+    branch, the PR, the commit and the check results.
+- **Halt and report** only when:
+  - a check cannot pass without changing an accepted decision, a design commitment or a
+    checkpoint boundary;
+  - a "decided response" above says to halt;
+  - reviews are still not clean after three rounds;
+  - a settlement, ledger or Run-record result differs from today's for the same input;
+  - an access or credential is missing. Local parts need none. The staging parts need
+    these files, which are never asked for, printed or committed:
+    - `~/.config/unitale/staging/diagnostic-access.txt`: the diagnostic access key
+      (present);
+    - `~/.config/unitale/staging/test-account.json`: `{"email": "…", "password": "…"}`
+      of the staging test account that owns the journeys' booklets, for
+      `https://unitale-staging.uniwares.co.uk` (not `unibase-staging`, a different app). The owner creates
+      it before stage 1. The agent checks that it exists when it starts the merges, and
+      if it is missing says so then and carries on with what does not need it;
+    - `~/.config/unitale/unitale/staging/staging-dify-management.txt` and
+      `staging-mcp-token-dify.txt`: read by `scripts/dify/dify.mjs` (present);
+    - optional, for standing approval 11:
+      `~/.config/unitale/staging/administrator.json`, in the same shape as the test
+      account's file;
+  - a cap of the standing approvals is reached;
+  - the go/no-go [pass rule](#gono-go-pass-rule) fails.
+
+  A halt stops that checkpoint and the ones that build on it: 4 needs 3; 6 needs 3 and
+  4; 7 needs 3. Checkpoints 1, 2a and 2b need none of them and continue, stacked on the
+  last good branch. Nothing is merged or released while a checkpoint is halted.
+
+- **Never done by an agent:**
+  - anything in production;
+  - any Administration action other than those standing approval 11 allows: the
+    [owner sitting](#owner-actions-that-remain), the Fake and Real mode switch, and a
+    rollback's re-registration, on staging, through the browser, and only when an
+    administrator sign-in file exists under `~/.config/unitale/staging`. Without that
+    file an agent has no way to do them, because the diagnostics API is read-only;
+  - new issues, force pushes, branch deletion;
+  - raising a Dify limit, or changing a booklet limit this plan does not name;
+  - anything beyond the caps below.
+
+### Where each checkpoint starts
+
+Files to read before editing. Paths are under `src/lib/server` unless they start with
+another folder.
+
+| Checkpoint | Read first                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0          | `scripts/dify-transport-probe.mjs`, `runs/dify-console-client.ts`, and `scripts/dify/` (the former git-ignored working files of `output/manager-import`)                                                                                                                                                                                                                                                                                                                                                                              |
+| 1          | `mcp/handler.ts`, `ai/worker.ts`, `diagnostics/capabilities/`, [diagnostics API](../../diagnostics-api.md)                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| 2a         | `ai/worker.ts`, `ai/jobs.ts`, `ai/dify.ts`, `ai/sse.ts`, `booklets/observations-v2.ts`, `settings.ts`, `src/lib/contracts/settings.ts`, `tests/accounts/dify.test.ts`, `tests/accounts/ai-jobs.test.ts`                                                                                                                                                                                                                                                                                                                               |
+| 2b         | `booklets/application.ts`, `booklets/read-v2.ts`, `booklets/repository-v2.ts` (`requestHuman`, `mutate`), `booklets/documents-v2.ts`, `runs/service.ts`, `ai/worker.ts`, `ai/worker-loop.ts`, `scripts/ai-worker.ts`, `src/project/booklets/application-contract.ts`, `src/project/booklets/conversation/book-conversation.tsx`, `src/app/books/page.tsx`, `src/app/api/booklets/[productionId]/route.ts`, `messages/en.json`, [design system](../../design-system.md)                                                                |
+| 3          | `booklets/mcp-tools-v2.ts`, `booklets/repository-v2.ts`, `booklets/work-v2.ts`, `booklets/usage-v2.ts`, `booklets/call-origins.ts`, `booklets/context.ts`, `booklets/retry-v2.ts`, `booklets/reconcile-v2.ts`, `booklets/observations-v2.ts`, `store/credits.ts`, `mcp/handler.ts`, `runs/capabilities.ts`, `src/lib/contracts/mcp-limits.ts`, the `guard`, `consume`, `pause` and `retry-wait` nodes in `manager/workflow.yaml`                                                                                                      |
+| 4          | `workflow-package/manager/workflow.yaml`, `workflow-package/README.md`, `workflow-package/manifest.json`, `scripts/dify/`, `tests/booklet-compat/`, `tests/accounts/booklet-ai-modes.test.ts`, `booklets/fake-results.ts`, `booklets/suite-v2.ts`, `diagnostics/capabilities/booklets.ts`, `src/project/booklets/admin-booklets.tsx`, `booklets/observations-v2.ts`, `booklets/reconcile-v2.ts`, `booklets/admin.ts`, `booklets/ai-modes.ts`                                                                                          |
+| 6          | `workflow-package/quality-reviewer/workflow.yaml`, `booklets/provisioning.ts`, `booklets/application.ts`, `booklets/admin.ts`, `booklets/documents-v2.ts`, `booklets/repository-v2.ts` (`createProduction`, `creationHash`), `src/project/booklets/admin-booklets.tsx`, `scripts/dify/publish-specialists.mjs`, `tests/booklet-compat/specialist-contracts.test.ts`                                                                                                                                                                   |
+| 7          | `ai/worker.ts`, `ai/dify.ts`, `ai/node-observation.ts`, `ai/jobs.ts`, `ai/types.ts`, `scripts/ai-worker.ts`, `booklets/application.ts`, `booklets/runs.ts`, `src/components/runs/admin-editors.tsx`, `src/lib/diagnostics.ts`, `booklets/observations-v2.ts`, `booklets/repository-v2.ts` (retry admission, lines 811-834 and 1014-1033), `booklets/retry-v2.ts`, `booklets/read-v2.ts`, `booklets/documents-v2.ts`, `src/project/booklets/domain.ts`, `runs/dify-console-client.ts`, the book page components and their dictionaries |
+| 8          | [deployment guidance](../../deployment.md#current-staging-release), [response-times.md](response-times.md), `promote-to-environment` skill                                                                                                                                                                                                                                                                                                                                                                                            |
+
 ### Standing approvals requested
 
 The owner granted all eleven on 2026-12-12, with the scopes and caps below. A line in this plan does not authorize a new
@@ -1701,8 +1794,8 @@ State on 2026-12-14. Checkpoints 0 to 7 and the later fixes are built, reviewed 
 checked locally on branch `task/64-booklet-responsiveness` (code head `a76d9e6` when this
 table was written). Staging has not received them. The dated entries, check results and
 review rounds per checkpoint are in the [history](responsiveness-history.md#progress-diary);
-the rules the unattended agents followed and the per-checkpoint reading lists are there
-too.
+the rules for the agents and the per-checkpoint reading lists stay in
+[Execution](#rules-for-unattended-work).
 
 The booklet model is unaffected by the fixes after checkpoint 7: they changed no schema,
 field or index, so the model guide, its JSON example and both diagrams stand
