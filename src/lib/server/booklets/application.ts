@@ -62,6 +62,7 @@ import { bookletMedia } from "./media";
 import {
   confirmedHumanResponse,
   lateReplies,
+  lateRepliesOf,
   readBookletDocumentV2,
 } from "./read-v2";
 import {
@@ -677,24 +678,10 @@ export function bookletApplication(
     p: Awaited<ReturnType<typeof repo.getProduction>>,
     stored: string,
   ) {
-    const artifacts = p.subjects
-      .filter((s) => s.kind === "book")
-      .flatMap((s) => s.artifacts);
-    const concept = artifacts.find((a) => a.kind === "concept");
-    const approved =
-      Boolean(p.stageLocks.story) ||
-      artifacts.some((a) => a.kind === "outline" && a.acceptedRevisionId);
-    if (!concept?.acceptedRevisionId || !approved) return stored;
-    const { content } = await repo.getRevision(
-      p._id,
-      concept.acceptedRevisionId,
-    );
-    return content.kind === "concept" && content.title.trim()
-      ? content.title.trim()
-      : stored;
+    return (await displayTitles([{ p, stored }]))[0];
   }
 
-  /** `displayTitle` for several productions, one read of their concepts. */
+  /** The display title of several productions, one read of their concepts. */
   async function displayTitles(
     entries: {
       p: Awaited<ReturnType<typeof repo.getProduction>>;
@@ -758,35 +745,6 @@ export function bookletApplication(
         covers.set(p._id, first);
     }
     return covers;
-  }
-
-  /** `lateReplies` for several productions, in one read. */
-  async function lateRepliesOf(productionIds: string[], requestIds: string[]) {
-    const replies = new Map<string, Map<string, string>>();
-    if (!requestIds.length) return replies;
-    const rows = await aiJobs(db)
-      .find(
-        {
-          uid: actor.uid,
-          "run.target.adapter": "booklet",
-          "run.target.id": { $in: productionIds },
-          "inputs.late_reply_for": { $in: requestIds },
-        },
-        {
-          projection: { inputs: 1, "run.target.id": 1 },
-          sort: { createdAt: 1 },
-          limit: 50 * productionIds.length,
-        },
-      )
-      .toArray();
-    for (const row of rows) {
-      const id = row.run!.target!.id;
-      if (!replies.has(id)) replies.set(id, new Map());
-      replies
-        .get(id)!
-        .set(String(row.inputs.late_reply_for), String(row.inputs.late_reply));
-    }
-    return replies;
   }
 
   /** Advisory eligibility for the UI. Commands remain authoritative. */
@@ -1959,6 +1917,8 @@ export function bookletApplication(
           .toArray(),
         nativeDecisions(humans, ownedIds.length),
         lateRepliesOf(
+          db,
+          actor.uid,
           ownedIds,
           humans.map((h) => h.requestId),
         ),
