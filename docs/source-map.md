@@ -170,7 +170,8 @@ and the adapter; the table does not require unrelated suites for every task.
   Manager package 0.4.0's loop runs in `tests/booklet-compat/loop-simulator.ts`, walked
   with the real exchange by `tests/accounts/booklet-loop.test.ts`, which also records the
   decide corpus (`tests/booklet-compat/fixtures/decide-corpus.json`). The staging Dify
-  scripts, including the corpus replay `decide-score.mjs`, are in `scripts/dify`.
+  scripts, including the corpus replay `decide-score.mjs` and the standing loop transport
+  diagnostic `loop-probe.mjs`, are in `scripts/dify`.
   Regenerate the simple/complete Mermaid versions with `npm run docs:booklet-model` whenever model relationships change.
   The [offline Dify harness](features/booklet-generation/dify-compatibility.md) owns
   candidate graph/adapter compatibility evidence and `test:booklet-compat`;

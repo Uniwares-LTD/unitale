@@ -141,10 +141,10 @@ The setting ships as Strong, so every decision costs the measured 2.1 s, not the
 - D17's recorded alternative (HTTP request nodes, about 0.7 s saved per exchange) would
   bring row 3 to about 6.4 s (three exchanges) and row 4 to about 7.8 s (four): inside the
   worst times, still over the typical ones.
-- The [pass rule](#gono-go-pass-rule) reads these rows as measured on staging. As
-  shipped, rows 3 and 4 and the `manager-model` = `fast` line cannot pass, so stage 2
-  ends in the owner's choice: accept the strong model's times, find a fast model that
-  passes the replay bar, or take D17's alternative.
+- The [pass rule](#gono-go-pass-rule) reads these rows as measured on staging. The owner
+  chose on 2026-12-14 to judge stage 2 on the strong model against this view (question
+  j); a fast model that passes the replay bar, or D17's alternative, stay the levers if
+  the measured rows miss it.
 
 ### If a figure misses
 
@@ -539,8 +539,8 @@ works without it.
 
 ### Owner questions open (2026-12-14)
 
-Raised while building and fixing checkpoints 0-7. None is answered here; each waits for
-the owner, and none blocks the release.
+Raised while building and fixing checkpoints 0-7. The owner answered all of them on
+2026-12-14; the answers follow the table.
 
 | #   | Question                                                                                                                                                                                                                                                                                                                                                                                               |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -557,13 +557,35 @@ the owner, and none blocks the release.
 | k   | A question (`ask`) reply over the MCP limits still commits the question before it pauses: the page shows it closed and unanswerable, and Continue may ask again. Sizing it before the commit needs its `context` read inside the transaction (sequential reads in the shared context effect), or the `ask` reply could stop carrying `context`, which the Manager's `human` node does not read. Which? |
 | l   | An app error or the private-context pause in the exchange's reply step, after a dispatch has committed, still leaves that work row `dispatching` with nothing to resume it. Fix it in this issue, or accept it as rare for now?                                                                                                                                                                        |
 
+**Owner answers (2026-12-14):**
+
+| #   | Answer                                                                                                                                                                    |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a   | Continue settles it: on a finished book whose charge could not be confirmed, Continue is allowed and only retries the charge confirmation. Fix release                    |
+| b   | Approved: the `runtime_production_time` index ships with migration `booklets:0007-responsiveness`                                                                         |
+| c   | Rows 1, 3, 4, 6 and 7 are derived in stage 2 from node execution times and runtime logs; the [pass rule](#gono-go-pass-rule) says so                                      |
+| d   | An instant "Starting again…" line shows after Continue until the step line arrives (new string in English and Arabic). Fix release                                        |
+| e   | `scripts/dify/loop-probe.mjs` stays as a standing diagnostic; the source map names it                                                                                     |
+| f   | A leave guard asks before leaving while the stepper holds unsent answers, with the existing leave-guard pattern. Fix release                                              |
+| g   | Kept: "Contact us to carry on" stays until a support route exists                                                                                                         |
+| h   | Not needed: the Arabic strings are accepted as they are                                                                                                                   |
+| i   | The button label becomes "Continue", to match the messages. Fix release                                                                                                   |
+| j   | Stage 2 runs on the shipped strong model, judged against the [shipped strong model view](#shipped-strong-model-view); the [pass rule](#gono-go-pass-rule) is amended      |
+| k   | Fixed after the go/no-go: a question reply stops carrying the unused `context` (the Manager's `human` node reads only the form) and is sized before its save. Fix release |
+| l   | Fixed after the go/no-go: the next Run's reconcile or Continue releases a `dispatching` row whose Run ended without starting it, with an account test. Fix release        |
+
+**Fix release after the go/no-go, before stage 3:** the items marked "Fix release" above,
+(a), (d), (f), (i), (k) and (l), in one release. None changes the Manager, so the Fake
+journeys are not repeated; each needs its tests and the browser scripts it touches.
+
 ### Go/no-go pass rule
 
 Decided now, so that stage 2 needs the owner only when it fails. Every line is read
 through the diagnostics API: the `responsiveness.report` and `booklets.inspect`
 capabilities of checkpoint 1. The agent continues to stage 3 when all of these hold, and
 halts with the report otherwise. The owner kept this rule on 2026-12-13, after
-considering a report-only go/no-go:
+considering a report-only go/no-go, and amended it on 2026-12-14 to the shipped strong
+model and to derived rows (questions c and j):
 
 - every Fake journey finishes its booklet: `booklets.inspect` shows the production as
   complete;
@@ -578,8 +600,17 @@ considering a report-only go/no-go:
   round per row is over its worst time. Rounds that start a Run are judged against 4.1 s
   typical and 5 s worst. Rounds that answer a question inside an active Run are judged
   against 5.4 s typical only; their worst time is reported (owner, 2026-12-13). Rows 3
-  and 4 are judged on the real journey only;
-- `booklets.inspect` shows the `manager-model` setting as `fast`;
+  and 4 are judged on the real journey only. On the shipped strong model (owner,
+  2026-12-14), a row that holds a Manager decision is judged against the
+  [shipped strong model view](#shipped-strong-model-view) instead: its median at or under
+  the view's figure (6.5 s for an answer inside a Run, 5.6 s for a round that starts a
+  Run, 8.5 s for row 3, 10.6 s for row 4), and at most one round over the target's worst
+  time by more than 1.1 s, one decision's difference. The report still shows each row
+  against its original target;
+- rows 1, 3, 4, 6 and 7 are derived in stage 2 from the node execution times and the
+  runtime logs, because only row 2 is instrumented on the page; the report marks each
+  derived row and its source (owner, 2026-12-14);
+- `booklets.inspect` shows the `manager-model` setting as `strong`, the shipped value;
 - the reference images reached the child in the real journey: `booklets.inspect` shows
   the image step's work row as succeeded without the locator fallback. If they did not, the agent
   applies the decided fallback as a fix release and runs the real journey again; that is
@@ -1702,7 +1733,7 @@ what works. "Gain" is how sure it is that the work delivers its share of the tar
 | 2b Question and page   | Medium-high                                      | High           | The automatic fallback covers page delivery only; the held reply and the early finish rest on tests                                                                                                          |
 | 3 Exchange             | Medium-high                                      | Medium-high    | The differential test against the frozen `guard` code; the round-trip count test first. It is still the largest change, and 20 round trips at 14 ms leave 0.02 s of the 0.3 s budget                         |
 | 4 Manager              | Medium-low to medium                             | Medium         | Routing and pause limits settled from source; the loop simulator. The simulator is a model of Dify, so the real loop first runs at stage 2; the fast model's quality and speed are unknown until the replays |
-| 5 Release and go/no-go | Medium-high for the release                      | Medium         | One release instead of three: every part ships switched off, and revision 29 is proven on it first. Margins of 0.1-0.3 s remain, and the fast model decides rows 2-4                                         |
+| 5 Release and go/no-go | Medium-high for the release                      | Medium         | One release instead of three: every part ships switched off, and revision 29 is proven on it first. Margins of 0.1-0.3 s remain, and the shipped strong model decides rows 2-4                               |
 | 6 Image checks         | Medium-high                                      | Medium         | Tuning the reviewer needs real pictures                                                                                                                                                                      |
 | 7 Page and long waits  | High for the page, medium-high for stopped steps | High           | Retrying at once removed the hold, the least certain rule. The stop mark, the early failed row and the records are new but small; the lookup depends on the probe finding a child's run                      |
 | 8 Acceptance           | High                                             | Not applicable | Documentation and measured journeys                                                                                                                                                                          |
@@ -1803,16 +1834,16 @@ The booklet model is unaffected by the fixes after checkpoint 7: they changed no
 field or index, so the model guide, its JSON example and both diagrams stand
 (`npm run docs:booklet-model` regenerates them unchanged).
 
-| Checkpoint                     | State                             | Evidence                                                          | Remaining                                                                                                                    |
-| ------------------------------ | --------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| 0 Probe                        | Done                              | PR #130, reviewed head `82317ab`                                  | None                                                                                                                         |
-| 1 Measurement                  | Done                              | PR #131, reviewed head `7553262`                                  | Staging figures at stage 1                                                                                                   |
-| 2a Worker                      | Done, ships at one job            | PR #132, reviewed head `69476af`                                  | The owner sets `runs.workerConcurrency` to 3 at the sitting                                                                  |
-| 2b Question, finish and page   | Done                              | PR #133, reviewed head `bc43f59`                                  | Staging figures at stage 1                                                                                                   |
-| 3 Exchange                     | Done                              | PR #134, reviewed head `6283079`                                  | Staging time per exchange and the reply sizes, at stage 1                                                                    |
-| 4 Manager package 0.4.0        | Done, ships with the Strong model | PR #135, reviewed head `e988b3c`                                  | The real loop first runs at stage 2; see the [shipped strong model view](#shipped-strong-model-view)                         |
-| 6 Image checks                 | Done                              | PR #136, head `6b30448`                                           | The real Dify join first runs at stage 1 or 2b; two checks need `imageChecks` 2                                              |
-| 7 Page experience, long waits  | Done                              | PR #137, head `3097d8f`; extra round and full review at `fed70d8` | None: the owner's extra review round and a full review (2026-12-14) found nothing blocking                                   |
-| Fixes after checkpoint 7       | Done                              | Commits `3a8f45b` to `053268a`                                    | None                                                                                                                         |
-| 5 Release, stage 1, stage 2    | Not started; waits for the owner  | The [checkpoint](#5-release-stage-1-and-the-gono-go-stage-2)      | The owner merges #125 and #130 to #137 in order and approves stage 1; the [open questions](#owner-questions-open-2026-12-14) |
-| 8 Acceptance and documentation | Not started                       | The [checkpoint](#8-acceptance-and-documentation-stage-3)         | After stage 2                                                                                                                |
+| Checkpoint                     | State                                            | Evidence                                                                       | Remaining                                                                                                                 |
+| ------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| 0 Probe                        | Done                                             | PR #130, reviewed head `82317ab`                                               | None                                                                                                                      |
+| 1 Measurement                  | Done                                             | PR #131, reviewed head `7553262`                                               | Staging figures at stage 1                                                                                                |
+| 2a Worker                      | Done, ships at one job                           | PR #132, reviewed head `69476af`                                               | The owner sets `runs.workerConcurrency` to 3 at the sitting                                                               |
+| 2b Question, finish and page   | Done                                             | PR #133, reviewed head `bc43f59`                                               | Staging figures at stage 1                                                                                                |
+| 3 Exchange                     | Done                                             | PR #134, reviewed head `6283079`                                               | Staging time per exchange and the reply sizes, at stage 1                                                                 |
+| 4 Manager package 0.4.0        | Done, ships with the Strong model                | PR #135, reviewed head `e988b3c`                                               | The real loop first runs at stage 2; see the [shipped strong model view](#shipped-strong-model-view)                      |
+| 6 Image checks                 | Done                                             | PR #136, head `6b30448`                                                        | The real Dify join first runs at stage 1 or 2b; two checks need `imageChecks` 2                                           |
+| 7 Page experience, long waits  | Done                                             | PR #137, head `3097d8f`; extra round and full review at `fed70d8`              | None: the owner's extra review round and a full review (2026-12-14) found nothing blocking                                |
+| Fixes after checkpoint 7       | Done                                             | Commits `3a8f45b` to `053268a`                                                 | None                                                                                                                      |
+| 5 Release, stage 1, stage 2    | Released to `_staging`, blocked on its migration | #138 merged as `7bbcd50`; promotion #139 as `162b3af`; Release run 49272038744 | The owner prepares and applies the plan for `booklets:0007-responsiveness`, then the `release` job is rerun; then stage 1 |
+| 8 Acceptance and documentation | Not started                                      | The [checkpoint](#8-acceptance-and-documentation-stage-3)                      | After stage 2 and the [fix release](#owner-questions-open-2026-12-14)                                                     |
