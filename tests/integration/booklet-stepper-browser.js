@@ -9,8 +9,8 @@ async (page) => {
     if (!condition) throw new Error(message);
   };
   const copy = {
-    en: { idea: "Your story idea", start: "Start my book", send: "Send", back: "Back", chat: "Conversation", of: (n) => `Question ${n} of 3` },
-    ar: { idea: "فكرة قصتك", start: "ابدأ كتابي", send: "إرسال", back: "رجوع", chat: "المحادثة", of: (n) => `السؤال ${n} من 3` },
+    en: { idea: "Your story idea", start: "Start my book", send: "Send", back: "Back", chat: "Conversation", library: "Your library", keep: "Keep editing", discard: "Discard & exit", of: (n) => `Question ${n} of 3` },
+    ar: { idea: "فكرة قصتك", start: "ابدأ كتابي", send: "إرسال", back: "رجوع", chat: "المحادثة", library: "مكتبتك", keep: "متابعة التحرير", discard: "تجاهل التغييرات والخروج", of: (n) => `السؤال ${n} من 3` },
   };
   let sent = 0;
   page.on("pageerror", (error) => errors.push(error.message));
@@ -68,8 +68,19 @@ async (page) => {
     await stepper(3).waitFor();
     require(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${locale}: overflow at 390px`);
     await capture("390-third");
-    // Leaving part-way sends nothing; coming back starts again.
-    await page.goto(origin + "/books");
+    // Leaving part-way asks first (#64, question f), then sends nothing;
+    // coming back starts again.
+    const library = page.locator("#main-content").getByRole("link", { name: c.library, exact: true }).first();
+    const leave = page.getByRole("alertdialog");
+    await library.click();
+    await leave.waitFor({ timeout: 5000 });
+    await capture("390-leave");
+    await leave.getByRole("button", { name: c.keep, exact: true }).click();
+    await leave.waitFor({ state: "hidden" });
+    require(await stepper(3).isVisible(), `${locale}: Keep editing left the questions`);
+    await library.click();
+    await leave.getByRole("button", { name: c.discard, exact: true }).click();
+    await page.waitForURL(/\/books$/);
     await page.goto(conversation);
     await stepper(1).waitFor({ timeout: 30000 });
     require(sent === before, `${locale}: leaving part-way sent an answer`);

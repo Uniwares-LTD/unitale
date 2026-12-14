@@ -14,7 +14,7 @@ async (page) => {
   await page.goto(origin + "/runs");
   await page.getByRole("link", { name: /Booklet/ }).first().click();
   await page.waitForURL(/\/runs\/[^/]+$/);
-  const continueButton = page.getByRole("button", { name: "Continue booklet" });
+  const continueButton = page.getByRole("button", { name: "Continue", exact: true });
   await continueButton.waitFor({ timeout: 30000 });
   let posts = 0;
   page.on("request", (r) => {

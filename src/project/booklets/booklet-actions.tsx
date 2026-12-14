@@ -291,7 +291,7 @@ export function BookletActions({
               void send({ action: "continue", key: crypto.randomUUID() })
             }
           >
-            {t("m9939bc8e6272")}
+            {t("m31fbef162594")}
           </Button>
         )}
       </div>

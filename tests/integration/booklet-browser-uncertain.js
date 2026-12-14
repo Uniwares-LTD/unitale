@@ -17,7 +17,7 @@ async (page) => {
     await page.getByText("Saved work is shown above. Nothing is repeated or charged again while the outcome is confirmed.").isVisible(),
     "uncertainty explanation shown",
   );
-  assert(!(await page.getByRole("button", { name: "Continue booklet" }).isVisible()), "no continue while uncertain");
+  assert(!(await page.getByRole("button", { name: "Continue", exact: true }).isVisible()), "no continue while uncertain");
   assert(!(await page.getByRole("group", { name: "Request changes" }).isVisible()), "no revision while uncertain");
   return "reconciling Run shows the uncertainty notice and offers no continue or revision";
 }
