@@ -600,7 +600,8 @@ console API, like the existing transport probe.
 - **Scripts.** The draft sync, the Dify helper, the specialist publisher and the replay
   scorer exist only as git-ignored working files (`sync-draft.mjs`, `dify.mjs`,
   `sync-specialist.mjs`, `publish-specialists.mjs`, `decide-replay.mjs` in
-  `output/manager-import`). This checkpoint moves them to `scripts/dify/` and commits
+  `output/manager-import`; `decide-replay.mjs` was removed later, as package 0.4.0 has
+  no `facts` node for it to feed). This checkpoint moves them to `scripts/dify/` and commits
   them, so that every later checkpoint and worktree has them. They read credentials from
   the files under `~/.config/unitale` as today and print none.
 - **Two Dify steps that have no script yet.** The probe tries each through the console
@@ -1099,7 +1100,8 @@ Helps the registered Manager without re-registration.
     outside the package manifest. A label is the acceptable sequences of action names
     and the app validator's verdict.
   - **The replay app and the scorer do not exist yet.** `scripts/dify/decide-replay.mjs`
-    only repeats one past turn on the registered Manager; it stays as it is. This
+    only repeated one past turn on the registered Manager (since removed: it fed the
+    `facts` node package 0.4.0 no longer has). This
     checkpoint adds `scripts/dify/decide-score.mjs`, which:
     - creates or finds one app, "Unitale decide replay [staging]", the way
       `loop-probe.mjs` creates its apps. Its draft holds `decide` and `decide-strong`

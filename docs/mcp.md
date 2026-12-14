@@ -273,7 +273,7 @@ Both have been exercised: the resync on the loop probe's child app, and the cata
 refresh at checkpoint 0 of the [responsiveness plan](features/booklet-generation/responsiveness-plan.md).
 
 The other staging Dify scripts are in `scripts/dify/`: `sync-draft.mjs` (Manager
-draft), `sync-specialist.mjs`, `decide-replay.mjs`, `loop-probe.mjs` and
+draft), `sync-specialist.mjs`, `loop-probe.mjs` and
 `decide-score.mjs` (replays the decide corpus on the replay app "Unitale decide replay
 [staging]" and scores it with `decide-scoring.mjs`; every call counts against the
 approved cap in `output/decide-replay-ledger.json`; `--models`, `--dry-run` and
