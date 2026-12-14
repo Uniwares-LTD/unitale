@@ -885,6 +885,13 @@ test("booklet application facade", async (t) => {
         );
         assert.deepEqual(await read(), retried);
         assert.deepEqual([await jobs(db), await charges(db)], before);
+        // A settlement the worker still retries on its own is left to it.
+        await set({ failure: "settlement-failed" });
+        assert.deepEqual(
+          await app.command(id, { action: "continue", key: randomUUID() }),
+          continued,
+        );
+        assert.equal((await read()).status, "unknown");
         // Only a charge that could not be confirmed is retried.
         await set({ status: "needs-review", failure: "partial-success" });
         await assert.rejects(

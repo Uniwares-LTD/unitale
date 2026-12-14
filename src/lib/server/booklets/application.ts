@@ -1135,7 +1135,9 @@ export function bookletApplication(
     if (!job?.run || !ended)
       throw bookletConflict("Only unfinished production can continue.");
     const reference = { productionId, runId: job.run.logicalId };
-    if (job.status === "unknown" && !job.failure) return reference;
+    // Already with the worker: requeued by an earlier press, or still retried on
+    // its own backoff after a failed settlement. Nothing to change.
+    if (job.status === "unknown") return reference;
     const now = new Date();
     const retried =
       ["needs-review", "settlement-blocked"].includes(job.status) &&
