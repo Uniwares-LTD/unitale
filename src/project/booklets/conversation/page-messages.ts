@@ -73,9 +73,3 @@ export function useLongWait(visible: string, active: boolean) {
   }, [visible, active]);
   return active && long === visible;
 }
-
-/** The long-wait line. */
-export function useLongWaitText() {
-  const t = useTranslations("ui");
-  return t("m5b45d9f952b8");
-}

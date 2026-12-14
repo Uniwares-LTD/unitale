@@ -71,7 +71,6 @@ import {
 import {
   continuable,
   useLongWait,
-  useLongWaitText,
   usePauseText,
   useStepText,
 } from "./page-messages";
@@ -238,7 +237,7 @@ export function BookConversation({
     `${data.runId}|${waitText}|${data.turns.length}`,
     waiting,
   );
-  const longWaitText = useLongWaitText();
+  const longWaitText = t("m5b45d9f952b8");
   // The book's real stages, in the order the Manager runs them. A review shows
   // inside its artifact's stage, and the indicator never moves back in a Run (S7).
   const shownStage = useRef<{ runId: string | null; stage: number } | null>(
