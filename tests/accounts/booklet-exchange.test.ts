@@ -553,6 +553,67 @@ test("booklet exchange", async (t) => {
         await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
       }
     });
+    await t.test("a Fake final Generate sent as package 0.4.0's decision parameter is applied once along the chain", async () => {
+      await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "fake", image: "fake" } });
+      // Room for one more style sample than the test above used.
+      await db.collection("bookletProductions").updateOne({ _id: "production" as never },
+        { $inc: { "creativeConfigSnapshot.styleSamples": 1 } });
+      try {
+        const indexed = await exchange({ fence: await fenceNow(), decision: { reason: "Index the sample.", actions: [{ action: "index",
+          subjects: [{ id: "chain-sample", kind: "style-sample", label: "Chained sample", pageRole: null }],
+          artifacts: [
+            { artifactId: "chain-output", subjectId: "chain-sample", kind: "reference" },
+            { artifactId: "chain-spec", subjectId: "chain-sample", kind: "image-spec" },
+          ] }] } });
+        assert.deepEqual(indexed.outcomes.map((o: any) => o.status), ["ok"], brief(indexed));
+        const template = (await db.collection("bookletRevisions").findOne({ productionId: "production" }))!;
+        // A new specification; the book's style from the test above.
+        const spec = { kind: "image-spec", purpose: "Show the chained style", requiredFeatures: [], style: "ink" };
+        const specRow = revisionV2Schema.parse({ ...template, _id: "chain-source-0", subjectId: "chain-sample",
+          artifactId: "chain-spec", kind: spec.kind, content: spec, contentHash: fingerprint(spec), sources: [], assets: [] });
+        await db.collection("bookletRevisions").insertOne(specRow as never);
+        const styleRow = (await db.collection("bookletRevisions").findOne({ _id: "picture-source-1" as never }))!;
+        const contents = [spec, styleRow.content];
+        const sources = [specRow, styleRow].map((row) => ({ source: { artifactId: row.artifactId, revisionId: row._id,
+          contentHash: row.contentHash, content: row.content } }));
+        const picture = { contractVersion: 2, service: "image-executor", intent: "create",
+          sources: sources.map(({ source }) => source), references: [], constraints: {},
+          registration: { targets: ["chain-output"] } };
+        // A Prepare that is not final returns to the Manager.
+        const reply = await exchange({ fence: indexed.fence, decision: { reason: "Prepare the sample.", actions: [{
+          ...picture, action: "service", final: false, invocationId: "chain-invocation", callId: "chain-prepare", operation: "prepare",
+          items: [{ itemId: "chain-item", targetId: "chain-sample", input: {
+            imageKind: "style-sample", specification: contents[0], style: contents[1],
+            settings: { mode: "generate", model: "gpt-image-2.5-sunburst", count: 1,
+              canvas: { width: 8, height: 8 }, quality: "high", background: "opaque", format: "png" } } }],
+        }] } });
+        assert.equal(reply.next, "child:image-executor", brief(reply));
+        const graph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml", "utf8")).workflow.graph;
+        const prepared = JSON.parse(runCode(graph.nodes.find((node: any) => node.id === "validate").data.code, { request: reply.request }, 30000).result);
+        await observe("child-image-executor", "chain-prepare-execution", prepared);
+        const back = await exchange({ fence: reply.fence, childResult: { callId: "chain-prepare" } });
+        assert.equal(back.next, "decide", brief(back));
+        const row = (await db.collection("bookletWork").findOne({ productionId: "production", callId: "chain-prepare" }))!;
+        // The Manager's final Generate, beside the carry as the graph sends it: Fake finishes
+        // it at dispatch, so the exchange chains on to store its original.
+        const generate = [{ ...picture, action: "service", final: true, invocationId: "chain-generate-invocation",
+          callId: "chain-generate", operation: "generate",
+          items: [{ itemId: "chain-item", input: { prepared: (row.resultPayload as any).items[0].prepared } }] }];
+        const sent = await call("booklet_exchange_v2", { fence: back.fence }, runToken, limits,
+          { executionReady: "true", reason: "Draw it.", decision: JSON.stringify(generate) });
+        assert.notEqual(sent.isError, true, JSON.stringify(sent));
+        const drawn = sent.structuredContent as any;
+        t.diagnostic(JSON.stringify(drawn.outcomes.map((o: any) => o.action + ":" + o.status)));
+        assert.equal(drawn.refusal, null, brief(drawn));
+        // The decision ran once: one Generate, then the chain without it.
+        assert.deepEqual(drawn.outcomes.map((o: any) => o.action), ["service", "childResult",
+          "chain:save_revision", "chain:quality-reviewer", "chain:record_assessment", "chain:record_acceptance"]);
+        assert.equal(await db.collection("bookletWork").countDocuments({ productionId: "production", service: "image-executor",
+          operation: "generate", targetIds: "chain-output" }), 1);
+      } finally {
+        await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
+      }
+    });
     await t.test("two image checks: one call reviews the picture and its request; a failed request check discards it, at most twice", async () => {
       // Real children with scripted results: a Fake picture would get a Fake review, which always passes.
       await db.collection("bookletProductions").updateOne({ _id: "production" as never },
@@ -649,7 +710,7 @@ test("booklet exchange", async (t) => {
           action: "service", final: true, ...mixedReview, invocationId: "manager-request-check-invocation",
           callId: "manager-request-check", registration: { targets: ["mixed-output"] } }] } });
         assert.equal(sent.refusal?.action, "service", brief(sent));
-        assert.match(sent.refusal.reason, /asks for the request check of a picture itself/);
+        assert.match(sent.refusal.reason, /Only the app asks for the request check of a picture/);
         const outside = await call("booklet_begin_work_v2", { action: "register", fence: sent.fence,
           childRequest: { ...mixedReview, invocationId: "manager-request-check-invocation", callId: "manager-request-check" } });
         assert.equal(outside.isError, true, JSON.stringify(outside));

@@ -143,6 +143,9 @@ export function asksTwoChecks(request: unknown): boolean {
   return isObj(request) && request.service === "quality-reviewer" && isObj(request.constraints) &&
     "checks" in request.constraints && request.constraints.checks !== 1;
 }
+/** The refusal of a review that asks for the app's request check (D15), from either tool. */
+export const twoChecksRefusal =
+  "Only the app asks for the request check of a picture; send the review without constraints.checks.";
 class ProductionMoved extends Error {}
 
 const empty = { context: "", request: "", form: "", waitForm: "", reason: "", code: "", carry: "", result: "" };
@@ -320,7 +323,11 @@ export function bookletExchangeToolV2(deps: {
             if (continued(stored) && depth < 2) {
               // Fake finished a picture at dispatch; store its original, then go on along the chain.
               const callId = stored.request;
-              const next = await exchange({ ...raw, request: JSON.stringify({ childResult: { callId }, fence: stored.fence }) },
+              // The chained exchange carries no decision: this one's was applied above.
+              const carry = { ...raw };
+              delete carry.decision;
+              delete carry.reason;
+              const next = await exchange({ ...carry, request: JSON.stringify({ childResult: { callId }, fence: stored.fence }) },
                 context, depth + 1);
               // The reply lists both steps' outcomes; a resend replays both receipts.
               return { ...next, reply: { ...next.reply, outcomes: [...stored.outcomes, ...next.reply.outcomes] } };
@@ -460,7 +467,7 @@ export function bookletExchangeToolV2(deps: {
         if (guardAction === "quality-reviewer" && asksTwoChecks(childArgs)) {
           // D15: only the app asks for two image checks, so a discard is always the one it counts.
           ({ state, refusal } = refuse(state, name, args, null, {
-            rejected: "The app asks for the request check of a picture itself; send the review without constraints.checks.",
+            rejected: twoChecksRefusal,
           }));
           outcomes.push({ action: name, status: "refused" });
           continue;
@@ -814,7 +821,7 @@ export function bookletExchangeToolV2(deps: {
     executionReady: string | undefined,
   ) {
     const model = managerModel(setting, stored.refusal !== null);
-    const decide = stored.next === decides || stored.next === "decide-strong";
+    const decide = stored.next === decides;
     let reply: ExchangeReply = { ...stored, ...(decide ? { next: model.next } : {}), model: model.model, context: "",
       carry: "", result: "" };
     let attached: { data: Uint8Array; mimeType: string }[] = [];

@@ -41,7 +41,7 @@ import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
 import { exchangeSession } from "./session-db";
-import { asksTwoChecks, bookletExchangeToolV2, type BookletEffectsV2 } from "./exchange-v2";
+import { asksTwoChecks, bookletExchangeToolV2, twoChecksRefusal, type BookletEffectsV2 } from "./exchange-v2";
 
 const count = z.number().int().nonnegative().safe();
 const input = z.strictObject({
@@ -1451,7 +1451,7 @@ export function createBookletMcpToolsV2(
         };
         // D15: only an exchange asks for two image checks, so each discard is one it counted.
         if (!exchangeSession(s.db) && asksTwoChecks(childRequest))
-          throw bookletConflict("Only the app asks for the request check of a picture; register the work without constraints.checks.");
+          throw bookletConflict(twoChecksRefusal);
         const m = await mutation(s, "registerWork", request, fence);
         const receipt = await registerBookletWorkV2(
           s.db,
