@@ -428,6 +428,8 @@ test("booklet exchange", async (t) => {
           presentation: { version: 1, cards: [] }, turn: { version: 1, parts: [{ type: "prose", text: "The story is ready." },
             { type: "question", kind: "text", prompt: "Is the story right?", options: [], freeText: true }] } }] } });
       assert.equal(asked.next, "ask", brief(asked));
+      // The Manager's human node reads only the form: a question carries no context (#64, question k).
+      assert.equal(asked.context, "");
       // The form travels once, in `form`; the outcome names the answer's document.
       const human = { requestId: asked.outcomes[0].result.document.id };
       // Package 0.4.0 stores carry and sends it back after the answer (commitment 1).
@@ -446,6 +448,23 @@ test("booklet exchange", async (t) => {
       assert.equal(answered.next, "decide", brief(answered));
       assert.equal((await production()).checkpoint.humanInteraction.response, "Yes, keep it.");
       assert.ok(JSON.parse(answered.context).checkpoint.humanInteraction.response === "Yes, keep it.");
+    });
+    await t.test("a question over toolResultBytes rolls back before its save (#64, question k)", async () => {
+      const fence = await fenceNow();
+      const before = (await production()).checkpoint;
+      const text = "The story is ready. ".repeat(150);
+      const decision = { reason: "Ask the creator.", actions: [{ action: "request_human", question: "Is the story right?",
+        targets: [], responseContract: { mode: "raw-v1" }, presentation: { version: 1, cards: [] },
+        turn: { version: 1, parts: [{ type: "prose", text }, { type: "question", kind: "text", prompt: "Is the story right?",
+          options: [], freeText: true }] } }] };
+      const small = mcpLimitsSchema.parse({ ...limits, toolResultBytes: 2048 });
+      const paused = (await call("booklet_exchange_v2", { fence, decision }, runToken, small)).structuredContent;
+      assert.equal(paused.next, "pause", brief(paused));
+      assert.equal(paused.code, "reply_too_large");
+      // Nothing is saved: the page never shows a question that cannot be answered.
+      assert.equal(paused.fence, fence);
+      assert.equal(await fenceNow(), fence);
+      assert.deepEqual((await production()).checkpoint, before);
     });
     await t.test("wait needs a registered retry and returns its form; pause pauses", async () => {
       const refused = await exchange({ fence: await fenceNow(), decision: { reason: "Wait.", actions: [{ action: "wait", callId: "call-fail" }] } });
