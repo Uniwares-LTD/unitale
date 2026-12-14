@@ -1754,7 +1754,8 @@ executions and the app's `mcp-tool` records):
 - **Remove, then slim, then parallelise.** Each item below says which it is; removals
   are built first.
 - **A small overshoot of a booklet's usage limits is accepted** in exchange for limit
-  checks that do not block a call ([D21](response-times.md#decisions-accepted),
+  checks that do not block a call. Proposed and not yet confirmed by the owner: the
+  overshoot applies to the cost limit only, and the platform bears it, never the creator ([D21](response-times.md#decisions-accepted),
   [contracts](contracts.md)).
 - **The Manager alone decides what to ask and in which order**, including whether to
   ask about the audience at all
@@ -1763,24 +1764,30 @@ executions and the app's `mcp-tool` records):
   The app does not collect the audience on the start form, and a change to the
   questioning order must never need an app change.
 - **The word-by-word reveal of a new turn stays** (`prose-reveal.ts`).
-- **D17 is reopened for measurement:** about 1 s of every tool node is transport and
+- **A measurement of D17 is planned** (item 11), with the owner's approval of this plan;
+  D17 stays decided until it is measured. About 1 s of every tool node is transport and
   Dify, more than the 0.6 s D17 was costed on.
 - **Context travels with every exchange,** not only at a Run's start, so the Manager
   never fetches it separately. How much of it each turn carries is open (question 2
   below).
 
-**End delay, diagnosed (measured, with the mechanism inferred from the code):**
+**End delay: what is known and what is not.**
 
-- The first stream of a Run is a POST with a 120 s request deadline
-  (`dify.ts:183`), so every Run longer than that is cut and reconnected.
-- A reconnected stream replays the run's events from the start. The worker handles
-  them one at a time, with database writes for each (`dify.ts:339`), so it falls ever
-  further behind: on Continue, node events Dify ran at 15:08:46 were written at
-  15:14:47, after Dify had finished at 15:13:21.
-- The 5 s silence check (`streamTiming.reconnectIdleMs`) never fires, because replayed
-  events keep arriving. The attempt ends only at its deadline; the worker then waits
-  `pollSeconds` (`nextAttemptAt` 15:15:01), reads the ended run and spends about 35 s on
-  the closing trace pass before it records the end (15:15:37).
+- _Measured:_ in both Runs the stream open when Dify finished did not end on the
+  finish. It ran to its 120 s deadline; the worker retried after `pollSeconds`
+  (`nextAttemptAt` 15:03:37 and 15:15:01), read the ended run and spent about 35 s on
+  the closing pass before it recorded the end (15:04:11 and 15:15:37).
+- _Measured:_ node executions were first recorded about 2 minutes after Dify ran
+  them (Continue: `decide` ran at 15:12:30 and was recorded at 15:14:41; `before`
+  15:12:46 → 15:14:48), in a burst that ended at that attempt's deadline.
+- _From the code:_ every stream has the 120 s deadline, a reconnect included, because a
+  reconnect is sent as a converted POST (`dify.ts:183`, `:255-268`). A reconnect asks
+  for the state snapshot (`include_state_snapshot=true`), and the worker handles each
+  event in turn with its database writes (`dify.ts:339`).
+- _Hypothesis, to confirm first:_ the snapshot replays earlier events, the worker falls
+  behind working through them, and replayed events keep the 5 s silence check
+  (`streamTiming.reconnectIdleMs`) from firing. Only the 100 newest events of one
+  attempt were read through diagnostics.
 
 **Work, in order.** Each item is its own commit with its tests. Items 9 and 10 add
 production fields: each updates the [model guide](model.md), its JSON example and both
@@ -1790,8 +1797,12 @@ record, unchanged.
 
 1. **Remove the end delay** (worker, app only). Saves 136–164 s at every stop, pause
    and finish.
-   - A stream that follows a run has no total deadline; it ends on the run's end, on 5 s
-     of silence or on a run-detail read every 5 s, whichever comes first.
+   - First, confirm the mechanism: log each stream attempt (start, end, reason, events
+     received, snapshot or live) and replay a recorded snapshot in a fixture.
+   - Whatever the cause, the worker reads the run's detail every 5 s while it follows a
+     run and ends the stream when the run has ended.
+   - A stream that follows a run has no total deadline; it ends on the run's end or on 5 s
+     of silence, whichever comes first.
    - A reconnect skips node executions already recorded without writing anything;
      replayed events cost no database round trip.
    - The end is recorded and shown before the closing trace pass, which then writes only
@@ -1814,21 +1825,23 @@ record, unchanged.
    path through the first turn) is accepted as the cost. Estimated: about 1.5–2 s per
    Run start.
 5. **Remove waits from the Run start** (worker, app only): write the first stage at
-   once instead of after 250 ms; reuse the account check made moments before; create
-   the Run capability with the job and drop its read-back; read the Dify credential once
-   per process; use a fenced job update instead of the full wallet transaction for a
-   dispatch that reserves no credits. Estimated: 0.5–1 s.
+   once instead of after 250 ms; create the Run capability with the job and drop its
+   read-back; read the Dify credential once per process. Gated on question 1, because
+   they drop a suspension check at dispatch: reuse the account check made moments
+   before, and use a fenced job update instead of the full wallet transaction for a
+   dispatch that reserves no credits. Estimate: 0.5–1 s.
 6. **Remove delivery hops to the page:** the booklet signal fires when the exchange
    commits, not after its reply; a long poll that wakes returns the conversation itself;
    a read already in flight is repeated when a newer stamp arrives during it.
    Estimated: 0.5–1.5 s per round.
 7. **Remove Dify nodes left in 0.4.0:** pass the child's output to the next exchange
-   through a variable aggregator, so the exchange does not wait for the worker's record
-   (at least 0.3 s per child step); move `finish`'s formatting into the exchange's reply
+   through a variable aggregator as a hint only: the exchange may then skip its wait
+   when the worker has recorded the same execution, and a result is still trusted only
+   through its observed execution (commitment 4, R10); estimate at least 0.3 s per child
+   step; move `finish`'s formatting into the exchange's reply
    (0.19 s per Run); merge the Quality Reviewer's `pack-picture`, `pack-asked` and `join`
-   into one code node (0.19 s per two-check review); record a passing review's
-   acceptance in the review's exchange, without a second exchange (about 1.7 s per
-   reviewed step). Each keeps checkpoint 4 and 6's tests and the 500-execution limit.
+   into one code node (0.19 s per two-check review). A passing review's acceptance is
+   already recorded in the review's exchange (commitment 2). Each keeps checkpoint 4 and 6's tests and the 500-execution limit.
 8. **Slim the exchange's transaction to its writes.** Reads run in parallel before the
    transaction opens, outside the session, because a session cannot run operations in
    parallel. The transaction then holds only the writes: one production update under the
@@ -2000,18 +2013,18 @@ The booklet model is unaffected by the fixes after checkpoint 7: they changed no
 field or index, so the model guide, its JSON example and both diagrams stand
 (`npm run docs:booklet-model` regenerates them unchanged).
 
-| Checkpoint                     | State                                            | Evidence                                                                       | Remaining                                                                                                                 |
-| ------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| 0 Probe                        | Done                                             | PR #130, reviewed head `82317ab`                                               | None                                                                                                                      |
-| 1 Measurement                  | Done                                             | PR #131, reviewed head `7553262`                                               | Staging figures at stage 1                                                                                                |
-| 2a Worker                      | Done, ships at one job                           | PR #132, reviewed head `69476af`                                               | The owner sets `runs.workerConcurrency` to 3 at the sitting                                                               |
-| 2b Question, finish and page   | Done                                             | PR #133, reviewed head `bc43f59`                                               | Staging figures at stage 1                                                                                                |
-| 3 Exchange                     | Done                                             | PR #134, reviewed head `6283079`                                               | Staging time per exchange and the reply sizes, at stage 1                                                                 |
-| 4 Manager package 0.4.0        | Done, ships with the Strong model                | PR #135, reviewed head `e988b3c`                                               | The real loop first runs at stage 2; see the [shipped strong model view](#shipped-strong-model-view)                      |
-| 6 Image checks                 | Done                                             | PR #136, head `6b30448`                                                        | The real Dify join first runs at stage 1 or 2b; two checks need `imageChecks` 2                                           |
-| 7 Page experience, long waits  | Done                                             | PR #137, head `3097d8f`; extra round and full review at `fed70d8`              | None: the owner's extra review round and a full review (2026-12-14) found nothing blocking                                |
-| Fixes after checkpoint 7       | Done                                             | Commits `3a8f45b` to `053268a`                                                 | None                                                                                                                      |
-| Fix release (a, d, f, i, k, l) | Done, not yet released                           | Branch `task/64-fix-release`                                                   | Review, then a PR into `main` and a new promotion to `_staging`                                                           |
-| 5 Release, stage 1, stage 2    | Released to `_staging`, blocked on its migration | #138 merged as `7bbcd50`; promotion #139 as `162b3af`; Release run 49272038744 | The owner prepares and applies the plan for `booklets:0007-responsiveness`, then the `release` job is rerun; then stage 1 |
-| 8 Acceptance and documentation | Not started                                      | The [checkpoint](#8-acceptance-and-documentation-stage-3)                      | After stage 2                                                                                                             |
-| 9 Remove, then slim            | Planned (owner, 2026-12-14)                      | The [checkpoint](#9-remove-then-slim-owner-review-2026-12-14)                  | Item 1 (end delay) first, app only; the owner answers its three questions before items 3 (access part), 4, 8 and 10       |
+| Checkpoint                     | State                              | Evidence                                                                                                                        | Remaining                                                                                                                                                                                   |
+| ------------------------------ | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 Probe                        | Done                               | PR #130, reviewed head `82317ab`                                                                                                | None                                                                                                                                                                                        |
+| 1 Measurement                  | Done                               | PR #131, reviewed head `7553262`                                                                                                | Staging figures at stage 1                                                                                                                                                                  |
+| 2a Worker                      | Done, ships at one job             | PR #132, reviewed head `69476af`                                                                                                | The owner sets `runs.workerConcurrency` to 3 at the sitting                                                                                                                                 |
+| 2b Question, finish and page   | Done                               | PR #133, reviewed head `bc43f59`                                                                                                | Staging figures at stage 1                                                                                                                                                                  |
+| 3 Exchange                     | Done                               | PR #134, reviewed head `6283079`                                                                                                | Staging time per exchange and the reply sizes, at stage 1                                                                                                                                   |
+| 4 Manager package 0.4.0        | Done, ships with the Strong model  | PR #135, reviewed head `e988b3c`                                                                                                | The real loop first runs at stage 2; see the [shipped strong model view](#shipped-strong-model-view)                                                                                        |
+| 6 Image checks                 | Done                               | PR #136, head `6b30448`                                                                                                         | The real Dify join first runs at stage 1 or 2b; two checks need `imageChecks` 2                                                                                                             |
+| 7 Page experience, long waits  | Done                               | PR #137, head `3097d8f`; extra round and full review at `fed70d8`                                                               | None: the owner's extra review round and a full review (2026-12-14) found nothing blocking                                                                                                  |
+| Fixes after checkpoint 7       | Done                               | Commits `3a8f45b` to `053268a`                                                                                                  | None                                                                                                                                                                                        |
+| Fix release (a, d, f, i, k, l) | Done, not yet released             | Branch `task/64-fix-release`                                                                                                    | Review, then a PR into `main` and a new promotion to `_staging`                                                                                                                             |
+| 5 Release, stage 1, stage 2    | Released; stage 1 halted at step 2 | Fix release #141 as `ff1c3fa`; promotion #142 as `2f029e7`; Release run 49294451224 (attempt 2, after 0007 was applied by hand) | Revision 29's Runs stop at `step_budget` and are recorded `failed`, as before this release; the owner chooses option A (go on) or B (fix the recording first). Evidence in `output/stage1/` |
+| 8 Acceptance and documentation | Not started                        | The [checkpoint](#8-acceptance-and-documentation-stage-3)                                                                       | After stage 2                                                                                                                                                                               |
+| 9 Remove, then slim            | Planned (owner, 2026-12-14)        | The [checkpoint](#9-remove-then-slim-owner-review-2026-12-14)                                                                   | Item 1 (end delay) first, app only; the owner answers its three questions before items 3 (access part), 4, 8 and 10                                                                         |
