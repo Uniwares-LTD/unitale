@@ -19,27 +19,26 @@ Status for #64:
   booklet action is stopped for passing one. Only the guards against stuck work stop a
   Run: D19's two step limits, kept at 5 and 3 minutes and changeable in Administration,
   and Dify's own Run limits.
-- **Built so far:** the per-call timing records, the transport probe, and the
-  [loop probe](#loop-probe-2026-12-12) with the staging Dify scripts in `scripts/dify/`.
-  Checkpoint 1 adds round timing (R9, S10, S11): the book page times each
-  conversation round and reports it in the background, the AI worker summarizes it from
-  the app's records, and the diagnostics capability `responsiveness.report` and a
-  daily `responsiveness-daily` runtime record report it. The page reports with a
-  `keepalive` fetch, not `navigator.sendBeacon`, because a beacon cannot carry the
-  CSRF header every app write requires. The report counts against the same per-account
-  write limit as replies (30 a minute by default); one report per round keeps it well
-  inside.
-  Checkpoint 2a changes the AI worker: it follows up to `runs.workerConcurrency` jobs
-  at once (1 to 3, shipped as 1), wakes for new jobs from a change stream with the 2 s
-  poll kept as the fallback, and reconnects at once (at most once a second) when a
-  stream that followed the Run ends while it still runs; a stream that ended within
-  2 s waits 2 s. A reconnect skips a pause whose form the app
-  already answered, a silent reconnected stream reads the run detail after 5 s and
-  ends when the Run has ended (the 84 s finding), and after the finish it stops
-  reading once 2 s pass without an event. Questions' forms are stored when the
-  question arrives, stage events are written in batches of up to 250 ms, the trace
-  pass skips node executions whose outcome is already recorded, and a shutdown
-  aborts open streams and releases their jobs to the next worker at once.
+- **Built so far** (checkpoints 0-7 are on the consolidated branch; the staging release
+  and its measurements are not done, see the
+  [plan's status](responsiveness-plan.md#status-and-resume)):
+  - **Measurement:** per-call timing records, the transport probe, the
+    [loop probe](#loop-probe-2026-12-12) and the staging Dify scripts in `scripts/dify/`.
+    The book page times each conversation round and reports it in the background (R9,
+    S10, S11); `responsiveness.report` and the daily `responsiveness-daily` record
+    summarize it ([diagnostics API](../../diagnostics-api.md)).
+  - **AI worker:** follows up to `runs.workerConcurrency` jobs (1 to 3, shipped as 1),
+    wakes on new work and on due times, and reconnects at once when a followed stream
+    ends; see [architecture](../../architecture.md#stripe-delivery-and-maintenance).
+  - **Page:** questions and finishes shown from their record, a long poll for updates,
+    the step line, the long-wait line, the pause messages and the question stepper; see
+    the plan's [checkpoints 2b, 4 and 7](responsiveness-plan.md#2b-question-finish-and-page-delivery).
+  - **Exchange and Manager package 0.4.0:** one app call per Manager turn, the
+    `manager-model` setting (shipped as Strong) and the `imageChecks` setting; see
+    [MCP guidance](../../mcp.md#booklet-exchange-64) and the
+    [workflow package](workflow-package/README.md).
+  - **Stopped steps:** limits, records, retry cap and breaker; see
+    [stopped steps](../../runs.md#stopped-steps).
 
 ## Outcome
 
@@ -542,6 +541,11 @@ inside a Run resumes in 2.48 s (8.83 s worst timed answer) instead of 0.3 s.
 | Conversation round that starts a Run    | 4.1 s            | about 4.5 s            | 4.1 s / 5 s (accepted) |
 | Text step, review passes                | 5.3 s            | about 7.4 s            | 5.5 s / 8 s            |
 | Image step, one check, Prepare included | 6.4 s            | about 9.5 s            | 6.5 s / 10 s           |
+
+The table uses the 1 s decision of a faster model. The setting ships as Strong, with a
+measured 2.1 s decision, which adds 1.1 s to each row; the plan's
+[shipped strong model view](responsiveness-plan.md#shipped-strong-model-view) gives
+those figures and the worst-case targets they miss.
 
 The typical targets of rows 2-4 are missed; the question resume alone puts the
 answer-inside-a-Run round over its worst time. Removing every loop node of that round

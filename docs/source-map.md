@@ -110,7 +110,14 @@ and the adapter; the table does not require unrelated suites for every task.
   questions asked together, with the preview Manager started with
   `UNITALE_CHAT_BATCHED=1`; `booklet-waits-browser.js` checks the step line, the
   long-wait line and the pause messages. The checkpoint 10 form and panel
-  scripts are historical. `npm run test:booklet-modules` runs the
+  scripts are historical. Run the browser scripts in this order, in one named
+  session: `booklet-conversation-browser.js` first, then `booklet-new-version-credits.js`
+  and `booklet-conversation-matrix.js` on its finished book, then `booklet-stepper-browser.js`
+  (preview Manager restarted with `UNITALE_CHAT_BATCHED=1`), and `booklet-waits-browser.js`
+  last: it leaves its `page.route` patches on the session, so run it last or reopen the
+  session. The fixture allows only so many live jobs (5 was observed): restart the
+  fixture after about four books. Load `output/playwright/runs-state.json` first and run
+  the account suites before the fixture starts, never beside it. `npm run test:booklet-modules` runs the
   module-disabled test in `tests/booklet-modules` with Node module mocking.
   `npm run test:booklet-repositories` and `npm run test:booklet-lifecycle-media` verify disposable-database behavior.
   `src/lib/server/booklets/mcp-tools.ts` owns the private v1 catalog and
@@ -147,10 +154,14 @@ and the adapter; the table does not require unrelated suites for every task.
   `guard-v2.ts`, the port of revision 29's `guard` node (differential test
   `tests/booklet-compat/guard-differential.test.ts` against the frozen
   `tests/booklet-compat/fixtures/manager-rev29.yaml`). The Manager-model setting is
-  `manager-model.ts`, with its admin card `src/project/booklets/manager-model-card.tsx`.
+  `manager-model.ts`, with its admin card `src/project/booklets/manager-model-card.tsx`;
+  that card and `ai-modes-card.tsx` share the radio-card class and recorded-time format
+  in `src/project/booklets/admin-choice.ts`.
   Stopped steps (#64, checkpoint 7) are `step-limits.ts` (limits, stop, late results,
   breaker, records), `step-retries.ts` (the capped retry) and `abandoned-calls.ts` (the
-  console lookup), tested by `tests/accounts/booklet-step-limits.test.ts`. The book
+  console lookup), tested by `tests/accounts/booklet-step-limits.test.ts`. The account suites share
+  `sha`, `uuidOf`, `pack` and `suiteFixture` from `tests/accounts/booklet-test-helpers.ts`,
+  a non-test module. The book
   page's step line, stages and pause messages come from `page-state.ts`,
   `src/project/booklets/page-progress.ts` and `conversation/page-messages.ts`, tested by
   `tests/booklet-page-progress.test.ts`.

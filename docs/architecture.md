@@ -343,20 +343,15 @@ See [payments](payments.md) for configuration, tests and external acceptance.
 The separate `ai-worker` service handles generation and recovery using the same
 image and runtime settings. It follows up to `runs.workerConcurrency` jobs at once
 (1 to 3), wakes for new or released jobs from a MongoDB change stream on `aiJobs`
-with a 2 s poll as the fallback, and on SIGTERM aborts its open provider streams and
+with a 2 s poll as the fallback (a due time a job sets up to 5 minutes ahead wakes an
+idle slot when it comes, not on the next poll), and on SIGTERM aborts its open provider streams and
 releases their leases, so the next worker continues at once; recovery never re-posts.
 A shutdown that lands while a Run is being started, before Dify names the Run, leaves
 that job for operator review with its credits held, as any lost start reply does. Live Stripe activation and all actual Play billing remain unverified.
 
-While it follows a booklet Run, the worker checks every second whether a specialist
-step has passed its limit (`runs.imageStepSeconds` for a picture's Generate,
-`runs.otherStepSeconds` otherwise; read live from the settings). The limit counts from
-Dify's node start, stored on the work row, so a restart keeps the timer. At the limit
-the booklet domain fails the work row and marks the job `stopReason: "step-limit"` in
-one transaction, then the worker stops the Dify Run and reads it, so it settles as
-cancelled. A later result of that call is refused. Maintenance looks up the abandoned
-call once a minute and caps and holds its retries; see
-[stopped steps](runs.md#stopped-steps).
+While it follows a booklet Run, the worker stops a specialist step that passes its
+administrator-set limit, and the Run settles as cancelled. The limits, the records, the
+retry cap and the abandoned-call lookup are in [stopped steps](runs.md#stopped-steps).
 
 ## UI and appearance
 

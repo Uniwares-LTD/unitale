@@ -216,8 +216,15 @@ change applies to Runs that are already going, without a release:
 A cleared number field is saved as 0, which means off. Dify ends a workflow run itself
 after 1,200 s on staging, so a limit above that has no effect there.
 
-At the limit the worker marks the step's work row failed with `stop` and the job with
-`stopReason: "step-limit"`, then asks Dify to stop the Run. The Run settles as
+The worker checks every second while it holds the stream open, and once more when a
+followed stream ends in under a second with the Run still going, so a short stream is
+timed too; a Run that finished is settled as it ended, with no stop after its finish.
+The limit counts from Dify's node start, stored on the work row, so a restart keeps the
+timer. At the limit the worker marks the step's work row failed with `stop` (only the
+stop's fields are written, so a concurrent write to another field of the row stays) and
+the job with `stopReason: "step-limit"`, then asks Dify to stop the Run. The worker
+aborts the stream whenever the stop committed, even if the follow-up read of the stop
+signals failed; maintenance reads them again on its next cycle. The Run settles as
 cancelled, and nothing is charged for it. The creator sees "This step took too long" and
 Continue; a later result of the stopped call is refused and recorded as
 `booklet-late-result-refused`. The step is retried on Continue only while its retry
@@ -226,7 +233,9 @@ the allowance is the policy's "Paid image actions", 0 by default, so as shipped 
 stopped picture is not retried; set it to 1 in Administration → Booklets → retry
 defaults to retry it once. It applies to booklets created afterwards. Once a minute the
 worker looks up each abandoned call in Dify's console and records how it ended
-(`booklet-abandoned-call`), until the call ends or 65 minutes after its start.
+(`booklet-abandoned-call`), until the call ends or 65 minutes after its start. One
+cycle's console requests share a 10 s budget; the first stop of a cycle always
+finishes, and the stops left wait for the next minute.
 
 `responsiveness.report` and the daily record count the stops (see the
 [Diagnostics API](diagnostics-api.md#capabilities)). Read them with this table:
