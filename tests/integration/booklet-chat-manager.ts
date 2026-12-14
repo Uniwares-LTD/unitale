@@ -626,6 +626,9 @@ async function tick(db: Db, selected?: AiJob) {
           status: "dispatching",
           updatedAt: now,
         },
+        // The fields the book page's step line reads from a real work row
+        // (#64, checkpoint 7); without them the conversation read fails.
+        $setOnInsert: { operation: "generate", targetIds: [] },
       },
       { upsert: true },
     );
