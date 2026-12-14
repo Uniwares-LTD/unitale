@@ -934,6 +934,62 @@ test("booklet exchange", async (t) => {
       assert.notEqual(twice.isError, true, JSON.stringify(twice).slice(0, 500));
       assert.equal(twice.structuredContent.code, "reply_too_large");
     });
+    await t.test("a dispatch whose reply is over the limit commits nothing, and Continue dispatches it once", async () => {
+      await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
+      // Earlier tests locked the story; this one writes it again, then restores the lock.
+      const locks = (await production()).stageLocks;
+      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { "stageLocks.story": null } });
+      const fence = await fenceNow();
+      // A long instruction: the child reply, which carries no context, is about 4 KB.
+      const long = { ...write("call-oversize", true), items: [{ itemId: "item-1", targetId: "book-subject",
+        input: { instruction: "Write the story. ".repeat(200) } }] };
+      const decision = { reason: "Write.", actions: [long] };
+      const small = mcpLimitsSchema.parse({ ...limits, toolResultBytes: 2048 });
+      const before = (await production()).checkpoint;
+      const paused = (await call("booklet_exchange_v2", { fence, decision }, runToken, small)).structuredContent;
+      assert.equal(paused.next, "pause", brief(paused));
+      assert.equal(paused.code, "reply_too_large");
+      // Its size is known before the commit, so nothing is committed: no work row, no
+      // pending call and the same fence. Once committed, the row would wait in dispatching
+      // for a child Dify never ran, and a new Run could neither dispatch nor replace it.
+      assert.equal(paused.fence, fence);
+      assert.equal(await fenceNow(), fence);
+      assert.equal(await db.collection("bookletWork").countDocuments({ callId: "call-oversize" }), 0);
+      assert.deepEqual((await production()).checkpoint, before);
+      // Continue: a new Run of the same booklet, under the owner's raised limits.
+      const nextToken = "y".repeat(43);
+      const job = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run" }))!;
+      await db.collection("aiJobs").insertOne({ ...job, _id: "run-continued", runId: "native-run-continued" } as never);
+      await db.collection("runCapabilities").insertOne({ _id: sha(nextToken) as never, uid: "owner", jobId: "run-continued",
+        clientId: "fixture", operations: bookletMcpToolsV2.map((tool) => tool.name), expiresAt: new Date(Date.now() + 300000) });
+      await db.collection("consumptionWorkflows").updateOne({ _id: "flow" as never }, { $set: { jobId: "run-continued" } });
+      try {
+        const resume = async (request: unknown) => {
+          const result = await call("booklet_exchange_v2", request, nextToken);
+          assert.notEqual(result.isError, true, JSON.stringify(result));
+          return result.structuredContent;
+        };
+        const first = await resume({});
+        assert.equal(first.next, "decide", brief(first));
+        // The Manager sends the same step again: it is registered and dispatched once, in this Run.
+        const request = { fence: first.fence, decision };
+        const sent = await resume(request);
+        assert.equal(sent.next, "child:manuscript", brief(sent));
+        assert.equal(JSON.parse(sent.request).callId, "call-oversize");
+        const rows = await db.collection("bookletWork").find({ productionId: "production", callId: "call-oversize" }).toArray();
+        assert.deepEqual(rows.map((row) => [row.status, row.runId]), [["dispatching", "run-continued"]]);
+        assert.equal((await production()).checkpoint.pending.callId, "call-oversize");
+        // A resend replays the reply and authorizes nothing again.
+        assert.deepEqual(await resume(request), sent);
+        assert.deepEqual(await db.collection("bookletWork").find({ callId: "call-oversize" }).toArray(), rows);
+      } finally {
+        await db.collection("consumptionWorkflows").updateOne({ _id: "flow" as never }, { $set: { jobId: "run" } });
+        await db.collection("runCapabilities").deleteOne({ _id: sha(nextToken) as never });
+        await db.collection("aiJobs").deleteOne({ _id: "run-continued" as never });
+        await db.collection("bookletWork").deleteMany({ productionId: "production", callId: "call-oversize" });
+        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { stageLocks: locks } });
+      }
+    });
     await t.test("an error inside the app rolls back and still replies with a next", async () => {
       const fence = await fenceNow();
       const admin = client.db("admin");

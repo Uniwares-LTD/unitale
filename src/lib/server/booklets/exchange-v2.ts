@@ -147,6 +147,21 @@ export function asksTwoChecks(request: unknown): boolean {
 export const twoChecksRefusal =
   "Only the app asks for the request check of a picture; send the request without constraints.checks.";
 class ProductionMoved extends Error {}
+/** A dispatch whose reply would be over the limit: the exchange rolls back, so nothing is dispatched. */
+class ReplyTooLarge extends Error {}
+/** An image block's bytes in the result: base64, plus its framing. */
+const pictureBytes = (bytes: number) => 4 * Math.ceil(bytes / 3) + 64;
+/** Why a reply with these images does not fit the call's limits, or null when it does. */
+function overLimit(reply: ExchangeReply, pictures: number, context: ToolContext): string | null {
+  const limit = context.limits?.toolResultBytes;
+  if (!limit) return null;
+  const text = Buffer.byteLength(JSON.stringify(reply));
+  // The response carries the structured content twice, plus about 1 KiB of protocol.
+  const response = context.limits?.responseBytes ?? Infinity;
+  if (text + pictures <= limit && 2 * text + pictures + 1024 <= response) return null;
+  return "This booklet step's reply (" + (text + pictures) + " bytes) exceeds the MCP tool result or response limit (" +
+    limit + " and " + response + " bytes). Raise the limits in Administration, then continue the booklet.";
+}
 
 const empty = { context: "", request: "", form: "", waitForm: "", reason: "", code: "", carry: "", result: "" };
 /** Revision 29's `pause` node outcome. */
@@ -187,18 +202,20 @@ export function bookletExchangeToolV2(deps: {
       } catch (error) {
         // Dify does not see MCP errors: an unexpected failure rolls back and pauses.
         // Only the error class and code: messages can hold stored values.
-        console.error("booklet exchange failed", {
-          name: error instanceof Error ? error.name : typeof error,
-          code: (error as { code?: unknown } | null)?.code ?? null,
-        });
+        if (!(error instanceof ReplyTooLarge))
+          console.error("booklet exchange failed", {
+            name: error instanceof Error ? error.name : typeof error,
+            code: (error as { code?: unknown } | null)?.code ?? null,
+          });
         const reason = error instanceof AppError || error instanceof ZodError ? refusalReason(error, raw) : "";
         // The rollback left the fence where it was; the reply carries it (commitment 1).
         const target = context.ownedRun?.run?.target;
         const current = target ? await deps.getDb().collection("bookletProductions").findOne(
           { _id: target.id as never, ownerId: context.ownedRun!.uid },
           { projection: { version: 1, fenceCounter: 1 } }).catch(() => null) : null;
-        reply = pauseReply("The app could not complete this booklet step" + (reason ? ": " + reason : ".") +
-          " Continue the booklet to try again.", "app_error",
+        reply = pauseReply(error instanceof ReplyTooLarge ? error.message
+          : "The app could not complete this booklet step" + (reason ? ": " + reason : ".") + " Continue the booklet to try again.",
+          error instanceof ReplyTooLarge ? "reply_too_large" : "app_error",
           typeof current?.version === "number" ? current.version : null,
           typeof current?.fenceCounter === "number" ? current.fenceCounter : null);
       }
@@ -211,18 +228,8 @@ export function bookletExchangeToolV2(deps: {
 
   /** Keep the reply and its images inside the tool result limit, or pause saying why. */
   function fit(reply: ExchangeReply, attached: { data: Uint8Array }[], context: ToolContext): ExchangeReply {
-    const limit = context.limits?.toolResultBytes;
-    if (!limit) return reply;
-    const text = Buffer.byteLength(JSON.stringify(reply));
-    const pictures = attached.reduce((sum, image) => sum + 4 * Math.ceil(image.data.byteLength / 3) + 64, 0);
-    // The response carries the structured content twice, plus about 1 KiB of protocol.
-    const response = context.limits?.responseBytes ?? Infinity;
-    if (text + pictures <= limit && 2 * text + pictures + 1024 <= response) return reply;
-    return pauseReply(
-      "This booklet step's reply (" + (text + pictures) + " bytes) exceeds the MCP tool result or response limit (" +
-        limit + " and " + response + " bytes). Raise the limits in Administration, then continue the booklet.",
-      "reply_too_large", reply.version, reply.fence,
-    );
+    const over = overLimit(reply, attached.reduce((sum, image) => sum + pictureBytes(image.data.byteLength), 0), context);
+    return over ? pauseReply(over, "reply_too_large", reply.version, reply.fence) : reply;
   }
 
   async function exchange(raw: Record<string, unknown>, context: ToolContext, depth = 0): Promise<{
@@ -811,6 +818,17 @@ export function bookletExchangeToolV2(deps: {
         outcomes: JSON.parse(JSON.stringify(outcomes)), refusal, request: reply.request ?? "", form: reply.form ?? "", waitForm: reply.waitForm ?? "",
         reason: reply.reason ?? "", code: reply.code ?? "",
       };
+      if (result.next.startsWith("child:")) {
+        // A dispatch's reply is known before the commit, its originals by their stored bytes.
+        // One over the limit rolls back: no paid call is left waiting for a child the Manager
+        // never runs, and the step can be sent again after Continue.
+        const references = bookletReferencesV2Schema.safeParse((safeJson(result.request) as Obj | undefined)?.references ?? []);
+        const pictures = references.success ? references.data.reduce((sum, ref) => sum + pictureBytes(ref.bytes), 0) : 0;
+        const over = overLimit({ ...result, model: "strong", context: "", result: "",
+          carry: JSON.stringify({ childResult: { callId: String((safeJson(result.request) as Obj | undefined)?.callId ?? "") },
+            fence: result.fence }) }, pictures, context);
+        if (over) throw new ReplyTooLarge(over);
+      }
       await receipts.insertOne({ _id: key, ownerId: actor.uid, productionId: p._id, inputHash, result,
         scope: "exchange-v2:" + p._id, key: String(request.fence ?? "first") + ":" + authorized._id, createdAt: new Date() } as never);
       return done(result);
