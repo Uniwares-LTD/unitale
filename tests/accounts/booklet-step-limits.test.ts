@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { MongoClient, type Db } from "mongodb";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
+import { sha as hash, uuidOf } from "./booklet-test-helpers";
 import {
   aiJobs,
   claimAiJob,
@@ -46,12 +47,6 @@ const actor = { uid, authTime: Math.floor(Date.now() / 1000) };
 const productionId = "a".repeat(64);
 const workflowId = "00000000-0000-4000-8000-000000000003";
 const taskId = "00000000-0000-4000-8000-000000000002";
-const hash = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
-const uuidOf = (value: string) => {
-  const h = hash(value);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
-};
 const limits = {
   imageStepSeconds: 300,
   otherStepSeconds: 180,

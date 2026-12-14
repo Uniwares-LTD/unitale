@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Exchange replies and stored records are read as untyped JSON. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { MongoClient, type CommandStartedEvent } from "mongodb";
@@ -26,6 +26,7 @@ import { checkBookletSteps } from "../../src/lib/server/booklets/step-limits";
 import { bootstrapSettings } from "../../src/lib/server/settings";
 import type { AiJob } from "../../src/lib/server/ai/jobs";
 import { runCode } from "../booklet-compat/guard-compare";
+import { pack, sha, suiteFixture } from "./booklet-test-helpers";
 import example from "../../docs/features/booklet-generation/model-document-example.json";
 
 // The booklet exchange (#64, checkpoint 3): one Manager turn in one call and one
@@ -34,24 +35,6 @@ import example from "../../docs/features/booklet-generation/model-document-examp
 
 const serviceToken = "s".repeat(43);
 const runToken = "x".repeat(43);
-const sha = (b: string) => createHash("sha256").update(b).digest("hex");
-
-function pack(role: string, request: string, response: unknown) {
-  const graph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/" + role + "/workflow.yaml", "utf8")).workflow.graph;
-  return JSON.parse(runCode(graph.nodes.find((node: any) => node.id === "pack").data.code, { request, response }, 30000).result);
-}
-
-function suiteFixture(managerWorkflowId: string) {
-  const exported = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/manager/workflow.yaml", "utf8"));
-  const graph = exported.workflow.graph as { nodes: { id: string; data: Record<string, unknown> }[] };
-  const children = Object.fromEntries(graph.nodes.filter((node) => node.id.startsWith("child-") && node.data.provider_type === "workflow").map((node) => {
-    node.data.provider_id = "configured-" + node.id;
-    return [node.id.slice(6), { appId: randomUUID(), workflowId: randomUUID(), providerId: node.data.provider_id, toolName: node.data.tool_name }];
-  }));
-  const manifest = JSON.parse(readFileSync("docs/features/booklet-generation/workflow-package/manifest.json", "utf8"));
-  return { suite: { managerWorkflowId, children,
-    providerPackages: manifest.requiredPlugins.map((plugin: { installedPackageIdentifier: string }) => plugin.installedPackageIdentifier) as string[] }, graph };
-}
 
 test("booklet exchange", async (t) => {
   const mongo = await MongoMemoryReplSet.create({

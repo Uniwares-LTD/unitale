@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -12,21 +12,8 @@ import { Binary } from "mongodb";
 import sharp from "sharp";
 import { readTurn } from "../../src/project/booklets/turn-contract";
 import { bookletApplication } from "../../src/lib/server/booklets/application";
+import { sha, suiteFixture } from "./booklet-test-helpers";
 
-function suiteFixture() {
-  const exported = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/manager/workflow.yaml", "utf8"));
-  const graph = exported.workflow.graph as { nodes: { id: string; data: Record<string, unknown> }[] };
-  const workflowId = randomUUID();
-  const children = Object.fromEntries(graph.nodes.filter((node) => node.id.startsWith("child-") && node.data.provider_type === "workflow").map((node) => {
-    node.data.provider_id = "configured-" + node.id;
-    return [node.id.slice(6), { appId: randomUUID(), workflowId: randomUUID(), providerId: node.data.provider_id, toolName: node.data.tool_name }];
-  }));
-  const manifest = JSON.parse(readFileSync("docs/features/booklet-generation/workflow-package/manifest.json", "utf8"));
-  const suite = { managerWorkflowId: workflowId, children,
-    providerPackages: manifest.requiredPlugins.map((plugin: { installedPackageIdentifier: string }) => plugin.installedPackageIdentifier) as string[],
-  };
-  return { suite, workflowId, graph };
-}
 test("the Manager registers with no browser inputs, as booklet Runs send none", () => {
   const { graph } = suiteFixture();
   const inspected = inspectDifyWorkflow(graph, "raw-v1");
@@ -143,8 +130,6 @@ function refused(run: () => unknown, expected: RegExp) {
 
 const serviceToken = "s".repeat(43),
   runToken = "r".repeat(43);
-const sha = (b: Buffer | string) =>
-  createHash("sha256").update(b).digest("hex");
 // Isolated actual Code functions, not a Dify execution engine.
 function runNativeCode(role: string, id: string, args: Record<string, unknown>) {
   const python = process.env.BOOKLET_PYTHON ?? (existsSync("output/tooling/python312/python.exe")

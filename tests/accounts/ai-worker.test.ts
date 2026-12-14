@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { MongoClient, type Db } from "mongodb";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
+import { uuidOf } from "./booklet-test-helpers";
 import {
   aiJobs,
   claimAiJob,
@@ -69,11 +69,6 @@ const runRequest = {
 };
 const workflowId = "00000000-0000-4000-8000-000000000003";
 const taskId = "00000000-0000-4000-8000-000000000002";
-/** A UUID derived from a job, so every job has its own Run. */
-const uuidOf = (value: string) => {
-  const h = createHash("sha256").update(value).digest("hex");
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
-};
 const execution = (runId: string, status: ProviderExecution["status"]) => ({
   runId,
   workflowId,
