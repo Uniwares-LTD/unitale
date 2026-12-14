@@ -331,7 +331,9 @@ test("variable AI settlement is atomic, capped, replay-safe and compatible with 
         assert.ok(claimed);
         await providerForJob(job).start(
           { user: "unused", inputs: {} },
-          (event) => persistAiEvent(db, claimed, event, now),
+          async (event) => {
+            await persistAiEvent(db, claimed, event, now);
+          },
         );
         await settleAiJob(
           db,

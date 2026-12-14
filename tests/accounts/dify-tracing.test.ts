@@ -88,6 +88,8 @@ test("private terminal observations retain retry/exception rows and reject overs
       outputs_truncated: i === 1,
       inputs: { credential: "must-not-observe" },
       error: "private failure",
+      // Dify's start time passes through, so a restarted worker restores it (#64).
+      created_at: 1_900_000_000 + i,
     }));
     const events = await tracingForRun(job, async () => ({ data: rows }), true);
     assert.equal(events.length, 3);
@@ -105,6 +107,7 @@ test("private terminal observations retain retry/exception rows and reject overs
       throw new Error("Expected private observation");
     assert.equal(second.node.retryIndex, 2);
     assert.equal(second.node.outputsTruncated, true);
+    assert.equal(second.node.startedAt?.getTime(), 1_900_000_001_000);
     assert(!JSON.stringify(events).includes("must-not-observe"));
     const partial = nodeObservation(runId, {
       id: "one",
@@ -113,6 +116,7 @@ test("private terminal observations retain retry/exception rows and reject overs
     });
     assert.equal(partial.outputs, null);
     assert.equal(partial.outputsTruncated, null);
+    assert.equal(partial.startedAt, undefined);
     assert.throws(
       () =>
         nodeObservation(runId, {

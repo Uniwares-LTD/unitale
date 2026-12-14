@@ -341,7 +341,17 @@ notifications, polls overdue orders and settles due credit expiry/holds. Runtime
 logging is allowlisted and advisory; financial/order writes remain mandatory.
 See [payments](payments.md) for configuration, tests and external acceptance.
 The separate `ai-worker` service handles generation and recovery using the same
-image and runtime settings. Live Stripe activation and all actual Play billing remain unverified.
+image and runtime settings. It follows up to `runs.workerConcurrency` jobs at once
+(1 to 3), wakes for new or released jobs from a MongoDB change stream on `aiJobs`
+with a 2 s poll as the fallback (a due time a job sets up to 5 minutes ahead wakes an
+idle slot when it comes, not on the next poll), and on SIGTERM aborts its open provider streams and
+releases their leases, so the next worker continues at once; recovery never re-posts.
+A shutdown that lands while a Run is being started, before Dify names the Run, leaves
+that job for operator review with its credits held, as any lost start reply does. Live Stripe activation and all actual Play billing remain unverified.
+
+While it follows a booklet Run, the worker stops a specialist step that passes its
+administrator-set limit, and the Run settles as cancelled. The limits, the records, the
+retry cap and the abandoned-call lookup are in [stopped steps](runs.md#stopped-steps).
 
 ## UI and appearance
 
@@ -394,7 +404,9 @@ logical Run IDs, linked predecessors and provider run/task IDs. `runEvents`,
 `runDecisions`, `runResults` and `runAssets` hold normalized progress, server-only
 form tokens/intent, safe outputs and private bytes/references. Queries always use
 the verified session UID. Server pages read services directly; clients poll
-uncached owned HTTP snapshots.
+uncached owned HTTP snapshots. The booklet book page instead holds a long poll that
+returns when the booklet's `bookletSignals` stamp changes, and falls back to the
+2 s poll when it fails (#64).
 
 Run detail keeps read failures separate from command failures. Successful manual
 refresh or polling clears a recovered read warning; it does not dismiss a failed

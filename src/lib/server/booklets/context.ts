@@ -5,6 +5,7 @@ import { readWallet } from "../store/credits";
 import type { CreditActor } from "../store/credit-types";
 import { productionV2Schema, type ProductionV2 } from "./documents-v2";
 import { fingerprint } from "../foundation/canonical";
+import { exchangeProduction, exchangeSession } from "./session-db";
 import {
   bookDocumentSchema,
   productionDocumentSchema,
@@ -46,6 +47,9 @@ export function bookletContext(
     session?: ClientSession,
     version: 1 | 2 = 1,
   ) {
+    const copy =
+      version === 2 ? exchangeProduction(db).get(productionId) : undefined;
+    if (copy) return productionV2Schema.parse(copy);
     const row = await productions.findOne(
       { _id: productionId, ownerId: actor.uid },
       { session },
@@ -61,13 +65,18 @@ export function bookletContext(
     );
     if (!book) throw bookletMissing();
     bookDocumentSchema.parse(book);
-    return version === 2
-      ? productionV2Schema.parse(row)
-      : productionDocumentSchema.parse(row);
+    if (version !== 2) return productionDocumentSchema.parse(row);
+    const production = productionV2Schema.parse(row);
+    exchangeProduction(db).set(production);
+    return production;
   }
   async function transaction<T>(
     effect: (session: ClientSession) => Promise<T>,
   ): Promise<T> {
+    // Inside a booklet exchange the effect joins the exchange's one transaction,
+    // which has already written the access document and the wallet (#64).
+    const outer = exchangeSession(db);
+    if (outer) return effect(outer);
     let result!: T;
     await readWallet(db, actor.uid, {
       actor,

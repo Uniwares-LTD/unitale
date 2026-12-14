@@ -4,8 +4,10 @@ import { requireModule } from "@/lib/server/modules";
 import {
   bookletAdminView,
   bookletDefaultPackageUpdateSchema,
+  bookletImageChecksUpdateSchema,
   bookletRetryDefaultsUpdateSchema,
   updateBookletDefaultPackage,
+  updateBookletImageChecks,
   updateBookletRetryDefaults,
 } from "@/lib/server/booklets/admin";
 
@@ -40,6 +42,19 @@ export async function PUT(request: Request) {
         database(),
         actor,
         await readJson(request, bookletDefaultPackageUpdateSchema, 4000),
+      ),
+    );
+  });
+}
+
+export async function PATCH(request: Request) {
+  return endpoint(request, async (actor) => {
+    requireModule("booklets");
+    return json(
+      await updateBookletImageChecks(
+        database(),
+        actor,
+        await readJson(request, bookletImageChecksUpdateSchema, 4000),
       ),
     );
   });

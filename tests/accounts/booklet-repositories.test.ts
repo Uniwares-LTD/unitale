@@ -17,6 +17,7 @@ import { bookletContext } from "../../src/lib/server/booklets/context";
 import { registerBookletWorkV2 } from "../../src/lib/server/booklets/work-v2";
 import { bookletWorkUsageV2 } from "../../src/lib/server/booklets/usage-v2";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
+import { checkBookletSteps } from "../../src/lib/server/booklets/step-limits";
 import type { AiJob } from "../../src/lib/server/ai/jobs";
 import type { ProviderExecution, ProviderNodeObservation } from "../../src/lib/server/ai/types";
 import { readBookletDocumentV2 } from "../../src/lib/server/booklets/read-v2";
@@ -871,10 +872,14 @@ test("booklet repositories preserve embedded identities and transactional bounda
           await observe(reason);
           await observe(reason);
           await observe({ ...reason, retryIndex: null });
+          // Package 0.4.0's strong node counts as a decision too, under its own node ID (commitment 6).
+          await observe({ ...reason, id: "manager-reason-strong", nodeId: "decide-strong" });
+          assert.equal((await f.db.collection("bookletWork").findOne({ productionId: p._id, service: "manager",
+            "resultObservation.executionId": "manager-reason-strong" }))?.resultObservation?.nodeId, "decide-strong");
           const after = await repo.getProduction(p._id);
           assert.equal(after.version, before.version);
           const measured = await bookletWorkUsageV2(f.db, after);
-          assert.equal(measured.managerTurns, counts.managerTurns + 1);
+          assert.equal(measured.managerTurns, counts.managerTurns + 2);
           assert.equal(measured.paidLlm, counts.paidLlm);
           assert.equal(after.fenceCounter, before.fenceCounter);
           const stored = await f.db.collection("bookletWork").findOne({ ownerId: actor.uid, productionId: p._id, service: "manager" });
@@ -893,11 +898,22 @@ test("booklet repositories preserve embedded identities and transactional bounda
           const reconciled = await bookletWorkUsageV2(f.db, await repo.getProduction(p._id));
           assert.equal(reconciled.unresolved, measured.unresolved);
           assert.equal(reconciled.managerTurns, measured.managerTurns + 1);
+          // The readback finds a strong decision under its own node ID.
+          await observe({ ...reason, id: "manager-strong-failed", nodeId: "decide-strong", status: "failed", outputs: null });
+          const strongFailed = await f.db.collection("bookletWork").findOne({ ownerId: actor.uid, productionId: p._id,
+            "resultObservation.executionId": "manager-strong-failed" });
+          const strongRecovered = await reconcileBookletWorkV2(f.db, actor, p._id, strongFailed!.callId, AbortSignal.timeout(5000), {
+            execution: async () => ({ kind: "ok", value: execution }),
+            trace: async () => [{ type: "node-observation", node: { ...reason, id: "manager-strong-failed", nodeId: "decide", status: "succeeded" } },
+              { type: "node-observation", node: { ...reason, id: "manager-strong-failed", nodeId: "decide-strong", status: "succeeded" } }],
+          });
+          assert.equal(strongRecovered.status, "succeeded");
+          assert.equal((await f.db.collection("bookletWork").findOne({ _id: strongFailed!._id }))!.resultObservation.nodeId, "decide-strong");
           await observe({ ...reason, id: "manager-large", outputs: { values: Array(400000).fill(0) } });
           const oversized = await f.db.collection("bookletWork").findOne({ ownerId: actor.uid, productionId: p._id, "resultObservation.executionId": "manager-large" });
           assert.equal(oversized!.resultPayload, undefined);
           assert.ok(BSON.calculateObjectSize(oversized!) < 4 * 1024 * 1024);
-          assert.equal((await bookletWorkUsageV2(f.db, await repo.getProduction(p._id))).managerTurns, reconciled.managerTurns + 1);
+          assert.equal((await bookletWorkUsageV2(f.db, await repo.getProduction(p._id))).managerTurns, reconciled.managerTurns + 2);
           await observe({ ...reason, id: "manager-truncated", outputsTruncated: true });
           const partial = await f.db.collection("bookletWork").findOne({ ownerId: actor.uid, productionId: p._id, "resultObservation.executionId": "manager-truncated" });
           assert.equal(partial!.resultPayload, undefined);
@@ -1272,6 +1288,67 @@ test("booklet repositories preserve embedded identities and transactional bounda
       const read = await readBookletDocumentV2(f.db, actor, "production-v2", { kind: "work", id: "initial" }) as { value: Record<string, unknown> };
       assert.equal(JSON.stringify(read).includes("one-click"), false);
       assert.ok(read.value.retryAuthorization);
+    });
+    await t.test("Continue straight after a stopped step dispatches its retry, and a second stop is not retried (#64, checkpoint 7)", async () => {
+      const f = await managerFixture({ paidLlm: 2 });
+      await createCreditIndexes(f.db);
+      await createConsumptionIndexes(f.db);
+      await grantCredits(f.db, actor.uid, "stop-funding", { amount: 500, source: "purchase", reference: "fixture" });
+      const paid = await bookletLifecycleV2(f.db, actor).start("production-v2");
+      const limits = { imageStepSeconds: 300, otherStepSeconds: 180, stoppedStepRetries: 1, stopBreakerPerHour: 5, stoppedStepsWarn: 5 };
+      // Each Run is its own job: Continue starts a new one after a stop.
+      const runJob = async (jobId: string) => {
+        await f.db.collection("aiJobs").insertOne({ _id: jobId as never, uid: actor.uid, status: "running", cancelRequested: false,
+          lease: "lease-" + jobId, leaseUntil: new Date(Date.now() + 300_000),
+          runId: crypto.randomUUID(), consumption: { orderId: "order-v2", workflowId: paid.workflowId },
+          run: { retryBaseSeconds: 2, retryMaxSeconds: 8,
+            target: { adapter: "booklet", version: "2", kind: "booklet-production", id: "production-v2" } } });
+        await f.db.collection("consumptionWorkflows").updateOne({ _id: paid.workflowId as never }, { $set: { jobId } });
+        return (await f.db.collection<AiJob>("aiJobs").findOne({ _id: jobId }))!;
+      };
+      const repo = bookletRepositoryV2(f.db, actor, () => new Date(), { atomicMutations: true });
+      let ordinal = 0;
+      const mutation = async (holderId: string) => {
+        const p = await repo.getProduction("production-v2");
+        return { key: "stop-write-" + ++ordinal, holderId, expectedVersion: p.version, fence: p.fenceCounter };
+      };
+      const request = (callId: string) => ({ contractVersion: 2, invocationId: callId, callId, service: "manuscript", operation: "write", intent: "create",
+        items: [{ itemId: callId, targetId: "book-subject", input: { instruction: "Keep exact content." } }],
+        sources: [{ ...f.source, content: f.revision.content }], references: [], constraints: {} });
+      const start = async (jobId: string, callId: string, retryOf: string | null) => {
+        const childRequest = request(callId);
+        await registerBookletWorkV2(f.db, actor, "production-v2", jobId, await mutation(jobId),
+          { childRequest, requestHash: fingerprint(childRequest), targets: ["story-v2"], retryOf });
+        await repo.dispatchWork("production-v2", { ...await mutation(jobId), callId, requestHash: fingerprint(childRequest) });
+        const dispatched = await repo.getWork("production-v2", callId);
+        assert.equal(dispatched.status, "dispatching");
+        assert.ok(dispatched.dispatchedAt);
+        // The specialist node started over three minutes ago.
+        await f.db.collection("bookletWork").updateOne({ callId },
+          { $set: { nodeExecutionId: "node-" + callId, nodeStartedAt: new Date(Date.now() - 181_000) } });
+      };
+      const first = await runJob("stop-run-1");
+      await start(first._id, "first", null);
+      assert.equal(await checkBookletSteps(f.db, first, limits), true);
+      const stopped = await repo.getWork("production-v2", "first");
+      assert.equal(stopped.status, "failed");
+      assert.equal(stopped.retryable, true);
+      assert.equal(stopped.stop?.end, undefined);
+      // Continue at once: the retry dispatches under a new callId with no backoff,
+      // while the first call's end is still unknown.
+      const second = await runJob("stop-run-2");
+      await start(second._id, "second", "first");
+      const retry = await repo.getWork("production-v2", "second");
+      assert.equal(retry.retryOrdinal, 1);
+      assert.equal(retry.retryOf, "first");
+      assert.equal((await repo.getWork("production-v2", "first")).stop?.end, undefined);
+      // The retry is stopped too: not tried a third time, though paidLlm allows it.
+      assert.equal(await checkBookletSteps(f.db, second, limits), true);
+      assert.equal((await repo.getWork("production-v2", "second")).retryable, false);
+      const third = await runJob("stop-run-3");
+      const childRequest = request("third");
+      await assert.rejects(registerBookletWorkV2(f.db, actor, "production-v2", third._id, await mutation(third._id),
+        { childRequest, requestHash: fingerprint(childRequest), targets: ["story-v2"], retryOf: "second" }), /Reuse or reconcile/);
     });
     await t.test("worker readback is bounded, leased and preserves unresolved liability after stopping", async () => {
       const f = await managerFixture(), now = new Date();
@@ -2595,7 +2672,14 @@ test("booklet repositories preserve embedded identities and transactional bounda
           v2.createProduction(input, { paidLlm: 1 }),
           /Changed production/,
         );
+        // imageChecks is outside creationHash: a booklet made before the field existed
+        // takes a repeated creation request from a policy that has it without conflict.
+        assert.deepEqual(await v2.createProduction(input, {}, { imageChecks: 2 }), {
+          id: "production-v2",
+          version: 1,
+        });
         const p = await v2.getProduction(input.id);
+        assert.equal(p.imageChecks, undefined);
         assert.equal(p.documentVersion, 2);
         assert.deepEqual(p.retryPolicy, {
           paidLlm: 2,

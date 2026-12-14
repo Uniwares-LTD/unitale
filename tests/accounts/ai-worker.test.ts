@@ -1,0 +1,602 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { MongoClient, type Db } from "mongodb";
+import { MongoMemoryReplSet } from "mongodb-memory-server";
+import { uuidOf } from "./booklet-test-helpers";
+import {
+  aiJobs,
+  claimAiJob,
+  createAiIndexes,
+  createAiJob,
+  decisionId,
+  patchAiJob,
+  persistAiEvent,
+  type AiJob,
+} from "../../src/lib/server/ai/jobs";
+import {
+  processOneAiJob,
+  type AiWorkerDependencies,
+} from "../../src/lib/server/ai/worker";
+import {
+  createJobWake,
+  runJobSlots,
+} from "../../src/lib/server/ai/worker-loop";
+import { nodeObservation } from "../../src/lib/server/ai/node-observation";
+import {
+  createCreditIndexes,
+  grantCredits,
+} from "../../src/lib/server/store/credits";
+import type {
+  ProviderEvent,
+  ProviderExecution,
+  WorkflowProvider,
+} from "../../src/lib/server/ai/types";
+
+// Checkpoint 2a (#64): concurrent job slots, wake-up, immediate observations and
+// forms, the trace pass, the reconnect after a running stream, and shutdown.
+const start = new Date("2030-01-01T00:00:00Z");
+const actor = { uid: "owner", authTime: Math.floor(Date.now() / 1000) };
+const runRequest = {
+  capability: "example",
+  capabilityVersion: "1",
+  binding: {
+    name: "example",
+    revision: "1",
+    kind: "workflow" as const,
+    mode: "fake" as const,
+    fingerprint: "fake-1",
+  },
+  inputs: { text: "hello" },
+  source: null,
+  credits: 5,
+  run: {
+    logicalId: "logical-1",
+    attempt: 1,
+    predecessorId: null,
+    orchestrator: {} as NonNullable<AiJob["run"]>["orchestrator"],
+    configurationRevision: 1,
+    settingsRevision: 1,
+    failureCharging: "success-only" as const,
+    concurrentPerAccount: 5,
+    reconciliationHours: 24,
+    retryBaseSeconds: 2,
+    retryMaxSeconds: 300,
+    pollSeconds: 5,
+    imageBytes: 1024,
+    imagePixels: 1024,
+  },
+};
+const workflowId = "00000000-0000-4000-8000-000000000003";
+const taskId = "00000000-0000-4000-8000-000000000002";
+const execution = (runId: string, status: ProviderExecution["status"]) => ({
+  runId,
+  workflowId,
+  status,
+  outputs: status === "succeeded" ? { text: "done" } : null,
+  usage: {
+    scope: "execution" as const,
+    id: runId,
+    inputTokens: null,
+    outputTokens: null,
+    totalTokens: 10,
+    cost: null,
+    elapsedMs: 500,
+  },
+});
+const stage = (id: string, status: "running" | "succeeded") =>
+  ({
+    type: "stage",
+    id,
+    nodeId: id,
+    title: id,
+    status,
+    elapsedMs: null,
+  }) as const;
+const observation = (runId: string, id: string) =>
+  ({
+    type: "node-observation",
+    node: nodeObservation(runId, {
+      id,
+      node_id: id,
+      node_type: "tool",
+      status: "succeeded",
+      outputs: {},
+    }),
+  }) as const;
+
+test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => {
+  const repl = await MongoMemoryReplSet.create({
+    binary: { downloadDir: ".cache/mongodb-binaries" },
+    replSet: { count: 1 },
+  });
+  const client = new MongoClient(repl.getUri());
+  await client.connect();
+  let sequence = 0;
+  async function fixture(accounts = [actor.uid]) {
+    const db = client.db(`worker_${++sequence}`);
+    await createCreditIndexes(db);
+    await createAiIndexes(db);
+    for (const uid of accounts)
+      await grantCredits(
+        db,
+        uid,
+        `fixture-${uid}`,
+        { amount: 100, source: "purchase", reference: `fixture-${uid}` },
+        { now: start },
+      );
+    return db;
+  }
+  /** A job that already runs on the provider, released for the next claim. */
+  async function runningJob(db: Db, key: string) {
+    const saved = await createAiJob(db, actor, key, runRequest, start);
+    const claimed = (await claimAiJob(db, start))!;
+    const runId = uuidOf(saved._id);
+    await persistAiEvent(
+      db,
+      claimed,
+      { type: "identity", runId, taskId },
+      start,
+    );
+    const current = (await aiJobs(db).findOne({ _id: saved._id }))!;
+    await patchAiJob(
+      db,
+      current,
+      {
+        execution: execution(runId, "running"),
+        lease: null,
+        leaseUntil: new Date(0),
+        nextAttemptAt: start,
+      },
+      start,
+    );
+    return { id: saved._id, runId };
+  }
+  const base = {
+    authorize: async () => true,
+    validateOutput: () => true,
+    now: () => start,
+  };
+  try {
+    await t.test(
+      "stages, questions, forms and the trace pass are written in order without repeats",
+      async () => {
+        const db = await fixture();
+        const saved = await createAiJob(
+          db,
+          actor,
+          "observe",
+          runRequest,
+          start,
+        );
+        const runId = uuidOf(saved._id);
+        const observedNodes: string[] = [];
+        const forms: [string, unknown][] = [];
+        const provider: WorkflowProvider = {
+          async start(_input, observe) {
+            await observe({ type: "identity", runId, taskId });
+            await observe({
+              type: "execution",
+              execution: execution(runId, "running"),
+            });
+            await observe(stage("draft", "running"));
+            await observe(stage("draft", "succeeded"));
+            await observe(observation(runId, "recorded"));
+            await observe(observation(runId, "truncated"));
+            await observe({
+              type: "decision",
+              nodeId: "question",
+              title: "Question",
+              token: "form-token",
+            });
+            await observe(stage("store", "running"));
+            return { kind: "ok", value: execution(runId, "succeeded") };
+          },
+          retrieve: async () => {
+            throw new Error("Unexpected retrieve");
+          },
+          stop: async () => ({ kind: "ok", value: undefined }),
+          form: async (token) => ({ token }),
+        };
+        await processOneAiJob(db, {
+          ...base,
+          provider: () => provider,
+          observeNode: async (_job, node) => {
+            observedNodes.push(node.id);
+            return node.id === "recorded";
+          },
+          storeForm: async (_job, id, form) => {
+            forms.push([id, form]);
+          },
+          trace: async () =>
+            [
+              observation(runId, "recorded"),
+              observation(runId, "truncated"),
+              stage("store", "succeeded"),
+            ] as ProviderEvent[],
+          terminalOutput: async () => "succeeded",
+        });
+        // The trace observes again only the node whose outcome was not recorded.
+        assert.deepEqual(observedNodes, ["recorded", "truncated", "truncated"]);
+        // The form is stored when its question arrives.
+        assert.deepEqual(forms, [
+          [
+            decisionId(saved._id, "question", "form-token"),
+            { token: "form-token" },
+          ],
+        ]);
+        const events = await db
+          .collection("runEvents")
+          .find({ jobId: saved._id })
+          .sort({ timestamp: 1 })
+          .toArray();
+        // A frozen clock still gives every event its own, later time, so the
+        // question stays after the stages written before it.
+        for (let i = 1; i < events.length; i++)
+          assert.ok(events[i].timestamp > events[i - 1].timestamp);
+        assert.deepEqual(
+          events.map(
+            (e) =>
+              `${e.event.type}:${e.event.id ?? e.event.nodeId}:${e.event.status ?? ""}`,
+          ),
+          [
+            "stage:draft:running",
+            "stage:draft:succeeded",
+            "decision:question:",
+            "stage:store:running",
+            "stage:store:succeeded",
+          ],
+        );
+        assert.equal(
+          (await aiJobs(db).findOne({ _id: saved._id }))?.status,
+          "succeeded",
+        );
+      },
+    );
+
+    await t.test(
+      "a stream that ends while the run runs is followed again at once, skipping answered forms",
+      async () => {
+        const db = await fixture();
+        const { id, runId } = await runningJob(db, "follow");
+        await db
+          .collection<{ _id: string } & Record<string, unknown>>("runDecisions")
+          .insertOne({
+            _id: "answered",
+            jobId: id,
+            token: "answered-token",
+            status: "submitted",
+          });
+        const seen: boolean[] = [];
+        const provider: WorkflowProvider = {
+          start: async () => {
+            throw new Error("Never POST again");
+          },
+          retrieve: async () => ({
+            kind: "ok",
+            value: execution(runId, "running"),
+          }),
+          async stream(_runId, _user, _observe, _signal, options) {
+            seen.push(await options!.answered!("answered-token"));
+            seen.push(await options!.answered!("new-token"));
+            return { kind: "ok", value: execution(runId, "running") };
+          },
+          stop: async () => ({ kind: "ok", value: undefined }),
+        };
+        await processOneAiJob(db, { ...base, provider: () => provider });
+        assert.deepEqual(seen, [true, false]);
+        const job = (await aiJobs(db).findOne({ _id: id }))!;
+        assert.equal(job.status, "running");
+        assert.equal(job.lease, null);
+        // Not after pollSeconds (5 s). This stream ended at once, so it waits 2 s; one
+        // that followed the run longer reconnects within a second of its claim.
+        assert.equal(job.nextAttemptAt.getTime(), start.getTime() + 2000);
+      },
+    );
+
+    await t.test(
+      "a stopped run's job releases its lease at once when the worker shuts down",
+      async () => {
+        const db = await fixture();
+        const { id, runId } = await runningJob(db, "shutdown");
+        const stop = new AbortController();
+        const provider: WorkflowProvider = {
+          start: async () => {
+            throw new Error("Never POST again");
+          },
+          retrieve: async () => ({
+            kind: "ok",
+            value: execution(runId, "running"),
+          }),
+          stream: (_runId, _user, _observe, signal) =>
+            new Promise((resolve) => {
+              signal!.addEventListener("abort", () =>
+                resolve({ kind: "unknown", failure: "timeout" }),
+              );
+              setTimeout(() => stop.abort(), 20);
+            }),
+          stop: async () => ({ kind: "ok", value: undefined }),
+        };
+        await processOneAiJob(db, {
+          ...base,
+          provider: () => provider,
+          signal: stop.signal,
+        });
+        const job = (await aiJobs(db).findOne({ _id: id }))!;
+        assert.equal(job.lease, null);
+        assert.equal(job.leaseUntil.getTime(), 0);
+        assert.equal(job.nextAttemptAt.getTime(), start.getTime());
+        assert.notEqual(job.status, "needs-review");
+        // The next worker claims it at once, and recovery reads; it never posts.
+        assert.equal((await claimAiJob(db, start))?._id, id);
+      },
+    );
+
+    await t.test("a new job wakes an idle slot before the poll", async () => {
+      const db = await fixture();
+      const stop = new AbortController();
+      const wake = createJobWake(db, stop.signal, 10_000);
+      try {
+        // Lets the change stream open before the job is created.
+        await delay(500);
+        const started = performance.now();
+        const waiting = wake.wait();
+        await createAiJob(db, actor, "wake", runRequest, start);
+        await waiting;
+        assert.ok(performance.now() - started < 5000);
+      } finally {
+        stop.abort();
+        await wake.close();
+      }
+    });
+
+    await t.test(
+      "a wake while a slot looked for work is not missed",
+      async () => {
+        const db = await fixture();
+        const stop = new AbortController();
+        const wake = createJobWake(db, stop.signal, 10_000);
+        try {
+          await delay(500);
+          const since = wake.generation();
+          await createAiJob(db, actor, "missed-wake", runRequest, start);
+          // The change arrives before the slot waits; the wait returns at once.
+          for (let i = 0; i < 50 && wake.generation() === since; i++)
+            await delay(50);
+          const started = performance.now();
+          await wake.wait(since);
+          assert.ok(performance.now() - started < 100);
+        } finally {
+          stop.abort();
+          await wake.close();
+        }
+      },
+    );
+
+    await t.test(
+      "a job deferred a little ahead wakes an idle slot when it comes due",
+      async () => {
+        const db = await fixture();
+        const stop = new AbortController();
+        const wake = createJobWake(db, stop.signal, 10_000);
+        try {
+          const job = await createAiJob(
+            db,
+            actor,
+            "due-wake",
+            runRequest,
+            start,
+          );
+          await delay(500);
+          // As finish() defers a retry: due 1.5 s from now.
+          const due = Date.now() + 1500;
+          await aiJobs(db).updateOne(
+            { _id: job._id },
+            { $set: { nextAttemptAt: new Date(due) } },
+          );
+          // The change itself wakes the slot once; the next wake is the due time.
+          const since = wake.generation();
+          for (let i = 0; i < 50 && wake.generation() === since; i++)
+            await delay(20);
+          await wake.wait();
+          const late = Date.now() - due;
+          assert.ok(
+            late >= -50 && late < 1000,
+            "woke " + late + " ms after the due time",
+          );
+        } finally {
+          stop.abort();
+          await wake.close();
+        }
+      },
+    );
+
+    await t.test("without a wake the poll still ends the wait", async () => {
+      const db = await fixture();
+      const stop = new AbortController();
+      const wake = createJobWake(db, stop.signal, 100);
+      try {
+        const started = performance.now();
+        await wake.wait();
+        assert.ok(performance.now() - started >= 90);
+      } finally {
+        stop.abort();
+        await wake.close();
+      }
+    });
+
+    await t.test(
+      "the same jobs end with identical records at concurrency 1 and 3",
+      async () => {
+        const accounts = ["owner", "second", "third"];
+        async function drain(concurrency: number) {
+          const db = await fixture(accounts);
+          for (const uid of accounts)
+            for (const key of ["a", "b"])
+              await createAiJob(
+                db,
+                { uid, authTime: actor.authTime },
+                `equivalence-${key}`,
+                {
+                  ...runRequest,
+                  run: { ...runRequest.run, logicalId: `${uid}-${key}` },
+                },
+                start,
+              );
+          let active = 0;
+          let most = 0;
+          // A clock that moves on every read, as a real one does.
+          let tick = 0;
+          const deps: AiWorkerDependencies = {
+            ...base,
+            now: () => new Date(start.getTime() + tick++),
+            provider: (job) => ({
+              async start(_input, observe) {
+                const runId = uuidOf(job._id);
+                const logical = job.run!.logicalId;
+                active++;
+                most = Math.max(most, active);
+                try {
+                  await observe({
+                    type: "identity",
+                    runId,
+                    taskId: uuidOf(`${job._id}:task`),
+                  });
+                  await observe(stage("draft", "running"));
+                  await observe(stage("draft", "succeeded"));
+                  // One job asks a question, one fails.
+                  if (logical === "second-b")
+                    await observe({
+                      type: "decision",
+                      nodeId: "question",
+                      title: "Question",
+                      token: "token",
+                    });
+                  await delay(40);
+                  await observe(stage("store", "running"));
+                  await observe(stage("store", "succeeded"));
+                  return {
+                    kind: "ok",
+                    value: execution(
+                      runId,
+                      logical === "third-b" ? "failed" : "succeeded",
+                    ),
+                  };
+                } finally {
+                  active--;
+                }
+              },
+              retrieve: async () => {
+                throw new Error("Unexpected retrieve");
+              },
+              stop: async () => ({ kind: "ok", value: undefined }),
+            }),
+          };
+          let done = false;
+          await runJobSlots({
+            slots: 3,
+            active: () => concurrency,
+            work: () => processOneAiJob(db, deps),
+            wait: async () => {
+              done =
+                (await aiJobs(db).countDocuments({
+                  status: { $nin: ["succeeded", "failed", "cancelled"] },
+                })) === 0;
+              if (!done) await delay(10);
+            },
+            stopping: () => done,
+          });
+          return { db, most };
+        }
+        const uuid =
+          /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+        // Times differ between the two drains; the order of each job's events must not.
+        const normalize = (value: unknown) =>
+          JSON.stringify(value, (key, field) =>
+            key === "timestamp" || key.endsWith("At") ? undefined : field,
+          ).replace(uuid, "<uuid>");
+        async function history(db: Db) {
+          const events = await db
+            .collection("runEvents")
+            .find()
+            .sort({ timestamp: 1, _id: 1 })
+            .toArray();
+          const byRun: Record<string, string[]> = {};
+          const last: Record<string, number> = {};
+          for (const e of events) {
+            // Every Run's events have strictly increasing times.
+            const at = (e.timestamp as Date).getTime();
+            assert.ok(at > (last[e.logicalId] ?? -Infinity), e.logicalId);
+            last[e.logicalId] = at;
+            (byRun[e.logicalId] ??= []).push(
+              `${e.event.type}:${e.event.id ?? e.event.nodeId}:${e.event.status ?? ""}`,
+            );
+          }
+          return byRun;
+        }
+        async function records(db: Db) {
+          const read = async (name: string, drop: string[] = []) =>
+            (await db.collection(name).find().toArray())
+              .map((doc) => {
+                for (const key of ["lease", ...drop]) delete doc[key];
+                return normalize(doc);
+              })
+              .sort();
+          return {
+            jobs: await read("aiJobs"),
+            usage: await read("aiUsage"),
+            events: await read("runEvents"),
+            reservations: await read("creditReservations"),
+            wallets: await read("creditWallets"),
+            // Running balances and sequences follow the order an account's jobs
+            // settle in; the entries themselves must match.
+            ledger: await read("creditLedger", [
+              "sequence",
+              "balanceAfter",
+              "reservedAfter",
+              "debtAfter",
+            ]),
+          };
+        }
+        const one = await drain(1);
+        const three = await drain(3);
+        assert.equal(one.most, 1);
+        assert.equal(three.most, 3);
+        assert.deepEqual(await records(three.db), await records(one.db));
+        const order = await history(one.db);
+        assert.deepEqual(await history(three.db), order);
+        // Every Run keeps the order its events arrived in.
+        for (const uid of accounts)
+          for (const key of ["a", "b"]) {
+            const logical = `${uid}-${key}`;
+            assert.deepEqual(
+              order[logical],
+              [
+                "stage:draft:running",
+                "stage:draft:succeeded",
+                ...(logical === "second-b" ? ["decision:question:"] : []),
+                "stage:store:running",
+                "stage:store:succeeded",
+              ],
+              logical,
+            );
+          }
+        assert.equal(
+          await three.db
+            .collection("aiJobs")
+            .countDocuments({ status: "succeeded" }),
+          5,
+        );
+        assert.equal(
+          await three.db
+            .collection("aiJobs")
+            .countDocuments({ status: "failed" }),
+          1,
+        );
+      },
+    );
+  } finally {
+    await client.close();
+    await repl.stop();
+  }
+});

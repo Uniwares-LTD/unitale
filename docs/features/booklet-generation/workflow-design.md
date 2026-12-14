@@ -140,7 +140,7 @@ been edited; implementation/publication handoffs must include this reconciliatio
 | Unknown execution pauses all paid work | Do not replay the uncertain item; Manager may continue independent work within applicable safeguards |
 
 Amended for #64 on 2026-12-11: image-request review is configurable and no longer gates
-the image call. See the [responsiveness decisions](response-times.md#decisions).
+the image call. See the [responsiveness decisions](response-times.md#decisions-accepted).
 
 Mandatory image preflight and independent review remain Manager behavior requirements.
 Run deterministic structural checks before paid AI review. Manager reviews artifacts

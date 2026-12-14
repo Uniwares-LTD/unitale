@@ -8,14 +8,17 @@ import { requireModule } from "../modules";
 import {
   bookletPackageSummary,
   bookletPolicyDefaultsSchema,
+  imageChecksSchema,
 } from "./application";
 import { id } from "./documents";
 import { bookletSettings, defaultBookletPackageId } from "./settings";
 import { aiModesAdminView } from "./ai-modes";
+import { managerModelAdminView } from "./manager-model";
 import { simulatedSummary } from "./call-origins";
 
 type Actor = { uid: string; auth_time: number };
 const retryDefaults = bookletPolicyDefaultsSchema.shape.retryDefaults;
+const imageChecks = imageChecksSchema;
 const policies = (db: Db) => db.collection("bookletWorkflowPolicies");
 function invalid() {
   return new AppError("INVALID_INPUT", "Check the submitted values.", 400);
@@ -57,6 +60,7 @@ export async function bookletAdminView(db: Db, actor: Actor) {
         : null;
       return {
         aiModes: await aiModesAdminView(db, session),
+        managerModel: await managerModelAdminView(db, session),
         simulated: await simulatedSummary(db, session),
         defaultPackage: {
           catalogId: setting?.catalogId ?? null,
@@ -68,6 +72,7 @@ export async function bookletAdminView(db: Db, actor: Actor) {
             row.capacity,
           );
           const defaults = retryDefaults.safeParse(row.retryDefaults);
+          const checks = imageChecks.safeParse(row.imageChecks);
           const reviewer = z
             .object({ id: z.string(), revision: z.number() })
             .safeParse(row.reviewer);
@@ -97,6 +102,18 @@ export async function bookletAdminView(db: Db, actor: Actor) {
                 ? ("missing" as const)
                 : ("invalid" as const),
             retryDefaultsVersion: storedVersion(row.retryDefaults),
+            // A missing value means one check (D5); an invalid one stops new productions.
+            imageChecks: checks.success
+              ? checks.data
+              : row.imageChecks === undefined
+                ? 1
+                : null,
+            imageChecksState: checks.success
+              ? ("valid" as const)
+              : row.imageChecks === undefined
+                ? ("missing" as const)
+                : ("invalid" as const),
+            imageChecksVersion: checksVersion(row.imageChecks),
             reviewer: reviewer.success
               ? { id: reviewer.data.id, revision: reviewer.data.revision }
               : null,
@@ -252,6 +269,68 @@ export async function updateBookletRetryDefaults(
         policyId: String(row._id),
         retryDefaults: input.next,
         retryDefaultsVersion: storedVersion(input.next),
+      };
+    },
+    actor.auth_time,
+  );
+}
+
+export const bookletImageChecksUpdateSchema = z.strictObject({
+  policyId: z.string().min(1).max(128),
+  expectedVersion: z.string().regex(/^[a-f0-9]{64}$/),
+  next: imageChecks,
+});
+
+function checksVersion(value: unknown) {
+  return fingerprint({ imageChecks: value === undefined ? null : value });
+}
+
+/** Edits only the number of image checks (D5); new productions snapshot it, existing keep theirs. */
+export async function updateBookletImageChecks(
+  db: Db,
+  actor: Actor,
+  raw: unknown,
+) {
+  requireModule("booklets");
+  const parsed = bookletImageChecksUpdateSchema.safeParse(raw);
+  if (!parsed.success) throw invalid();
+  const input = parsed.data;
+  return accessTransaction(
+    db,
+    actor.uid,
+    async (session) => {
+      const row = await policyRow(db, input.policyId, session);
+      if (checksVersion(row.imageChecks) !== input.expectedVersion)
+        throw new AppError(
+          "CONFLICT",
+          "These settings changed after you opened them. Reload and try again.",
+          409,
+        );
+      await policies(db).updateOne(
+        { _id: row._id },
+        { $set: { imageChecks: input.next } },
+        { session },
+      );
+      const previous = imageChecks.safeParse(row.imageChecks);
+      await db.collection("auditEvents").insertOne(
+        {
+          event: "booklet-image-checks-updated",
+          actorUid: actor.uid,
+          target: String(row._id),
+          previous: previous.success
+            ? previous.data
+            : row.imageChecks === undefined
+              ? "missing"
+              : "invalid",
+          next: input.next,
+          timestamp: new Date(),
+        },
+        { session },
+      );
+      return {
+        policyId: String(row._id),
+        imageChecks: input.next,
+        imageChecksVersion: checksVersion(input.next),
       };
     },
     actor.auth_time,

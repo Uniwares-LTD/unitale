@@ -50,6 +50,8 @@ export type ProviderNodeObservation = {
   outputsTruncated: boolean | null;
   error: string | null;
   executionMetadata: Record<string, Json> | null;
+  // Dify's start time of the node (`created_at`, whole seconds), when it sent one.
+  startedAt?: Date;
 };
 export type ProviderEvent =
   | { type: "node-observation"; node: ProviderNodeObservation }
@@ -94,8 +96,12 @@ export interface WorkflowProvider {
     user: string,
     observe: (event: ProviderEvent) => Promise<void>,
     signal?: AbortSignal,
+    options?: {
+      // Whether the app already answered this form; a reconnect skips its repeat.
+      answered?: (token: string) => Promise<boolean>;
+    },
   ): Promise<ProviderOutcome<ProviderExecution>>;
-  form?(token: string): Promise<unknown>;
+  form?(token: string, signal?: AbortSignal): Promise<unknown>;
   submit?(
     token: string,
     user: string,

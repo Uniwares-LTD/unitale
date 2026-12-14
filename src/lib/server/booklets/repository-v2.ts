@@ -58,6 +58,7 @@ import {
   simulatedEvidenceId,
 } from "./call-origins";
 import { fakeResult } from "./fake-results";
+import { exchangeProduction, exchangeSession } from "./session-db";
 
 type CreateInput = Parameters<
   ReturnType<typeof bookletRepository>["createProduction"]
@@ -132,7 +133,8 @@ function turnFallbackCards(turn: BookletTurn) {
     if (part.type === "image") lines.push(part.alt);
     if (part.type === "approval") lines.push(`Approve ${part.subject}, or describe the changes you want.`);
     if (part.type === "question" || part.type === "styles")
-      cards.push({ id: "turn-question", content: { type: "question", version: 1, data: {
+      // Questions asked together keep unique card IDs; a single question's stays "turn-question".
+      cards.push({ id: cards.length ? "turn-question-" + (cards.length + 1) : "turn-question", content: { type: "question", version: 1, data: {
         kind: part.type === "styles" ? "single" : part.kind, title: part.prompt, explanation: "",
         options: part.options.map((o) => ({ id: o.id, label: o.label })),
       } } });
@@ -253,6 +255,31 @@ export function bookletRepositoryV2(
         history.push(previous);
     }
     return history;
+  }
+  /** The Generate calls in `history` whose picture a request check discarded: a repair
+   * image assessment that carries the prepared request's hash, from a review with
+   * `constraints.checks: 2`, which only the exchange sends (revision 29's image reviews
+   * carry the hash too, and their repair still asks for correction metadata). */
+  async function discardedPictures(p: ProductionV2, history: WorkV2[], session: ClientSession) {
+    const byHash = new Map<string, string>();
+    for (const previous of history) {
+      if (previous.service !== "image-executor" || previous.operation !== "generate") continue;
+      const prepared = z.object({ items: z.array(z.object({ input: z.object({
+        prepared: z.object({ requestHash: z.string() }) }) })).length(1) }).safeParse(previous.requestPayload);
+      if (prepared.success) byHash.set(prepared.data.items[0].input.prepared.requestHash, previous.callId);
+    }
+    if (!byHash.size) return new Set<string>();
+    const found = await assessments.find({
+      ownerId: actor.uid, productionId: p._id, "assessment.mode": "image",
+      "assessment.requestHash": { $in: [...byHash.keys()] }, "assessment.disposition": "repair",
+    }, { session, projection: { "assessment.requestHash": 1, callId: 1 } }).toArray();
+    if (!found.length) return new Set<string>();
+    const checked = new Set((await work.find({
+      ownerId: actor.uid, productionId: p._id, service: "quality-reviewer",
+      callId: { $in: found.map((row) => row.callId) }, "requestPayload.constraints.checks": 2,
+    }, { session, projection: { callId: 1 } }).toArray()).map((row) => row.callId));
+    return new Set(found.filter((row) => checked.has(row.callId))
+      .map((row) => byHash.get(String(row.assessment.requestHash))!));
   }
   function correctionActions(history: WorkV2[], targetId: string) {
     return new Set(
@@ -510,6 +537,44 @@ export function bookletRepositoryV2(
   ) {
     return context.transaction(async (session) => {
       const p = await owned(productionId, session);
+      const terminalMetadata =
+        method === "checkpoint" || method === "releaseLease";
+      if (exchangeSession(db)) {
+        // A booklet exchange (#64) holds one receipt and checks and advances the
+        // fence once for all of its actions; each action still sees the record as
+        // the previous one left it, and saves it under the version check.
+        mutable(p, p.version, terminalMetadata);
+        const before = p.version;
+        const details = await effect(p, session);
+        await save(p, before, session);
+        exchangeProduction(db).set(p);
+        const result = {
+          ...details,
+          id: p._id,
+          version: p.version,
+          checkpointVersion: p.checkpointVersion,
+          ...(options.atomicMutations || method === "checkpoint"
+            ? { fence: p.fenceCounter }
+            : {}),
+        };
+        // A question is found through its receipt (the page, held replies and
+        // human_response reads), so it keeps the receipt it has today.
+        if (details && "humanRequest" in details)
+          await receipts.insertOne(
+            {
+              _id: fingerprint([actor.uid, "production-v2", p._id, value.key]),
+              ownerId: actor.uid,
+              productionId: p._id,
+              scope: "production-v2:" + p._id,
+              key: value.key,
+              inputHash: fingerprint({ method, input }),
+              result,
+              createdAt: now(),
+            },
+            { session },
+          );
+        return result;
+      }
       const identity = fingerprint([
         actor.uid,
         "production-v2",
@@ -523,8 +588,6 @@ export function bookletRepositoryV2(
           throw bookletConflict("Changed idempotency payload.");
         return prior.result;
       }
-      const terminalMetadata =
-        method === "checkpoint" || method === "releaseLease";
       if (options.atomicMutations) {
         // Gateway mutations contain local database work only. Check and advance
         // the existing fence in this transaction, leaving no lease across calls.
@@ -572,6 +635,9 @@ export function bookletRepositoryV2(
     async createProduction(
       input: CreateInput,
       rawRetryPolicy: z.input<typeof bookletRetryPolicySchema> = {},
+      // Snapshotted like the retry policy but outside creationHash: a repeated creation
+      // request for a booklet made before the field existed must not conflict.
+      snapshot: { imageChecks?: 1 | 2 } = {},
     ) {
       const retryPolicy = bookletRetryPolicySchema.parse(rawRetryPolicy);
       const creationHash = fingerprint(
@@ -631,6 +697,7 @@ export function bookletRepositoryV2(
           sourceProductionId: sourceProductionId ?? null,
           creationHash,
           retryPolicy,
+          ...(snapshot.imageChecks === undefined ? {} : { imageChecks: snapshot.imageChecks }),
           checkpointVersion: 0,
           checkpoint: null,
         });
@@ -995,6 +1062,9 @@ export function bookletRepositoryV2(
             row.service !== "quality-reviewer"
           ) {
             const history = await correctionHistory(p, row, funding, session);
+            // D15: a picture its request check discarded leaves nothing to correct, so its
+            // replacement is a first attempt. Read only once a booklet has discarded one.
+            const discarded = p.discardedImages ? await discardedPictures(p, history, session) : new Set<string>();
             // A step that failed without any result left nothing to correct: a changed
             // request for the same target is a first attempt, not a correction. A
             // returned failed result was produced and paid for, so it still needs
@@ -1005,7 +1075,8 @@ export function bookletRepositoryV2(
               history.some(
                 (previous) =>
                   previous.actionKey !== row.actionKey &&
-                  !(previous.status === "failed" && previous.resultPayload === undefined),
+                  !(previous.status === "failed" && previous.resultPayload === undefined) &&
+                  !discarded.has(previous.callId),
               )
             )
               throw bookletConflict(
@@ -1072,6 +1143,7 @@ export function bookletRepositoryV2(
               $set: {
                 status: simulated ? "succeeded" : "dispatching",
                 ...simulated,
+                ...(simulated ? {} : { dispatchedAt: now() }),
                 ...(p.lifecycleState === "in-progress"
                   ? { runId: value.holderId }
                   : {}),
@@ -1267,6 +1339,25 @@ export function bookletRepositoryV2(
             )
               throw bookletConflict(
                 "Assessment differs from its retained native proposal.",
+              );
+            // D5, D15: a review with two image checks passes only when both pass, so a
+            // picture one check failed can never show a passing assessment.
+            const constraints = (
+              observed.requestPayload as { constraints?: { checks?: unknown } }
+            ).constraints;
+            if (
+              observed.operation === "image" &&
+              constraints?.checks === 2 &&
+              value.assessment.disposition === "pass" &&
+              !retained!.items.every(
+                (result) =>
+                  result.status === "succeeded" &&
+                  result.proposals.length === 1 &&
+                  result.proposals[0].content.disposition === "pass",
+              )
+            )
+              throw bookletConflict(
+                "Both image checks must pass before either passing check is recorded; record the check that failed.",
               );
           }
           if (
@@ -2148,6 +2239,32 @@ export function bookletRepositoryV2(
         p.checkpoint = value.state;
         p.checkpointVersion++;
       });
+    },
+    /** Inside an exchange only: save its checkpoint and advance the fence once (#64). */
+    closeExchange(
+      productionId: string,
+      input: { fence: number; expectedCheckpointVersion: number; state: unknown; discarded?: number },
+    ) {
+      if (!exchangeSession(db)) throw new Error("closeExchange runs inside a booklet exchange.");
+      const value = z.strictObject({
+        fence: z.number().int().nonnegative().safe(),
+        expectedCheckpointVersion: z.number().int().nonnegative().safe(),
+        state: z.json(),
+        // D15: pictures this exchange discarded, counted in the same write as its checkpoint.
+        discarded: z.number().int().min(1).max(2).optional(),
+      }).parse(input);
+      return mutate(productionId, { key: "exchange", holderId: "exchange", fence: value.fence, expectedVersion: 0 },
+        "checkpoint", value, (p) => {
+          if (p.fenceCounter !== value.fence || (p.mutationLease && p.mutationLease.expiresAt > now()))
+            throw bookletConflict("Mutation fence changed or production is leased.");
+          if (p.checkpointVersion !== value.expectedCheckpointVersion)
+            throw bookletConflict("Checkpoint changed.");
+          p.checkpoint = value.state;
+          if (value.discarded) p.discardedImages = (p.discardedImages ?? 0) + value.discarded;
+          p.checkpointVersion++;
+          p.fenceCounter++;
+          p.mutationLease = null;
+        });
     },
     releaseLease(productionId: string, input: Mutation) {
       const value = mutationInput.parse(input);

@@ -109,6 +109,8 @@ export type AiJob = {
   nextAttemptAt: Date;
   reviewAfter: Date;
   cancelRequested: boolean;
+  // Why the worker, not the creator, asked to stop the Run (#64, checkpoint 7).
+  stopReason?: "step-limit";
   applicationWait?: boolean;
   failure: string | null;
   // Operator-only cause behind a generic failure code; never user-facing.
@@ -397,6 +399,8 @@ export async function patchAiJob(
       | "nextAttemptAt"
       | "applicationWait"
       | "charge"
+      | "cancelRequested"
+      | "stopReason"
     >
   >,
   now = new Date(),
@@ -411,6 +415,58 @@ export async function patchAiJob(
   return result;
 }
 
+/** The ID of the decision a form token opened at a node. */
+export const decisionId = (jobId: string, nodeId: string, token: string) =>
+  fingerprint([jobId, nodeId, token]);
+
+/** The public Run event ID of a stage change. */
+const stageEventId = (
+  jobId: string,
+  event: Extract<ProviderEvent, { type: "stage" }>,
+) => fingerprint([jobId, event.type, [event.id, event.status]]);
+
+/**
+ * Writes several stage events in one fenced transaction (#64); the same records as
+ * one `persistAiEvent` call each, each stamped with the time it arrived.
+ */
+export async function persistStageEvents(
+  db: Db,
+  job: AiJob,
+  events: { event: Extract<ProviderEvent, { type: "stage" }>; at: Date }[],
+  now = new Date(),
+) {
+  if (!events.length) return;
+  const session = db.client.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const current = await patchAiJob(db, job, {}, now, session);
+      if (!current.runId) throw conflict();
+      if (!current.run) return;
+      await db.collection<Document & { _id: string }>("runEvents").bulkWrite(
+        events.map(({ event, at }) => ({
+          updateOne: {
+            filter: { _id: stageEventId(job._id, event) },
+            update: {
+              $setOnInsert: {
+                uid: job.uid,
+                jobId: job._id,
+                logicalId: current.run!.logicalId,
+                event,
+                timestamp: at,
+              },
+            },
+            upsert: true,
+          },
+        })),
+        { session, ordered: true },
+      );
+    });
+  } finally {
+    await session.endSession();
+  }
+}
+
+/** Returns true when a node observation's outcome is recorded (see DomainAdapter). */
 export async function persistAiEvent(
   db: Db,
   job: AiJob,
@@ -420,11 +476,13 @@ export async function persistAiEvent(
     job: AiJob,
     node: ProviderNodeObservation,
     session: ClientSession,
-  ) => Promise<void>,
+  ) => Promise<boolean | void>,
 ) {
+  let recorded = false;
   const session = db.client.startSession();
   try {
     await session.withTransaction(async () => {
+      recorded = false;
       let current = await patchAiJob(db, job, {}, now, session);
       if (event.type === "identity") {
         if (
@@ -463,7 +521,8 @@ export async function persistAiEvent(
         if (!current.runId) throw conflict();
         if (event.type === "node-observation") {
           if (event.node.runId !== current.runId) throw conflict();
-          await observeNode?.(current, event.node, session);
+          recorded =
+            (await observeNode?.(current, event.node, session)) === true;
           return; // Never persist raw outputs/errors in public runEvents or usage.
         }
         if (
@@ -485,22 +544,23 @@ export async function persistAiEvent(
                 .get(target.adapter, target.version)
                 .applicationWaitNodes?.includes(event.nodeId)
             );
-          const eventId = fingerprint([
-            job._id,
-            event.type,
+          const eventId =
             event.type === "stage"
-              ? [event.id, event.status]
-              : event.type === "decision"
-                ? [event.nodeId, event.token]
-                : event.type === "decision-filled"
-                  ? [event.nodeId, event.action, event.inputs]
-                  : event.nodeId,
-          ]);
+              ? stageEventId(job._id, event)
+              : fingerprint([
+                  job._id,
+                  event.type,
+                  event.type === "decision"
+                    ? [event.nodeId, event.token]
+                    : event.type === "decision-filled"
+                      ? [event.nodeId, event.action, event.inputs]
+                      : event.nodeId,
+                ]);
           if (event.type === "decision") {
             await db
               .collection<Document & { _id: string }>("runDecisions")
               .updateOne(
-                { _id: fingerprint([job._id, event.nodeId, event.token]) },
+                { _id: decisionId(job._id, event.nodeId, event.token) },
                 {
                   $setOnInsert: {
                     uid: job.uid,
@@ -677,6 +737,7 @@ export async function persistAiEvent(
   } finally {
     await session.endSession();
   }
+  return recorded;
 }
 
 export async function settleAiJob(
@@ -863,6 +924,9 @@ export async function settleAiJob(
       },
     );
   } else await readWallet(db, job.uid, { now, persist });
+  // After the commit, so the target's page shows the settled state (#64).
+  const { targetChanged } = await import("../domains");
+  await targetChanged(db, job);
 }
 
 export async function resolveAiJob(

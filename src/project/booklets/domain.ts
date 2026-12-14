@@ -7,6 +7,8 @@ import {
 import { validateBookletApproval } from "../../lib/server/booklets/lifecycle";
 import { observeBookletNodeV2 } from "../../lib/server/booklets/observations-v2";
 import { resumeBookletRetryV2 } from "../../lib/server/booklets/retry-v2";
+import { signalBooklet } from "../../lib/server/booklets/signals";
+import { checkBookletSteps } from "../../lib/server/booklets/step-limits";
 
 export const bookletDomain: DomainAdapter = {
   id: "booklet",
@@ -41,6 +43,19 @@ export const bookletDomainV2: DomainAdapter = {
   observeNode: observeBookletNodeV2,
   applicationWaitNodes: ["retry-wait"],
   resumePaused: resumeBookletRetryV2,
+  // A specialist call past its limit is stopped (#64, checkpoint 7, D19).
+  checkSteps: (db, job, limits) => checkBookletSteps(db, job, limits),
+  // A reply sent before its question's decision row existed (#64).
+  async formStored(db, job, decisionId) {
+    const { submitHeldReply } =
+      await import("../../lib/server/booklets/held-replies");
+    await submitHeldReply(db, job, decisionId);
+  },
+  // The book page's long poll wakes on this (#64, commitment 8).
+  async changed(db, job) {
+    if (job.run?.target?.kind === "booklet-production")
+      await signalBooklet(db, job.run.target.id);
+  },
   async own(db, uid, id, session) {
     await bookletContext(db, { uid, authTime: 0 }).owned(id, session, 2);
   },

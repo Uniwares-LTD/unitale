@@ -221,13 +221,11 @@ Persona pricing is unavailable; portable usage supports token-based pricing.
 This change assumes fresh local Persona/Run data. There is no migration or legacy
 Persona workflow adapter; it does not reset the database or delete external apps.
 
-New private-MCP workflows use a server-filled **context** Start input, bound
-directly to tool `runContext` arguments. It remains hidden from public inputs and
-LLM prompts. Persona completions receive only public question context, never
-this private capability. Existing `unibase_context` publications and accepted Run
-snapshots remain compatible; no migration is required. Editing template JSON does
-not replace a registered Dify graph: create from the updated template or update
-the existing Dify draft, then Re-register the intended version.
+New private-MCP workflows use a server-filled `context` Start input; see
+[MCP guidance](docs/mcp.md#private-run-and-artifact-tools) for how it is bound and
+what stays hidden. Editing template JSON does not replace a registered Dify graph:
+create from the updated template or update the existing Dify draft, then Re-register
+the intended version.
 
 In **Administration > Orchestrators**, **Register**, **Re-register**, and **Enable**
 open a version selector. Choose a published version and **Register selected version**

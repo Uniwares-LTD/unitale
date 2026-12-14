@@ -48,12 +48,12 @@ then Register it here. See the [template setup](../src/lib/server/runs/templates
 The server loads allowlisted JSON DSL files from `src/lib/server/runs/templates`;
 only template names/descriptions reach the browser. Available scenarios:
 
-| Template          | Scenario                                                | Required MCP tool                                 |
-| ----------------- | ------------------------------------------------------- | ------------------------------------------------- |
-| Document summary  | Fetch a guide and choose Brief/Detailed                 | `get_reference_document_v1`                       |
-| Saved artifact    | Owned draft, approval/decline, persistent image         | Run context and artifact read/save/approval tools |
-| Unitale           | Real J01-J13 comic, User/Persona reviews and nine provider images | Run context and artifact read/save/approval tools |
-| Case preparation  | Multimodal evidence, fact review, country-law retrieval, approved brief | Run context and artifact read/save/approval tools |
+| Template         | Scenario                                                                | Required MCP tool                                 |
+| ---------------- | ----------------------------------------------------------------------- | ------------------------------------------------- |
+| Document summary | Fetch a guide and choose Brief/Detailed                                 | `get_reference_document_v1`                       |
+| Saved artifact   | Owned draft, approval/decline, persistent image                         | Run context and artifact read/save/approval tools |
+| Unitale          | Real J01-J13 comic, User/Persona reviews and nine provider images       | Run context and artifact read/save/approval tools |
+| Case preparation | Multimodal evidence, fact review, country-law retrieval, approved brief | Run context and artifact read/save/approval tools |
 
 The retained samples showcase basic MCP/human input, owned artifact
 persistence/approval, and real comic production. Each template binds an
@@ -198,6 +198,61 @@ retains sanitized progress and audit intent; provider graphs/secrets and MCP
 credentials stay in Dify. A final publication read detects a version change before
 enabling. Old mutation-intent records are retained as historical evidence but no
 active path resumes graph modifications.
+
+## Stopped steps
+
+A booklet step that runs longer than its limit is stopped by the AI worker (issue
+#64, checkpoint 7). Administration → Application settings → Runs holds the limits; a
+change applies to Runs that are already going, without a release:
+
+| Setting                   | Default | Range             | Meaning                                                  |
+| ------------------------- | ------- | ----------------- | -------------------------------------------------------- |
+| `runs.imageStepSeconds`   | 300     | 0, or 60 to 1,800 | Limit for a picture's Generate step; 0 is off            |
+| `runs.otherStepSeconds`   | 180     | 0, or 60 to 1,800 | Limit for every other step; 0 is off                     |
+| `runs.stoppedStepRetries` | 1       | 0 to 3            | How often one step may be retried after a stop           |
+| `runs.stopBreakerPerHour` | 5       | 0 to 100          | Stopped steps in an hour before retries wait; 0 is off   |
+| `runs.stoppedStepsWarn`   | 5       | 0 to 1,000        | Stopped steps in a day before a warning record; 0 is off |
+
+A cleared number field is saved as 0, which means off. Dify ends a workflow run itself
+after 1,200 s on staging, so a limit above that has no effect there.
+
+The worker checks every second while it holds the stream open, and once more when a
+followed stream ends in under a second with the Run still going, so a short stream is
+timed too; a Run that finished is settled as it ended, with no stop after its finish.
+The limit counts from Dify's node start, stored on the work row, so a restart keeps the
+timer. At the limit the worker marks the step's work row failed with `stop` (only the
+stop's fields are written, so a concurrent write to another field of the row stays) and
+the job with `stopReason: "step-limit"`, then asks Dify to stop the Run. The worker
+aborts the stream whenever the stop committed, even if the follow-up read of the stop
+signals failed; maintenance reads them again on its next cycle. The Run settles as
+cancelled, and nothing is charged for it. The creator sees "This step took too long" and
+Continue; a later result of the stopped call is refused and recorded as
+`booklet-late-result-refused`. The step is retried on Continue only while its retry
+allowance lasts and its stop count is under `runs.stoppedStepRetries`. For a picture
+the allowance is the policy's "Paid image actions", 0 by default, so as shipped a
+stopped picture is not retried; set it to 1 in Administration → Booklets → retry
+defaults to retry it once. It applies to booklets created afterwards. Once a minute the
+worker looks up each abandoned call in Dify's console and records how it ended
+(`booklet-abandoned-call`), until the call ends or 65 minutes after its start. One
+cycle's console requests share a 10 s budget; the first stop of a cycle always
+finishes, and the stops left wait for the next minute, which starts where this one
+stopped, so one slow stop cannot hold the others back.
+
+`responsiveness.report` and the daily record count the stops (see the
+[Diagnostics API](diagnostics-api.md#capabilities)). Read them with this table:
+
+| Signal in the report                                         | Meaning                                    | Action                                                                                                |
+| ------------------------------------------------------------ | ------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Abandoned calls mostly succeeded shortly after the stop      | The limit is too low                       | Raise that limit setting                                                                              |
+| Abandoned calls ran on for many minutes, failed or not found | The provider was stuck; the limit is right | Check the provider. A lower Dify time limit ends stuck calls sooner (separate approval)               |
+| The breaker opened                                           | Many steps are slow at once                | Check the provider; retries resume by themselves                                                      |
+| A booklet has a step stopped twice                           | That step cannot finish inside the limit   | Look at the booklet's request; raise the limit or correct the booklet                                 |
+| The double cost is not acceptable                            |                                            | Set `runs.stoppedStepRetries` to 0, so a stopped step is not retried, or a limit to 0                 |
+| A stopped picture should get another try                     | The picture allowance is 0, its default    | Administration → Booklets → retry defaults: set "Paid image actions" to 1. It applies to new booklets |
+
+While the breaker is open the exchange pauses a stopped step's retry with code
+`stopped_step_retries_on_hold`; first attempts are not affected. A limit is noticed
+only while a worker follows the job, so with a queue it may fire late.
 
 ## Local live-service readiness
 
@@ -451,7 +506,6 @@ authorized OpenAI image tool are required. See [template contracts](../src/lib/s
 for review contracts and current limits. Updating JSON changes future
 template imports, not existing Dify apps or accepted publications. Explicitly
 review/publish/re-register any destination draft before using its new graph.
-
 
 ## Reusable domain and file contracts
 

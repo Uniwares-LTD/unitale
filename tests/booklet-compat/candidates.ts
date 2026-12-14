@@ -284,10 +284,11 @@ export function executeCode(n: Node, values: Values): Record<string, unknown> {
     variables.map((v) => [v.variable, select(values, v.value_selector)]),
   );
   // vm is only an offline runner for trusted checked-in code, not an untrusted-code security boundary.
+  // The timeout only stops a runaway loop: a cold first run on a busy machine can pass 100 ms.
   const result = runInNewContext(
     `${n.data.code}\nJSON.stringify(main(args))`,
     { args },
-    { timeout: 100 },
+    { timeout: 1000 },
   );
   return JSON.parse(result);
 }

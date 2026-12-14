@@ -43,11 +43,14 @@ export function useProseReveal(key: string | null, groups: number) {
       );
     };
     timer = setTimeout(advance, 90);
-    document.addEventListener("pointerdown", complete, { once: true });
+    // A tap ends the reveal on click, not pointerdown: the answer controls work
+    // during the reveal (#64), and ending it on pointerdown moved them before
+    // the tap's release, so the tap was lost.
+    document.addEventListener("click", complete, { once: true });
     document.addEventListener("keydown", complete, { once: true });
     return () => {
       clearTimeout(timer);
-      document.removeEventListener("pointerdown", complete);
+      document.removeEventListener("click", complete);
       document.removeEventListener("keydown", complete);
     };
   }, [key, groups, revealing]);

@@ -2,6 +2,7 @@ import "server-only";
 import { mcpLimitsSchema, type McpLimits } from "../../contracts/mcp-limits";
 import { authorizedRun } from "../runs/capabilities";
 import { database } from "../mongo";
+import { signalBooklet } from "../booklets/signals";
 import { moduleEnabled, project } from "../../project";
 import { limitRequest, RateLimitError } from "../rate-limit";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
@@ -10,9 +11,8 @@ import {
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
 import type { McpConfig } from "../../config/mcp";
-import { ZodError } from "zod";
-import { AppError } from "../../auth-policy";
 import { catalogVersion, tools, type RegisteredTool } from "./tools";
+import { refusalReason } from "./refusal";
 
 type Event = {
   event: "mcp-request" | "mcp-tool";
@@ -23,6 +23,9 @@ type Event = {
   toolName?: string;
   outcome: string;
   phases?: Record<string, number>;
+  runId?: string;
+  productionId?: string;
+  turn?: number;
 };
 type Options = {
   config: McpConfig;
@@ -132,6 +135,9 @@ export async function handleMcp(
         // Per-phase timings: a phase missing from a timed-out call had not finished (#64).
         const phases: Record<string, number> = {};
         let phasesAtTimeout: Record<string, number> | undefined;
+        // The Run, production and turn this call served, for responsiveness rounds (#64).
+        const noted: { runId?: string; productionId?: string; turn?: number } =
+          {};
         try {
           if (!client.permissions.includes(tool.permission)) throw new Error();
           const result = await Promise.race([
@@ -150,16 +156,23 @@ export async function handleMcp(
                     phases.authorize = performance.now() - authorizeStarted;
                   })
                 : undefined;
+              if (ownedRun?.runId) noted.runId = ownedRun.runId;
               signal.throwIfAborted();
               const runStarted = performance.now();
               const output = await tool.run(parsed, {
                 ownedRun,
+                limits,
                 clientId: client.id,
                 appName: options.appName,
                 requestId: callId,
                 signal,
                 phase: (name, ms) => {
                   phases[name] = (phases[name] ?? 0) + ms;
+                },
+                note: (fields) => {
+                  if (fields.productionId)
+                    noted.productionId = fields.productionId;
+                  if (fields.turn !== undefined) noted.turn = fields.turn;
                 },
               });
               phases.run = performance.now() - runStarted;
@@ -232,6 +245,9 @@ export async function handleMcp(
         } finally {
           clearTimeout(timer);
           controller.abort();
+          // The book page's long poll wakes after a booklet tool wrote (#64).
+          if (tool.write && noted.productionId)
+            void signalBooklet(database(), noted.productionId);
           log({
             event: "mcp-tool",
             started: callStarted,
@@ -241,6 +257,7 @@ export async function handleMcp(
             toolName: tool.name,
             outcome,
             phases: phasesAtTimeout ?? phases,
+            ...noted,
           });
         }
       },
@@ -284,27 +301,4 @@ export async function handleMcp(
   } finally {
     await server.close().catch(() => undefined);
   }
-}
-
-/** A safe refusal message for the calling workflow: application conflict and
- * validation messages are fixed text, and Zod issues name paths, not values. */
-export function refusalReason(error: unknown, input: unknown) {
-  let reason = "";
-  if (error instanceof AppError && [400, 404, 409, 422].includes(error.status))
-    reason = error.message;
-  else if (error instanceof ZodError)
-    reason = error.issues
-      .slice(0, 5)
-      .map(
-        (issue) =>
-          (issue.path.length ? issue.path.join(".") + ": " : "") +
-          issue.message,
-      )
-      .join("; ");
-  reason = reason.replace(/\s+/g, " ").trim().slice(0, 500);
-  const context =
-    input && typeof input === "object" && "runContext" in input
-      ? String((input as { runContext: unknown }).runContext)
-      : "";
-  return context && reason.includes(context) ? "" : reason;
 }
