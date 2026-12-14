@@ -251,7 +251,9 @@ export function bookletExchangeToolV2(deps: {
         refusalReason(actions.error, raw) + "). Send the actions again as that list.";
     }
     const db = deps.getDb();
-    const setting = await readManagerModel(db);
+    // Read beside the rest; only the reply needs it.
+    const setting = readManagerModel(db);
+    setting.catch(() => undefined);
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     const productionId = authorized.run.target.id;
     const outside = (production: Obj): Scope => ({
@@ -263,12 +265,15 @@ export function bookletExchangeToolV2(deps: {
 
     // Reads before the transaction opens: the result wait, the creator's answer and the
     // guard's facts, as revision 29's context node read them at the start of a turn.
+    // The production as read here, while nothing has waited or written since.
+    let unchanged: Obj | null = null;
     if (request.childResult) {
       const started = await readProduction();
       if (!started) throw bookletConflict("The booklet is unavailable.");
-      await waitForResult(db, actor, started as Obj, request.childResult.callId, context);
+      const waited = await waitForResult(db, actor, started as Obj, request.childResult.callId, context);
       // A final picture's original is stored before the transaction: storage is not transactional.
-      await retainPicture(db, actor, started as Obj, request.childResult.callId, outside);
+      const stored = await retainPicture(db, actor, started as Obj, request.childResult.callId, outside);
+      if (!waited && !stored) unchanged = started as Obj;
     }
     const readAnswer = async (requestId: string) =>
       answerOf(await readBookletDocumentV2(db, actor, productionId, { kind: "human_response", id: requestId })
@@ -300,7 +305,8 @@ export function bookletExchangeToolV2(deps: {
       // a child result can chain into a reviewer and an acceptance, which read them too.
       const needsFacts = Boolean(request.childResult) || actions.some((item) => factActions.includes(item.action));
       const needsEarly = early.size === 0 && actions.some((item) => earlyActions.includes(item.action));
-      const before = needsFacts || needsEarly ? ((await readProduction()) as Obj | null) : null;
+      const before = needsFacts || needsEarly
+        ? ((attempt === 0 && unchanged) || ((await readProduction()) as Obj | null)) : null;
       if ((needsFacts || needsEarly) && !before) throw bookletConflict("The booklet is unavailable.");
       facts = needsFacts ? ((await effects.context({ aiModeProtocol: 1 }, outside(before!))) as Obj) : null;
       if (request.decision && needsEarly && before)
@@ -333,7 +339,7 @@ export function bookletExchangeToolV2(deps: {
               return { ...next, reply: { ...next.reply, outcomes: [...stored.outcomes, ...next.reply.outcomes] } };
             }
             return await finish(continued(stored) ? { ...stored, next: decides, request: "" } : stored,
-              production, outside, context, setting, value.executionReady);
+              production, outside, context, await setting, value.executionReady);
           } catch (error) {
             if (!(error instanceof ActionRefused) || refusedAt) throw error;
             // No savepoints: abort, then commit the actions before it with the refusal (D13).
@@ -938,30 +944,36 @@ export function bookletExchangeToolV2(deps: {
 
   /** Store a final picture's first original before the transaction that saves it. */
   async function retainPicture(db: Db, actor: { uid: string; authTime: number }, production: Obj, callId: string,
-    outside: (production: Obj) => Scope) {
+    outside: (production: Obj) => Scope): Promise<boolean> {
     const pending = isObj(production.checkpoint) ? production.checkpoint.pending : null;
-    if (!isObj(pending) || pending.callId !== callId || pending.action !== "image-executor" || pending.final !== true) return;
+    if (!isObj(pending) || pending.callId !== callId || pending.action !== "image-executor" || pending.final !== true) return false;
     const row = await db.collection<WorkV2>("bookletWork").findOne({ ownerId: actor.uid, productionId: production._id, callId });
-    if (!row || row.operation !== "generate" || !["succeeded", "partial"].includes(row.status)) return;
+    if (!row || row.operation !== "generate" || !["succeeded", "partial"].includes(row.status)) return false;
     const output = z.object({ items: z.array(z.object({ outputs: z.array(z.object({ outputKey: id })) })).length(1) })
       .safeParse(row.resultPayload);
     const first = output.success ? output.data.items[0].outputs[0] : undefined;
-    if (!first) return;
+    if (!first) return false;
     // A failure leaves the original missing; the chain then stops and the Manager decides.
     await effects.retain_original({ callId, outputKey: first.outputKey, fence: production.fenceCounter },
       { ...outside(production), retainOnly: true }).catch(() => undefined);
+    return true;
   }
 
-  /** Wait for the worker to record a dispatched call's result; read the provider if it is slow. */
-  async function waitForResult(db: Db, actor: { uid: string; authTime: number }, production: Obj, callId: string, context: ToolContext) {
+  /**
+   * Wait for the worker to record a dispatched call's result; read the provider if it is
+   * slow. True when it had to wait.
+   */
+  async function waitForResult(db: Db, actor: { uid: string; authTime: number }, production: Obj, callId: string,
+    context: ToolContext): Promise<boolean> {
     const pending = isObj(production.checkpoint) ? production.checkpoint.pending : null;
-    if (!isObj(pending) || pending.callId !== callId) return;
+    if (!isObj(pending) || pending.callId !== callId) return false;
     const read = () => db.collection<WorkV2>("bookletWork").findOne({ ownerId: actor.uid, productionId: production._id, callId });
     let row = await read();
     const waiting = () => row?.status === "dispatching" && row.resultPayload === undefined && pending.action === row.service;
     const started = performance.now();
     let readbacks = 0;
     let reading = false;
+    const waited = waiting();
     while (waiting() && !context.signal.aborted && performance.now() - started < exchangeResultWait.ms) {
       const due = [exchangeResultWait.readbackAfterMs, exchangeResultWait.secondReadbackAfterMs][readbacks];
       if (!reading && due !== undefined && performance.now() - started >= due) {
@@ -980,6 +992,7 @@ export function bookletExchangeToolV2(deps: {
     }
     context.signal.throwIfAborted();
     if (performance.now() - started > exchangeResultWait.pollMs) context.phase?.("resultWait", performance.now() - started);
+    return waited;
   }
 }
 

@@ -280,7 +280,17 @@ test("booklet exchange", async (t) => {
       await observe("child-manuscript", "manuscript-execution", pack("manuscript", sent.request, { items: [{
         itemId: "item-1", status: "succeeded", proposals: [{ subjectId: "book-subject", kind: "manuscript",
           content: { units: [{ id: "u", texts: [{ id: "t", kind: "narration", text: "Real story" }] }] } }] }] }));
+      // A result already recorded: the production read before the transaction is reused for
+      // its facts; the transaction reads it once more (#64).
+      const reads: string[] = [];
+      const counted = (event: CommandStartedEvent) => {
+        if (event.commandName === "find" && event.command.find === "bookletProductions")
+          reads.push(event.requestId.toString());
+      };
+      client.on("commandStarted", counted);
       const reviewing = await exchange({ fence: sent.fence, childResult: { callId: "call-real" } });
+      client.off("commandStarted", counted);
+      assert.equal(reads.length, 2, "production reads");
       t.diagnostic(JSON.stringify(reviewing.outcomes.map((o: any) => o.action + ":" + o.status)));
       assert.equal(reviewing.next, "child:quality-reviewer", JSON.stringify({ ...reviewing, context: undefined }));
       const review = JSON.parse(reviewing.request);
