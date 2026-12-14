@@ -103,20 +103,48 @@ inside the Manager's loop, so that open question from the requirements does not 
 
 ### What each budget figure rests on
 
-| Figure                                         | Value         | Status           | Source, or what settles it                                                     |
-| ---------------------------------------------- | ------------- | ---------------- | ------------------------------------------------------------------------------ |
-| MCP tool node transport, per exchange          | 0.6 s         | Measured         | Transport probe, 30 runs, median 598 ms                                        |
-| Code node                                      | 0.12 s        | Measured         | Transport probe                                                                |
-| Decision on today's model                      | 1.9 s         | Measured         | Baseline, 16 decisions                                                         |
-| Database round trip                            | 14 ms         | Measured         | Baseline                                                                       |
-| Decision on the fast model                     | 1 s           | Assumed          | Checkpoint 4 replays                                                           |
-| App time per exchange                          | 0.3 s         | Assumed, bounded | Checkpoint 3 test: at most 20 database round trips for a three-action exchange |
-| Other Dify nodes: round, text step, image step | 0.5, 0.8, 1 s | Assumed          | Checkpoint 0 measured 0.33 s of loop nodes per iteration                       |
-| Child workflow start-up                        | 0.12 s        | Measured         | Checkpoint 0: 0.12 s median, 0.23 s max                                        |
-| Question pause and resume                      | 2.48 s        | Measured         | Checkpoint 0: 2.48 s median, 8.83 s worst timed answer                         |
-| Run start or resume                            | 0.3 s         | Assumed          | Checkpoint 2a staging part                                                     |
-| Delivery to the page                           | 0.5 s         | Assumed          | Checkpoint 2b staging part                                                     |
-| Wait for a child result                        | 0.3 s         | Assumed          | Checkpoint 5                                                                   |
+| Figure                                         | Value         | Status                          | Source, or what settles it                                                                                                                                                                         |
+| ---------------------------------------------- | ------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| MCP tool node transport, per exchange          | 0.6 s         | Measured                        | Transport probe, 30 runs, median 598 ms                                                                                                                                                            |
+| Code node                                      | 0.12 s        | Measured                        | Transport probe                                                                                                                                                                                    |
+| Decision on the shipped strong model           | 2.1 s         | Measured                        | Checkpoint 4 replays of today's model (`gpt-6-luna`): median 2.1 s and 2.2 s                                                                                                                       |
+| Decision on today's model, at the baseline     | 1.9 s         | Measured                        | Baseline, 16 decisions; the replays above supersede it                                                                                                                                             |
+| Database round trip                            | 14 ms         | Measured                        | Baseline                                                                                                                                                                                           |
+| Decision on the fast model                     | 1 s           | Not shipped                     | No fast candidate passed checkpoint 4's bar; only the "faster model" columns use it                                                                                                                |
+| App time per exchange                          | 0.3 s         | Bounded; 82 ms measured locally | Checkpoint 3: 33 database commands for a three-action exchange (the test's ceiling is 34, the plan asked for 20), median 82 ms on the local replica set. Staging is not measured yet: stage 1 does |
+| Other Dify nodes: round, text step, image step | 0.5, 0.8, 1 s | Assumed                         | Checkpoint 0 measured 0.33 s of loop nodes per iteration                                                                                                                                           |
+| Child workflow start-up                        | 0.12 s        | Measured                        | Checkpoint 0: 0.12 s median, 0.23 s max                                                                                                                                                            |
+| Question pause and resume                      | 2.48 s        | Measured                        | Checkpoint 0: 2.48 s median, 8.83 s worst timed answer                                                                                                                                             |
+| Run start or resume                            | 0.3 s         | Assumed                         | Checkpoint 2a staging part                                                                                                                                                                         |
+| Delivery to the page                           | 0.5 s         | Assumed                         | Checkpoint 2b staging part                                                                                                                                                                         |
+| Wait for a child result                        | 0.3 s         | Assumed                         | Checkpoint 5                                                                                                                                                                                       |
+
+### Shipped strong model view
+
+The setting ships as Strong, so every decision costs the measured 2.1 s, not the 1 s the
+"faster model" columns assume. The derived rows of
+[response-times.md](response-times.md#derived-rows-recomputed-with-the-probe-figures)
+(loop-probe figures, 1 s decision) each hold one Manager decision, so each moves up by
+1.1 s. Same method, model and specialist work excluded; derived, not measured end to end:
+
+| Case                                    | With the probe figures, 1 s decision | Shipped strong model, 2.1 s decision | Target typical / worst | Against the target                                 |
+| --------------------------------------- | ------------------------------------ | ------------------------------------ | ---------------------- | -------------------------------------------------- |
+| Conversation round, answer inside a Run | about 5.4 s                          | about 6.5 s                          | about 5.4 s / none     | Over the accepted typical; no worst time to miss   |
+| Conversation round that starts a Run    | about 4.5 s                          | about 5.6 s                          | 4.1 s / 5 s (accepted) | Over the typical and over the 5 s worst            |
+| Text step, review passes (row 3)        | about 7.4 s                          | about 8.5 s                          | 5.5 s / 8 s            | Over the typical, and over the worst time by 0.5 s |
+| Image step, one check (row 4)           | about 9.5 s                          | about 10.6 s                         | 6.5 s / 10 s           | Over the typical, and over the worst time by 0.6 s |
+
+- **The text and image rows miss their worst-case targets** as shipped: row 3 by about
+  0.5 s and row 4 by about 0.6 s, before the 95th percentile adds its own spread. Rounds
+  that start a Run also miss row 2's 5 s worst by about 0.6 s, which the
+  [decided response](#if-a-figure-misses) already expected for the strong model.
+- D17's recorded alternative (HTTP request nodes, about 0.7 s saved per exchange) would
+  bring row 3 to about 6.4 s (three exchanges) and row 4 to about 7.8 s (four): inside the
+  worst times, still over the typical ones.
+- The [pass rule](#gono-go-pass-rule) reads these rows as measured on staging. As
+  shipped, rows 3 and 4 and the `manager-model` = `fast` line cannot pass, so stage 2
+  ends in the owner's choice: accept the strong model's times, find a fast model that
+  passes the replay bar, or take D17's alternative.
 
 ### If a figure misses
 
@@ -125,17 +153,17 @@ first lever that fits and reports it. A response that leaves a typical target mi
 allowed only up to the go/no-go, where the [pass rule](#gono-go-pass-rule) halts the work
 and the owner sees it.
 
-| Finding                                                                        | Decided response                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The skeleton loop or child start-up puts a derived row over its typical time   | In order: remove nodes from the branch that misses; merge the review's two exchanges into one where the reviewer's result needs no decision. If a row still exceeds its worst time, halt and ask the owner about D17's recorded alternative                                                                                                                                                                                                       |
-| Image blocks do not reach a child's file input                                 | The exchange sends the reference locators instead, and the child loads its references the way revision 29 does                                                                                                                                                                                                                                                                                                                                    |
-| No fast model passes checkpoint 4's bar                                        | Both decide nodes use today's model, and the setting ships as `strong`. Rows 2-4 are then expected over their typical times and inside their worst ones: about 4.1 s, 6.2 s and 7.3 s. Rounds that start a Run come to about 5 s typical, which misses row 2's 5 s worst time for those rounds. Work continues up to the go/no-go, where the owner chooses: accept it, add the Start input of commitment 9 as new work, or take D17's alternative |
-| An exchange needs more than 20 round trips                                     | Move reads out of the transaction into the parallel pre-read, then drop reads the action list does not need. Halt only if a three-action exchange still exceeds 0.8 s on the local replica set                                                                                                                                                                                                                                                    |
-| A stopped step's child keeps running                                           | Expected. The step is retried at once with a new call ID; the first call is logged and looked up afterwards (checkpoint 7)                                                                                                                                                                                                                                                                                                                        |
-| The probe's if-else cannot route on the tool's variable                        | Add a `next` code node after `exchange`: one more node and about 0.12 s per exchange. Report the derived rows with it                                                                                                                                                                                                                                                                                                                             |
-| The probe shows a stopped parent's node record differs from the source reading | No halt. The worker marks the step failed itself when it stops a Run, so the rule does not depend on Dify's record. Report the difference                                                                                                                                                                                                                                                                                                         |
-| The probe cannot find a child's run by its call ID                             | The lookup of checkpoint 7 is not built. The stop and retry records still ship, and the report shows each abandoned call as "outcome not known"                                                                                                                                                                                                                                                                                                   |
-| Revision 29 fails its Run on the new release (stage 1)                         | Halt before the owner sitting. The rollback path must work before the new Manager is registered                                                                                                                                                                                                                                                                                                                                                   |
+| Finding                                                                        | Decided response                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The skeleton loop or child start-up puts a derived row over its typical time   | In order: remove nodes from the branch that misses; merge the review's two exchanges into one where the reviewer's result needs no decision. If a row still exceeds its worst time, halt and ask the owner about D17's recorded alternative                                                                                                                                                                                                                                                                                                                                                                                         |
+| Image blocks do not reach a child's file input                                 | The exchange sends the reference locators instead, and the child loads its references the way revision 29 does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| No fast model passes checkpoint 4's bar                                        | Both decide nodes use today's model, and the setting ships as `strong`. Rows 2-4 were then expected over their typical times and inside their worst ones: about 4.1 s, 6.2 s and 7.3 s, from the baseline's 1.9 s decision and before the loop probe. With the loop probe's transport and the measured 2.1 s decision, rows 3 and 4 also miss their worst times and rounds that start a Run come to about 5.6 s; see the [shipped strong model view](#shipped-strong-model-view). Work continues up to the go/no-go, where the owner chooses: accept it, add the Start input of commitment 9 as new work, or take D17's alternative |
+| An exchange needs more than 20 round trips                                     | Move reads out of the transaction into the parallel pre-read, then drop reads the action list does not need. Halt only if a three-action exchange still exceeds 0.8 s on the local replica set                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| A stopped step's child keeps running                                           | Expected. The step is retried at once with a new call ID; the first call is logged and looked up afterwards (checkpoint 7)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| The probe's if-else cannot route on the tool's variable                        | Add a `next` code node after `exchange`: one more node and about 0.12 s per exchange. Report the derived rows with it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| The probe shows a stopped parent's node record differs from the source reading | No halt. The worker marks the step failed itself when it stops a Run, so the rule does not depend on Dify's record. Report the difference                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| The probe cannot find a child's run by its call ID                             | The lookup of checkpoint 7 is not built. The stop and retry records still ship, and the report shows each abandoned call as "outcome not known"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Revision 29 fails its Run on the new release (stage 1)                         | Halt before the owner sitting. The rollback path must work before the new Manager is registered                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 ### Design commitments
 
@@ -492,6 +520,23 @@ Standing approval 11 removes the sitting and the mode switch as well: an agent t
 them through the browser with an administrator sign-in. It is optional, and the plan
 works without it.
 
+### Owner questions open (2026-12-14)
+
+Raised while building and fixing checkpoints 0-7. None is answered here; each waits for
+the owner, and none blocks the release.
+
+| #   | Question                                                                                                                                                                                                      |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a   | What should a finished book whose charge failed say? The approved message ends "Press Continue", but `continue` refuses a finished book, and the page now shows no Continue and no change box for it          |
+| b   | Does standing approval 6 cover the `runtime_production_time` index on the existing `runtimeLogs` collection, added in `47c5f9a` (checkpoint 1), when approval 6 says indexes on the two new collections only? |
+| c   | Only response-time row 2 is instrumented in the page's round timing, while the go/no-go reads rows 1, 3, 4, 6 and 7. Instrument those rows, or amend the pass rule to the rows that are measured?             |
+| d   | Row 5 (progress within 2 s of a step starting) cannot be met for the first line after Continue, which waits for the Run to start. Accept that, or name another target for it?                                 |
+| e   | Keep or retire `scripts/dify/loop-probe.mjs`? Stage 1 may need it to measure the staging loop again                                                                                                           |
+| f   | The question stepper's earlier answers are not leave-guarded: leaving sends nothing. This was decided earlier as "leaving sends nothing"; confirm it                                                          |
+| g   | The pause text "Contact us to carry on" has no contact route in the app. Which route, or which wording?                                                                                                       |
+| h   | A native Arabic reader has not yet checked the new strings of checkpoints 4 and 7                                                                                                                             |
+| i   | The messages say "Press Continue" and the control is labelled "Continue booklet". Change the message, the label or neither?                                                                                   |
+
 ### Go/no-go pass rule
 
 Decided now, so that stage 2 needs the owner only when it fails. Every line is read
@@ -813,8 +858,8 @@ Helps the registered Manager without re-registration.
       `request.signal` aborts. The shared change stream follows the pattern of
       `createJobWake` in `ai/worker-loop.ts`;
     - **the page** fetches the conversation as soon as a long poll returns a new stamp,
-      and starts its next long poll no sooner than 1 s after the previous one started.
-      With the fetch that keeps it inside the account's read limit of 120 a minute. A
+      and starts its next long poll no sooner than 1 s after the previous one started,
+      sleeping only what is left of that second after the read it asked for. With the fetch that keeps it inside the account's read limit of 120 a minute. A
       429 or any other failure puts the page on the 2 s poll for a minute, then it
       tries the long poll again. That choice is a pure function, so that it can be
       tested without a browser;
@@ -1176,6 +1221,8 @@ Helps the registered Manager without re-registration.
   - **Page:** the questions show one after another, headed "Question 2 of 3" (wording
     approved; under [Creator wording](#creator-wording-s7-s8-s9)). Answers stay in the
     page, with Back, until the last one is answered; they are then sent as one reply.
+    After Next or Back, focus stays in the dock on the new question's first control, and
+    the stepper's live text names the place and the question shown, in the book's language.
     Leaving part-way sends nothing, and the question expires as today. The
     conversation shows the sent answers under their questions.
   - **Late reply:** text the creator sends on Continue after a batched question expired
@@ -1215,6 +1262,32 @@ Helps the registered Manager without re-registration.
   5. Send the stage 1 report: the figures, the policy JSON to provision, the
      `maxImageCalls` value for the Commerce package, and any Dify step checkpoint 0
      left to the owner.
+- **Stage 1 checks the local tests cannot give** (added 2026-12-14, after the
+  consolidated branch). Each is read from staging and goes into the stage 1 report, or
+  into the stage 2b report where it needs the Manager 0.4.0 or a real provider:
+  - **The review branches really run in parallel.** Run the published Quality Reviewer
+    with a two-item request (`constraints.checks: 2`), once, when the specialists are
+    Real; otherwise at the stage 2b journey. Read its node executions and list the start
+    and end time of each branch: the two intervals must overlap, and the review's time
+    must be about the longer branch, not the sum. Only a local simulator has run the join
+    so far;
+  - **Decision time against context bytes.** The 2.1 s median came from the replay
+    corpus. Record each decide node's time next to the byte size of the context it
+    received, on the largest contexts real booklets reach (the contents bound is 48 KiB),
+    and report the slope. A context that makes the decision slower than the corpus did
+    moves every derived row in the
+    [shipped strong model view](#shipped-strong-model-view);
+  - **The code node's string output cap.** Dify limits the length of a string a code
+    node outputs. Read the limit the staging Dify enforces, and run the largest context
+    and the largest reply the exchange can return through the Manager draft's code nodes
+    and the reviewer's join: none may be cut short. If one is, the fix is a smaller
+    reply, never raising a Dify limit (halt rule: a Dify limit is not raised by the
+    agent);
+  - **`runs.workerConcurrency` is 1 as released.** The stage 1 report states the value
+    staging holds. The owner's checklist item at the sitting is step (1) under
+    [Owner actions that remain](#owner-actions-that-remain), setting it to 3; until
+    then the staging figures are those of one job at a time, and the stage 2 figures say
+    which value they ran at.
 - **Owner sitting:** the steps under
   [Owner actions that remain](#owner-actions-that-remain).
 - **Stage 2a,** by the agent:
@@ -1314,6 +1387,8 @@ Helps the registered Manager without re-registration.
   - reviews shown inside their artifact's stage, with a stage indicator that never moves
     back;
   - "taking longer than usual" after 20 s without a visible change;
+  - a finished book whose charge failed shows the charge message with no Continue and
+    no change box, because `continue` refuses a finished book (owner question (a));
   - pause and failure messages with four parts: what stopped, that work is saved,
     whether anything was charged, one next action. They come from the run's finish code
     and the exchange's refusal reason;
@@ -1337,7 +1412,9 @@ Helps the registered Manager without re-registration.
     ignored, because a reconnect replays old events. With no single match the step has
     no timer, and a `booklet-step-untimed` record is written. Each followed job has a timer that
     checks its open rows once a second, so a limit is noticed even when no event
-    arrives;
+    arrives, and once more when a followed stream ends in under a second while the Run is
+    not finished, so a short stream is timed too. A Run that finished is settled as it
+    ended, with no stop after its finish;
   - **when a limit passes,** the worker, in this order:
     1. writes `cancelRequested: true` and `stopReason: "step-limit"` on the job. Setting
        `cancelRequested` keeps a re-claimed job from streaming again; the Run settles as
@@ -1663,7 +1740,7 @@ its PR.
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Text step                                  | "Writing the concept…", "Writing the outline…", "Writing the manuscript…", "Choosing the style…", "Planning the pictures…"                                                                                                         |
 | Review of a text                           | "Checking the outline…", with the artifact's name                                                                                                                                                                                  |
-| Several questions in one turn (approved)   | "Question 2 of 3"; Arabic "السؤال 2 من 3"                                                                                                                                                                                         |
+| Several questions in one turn (approved)   | "Question 2 of 3"; Arabic "السؤال 2 من 3"                                                                                                                                                                                          |
 | Image step                                 | "Picture 2 of 4"                                                                                                                                                                                                                   |
 | Review of a picture                        | "Checking picture 2 of 4…"                                                                                                                                                                                                         |
 | After 20 s without a change                | "This is taking longer than usual. Your work so far is saved."                                                                                                                                                                     |
@@ -1889,7 +1966,7 @@ All three numbers are settings.
   a repair discards, and `booklets.inspect` is tested. Round 2 found nothing blocking.
   Left as notes: the real Dify join is first tested at stage 1; the admin route and
   form are tested through their functions only. Stage 1 runs `publish-specialists.mjs
-  quality-reviewer` and raises `maxImageCalls` by 2. Next: `task/64-cp7-page-waits`.
+quality-reviewer` and raises `maxImageCalls` by 2. Next: `task/64-cp7-page-waits`.
 - **Checkpoint 7 (2026-12-14):** branch `task/64-cp7-page-waits`, PR #137 (stacked
   on #136), head `3097d8f`. The book page shows the running step ("Picture 2 of 5"),
   a four-stage indicator that never moves back (a review shows inside its artifact's
@@ -1904,7 +1981,7 @@ All three numbers are settings.
   `bookletWork` for the breaker, added in review round 1's fixes, was reverted,
   because standing approval 6 covers indexes on the two new collections only; the
   breaker counts on the existing status index. Pictures are served `private,
-  max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
+max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   tests (170 pass, 1 skipped), `test:booklet-compat` 119 of 119, `test:accounts`
   540 tests, 0 fail (61 files, one at a time; booklet-mcp 41 of 41 when run alone,
   after a run competing for memory stalled it), `npm run build` in a full checkout,
