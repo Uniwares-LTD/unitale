@@ -17,7 +17,8 @@ async (page) => {
       long: "This is taking longer than usual. Your work so far is saved.",
       stopped: "This step took too long, so we stopped it.",
       final: "This step failed and cannot be tried again.",
-      continue: "Continue booklet",
+      continue: "Continue",
+      starting: "Starting again…",
       charge: "We could not confirm the charge for this step.",
     },
     ar: {
@@ -27,7 +28,8 @@ async (page) => {
       long: "يستغرق هذا وقتًا أطول من المعتاد. عملك حتى الآن محفوظ.",
       stopped: "استغرقت هذه الخطوة وقتًا طويلًا، فأوقفناها.",
       final: "تعذّر إكمال هذه الخطوة ولا يمكن إعادة محاولتها.",
-      continue: "تابع الكتيّب",
+      continue: "متابعة",
+      starting: "جارٍ البدء من جديد…",
       charge: "تعذّر تأكيد الرسوم لهذه الخطوة.",
     },
   };
@@ -90,6 +92,21 @@ async (page) => {
     await main.getByText(c.stopped, { exact: false }).first().waitFor({ timeout: 30000 });
     require(await page.getByRole("button", { name: c.continue, exact: true }).count() === 1, `${locale}: Continue missing`);
     await capture("390-stopped");
+    // Continue says at once that the book starts again, before the server answers
+    // (#64, question d); a refused Continue drops the line.
+    const command = /\/api\/booklets\/[a-f0-9]{64}$/;
+    await page.route(command, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await route.fulfill({ status: 409, contentType: "application/json",
+        body: JSON.stringify({ error: { code: "BOOKLET_CONFLICT", message: "Fixture refusal." } }) });
+    });
+    await page.getByRole("button", { name: c.continue, exact: true }).click();
+    await main.getByText(c.starting, { exact: true }).first().waitFor({ timeout: 2000 });
+    await capture("390-starting-again");
+    await main.getByText(c.starting, { exact: true }).first().waitFor({ state: "detached", timeout: 15000 });
+    await page.unroute(command);
+    await page.keyboard.press("Escape");
     // A step that cannot be tried again offers no Continue.
     patch = () => ({ working: false, activity: null, turns: [], step: null, pause: "step-cannot-retry", state: "in-progress", completed: false, charge: null });
     await page.goto(conversation);
@@ -104,11 +121,24 @@ async (page) => {
     await main.getByText(c.charge, { exact: false }).first().waitFor({ timeout: 30000 });
     require(await page.getByRole("button", { name: c.continue, exact: true }).count() === 1, `${locale}: Continue missing after a failed charge`);
     await capture("390-charge-failed");
-    // A finished book cannot continue: no Continue (its change box: booklet-new-version-credits.js).
+    // A finished book offers Continue too, which only retries the charge (#64, question a):
+    // no "Starting again" line follows it (its change box: booklet-new-version-credits.js).
     patch = () => ({ working: false, activity: null, turns: [], step: null, pause: null, state: "completed", completed: true, charge: "failed" });
     await page.goto(conversation);
     await main.getByText(c.charge, { exact: false }).first().waitFor({ timeout: 30000 });
-    require(!(await page.getByRole("button", { name: c.continue, exact: true }).count()), `${locale}: Continue shown for a finished book`);
+    require(await page.getByRole("button", { name: c.continue, exact: true }).count() === 1, `${locale}: Continue missing for a finished book`);
+    await page.route(command, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await route.fulfill({ status: 409, contentType: "application/json",
+        body: JSON.stringify({ error: { code: "BOOKLET_CONFLICT", message: "Fixture refusal." } }) });
+    });
+    await page.getByRole("button", { name: c.continue, exact: true }).click();
+    await page.waitForTimeout(1000);
+    require(!(await main.getByText(c.starting, { exact: true }).count()), `${locale}: a charge retry said Starting again`);
+    await page.waitForTimeout(2000);
+    await page.unroute(command);
+    await page.keyboard.press("Escape");
   }
   require(!errors.length, errors.join("\n"));
   return "booklet waits: en and ar at 390 px and desktop";

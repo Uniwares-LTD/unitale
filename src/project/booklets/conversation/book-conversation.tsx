@@ -106,6 +106,13 @@ export function BookConversation({
   const [data, setData] = useState(initial);
   const [sending, setSending] = useState(false);
   const [continuing, setContinuing] = useState(false);
+  // From a Continue press until the new Run's step line or a new question:
+  // the page says at once that the book starts again (#64, question d). Holds
+  // the number of turns at the press.
+  const [restarting, setRestarting] = useState<number | null>(null);
+  // While Continue is sent, and for a read begun before the press, the line holds.
+  const posting = useRef(false);
+  const pressedAt = useRef(0);
   const [awaiting, setAwaiting] = useState(false);
   const [offline, setOffline] = useState(false);
   const [reconnected, setReconnected] = useState(false);
@@ -179,14 +186,15 @@ export function BookConversation({
   const open = data.turns.findLast((turn) => turn.status === "open") ?? null;
   const last = data.turns.at(-1) ?? null;
   // A saved manifest stays readable while a paid/included revision is active.
-  const working = data.working || awaiting;
+  const working = data.working || awaiting || restarting !== null;
   const confirming = data.activity === "confirming";
   // The Run finished; its charge is settling, or could not be made (#64).
   const chargeConfirming = data.charge === "confirming";
   const chargeFailed = data.charge === "failed";
   const expired = last?.status === "expired";
   // Nothing the person can do here moves the book on (expired or stopped).
-  const paused = conversationPaused(data) && !awaiting && !sending;
+  const paused =
+    conversationPaused(data) && !awaiting && !sending && restarting === null;
   // A charge that could not be made replaces the result (S8).
   const reader = chargeFailed ? null : data.reader;
   const cover = Number(reader?.pages[0].cover ?? false);
@@ -231,7 +239,9 @@ export function BookConversation({
   const stepText = useStepText();
   const pauseText = usePauseText();
   const waitText =
-    stepText(data.step) ?? waitCopy[data.activity ?? "working"];
+    restarting !== null
+      ? t("m8b6aa6284222")
+      : (stepText(data.step) ?? waitCopy[data.activity ?? "working"]);
   // After 20 s without a visible change the line says so (D19).
   const longWait = useLongWait(
     `${data.runId}|${waitText}|${data.turns.length}`,
@@ -273,6 +283,7 @@ export function BookConversation({
 
   const refresh = useCallback(() => {
     if (refreshing.current) return refreshing.current;
+    const began = performance.now();
     const read = api(
       `/api/booklets/${encodeURIComponent(initial.productionId)}?section=conversation`,
       bookletConversationSchema,
@@ -282,6 +293,13 @@ export function BookConversation({
           setOffline(false);
           stamp.current = next.stamp;
           setData(next);
+          if (!posting.current && began > pressedAt.current)
+            setRestarting((at) =>
+              at !== null &&
+              (next.step || next.turns.length !== at || !next.working)
+                ? null
+                : at,
+            );
           // A reply is acknowledged; wait until the Manager's next turn opens.
           if (
             next.turns.some((turn) => turn.status === "open") ||
@@ -587,8 +605,16 @@ export function BookConversation({
   // replay the earlier Continue. The button is disabled while one is in flight.
   // Book details shows why a refused Continue cannot go on.
   async function continueBook() {
-    timing.start("continue", `${data.runId}:continue`, data.turns.length);
+    // On a finished book Continue only retries the charge (#64, question a):
+    // no step starts, so no round is timed and nothing starts again.
+    const chargeOnly = data.state === "completed";
+    if (!chargeOnly) {
+      timing.start("continue", `${data.runId}:continue`, data.turns.length);
+      setRestarting(data.turns.length);
+    }
     setContinuing(true);
+    posting.current = true;
+    pressedAt.current = performance.now();
     try {
       await api(
         `/api/booklets/${encodeURIComponent(data.productionId)}`,
@@ -599,15 +625,19 @@ export function BookConversation({
           body: { action: "continue", key: crypto.randomUUID() },
         },
       );
-      pinned.current = true;
-      setAwaiting(true);
+      if (!chargeOnly) {
+        pinned.current = true;
+        setAwaiting(true);
+      }
     } catch {
-      timing.cancel();
+      if (!chargeOnly) timing.cancel();
+      setRestarting(null);
       setDetailsFocus(null);
       setDetailsOpen(true);
     } finally {
-      setContinuing(false);
+      posting.current = false;
       await refresh();
+      setContinuing(false);
     }
   }
   async function checkPending() {
@@ -815,8 +845,10 @@ export function BookConversation({
             <Notice tone="success" title={t("m47bfa636e9a3")} />
           ) : chargeFailed ? (
             <Notice tone="error" title={t("m73a6872c7f5e")}>
-              {data.state === "in-progress" && (
-                // The message says to press Continue (S8).
+              {(data.state === "in-progress" ||
+                data.state === "completed") && (
+                // The message says to press Continue (S8); on a finished
+                // book it retries the charge only.
                 <Button
                   type="button"
                   className="me-2 mt-2 min-h-11"
@@ -824,7 +856,7 @@ export function BookConversation({
                   aria-busy={continuing}
                   onClick={() => void continueBook()}
                 >
-                  {t("m9939bc8e6272")}
+                  {t("m31fbef162594")}
                 </Button>
               )}
               <Button
@@ -882,7 +914,7 @@ export function BookConversation({
                     aria-busy={continuing}
                     onClick={() => void continueBook()}
                   >
-                    {t("m9939bc8e6272")}
+                    {t("m31fbef162594")}
                   </Button>
                 )}
               <Button
@@ -1083,11 +1115,21 @@ function ReplyDock({
   const [attempt, setAttempt] = useState<BookletReply | null>(null);
   const [focused, setFocused] = useState(false);
   // Questions asked together show one after another; the answers stay here,
-  // with Back, until the last one is sent as one reply. Leaving sends nothing.
+  // with Back, until the last one is sent as one reply. Leaving sends nothing,
+  // so it asks first while any answer is unsent (#64, question f); the typed
+  // text has the page's own guard.
   const asks = turn ? turnQuestions(turn.turn) : [];
   const batched = asks.length > 1;
   const [step, setStep] = useState(0);
   const [answered, setAnswered] = useState<{ choices: string[]; text: string }[]>([]);
+  useLeaveGuard({
+    dirty:
+      batched &&
+      !working &&
+      !sending &&
+      (choices.length > 0 ||
+        answered.some((a) => a.choices.length > 0 || !!a.text.trim())),
+  });
   const interaction = turn ? (batched ? asks[step] : interactionOf(turn.turn)) : null;
   const approval = interaction?.type === "approval" ? interaction : null;
   const multiple =
