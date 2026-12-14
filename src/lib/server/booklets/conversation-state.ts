@@ -26,7 +26,7 @@ const terminalExecutions = [
   "partial-succeeded",
 ];
 // Job failures that mean the charge for the finished step could not be made.
-const chargeFailures = [
+export const chargeFailures = [
   "decision-outcome-unconfirmed",
   "reconciliation-deadline",
   "usage-unavailable",
@@ -137,7 +137,9 @@ export function conversationState(input: {
     if (chargeFailures.includes(latest.failure ?? "")) charge = "failed";
     else if (["succeeded", "failed", "cancelled"].includes(latest.status))
       charge = "settled";
-    else if (activeStatuses.includes(latest.status)) charge = "confirming";
+    // `unknown`: the worker settles it again, as after Continue on a finished book.
+    else if ([...activeStatuses, "unknown"].includes(latest.status))
+      charge = "confirming";
   }
   const confirming = turns.some((t) => t.status === "confirming");
   // A finished Run shows its result before settlement (row 6, S1).

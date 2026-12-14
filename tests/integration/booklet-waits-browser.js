@@ -121,11 +121,24 @@ async (page) => {
     await main.getByText(c.charge, { exact: false }).first().waitFor({ timeout: 30000 });
     require(await page.getByRole("button", { name: c.continue, exact: true }).count() === 1, `${locale}: Continue missing after a failed charge`);
     await capture("390-charge-failed");
-    // A finished book cannot continue: no Continue (its change box: booklet-new-version-credits.js).
+    // A finished book offers Continue too, which only retries the charge (#64, question a):
+    // no "Starting again" line follows it (its change box: booklet-new-version-credits.js).
     patch = () => ({ working: false, activity: null, turns: [], step: null, pause: null, state: "completed", completed: true, charge: "failed" });
     await page.goto(conversation);
     await main.getByText(c.charge, { exact: false }).first().waitFor({ timeout: 30000 });
-    require(!(await page.getByRole("button", { name: c.continue, exact: true }).count()), `${locale}: Continue shown for a finished book`);
+    require(await page.getByRole("button", { name: c.continue, exact: true }).count() === 1, `${locale}: Continue missing for a finished book`);
+    await page.route(command, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await route.fulfill({ status: 409, contentType: "application/json",
+        body: JSON.stringify({ error: { code: "BOOKLET_CONFLICT", message: "Fixture refusal." } }) });
+    });
+    await page.getByRole("button", { name: c.continue, exact: true }).click();
+    await page.waitForTimeout(1000);
+    require(!(await main.getByText(c.starting, { exact: true }).count()), `${locale}: a charge retry said Starting again`);
+    await page.waitForTimeout(2000);
+    await page.unroute(command);
+    await page.keyboard.press("Escape");
   }
   require(!errors.length, errors.join("\n"));
   return "booklet waits: en and ar at 390 px and desktop";

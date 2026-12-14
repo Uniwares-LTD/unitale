@@ -177,6 +177,13 @@ submission response stays unknown in the same journal and is reconciled by exist
 native event/readback; repeating the intent does not submit again. No provider-attempt
 count, automatic successor or creative policy is added by this generic seam.
 
+One owner action re-enters settlement: Continue on a finished booklet whose last job
+was parked (`needs-review` or `settlement-blocked`) for a charge that could not be
+confirmed moves that job back to `unknown` once, by compare-and-set on its status,
+failure and expired lease (#64). The worker then settles it from its saved terminal
+execution through the normal path, or parks it again. It keeps the hold, the execution
+and the ledger as they are, and starts no Run.
+
 A server extension may supply `reconcile(db, now)` for one bounded pass over
 already accepted unresolved work, such as late child results after a parent Run
 terminates. The existing AI worker calls it after normal Run/decision/result work;

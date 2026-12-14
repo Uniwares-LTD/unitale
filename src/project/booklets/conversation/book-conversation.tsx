@@ -605,9 +605,14 @@ export function BookConversation({
   // replay the earlier Continue. The button is disabled while one is in flight.
   // Book details shows why a refused Continue cannot go on.
   async function continueBook() {
-    timing.start("continue", `${data.runId}:continue`, data.turns.length);
+    // On a finished book Continue only retries the charge (#64, question a):
+    // no step starts, so no round is timed and nothing starts again.
+    const chargeOnly = data.state === "completed";
+    if (!chargeOnly) {
+      timing.start("continue", `${data.runId}:continue`, data.turns.length);
+      setRestarting(data.turns.length);
+    }
     setContinuing(true);
-    setRestarting(data.turns.length);
     posting.current = true;
     pressedAt.current = performance.now();
     try {
@@ -620,10 +625,12 @@ export function BookConversation({
           body: { action: "continue", key: crypto.randomUUID() },
         },
       );
-      pinned.current = true;
-      setAwaiting(true);
+      if (!chargeOnly) {
+        pinned.current = true;
+        setAwaiting(true);
+      }
     } catch {
-      timing.cancel();
+      if (!chargeOnly) timing.cancel();
       setRestarting(null);
       setDetailsFocus(null);
       setDetailsOpen(true);
@@ -838,8 +845,10 @@ export function BookConversation({
             <Notice tone="success" title={t("m47bfa636e9a3")} />
           ) : chargeFailed ? (
             <Notice tone="error" title={t("m73a6872c7f5e")}>
-              {data.state === "in-progress" && (
-                // The message says to press Continue (S8).
+              {(data.state === "in-progress" ||
+                data.state === "completed") && (
+                // The message says to press Continue (S8); on a finished
+                // book it retries the charge only.
                 <Button
                   type="button"
                   className="me-2 mt-2 min-h-11"
