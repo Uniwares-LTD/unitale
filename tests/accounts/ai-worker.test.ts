@@ -378,6 +378,28 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
       },
     );
 
+    await t.test("a job deferred a little ahead wakes an idle slot when it comes due", async () => {
+      const db = await fixture();
+      const stop = new AbortController();
+      const wake = createJobWake(db, stop.signal, 10_000);
+      try {
+        const job = await createAiJob(db, actor, "due-wake", runRequest, start);
+        await delay(500);
+        // As finish() defers a retry: due 1.5 s from now.
+        const due = Date.now() + 1500;
+        await aiJobs(db).updateOne({ _id: job._id }, { $set: { nextAttemptAt: new Date(due) } });
+        // The change itself wakes the slot once; the next wake is the due time.
+        const since = wake.generation();
+        for (let i = 0; i < 50 && wake.generation() === since; i++) await delay(20);
+        await wake.wait();
+        const late = Date.now() - due;
+        assert.ok(late >= -50 && late < 1000, "woke " + late + " ms after the due time");
+      } finally {
+        stop.abort();
+        await wake.close();
+      }
+    });
+
     await t.test("without a wake the poll still ends the wait", async () => {
       const db = await fixture();
       const stop = new AbortController();

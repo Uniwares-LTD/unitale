@@ -671,8 +671,9 @@ Helps the registered Manager without re-registration.
 - **Local part:**
   - the worker follows up to 3 jobs at once (new setting `runs.workerConcurrency`); the
     Mongo pool rises to match;
-  - a change stream on `aiJobs` wakes the loop for new jobs, with the 2 s poll kept for
-    jobs that become due by time and as the fallback when the stream is down;
+  - a change stream on `aiJobs` wakes the loop for new jobs, and again when a due time
+    it set (up to 5 minutes ahead) comes, with the 2 s poll kept for other jobs that
+    become due by time and as the fallback when the stream is down;
   - a stream that ends while the run is still running reconnects at once, not after
     `pollSeconds`. After a question's pause the worker follows the resumed run through
     its events stream;

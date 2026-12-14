@@ -1,13 +1,31 @@
 import "server-only";
 
+import { setTimeout as delay } from "node:timers/promises";
 import type { ChangeStream, Db } from "mongodb";
 import { aiJobs } from "./jobs";
 
+/** A due time further ahead than this is left to the poll. */
+const DUE_WAKE_MAX_MS = 5 * 60_000;
+
+type JobChange = {
+  fullDocument?: { nextAttemptAt?: unknown };
+  updateDescription?: { updatedFields?: { nextAttemptAt?: unknown } };
+};
+
+/** The due time a job change set, if any. */
+function dueOf(change: JobChange) {
+  const value =
+    change.updateDescription?.updatedFields?.nextAttemptAt ??
+    change.fullDocument?.nextAttemptAt;
+  return value instanceof Date ? value.getTime() : null;
+}
+
 /**
  * Wakes idle job slots when a job may have become claimable (#64): a new job, or a
- * change to a job's due time or lease. Polling every `pollMs` stays, for jobs that
- * become due by time and while the change stream is down; the stream reopens after
- * an error.
+ * change to a job's due time or lease. A due time set a little ahead (a retry in
+ * 1-2 s) wakes the slots again when it comes. Polling every `pollMs` stays, for
+ * other jobs that become due by time and while the change stream is down; the
+ * stream reopens after an error.
  */
 export function createJobWake(db: Db, stop: AbortSignal, pollMs = 2000) {
   const waiters = new Set<() => void>();
@@ -18,6 +36,19 @@ export function createJobWake(db: Db, stop: AbortSignal, pollMs = 2000) {
   const notify = () => {
     generation++;
     for (const wake of [...waiters]) wake();
+  };
+  // One timer per due time ahead.
+  const due = new Map<number, ReturnType<typeof setTimeout>>();
+  const wakeAt = (at: number | null) => {
+    if (at === null || due.has(at) || closed) return;
+    const wait = at - Date.now();
+    if (wait <= 0 || wait > DUE_WAKE_MAX_MS) return;
+    const timer = setTimeout(() => {
+      due.delete(at);
+      notify();
+    }, wait);
+    timer.unref?.();
+    due.set(at, timer);
   };
   async function follow() {
     while (!closed && !stop.aborted) {
@@ -45,17 +76,24 @@ export function createJobWake(db: Db, stop: AbortSignal, pollMs = 2000) {
               ],
             },
           },
-          { $project: { _id: 1 } },
+          {
+            $project: {
+              _id: 1,
+              "fullDocument.nextAttemptAt": 1,
+              "updateDescription.updatedFields.nextAttemptAt": 1,
+            },
+          },
         ]);
         for await (const change of stream) {
-          void change;
           notify();
+          wakeAt(dueOf(change as JobChange));
         }
       } catch {
         // The poll covers the gap until the stream is open again.
       }
       await stream?.close().catch(() => undefined);
-      if (!closed) await sleep(pollMs, stop);
+      if (!closed)
+        await delay(pollMs, undefined, { signal: stop }).catch(() => undefined);
     }
   }
   const running = follow();
@@ -79,23 +117,13 @@ export function createJobWake(db: Db, stop: AbortSignal, pollMs = 2000) {
     },
     async close() {
       closed = true;
+      for (const timer of due.values()) clearTimeout(timer);
+      due.clear();
       await stream?.close().catch(() => undefined);
       notify();
       await running;
     },
   };
-}
-
-function sleep(ms: number, stop: AbortSignal) {
-  return new Promise<void>((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      stop.removeEventListener("abort", done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    stop.addEventListener("abort", done, { once: true });
-  });
 }
 
 /**
