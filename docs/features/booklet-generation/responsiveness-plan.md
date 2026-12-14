@@ -1698,7 +1698,7 @@ All three numbers are settings.
 ## Status and resume
 
 State on 2026-12-14. Checkpoints 0 to 7 and the later fixes are built, reviewed and
-checked locally on branch `task/64-booklet-responsiveness` (head `8c119ab` when this
+checked locally on branch `task/64-booklet-responsiveness` (code head `a76d9e6` when this
 table was written). Staging has not received them. The dated entries, check results and
 review rounds per checkpoint are in the [history](responsiveness-history.md#progress-diary);
 the rules the unattended agents followed and the per-checkpoint reading lists are there
@@ -1718,6 +1718,6 @@ field or index, so the model guide, its JSON example and both diagrams stand
 | 4 Manager package 0.4.0        | Done, ships with the Strong model | PR #135, reviewed head `e988b3c`                                  | The real loop first runs at stage 2; see the [shipped strong model view](#shipped-strong-model-view)                         |
 | 6 Image checks                 | Done                              | PR #136, head `6b30448`                                           | The real Dify join first runs at stage 1 or 2b; two checks need `imageChecks` 2                                              |
 | 7 Page experience, long waits  | Done                              | PR #137, head `3097d8f`; extra round and full review at `fed70d8` | None: the owner's extra review round and a full review (2026-12-14) found nothing blocking                                   |
-| Fixes after checkpoint 7       | Done                              | Commits `3a8f45b` to `8c119ab`                                    | None                                                                                                                         |
+| Fixes after checkpoint 7       | Done                              | Commits `3a8f45b` to `a76d9e6`                                    | None                                                                                                                         |
 | 5 Release, stage 1, stage 2    | Not started; waits for the owner  | The [checkpoint](#5-release-stage-1-and-the-gono-go-stage-2)      | The owner merges #125 and #130 to #137 in order and approves stage 1; the [open questions](#owner-questions-open-2026-12-14) |
 | 8 Acceptance and documentation | Not started                       | The [checkpoint](#8-acceptance-and-documentation-stage-3)         | After stage 2                                                                                                                |
