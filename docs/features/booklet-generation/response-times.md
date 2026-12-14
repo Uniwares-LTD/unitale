@@ -2,7 +2,7 @@
 
 Status for #64:
 
-- **Accepted** by the product owner on 2026-12-11: the interaction targets, decisions D1-D20 (D21 and D22 on 2026-12-14), requirements R1-R10 and the [strengthenings](#strengthenings-accepted),
+- **Accepted** by the product owner on 2026-12-11: the interaction targets, decisions D1-D20 (D21 to D23 on 2026-12-14), requirements R1-R10 and the [strengthenings](#strengthenings-accepted),
   including S1-S13. D13-D20 and the strengthenings come from a review from four points
   of view (creator experience, Dify feasibility, app integrity, measurement and
   operations); D17 relaxes rows 2-4 of the targets.
@@ -72,7 +72,7 @@ choice, app calls, Dify code nodes, transport and the AI worker.
 
 ## Decisions (accepted)
 
-Made by the product owner in the #64 session on 2026-12-11; D21 and D22 on 2026-12-14,
+Made by the product owner in the #64 session on 2026-12-11; D21 to D23 on 2026-12-14,
 after the stage 1 Runs.
 
 - **D1. The Manager stays a Dify workflow,** for flexibility. Moving its loop into the
@@ -176,7 +176,7 @@ Made by the product owner on 2026-12-11, after the review:
 - **D21. A small overshoot of a booklet's cost limit is accepted for speed** (owner,
   2026-12-14). Limits are checked against counters kept on the production, not by
   aggregating usage records inside each call. Step and picture-call counters change in
-  the same write as the work they count, so those limits stay exact. A call's cost is known only after its reply, so the cost limit may be passed by that booklet's calls in flight when it is read. Settlement and the purchase, credit and entitlement contracts are unchanged. Proposed, awaiting the owner: the overshoot is limited to cost as above, and the platform bears it, never the creator.
+  the same write as the work they count, so those limits stay exact. A call's cost is known only after its reply, so the cost limit may be passed by that booklet's calls in flight when it is read. Settlement and the purchase, credit and entitlement contracts are unchanged. An overshoot does not change what the creator pays.
 - **D22. The Manager alone decides what to ask, when and in which order** (owner,
   2026-12-14). The app holds no questioning policy: it neither collects answers ahead of
   the Manager (for example the audience on the start form) nor names the questions due.
@@ -184,6 +184,11 @@ Made by the product owner on 2026-12-11, after the review:
   all, and a change to that order is a Manager package change, never an app change. See
   [PRD R05](prd.md#r05--orchestration-and-human-decisions) and the
   [authoring rules](workflow-package/README.md#authoring-rules-from-staging-acceptance).
+- **D23. A suspension or cancellation does not stop a Run at once** (owner, 2026-12-14).
+  The book need not stop mid-turn. The change sets a flag on the production; the next
+  exchange reads the production anyway, or writes it under a condition, and stops the
+  Run there. No turn checks the account or the credits. The Run capability's expiry
+  still holds, and the purchase, credit and entitlement contracts are unchanged.
 
 ## Requirements (accepted)
 

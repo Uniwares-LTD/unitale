@@ -20,7 +20,7 @@ reservations are not required. Reported costs replace labelled estimates for the
 call without double counting. Unknown calls are not replayed, but independent work
 may continue. These decisions do not alter existing purchase/credit or entitlement
 contracts and are not implemented by the current v1 schemas. Because the ceilings are safeguards, a booklet's cost ceiling may be passed by that
-booklet's calls in flight when it is read; step and picture-call ceilings stay exact (owner, 2026-12-14; the cost-only scope and who bears an overshoot await the owner's confirmation,
+booklet's calls in flight when it is read; step and picture-call ceilings stay exact and an overshoot does not change what the creator pays (owner, 2026-12-14,
 [D21](response-times.md#decisions-accepted)); the planned
 non-blocking checks are in [checkpoint 9](responsiveness-plan.md#9-remove-then-slim-owner-review-2026-12-14).
 

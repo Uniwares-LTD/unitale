@@ -3,7 +3,7 @@
 ## Contract and decisions
 
 - **Requirements:** [Booklet responsiveness](response-times.md), accepted by the product
-  owner on 2026-12-11: targets rows 1-9, decisions D1-D20 (D21 and D22 added on 2026-12-14), requirements R1-R10 and the
+  owner on 2026-12-11: targets rows 1-9, decisions D1-D20 (D21 to D23 added on 2026-12-14), requirements R1-R10 and the
   strengthenings, including S1-S13. Issue #64.
 - **Repository base:** this plan travels with the requirements in PR #125, branch
   `plan/64-requirements-review`. The first implementation branch is stacked on that
@@ -1754,8 +1754,7 @@ executions and the app's `mcp-tool` records):
 - **Remove, then slim, then parallelise.** Each item below says which it is; removals
   are built first.
 - **A small overshoot of a booklet's usage limits is accepted** in exchange for limit
-  checks that do not block a call. Proposed and not yet confirmed by the owner: the
-  overshoot applies to the cost limit only, and the platform bears it, never the creator ([D21](response-times.md#decisions-accepted),
+  checks that do not block a call. Confirmed by the owner: the overshoot applies to the cost limit, and it does not change what the creator pays ([D21](response-times.md#decisions-accepted),
   [contracts](contracts.md)).
 - **The Manager alone decides what to ask and in which order**, including whether to
   ask about the audience at all
@@ -1764,6 +1763,12 @@ executions and the app's `mcp-tool` records):
   The app does not collect the audience on the start form, and a change to the
   questioning order must never need an app change.
 - **The word-by-word reveal of a new turn stays** (`prose-reveal.ts`).
+- **A suspension or cancellation does not stop a Run at once**
+  ([D23](response-times.md#decisions-accepted)). It sets a flag on the production, which
+  the next exchange already reads or writes under its condition, so the Run stops there.
+  No turn checks the account or the credits.
+- **Prompt changes that this checkpoint needs are approved,** each with a read-only
+  review before it ships (owner, 2026-12-14).
 - **A measurement of D17 is planned** (item 11), with the owner's approval of this plan;
   D17 stays decided until it is measured. About 1 s of every tool node is transport and
   Dify, more than the 0.6 s D17 was costed on.
@@ -1784,10 +1789,12 @@ executions and the app's `mcp-tool` records):
   reconnect is sent as a converted POST (`dify.ts:183`, `:255-268`). A reconnect asks
   for the state snapshot (`include_state_snapshot=true`), and the worker handles each
   event in turn with its database writes (`dify.ts:339`).
-- _Hypothesis, to confirm first:_ the snapshot replays earlier events, the worker falls
+- _Hypotheses, to tell apart first:_ (a) the snapshot replays earlier events, the worker falls
   behind working through them, and replayed events keep the 5 s silence check
-  (`streamTiming.reconnectIdleMs`) from firing. Only the 100 newest events of one
-  attempt were read through diagnostics.
+  (`streamTiming.reconnectIdleMs`) from firing. (b) the path through Cloudflare, which carries every worker stream (`DIFY_BASE_URL` is
+  the public `https://dify.uniwares.co.uk/v1`), holds events back. Host load is not
+  measured; diagnostics show MongoDB at 11 ms and one AI worker. Only the 100 newest
+  events of one attempt were read through diagnostics.
 
 **Work, in order.** Each item is its own commit with its tests. Items 9 and 10 add
 production fields: each updates the [model guide](model.md), its JSON example and both
@@ -1797,8 +1804,10 @@ record, unchanged.
 
 1. **Remove the end delay** (worker, app only). Saves 136–164 s at every stop, pause
    and finish.
-   - First, confirm the mechanism: log each stream attempt (start, end, reason, events
-     received, snapshot or live) and replay a recorded snapshot in a fixture.
+   - First, tell the causes apart: log each stream attempt (start, end, reason, events
+     received, snapshot or live, and each event's delay against Dify's own time), replay
+     a recorded snapshot in a fixture, and follow one staging run over the internal
+     address of item 13 as well as the public one.
    - Whatever the cause, the worker reads the run's detail every 5 s while it follows a
      run and ends the stream when the run has ended.
    - A stream that follows a run has no total deadline; it ends on the run's end or on 5 s
@@ -1815,8 +1824,7 @@ record, unchanged.
    carry several actions. Estimate: about 5–7 s saved per step.
 3. **Remove work from the exchange** (app only). Drop what no rule needs: the first-use wallet and access upserts, the expired-hold and
    lot sweep, the wallet write-back, the repeated job read, and the revisions read when no
-   artifact has a revision. The repeated access read and the suspension write stay until
-   question 1 is answered. Estimate: 25 → about 18 sequential round trips.
+   artifact has a revision. The repeated access read and the suspension write go too (D23). Estimate: 25 → about 18 sequential round trips.
 4. **Remove the separate context fetch.** The exchange's reply already carries the next
    context; the opening context becomes a Start input of the Run, so a Run's first turn
    needs no exchange. The input is filled by the app, hidden from the creator and above the 4,000-character
@@ -1826,8 +1834,7 @@ record, unchanged.
    Run start.
 5. **Remove waits from the Run start** (worker, app only): write the first stage at
    once instead of after 250 ms; create the Run capability with the job and drop its
-   read-back; read the Dify credential once per process. Gated on question 1, because
-   they drop a suspension check at dispatch: reuse the account check made moments
+   read-back; read the Dify credential once per process. Under D23 also: reuse the account check made moments
    before, and use a fenced job update instead of the full wallet transaction for a
    dispatch that reserves no credits. Estimate: 0.5–1 s.
 6. **Remove delivery hops to the page:** the booklet signal fires when the exchange
@@ -1846,7 +1853,11 @@ record, unchanged.
    transaction opens, outside the session, because a session cannot run operations in
    parallel. The transaction then holds only the writes: one production update under the
    version and fence condition (instead of one per action), the receipt and the commit.
-   The conditional update makes a stale read fail and retry, as the snapshot did. Usage
+   The conditional update makes a stale read fail and retry, as the snapshot did. Under
+   D23 the book, order and workflow checks become flags on the production, and the
+   receipt can be kept on the production under its fence, so an exchange becomes one read
+   and one conditional single-document update, with no transaction (estimate: 2
+   sequential round trips). Usage
    records and timings are written after the reply. Target: at most 6 sequential round trips (estimate: about 0.1 s on staging).
 9. **Make usage limits non-blocking (D21).** Counters on the production (steps, cost,
    picture calls, discarded pictures) change in the exchange's one write and are checked
@@ -1863,7 +1874,14 @@ record, unchanged.
     node, the body limit against replies with reference images, and how the Run
     capability travels without leaving the private tools. Kept only if it saves at
     least 0.5 s per exchange.
-12. **Explain the spikes:** `scope` between 0.18 s and 0.85 s for the same commands, and
+12. **Route the app and Dify to each other inside the host** (Infrastructure). _Measured:_
+    each MCP tool call is three HTTP requests (session setup, a notification, the call);
+    the app answers the first two in about 20 ms each, yet a tool node costs about 1 s
+    more in Dify than in the app. Every request leaves srv1 for Cloudflare and comes back
+    through the tunnel, both for Dify calling the app and for the worker calling Dify.
+    Internal addresses would remove that hairpin. Measure a call over each path first;
+    item 11 would also cut the three requests to one.
+13. **Explain the spikes:** `scope` between 0.18 s and 0.85 s for the same commands, and
     account checks of 0.26–0.54 s every 20–80 s despite the 5-minute cache. Also log a
     worker change stream that fails, which today falls back silently to the 2 s poll.
 
@@ -1877,21 +1895,17 @@ record, unchanged.
 
 **Questions for the owner:**
 
-1. **Revocation delay.** Today every call re-checks the Run and the account, and writes
-   the access document so that a racing suspension conflicts. Option A keeps that
-   (about 3 round trips per exchange after item 3). Option B caches the Run check for up
-   to N seconds, never past the capability's `expiresAt`, and makes every write and paid
-   dispatch conditional on the production's active Run, which cancel, suspend and delete
-   clear at once; reads by a revoked Run return the book's own data to Dify for up to
-   N seconds.
+1. **Revocation delay.** Decided (D23): a flag on the production, caught by the next
+   exchange; no account or credit check on each turn. The Run capability's `expiresAt`
+   still holds.
 2. **How much context each turn carries.** The proposal: a core (brief, checkpoint, read
    model summary) on every turn, plus the sections the Manager names in its decision for
    the next turn, under a byte limit; a missing section is read with `read_document`.
    For discussion before it is built.
 3. **The audience marker.** The app writes `audienceNotStated` ("Not stated yet; ask the
    owner.") into every new brief, and the Manager prompt matches that text, so the
-   questioning policy is partly in the app (D22). Replacing it with a neutral "not
-   stated" value changes the decide prompt text, which needs the owner's approval.
+   questioning policy is partly in the app (D22). Approved (owner, 2026-12-14): replace it with a neutral "not stated" value and change
+   the decide prompt to match, with a review.
 
 ### Review scope for every checkpoint
 
@@ -2027,4 +2041,4 @@ field or index, so the model guide, its JSON example and both diagrams stand
 | Fix release (a, d, f, i, k, l) | Done, not yet released             | Branch `task/64-fix-release`                                                                                                    | Review, then a PR into `main` and a new promotion to `_staging`                                                                                                                             |
 | 5 Release, stage 1, stage 2    | Released; stage 1 halted at step 2 | Fix release #141 as `ff1c3fa`; promotion #142 as `2f029e7`; Release run 49294451224 (attempt 2, after 0007 was applied by hand) | Revision 29's Runs stop at `step_budget` and are recorded `failed`, as before this release; the owner chooses option A (go on) or B (fix the recording first). Evidence in `output/stage1/` |
 | 8 Acceptance and documentation | Not started                        | The [checkpoint](#8-acceptance-and-documentation-stage-3)                                                                       | After stage 2                                                                                                                                                                               |
-| 9 Remove, then slim            | Planned (owner, 2026-12-14)        | The [checkpoint](#9-remove-then-slim-owner-review-2026-12-14)                                                                   | Item 1 (end delay) first, app only; the owner answers its three questions before items 3 (access part), 4, 8 and 10                                                                         |
+| 9 Remove, then slim            | Planned (owner, 2026-12-14)        | The [checkpoint](#9-remove-then-slim-owner-review-2026-12-14)                                                                   | Item 1 (end delay) first, app only; question 2 stays open for items 4 and 10                                                                                                                |
