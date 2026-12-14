@@ -825,7 +825,11 @@ imported.
   limit, the Manager's or a review the app builds after a result, is sized before the commit
   and rolls back, so no work waits for a child that never runs. Once the limits are raised,
   the step sent again after Continue is dispatched once; a result whose exchange rolled back
-  stays recorded, and the next Run's context lists it for the Manager to save.
+  stays recorded, and the next Run's context lists it for the Manager to save. A reply that
+  follows earlier steps of a chain is sized with their outcomes. A `decide` reply over the limit
+  still pauses after its commit, which leaves nothing waiting: each Continue pauses the same way
+  until the limits are raised. An `ask` reply is not sized before its commit yet, because its
+  context is read after it.
 - **Repeat safety:** one receipt per exchange, keyed on the Run and the sent fence (or
   `first`). A resend replays the stored reply, except its `context`, `model`, `carry` and
   `result`, which are read again from the booklet as it is now. A different body under that key pauses.

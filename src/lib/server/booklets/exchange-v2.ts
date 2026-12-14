@@ -232,7 +232,8 @@ export function bookletExchangeToolV2(deps: {
     return over ? pauseReply(over, "reply_too_large", reply.version, reply.fence) : reply;
   }
 
-  async function exchange(raw: Record<string, unknown>, context: ToolContext, depth = 0): Promise<{
+  /** `prior`: the outcomes of the chain's earlier steps, which this step's reply lists first. */
+  async function exchange(raw: Record<string, unknown>, context: ToolContext, depth = 0, prior: Stored["outcomes"] = []): Promise<{
     reply: ExchangeReply; images: { data: Uint8Array; mimeType: string }[];
   }> {
     const value = deps.input.parse(raw) as { runContext: string; request: string; decision?: string; reason?: string;
@@ -330,7 +331,8 @@ export function bookletExchangeToolV2(deps: {
         for (;;) {
           try {
             const later: (() => Promise<void>)[] = [];
-            const { stored, production } = await transaction(request, facts, early, answer, refusedAt, attempt, authorized, secret, context, later);
+            const { stored, production } = await transaction(request, facts, early, answer, refusedAt, attempt, authorized, secret, context, later,
+              { prior, setting });
             // Records of the committed exchange, off the reply path (#64, checkpoint 7).
             for (const write of later) void write().catch(() => undefined);
             if (continued(stored) && depth < 2) {
@@ -341,7 +343,7 @@ export function bookletExchangeToolV2(deps: {
               delete carry.decision;
               delete carry.reason;
               const next = await exchange({ ...carry, request: JSON.stringify({ childResult: { callId }, fence: stored.fence }) },
-                context, depth + 1);
+                context, depth + 1, [...prior, ...stored.outcomes]);
               // The reply lists both steps' outcomes; a resend replays both receipts.
               return { ...next, reply: { ...next.reply, outcomes: [...stored.outcomes, ...next.reply.outcomes] } };
             }
@@ -371,6 +373,7 @@ export function bookletExchangeToolV2(deps: {
     secret: string,
     context: ToolContext,
     later: (() => Promise<void>)[] = [],
+    sizing: { prior: Stored["outcomes"]; setting: Promise<ManagerModel> } = { prior: [], setting: Promise.resolve("fast") },
   ): Promise<{ stored: Stored; production: Obj }> {
     const db = deps.getDb();
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
@@ -824,9 +827,10 @@ export function bookletExchangeToolV2(deps: {
         // never runs, and the step can be sent again after Continue.
         const references = bookletReferencesV2Schema.safeParse((safeJson(result.request) as Obj | undefined)?.references ?? []);
         const pictures = references.success ? references.data.reduce((sum, ref) => sum + pictureBytes(ref.bytes), 0) : 0;
-        const over = overLimit({ ...result, model: "strong", context: "", result: "",
-          carry: JSON.stringify({ childResult: { callId: String((safeJson(result.request) as Obj | undefined)?.callId ?? "") },
-            fence: result.fence }) }, pictures, context);
+        // The reply as finish sends it, after the chain's earlier outcomes.
+        const over = overLimit({ ...result, outcomes: [...sizing.prior, ...result.outcomes],
+          model: managerModel(await sizing.setting, result.refusal !== null).model, context: "", result: "",
+          carry: childCarry(result.request, result.fence) }, pictures, context);
         if (over) throw new ReplyTooLarge(over);
       }
       await receipts.insertOne({ _id: key, ownerId: actor.uid, productionId: p._id, inputHash, result,
@@ -876,7 +880,7 @@ export function bookletExchangeToolV2(deps: {
     else if (reply.next === "finish")
       reply.result = JSON.stringify({ status: "complete", lastAction: "complete", checkpointVersion: production.checkpointVersion });
     else if (reply.next.startsWith("child:"))
-      reply.carry = JSON.stringify({ childResult: { callId: String((safeJson(reply.request) as Obj | undefined)?.callId ?? "") }, fence });
+      reply.carry = childCarry(reply.request, fence);
     else if (reply.next === "ask")
       reply.carry = JSON.stringify({ humanResponse: { requestId: String(checkpoint.humanInteraction?.requestId ??
         checkpoint.lastResult?.document?.id ?? "") }, fence });
@@ -1027,6 +1031,10 @@ function productionFacts(s: Scope): Obj {
     index: p.subjects.map((subject) => ({ id: subject.id, artifacts: subject.artifacts.map((artifact) => ({ id: artifact.id })) })),
     indexComplete: true, sources: [], work: [], assessments: [], corrections: [], usage: {},
   };
+}
+/** The next request after a dispatch: the child's result, under the reply's fence. */
+function childCarry(request: string, fence: number | null | undefined) {
+  return JSON.stringify({ childResult: { callId: String((safeJson(request) as Obj | undefined)?.callId ?? "") }, fence: fence ?? undefined });
 }
 function stored(reply: ExchangeReply): Stored {
   return omit(reply, ["context", "model"]) as Stored;

@@ -1041,6 +1041,81 @@ test("booklet exchange", async (t) => {
         await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { stageLocks: locks } });
       }
     });
+    await t.test("a chained review is sized with the outcomes before it, so one over the limit is not dispatched", async () => {
+      // A real picture whose first original download fails: its result's exchange ends to store the
+      // original, and a second step in the same call saves it and dispatches its review.
+      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $inc: { "creativeConfigSnapshot.styleSamples": 1 } });
+      const imageGraph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml", "utf8")).workflow.graph;
+      const imageCode = (id: string) => imageGraph.nodes.find((node: any) => node.id === id).data.code;
+      const related = randomUUID();
+      const nativeFile = { id: "original", type: "image", transfer_method: "tool_file", related_id: related,
+        url: `https://offline.invalid/files/tools/${related}.png?timestamp=1&nonce=fixture&sign=fixture` };
+      const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: "blue" } }).png().toBuffer();
+      const previousFetch = globalThis.fetch;
+      const previousMode = process.env.DIFY_MODE, previousBase = process.env.DIFY_BASE_URL;
+      let downloads = 0;
+      globalThis.fetch = (async (url: string | URL | Request, options?: RequestInit) => String(url) !== nativeFile.url
+        ? previousFetch(url, options) : ++downloads === 1 ? new Response("busy", { status: 503 })
+          : new Response(new Uint8Array(bytes), { headers: { "content-type": "image/png" } })) as typeof fetch;
+      process.env.DIFY_MODE = "live";
+      process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
+      try {
+        const indexed = await exchange({ fence: await fenceNow(), decision: { reason: "Index the sample.", actions: [{ action: "index",
+          subjects: [{ id: "sized-sample", kind: "style-sample", label: "Sized", pageRole: null }],
+          artifacts: [{ artifactId: "sized-output", subjectId: "sized-sample", kind: "reference" },
+            { artifactId: "sized-spec", subjectId: "sized-sample", kind: "image-spec" }] }] } });
+        assert.equal(indexed.refusal, null, brief(indexed));
+        const template = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-spec" }))!;
+        const style = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-style" }))!;
+        const spec: any = { ...template, _id: "sized-spec-revision", subjectId: "sized-sample", artifactId: "sized-spec" };
+        await db.collection("bookletRevisions").insertOne(spec as never);
+        const prepare = await exchange({ fence: indexed.fence, decision: { reason: "Draw the sample.", actions: [{
+          action: "service", final: true, contractVersion: 2, invocationId: "sized-invocation", callId: "sized-prepare",
+          service: "image-executor", operation: "prepare", intent: "create",
+          items: [{ itemId: "prepare-item", targetId: "sized-sample", input: { imageKind: "style-sample", specification: spec.content,
+            style: style.content, settings: { mode: "generate", model: "gpt-image-2.5-sunburst", count: 1, canvas: { width: 8, height: 8 },
+              quality: "high", background: "opaque", format: "png" } } }],
+          sources: [spec, style].map((row: any) => ({ artifactId: row.artifactId, revisionId: row._id, contentHash: row.contentHash, content: row.content })),
+          references: [], constraints: {}, registration: { targets: ["sized-output"] } }] } });
+        assert.equal(prepare.next, "child:image-executor", brief(prepare));
+        await observe("child-image-executor", "sized-prepare-execution", JSON.parse(runCode(imageCode("validate"), { request: prepare.request }, 30000).result));
+        const drawing = await exchange({ fence: prepare.fence, childResult: { callId: "sized-prepare" } });
+        assert.equal(drawing.next, "child:image-executor", brief(drawing));
+        await observe("child-image-executor", "sized-generate-execution",
+          JSON.parse(runCode(imageCode("generate-result"), { request: drawing.request, files: [nativeFile] }, 30000).result));
+        const request = { fence: drawing.fence, childResult: { callId: JSON.parse(drawing.request).callId } };
+        const reviews = () => db.collection("bookletWork").countDocuments({ productionId: "production", service: "quality-reviewer",
+          targetIds: "sized-output" });
+        // The first step commits (it stores nothing it cannot repeat); the second step's review
+        // reply is over the limit and rolls back. The pause names the size of the whole reply.
+        const tiny = await call("booklet_exchange_v2", request, runToken, mcpLimitsSchema.parse({ ...limits, toolResultBytes: 1100 }));
+        assert.equal(tiny.structuredContent.code, "reply_too_large", JSON.stringify(tiny).slice(0, 600));
+        const whole = Number(/reply \((\d+) bytes\)/.exec(tiny.structuredContent.reason)![1]);
+        assert.equal(downloads, 2);
+        assert.equal(await reviews(), 0);
+        // One byte under that: the second step alone fits, the reply with the first step's
+        // outcomes does not. Nothing is dispatched for a child the Manager never runs.
+        const under = await call("booklet_exchange_v2", request, runToken, mcpLimitsSchema.parse({ ...limits, toolResultBytes: whole - 1 }));
+        assert.equal(under.structuredContent.code, "reply_too_large", JSON.stringify(under).slice(0, 600));
+        assert.equal(await reviews(), 0);
+        // Under the raised limit the same request replays the first step and dispatches the review once,
+        // in a reply of exactly the size the pause named.
+        const sent = await call("booklet_exchange_v2", request, runToken);
+        const reply = sent.structuredContent;
+        assert.equal(reply.next, "child:quality-reviewer", brief(reply));
+        assert.deepEqual(reply.outcomes.map((o: any) => o.action), ["childResult", "childResult", "chain:save_revision", "chain:quality-reviewer"]);
+        const pictures = sent.content.filter((block: any) => block.type === "image")
+          .reduce((sum: number, block: any) => sum + block.data.length + 64, 0);
+        assert.equal(Buffer.byteLength(JSON.stringify(reply)) + pictures, whole);
+        assert.equal(await reviews(), 1);
+        assert.equal((await db.collection("bookletWork").findOne({ productionId: "production", service: "quality-reviewer",
+          targetIds: "sized-output" }))!.status, "dispatching");
+      } finally {
+        globalThis.fetch = previousFetch;
+        if (previousMode === undefined) delete process.env.DIFY_MODE; else process.env.DIFY_MODE = previousMode;
+        if (previousBase === undefined) delete process.env.DIFY_BASE_URL; else process.env.DIFY_BASE_URL = previousBase;
+      }
+    });
     await t.test("an error inside the app rolls back and still replies with a next", async () => {
       const fence = await fenceNow();
       const admin = client.db("admin");
