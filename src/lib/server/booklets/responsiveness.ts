@@ -436,7 +436,7 @@ const DAILY_DAYS = 3;
 export async function responsivenessMaintenance(
   db: Db,
   now: Date,
-  options: { enabled: boolean; limit?: number },
+  options: { enabled: boolean },
 ) {
   if (!options.enabled) return false;
   let worked = false;
@@ -446,7 +446,7 @@ export async function responsivenessMaintenance(
         builtAt: { $exists: false },
         receivedAt: { $lte: new Date(now.getTime() - SETTLE_MS) },
       },
-      { sort: { receivedAt: 1 }, limit: options.limit ?? 20 },
+      { sort: { receivedAt: 1 }, limit: 20 },
     )
     .toArray();
   for (const round of due) {
