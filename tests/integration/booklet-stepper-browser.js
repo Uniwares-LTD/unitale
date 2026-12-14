@@ -9,8 +9,8 @@ async (page) => {
     if (!condition) throw new Error(message);
   };
   const copy = {
-    en: { idea: "Your story idea", start: "Start my book", send: "Send", back: "Back", chat: "Conversation", of: (n) => `Question ${n} of 3`, age: "How old are they?" },
-    ar: { idea: "فكرة قصتك", start: "ابدأ كتابي", send: "إرسال", back: "رجوع", chat: "المحادثة", of: (n) => `السؤال ${n} من 3`, age: "كم عمر الطفل؟" },
+    en: { idea: "Your story idea", start: "Start my book", send: "Send", back: "Back", chat: "Conversation", of: (n) => `Question ${n} of 3` },
+    ar: { idea: "فكرة قصتك", start: "ابدأ كتابي", send: "إرسال", back: "رجوع", chat: "المحادثة", of: (n) => `السؤال ${n} من 3` },
   };
   let sent = 0;
   page.on("pageerror", (error) => errors.push(error.message));
@@ -52,8 +52,9 @@ async (page) => {
     require(sent === before, `${locale}: an answer was sent before the last question`);
     await page.waitForFunction(() => document.activeElement !== document.body, null, { timeout: 3000 }).catch(() => undefined);
     require(await focusInDock(), `${locale}: Next dropped focus`);
-    // The live text names the place and the question.
-    require((await page.locator("[data-stepper] [aria-live]").textContent()).includes(c.age), `${locale}: the question is not announced`);
+    // The live text names the place and the question shown (in the book's language).
+    const live = await page.locator("[data-stepper] [aria-live]").textContent();
+    require(live.includes(c.of(2)) && live.includes("How old are they?"), `${locale}: the question is not announced`);
     await capture("390-second");
     await back().click();
     await stepper(1).waitFor();
