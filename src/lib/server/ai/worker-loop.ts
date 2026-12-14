@@ -6,6 +6,7 @@ import { aiJobs } from "./jobs";
 
 /** A due time further ahead than this is left to the poll. */
 const DUE_WAKE_MAX_MS = 5 * 60_000;
+const DUE_WAKE_SLACK_MS = 10;
 
 type JobChange = {
   fullDocument?: { nextAttemptAt?: unknown };
@@ -43,10 +44,11 @@ export function createJobWake(db: Db, stop: AbortSignal, pollMs = 2000) {
     if (at === null || due.has(at) || closed) return;
     const wait = at - Date.now();
     if (wait <= 0 || wait > DUE_WAKE_MAX_MS) return;
+    // A timer can fire a millisecond early, before the claim sees the job due.
     const timer = setTimeout(() => {
       due.delete(at);
       notify();
-    }, wait);
+    }, wait + DUE_WAKE_SLACK_MS);
     timer.unref?.();
     due.set(at, timer);
   };

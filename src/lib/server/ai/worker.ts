@@ -163,17 +163,21 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
     const started = Date.now();
     const timer = setInterval(() => void check(), STEP_CHECK_MS);
     let outcome: T | undefined;
+    let held = false;
     try {
       outcome = await hold();
+      held = true;
       return outcome;
     } finally {
       clearInterval(timer);
-      // A run that ended is settled as it ended: no stop after its finish.
+      // A run that ended is settled as it ended: no stop after its finish. A
+      // stream that threw leaves the error to the caller, unchecked.
       const ended = outcome as { kind?: string; value?: { status?: string } };
       const finished =
         ended?.kind === "ok" &&
         !["running", "paused"].includes(ended.value?.status ?? "");
-      if (Date.now() - started < STEP_CHECK_MS && !finished) await check();
+      if (held && !finished && Date.now() - started < STEP_CHECK_MS)
+        await check();
       else await checking;
       await stepStop;
     }

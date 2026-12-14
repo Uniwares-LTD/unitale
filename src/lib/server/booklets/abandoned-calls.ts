@@ -245,6 +245,8 @@ async function lookUp(
 
 // When this process last looked, per database; the lookup throttles itself.
 const lastLookup = new Map<string, number>();
+// Where the next cycle starts in the batch, after a cycle the budget cut short.
+const nextStart = new Map<string, number>();
 export const LOOKUP_EVERY_MS = 60_000;
 
 /**
@@ -275,12 +277,25 @@ export async function stepMaintenance(
       { sort: { "stop.stoppedAt": 1 }, limit: BATCH },
     )
     .toArray();
+  // The first row of a cycle is exempt from the budget, so each cycle makes
+  // progress; a cycle cut short starts the next one where it stopped, so one slow
+  // row cannot hold the rest back for the whole lookup window.
+  const start = (nextStart.get(key) ?? 0) % Math.max(rows.length, 1);
+  const order = [...rows.slice(start), ...rows.slice(0, start)];
   const deadline = clock() + budgetMs;
-  for (const [index, raw] of rows.entries()) {
-    if (index && clock() >= deadline) break;
+  nextStart.delete(key);
+  for (const [index, raw] of order.entries()) {
+    const cut = () => nextStart.set(key, (start + index) % rows.length);
+    if (index && clock() >= deadline) {
+      cut();
+      break;
+    }
     const budget = { deadline: index ? deadline : null, clock };
     const result = await lookUp(db, workV2Schema.parse(raw), now, request, budget);
-    if (result === "out-of-time") break;
+    if (result === "out-of-time") {
+      cut();
+      break;
+    }
   }
   await stopSignals(db, limits, now);
   return rows.length > 0;
@@ -289,4 +304,5 @@ export async function stepMaintenance(
 /** Tests: forget when the lookup last ran. */
 export function resetStepMaintenance() {
   lastLookup.clear();
+  nextStart.clear();
 }

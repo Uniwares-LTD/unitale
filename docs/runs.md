@@ -48,12 +48,12 @@ then Register it here. See the [template setup](../src/lib/server/runs/templates
 The server loads allowlisted JSON DSL files from `src/lib/server/runs/templates`;
 only template names/descriptions reach the browser. Available scenarios:
 
-| Template          | Scenario                                                | Required MCP tool                                 |
-| ----------------- | ------------------------------------------------------- | ------------------------------------------------- |
-| Document summary  | Fetch a guide and choose Brief/Detailed                 | `get_reference_document_v1`                       |
-| Saved artifact    | Owned draft, approval/decline, persistent image         | Run context and artifact read/save/approval tools |
-| Unitale           | Real J01-J13 comic, User/Persona reviews and nine provider images | Run context and artifact read/save/approval tools |
-| Case preparation  | Multimodal evidence, fact review, country-law retrieval, approved brief | Run context and artifact read/save/approval tools |
+| Template         | Scenario                                                                | Required MCP tool                                 |
+| ---------------- | ----------------------------------------------------------------------- | ------------------------------------------------- |
+| Document summary | Fetch a guide and choose Brief/Detailed                                 | `get_reference_document_v1`                       |
+| Saved artifact   | Owned draft, approval/decline, persistent image                         | Run context and artifact read/save/approval tools |
+| Unitale          | Real J01-J13 comic, User/Persona reviews and nine provider images       | Run context and artifact read/save/approval tools |
+| Case preparation | Multimodal evidence, fact review, country-law retrieval, approved brief | Run context and artifact read/save/approval tools |
 
 The retained samples showcase basic MCP/human input, owned artifact
 persistence/approval, and real comic production. Each template binds an
@@ -235,7 +235,8 @@ defaults to retry it once. It applies to booklets created afterwards. Once a min
 worker looks up each abandoned call in Dify's console and records how it ended
 (`booklet-abandoned-call`), until the call ends or 65 minutes after its start. One
 cycle's console requests share a 10 s budget; the first stop of a cycle always
-finishes, and the stops left wait for the next minute.
+finishes, and the stops left wait for the next minute, which starts where this one
+stopped, so one slow stop cannot hold the others back.
 
 `responsiveness.report` and the daily record count the stops (see the
 [Diagnostics API](diagnostics-api.md#capabilities)). Read them with this table:
@@ -505,7 +506,6 @@ authorized OpenAI image tool are required. See [template contracts](../src/lib/s
 for review contracts and current limits. Updating JSON changes future
 template imports, not existing Dify apps or accepted publications. Explicitly
 review/publish/re-register any destination draft before using its new graph.
-
 
 ## Reusable domain and file contracts
 

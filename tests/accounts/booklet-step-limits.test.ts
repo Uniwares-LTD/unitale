@@ -1071,6 +1071,44 @@ test("booklet step limits", async (t) => {
         await work(db).deleteMany({ callId: { $in: ["first", "second"] } });
         await db.collection("runtimeLogs").deleteMany({ event: "booklet-abandoned-call", "step.callId": { $in: ["first", "second"] } });
 
+        // A slow oldest row that is still running uses the whole budget every
+        // cycle; the next cycle starts after it, so the row behind it is looked up.
+        await work(db).insertMany([
+          row(job._id, "hog", { status: "failed", stop: stop(6), nodeStartedAt: started(6) }),
+          row(job._id, "behind", { status: "failed", stop: stop(5), nodeStartedAt: started(5) }),
+        ]);
+        const queue = [
+          { id: randomUUID(), call: "hog", status: "running", minutes: 6 },
+          { id: randomUUID(), call: "behind", status: "succeeded", minutes: 5 },
+        ];
+        const hogConsole = (async (path: string) => {
+          clock += 11_000;
+          if (path.includes("/workflow-runs?"))
+            return {
+              data: queue.map((run) => ({
+                id: run.id,
+                created_at: Math.floor(started(run.minutes).getTime() / 1000),
+              })),
+              has_more: false,
+            };
+          const call = queue.find((r) => path.endsWith(r.id))!;
+          return {
+            id: call.id,
+            status: call.status,
+            inputs: { request: JSON.stringify({ callId: call.call }) },
+            ...(call.status === "running" ? {} : { finished_at: Math.floor(now.getTime() / 1000) }),
+          };
+        }) as never;
+        resetStepMaintenance();
+        await stepMaintenance(db, now, limits, hogConsole, budget);
+        assert.equal((await work(db).findOne({ callId: "behind" }))!.stop?.end, undefined);
+        // Not reset: the throttle is passed by a later time, keeping the start row.
+        await stepMaintenance(db, new Date(now.getTime() + 60_000), limits, hogConsole, budget);
+        assert.equal((await work(db).findOne({ callId: "behind" }))!.stop?.end?.outcome, "succeeded");
+        assert.equal((await work(db).findOne({ callId: "hog" }))!.stop?.end, undefined);
+        await work(db).deleteMany({ callId: { $in: ["hog", "behind"] } });
+        await db.collection("runtimeLogs").deleteMany({ event: "booklet-abandoned-call", "step.callId": { $in: ["hog", "behind"] } });
+
         // The report counts each of them.
         await writeStepRecord(db, "booklet-step-retried", { callId: "ok", newCallId: "ok-retry" });
         const second = row(job._id, "twice", {
