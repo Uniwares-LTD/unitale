@@ -245,8 +245,8 @@ async function lookUp(
 
 // When this process last looked, per database; the lookup throttles itself.
 const lastLookup = new Map<string, number>();
-// Where the next cycle starts in the batch, after a cycle the budget cut short.
-const nextStart = new Map<string, number>();
+// The row the next cycle starts with, after a cycle the budget cut short.
+const nextStart = new Map<string, unknown>();
 export const LOOKUP_EVERY_MS = 60_000;
 
 /**
@@ -280,12 +280,16 @@ export async function stepMaintenance(
   // The first row of a cycle is exempt from the budget, so each cycle makes
   // progress; a cycle cut short starts the next one where it stopped, so one slow
   // row cannot hold the rest back for the whole lookup window.
-  const start = (nextStart.get(key) ?? 0) % Math.max(rows.length, 1);
+  // By the row, not its place: rows resolved since then shift the batch.
+  const start = Math.max(
+    rows.findIndex((row) => row._id === nextStart.get(key)),
+    0,
+  );
   const order = [...rows.slice(start), ...rows.slice(0, start)];
   const deadline = clock() + budgetMs;
   nextStart.delete(key);
   for (const [index, raw] of order.entries()) {
-    const cut = () => nextStart.set(key, (start + index) % rows.length);
+    const cut = () => nextStart.set(key, raw._id);
     if (index && clock() >= deadline) {
       cut();
       break;
