@@ -131,14 +131,16 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
     ? AbortSignal.any([deps.signal, stepAbort.signal])
     : stepAbort.signal;
   let stepStop: Promise<void> | undefined;
-  /** Runs `hold` with the step timer: once a second while the stream is held. */
+  /**
+   * Runs `hold` with the step timer: once a second while the stream is held, and
+   * once when it ends sooner than that, so a short stream is checked too.
+   */
   async function timed<T>(hold: () => Promise<T>): Promise<T> {
     if (!deps.checkSteps) return hold();
-    let checking = false;
-    const timer = setInterval(() => {
-      if (checking || stepStop) return;
-      checking = true;
-      void deps.checkSteps!(job!)
+    let checking: Promise<void> | undefined;
+    const check = () => {
+      if (checking || stepStop) return checking;
+      checking = deps.checkSteps!(job!)
         .then((stopped) => {
           if (!stopped || stepStop) return;
           stepAbort.abort();
@@ -153,13 +155,18 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
         })
         .catch(() => undefined)
         .finally(() => {
-          checking = false;
+          checking = undefined;
         });
-    }, STEP_CHECK_MS);
+      return checking;
+    };
+    const started = Date.now();
+    const timer = setInterval(() => void check(), STEP_CHECK_MS);
     try {
       return await hold();
     } finally {
       clearInterval(timer);
+      if (Date.now() - started < STEP_CHECK_MS) await check();
+      else await checking;
       await stepStop;
     }
   }

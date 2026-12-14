@@ -340,6 +340,57 @@ test("booklet step limits", async (t) => {
     );
 
     await t.test(
+      "a stream that ends within a second is still checked: its step over the limit is stopped",
+      async () => {
+        const db = await fixture();
+        const { job, runId } = await runningJob(db, "short");
+        await work(db).insertOne(
+          row(job._id, "call-1", {
+            nodeExecutionId: "node-1",
+            nodeStartedAt: new Date(Date.now() - 181_000),
+          }),
+        );
+        let stopped = false;
+        let streamMs = 0;
+        const provider: WorkflowProvider = {
+          start: async () => {
+            throw new Error("Unexpected start");
+          },
+          // The connection drops at once, before the once-a-second check.
+          stream: async () => {
+            const began = Date.now();
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            streamMs = Date.now() - began;
+            return { kind: "unknown", failure: "transport" };
+          },
+          retrieve: async () => ({
+            kind: "ok",
+            value: execution(runId, stopped ? "stopped" : "running"),
+          }),
+          stop: async () => {
+            stopped = true;
+            return { kind: "ok", value: undefined };
+          },
+        };
+        await processOneAiJob(db, {
+          provider: () => provider,
+          authorize: async () => true,
+          validateOutput: () => true,
+          observeNode: async (current, node, session) =>
+            observeBookletNodeV2(db, current, node, session),
+          terminalOutput: async () => "failed",
+          checkSteps: (current) => checkBookletSteps(db, current, limits),
+        });
+        assert.ok(streamMs < 1000);
+        assert.equal(stopped, true);
+        assert.equal((await work(db).findOne({ callId: "call-1" }))!.status, "failed");
+        const settled = (await aiJobs(db).findOne({ _id: job._id }))!;
+        assert.equal(settled.status, "cancelled");
+        assert.equal(settled.stopReason, "step-limit");
+      },
+    );
+
+    await t.test(
       "a start recorded by one attempt times the step in the next: the timer survives a restart",
       async () => {
         const db = await fixture();
@@ -361,7 +412,7 @@ test("booklet step limits", async (t) => {
                   node_id: "child-manuscript",
                   node_type: "tool",
                   status: "running",
-                  created_at: Math.floor(Date.now() / 1000) - 2,
+                  created_at: Math.floor(Date.now() / 1000) - 1,
                 }),
               });
               return { kind: "ok", value: execution(runId, "running") };
