@@ -837,8 +837,10 @@ test("booklet repositories preserve embedded identities and transactional bounda
         const mismatched = await reconcile(async () => ({ kind: "ok", value: { ...execution, workflowId: crypto.randomUUID() } }));
         assert.equal(mismatched.reconciliation, "execution_identity_mismatch");
         assert.equal(traces, 0);
+        // The stopped Run shows no node for it yet: read again, not released on one read.
         const missing = await reconcile(async () => ({ kind: "ok", value: execution }));
-        assert.equal(missing.reconciliation, "child_result_pending");
+        assert.equal(missing.reconciliation, "child_not_started");
+        assert.equal(missing.status, "dispatching");
         const recovered = await reconcile(async () => ({ kind: "ok", value: execution }), [node]);
         assert.equal(recovered.resultAvailable, true);
         assert.equal(recovered.status, "succeeded");
@@ -1475,6 +1477,67 @@ test("booklet repositories preserve embedded identities and transactional bounda
       assert.equal((await read("no-read-retries")).reconciliation.nextAt, null);
       assert.equal(reads, 5);
       assert.equal(bookletsServerExtension.reconcile, reconcileOneBookletWorkV2);
+    });
+    await t.test("a dispatch its ended Run never started is released on the second readback (#64, question l)", async () => {
+      const f = await managerFixture(), now = new Date();
+      const production = await f.v2.getProduction("production-v2");
+      const nativeId = crypto.randomUUID(), workflowId = crypto.randomUUID();
+      const job = { _id: "unstarted-manager", uid: actor.uid, status: "paused", cancelRequested: false,
+        runId: nativeId, reviewAfter: new Date(now.getTime() + 3600000), run: { logicalId: "unstarted-logical",
+          target: { adapter: "booklet", version: "2", kind: "booklet-production", id: production._id },
+          orchestrator: { workflowId }, retryBaseSeconds: 2, retryMaxSeconds: 60, pollSeconds: 5 } };
+      await f.db.collection("aiJobs").insertOne(job as never);
+      const records = f.db.collection("bookletWork");
+      const seed = async (callId: string, extra: Record<string, unknown> = {}) => {
+        const request = { invocationId: callId, callId, service: "manuscript", operation: "write", items: [{ itemId: "only" }] };
+        await records.insertOne(workV2Schema.parse({ _id: fingerprint(callId), documentVersion: 2, ownerId: actor.uid,
+          productionId: production._id, callId, runId: job._id, actionKey: fingerprint(["action", callId]),
+          requestHash: fingerprint(request), requestPayload: request, service: "manuscript", operation: "write", category: "paidLlm",
+          targetIds: ["story-v2"], sources: [f.source], status: "dispatching", retryOrdinal: 0,
+          correctionRootId: fingerprint(["root", callId]), retryable: false, evidenceIds: [], createdAt: now, updatedAt: now,
+          ...extra }) as never);
+      };
+      const read = async (callId: string) => workV2Schema.parse(await records.findOne({ callId }));
+      // An earlier call of the same service started in this Run; its readback is not due.
+      await seed("started", { nodeExecutionId: "started-node", nodeStartedAt: now,
+        reconciliation: { nextAt: null, failedReads: 0, leaseId: null, leaseUntil: new Date(0), reason: "child_result_pending" } });
+      await seed("never");
+      const node: ProviderNodeObservation = { runId: nativeId, id: "started-node", nodeId: "child-manuscript", nodeType: "tool",
+        status: "running", retryIndex: null, iterationId: null, loopId: null, outputs: null, outputsTruncated: null,
+        error: null, executionMetadata: null };
+      const pass = async (at: Date, status: ProviderExecution["status"], nodes: ProviderNodeObservation[]) =>
+        reconcileOneBookletWorkV2(f.db, at, {
+          execution: async () => ({ kind: "ok", value: { runId: nativeId, workflowId, status, outputs: null,
+            usage: { scope: "execution", id: nativeId, inputTokens: null, outputTokens: null, totalTokens: null, elapsedMs: null, cost: null } } }),
+          trace: async () => nodes.map((observed) => ({ type: "node-observation" as const, node: observed })),
+        });
+      const due = async () => (await read("never")).reconciliation!.nextAt!;
+      // A Run that still runs may yet start it.
+      assert.equal(await pass(now, "running", [node]), true);
+      assert.equal((await read("never")).reconciliation?.reason, "child_result_pending");
+      // Ended, and every node is another row's: read once more, then released.
+      await pass(await due(), "stopped", [node]);
+      const seen = await read("never");
+      assert.equal(seen.status, "dispatching");
+      assert.equal(seen.reconciliation?.reason, "child_not_started");
+      assert.ok(seen.reconciliation?.nextAt);
+      await pass(await due(), "stopped", [node]);
+      const released = await read("never");
+      assert.equal(released.status, "failed");
+      assert.equal(released.failureReason, "The step never started: its Run ended before the specialist ran.");
+      assert.equal(released.retryable, released.retryOrdinal < (await f.v2.getProduction(production._id)).retryPolicy.paidLlm);
+      assert.equal(released.reconciliation?.nextAt, null);
+      assert.equal(released.resultPayload, undefined);
+      // An ended Run with a node no row has may be this call's: it counts as started.
+      await seed("maybe");
+      for (let n = 0; n < 2; n++) await pass(now, "stopped", [node, { ...node, id: "unknown-node" }]);
+      const maybe = await read("maybe");
+      assert.equal(maybe.status, "dispatching");
+      assert.equal(maybe.nodeExecutionId, "unknown-node");
+      // The started call is untouched, and nothing new was dispatched.
+      assert.equal((await read("started")).status, "dispatching");
+      assert.equal(await records.countDocuments(), 3);
+      assert.equal((await f.v2.getProduction(production._id)).version, production.version);
     });
     await t.test(
       "v2 work state preserves unknown outcomes and enforces retries across runs",

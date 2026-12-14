@@ -423,7 +423,7 @@ function returnedReason(items: { [key: string]: unknown }[]) {
 /** Confirmed failures follow recordWorkOutcome's rule: retryable only while the
  * existing retry policy has an attempt left, with the same backoff. App admission
  * (registerWork) still enforces the allowance; this grants nothing by itself. */
-async function failedOutcome(
+export async function failedOutcome(
   db: Db,
   job: AiJob,
   row: WorkV2,
