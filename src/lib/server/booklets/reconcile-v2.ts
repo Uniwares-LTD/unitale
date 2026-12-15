@@ -18,6 +18,7 @@ import {
   failedOutcome,
   managerDecideNodes,
   observeBookletNodeV2,
+  workEvidenceOperation,
 } from "./observations-v2";
 import { bookletConflict, bookletMissing } from "./context";
 
@@ -478,7 +479,7 @@ export async function reconcileOneBookletWorkV2(
         {
           id: fingerprint([row._id, "reconcile", leaseId]),
           runId: row.runId,
-          operationId: row.callId,
+          operationId: workEvidenceOperation(row, row.runId),
           kind: "trace",
           retentionDays: baseSettingsSchema.parse(
             settings?.settings ?? bootstrapSettings(),
