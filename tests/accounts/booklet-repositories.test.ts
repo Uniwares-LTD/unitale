@@ -1016,17 +1016,15 @@ test("booklet repositories preserve embedded identities and transactional bounda
         );
         // Registration checks owned retained metadata; the MCP suite separately
         // verifies complete original bytes and native image delivery.
-        await f.db
-          .collection("bookletAssets")
-          .insertOne({
-            _id: "original-1" as never,
-            ownerId: actor.uid,
-            productionId: p._id,
-            originalAssetId: null,
-            state: "ready",
-            sha256: "a".repeat(64),
-            bytes: 100,
-          });
+        await f.db.collection("bookletAssets").insertOne({
+          _id: "original-1" as never,
+          ownerId: actor.uid,
+          productionId: p._id,
+          originalAssetId: null,
+          state: "ready",
+          sha256: "a".repeat(64),
+          bytes: 100,
+        });
         for (const target of [
           "book-subject",
           "book-concept",
@@ -1190,20 +1188,18 @@ test("booklet repositories preserve embedded identities and transactional bounda
               },
             );
             const costId = fingerprint("dispatch-cost-fixture");
-            await f.db
-              .collection("aiUsage")
-              .insertOne({
-                _id: costId as never,
-                uid: actor.uid,
-                jobId,
-                scope: "execution",
-                cost: {
-                  amount: "999999",
-                  currency:
-                    before.creativeConfigSnapshot.execution.spendingCeiling
-                      .currency,
-                },
-              });
+            await f.db.collection("aiUsage").insertOne({
+              _id: costId as never,
+              uid: actor.uid,
+              jobId,
+              scope: "execution",
+              cost: {
+                amount: "999999",
+                currency:
+                  before.creativeConfigSnapshot.execution.spendingCeiling
+                    .currency,
+              },
+            });
             await assert.rejects(call(), /call or reported spending ceiling/);
             await unchanged();
             await f.db
@@ -1315,22 +1311,20 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   .collection("bookletProductions")
                   .replaceOne({ _id: p._id as never }, revised);
                 await f.db.collection("bookletWork").insertOne(row as never);
-                await f.db
-                  .collection("consumptionAllocations")
-                  .insertOne({
-                    _id: allocationId as never,
-                    orderId: p.orderId,
-                    ownerId: actor.uid,
-                    chargeId: revised.revisionChargeId,
-                    category:
-                      kind === "page"
-                        ? "page"
-                        : kind === "style-sample"
-                          ? "style"
-                          : "reference",
-                    subjectId: "wrong-subject",
-                    revoked: false,
-                  });
+                await f.db.collection("consumptionAllocations").insertOne({
+                  _id: allocationId as never,
+                  orderId: p.orderId,
+                  ownerId: actor.uid,
+                  chargeId: revised.revisionChargeId,
+                  category:
+                    kind === "page"
+                      ? "page"
+                      : kind === "style-sample"
+                        ? "style"
+                        : "reference",
+                  subjectId: "wrong-subject",
+                  revoked: false,
+                });
                 const dispatch = () =>
                   repo.dispatchWork(p._id, {
                     ...m(),
@@ -1364,17 +1358,15 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   (await repo.getWork(p._id, callId)).status,
                   "registered",
                 );
-                await f.db
-                  .collection("bookletProductions")
-                  .updateOne(
-                    { _id: p._id as never },
-                    {
-                      $set: {
-                        "stageLocks.references": null,
-                        "stageLocks.style": null,
-                      },
+                await f.db.collection("bookletProductions").updateOne(
+                  { _id: p._id as never },
+                  {
+                    $set: {
+                      "stageLocks.references": null,
+                      "stageLocks.style": null,
                     },
-                  );
+                  },
+                );
                 const blocker = {
                   ...row,
                   _id: fingerprint([callId, "prior"]),
@@ -1656,14 +1648,12 @@ test("booklet repositories preserve embedded identities and transactional bounda
           (await repo.getWork(p._id, "call-2")).status,
           "registered",
         );
-        await f.db
-          .collection("aiJobs")
-          .updateOne(
-            { _id: jobId as never },
-            {
-              $set: { cancelRequested: false, execution: { status: "failed" } },
-            },
-          );
+        await f.db.collection("aiJobs").updateOne(
+          { _id: jobId as never },
+          {
+            $set: { cancelRequested: false, execution: { status: "failed" } },
+          },
+        );
         await assert.rejects(
           repo.dispatchWork(p._id, {
             ...m(),
@@ -1689,23 +1679,19 @@ test("booklet repositories preserve embedded identities and transactional bounda
         const oldFlow = await f.db
           .collection("consumptionWorkflows")
           .findOne({ _id: paid.workflowId as never });
-        await f.db
-          .collection("aiJobs")
-          .insertOne({
-            ...oldJob!,
-            _id: nextJobId as never,
-            cancelRequested: false,
-            runId: crypto.randomUUID(),
-            execution: null,
-            consumption: { orderId: "order-v2", workflowId: nextFlowId },
-          });
-        await f.db
-          .collection("consumptionWorkflows")
-          .insertOne({
-            ...oldFlow!,
-            _id: nextFlowId as never,
-            jobId: nextJobId,
-          });
+        await f.db.collection("aiJobs").insertOne({
+          ...oldJob!,
+          _id: nextJobId as never,
+          cancelRequested: false,
+          runId: crypto.randomUUID(),
+          execution: null,
+          consumption: { orderId: "order-v2", workflowId: nextFlowId },
+        });
+        await f.db.collection("consumptionWorkflows").insertOne({
+          ...oldFlow!,
+          _id: nextFlowId as never,
+          jobId: nextJobId,
+        });
         await f.db
           .collection("consumptionOrders")
           .updateOne(
@@ -2029,14 +2015,11 @@ test("booklet repositories preserve embedded identities and transactional bounda
                 });
                 assert.equal(
                   (
-                    await f.db
-                      .collection("bookletWork")
-                      .findOne({
-                        productionId: p._id,
-                        service: "manager",
-                        "resultObservation.executionId":
-                          "manager-reason-strong",
-                      })
+                    await f.db.collection("bookletWork").findOne({
+                      productionId: p._id,
+                      service: "manager",
+                      "resultObservation.executionId": "manager-reason-strong",
+                    })
                   )?.resultObservation?.nodeId,
                   "decide-strong",
                 );
@@ -2046,13 +2029,11 @@ test("booklet repositories preserve embedded identities and transactional bounda
                 assert.equal(measured.managerTurns, counts.managerTurns + 2);
                 assert.equal(measured.paidLlm, counts.paidLlm);
                 assert.equal(after.fenceCounter, before.fenceCounter);
-                const stored = await f.db
-                  .collection("bookletWork")
-                  .findOne({
-                    ownerId: actor.uid,
-                    productionId: p._id,
-                    service: "manager",
-                  });
+                const stored = await f.db.collection("bookletWork").findOne({
+                  ownerId: actor.uid,
+                  productionId: p._id,
+                  service: "manager",
+                });
                 assert.deepEqual(stored!.resultPayload, reason.outputs);
                 assert.equal(stored!.requestPayload, undefined);
                 assert.equal(stored!.category, "paidLlm");
@@ -2062,14 +2043,12 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   status: "failed",
                   outputs: null,
                 });
-                const failed = await f.db
-                  .collection("bookletWork")
-                  .findOne({
-                    ownerId: actor.uid,
-                    productionId: p._id,
-                    service: "manager",
-                    status: "unknown",
-                  });
+                const failed = await f.db.collection("bookletWork").findOne({
+                  ownerId: actor.uid,
+                  productionId: p._id,
+                  service: "manager",
+                  status: "unknown",
+                });
                 assert.equal(failed!.retryable, false);
                 assert.equal(
                   (
@@ -2168,13 +2147,11 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   id: "manager-large",
                   outputs: { values: Array(400000).fill(0) },
                 });
-                const oversized = await f.db
-                  .collection("bookletWork")
-                  .findOne({
-                    ownerId: actor.uid,
-                    productionId: p._id,
-                    "resultObservation.executionId": "manager-large",
-                  });
+                const oversized = await f.db.collection("bookletWork").findOne({
+                  ownerId: actor.uid,
+                  productionId: p._id,
+                  "resultObservation.executionId": "manager-large",
+                });
                 assert.equal(oversized!.resultPayload, undefined);
                 assert.ok(
                   BSON.calculateObjectSize(oversized!) < 4 * 1024 * 1024,
@@ -2193,13 +2170,11 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   id: "manager-truncated",
                   outputsTruncated: true,
                 });
-                const partial = await f.db
-                  .collection("bookletWork")
-                  .findOne({
-                    ownerId: actor.uid,
-                    productionId: p._id,
-                    "resultObservation.executionId": "manager-truncated",
-                  });
+                const partial = await f.db.collection("bookletWork").findOne({
+                  ownerId: actor.uid,
+                  productionId: p._id,
+                  "resultObservation.executionId": "manager-truncated",
+                });
                 assert.equal(partial!.resultPayload, undefined);
                 await observe({ ...reason, id: "manager-truncated" });
                 const hydrated = await f.db
@@ -2237,42 +2212,36 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   });
                 await assert.rejects(save("not-admitted"), /entitlement/);
                 const publicationRun = crypto.randomUUID();
-                await f.db
-                  .collection("aiJobs")
-                  .insertOne({
-                    ...job,
-                    _id: publicationId as never,
-                    status: "running",
-                    cancelRequested: false,
+                await f.db.collection("aiJobs").insertOne({
+                  ...job,
+                  _id: publicationId as never,
+                  status: "running",
+                  cancelRequested: false,
+                  runId: publicationRun,
+                  execution: {
+                    ...execution,
                     runId: publicationRun,
-                    execution: {
-                      ...execution,
-                      runId: publicationRun,
-                      status: "running",
+                    status: "running",
+                  },
+                  consumption: {
+                    orderId: "order-v2",
+                    workflowId: publicationFlow,
+                  },
+                });
+                await f.db.collection("consumptionWorkflows").insertOne({
+                  ...oldFlow!,
+                  _id: publicationFlow as never,
+                  jobId: publicationId,
+                });
+                await f.db.collection("consumptionOrders").updateOne(
+                  { _id: "order-v2" as never },
+                  {
+                    $set: {
+                      activeWorkflow: publicationFlow,
+                      "value.state": "started",
                     },
-                    consumption: {
-                      orderId: "order-v2",
-                      workflowId: publicationFlow,
-                    },
-                  });
-                await f.db
-                  .collection("consumptionWorkflows")
-                  .insertOne({
-                    ...oldFlow!,
-                    _id: publicationFlow as never,
-                    jobId: publicationId,
-                  });
-                await f.db
-                  .collection("consumptionOrders")
-                  .updateOne(
-                    { _id: "order-v2" as never },
-                    {
-                      $set: {
-                        activeWorkflow: publicationFlow,
-                        "value.state": "started",
-                      },
-                    },
-                  );
+                  },
+                );
                 await assert.rejects(
                   save("changed-body", { content: { ...proposal, units: [] } }),
                   /observed proposal/,
@@ -2291,20 +2260,18 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   save("changed-source", { sources: [] }),
                   /retained creative work/,
                 );
-                await f.db
-                  .collection("bookletProductions")
-                  .updateOne(
-                    { _id: p._id as never },
-                    {
-                      $set: {
-                        "stageLocks.story": {
-                          operationId: "locked",
-                          lockedAt: new Date(),
-                          sourceRevisionIds: [f.source.revisionId],
-                        },
+                await f.db.collection("bookletProductions").updateOne(
+                  { _id: p._id as never },
+                  {
+                    $set: {
+                      "stageLocks.story": {
+                        operationId: "locked",
+                        lockedAt: new Date(),
+                        sourceRevisionIds: [f.source.revisionId],
                       },
                     },
-                  );
+                  },
+                );
                 await assert.rejects(save("locked-story"), /stage is locked/);
                 await f.db
                   .collection("bookletProductions")
@@ -2326,12 +2293,10 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   saved.revisionId,
                 );
                 assert.equal(
-                  await f.db
-                    .collection("bookletRevisions")
-                    .countDocuments({
-                      productionId: p._id,
-                      "provenance.operationId": retry.callId,
-                    }),
+                  await f.db.collection("bookletRevisions").countDocuments({
+                    productionId: p._id,
+                    "provenance.operationId": retry.callId,
+                  }),
                   1,
                 );
                 assert.equal(
@@ -2582,12 +2547,10 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   /purchased panel capacity/,
                 );
                 assert.equal(
-                  await f.db
-                    .collection("bookletRevisions")
-                    .countDocuments({
-                      productionId: p._id,
-                      "provenance.operationId": pageCall,
-                    }),
+                  await f.db.collection("bookletRevisions").countDocuments({
+                    productionId: p._id,
+                    "provenance.operationId": pageCall,
+                  }),
                   0,
                 );
               },
@@ -2609,19 +2572,16 @@ test("booklet repositories preserve embedded identities and transactional bounda
         );
         await createCreditIndexes(f.db);
         await createConsumptionIndexes(f.db);
-        await f.db
-          .collection("consumptionOrders")
-          .updateOne(
-            { _id: "order-v2" as never },
-            {
-              $set: {
-                "value.terms.allowances": f.order.value.terms.allowances.map(
-                  (a) =>
-                    a.category === "story" ? { ...a, unit: "request" } : a,
-                ),
-              },
+        await f.db.collection("consumptionOrders").updateOne(
+          { _id: "order-v2" as never },
+          {
+            $set: {
+              "value.terms.allowances": f.order.value.terms.allowances.map(
+                (a) => (a.category === "story" ? { ...a, unit: "request" } : a),
+              ),
             },
-          );
+          },
+        );
         await grantCredits(f.db, actor.uid, "admission-funding", {
           amount: 500,
           source: "purchase",
@@ -2825,17 +2785,15 @@ test("booklet repositories preserve embedded identities and transactional bounda
           assert.deepEqual(after.checkpoint, before.checkpoint);
           assert.deepEqual(after.subjects, before.subjects);
           assert.equal(after.version, before.version + 3);
-          await f.db
-            .collection("aiJobs")
-            .updateOne(
-              { _id: successor.attemptId as never },
-              {
-                $set: {
-                  status: "failed",
-                  terminationEvidence: "provider-failed",
-                },
+          await f.db.collection("aiJobs").updateOne(
+            { _id: successor.attemptId as never },
+            {
+              $set: {
+                status: "failed",
+                terminationEvidence: "provider-failed",
               },
-            );
+            },
+          );
           const revisionRequest = {
             requestId: "story-revision",
             category: "story" as const,
@@ -2911,20 +2869,18 @@ test("booklet repositories preserve embedded identities and transactional bounda
               .countDocuments({ orderId: "order-v2" }),
             1,
           );
-          await f.db
-            .collection("bookletProductions")
-            .updateOne(
-              { _id: "production-v2" as never },
-              {
-                $set: {
-                  "stageLocks.story": {
-                    operationId: "downstream",
-                    lockedAt: new Date(),
-                    sourceRevisionIds: [],
-                  },
+          await f.db.collection("bookletProductions").updateOne(
+            { _id: "production-v2" as never },
+            {
+              $set: {
+                "stageLocks.story": {
+                  operationId: "downstream",
+                  lockedAt: new Date(),
+                  sourceRevisionIds: [],
                 },
               },
-            );
+            },
+          );
           await assert.rejects(
             lifecycle.quoteRevision("production-v2", {
               ...revisionRequest,
@@ -2967,26 +2923,24 @@ test("booklet repositories preserve embedded identities and transactional bounda
             "production-v2",
           ),
           jobId = "retry-manager";
-        await f.db
-          .collection("aiJobs")
-          .insertOne({
-            _id: jobId as never,
-            uid: actor.uid,
-            status: "running",
-            cancelRequested: false,
-            runId: crypto.randomUUID(),
-            consumption: { orderId: "order-v2", workflowId: paid.workflowId },
-            run: {
-              retryBaseSeconds: 2,
-              retryMaxSeconds: 8,
-              target: {
-                adapter: "booklet",
-                version: "2",
-                kind: "booklet-production",
-                id: "production-v2",
-              },
+        await f.db.collection("aiJobs").insertOne({
+          _id: jobId as never,
+          uid: actor.uid,
+          status: "running",
+          cancelRequested: false,
+          runId: crypto.randomUUID(),
+          consumption: { orderId: "order-v2", workflowId: paid.workflowId },
+          run: {
+            retryBaseSeconds: 2,
+            retryMaxSeconds: 8,
+            target: {
+              adapter: "booklet",
+              version: "2",
+              kind: "booklet-production",
+              id: "production-v2",
             },
-          });
+          },
+        });
         await f.db
           .collection("consumptionWorkflows")
           .updateOne({ _id: paid.workflowId as never }, { $set: { jobId } });
@@ -3204,28 +3158,26 @@ test("booklet repositories preserve embedded identities and transactional bounda
         };
         // Each Run is its own job: Continue starts a new one after a stop.
         const runJob = async (jobId: string) => {
-          await f.db
-            .collection("aiJobs")
-            .insertOne({
-              _id: jobId as never,
-              uid: actor.uid,
-              status: "running",
-              cancelRequested: false,
-              lease: "lease-" + jobId,
-              leaseUntil: new Date(Date.now() + 300_000),
-              runId: crypto.randomUUID(),
-              consumption: { orderId: "order-v2", workflowId: paid.workflowId },
-              run: {
-                retryBaseSeconds: 2,
-                retryMaxSeconds: 8,
-                target: {
-                  adapter: "booklet",
-                  version: "2",
-                  kind: "booklet-production",
-                  id: "production-v2",
-                },
+          await f.db.collection("aiJobs").insertOne({
+            _id: jobId as never,
+            uid: actor.uid,
+            status: "running",
+            cancelRequested: false,
+            lease: "lease-" + jobId,
+            leaseUntil: new Date(Date.now() + 300_000),
+            runId: crypto.randomUUID(),
+            consumption: { orderId: "order-v2", workflowId: paid.workflowId },
+            run: {
+              retryBaseSeconds: 2,
+              retryMaxSeconds: 8,
+              target: {
+                adapter: "booklet",
+                version: "2",
+                kind: "booklet-production",
+                id: "production-v2",
               },
-            });
+            },
+          });
           await f.db
             .collection("consumptionWorkflows")
             .updateOne({ _id: paid.workflowId as never }, { $set: { jobId } });
@@ -3292,17 +3244,15 @@ test("booklet repositories preserve embedded identities and transactional bounda
           assert.equal(dispatched.status, "dispatching");
           assert.ok(dispatched.dispatchedAt);
           // The specialist node started over three minutes ago.
-          await f.db
-            .collection("bookletWork")
-            .updateOne(
-              { callId },
-              {
-                $set: {
-                  nodeExecutionId: "node-" + callId,
-                  nodeStartedAt: new Date(Date.now() - 181_000),
-                },
+          await f.db.collection("bookletWork").updateOne(
+            { callId },
+            {
+              $set: {
+                nodeExecutionId: "node-" + callId,
+                nodeStartedAt: new Date(Date.now() - 181_000),
               },
-            );
+            },
+          );
         };
         const first = await runJob("stop-run-1");
         await start(first._id, "first", null);
@@ -4634,16 +4584,14 @@ test("booklet repositories preserve embedded identities and transactional bounda
         await assert.rejects(
           f.v2.getRevision("next-production", f.revision._id),
         );
-        await f.db
-          .collection("bookletProductions")
-          .updateOne(
-            { _id: "production-v2" as never },
-            {
-              $set: {
-                "subjects.0.artifacts.0.acceptedRevisionId": f.revision._id,
-              },
+        await f.db.collection("bookletProductions").updateOne(
+          { _id: "production-v2" as never },
+          {
+            $set: {
+              "subjects.0.artifacts.0.acceptedRevisionId": f.revision._id,
             },
-          );
+          },
+        );
         const lease = await f.v2.acquireLease("next-production", {
           key: "reuse-lease",
           holderId: "worker",
