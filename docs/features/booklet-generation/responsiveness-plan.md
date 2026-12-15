@@ -52,7 +52,7 @@ Verified by three read-only agents against `3fe370c` and by the stage 2a records
 
 ### Decided defaults (settled up front)
 
-Each line takes effect when the owner approves this section. An agent then never stops
+Approved by the owner on 2026-12-16, with O1 to O4 and N1 to N9. An agent never stops
 to ask about it.
 
 | #   | Subject                                             | Default                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -100,7 +100,7 @@ problems to unlock corrections.
 
 ### Standing approvals for the remaining work
 
-Requested on 2026-12-16 for R1 to R5. Whoever starts an implementing agent repeats, in its
+Granted by the owner on 2026-12-16 for R1 to R5. Whoever starts an implementing agent repeats, in its
 first message, the approvals the owner granted and their caps.
 
 | #   | Approval                                         | Scope and cap                                                                                                                                                                                  |
