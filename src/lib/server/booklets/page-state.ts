@@ -9,13 +9,17 @@ import {
   type PauseMessage,
 } from "../../../project/booklets/page-progress";
 
+/** The longest Manager pause reason the page shows (the contract allows the same). */
+export const pauseReasonMax = 500;
+
 /**
  * The book page's progress line and pause message (#64, checkpoint 7). The step
  * comes from the Run's newest dispatched work row; the message from the Run's
  * finish (its job status, failure and the Manager's outcome code) and, for a step
  * the worker stopped, whether that step can be tried again. `service` is that work
  * row's service, also read when `readStep` asks for it outside a wait: the page's
- * stage activity comes from it.
+ * stage activity comes from it. `pauseReason` is the Manager's own reason when it
+ * paused on purpose.
  */
 export async function bookletPageState(
   db: Db,
@@ -34,9 +38,11 @@ export async function bookletPageState(
 ): Promise<{
   step: BookletStep | null;
   pause: PauseMessage | null;
+  pauseReason: string | null;
   service: string | null;
 }> {
-  if (!latest) return { step: null, pause: null, service: null };
+  if (!latest)
+    return { step: null, pause: null, pauseReason: null, service: null };
   const work = db.collection<{
     service: string;
     operation: string;
@@ -63,6 +69,7 @@ export async function bookletPageState(
     return {
       step: row ? stepOf(row, production.subjects) : null,
       pause: null,
+      pauseReason: null,
       service,
     };
   let stopped: "retryable" | "final" | null = null;
@@ -86,16 +93,22 @@ export async function bookletPageState(
   } catch {
     // An unreadable outcome gets the general message.
   }
-  return {
-    step: null,
-    service,
-    pause: pauseMessageFor({
-      status: latest.status,
-      failure: latest.failure,
-      code: typeof outcome.code === "string" ? outcome.code : null,
-      usageReason:
-        usageReasonOf(outcome.message) ?? usageReasonOf(outcome.reason),
-      stopped,
-    }),
-  };
+  const pause = pauseMessageFor({
+    status: latest.status,
+    failure: latest.failure,
+    code: typeof outcome.code === "string" ? outcome.code : null,
+    usageReason:
+      usageReasonOf(outcome.message) ?? usageReasonOf(outcome.reason),
+    stopped,
+  });
+  // The Manager's own pause carries a readable reason its prompt writes for the
+  // creator; the page shows it under the general pause message only, never under
+  // a charge or stopped-step message that took precedence (owner decision 2026-12-15).
+  const reason =
+    pause === "general" &&
+    outcome.code === "paused" &&
+    typeof outcome.reason === "string"
+      ? outcome.reason.trim().slice(0, pauseReasonMax) || null
+      : null;
+  return { step: null, service, pauseReason: reason, pause };
 }
