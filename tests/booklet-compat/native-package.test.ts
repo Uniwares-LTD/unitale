@@ -42,8 +42,9 @@ const python =
 // Revision 29's code nodes run from the frozen fixture; 0.4.0 removes them (#64).
 const managerRev29 = parse(readFileSync(managerRev29Path, "utf8"));
 function code(role: string, id: string) {
-  return (role === "manager" ? managerRev29 : apps[role]).workflow.graph.nodes.find((n: any) => n.id === id).data
-    .code as string;
+  return (
+    role === "manager" ? managerRev29 : apps[role]
+  ).workflow.graph.nodes.find((n: any) => n.id === id).data.code as string;
 }
 let guardComparisons = 0;
 function run(role: string, id: string, args: Record<string, unknown>) {
@@ -63,7 +64,6 @@ function run(role: string, id: string, args: Record<string, unknown>) {
   return runPython(role, id, args);
 }
 test.after(() => {
-
   assert.ok(guardComparisons >= 60, "guard comparisons: " + guardComparisons);
 });
 function runPython(role: string, id: string, args: Record<string, unknown>) {
@@ -163,8 +163,10 @@ function retained(r: any, c = context()) {
   register(r, c);
   c.checkpoint = JSON.parse(guard(r.service, r, c).checkpoint).state;
   Object.assign(c.work.at(-1), {
-    service: r.service, operation: r.operation,
-    status: "partial", resultAvailable: true,
+    service: r.service,
+    operation: r.operation,
+    status: "partial",
+    resultAvailable: true,
   });
   return c;
 }
@@ -173,12 +175,24 @@ test("Manager context preserves a complete large checkpoint within its separate 
   c.checkpoint = { keep: "x".repeat(64000) };
   c.work = [{ note: "w".repeat(6000) }];
   assert.ok(Buffer.byteLength(JSON.stringify(c)) > 65536);
-  const facts = run("manager", "facts", { raw: JSON.stringify({ result: c }), execution_ready: "false" });
+  const facts = run("manager", "facts", {
+    raw: JSON.stringify({ result: c }),
+    execution_ready: "false",
+  });
   assert.deepEqual(JSON.parse(facts.context).checkpoint, c.checkpoint);
-  const checkpoint = JSON.parse(guard("read_document", { kind: "work", id: "known-call" }, c).checkpoint);
+  const checkpoint = JSON.parse(
+    guard("read_document", { kind: "work", id: "known-call" }, c).checkpoint,
+  );
   assert.deepEqual(checkpoint.state.keep, c.checkpoint.keep);
   c.work = [{ note: "w".repeat(131072) }];
-  assert.throws(() => run("manager", "facts", { raw: JSON.stringify({ result: c }), execution_ready: "false" }), /Context capacity/);
+  assert.throws(
+    () =>
+      run("manager", "facts", {
+        raw: JSON.stringify({ result: c }),
+        execution_ready: "false",
+      }),
+    /Context capacity/,
+  );
 });
 test("Manager terminal view uses the Run contract without exposing domain evidence", () => {
   for (const [status, outcome] of [
@@ -216,15 +230,26 @@ test("Manager terminal view uses the Run contract without exposing domain eviden
     reason: "action_bound_reached",
     code: "step_budget",
   });
-  assert.match(parseResult(unfinished).text, /step limit.*Continue the booklet/);
+  assert.match(
+    parseResult(unfinished).text,
+    /step limit.*Continue the booklet/,
+  );
   const confirmed = run("manager", "consume", {
     raw: [{ result: { status: "complete" } }],
-    action: "complete", request: "{}",
-    context: JSON.stringify(context()), version: 4,
+    action: "complete",
+    request: "{}",
+    context: JSON.stringify(context()),
+    version: 4,
   });
-  assert.equal(parseResult(run("manager", "finish", {
-    result: confirmed.result, done: confirmed.done,
-  })).outcome, "success");
+  assert.equal(
+    parseResult(
+      run("manager", "finish", {
+        result: confirmed.result,
+        done: confirmed.done,
+      }),
+    ).outcome,
+    "success",
+  );
   assert.throws(
     () => run("manager", "finish", { result: "[]", done: true }),
     /outcome object/,
@@ -245,69 +270,154 @@ test("Manager terminal view uses the Run contract without exposing domain eviden
 });
 test("Manager resumes committed completion without reasoning or trusting stale checkpoint intent", () => {
   const c = context();
-  c.checkpoint = { pending: { action: "complete" }, lastResult: { status: "complete" } };
+  c.checkpoint = {
+    pending: { action: "complete" },
+    lastResult: { status: "complete" },
+  };
   c.usage.canDispatch = false;
   const gate = (state: string, enabled: string) => {
-    const facts = run("manager", "facts", { raw: { result: { ...c, state } }, execution_ready: enabled });
+    const facts = run("manager", "facts", {
+      raw: { result: { ...c, state } },
+      execution_ready: enabled,
+    });
     assert.equal(facts.route, "pause");
     const gated = run("manager", "gated", { reason: facts.result });
-    return parseResult(run("manager", "finish", { result: gated.result, done: gated.done }));
+    return parseResult(
+      run("manager", "finish", { result: gated.result, done: gated.done }),
+    );
   };
   assert.equal(gate("in-progress", "true").outcome, "partial");
   assert.equal(gate("completed", "true").outcome, "success");
   assert.equal(gate("completed", "false").outcome, "success");
-  assert.throws(() => run("manager", "gated", { reason: '{"status":"invented"}' }), /gate outcome/);
+  assert.throws(
+    () => run("manager", "gated", { reason: '{"status":"invented"}' }),
+    /gate outcome/,
+  );
 });
 
 test("Manager registers the complete hash-bound child payload rather than a claimed identity", () => {
   const childRequest = request();
-  const registration = { action: "register", childRequest, targets: ["target-1"], fence: 7 };
+  const registration = {
+    action: "register",
+    childRequest,
+    targets: ["target-1"],
+    fence: 7,
+  };
   const planned = guard("begin_work", registration);
   assert.deepEqual(JSON.parse(planned.request), registration);
   // The app derives the hash; a model-supplied one, right or wrong, is dropped.
   for (const requestHash of [hash(childRequest), "0".repeat(64)])
-    assert.deepEqual(JSON.parse(guard("begin_work", { ...registration, requestHash }).request), registration);
+    assert.deepEqual(
+      JSON.parse(guard("begin_work", { ...registration, requestHash }).request),
+      registration,
+    );
   const pending = JSON.parse(planned.checkpoint).state.pending;
   assert.equal(pending.callId, childRequest.callId);
   assert.equal(pending.invocationId, childRequest.invocationId);
   assert.deepEqual(pending.itemIds, ["item-1"]);
-  rejected(() => guard("begin_work", { ...registration, childRequest: undefined }), /Complete child request/);
-  assert.throws(() => guard("begin_work", { ...registration, childRequest: { ...childRequest, constraints: { credentials: "private" } } }), /private bindings/);
+  rejected(
+    () => guard("begin_work", { ...registration, childRequest: undefined }),
+    /Complete child request/,
+  );
+  assert.throws(
+    () =>
+      guard("begin_work", {
+        ...registration,
+        childRequest: {
+          ...childRequest,
+          constraints: { credentials: "private" },
+        },
+      }),
+    /private bindings/,
+  );
 });
 test("Manager action branches use the fence confirmed by the pre-action checkpoint", () => {
   const c = context();
-  const planned = guard("index", { subjects: [], artifacts: [], fence: c.fence }, c);
-  const args = { raw: [{ result: { checkpointVersion: 5, fence: 8 } }], context: JSON.stringify(c), request: planned.request, dispatch: planned.dispatch, action: "index" };
+  const planned = guard(
+    "index",
+    { subjects: [], artifacts: [], fence: c.fence },
+    c,
+  );
+  const args = {
+    raw: [{ result: { checkpointVersion: 5, fence: 8 } }],
+    context: JSON.stringify(c),
+    request: planned.request,
+    dispatch: planned.dispatch,
+    action: "index",
+  };
   const saved = run("manager", "saved", args);
   const bound = JSON.parse(saved.request);
   assert.equal(bound.fence, 8);
   assert.equal(JSON.parse(saved.dispatch).fence, 8);
-  assert.equal(JSON.parse(planned.checkpoint).state.pending.requestHash, hash({ subjects: [], artifacts: [] }));
+  assert.equal(
+    JSON.parse(planned.checkpoint).state.pending.requestHash,
+    hash({ subjects: [], artifacts: [] }),
+  );
   assert.equal(saved.version, 5);
   for (const fence of [undefined, true, 6, 8.5, Number.MAX_SAFE_INTEGER + 1])
-    assert.throws(() => run("manager", "saved", { ...args, raw: [{ result: { checkpointVersion: 5, fence } }] }), /fence was not confirmed/);
-  const read = run("manager", "saved", { ...args, request: JSON.stringify({ kind: "history" }) });
+    assert.throws(
+      () =>
+        run("manager", "saved", {
+          ...args,
+          raw: [{ result: { checkpointVersion: 5, fence } }],
+        }),
+      /fence was not confirmed/,
+    );
+  const read = run("manager", "saved", {
+    ...args,
+    request: JSON.stringify({ kind: "history" }),
+  });
   assert.deepEqual(JSON.parse(read.request), { kind: "history" });
-  const lease = run("manager", "saved", { ...args, action: "lease", request: JSON.stringify({ action: "acquire" }) });
+  const lease = run("manager", "saved", {
+    ...args,
+    action: "lease",
+    request: JSON.stringify({ action: "acquire" }),
+  });
   assert.deepEqual(JSON.parse(lease.request), { action: "acquire", fence: 8 });
-  assert.throws(() => run("manager", "saved", { ...args, context: JSON.stringify({ ...c, checkpointVersion: 0 }), raw: [{ result: { checkpointVersion: true, fence: 8 } }] }), /not durably/);
+  assert.throws(
+    () =>
+      run("manager", "saved", {
+        ...args,
+        context: JSON.stringify({ ...c, checkpointVersion: 0 }),
+        raw: [{ result: { checkpointVersion: true, fence: 8 } }],
+      }),
+    /not durably/,
+  );
   const nodes = managerRev29.workflow.graph.nodes;
   const branches = nodes.filter((node: any) => node.id.startsWith("app-"));
   assert.equal(branches.length, 14);
   for (const node of branches)
-    assert.deepEqual(node.data.tool_parameters.request.value, ["saved", "request"]);
-  assert.deepEqual(nodes.find((node: any) => node.id === "dispatch").data.tool_parameters.request.value, ["saved", "dispatch"]);
-  assert.deepEqual(nodes.find((node: any) => node.id === "before").data.tool_parameters.request.value, ["guard", "checkpoint"]);
+    assert.deepEqual(node.data.tool_parameters.request.value, [
+      "saved",
+      "request",
+    ]);
+  assert.deepEqual(
+    nodes.find((node: any) => node.id === "dispatch").data.tool_parameters
+      .request.value,
+    ["saved", "dispatch"],
+  );
+  assert.deepEqual(
+    nodes.find((node: any) => node.id === "before").data.tool_parameters.request
+      .value,
+    ["guard", "checkpoint"],
+  );
 });
 test("Manager private Start is recognized by existing Run capability inspection", () => {
   const nodes = managerRev29.workflow.graph.nodes;
   // Isolate actual exported nodes: other planned tools are not registered yet.
   // This proves private-input compatibility, not full candidate registration.
-  const graph = { nodes: ["start", "app-save_revision", "end"].map(id => nodes.find((node: any) => node.id === id)) };
+  const graph = {
+    nodes: ["start", "app-save_revision", "end"].map((id) =>
+      nodes.find((node: any) => node.id === id),
+    ),
+  };
   const inspected = inspectDifyWorkflow(graph, "raw-v1");
   assert.equal(inspected.contextInputName, "context");
   assert.equal(inspected.contextInput, true);
-  assert.deepEqual(inspected.inputs.map(field => field.name), []);
+  assert.deepEqual(
+    inspected.inputs.map((field) => field.name),
+    [],
+  );
   assert.deepEqual(inspected.privateTools, ["booklet_save_revision_v2"]);
 });
 
@@ -326,7 +436,11 @@ test("seven readable native candidates preserve private bindings and disable nod
   for (const role of roles) {
     const source = readFileSync(resolve(root, role, "workflow.yaml"), "utf8");
     // PyYAML resolves these words as booleans, while our local YAML 1.2 parser does not.
-    assert.doesNotMatch(source, /:\s*(?:yes|no|on|off)\s*$/gim, `${role}: quote ambiguous Dify YAML scalars`);
+    assert.doesNotMatch(
+      source,
+      /:\s*(?:yes|no|on|off)\s*$/gim,
+      `${role}: quote ambiguous Dify YAML scalars`,
+    );
     const { graph, environment_variables } = apps[role].workflow;
     assert.equal(
       environment_variables.find((v: any) => v.name === "execution_ready")
@@ -440,12 +554,24 @@ test("seven readable native candidates preserve private bindings and disable nod
   // Dify aborts a Run at 500 node executions, mid-write. The loop bound ends it cleanly first (#64).
   // Package 0.4.0: an iteration ends at any `store*` assigner; the loop start runs every iteration.
   const graph = apps.manager.workflow.graph;
-  const inLoop = new Set(graph.nodes.filter((n: any) => n.data.isInLoop).map((n: any) => n.id));
-  const longest = (id: string, seen: string[] = []): number => id.startsWith("store") ? 1 : seen.includes(id) ? -Infinity :
-    1 + Math.max(-Infinity, ...graph.edges.filter((e: any) => e.source === id && inLoop.has(e.target))
-      .map((e: any) => longest(e.target, [...seen, id])));
+  const inLoop = new Set(
+    graph.nodes.filter((n: any) => n.data.isInLoop).map((n: any) => n.id),
+  );
+  const longest = (id: string, seen: string[] = []): number =>
+    id.startsWith("store")
+      ? 1
+      : seen.includes(id)
+        ? -Infinity
+        : 1 +
+          Math.max(
+            -Infinity,
+            ...graph.edges
+              .filter((e: any) => e.source === id && inLoop.has(e.target))
+              .map((e: any) => longest(e.target, [...seen, id])),
+          );
   const perIteration = longest("turn");
-  const turns = graph.nodes.find((n: any) => n.data.type === "loop").data.loop_count;
+  const turns = graph.nodes.find((n: any) => n.data.type === "loop").data
+    .loop_count;
   // The Ask branch: turn, exchange, route, human, model, decide, store.
   assert.equal(perIteration, 7);
   // The plan: the smaller of staging's LOOP_NODE_MAX_COUNT (100) and 499 over the longest iteration.
@@ -454,47 +580,108 @@ test("seven readable native candidates preserve private bindings and disable nod
 });
 
 test("native retry wait binds only a registered call and leaves retry authority in the application", () => {
-  const r = request(), c = register(r);
+  const r = request(),
+    c = register(r);
   c.work[0].retryNotBefore = "2030-01-01T00:00:00.000Z";
   c.work[0].dispatchReady = false;
   const planned = guard("wait", { callId: r.callId }, c);
   assert.equal(planned.paid, "no");
   assert.equal(planned.dispatchChild, "skip");
   assert.equal(JSON.parse(planned.checkpoint).state.pending.callId, r.callId);
-  assert.equal(planned.waitForm, "Booklet retry wait " + hash(["booklet-retry-wait", r.callId]));
-  rejected(() => guard("wait", { callId: "foreign" }, c), /owned registered retry/);
+  assert.equal(
+    planned.waitForm,
+    "Booklet retry wait " + hash(["booklet-retry-wait", r.callId]),
+  );
+  rejected(
+    () => guard("wait", { callId: "foreign" }, c),
+    /owned registered retry/,
+  );
   c.work[0].status = "unknown";
-  rejected(() => guard("wait", { callId: r.callId }, c), /owned registered retry/);
+  rejected(
+    () => guard("wait", { callId: r.callId }, c),
+    /owned registered retry/,
+  );
   const graph = managerRev29.workflow.graph;
   const node = graph.nodes.find((node: any) => node.id === "retry-wait");
   assert.equal(node.data.type, "human-input");
   assert.match(node.data.form_content, /guard.waitForm/);
-  assert.equal(graph.edges.find((edge: any) => edge.source === node.id && edge.sourceHandle === "continue").target, "retry-resumed");
-  assert.equal(graph.edges.find((edge: any) => edge.source === node.id && edge.sourceHandle === "__timeout").target, "uncertain");
+  assert.equal(
+    graph.edges.find(
+      (edge: any) =>
+        edge.source === node.id && edge.sourceHandle === "continue",
+    ).target,
+    "retry-resumed",
+  );
+  assert.equal(
+    graph.edges.find(
+      (edge: any) =>
+        edge.source === node.id && edge.sourceHandle === "__timeout",
+    ).target,
+    "uncertain",
+  );
 });
 
 test("native failure branches stop deterministically without another reasoning call or implicit retry", () => {
   const graph = managerRev29.workflow.graph;
-  for (const node of graph.nodes.filter((node: any) => ["tool", "llm"].includes(node.data.type))) {
+  for (const node of graph.nodes.filter((node: any) =>
+    ["tool", "llm"].includes(node.data.type),
+  )) {
     assert.equal(node.data.retry_config.retry_enabled, false);
     // A specialist that ends without a result gets its own readable outcome.
-    assert.equal(graph.edges.find((edge: any) => edge.source === node.id && edge.sourceHandle === "fail-branch")?.target,
-      node.id.startsWith("child-") ? "specialist-failed" : "uncertain");
+    assert.equal(
+      graph.edges.find(
+        (edge: any) =>
+          edge.source === node.id && edge.sourceHandle === "fail-branch",
+      )?.target,
+      node.id.startsWith("child-") ? "specialist-failed" : "uncertain",
+    );
   }
   const failed = run("manager", "specialist-failed", {});
   assert.equal(JSON.parse(failed.result).status, "unknown");
-  assert.match(parseResult(run("manager", "finish", { result: failed.result, done: failed.done })).text, /specialist step failed.*Continue the booklet/);
-  assert.deepEqual(graph.nodes.find((node: any) => node.id === "specialist-failed-store").data.items.map((item: any) => item.value[0]), ["specialist-failed", "specialist-failed"]);
-  assert.equal(graph.edges.some((edge: any) => edge.source === "specialist-failed-store"), false);
+  assert.match(
+    parseResult(
+      run("manager", "finish", { result: failed.result, done: failed.done }),
+    ).text,
+    /specialist step failed.*Continue the booklet/,
+  );
+  assert.deepEqual(
+    graph.nodes
+      .find((node: any) => node.id === "specialist-failed-store")
+      .data.items.map((item: any) => item.value[0]),
+    ["specialist-failed", "specialist-failed"],
+  );
+  assert.equal(
+    graph.edges.some((edge: any) => edge.source === "specialist-failed-store"),
+    false,
+  );
   const stopped = run("manager", "uncertain", {});
   assert.equal(stopped.done, true);
   assert.equal(JSON.parse(stopped.result).status, "unknown");
-  assert.equal(parseResult(run("manager", "finish", { result: stopped.result, done: stopped.done })).outcome, "partial");
+  assert.equal(
+    parseResult(
+      run("manager", "finish", { result: stopped.result, done: stopped.done }),
+    ).outcome,
+    "partial",
+  );
   const store = graph.nodes.find((node: any) => node.id === "uncertain-store");
-  assert.deepEqual(store.data.items.find((item: any) => item.variable_selector[1] === "done").value, ["uncertain", "done"]);
-  assert.equal(graph.edges.find((edge: any) => edge.source === "uncertain")?.target, "uncertain-store");
-  assert.equal(graph.edges.some((edge: any) => edge.source === "uncertain-store"), false);
-  assert.equal(graph.nodes.find((node: any) => node.id === "actions").data.break_conditions[0].value, true);
+  assert.deepEqual(
+    store.data.items.find((item: any) => item.variable_selector[1] === "done")
+      .value,
+    ["uncertain", "done"],
+  );
+  assert.equal(
+    graph.edges.find((edge: any) => edge.source === "uncertain")?.target,
+    "uncertain-store",
+  );
+  assert.equal(
+    graph.edges.some((edge: any) => edge.source === "uncertain-store"),
+    false,
+  );
+  assert.equal(
+    graph.nodes.find((node: any) => node.id === "actions").data
+      .break_conditions[0].value,
+    true,
+  );
 });
 
 test("every inline Python node compiles without running a workflow", () => {
@@ -628,35 +815,117 @@ test("strict model content carrier decodes before existing content validation", 
     tone: "gentle",
     constraints: [],
   };
-  const proposal = { kind: "concept", subjectId: "concept-1", content: JSON.stringify(content) };
-  const response = { items: [{ itemId: "item-1", status: "succeeded", proposals: [proposal], limitations: [] }] };
-  const result = JSON.parse(run("story-planner", "pack", { request: JSON.stringify(r), response }).result);
-  assert.deepEqual(result.items[0].proposals[0].content, { ...content, kind: "concept" });
+  const proposal = {
+    kind: "concept",
+    subjectId: "concept-1",
+    content: JSON.stringify(content),
+  };
+  const response = {
+    items: [
+      {
+        itemId: "item-1",
+        status: "succeeded",
+        proposals: [proposal],
+        limitations: [],
+      },
+    ],
+  };
+  const result = JSON.parse(
+    run("story-planner", "pack", { request: JSON.stringify(r), response })
+      .result,
+  );
+  assert.deepEqual(result.items[0].proposals[0].content, {
+    ...content,
+    kind: "concept",
+  });
   proposal.content = "not JSON";
-  assert.match(broken("story-planner", { request: JSON.stringify(r), response }), /one JSON object/);
+  assert.match(
+    broken("story-planner", { request: JSON.stringify(r), response }),
+    /one JSON object/,
+  );
   proposal.content = "[]";
-  assert.match(broken("story-planner", { request: JSON.stringify(r), response }), /one JSON object/);
+  assert.match(
+    broken("story-planner", { request: JSON.stringify(r), response }),
+    /one JSON object/,
+  );
 });
 
 test("composition uses its selected layout without duplicating manuscript text and rejects lettering changes", () => {
   const r = request("page-composer", "compose");
   r.items[0].input = { pageIds: ["page-1"] };
-  const panel = { id: "panel-1", noText: false, lettering: [{ textId: "text-1", kind: "narration",
-    start: 0, end: [...fixture.exactText].length, text: fixture.exactText }] };
-  const layout = { kind: "book-layout", canvas: { width: 1024, height: 1536 }, direction: "rtl",
-    pages: [{ id: "page-1", role: "story", panels: [panel] }] };
-  r.sources = [{ artifactId: "layout", revisionId: "layout-1", contentHash: hash(layout), content: layout }];
-  const response = { items: [{ itemId: "item-1", status: "succeeded", proposals: [{ kind: "page-spec", subjectId: "page-1",
-    content: { kind: "page-spec", pageId: "page-1", panels: [structuredClone(panel)] } }] }] };
-  const result = JSON.parse(run("page-composer", "pack", { request: JSON.stringify(r), response }).result);
-  assert.deepEqual(result.items[0].proposals[0].content.panels[0].lettering, panel.lettering);
-  response.items[0].proposals[0].content.panels[0].lettering[0].text = "changed";
-  assert.match(broken("page-composer", { request: JSON.stringify(r), response }), /code-point/);
+  const panel = {
+    id: "panel-1",
+    noText: false,
+    lettering: [
+      {
+        textId: "text-1",
+        kind: "narration",
+        start: 0,
+        end: [...fixture.exactText].length,
+        text: fixture.exactText,
+      },
+    ],
+  };
+  const layout = {
+    kind: "book-layout",
+    canvas: { width: 1024, height: 1536 },
+    direction: "rtl",
+    pages: [{ id: "page-1", role: "story", panels: [panel] }],
+  };
+  r.sources = [
+    {
+      artifactId: "layout",
+      revisionId: "layout-1",
+      contentHash: hash(layout),
+      content: layout,
+    },
+  ];
+  const response = {
+    items: [
+      {
+        itemId: "item-1",
+        status: "succeeded",
+        proposals: [
+          {
+            kind: "page-spec",
+            subjectId: "page-1",
+            content: {
+              kind: "page-spec",
+              pageId: "page-1",
+              panels: [structuredClone(panel)],
+            },
+          },
+        ],
+      },
+    ],
+  };
+  const result = JSON.parse(
+    run("page-composer", "pack", { request: JSON.stringify(r), response })
+      .result,
+  );
+  assert.deepEqual(
+    result.items[0].proposals[0].content.panels[0].lettering,
+    panel.lettering,
+  );
+  response.items[0].proposals[0].content.panels[0].lettering[0].text =
+    "changed";
+  assert.match(
+    broken("page-composer", { request: JSON.stringify(r), response }),
+    /code-point/,
+  );
   // A same-length change keeps the span well formed and is caught against the layout.
-  response.items[0].proposals[0].content.panels[0].lettering[0].text = "x".repeat([...fixture.exactText].length);
-  assert.match(broken("page-composer", { request: JSON.stringify(r), response }), /immutable text/);
+  response.items[0].proposals[0].content.panels[0].lettering[0].text =
+    "x".repeat([...fixture.exactText].length);
+  assert.match(
+    broken("page-composer", { request: JSON.stringify(r), response }),
+    /immutable text/,
+  );
   r.sources = [];
-  assert.throws(() => run("page-composer", "pack", { request: JSON.stringify(r), response }), /selected layout/);
+  assert.throws(
+    () =>
+      run("page-composer", "pack", { request: JSON.stringify(r), response }),
+    /selected layout/,
+  );
 });
 
 test("pagination preserves exact Unicode/code-point spans and rejects omissions and duplication", () => {
@@ -728,23 +997,51 @@ test("pagination preserves exact Unicode/code-point spans and rejects omissions 
     "succeeded",
   );
   span.text = fixture.exactText.trim();
-  assert.match(broken("page-composer", { request: JSON.stringify(r), response }), /code-point|lettering/);
+  assert.match(
+    broken("page-composer", { request: JSON.stringify(r), response }),
+    /code-point|lettering/,
+  );
   span.text = fixture.exactText;
   const extraLayout = structuredClone(response);
   const invalidLayout = structuredClone(extraLayout.items[0].proposals[0]);
   invalidLayout.content.pages[0].panels[0].lettering[0].text = "changed";
   extraLayout.items[0].proposals.push(invalidLayout);
-  assert.match(broken("page-composer", { request: JSON.stringify(r), response: extraLayout }), /code-point|lettering/);
+  assert.match(
+    broken("page-composer", {
+      request: JSON.stringify(r),
+      response: extraLayout,
+    }),
+    /code-point|lettering/,
+  );
   const invalidRole = structuredClone(response);
   invalidRole.items[0].proposals[0].content.pages.push({
-    ...structuredClone(content.pages[0]), id: "extra", role: "unrecognized",
+    ...structuredClone(content.pages[0]),
+    id: "extra",
+    role: "unrecognized",
   });
-  assert.match(broken("page-composer", { request: JSON.stringify(r), response: invalidRole }), /page\.role/);
+  assert.match(
+    broken("page-composer", {
+      request: JSON.stringify(r),
+      response: invalidRole,
+    }),
+    /page\.role/,
+  );
   const duplicatePanel = structuredClone(response);
-  duplicatePanel.items[0].proposals[0].content.pages[0].panels.push(structuredClone(content.pages[0].panels[0]));
-  assert.match(broken("page-composer", { request: JSON.stringify(r), response: duplicatePanel }), /duplicate panel/);
+  duplicatePanel.items[0].proposals[0].content.pages[0].panels.push(
+    structuredClone(content.pages[0].panels[0]),
+  );
+  assert.match(
+    broken("page-composer", {
+      request: JSON.stringify(r),
+      response: duplicatePanel,
+    }),
+    /duplicate panel/,
+  );
   content.pages[0].panels[0].lettering.push(span);
-  assert.match(broken("page-composer", { request: JSON.stringify(r), response }), /duplicated/);
+  assert.match(
+    broken("page-composer", { request: JSON.stringify(r), response }),
+    /duplicated/,
+  );
 });
 
 test("Reviewer rejects unseen coverage, uncertain pass and advisory-only repair", () => {
@@ -771,7 +1068,10 @@ test("Reviewer rejects unseen coverage, uncertain pass and advisory-only repair"
       },
     ],
   };
-  assert.match(broken("quality-reviewer", { request: JSON.stringify(r), response }), /coverage/);
+  assert.match(
+    broken("quality-reviewer", { request: JSON.stringify(r), response }),
+    /coverage/,
+  );
   content.coverage.referencePositions = [0];
   content.findings = [
     {
@@ -783,10 +1083,16 @@ test("Reviewer rejects unseen coverage, uncertain pass and advisory-only repair"
       observed: "Ambiguous",
     },
   ];
-  assert.match(broken("quality-reviewer", { request: JSON.stringify(r), response }), /uncertain/);
+  assert.match(
+    broken("quality-reviewer", { request: JSON.stringify(r), response }),
+    /uncertain/,
+  );
   content.findings[0].classification = "advisory";
   content.disposition = "repair";
-  assert.match(broken("quality-reviewer", { request: JSON.stringify(r), response }), /confirmed/);
+  assert.match(
+    broken("quality-reviewer", { request: JSON.stringify(r), response }),
+    /confirmed/,
+  );
 });
 
 function imageRequest(): any {
@@ -843,9 +1149,11 @@ test("deterministic Prepare preserves text and meaningful hash while Generate re
   r.operation = "generate";
   r.items[0].input = { prepared };
   assert.throws(
-    () => run("image-executor", "validate", {
-      request: JSON.stringify(r), execution_ready: "true",
-    }),
+    () =>
+      run("image-executor", "validate", {
+        request: JSON.stringify(r),
+        execution_ready: "true",
+      }),
     /distinct callId/,
   );
   r.callId = "generate-1";
@@ -853,15 +1161,24 @@ test("deterministic Prepare preserves text and meaningful hash while Generate re
     () => run("image-executor", "validate", { request: JSON.stringify(r) }),
     /Activation blocked/,
   );
-  assert.equal(run("image-executor", "validate", {
-    request: JSON.stringify(r), execution_ready: "true",
-  }).model, "gpt-image-2.5-sunburst");
+  assert.equal(
+    run("image-executor", "validate", {
+      request: JSON.stringify(r),
+      execution_ready: "true",
+    }).model,
+    "gpt-image-2.5-sunburst",
+  );
   assert.equal(prepared.callId, "call-1");
   const changedSources = structuredClone(r);
   changedSources.sources[0].revisionId = "different-revision";
-  assert.throws(() => run("image-executor", "validate", {
-    request: JSON.stringify(changedSources), execution_ready: "true",
-  }), /source\/original identity changed/);
+  assert.throws(
+    () =>
+      run("image-executor", "validate", {
+        request: JSON.stringify(changedSources),
+        execution_ready: "true",
+      }),
+    /source\/original identity changed/,
+  );
   prepared.prompt += "changed";
   assert.throws(
     () => run("image-executor", "validate", { request: JSON.stringify(r) }),
@@ -872,44 +1189,114 @@ test("deterministic Prepare preserves text and meaningful hash while Generate re
 test("the workflow registers new specialist work and dispatches the app-completed request next turn", () => {
   // Staging run 8c494dd2 failed because the model had to register with a SHA-256 it cannot compute.
   const content = { kind: "outline", text: "Once upon a time" };
-  const cited = { artifactId: "outline", revisionId: "outline-r1", contentHash: hash(content) };
+  const cited = {
+    artifactId: "outline",
+    revisionId: "outline-r1",
+    contentHash: hash(content),
+  };
   const child = { ...request("manuscript", "write"), sources: [cited] };
   // The model names the specialist with cited sources only: no content, no hash.
-  const registering = guard("manuscript", { ...child, registration: { targets: ["manuscript-1"] } });
+  const registering = guard("manuscript", {
+    ...child,
+    registration: { targets: ["manuscript-1"] },
+  });
   assert.equal(registering.action, "begin_work");
   assert.equal(registering.dispatchChild, "skip");
   assert.deepEqual(JSON.parse(registering.request), {
-    action: "register", childRequest: child, targets: ["manuscript-1"], fence: 7,
+    action: "register",
+    childRequest: child,
+    targets: ["manuscript-1"],
+    fence: 7,
   });
   // The app completes the source and returns the request it registered.
   const completed = { ...child, sources: [{ ...cited, content }] };
   const c = context();
   const consumed = run("manager", "consume", {
-    raw: { result: { callId: "call-1", requestHash: hash(completed), status: "registered", fence: 8, childRequest: completed } },
-    action: "begin_work", request: registering.request, context: { result: c }, version: c.checkpointVersion,
+    raw: {
+      result: {
+        callId: "call-1",
+        requestHash: hash(completed),
+        status: "registered",
+        fence: 8,
+        childRequest: completed,
+      },
+    },
+    action: "begin_work",
+    request: registering.request,
+    context: { result: c },
+    version: c.checkpointVersion,
   });
   assert.deepEqual(JSON.parse(consumed.carry), completed);
-  assert.equal(JSON.parse(consumed.checkpoint).state.lastResult.childRequest, undefined);
+  assert.equal(
+    JSON.parse(consumed.checkpoint).state.lastResult.childRequest,
+    undefined,
+  );
   // Next turn: no reasoning call; the carried request dispatches under the app's hash.
   register(completed, c);
-  const next = run("manager", "carried", { carry: consumed.carry, context: JSON.stringify(c) }).decision;
+  const next = run("manager", "carried", {
+    carry: consumed.carry,
+    context: JSON.stringify(c),
+  }).decision;
   assert.equal(next.action, "manuscript");
-  const dispatched = run("manager", "guard", { context: JSON.stringify(c), decision: next });
+  const dispatched = run("manager", "guard", {
+    context: JSON.stringify(c),
+    decision: next,
+  });
   assert.equal(dispatched.dispatchChild, "dispatch");
   assert.equal(JSON.parse(dispatched.dispatch).requestHash, hash(completed));
   // A decision left over from an earlier turn never wins over the carried dispatch, nor the reverse.
   const stale = { action: "pause", request_json: "{}", reason: "stale" };
-  assert.equal(run("manager", "guard", { context: JSON.stringify(c), decision: stale, carried: next, carry: consumed.carry }).action, dispatched.action);
-  assert.equal(run("manager", "guard", { context: JSON.stringify(c), decision: stale, carried: next, carry: "" }).action, "pause");
-  assert.equal(run("manager", "guard", { context: JSON.stringify(c), decision: null, carried: next, carry: consumed.carry }).action, dispatched.action);
+  assert.equal(
+    run("manager", "guard", {
+      context: JSON.stringify(c),
+      decision: stale,
+      carried: next,
+      carry: consumed.carry,
+    }).action,
+    dispatched.action,
+  );
+  assert.equal(
+    run("manager", "guard", {
+      context: JSON.stringify(c),
+      decision: stale,
+      carried: next,
+      carry: "",
+    }).action,
+    "pause",
+  );
+  assert.equal(
+    run("manager", "guard", {
+      context: JSON.stringify(c),
+      decision: null,
+      carried: next,
+      carry: consumed.carry,
+    }).action,
+    dispatched.action,
+  );
   // A registered retry still in backoff waits instead of failing the run.
-  Object.assign(c.work[0], { dispatchReady: false, retryNotBefore: "2026-12-07T12:00:00Z" });
-  const waiting = run("manager", "carried", { carry: consumed.carry, context: JSON.stringify(c) }).decision;
-  assert.deepEqual([waiting.action, JSON.parse(waiting.request_json)], ["wait", { callId: "call-1" }]);
+  Object.assign(c.work[0], {
+    dispatchReady: false,
+    retryNotBefore: "2026-12-07T12:00:00Z",
+  });
+  const waiting = run("manager", "carried", {
+    carry: consumed.carry,
+    context: JSON.stringify(c),
+  }).decision;
+  assert.deepEqual(
+    [waiting.action, JSON.parse(waiting.request_json)],
+    ["wait", { callId: "call-1" }],
+  );
   // A closed dispatch gate on the carried turn pauses instead of failing the run.
-  Object.assign(c.work[0], { service: "manuscript", dispatchReady: true, retryNotBefore: null });
+  Object.assign(c.work[0], {
+    service: "manuscript",
+    dispatchReady: true,
+    retryNotBefore: null,
+  });
   c.usage.canDispatch = false;
-  const paused = run("manager", "carried", { carry: consumed.carry, context: JSON.stringify(c) }).decision;
+  const paused = run("manager", "carried", {
+    carry: consumed.carry,
+    context: JSON.stringify(c),
+  }).decision;
   assert.equal(paused.action, "pause");
   assert.match(paused.reason, /paid dispatch is currently blocked/);
   c.usage.canDispatch = true;
@@ -917,39 +1304,102 @@ test("the workflow registers new specialist work and dispatches the app-complete
   // recalls the app-completed request rather than requiring copied content.
   const recalling = guard("manuscript", child, c);
   assert.equal(recalling.action, "begin_work");
-  assert.deepEqual(JSON.parse(recalling.request), { action: "recall", callId: "call-1", fence: 7 });
-  assert.deepEqual(JSON.parse(run("manager", "consume", {
-    raw: { result: { callId: "call-1", requestHash: hash(completed), status: "registered", fence: 7, childRequest: completed } },
-    action: "begin_work", request: recalling.request, context: { result: c }, version: c.checkpointVersion,
-  }).carry), completed);
+  assert.deepEqual(JSON.parse(recalling.request), {
+    action: "recall",
+    callId: "call-1",
+    fence: 7,
+  });
+  assert.deepEqual(
+    JSON.parse(
+      run("manager", "consume", {
+        raw: {
+          result: {
+            callId: "call-1",
+            requestHash: hash(completed),
+            status: "registered",
+            fence: 7,
+            childRequest: completed,
+          },
+        },
+        action: "begin_work",
+        request: recalling.request,
+        context: { result: c },
+        version: c.checkpointVersion,
+      }).carry,
+    ),
+    completed,
+  );
   c.work[0].status = "dispatching";
-  rejected(() => guard("manuscript", child, c), /Only registered, undispatched work/);
+  rejected(
+    () => guard("manuscript", child, c),
+    /Only registered, undispatched work/,
+  );
   // Any other result carries nothing, so the following turn reasons again.
-  assert.equal(run("manager", "consume", {
-    raw: { result: { kind: "production", id: "p", path: [], type: "value", value: {}, complete: true } },
-    action: "read_document", request: JSON.stringify({ kind: "production", id: "p" }), context: { result: c }, version: c.checkpointVersion,
-  }).carry, "");
+  assert.equal(
+    run("manager", "consume", {
+      raw: {
+        result: {
+          kind: "production",
+          id: "p",
+          path: [],
+          type: "value",
+          value: {},
+          complete: true,
+        },
+      },
+      action: "read_document",
+      request: JSON.stringify({ kind: "production", id: "p" }),
+      context: { result: c },
+      version: c.checkpointVersion,
+    }).carry,
+    "",
+  );
 
   // Wiring: can-reason sends a carried call to `carried`; both it and `decide` feed `guard`.
   const graph = managerRev29.workflow.graph;
   const to = (source: string, handle = "source") =>
-    graph.edges.filter((e: any) => e.source === source && e.sourceHandle === handle).map((e: any) => e.target);
+    graph.edges
+      .filter((e: any) => e.source === source && e.sourceHandle === handle)
+      .map((e: any) => e.target);
   const node = (id: string) => graph.nodes.find((n: any) => n.id === id).data;
   assert.equal(node("can-reason").cases[0].case_id, "carried");
   assert.deepEqual(to("can-reason", "carried"), ["carried"]);
   // guard reads whichever branch ran; no aggregator node sits between (#64).
   assert.deepEqual([to("decide"), to("carried")], [["guard"], ["guard"]]);
-  const guardInput = (name: string) => node("guard").variables.find((v: any) => v.variable === name).value_selector;
-  assert.deepEqual([guardInput("decision"), guardInput("carried")], [["decide", "structured_output"], ["carried", "decision"]]);
-  assert.ok(node("store").items.some((i: any) => i.variable_selector.join() === "actions,carry" && i.value.join() === "consume,carry"));
-  assert.ok(graph.nodes.find((n: any) => n.id === "actions").data.loop_variables.some((v: any) => v.label === "carry" && v.value === ""));
+  const guardInput = (name: string) =>
+    node("guard").variables.find((v: any) => v.variable === name)
+      .value_selector;
+  assert.deepEqual(
+    [guardInput("decision"), guardInput("carried")],
+    [
+      ["decide", "structured_output"],
+      ["carried", "decision"],
+    ],
+  );
+  assert.ok(
+    node("store").items.some(
+      (i: any) =>
+        i.variable_selector.join() === "actions,carry" &&
+        i.value.join() === "consume,carry",
+    ),
+  );
+  assert.ok(
+    graph.nodes
+      .find((n: any) => n.id === "actions")
+      .data.loop_variables.some(
+        (v: any) => v.label === "carry" && v.value === "",
+      ),
+  );
 });
 
 test("unpaid Prepare requires durable registration and checkpoints a retained work reference", () => {
   const r = imageRequest();
   // Unregistered work becomes a workflow registration, never a direct dispatch.
   rejected(() => guard(r.service, r), /registration\.targets/);
-  const registering = guard(r.service, { ...r, registration: { targets: ["target-1"] } });
+  const registering = guard(r.service, {
+    ...r,
+    registration: { targets: ["target-1"] },
+  });
   assert.equal(registering.action, "begin_work");
   assert.deepEqual(JSON.parse(registering.request).childRequest, r);
   const c = register(r);
@@ -959,15 +1409,33 @@ test("unpaid Prepare requires durable registration and checkpoints a retained wo
   assert.equal(planned.dispatchChild, "dispatch");
   assert.equal(JSON.parse(planned.dispatch).callId, r.callId);
   c.checkpoint = JSON.parse(planned.checkpoint).state;
-  const result = JSON.parse(run("image-executor", "validate", { request: JSON.stringify(r) }).result);
-  const consume = () => run("manager", "consume", { raw: { result }, action: r.service,
-    request: JSON.stringify(r), context: { result: c }, version: c.checkpointVersion });
+  const result = JSON.parse(
+    run("image-executor", "validate", { request: JSON.stringify(r) }).result,
+  );
+  const consume = () =>
+    run("manager", "consume", {
+      raw: { result },
+      action: r.service,
+      request: JSON.stringify(r),
+      context: { result: c },
+      version: c.checkpointVersion,
+    });
   assert.throws(consume, /not confirmed in retained work/);
-  Object.assign(c.work[0], { service: r.service, operation: r.operation, status: "succeeded", resultAvailable: true });
-  assert.deepEqual(JSON.parse(consume().checkpoint).state.lastResult, {
-    document: { kind: "work", id: r.callId }, requestHash: hash(r), status: "succeeded",
+  Object.assign(c.work[0], {
+    service: r.service,
+    operation: r.operation,
+    status: "succeeded",
+    resultAvailable: true,
   });
-  rejected(() => guard(r.service, r, c), /already exists with status succeeded/);
+  assert.deepEqual(JSON.parse(consume().checkpoint).state.lastResult, {
+    document: { kind: "work", id: r.callId },
+    requestHash: hash(r),
+    status: "succeeded",
+  });
+  rejected(
+    () => guard(r.service, r, c),
+    /already exists with status succeeded/,
+  );
 });
 
 test("partial image outputs retain individual identities; lost results remain unknown", () => {
@@ -1064,18 +1532,37 @@ test("Manager preserves native original order; transport-handle renewal does not
 
 test("Manager never replays unknown/completed work or dispatches modified source content", () => {
   const many = request();
-  many.sources = Array.from({ length: 20 }, (_, i) => ({ artifactId: "source-" + i,
-    revisionId: "revision-" + i, contentHash: hash({ title: "owned source" }), content: { title: "owned source" } }));
+  many.sources = Array.from({ length: 20 }, (_, i) => ({
+    artifactId: "source-" + i,
+    revisionId: "revision-" + i,
+    contentHash: hash({ title: "owned source" }),
+    content: { title: "owned source" },
+  }));
   const registered = register(many);
   registered.sources = [];
   registered.sourcesComplete = false;
   assert.equal(guard(many.service, many, registered).paid, "yes");
   many.sources[0].revisionId = "changed-after-registration";
   // A changed copy of registered work is never dispatched: the stored request is recalled instead.
-  assert.deepEqual(JSON.parse(guard(many.service, many, registered).request), { action: "recall", callId: many.callId, fence: 7 });
+  assert.deepEqual(JSON.parse(guard(many.service, many, registered).request), {
+    action: "recall",
+    callId: many.callId,
+    fence: 7,
+  });
   // The workflow's own carried request must match exactly; a mismatch there is not a model mistake.
-  assert.throws(() => run("manager", "guard", { context: JSON.stringify(registered), carry: JSON.stringify(many),
-    decision: { action: many.service, request_json: JSON.stringify(many), reason: "carried" } }), /Unregistered\/changed/);
+  assert.throws(
+    () =>
+      run("manager", "guard", {
+        context: JSON.stringify(registered),
+        carry: JSON.stringify(many),
+        decision: {
+          action: many.service,
+          request_json: JSON.stringify(many),
+          reason: "carried",
+        },
+      }),
+    /Unregistered\/changed/,
+  );
   const r = request();
   const c = register(r);
   assert.equal(guard(r.service, r, c).paid, "yes");
@@ -1096,9 +1583,23 @@ test("Manager never replays unknown/completed work or dispatches modified source
   ];
   c.sources = r.sources;
   // Only the workflow's own carried request holds source content; changed content there stops the Run.
-  assert.throws(() => run("manager", "guard", { context: JSON.stringify(c), carry: JSON.stringify(r),
-    decision: { action: r.service, request_json: JSON.stringify(r), reason: "carried" } }), /[Mm]odified source/);
-  rejected(() => guard(r.service, r, c), /already exists with status succeeded/);
+  assert.throws(
+    () =>
+      run("manager", "guard", {
+        context: JSON.stringify(c),
+        carry: JSON.stringify(r),
+        decision: {
+          action: r.service,
+          request_json: JSON.stringify(r),
+          reason: "carried",
+        },
+      }),
+    /[Mm]odified source/,
+  );
+  rejected(
+    () => guard(r.service, r, c),
+    /already exists with status succeeded/,
+  );
 });
 
 test("Manager enforces durable correction limits without treating assessment previews as finding authority", () => {
@@ -1156,26 +1657,54 @@ test("Manager requires exact preflight and whole-book actual-pixel coverage", ()
   c.work[0].preflight = c.assessments[0];
   c.assessments = [];
   assert.equal(guard(r.service, r, c).paid, "yes");
-  c.work[0].preflight = { ...c.work[0].preflight, policyBinding: "wrong-policy" };
+  c.work[0].preflight = {
+    ...c.work[0].preflight,
+    policyBinding: "wrong-policy",
+  };
   rejected(() => guard(r.service, r, c), /preflight/);
   c.work[0].preflight.policyBinding = c.policyBinding;
   c.usage.canDispatchImage = false;
   // Without image budget the Manager pauses rather than failing the Run (#64).
   const blockedImage = guard(r.service, r, c);
   assert.equal(blockedImage.action, "pause");
-  assert.match(blockedImage.reason, /cannot run image-executor work for this booklet now: its image calls/);
+  assert.match(
+    blockedImage.reason,
+    /cannot run image-executor work for this booklet now: its image calls/,
+  );
   c.usage.canDispatchImage = true;
   c.usage.canDispatch = false;
   assert.equal(guard(r.service, r, c).paid, "yes");
-  rejected(() => guard("complete", { manifestRevisionId: "selected-manifest" }, c), /coverage incomplete/);
-  c.manifestReview = { manifestRevisionId: "selected-manifest", manifestHash: "exact-hash",
-    policyBinding: c.policyBinding, reviewerBinding: c.reviewerBinding,
-    required: { pages: 2, originals: 2, comparisons: 1 }, covered: { pages: 2, originals: 2, comparisons: 0 } };
-  rejected(() => guard("complete", { manifestRevisionId: "selected-manifest" }, c), /coverage incomplete/);
+  rejected(
+    () => guard("complete", { manifestRevisionId: "selected-manifest" }, c),
+    /coverage incomplete/,
+  );
+  c.manifestReview = {
+    manifestRevisionId: "selected-manifest",
+    manifestHash: "exact-hash",
+    policyBinding: c.policyBinding,
+    reviewerBinding: c.reviewerBinding,
+    required: { pages: 2, originals: 2, comparisons: 1 },
+    covered: { pages: 2, originals: 2, comparisons: 0 },
+  };
+  rejected(
+    () => guard("complete", { manifestRevisionId: "selected-manifest" }, c),
+    /coverage incomplete/,
+  );
   c.manifestReview.covered.comparisons = 1;
   c.assessments = [];
-  assert.equal(guard("complete", { manifestRevisionId: "selected-manifest" }, c).action, "complete");
-  rejected(() => guard("complete", { manifestRevisionId: "another-same-hash-revision" }, c), /coverage incomplete/);
+  assert.equal(
+    guard("complete", { manifestRevisionId: "selected-manifest" }, c).action,
+    "complete",
+  );
+  rejected(
+    () =>
+      guard(
+        "complete",
+        { manifestRevisionId: "another-same-hash-revision" },
+        c,
+      ),
+    /coverage incomplete/,
+  );
 });
 
 test("durable checkpoint confirmation is required; version races and fabricated completion fail", () => {
@@ -1185,7 +1714,9 @@ test("durable checkpoint confirmation is required; version races and fabricated 
       run("manager", "saved", {
         raw: [{ result: { checkpointVersion: 4 } }],
         context: JSON.stringify(c),
-        request: "{}", dispatch: "{}", action: "index",
+        request: "{}",
+        dispatch: "{}",
+        action: "index",
       }),
     /not durably/,
   );
@@ -1193,7 +1724,9 @@ test("durable checkpoint confirmation is required; version races and fabricated 
     run("manager", "saved", {
       raw: [{ result: { checkpointVersion: 5, fence: 8 } }],
       context: JSON.stringify(c),
-      request: "{}", dispatch: "{}", action: "index",
+      request: "{}",
+      dispatch: "{}",
+      action: "index",
     }).version,
     5,
   );
@@ -1243,7 +1776,10 @@ test("fresh post-call context supplies the new fence; checkpoint races stop resu
   };
   const consumed = run("manager", "consume", args);
   assert.equal(JSON.parse(consumed.checkpoint).fence, 11);
-  assert.deepEqual(JSON.parse(consumed.checkpoint).state.lastResult.document, { kind: "work", id: r.callId });
+  assert.deepEqual(JSON.parse(consumed.checkpoint).state.lastResult.document, {
+    kind: "work",
+    id: r.callId,
+  });
   assert.equal(consumed.done, false);
   c.checkpointVersion = 6;
   assert.throws(
@@ -1274,14 +1810,19 @@ test("Human Input uses the actual correlated presentation and cannot fabricate o
   const retained = run("manager", "consume", args);
   assert.equal(retained.form, args.raw[0].result.formContent);
   assert.ok(Buffer.byteLength(retained.checkpoint) < 1024);
-  assert.deepEqual(JSON.parse(retained.checkpoint).state.lastResult.document,
-    { kind: "human_response", id: "human-1" });
+  assert.deepEqual(JSON.parse(retained.checkpoint).state.lastResult.document, {
+    kind: "human_response",
+    id: "human-1",
+  });
   const human = managerRev29.workflow.graph.nodes.find(
     (n: any) => n.id === "human",
   );
   assert.ok(human.data.form_content.includes("{{#consume.form#}}"));
   for (const method of human.data.delivery_methods)
-    assert.match(method.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    assert.match(
+      method.id,
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
   delete (args.raw[0].result as any).presentationHash;
   assert.throws(() => run("manager", "consume", args), /presentation missing/);
 });
@@ -1414,9 +1955,23 @@ test("Manager sends a typed turn through the checkpoint fence and renders the re
   }
   const base = { ...configuration, targets: [] };
   rejected(() => guard("request_human", base), /turn \{version:1/);
-  rejected(() => guard("request_human", { ...base, turn: { version: 1, parts: [question, approval] } }), /exactly one question/);
-  rejected(() => guard("request_human", { ...base, presentation: { version: 1, cards: ["legacy"] }, turn: { version: 1, parts: [question] } }),
-    /derives conversational fallback cards/);
+  rejected(
+    () =>
+      guard("request_human", {
+        ...base,
+        turn: { version: 1, parts: [question, approval] },
+      }),
+    /exactly one question/,
+  );
+  rejected(
+    () =>
+      guard("request_human", {
+        ...base,
+        presentation: { version: 1, cards: ["legacy"] },
+        turn: { version: 1, parts: [question] },
+      }),
+    /derives conversational fallback cards/,
+  );
 });
 
 test("Manager keeps the owner's answer in view while it reads another document", () => {
@@ -1430,13 +1985,20 @@ test("Manager keeps the owner's answer in view while it reads another document",
     freeText: true,
   };
   const asked = { requestId: "request-1", part };
-  const reply = { version: 1, kind: "answer", choices: [], text: "Mahan, my son" };
+  const reply = {
+    version: 1,
+    kind: "answer",
+    choices: [],
+    text: "Mahan, my son",
+  };
   // The app returns a typed reply as an encoded string; a late answer is an object.
   const response = encodeReply(reply as any);
   const read = (document: any, checkpoint: any) =>
     JSON.parse(
       run("manager", "consume", {
-        raw: [{ result: { path: [], type: "value", complete: true, ...document } }],
+        raw: [
+          { result: { path: [], type: "value", complete: true, ...document } },
+        ],
         action: "read_document",
         request: JSON.stringify({ kind: document.kind, id: document.id }),
         context: JSON.stringify({ ...context(), checkpoint }),
@@ -1464,8 +2026,9 @@ test("Manager keeps the owner's answer in view while it reads another document",
 
   for (const other of [reply, "Legacy response"])
     assert.deepEqual(
-      read(answer({ status: "submitted", response: other }), { humanInteraction: asked })
-        .humanInteraction,
+      read(answer({ status: "submitted", response: other }), {
+        humanInteraction: asked,
+      }).humanInteraction,
       { ...asked, response: other },
     );
 
@@ -1484,17 +2047,27 @@ test("Manager keeps the owner's answer in view while it reads another document",
       { key: "status", complete: true, value: "submitted" },
     ]),
     sectioned([{ key: "response", complete: true, value: response }]),
-    { kind: "human_response", id: "request-1", path: ["response"], value: response },
+    {
+      kind: "human_response",
+      id: "request-1",
+      path: ["response"],
+      value: response,
+    },
   ])
-    assert.deepEqual(read(document, { humanInteraction: asked }).humanInteraction, {
-      ...asked,
-      response,
-    });
+    assert.deepEqual(
+      read(document, { humanInteraction: asked }).humanInteraction,
+      {
+        ...asked,
+        response,
+      },
+    );
 
   // Only the submitted answer to the retained question is kept.
   for (const state of [
     read(answer({ status: "pending" }), { humanInteraction: asked }),
-    read(answer({ status: "stale", response: null }), { humanInteraction: asked }),
+    read(answer({ status: "stale", response: null }), {
+      humanInteraction: asked,
+    }),
     read(answer({ status: "submitted", response }, "request-2"), {
       humanInteraction: asked,
     }),
@@ -1508,11 +2081,22 @@ test("Manager keeps the owner's answer in view while it reads another document",
       ]),
       { humanInteraction: asked },
     ),
-    read(sectioned([{ key: "response", complete: true, value: response }], "request-2"), {
-      humanInteraction: asked,
-    }),
     read(
-      { kind: "human_response", id: "request-1", path: ["turn"], value: { parts: [] } },
+      sectioned(
+        [{ key: "response", complete: true, value: response }],
+        "request-2",
+      ),
+      {
+        humanInteraction: asked,
+      },
+    ),
+    read(
+      {
+        kind: "human_response",
+        id: "request-1",
+        path: ["turn"],
+        value: { parts: [] },
+      },
       { humanInteraction: asked },
     ),
   ])
@@ -1606,7 +2190,10 @@ test("Planner supports zero optional subjects and rejects invented roster capaci
     "succeeded",
   );
   response.items[0].proposals[0].content.subjectIds.push("invented");
-  assert.match(broken("story-planner", { request: JSON.stringify(r), response }), /package limit/);
+  assert.match(
+    broken("story-planner", { request: JSON.stringify(r), response }),
+    /package limit/,
+  );
 });
 
 test("Planner targeted description revisions do not require unrelated roster changes", () => {
@@ -1666,12 +2253,24 @@ test("Planner targeted description revisions do not require unrelated roster cha
     );
     const duplicate = structuredClone(response);
     duplicate.items[0].proposals.push(structuredClone(proposal));
-    assert.match(broken("story-planner", { request: JSON.stringify(r), response: duplicate }), /one description per subject/);
+    assert.match(
+      broken("story-planner", {
+        request: JSON.stringify(r),
+        response: duplicate,
+      }),
+      /one description per subject/,
+    );
     r.constraints[limit] = 0;
-    assert.match(broken("story-planner", { request: JSON.stringify(r), response }), /package limit/);
+    assert.match(
+      broken("story-planner", { request: JSON.stringify(r), response }),
+      /package limit/,
+    );
     r.constraints[limit] = 1;
     r.intent = "create";
-    assert.match(broken("story-planner", { request: JSON.stringify(r), response }), /exactly one roster/);
+    assert.match(
+      broken("story-planner", { request: JSON.stringify(r), response }),
+      /exactly one roster/,
+    );
   }
 });
 
@@ -1717,7 +2316,10 @@ test("Art Director preserves immutable facts while allowing open design choices"
     "succeeded",
   );
   content.requiredFeatures.shift();
-  assert.match(broken("art-director", { request: JSON.stringify(r), response }), /every established fact/);
+  assert.match(
+    broken("art-director", { request: JSON.stringify(r), response }),
+    /every established fact/,
+  );
 });
 
 test("request identities match existing JavaScript canonical JSON for fractional regions and Unicode", () => {
@@ -1746,7 +2348,11 @@ test("request identities match existing JavaScript canonical JSON for fractional
 
 test("Manager capacity measures UTF-8 bytes without overcounting escaped RTL text", () => {
   const r = request();
-  const c = retained(r, { ...context(), checkpointVersion: 5, note: "ا".repeat(20000) });
+  const c = retained(r, {
+    ...context(),
+    checkpointVersion: 5,
+    note: "ا".repeat(20000),
+  });
   const facts = run("manager", "facts", {
     raw: [{ result: c }],
     execution_ready: "true",
@@ -1773,35 +2379,73 @@ test("Manager capacity measures UTF-8 bytes without overcounting escaped RTL tex
 test("paid child results checkpoint retained references, including oversized partial text", () => {
   const r = request("manuscript", "write");
   const c = retained(r, { ...context(), checkpointVersion: 5 });
-  const result = { ...r, status: "partial", items: [{ itemId: "item-1", status: "succeeded",
-    proposals: [{ kind: "manuscript", content: { exactText: "ا🙂".repeat(30000) } }] }] };
+  const result = {
+    ...r,
+    status: "partial",
+    items: [
+      {
+        itemId: "item-1",
+        status: "succeeded",
+        proposals: [
+          { kind: "manuscript", content: { exactText: "ا🙂".repeat(30000) } },
+        ],
+      },
+    ],
+  };
   assert.ok(Buffer.byteLength(JSON.stringify(result)) > 65536);
-  const args = { raw: [{ result }], action: r.service, request: JSON.stringify(r), context: c, version: 5 };
+  const args = {
+    raw: [{ result }],
+    action: r.service,
+    request: JSON.stringify(r),
+    context: c,
+    version: 5,
+  };
   const consumed = run("manager", "consume", args);
   assert.ok(Buffer.byteLength(consumed.checkpoint) < 1024);
   const state = JSON.parse(consumed.checkpoint).state;
   assert.equal(state.pending, null);
-  assert.deepEqual(state.lastResult, { document: { kind: "work", id: r.callId }, requestHash: hash(r), status: "partial" });
+  assert.deepEqual(state.lastResult, {
+    document: { kind: "work", id: r.callId },
+    requestHash: hash(r),
+    status: "partial",
+  });
   for (const change of [
-    { resultAvailable: false }, { requestHash: "changed" }, { service: "story-planner" },
-    { operation: "other" }, { status: "dispatching" }, { status: "unknown" },
+    { resultAvailable: false },
+    { requestHash: "changed" },
+    { service: "story-planner" },
+    { operation: "other" },
+    { status: "dispatching" },
+    { status: "unknown" },
   ]) {
     const changed = structuredClone(c);
     Object.assign(changed.work[0], change);
-    assert.throws(() => run("manager", "consume", { ...args, context: changed }), /reconcile before advancing/);
+    assert.throws(
+      () => run("manager", "consume", { ...args, context: changed }),
+      /reconcile before advancing/,
+    );
     assert.equal(changed.checkpoint.pending.callId, r.callId);
   }
-  assert.throws(() => run("manager", "consume", { ...args, context: { ...c, work: [] } }), /reconcile before advancing/);
+  assert.throws(
+    () => run("manager", "consume", { ...args, context: { ...c, work: [] } }),
+    /reconcile before advancing/,
+  );
 });
 
 test("post-action checkpoint preserves intent and uses only the authoritative fence", () => {
-  const c = { ...context(), checkpointVersion: 5, checkpoint: {
-    intent: { selectedCandidate: "candidate-2", remainingPages: ["page-3"] },
-    pending: { action: "read_document" },
-  } };
+  const c = {
+    ...context(),
+    checkpointVersion: 5,
+    checkpoint: {
+      intent: { selectedCandidate: "candidate-2", remainingPages: ["page-3"] },
+      pending: { action: "read_document" },
+    },
+  };
   const result = run("manager", "consume", {
     raw: [{ result: { content: "artifact data", fence: 999 } }],
-    action: "read_document", request: "{}", context: JSON.stringify(c), version: 5,
+    action: "read_document",
+    request: "{}",
+    context: JSON.stringify(c),
+    version: 5,
   });
   const saved = JSON.parse(result.checkpoint);
   assert.deepEqual(saved.state.intent, c.checkpoint.intent);
@@ -1813,29 +2457,55 @@ test("image originals require a real handle and preflight binds the prepared tar
   const image = imageRequest();
   image.references = [{ assetId: "a", sha256: "hash", bytes: 100 }];
   image.items[0].input.settings.mode = "edit";
-  assert.throws(() => run("image-executor", "validate", {
-    request: JSON.stringify(image), references: [{}],
-  }), /wrong ordered original/);
+  assert.throws(
+    () =>
+      run("image-executor", "validate", {
+        request: JSON.stringify(image),
+        references: [{}],
+      }),
+    /wrong ordered original/,
+  );
   const review = request("quality-reviewer", "image_request");
-  review.items[0].input = { targetIds: ["request"], targetHash: "other-request", prepared: { requestHash: "actual-request" } };
-  assert.throws(() => run("quality-reviewer", "validate", {
-    request: JSON.stringify(review), execution_ready: "true",
-  }), /Exact prepared request/);
+  review.items[0].input = {
+    targetIds: ["request"],
+    targetHash: "other-request",
+    prepared: { requestHash: "actual-request" },
+  };
+  assert.throws(
+    () =>
+      run("quality-reviewer", "validate", {
+        request: JSON.stringify(review),
+        execution_ready: "true",
+      }),
+    /Exact prepared request/,
+  );
   review.items[0].input.targetHash = "actual-request";
-  assert.equal(run("quality-reviewer", "validate", {
-    request: JSON.stringify(review), execution_ready: "true",
-  }).request, JSON.stringify(review));
+  assert.equal(
+    run("quality-reviewer", "validate", {
+      request: JSON.stringify(review),
+      execution_ready: "true",
+    }).request,
+    JSON.stringify(review),
+  );
 });
 
 test("an app refusal that Dify hides reaches the model, and an unchanged repeat stops", () => {
   // Staging run a4cabac7 looped: index was refused, Dify returned {"data": []}, and the
   // Manager stored it as a result, so the model kept re-reading the production.
   const c = context();
-  const args = { subjects: [{ id: "book", kind: "book", label: "Book", pageRole: null }], artifacts: [], fence: 7 };
+  const args = {
+    subjects: [{ id: "book", kind: "book", label: "Book", pageRole: null }],
+    artifacts: [],
+    fence: 7,
+  };
   const sent = guard("index", args, c);
   c.checkpoint = JSON.parse(sent.checkpoint).state;
   const consumed = run("manager", "consume", {
-    raw: [{ data: [] }], action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+    raw: [{ data: [] }],
+    action: "index",
+    request: sent.request,
+    context: { result: c },
+    version: c.checkpointVersion,
   });
   const last = JSON.parse(consumed.checkpoint).state.lastResult;
   assert.equal(last.refused, true);
@@ -1847,81 +2517,191 @@ test("an app refusal that Dify hides reaches the model, and an unchanged repeat 
   const repeated = guard("index", args, c);
   assert.equal(repeated.action, "pause");
   assert.equal(repeated.code, "app_refused");
-  assert.match(repeated.reason, /repeated a index request that had just been refused/);
+  assert.match(
+    repeated.reason,
+    /repeated a index request that had just been refused/,
+  );
   assert.deepEqual(JSON.parse(repeated.checkpoint).state.refusals, []);
-  assert.equal(guard("index", { ...args, subjects: [{ ...args.subjects[0], label: "Ryan's book" }] }, c).action, "index");
+  assert.equal(
+    guard(
+      "index",
+      { ...args, subjects: [{ ...args.subjects[0], label: "Ryan's book" }] },
+      c,
+    ).action,
+    "index",
+  );
   // Adding a missing fence changes the request even though the hash ignores the fence value.
   const unfenced: Record<string, unknown> = { ...args };
   delete unfenced.fence;
   const sentUnfenced = guard("index", unfenced, context());
   const refusedUnfenced = context();
   refusedUnfenced.checkpoint = JSON.parse(sentUnfenced.checkpoint).state;
-  refusedUnfenced.checkpoint = JSON.parse(run("manager", "consume", {
-    raw: [{ data: [] }], action: "index", request: sentUnfenced.request, context: { result: refusedUnfenced }, version: refusedUnfenced.checkpointVersion,
-  }).checkpoint).state;
+  refusedUnfenced.checkpoint = JSON.parse(
+    run("manager", "consume", {
+      raw: [{ data: [] }],
+      action: "index",
+      request: sentUnfenced.request,
+      context: { result: refusedUnfenced },
+      version: refusedUnfenced.checkpointVersion,
+    }).checkpoint,
+  ).state;
   assert.equal(guard("index", args, refusedUnfenced).action, "index");
   // A refused request_human returns its note and no form, so the Human Input node is skipped.
   const unasked = run("manager", "consume", {
-    raw: [{ data: [] }], action: "request_human", request: JSON.stringify({ question: "q" }), context: { result: c }, version: c.checkpointVersion,
+    raw: [{ data: [] }],
+    action: "request_human",
+    request: JSON.stringify({ question: "q" }),
+    context: { result: c },
+    version: c.checkpointVersion,
   });
   assert.equal(unasked.form, "");
   assert.equal(JSON.parse(unasked.checkpoint).state.lastResult.refused, true);
-  assert.deepEqual(managerRev29.workflow.graph.nodes.find((n: any) => n.id === "wait-or-repeat").data.cases[0].conditions.map((x: any) => [x.variable_selector.join("."), x.comparison_operator]),
-    [["guard.action", "is"], ["consume.form", "not empty"]]);
+  assert.deepEqual(
+    managerRev29.workflow.graph.nodes
+      .find((n: any) => n.id === "wait-or-repeat")
+      .data.cases[0].conditions.map((x: any) => [
+        x.variable_selector.join("."),
+        x.comparison_operator,
+      ]),
+    [
+      ["guard.action", "is"],
+      ["consume.form", "not empty"],
+    ],
+  );
   // When the app names its reason, the note passes it on (#64, run ff8c0300).
   const reasoned = run("manager", "consume", {
-    raw: [{ data: [] }], text: "Tool execution failed. Request ID: r1. Reason: Child subject escapes the registered artifact scope.",
-    action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+    raw: [{ data: [] }],
+    text: "Tool execution failed. Request ID: r1. Reason: Child subject escapes the registered artifact scope.",
+    action: "index",
+    request: sent.request,
+    context: { result: c },
+    version: c.checkpointVersion,
   });
-  assert.match(JSON.parse(reasoned.checkpoint).state.lastResult.note, /refused this index request: Child subject escapes the registered artifact scope\./);
+  assert.match(
+    JSON.parse(reasoned.checkpoint).state.lastResult.note,
+    /refused this index request: Child subject escapes the registered artifact scope\./,
+  );
   const graph = managerRev29.workflow.graph;
   // consume reads the text of the app tool that ran, by action name; other turns' texts are ignored (#64).
-  assert.deepEqual(graph.edges.filter((e: any) => e.source === "action-result").map((e: any) => e.target), ["after-context"]);
+  assert.deepEqual(
+    graph.edges
+      .filter((e: any) => e.source === "action-result")
+      .map((e: any) => e.target),
+    ["after-context"],
+  );
   const consumeNode = graph.nodes.find((n: any) => n.id === "consume").data;
   for (const tool of graph.nodes.filter((n: any) => n.id.startsWith("app-")))
-    assert.deepEqual(consumeNode.variables.find((v: any) => v.variable === "text_" + tool.id.slice(4))?.value_selector, [tool.id, "text"], tool.id);
+    assert.deepEqual(
+      consumeNode.variables.find(
+        (v: any) => v.variable === "text_" + tool.id.slice(4),
+      )?.value_selector,
+      [tool.id, "text"],
+      tool.id,
+    );
   const bound = run("manager", "consume", {
-    raw: [{ data: [] }], text: null, text_index: "Tool execution failed. Reason: Child subject escapes the registered artifact scope.",
-    text_read_document: "Tool execution failed. Reason: An earlier turn's refusal.", reason: "",
-    action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
+    raw: [{ data: [] }],
+    text: null,
+    text_index:
+      "Tool execution failed. Reason: Child subject escapes the registered artifact scope.",
+    text_read_document:
+      "Tool execution failed. Reason: An earlier turn's refusal.",
+    reason: "",
+    action: "index",
+    request: sent.request,
+    context: { result: c },
+    version: c.checkpointVersion,
   });
-  assert.equal(JSON.parse(bound.checkpoint).state.lastResult.note, JSON.parse(reasoned.checkpoint).state.lastResult.note);
+  assert.equal(
+    JSON.parse(bound.checkpoint).state.lastResult.note,
+    JSON.parse(reasoned.checkpoint).state.lastResult.note,
+  );
   // A reply with an error key is not a hidden refusal and still fails.
-  assert.throws(() => run("manager", "consume", {
-    raw: [{ data: [], error: "x" }], action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
-  }));
+  assert.throws(() =>
+    run("manager", "consume", {
+      raw: [{ data: [], error: "x" }],
+      action: "index",
+      request: sent.request,
+      context: { result: c },
+      version: c.checkpointVersion,
+    }),
+  );
   // The prompt states the index argument shape the app validates.
-  const prompt = JSON.stringify(managerRev29.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
-  assert.match(prompt, /index \{subjects:\[\{id,kind,label,pageRole\}\],artifacts:\[\{subjectId,artifactId,kind\}\],fence\}/);
-  assert.match(prompt, /Item targetId\/targetIds name subject IDs, never artifact IDs/);
+  const prompt = JSON.stringify(
+    managerRev29.workflow.graph.nodes.find((n: any) => n.id === "decide").data
+      .prompt_template,
+  );
+  assert.match(
+    prompt,
+    /index \{subjects:\[\{id,kind,label,pageRole\}\],artifacts:\[\{subjectId,artifactId,kind\}\],fence\}/,
+  );
+  assert.match(
+    prompt,
+    /Item targetId\/targetIds name subject IDs, never artifact IDs/,
+  );
 });
 
 test("refusals survive reads, and a request refused twice pauses instead of looping", () => {
   // Staging run b05be7a0 alternated index (refused) with two reads until the text budget ran out.
   const c = context();
-  const args = { subjects: [{ id: "book", kind: "book", label: "A Brave Little Hello", pageRole: null }], artifacts: [], fence: 7 };
-  const reason = "Tool execution failed. Request ID: r1. Reason: Subject \"book\" is already indexed as kind book, label \"Ryan's first day\", pageRole null; repeat it exactly or leave it out.";
+  const args = {
+    subjects: [
+      {
+        id: "book",
+        kind: "book",
+        label: "A Brave Little Hello",
+        pageRole: null,
+      },
+    ],
+    artifacts: [],
+    fence: 7,
+  };
+  const reason =
+    'Tool execution failed. Request ID: r1. Reason: Subject "book" is already indexed as kind book, label "Ryan\'s first day", pageRole null; repeat it exactly or leave it out.';
   const refuse = () => {
     const sent = guard("index", args, c);
     c.checkpoint = JSON.parse(sent.checkpoint).state;
-    c.checkpoint = JSON.parse(run("manager", "consume", {
-      raw: [{ data: [] }], text: reason, action: "index", request: sent.request, context: { result: c }, version: c.checkpointVersion,
-    }).checkpoint).state;
+    c.checkpoint = JSON.parse(
+      run("manager", "consume", {
+        raw: [{ data: [] }],
+        text: reason,
+        action: "index",
+        request: sent.request,
+        context: { result: c },
+        version: c.checkpointVersion,
+      }).checkpoint,
+    ).state;
   };
   const read = () => {
     const request = { kind: "production", id: "p1" };
     const sent = guard("read_document", request, c);
     c.checkpoint = JSON.parse(sent.checkpoint).state;
-    c.checkpoint = JSON.parse(run("manager", "consume", {
-      raw: { result: { kind: "production", id: "p1", documentHash: "h" + Math.random(), path: [], type: "value", value: {} } },
-      action: "read_document", request: sent.request, context: { result: c }, version: c.checkpointVersion,
-    }).checkpoint).state;
+    c.checkpoint = JSON.parse(
+      run("manager", "consume", {
+        raw: {
+          result: {
+            kind: "production",
+            id: "p1",
+            documentHash: "h" + Math.random(),
+            path: [],
+            type: "value",
+            value: {},
+          },
+        },
+        action: "read_document",
+        request: sent.request,
+        context: { result: c },
+        version: c.checkpointVersion,
+      }).checkpoint,
+    ).state;
   };
   refuse();
   read();
   assert.equal(c.checkpoint.refusals.length, 1);
   assert.equal(c.checkpoint.refusals[0].count, 1);
-  assert.match(c.checkpoint.refusals[0].note, /already indexed as kind book, label "Ryan's first day"/);
+  assert.match(
+    c.checkpoint.refusals[0].note,
+    /already indexed as kind book, label "Ryan's first day"/,
+  );
   // One retry after reads is allowed: a refusal can be transient.
   assert.equal(guard("index", { ...args, fence: 9 }, c).action, "index");
   refuse();
@@ -1929,29 +2709,75 @@ test("refusals survive reads, and a request refused twice pauses instead of loop
   assert.equal(c.checkpoint.refusals[0].count, 2);
   const paused = guard("index", { ...args, fence: 11 }, c);
   assert.equal(paused.action, "pause");
-  assert.match(paused.reason, /refused the same index request 2 times: .*Ryan's first day/);
+  assert.match(
+    paused.reason,
+    /refused the same index request 2 times: .*Ryan's first day/,
+  );
   assert.deepEqual(JSON.parse(paused.checkpoint).state.refusals, []);
   // A different request still goes through, and a successful change clears the history.
-  assert.equal(guard("index", { ...args, subjects: [{ ...args.subjects[0], label: "Ryan's first day" }] }, c).action, "index");
-  const fixed = guard("index", { ...args, subjects: [] , artifacts: [{ subjectId: "book", artifactId: "book-concept", kind: "concept" }] }, c);
-  const cleared = JSON.parse(run("manager", "consume", {
-    raw: { result: { status: "indexed" } }, action: "index", request: fixed.request,
-    context: { result: { ...c, checkpoint: JSON.parse(fixed.checkpoint).state } }, version: c.checkpointVersion,
-  }).checkpoint).state;
+  assert.equal(
+    guard(
+      "index",
+      {
+        ...args,
+        subjects: [{ ...args.subjects[0], label: "Ryan's first day" }],
+      },
+      c,
+    ).action,
+    "index",
+  );
+  const fixed = guard(
+    "index",
+    {
+      ...args,
+      subjects: [],
+      artifacts: [
+        { subjectId: "book", artifactId: "book-concept", kind: "concept" },
+      ],
+    },
+    c,
+  );
+  const cleared = JSON.parse(
+    run("manager", "consume", {
+      raw: { result: { status: "indexed" } },
+      action: "index",
+      request: fixed.request,
+      context: {
+        result: { ...c, checkpoint: JSON.parse(fixed.checkpoint).state },
+      },
+      version: c.checkpointVersion,
+    }).checkpoint,
+  ).state;
   assert.equal(cleared.refusals, undefined);
   // Pausing clears it, so a continued Run may try again.
-  assert.deepEqual(JSON.parse(guard("pause", {}, c).checkpoint).state.refusals, []);
+  assert.deepEqual(
+    JSON.parse(guard("pause", {}, c).checkpoint).state.refusals,
+    [],
+  );
   const converted = JSON.parse(paused.request);
   assert.deepEqual(converted, {});
   assert.equal(paused.paid, "no");
   assert.equal(paused.dispatchChild, "skip");
   // A pause converted from a read loop clears refusals too (review F1).
-  const looping = { ...c, checkpoint: { ...c.checkpoint, lastAction: "read_document",
-    lastResult: { kind: "production", id: "p1", path: [], unchanged: true } } };
-  const loopPause = guard("read_document", { kind: "production", id: "p1" }, looping);
+  const looping = {
+    ...c,
+    checkpoint: {
+      ...c.checkpoint,
+      lastAction: "read_document",
+      lastResult: { kind: "production", id: "p1", path: [], unchanged: true },
+    },
+  };
+  const loopPause = guard(
+    "read_document",
+    { kind: "production", id: "p1" },
+    looping,
+  );
   assert.equal(loopPause.action, "pause");
   assert.deepEqual(JSON.parse(loopPause.checkpoint).state.refusals, []);
-  const prompt = JSON.stringify(managerRev29.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
+  const prompt = JSON.stringify(
+    managerRev29.workflow.graph.nodes.find((n: any) => n.id === "decide").data
+      .prompt_template,
+  );
   assert.match(prompt, /Index only what is missing/);
   assert.match(prompt, /checkpoint\.refusals lists requests the app refused/);
 });
@@ -1960,7 +2786,10 @@ test("the Manager reasons on its own turn bound, not the specialist text-call bo
   const facts = (usage: Record<string, unknown>) => {
     const c = context();
     c.usage = { ...c.usage, ...usage };
-    return run("manager", "facts", { raw: { result: c }, execution_ready: "true" }).route;
+    return run("manager", "facts", {
+      raw: { result: c },
+      execution_ready: "true",
+    }).route;
   };
   assert.equal(facts({ canDispatch: false, canReason: true }), "reason");
   assert.equal(facts({ canDispatch: true, canReason: false }), "pause");
@@ -1968,13 +2797,33 @@ test("the Manager reasons on its own turn bound, not the specialist text-call bo
   assert.equal(facts({ canDispatch: true }), "reason");
   // Specialist work chosen without budget pauses instead of failing the Run.
   const spent = context();
-  spent.usage = { canDispatch: false, canDispatchImage: true, canReason: true, reason: "production_usage_bound_reached" };
-  const held = guard("story-planner", { ...request(), registration: { targets: ["book-concept"] } }, spent);
+  spent.usage = {
+    canDispatch: false,
+    canDispatchImage: true,
+    canReason: true,
+    reason: "production_usage_bound_reached",
+  };
+  const held = guard(
+    "story-planner",
+    { ...request(), registration: { targets: ["book-concept"] } },
+    spent,
+  );
   assert.equal(held.action, "pause");
-  assert.match(held.reason, /cannot run story-planner work for this booklet now \(production_usage_bound_reached\): its text calls/);
+  assert.match(
+    held.reason,
+    /cannot run story-planner work for this booklet now \(production_usage_bound_reached\): its text calls/,
+  );
   // An unpaid Prepare is not held back by the text budget (it may fail later for other reasons).
   let prepared: any = null;
-  try { prepared = guard("image-executor", request("image-executor", "prepare"), spent); } catch (error) { assert.doesNotMatch(String(error), /cannot run/); }
+  try {
+    prepared = guard(
+      "image-executor",
+      request("image-executor", "prepare"),
+      spent,
+    );
+  } catch (error) {
+    assert.doesNotMatch(String(error), /cannot run/);
+  }
   if (prepared) assert.notEqual(prepared.action, "pause");
 });
 
@@ -1982,13 +2831,27 @@ test("an unchanged re-read is marked, and a third identical read pauses instead 
   // Staging run 68a9db9e re-read the production every turn, waiting for the brief to change.
   const c = context();
   const read = { kind: "production", id: "p" };
-  const doc = { kind: "production", id: "p", documentHash: "h1", path: [], type: "value", value: { brief: {} }, complete: true };
+  const doc = {
+    kind: "production",
+    id: "p",
+    documentHash: "h1",
+    path: [],
+    type: "value",
+    value: { brief: {} },
+    complete: true,
+  };
   const consume = (ctx: any) => {
     const sent = guard("read_document", read, ctx);
     ctx.checkpoint = JSON.parse(sent.checkpoint).state;
-    return JSON.parse(run("manager", "consume", {
-      raw: { result: doc }, action: "read_document", request: sent.request, context: { result: ctx }, version: ctx.checkpointVersion,
-    }).checkpoint).state;
+    return JSON.parse(
+      run("manager", "consume", {
+        raw: { result: doc },
+        action: "read_document",
+        request: sent.request,
+        context: { result: ctx },
+        version: ctx.checkpointVersion,
+      }).checkpoint,
+    ).state;
   };
   c.checkpoint = consume(c);
   assert.equal(c.checkpoint.lastResult.unchanged, undefined);
@@ -2001,56 +2864,126 @@ test("an unchanged re-read is marked, and a third identical read pauses instead 
   // The saved checkpoint clears the mark, so a Continued Run may read once more.
   assert.equal(JSON.parse(paused.checkpoint).state.lastResult.unchanged, false);
   // A different document still reads normally.
-  assert.equal(guard("read_document", { kind: "checkpoint", id: "p" }, c).action, "read_document");
+  assert.equal(
+    guard("read_document", { kind: "checkpoint", id: "p" }, c).action,
+    "read_document",
+  );
   // A model-chosen pause clears the mark too, so the next Run may read again.
-  assert.equal(JSON.parse(guard("pause", {}, c).checkpoint).state.lastResult.unchanged, false);
+  assert.equal(
+    JSON.parse(guard("pause", {}, c).checkpoint).state.lastResult.unchanged,
+    false,
+  );
   // Pages of one document share its hash and path but are never "unchanged", and
   // returning to page 1 afterwards still reads.
   const paged = context();
   const page = (offset: number, sections: string[]) => ({
-    kind: "work", id: "w", documentHash: "h2", path: [], type: "object", offset,
-    sections: sections.map((key) => ({ key, complete: true })), complete: false,
+    kind: "work",
+    id: "w",
+    documentHash: "h2",
+    path: [],
+    type: "object",
+    offset,
+    sections: sections.map((key) => ({ key, complete: true })),
+    complete: false,
   });
   const readPage = (ctx: any, args: any, reply: any) => {
     const sent = guard("read_document", args, ctx);
     ctx.checkpoint = JSON.parse(sent.checkpoint).state;
-    ctx.checkpoint = JSON.parse(run("manager", "consume", {
-      raw: { result: reply }, action: "read_document", request: sent.request, context: { result: ctx }, version: ctx.checkpointVersion,
-    }).checkpoint).state;
+    ctx.checkpoint = JSON.parse(
+      run("manager", "consume", {
+        raw: { result: reply },
+        action: "read_document",
+        request: sent.request,
+        context: { result: ctx },
+        version: ctx.checkpointVersion,
+      }).checkpoint,
+    ).state;
   };
   readPage(paged, { kind: "work", id: "w" }, page(0, ["a"]));
   readPage(paged, { kind: "work", id: "w", cursor: "c1" }, page(1, ["b"]));
   assert.equal(paged.checkpoint.lastResult.unchanged, undefined);
   readPage(paged, { kind: "work", id: "w", cursor: "c1" }, page(1, ["b"]));
   assert.equal(paged.checkpoint.lastResult.unchanged, true);
-  assert.equal(guard("read_document", { kind: "work", id: "w" }, paged).action, "read_document");
+  assert.equal(
+    guard("read_document", { kind: "work", id: "w" }, paged).action,
+    "read_document",
+  );
   // The prompt says answers never rewrite the brief.
-  const prompt = JSON.stringify(managerRev29.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template);
+  const prompt = JSON.stringify(
+    managerRev29.workflow.graph.nodes.find((n: any) => n.id === "decide").data
+      .prompt_template,
+  );
   assert.match(prompt, /Answers never rewrite the stored brief/);
 });
 
 test("a model mistake becomes a note for the model, and repeated refusals pause instead of failing the Run", () => {
-  const decide = (decision: any, c = context()) => run("manager", "guard", { context: JSON.stringify(c), decision });
+  const decide = (decision: any, c = context()) =>
+    run("manager", "guard", { context: JSON.stringify(c), decision });
   // Unparseable or non-object arguments (#64: a pause with "" used to fail the Run).
   for (const request_json of ["", "not json", "[]", "null"]) {
-    assert.equal(decide({ action: "pause", request_json, reason: "Nothing safe to do." }).action, "pause");
-    rejected(() => decide({ action: "index", request_json, reason: "x" }), /one JSON object/);
+    assert.equal(
+      decide({ action: "pause", request_json, reason: "Nothing safe to do." })
+        .action,
+      "pause",
+    );
+    rejected(
+      () => decide({ action: "index", request_json, reason: "x" }),
+      /one JSON object/,
+    );
   }
-  assert.equal(decide({ action: "pause", request_json: "{}", reason: "Waiting for the creator." }).code, "paused");
-  rejected(() => decide({ action: "invented", request_json: "{}", reason: "x" }), /Unsupported action/);
+  assert.equal(
+    decide({
+      action: "pause",
+      request_json: "{}",
+      reason: "Waiting for the creator.",
+    }).code,
+    "paused",
+  );
+  rejected(
+    () => decide({ action: "invented", request_json: "{}", reason: "x" }),
+    /Unsupported action/,
+  );
   // Malformed lists used to raise KeyError/TypeError inside guard.
   const child = { ...request(), registration: { targets: ["book-concept"] } };
-  rejected(() => guard(child.service, { ...child, sources: ["concept"] }), /sources must be a list/);
-  rejected(() => guard(child.service, { ...child, sources: null }), /sources must be a list/);
-  rejected(() => guard(child.service, { ...child, items: [{}] }), /string itemId/);
-  rejected(() => guard(child.service, { ...child, items: "none" }), /itemId|malformed/);
-  rejected(() => guard("record_acceptance", { revisionId: "r1", contentHash: "h", targetIds: ["a"], assetIds: [] }), /context\.acceptanceReview must show a complete pass/);
+  rejected(
+    () => guard(child.service, { ...child, sources: ["concept"] }),
+    /sources must be a list/,
+  );
+  rejected(
+    () => guard(child.service, { ...child, sources: null }),
+    /sources must be a list/,
+  );
+  rejected(
+    () => guard(child.service, { ...child, items: [{}] }),
+    /string itemId/,
+  );
+  rejected(
+    () => guard(child.service, { ...child, items: "none" }),
+    /itemId|malformed/,
+  );
+  rejected(
+    () =>
+      guard("record_acceptance", {
+        revisionId: "r1",
+        contentHash: "h",
+        targetIds: ["a"],
+        assetIds: [],
+      }),
+    /context\.acceptanceReview must show a complete pass/,
+  );
   // Private bindings stay an integrity failure.
-  assert.throws(() => guard("index", { subjects: [], artifacts: [], credentials: "x" }), /private bindings/);
+  assert.throws(
+    () => guard("index", { subjects: [], artifacts: [], credentials: "x" }),
+    /private bindings/,
+  );
 
   // The rejected turn writes nothing to the app and reaches the model through consume.
   const c = context();
-  const bad = { action: "record_acceptance", request_json: JSON.stringify({ revisionId: "r1" }), reason: "Accept the concept." };
+  const bad = {
+    action: "record_acceptance",
+    request_json: JSON.stringify({ revisionId: "r1" }),
+    reason: "Accept the concept.",
+  };
   const first = decide(bad, c);
   assert.deepEqual(JSON.parse(first.request), { action: "record_acceptance" });
   const pending = JSON.parse(first.checkpoint).state.pending;
@@ -2058,20 +2991,47 @@ test("a model mistake becomes a note for the model, and repeated refusals pause 
   const node = run("manager", "rejected", { reason: first.reason });
   assert.deepEqual(node.json, [{ data: [] }]);
   const graph = managerRev29.workflow.graph;
-  const targets = (source: string, handle: string) => graph.edges.filter((e: any) => e.source === source && e.sourceHandle === handle).map((e: any) => e.target);
+  const targets = (source: string, handle: string) =>
+    graph.edges
+      .filter((e: any) => e.source === source && e.sourceHandle === handle)
+      .map((e: any) => e.target);
   assert.deepEqual(targets("route", "rejected"), ["rejected"]);
   assert.deepEqual(targets("rejected", "source"), ["action-result"]);
-  assert.ok(graph.nodes.find((n: any) => n.id === "action-result").data.variables.some((v: any) => v.join() === "rejected,json"));
-  assert.deepEqual(graph.nodes.find((n: any) => n.id === "consume").data.variables.find((v: any) => v.variable === "reason").value_selector, ["guard", "reason"]);
+  assert.ok(
+    graph.nodes
+      .find((n: any) => n.id === "action-result")
+      .data.variables.some((v: any) => v.join() === "rejected,json"),
+  );
+  assert.deepEqual(
+    graph.nodes
+      .find((n: any) => n.id === "consume")
+      .data.variables.find((v: any) => v.variable === "reason").value_selector,
+    ["guard", "reason"],
+  );
   c.checkpoint = { pending };
-  const consumed = run("manager", "consume", { raw: node.json, reason: first.reason, action: first.action, request: first.request,
-    context: { result: c }, version: c.checkpointVersion });
+  const consumed = run("manager", "consume", {
+    raw: node.json,
+    reason: first.reason,
+    action: first.action,
+    request: first.request,
+    context: { result: c },
+    version: c.checkpointVersion,
+  });
   const state = JSON.parse(consumed.checkpoint).state;
   assert.equal(state.lastResult.refused, true);
   assert.equal(state.lastResult.action, "record_acceptance");
-  assert.match(state.lastResult.note, /workflow did not send this record_acceptance request: Review exact artifact before acceptance/);
-  assert.deepEqual(state.refusals.map((x: any) => [x.action, x.count]), [["record_acceptance", 1]]);
-  assert.deepEqual(state.journal.map((x: any) => [x.action, x.outcome]), [["record_acceptance", "refused"]]);
+  assert.match(
+    state.lastResult.note,
+    /workflow did not send this record_acceptance request: Review exact artifact before acceptance/,
+  );
+  assert.deepEqual(
+    state.refusals.map((x: any) => [x.action, x.count]),
+    [["record_acceptance", 1]],
+  );
+  assert.deepEqual(
+    state.journal.map((x: any) => [x.action, x.outcome]),
+    [["record_acceptance", "refused"]],
+  );
   assert.equal(state.idle, 1);
   assert.equal(consumed.done, false);
   // The same mistake straight away pauses with the reason.
@@ -2079,59 +3039,192 @@ test("a model mistake becomes a note for the model, and repeated refusals pause 
   const again = decide(bad, c);
   assert.equal(again.action, "pause");
   assert.equal(again.code, "app_refused");
-  assert.match(again.reason, /repeated a record_acceptance request that had just been refused/);
+  assert.match(
+    again.reason,
+    /repeated a record_acceptance request that had just been refused/,
+  );
   // Different wrong arguments: the third refusal of one action pauses (staging run d8649a28 guessed transfer four times).
   const guessing = context();
-  guessing.checkpoint = { refusals: [1, 2].map((n) => ({ action: "record_acceptance", requestHash: "h" + n, count: 1, note: "wrong " + n })) };
-  assert.equal(decide({ ...bad, request_json: JSON.stringify({ revisionId: "r3" }) }, guessing).code, "app_refused");
-  guessing.checkpoint.refusals.push({ action: "index", requestHash: "h3", count: 1, note: "label differs" });
+  guessing.checkpoint = {
+    refusals: [1, 2].map((n) => ({
+      action: "record_acceptance",
+      requestHash: "h" + n,
+      count: 1,
+      note: "wrong " + n,
+    })),
+  };
+  assert.equal(
+    decide(
+      { ...bad, request_json: JSON.stringify({ revisionId: "r3" }) },
+      guessing,
+    ).code,
+    "app_refused",
+  );
+  guessing.checkpoint.refusals.push({
+    action: "index",
+    requestHash: "h3",
+    count: 1,
+    note: "label differs",
+  });
   guessing.checkpoint.refusals[0].action = "index";
   guessing.checkpoint.refusals[1].action = "index";
-  const third = guard("index", { subjects: [{ id: "book", kind: "book", label: "B", pageRole: null }], artifacts: [], fence: 7 }, guessing);
+  const third = guard(
+    "index",
+    {
+      subjects: [{ id: "book", kind: "book", label: "B", pageRole: null }],
+      artifacts: [],
+      fence: 7,
+    },
+    guessing,
+  );
   assert.equal(third.action, "pause");
-  assert.match(third.reason, /index requests were refused three times; the last reason: label differs/);
-  const view = parseResult(run("manager", "finish", run("manager", "pause", { reason: third.reason, code: third.code })));
+  assert.match(
+    third.reason,
+    /index requests were refused three times; the last reason: label differs/,
+  );
+  const view = parseResult(
+    run(
+      "manager",
+      "finish",
+      run("manager", "pause", { reason: third.reason, code: third.code }),
+    ),
+  );
   assert.equal(view.outcome, "partial");
   assert.match(view.text, /^Booklet paused: .*refused three times/);
 
   // Indexing what context.index already lists is answered without an app call.
   const indexed = context();
-  Object.assign(indexed, { indexComplete: true, index: [{ id: "book", kind: "book", label: "Book", pageRole: null, artifacts: [{ id: "book-concept", kind: "concept" }] }] });
-  rejected(() => guard("index", { subjects: [{ id: "book", kind: "book", label: "Other", pageRole: null }], artifacts: [{ subjectId: "book", artifactId: "book-concept", kind: "concept" }], fence: 7 }, indexed), /already indexed/);
-  assert.equal(guard("index", { subjects: [], artifacts: [{ subjectId: "book", artifactId: "book-outline", kind: "outline" }], fence: 7 }, indexed).action, "index");
+  Object.assign(indexed, {
+    indexComplete: true,
+    index: [
+      {
+        id: "book",
+        kind: "book",
+        label: "Book",
+        pageRole: null,
+        artifacts: [{ id: "book-concept", kind: "concept" }],
+      },
+    ],
+  });
+  rejected(
+    () =>
+      guard(
+        "index",
+        {
+          subjects: [
+            { id: "book", kind: "book", label: "Other", pageRole: null },
+          ],
+          artifacts: [
+            { subjectId: "book", artifactId: "book-concept", kind: "concept" },
+          ],
+          fence: 7,
+        },
+        indexed,
+      ),
+    /already indexed/,
+  );
+  assert.equal(
+    guard(
+      "index",
+      {
+        subjects: [],
+        artifacts: [
+          { subjectId: "book", artifactId: "book-outline", kind: "outline" },
+        ],
+        fence: 7,
+      },
+      indexed,
+    ).action,
+    "index",
+  );
   // A review is registered for exactly the artifacts it inspects, when the model names no targets.
   const review = request("quality-reviewer", "text");
-  review.items[0].input = { targetIds: ["book-concept"], targetHash: "h", referencePositions: [], continuityPairs: [] };
-  assert.deepEqual(JSON.parse(guard("quality-reviewer", review).request).targets, ["book-concept"]);
+  review.items[0].input = {
+    targetIds: ["book-concept"],
+    targetHash: "h",
+    referencePositions: [],
+    continuityPairs: [],
+  };
+  assert.deepEqual(
+    JSON.parse(guard("quality-reviewer", review).request).targets,
+    ["book-concept"],
+  );
   // Registered work without sources is recalled by callId, whatever copy the model sends (it could never be dispatched before).
   const stored = request();
   const known = register(stored);
-  assert.deepEqual(JSON.parse(guard(stored.service, { ...stored, constraints: { tone: "changed" } }, known).request), { action: "recall", callId: stored.callId, fence: 7 });
+  assert.deepEqual(
+    JSON.parse(
+      guard(
+        stored.service,
+        { ...stored, constraints: { tone: "changed" } },
+        known,
+      ).request,
+    ),
+    { action: "recall", callId: stored.callId, fence: 7 },
+  );
 });
 
 test("the checkpoint keeps the last document, a journal and an idle count; an in-flight checkpoint without them works", () => {
   const c = context();
   // A checkpoint written by the previous workflow version has none of the new keys.
-  c.checkpoint = { lastAction: "index", lastResult: { subjects: {}, artifacts: { "book-concept": "book-concept" }, fence: 6 }, pending: null,
-    humanInteraction: { requestId: "q1", response: { version: 1, kind: "answer", choices: [], text: "Ryan. 5yo" } } };
+  c.checkpoint = {
+    lastAction: "index",
+    lastResult: {
+      subjects: {},
+      artifacts: { "book-concept": "book-concept" },
+      fence: 6,
+    },
+    pending: null,
+    humanInteraction: {
+      requestId: "q1",
+      response: { version: 1, kind: "answer", choices: [], text: "Ryan. 5yo" },
+    },
+  };
   const step = (action: string, args: any, raw: any, text = "") => {
     const sent = guard(action, args, c);
     assert.equal(sent.action, action);
     c.checkpoint = JSON.parse(sent.checkpoint).state;
-    const out = run("manager", "consume", { raw, text, action, request: sent.request, context: { result: c }, version: c.checkpointVersion });
+    const out = run("manager", "consume", {
+      raw,
+      text,
+      action,
+      request: sent.request,
+      context: { result: c },
+      version: c.checkpointVersion,
+    });
     c.checkpoint = JSON.parse(out.checkpoint).state;
     return c.checkpoint;
   };
   const read = (kind: string, id: string, value: any = {}) =>
-    step("read_document", { kind, id }, [{ result: { kind, id, path: [], type: "value", value, complete: true, documentHash: hash([kind, id, value]) } }]);
-  let state = read("work", "concept-call", { proposal: "A Brave Little Hello" });
+    step("read_document", { kind, id }, [
+      {
+        result: {
+          kind,
+          id,
+          path: [],
+          type: "value",
+          value,
+          complete: true,
+          documentHash: hash([kind, id, value]),
+        },
+      },
+    ]);
+  let state = read("work", "concept-call", {
+    proposal: "A Brave Little Hello",
+  });
   assert.equal(state.lastRead, undefined);
   assert.equal(state.humanInteraction.requestId, "q1");
-  assert.deepEqual(state.journal, [{ action: "read_document", outcome: "ok", ref: "work:concept-call" }]);
+  assert.deepEqual(state.journal, [
+    { action: "read_document", outcome: "ok", ref: "work:concept-call" },
+  ]);
   assert.equal(state.idle, 0); // a first read is neither progress nor a loop
   // A refusal replaces lastResult; the document the model read stays available.
-  state = step("save_revision", { artifactId: "book-concept", content: { callId: "other" }, fence: 7 }, [{ data: [] }],
-    "Tool execution failed. Reason: An unambiguous retained producer is required.");
+  state = step(
+    "save_revision",
+    { artifactId: "book-concept", content: { callId: "other" }, fence: 7 },
+    [{ data: [] }],
+    "Tool execution failed. Reason: An unambiguous retained producer is required.",
+  );
   assert.equal(state.lastResult.refused, true);
   assert.equal(state.lastRead.value.proposal, "A Brave Little Hello");
   assert.equal(state.idle, 1);
@@ -2142,92 +3235,235 @@ test("the checkpoint keeps the last document, a journal and an idle count; an in
   assert.equal(state.lastRead.id, "rev-1");
   assert.equal(state.lastResult.kind, "production");
   // A successful write resets the idle count and removes only that action's refusals.
-  c.checkpoint.refusals.push({ action: "index", requestHash: "h", count: 1, note: "n" });
-  state = step("save_revision", { artifactId: "book-concept", content: { callId: "concept-call" }, fence: 7 }, [{ result: { revisionId: "rev-2", contentHash: "c", fence: 8 } }]);
+  c.checkpoint.refusals.push({
+    action: "index",
+    requestHash: "h",
+    count: 1,
+    note: "n",
+  });
+  state = step(
+    "save_revision",
+    {
+      artifactId: "book-concept",
+      content: { callId: "concept-call" },
+      fence: 7,
+    },
+    [{ result: { revisionId: "rev-2", contentHash: "c", fence: 8 } }],
+  );
   assert.equal(state.idle, 0);
   assert.equal(state.lastRead, undefined);
-  assert.deepEqual(state.refusals.map((x: any) => x.action), ["index"]);
+  assert.deepEqual(
+    state.refusals.map((x: any) => x.action),
+    ["index"],
+  );
   assert.equal(state.journal.at(-1).ref, "rev-2");
   // A document too large to keep twice leaves a stub.
   read("work", "big", { text: "x".repeat(30000) });
   state = read("revision", "rev-2");
-  assert.deepEqual(state.lastRead, { kind: "work", id: "big", documentHash: hash(["work", "big", { text: "x".repeat(30000) }]), tooLarge: true });
+  assert.deepEqual(state.lastRead, {
+    kind: "work",
+    id: "big",
+    documentHash: hash(["work", "big", { text: "x".repeat(30000) }]),
+    tooLarge: true,
+  });
   assert.equal(state.idle, 0);
   // Eight turns that only re-read documents or get refused pause with a readable reason
   // (staging run 1afb2236 alternated two reads for 28 turns), and Continue starts counting again.
-  for (let i = 0; i < 8; i++) read(i % 2 ? "revision" : "work", i % 2 ? "rev-2" : "big", i % 2 ? {} : { text: "x".repeat(30000) });
+  for (let i = 0; i < 8; i++)
+    read(
+      i % 2 ? "revision" : "work",
+      i % 2 ? "rev-2" : "big",
+      i % 2 ? {} : { text: "x".repeat(30000) },
+    );
   assert.equal(c.checkpoint.idle, 8);
   assert.equal(c.checkpoint.journal.length, 12);
   const stuck = guard("read_document", { kind: "work", id: "next" }, c);
   assert.equal(stuck.action, "pause");
   assert.equal(stuck.code, "loop_guard");
-  assert.match(stuck.reason, /made no progress in 8 steps \(last: read_document ok/);
+  assert.match(
+    stuck.reason,
+    /made no progress in 8 steps \(last: read_document ok/,
+  );
   assert.equal(JSON.parse(stuck.checkpoint).state.idle, 0);
   assert.ok(Buffer.byteLength(stuck.checkpoint) < 65536);
   // Each page of a document is a first read once; alternating pages already read is a loop too.
   c.checkpoint = JSON.parse(stuck.checkpoint).state;
-  const page = (cursor: string) => step("read_document", { kind: "production", id: "long", cursor },
-    [{ result: { kind: "production", id: "long", path: [], type: "value", value: { cursor }, complete: false, documentHash: hash(["long", cursor]) } }]);
+  const page = (cursor: string) =>
+    step("read_document", { kind: "production", id: "long", cursor }, [
+      {
+        result: {
+          kind: "production",
+          id: "long",
+          path: [],
+          type: "value",
+          value: { cursor },
+          complete: false,
+          documentHash: hash(["long", cursor]),
+        },
+      },
+    ]);
   page("a");
   assert.equal(page("b").idle, 0);
-  assert.equal(c.checkpoint.journal.at(-1).ref, "production:long@" + createHash("sha256").update("b").digest("hex").slice(0, 16));
+  assert.equal(
+    c.checkpoint.journal.at(-1).ref,
+    "production:long@" +
+      createHash("sha256").update("b").digest("hex").slice(0, 16),
+  );
   for (let i = 0; i < 8; i++) page(i % 2 ? "b" : "a");
   assert.equal(c.checkpoint.idle, 8);
   // Real cursors are long and share their first 100+ characters (scope hash, path),
   // so pages must be told apart by the whole cursor (#112 review).
   c.checkpoint = { ...c.checkpoint, idle: 0, journal: [] };
-  const real = (offset: number) => Buffer.from(JSON.stringify({ scope: "a".repeat(64), path: ["resultPayload", "items"], offset })).toString("base64url");
+  const real = (offset: number) =>
+    Buffer.from(
+      JSON.stringify({
+        scope: "a".repeat(64),
+        path: ["resultPayload", "items"],
+        offset,
+      }),
+    ).toString("base64url");
   assert.equal(real(1).slice(0, 110), real(2).slice(0, 110));
-  for (let i = 1; i <= 12; i++) assert.equal(page(real(i)).idle, 0, "page " + i);
+  for (let i = 1; i <= 12; i++)
+    assert.equal(page(real(i)).idle, 0, "page " + i);
 });
 
 test("the Manager offers only actions it can perform, by reference, and refreshes with a brief context", () => {
-  const node = (id: string) => managerRev29.workflow.graph.nodes.find((n: any) => n.id === id).data;
-  const offered = node("decide").structured_output.schema.properties.action.enum;
-  for (const hidden of ["transfer", "sources", "record_evidence", "lease"]) assert.ok(!offered.includes(hidden), hidden);
-  assert.deepEqual(JSON.parse(node("guard").code.match(/^ACTIONS = (\[.*\])$/m)![1]), offered);
+  const node = (id: string) =>
+    managerRev29.workflow.graph.nodes.find((n: any) => n.id === id).data;
+  const offered =
+    node("decide").structured_output.schema.properties.action.enum;
+  for (const hidden of ["transfer", "sources", "record_evidence", "lease"])
+    assert.ok(!offered.includes(hidden), hidden);
+  assert.deepEqual(
+    JSON.parse(node("guard").code.match(/^ACTIONS = (\[.*\])$/m)![1]),
+    offered,
+  );
   const prompt = node("decide").prompt_template[0].text as string;
-  assert.deepEqual(prompt.match(/^Allowed actions: (.*)$/m)![1].split(", "), offered);
+  assert.deepEqual(
+    prompt.match(/^Allowed actions: (.*)$/m)![1].split(", "),
+    offered,
+  );
   // No action needs a value a model cannot produce or a file it cannot read.
-  assert.doesNotMatch(prompt, /integration-handoff|executionLocator|nativeFile|transfer \{/);
-  for (const shape of ['save_revision {artifactId,content:{callId},fence}', "record_assessment {callId,fence}", "reconcile_work {callId}",
-    "record_acceptance {revisionId,contentHash,targetIds,assetIds,fence}", "retain_original {callId,outputKey,fence}", 'pause uses request_json "{}"',
-    "failureReason", "checkpoint.lastRead", "checkpoint.journal"]) assert.ok(prompt.includes(shape), shape);
+  assert.doesNotMatch(
+    prompt,
+    /integration-handoff|executionLocator|nativeFile|transfer \{/,
+  );
+  for (const shape of [
+    "save_revision {artifactId,content:{callId},fence}",
+    "record_assessment {callId,fence}",
+    "reconcile_work {callId}",
+    "record_acceptance {revisionId,contentHash,targetIds,assetIds,fence}",
+    "retain_original {callId,outputKey,fence}",
+    'pause uses request_json "{}"',
+    "failureReason",
+    "checkpoint.lastRead",
+    "checkpoint.journal",
+  ])
+    assert.ok(prompt.includes(shape), shape);
   // A review carries what its target was made from, and an inconclusive answer has a bounded next step (#64).
-  for (const rule of ["then adds the context.sources tuples of what it was made from", "After an inconclusive or blocked review, review that revision once more",
-    'constraints {"attempt":2} (the app refuses an identical repeat)', "uses exactly prepared.sources"])
+  for (const rule of [
+    "then adds the context.sources tuples of what it was made from",
+    "After an inconclusive or blocked review, review that revision once more",
+    'constraints {"attempt":2} (the app refuses an identical repeat)',
+    "uses exactly prepared.sources",
+  ])
     assert.ok(prompt.includes(rule), rule);
-  assert.match(apps["quality-reviewer"].workflow.graph.nodes.find((n: any) => n.id === "assess").data.prompt_template[0].text,
-    /In a text or specification review, a brief, criteria or earlier source that was never supplied is not missing evidence/);
+  assert.match(
+    apps["quality-reviewer"].workflow.graph.nodes.find(
+      (n: any) => n.id === "assess",
+    ).data.prompt_template[0].text,
+    /In a text or specification review, a brief, criteria or earlier source that was never supplied is not missing evidence/,
+  );
   // Raised by 411 characters for those rules; every reasoning turn pays for this text.
   assert.ok(prompt.length <= 17385, "the prompt did not grow");
   // After an action only the checkpoint, fence and pending work are needed (#64: the second full context cost about 4 s a turn).
-  assert.equal(node("context").tool_parameters.request.value, '{"aiModeProtocol":1}');
-  assert.equal(node("after-context").tool_parameters.request.value, '{"aiModeProtocol":1,"brief":true}');
-  const r = request(), full = retained(r);
-  const brief = { productionId: "p", version: 9, state: "in-progress", checkpointVersion: full.checkpointVersion, fence: full.fence,
-    checkpoint: full.checkpoint, work: full.work };
+  assert.equal(
+    node("context").tool_parameters.request.value,
+    '{"aiModeProtocol":1}',
+  );
+  assert.equal(
+    node("after-context").tool_parameters.request.value,
+    '{"aiModeProtocol":1,"brief":true}',
+  );
+  const r = request(),
+    full = retained(r);
+  const brief = {
+    productionId: "p",
+    version: 9,
+    state: "in-progress",
+    checkpointVersion: full.checkpointVersion,
+    fence: full.fence,
+    checkpoint: full.checkpoint,
+    work: full.work,
+  };
   const consumed = run("manager", "consume", {
-    raw: [{ result: { contractVersion: 2, invocationId: r.invocationId, callId: r.callId, service: r.service, operation: r.operation, status: "partial", items: [] } }],
-    action: r.service, request: JSON.stringify(r), context: [{ result: brief }], version: brief.checkpointVersion });
-  assert.equal(JSON.parse(consumed.checkpoint).state.lastResult.document.id, r.callId);
+    raw: [
+      {
+        result: {
+          contractVersion: 2,
+          invocationId: r.invocationId,
+          callId: r.callId,
+          service: r.service,
+          operation: r.operation,
+          status: "partial",
+          items: [],
+        },
+      },
+    ],
+    action: r.service,
+    request: JSON.stringify(r),
+    context: [{ result: brief }],
+    version: brief.checkpointVersion,
+  });
+  assert.equal(
+    JSON.parse(consumed.checkpoint).state.lastResult.document.id,
+    r.callId,
+  );
   // The turn-start context still must be complete.
-  assert.throws(() => run("manager", "facts", { raw: [{ result: brief }], execution_ready: "true" }), /Authoritative context incomplete/);
+  assert.throws(
+    () =>
+      run("manager", "facts", {
+        raw: [{ result: brief }],
+        execution_ready: "true",
+      }),
+    /Authoritative context incomplete/,
+  );
 });
 
 test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
   const graph = apps.manager.workflow.graph;
   const node = (id: string) => graph.nodes.find((n: any) => n.id === id)?.data;
   const to = (source: string, handle = "source") =>
-    graph.edges.filter((e: any) => e.source === source && e.sourceHandle === handle).map((e: any) => e.target).sort();
+    graph.edges
+      .filter((e: any) => e.source === source && e.sourceHandle === handle)
+      .map((e: any) => e.target)
+      .sort();
   const loop = node("actions");
-  assert.deepEqual(loop.loop_variables.map((v: any) => [v.label, v.var_type, v.value]), [
-    ["done", "boolean", false],
-    ["result", "string", JSON.stringify({ status: "partial", reason: "action_bound_reached", code: "step_budget" })],
-    ["carry", "string", "{}"], ["decision", "string", ""], ["reason", "string", ""],
-  ]);
+  assert.deepEqual(
+    loop.loop_variables.map((v: any) => [v.label, v.var_type, v.value]),
+    [
+      ["done", "boolean", false],
+      [
+        "result",
+        "string",
+        JSON.stringify({
+          status: "partial",
+          reason: "action_bound_reached",
+          code: "step_budget",
+        }),
+      ],
+      ["carry", "string", "{}"],
+      ["decision", "string", ""],
+      ["reason", "string", ""],
+    ],
+  );
   // No code node runs inside the loop; finish stays outside with today's outputs.
-  assert.deepEqual(graph.nodes.filter((n: any) => n.data.type === "code").map((n: any) => n.id), ["finish"]);
+  assert.deepEqual(
+    graph.nodes
+      .filter((n: any) => n.data.type === "code")
+      .map((n: any) => n.id),
+    ["finish"],
+  );
   assert.equal(node("finish").code, code("manager", "finish"));
   assert.deepEqual(to("actions"), ["finish"]);
   // The exchange: the carry the previous reply authored, the decision beside it, the gate and the Run context.
@@ -2244,69 +3480,203 @@ test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a
   assert.deepEqual(to("turn"), ["exchange"]);
   assert.deepEqual(to("exchange"), ["route"]);
   // Every next the exchange can reply has an edge; anything else stops as uncertain.
-  const nexts = ["decide", "decide-strong", "child:story-planner", "child:manuscript", "child:art-director", "child:page-composer",
-    "child:image-executor", "child:quality-reviewer", "ask", "wait", "pause", "finish"];
-  assert.deepEqual(node("route").cases.map((c: any) => c.conditions.map((x: any) => [x.variable_selector.join("."), x.value])),
-    nexts.map((next) => [["exchange.next", next]]));
-  const branch = (next: string) => to("route", node("route").cases.find((c: any) => c.conditions[0].value === next).case_id);
-  assert.deepEqual(nexts.map(branch), [["decide"], ["decide-strong"], ...nexts.slice(2, 8).map((n) => ["child-" + n.slice(6)]),
-    ["human"], ["retry-wait"], ["stop"], ["stop"]]);
+  const nexts = [
+    "decide",
+    "decide-strong",
+    "child:story-planner",
+    "child:manuscript",
+    "child:art-director",
+    "child:page-composer",
+    "child:image-executor",
+    "child:quality-reviewer",
+    "ask",
+    "wait",
+    "pause",
+    "finish",
+  ];
+  assert.deepEqual(
+    node("route").cases.map((c: any) =>
+      c.conditions.map((x: any) => [x.variable_selector.join("."), x.value]),
+    ),
+    nexts.map((next) => [["exchange.next", next]]),
+  );
+  const branch = (next: string) =>
+    to(
+      "route",
+      node("route").cases.find((c: any) => c.conditions[0].value === next)
+        .case_id,
+    );
+  assert.deepEqual(nexts.map(branch), [
+    ["decide"],
+    ["decide-strong"],
+    ...nexts.slice(2, 8).map((n) => ["child-" + n.slice(6)]),
+    ["human"],
+    ["retry-wait"],
+    ["stop"],
+    ["stop"],
+  ]);
   assert.deepEqual(to("route", "false"), ["uncertain"]);
   // Ask: the answer resumes into the model choice the exchange named, then a decision.
-  assert.equal(node("human").form_content, "{{#exchange.form#}}\n{{#$output.response#}}");
+  assert.equal(
+    node("human").form_content,
+    "{{#exchange.form#}}\n{{#$output.response#}}",
+  );
   assert.deepEqual(to("human", "continue"), ["model"]);
-  assert.deepEqual(node("model").cases[0].conditions.map((x: any) => [x.variable_selector.join("."), x.value]), [["exchange.model", "fast"]]);
-  assert.deepEqual([to("model", "fast"), to("model", "false")], [["decide"], ["decide-strong"]]);
+  assert.deepEqual(
+    node("model").cases[0].conditions.map((x: any) => [
+      x.variable_selector.join("."),
+      x.value,
+    ]),
+    [["exchange.model", "fast"]],
+  );
+  assert.deepEqual(
+    [to("model", "fast"), to("model", "false")],
+    [["decide"], ["decide-strong"]],
+  );
   // The two decide nodes are identical except for the model and the title.
-  const strip = (data: any) => ({ ...data, model: undefined, title: undefined });
+  const strip = (data: any) => ({
+    ...data,
+    model: undefined,
+    title: undefined,
+  });
   assert.deepEqual(strip(node("decide")), strip(node("decide-strong")));
-  assert.deepEqual(node("decide-strong").model, managerRev29.workflow.graph.nodes.find((n: any) => n.id === "decide").data.model);
+  assert.deepEqual(
+    node("decide-strong").model,
+    managerRev29.workflow.graph.nodes.find((n: any) => n.id === "decide").data
+      .model,
+  );
   // The creator's reply reaches decide through its context slot, which is empty when no question ran.
-  assert.deepEqual(node("decide").context, { enabled: true, variable_selector: ["human", "response"] });
-  assert.match(node("decide").prompt_template[1].text, /\{\{#exchange\.context#\}\}[\s\S]*\{\{#context#\}\}/);
-  assert.deepEqual(Object.keys(node("decide").structured_output.schema.properties), ["actions_json", "reason"]);
+  assert.deepEqual(node("decide").context, {
+    enabled: true,
+    variable_selector: ["human", "response"],
+  });
+  assert.match(
+    node("decide").prompt_template[1].text,
+    /\{\{#exchange\.context#\}\}[\s\S]*\{\{#context#\}\}/,
+  );
+  assert.deepEqual(
+    Object.keys(node("decide").structured_output.schema.properties),
+    ["actions_json", "reason"],
+  );
   // Each branch has its own store, reading only nodes that ran in it; model text never enters a template.
-  const items = (id: string) => node(id).items.map((i: any) => [i.variable_selector[1], i.input_type, i.value]);
+  const items = (id: string) =>
+    node(id).items.map((i: any) => [
+      i.variable_selector[1],
+      i.input_type,
+      i.value,
+    ]);
   for (const id of ["decide", "decide-strong"]) {
     const store = id === "decide" ? "store" : "store-strong";
     assert.deepEqual(to(id), [store]);
     assert.deepEqual(to(id, "fail-branch"), ["uncertain"]);
-    assert.deepEqual(items(store), [["decision", "variable", [id, "structured_output", "actions_json"]],
-      ["reason", "variable", [id, "structured_output", "reason"]], ["carry", "variable", ["exchange", "carry"]]]);
+    assert.deepEqual(items(store), [
+      ["decision", "variable", [id, "structured_output", "actions_json"]],
+      ["reason", "variable", [id, "structured_output", "reason"]],
+      ["carry", "variable", ["exchange", "carry"]],
+    ]);
   }
   for (const service of nexts.slice(2, 8).map((n) => n.slice(6))) {
     const child = node("child-" + service);
-    assert.deepEqual(child.tool_parameters, { request: { type: "variable", value: ["exchange", "request"] },
-      references: { type: "variable", value: ["exchange", "files"] } });
-    assert.deepEqual([to("child-" + service), to("child-" + service, "fail-branch")], [["store-child"], ["specialist-failed"]]);
+    assert.deepEqual(child.tool_parameters, {
+      request: { type: "variable", value: ["exchange", "request"] },
+      references: { type: "variable", value: ["exchange", "files"] },
+    });
+    assert.deepEqual(
+      [to("child-" + service), to("child-" + service, "fail-branch")],
+      [["store-child"], ["specialist-failed"]],
+    );
   }
   for (const store of ["store-child", "store-wait"])
-    assert.deepEqual(items(store), [["decision", "constant", ""], ["reason", "constant", ""], ["carry", "variable", ["exchange", "carry"]]]);
+    assert.deepEqual(items(store), [
+      ["decision", "constant", ""],
+      ["reason", "constant", ""],
+      ["carry", "variable", ["exchange", "carry"]],
+    ]);
   // Wait: the form text stays the guard's "Booklet retry wait" line, from the exchange.
-  assert.equal(node("retry-wait").form_content, "{{#exchange.waitForm#}}\n{{#$output.response#}}");
-  assert.deepEqual([to("retry-wait", "continue"), to("retry-wait", "__timeout"), to("human", "__timeout")], [["store-wait"], ["uncertain"], ["uncertain"]]);
+  assert.equal(
+    node("retry-wait").form_content,
+    "{{#exchange.waitForm#}}\n{{#$output.response#}}",
+  );
+  assert.deepEqual(
+    [
+      to("retry-wait", "continue"),
+      to("retry-wait", "__timeout"),
+      to("human", "__timeout"),
+    ],
+    [["store-wait"], ["uncertain"], ["uncertain"]],
+  );
   // Pause and finish end the loop with the exchange's outcome; failures with revision 29's.
-  assert.deepEqual(items("stop"), [["done", "constant", true], ["result", "variable", ["exchange", "result"]]]);
-  for (const [id, old] of [["uncertain", "uncertain"], ["specialist-failed", "specialist-failed"]]) {
+  assert.deepEqual(items("stop"), [
+    ["done", "constant", true],
+    ["result", "variable", ["exchange", "result"]],
+  ]);
+  for (const [id, old] of [
+    ["uncertain", "uncertain"],
+    ["specialist-failed", "specialist-failed"],
+  ]) {
     const expected = run("manager", old, {});
     // finish parses and re-serializes the outcome, so only its value must match revision 29's.
-    assert.deepEqual(items(id).map(([key, type]: any) => [key, type]), [["done", "constant"], ["result", "constant"]]);
-    assert.deepEqual([node(id).items[0].value, JSON.parse(node(id).items[1].value)], [true, JSON.parse(expected.result)]);
-    assert.equal(parseResult(run("manager", "finish", { result: expected.result, done: true })).outcome, "partial");
+    assert.deepEqual(
+      items(id).map(([key, type]: any) => [key, type]),
+      [
+        ["done", "constant"],
+        ["result", "constant"],
+      ],
+    );
+    assert.deepEqual(
+      [node(id).items[0].value, JSON.parse(node(id).items[1].value)],
+      [true, JSON.parse(expected.result)],
+    );
+    assert.equal(
+      parseResult(
+        run("manager", "finish", { result: expected.result, done: true }),
+      ).outcome,
+      "partial",
+    );
   }
-  for (const end of ["stop", "uncertain", "specialist-failed", "store", "store-strong", "store-child", "store-wait"]) assert.deepEqual(to(end), []);
+  for (const end of [
+    "stop",
+    "uncertain",
+    "specialist-failed",
+    "store",
+    "store-strong",
+    "store-child",
+    "store-wait",
+  ])
+    assert.deepEqual(to(end), []);
   // The private Run context enters only the exchange's runContext.
-  const inspected = inspectDifyWorkflow({ nodes: ["start", "exchange", "end"].map((id) => graph.nodes.find((n: any) => n.id === id)) }, "raw-v1");
+  const inspected = inspectDifyWorkflow(
+    {
+      nodes: ["start", "exchange", "end"].map((id) =>
+        graph.nodes.find((n: any) => n.id === id),
+      ),
+    },
+    "raw-v1",
+  );
   assert.equal(inspected.contextInput, true);
   assert.deepEqual(inspected.privateTools, ["booklet_exchange_v2"]);
 });
 
 test("package 0.4.0's prompt: several actions, the final marker, batched questions, and the app's action list", () => {
-  const prompt = apps.manager.workflow.graph.nodes.find((n: any) => n.id === "decide").data.prompt_template[0].text as string;
-  const exchange = readFileSync("src/lib/server/booklets/exchange-v2.ts", "utf8");
-  const actions = JSON.parse("[" + exchange.match(/export const exchangeActions = \[([^\]]*)\]/)![1].replace(/,\s*$/, "") + "]");
+  const prompt = apps.manager.workflow.graph.nodes.find(
+    (n: any) => n.id === "decide",
+  ).data.prompt_template[0].text as string;
+  const exchange = readFileSync(
+    "src/lib/server/booklets/exchange-v2.ts",
+    "utf8",
+  );
+  const actions = JSON.parse(
+    "[" +
+      exchange
+        .match(/export const exchangeActions = \[([^\]]*)\]/)![1]
+        .replace(/,\s*$/, "") +
+      "]",
+  );
   // The prompt, its action list and the app's accepted actions stay identical (commitment 1).
-  assert.deepEqual(prompt.match(/^Allowed actions: (.*)$/m)![1].split(", "), actions);
+  assert.deepEqual(
+    prompt.match(/^Allowed actions: (.*)$/m)![1].split(", "),
+    actions,
+  );
   for (const rule of [
     "Return actions_json, a JSON list of 1 to 8 action objects",
     "A service, request_human, wait or pause action ends the decision: put at most one of them, and only last.",
@@ -2324,9 +3694,13 @@ test("package 0.4.0's prompt: several actions, the final marker, batched questio
     "registration.targets name artifacts context.index lists: index a missing one first",
     "then adds the context.sources tuples of what it was made from",
     'constraints {"attempt":2} (the app refuses an identical repeat)',
-  ]) assert.ok(prompt.includes(rule), rule);
+  ])
+    assert.ok(prompt.includes(rule), rule);
   // Gone with the separate turns: reads, begin_work, record_assessment, fences and request_json.
-  assert.doesNotMatch(prompt, /read_document|begin_work|record_assessment \{|request_json|,fence\}|integration-handoff|executionLocator/);
+  assert.doesNotMatch(
+    prompt,
+    /read_document|begin_work|record_assessment \{|request_json|,fence\}|integration-handoff|executionLocator/,
+  );
   // Every decision pays for this text; the cap is 0.4.0's prompt as replayed (revision 29's was 17385).
   assert.ok(prompt.length <= 17373, prompt.length + " characters");
 });
