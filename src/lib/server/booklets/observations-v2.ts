@@ -83,6 +83,15 @@ export const managerDecideNodes: readonly string[] = [
 ];
 
 /**
+ * The evidence operation of a work row's attempt (#64). Evidence operations are keyed
+ * by account, but a call ID is the Manager's own and unique only in its production, so
+ * two books, or two Runs of one row, could share it and conflict. The row's ID (account,
+ * production and call) and the Run's job ID make it unique.
+ */
+export const workEvidenceOperation = (row: { _id: string }, runId: string) =>
+  fingerprint(["booklet-work-evidence", row._id, runId]);
+
+/**
  * The nodes `observeBookletNodeV2` can record anything for: the Manager's decide
  * nodes and the specialist `child-*` tool nodes. Every other node it accepts as
  * recorded without a write, so the worker skips them without a transaction (#64,
@@ -380,7 +389,7 @@ export async function observeBookletNodeV2(
     {
       id: evidenceId,
       runId: job._id,
-      operationId: row.callId,
+      operationId: workEvidenceOperation(row, job._id),
       kind: "trace",
       retentionDays,
       payload: {
@@ -552,7 +561,7 @@ async function recordChildFailure(
     {
       id: evidenceId,
       runId: job._id,
-      operationId: row.callId,
+      operationId: workEvidenceOperation(row, job._id),
       kind: "trace",
       retentionDays: baseSettingsSchema.parse(
         settings?.settings ?? bootstrapSettings(),

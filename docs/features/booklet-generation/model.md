@@ -148,7 +148,11 @@ Generate, including retention after cancellation; it does not authorize redispat
 revision publication. The asset format stays at version 1: operationId is the v2 work
 callId and sourceRevisions.sha256 stores each source contentHash. No collection, index or
 field is added. The JSON example records this interpretation and both diagrams show
-the v2 work relationship. The MCP retention gateway matches the exact observed native
+the v2 work relationship. Trace evidence the worker and reconcile keep for a work row names the
+evidence operation `fingerprint(["booklet-work-evidence", work._id, runId])`, not the
+call ID. Evidence operations are keyed by account, but a call ID is unique only within
+its production, so two books could otherwise conflict (#64, staging Run 5). This changes
+no booklet document, field or diagram. The MCP retention gateway matches the exact observed native
 file and uses the existing restricted downloader; fixture HTTP responses are synthetic.
 MCP source delivery now returns ordered verified original pixels separately from JSON
 identity metadata; the local fixture binds synthetic native handles to the actual
