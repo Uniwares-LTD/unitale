@@ -302,6 +302,7 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
     const ending = (
       runId: string,
       end: StreamAttempt["end"],
+      { reconnect = false, sawRunning = false } = {},
     ): WorkflowProvider => ({
       async start(_input, observe, _signal, report) {
         await observe({ type: "identity", runId, taskId });
@@ -309,7 +310,8 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
         await observe(stage("store", "succeeded"));
         await observe(observation(runId, "child"));
         report?.({
-          reconnect: false,
+          reconnect,
+          sawRunning,
           end,
           durationMs: 1,
           events: 4,
@@ -412,6 +414,43 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
       },
     );
 
+    for (const [label, sawRunning, early] of [
+      [
+        "a reconnect that joined the run while it ran settles first",
+        true,
+        true,
+      ],
+      [
+        "a reconnect that saw only the ended run traces before it settles",
+        false,
+        false,
+      ],
+    ] as const)
+      await t.test(label, async () => {
+        const db = await fixture();
+        const saved = await createAiJob(
+          db,
+          actor,
+          `re-${sawRunning}`,
+          runRequest,
+          start,
+        );
+        const runId = uuidOf(saved._id);
+        let traced: string | undefined;
+        await processOneAiJob(db, {
+          ...base,
+          provider: () =>
+            ending(runId, "finished", { reconnect: true, sawRunning }),
+          observeNode: async () => true,
+          trace: async (job) => {
+            traced = (await aiJobs(db).findOne({ _id: job._id }))?.status;
+            return [];
+          },
+          terminalOutput: async () => "succeeded",
+        });
+        assert.equal(traced === "succeeded", early);
+      });
+
     await t.test(
       "a stream that ended any other way still traces before it settles",
       async () => {
@@ -488,6 +527,7 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
               for (const event of events(extra)) await observe(event);
               options?.report?.({
                 reconnect: true,
+                sawRunning: true,
                 end: status === "running" ? "closed" : "finished",
                 durationMs: 1,
                 events: 1,

@@ -1854,9 +1854,9 @@ record, unchanged.
      - **Closing pass:** the remaining 4.1 s went to the closing trace pass, which settlement waited for. Its only new row was the `actions` loop. Loops reach the stream as `loop_*` events, which the adapter does not map to stages.
      - **Live lag:** the median was under 1 s throughout; the worst was 8.1 s, around the answered question. There was no backlog at the end.
    - _Built, third part (branch `task/64-settle-first`):_
-     - **Settlement first:** when the attempt's last stream ended `finished`, it carried every node and decision up to the run's end. The job then settles at once, after the unconfirmed-decision check, and the page is told.
+     - **Settlement first:** the attempt's last stream ended `finished` and either started the run or was a reconnect whose detail read saw the run still running (`sawRunning`). Its replay then holds every earlier node, so it carried every node and decision. The job settles at once, after the unconfirmed-decision check, and the page is told.
      - **The trace afterwards:** the closing trace runs after settlement and writes only stage rows no attempt wrote, such as the loop's. Those writes are unfenced, insert-only upserts on a terminal job (`persistSettledStages`). Node outcomes and usage are left as the stream recorded them, and a failed trace changes nothing.
-     - **Any other end:** `run-ended`, `silent`, `closed` or a recovered terminal state keeps the old order: trace first, then settle.
+     - **Any other end:** `run-ended`, `silent`, `closed`, a recovered terminal state, or a reconnect that saw only the ended run keeps the old order: trace first, then settle. A reconnect's terminal snapshot can leave out earlier nodes.
      - _Still to do:_ the staging measurement against the 5 s acceptance.
 2. **Remove the bookkeeping calls: register Manager 0.4.0** (the planned stage 2). One
    exchange per step replaces four tool nodes and five code nodes, and one decision may

@@ -186,12 +186,12 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
   let skipped = 0;
   let observeMs = 0;
   let recordWrites: Promise<unknown> = Promise.resolve();
-  // How this attempt's last stream ended. `finished` means it carried every event
-  // up to the run's end, so the job settles before the closing trace pass (#64).
-  let streamEnd: StreamAttempt["end"] | null = null;
+  // This attempt's last stream report (each stream reports once; the last wins):
+  // decides whether the job settles before the closing trace pass (#64).
+  let lastStream: StreamAttempt | null = null;
   /** One `ai-stream-attempt` record per provider stream; never blocks the stream. */
   function report(attempt: StreamAttempt) {
-    streamEnd = attempt.end;
+    lastStream = attempt;
     const record = runtimeRecord("ai-stream-attempt", {
       status: 200,
       requestId: crypto.randomUUID(),
@@ -580,11 +580,15 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       return;
     }
     if (job!.run && deps.terminalOutput) {
-      // A stream that reached the run's end carried every node and decision, so the
-      // job settles at once and the trace only adds the stage rows streams never
-      // carry, such as a loop's (#64, checkpoint 9 item 1). Any other end keeps the
-      // trace first: it may hold outcomes the stream missed.
-      const complete = streamEnd === "finished";
+      // A stream that reached the run's end, and either started the run or joined
+      // it while it still ran (its replay then holds every earlier node), carried
+      // every node and decision. The job settles at once and the trace only adds the
+      // stage rows streams never carry, such as a loop's (#64, checkpoint 9 item 1).
+      // Any other end, including a reconnect that may have received only a terminal
+      // snapshot, keeps the trace first: it may hold outcomes the stream missed.
+      const complete =
+        lastStream?.end === "finished" &&
+        (!lastStream.reconnect || lastStream.sawRunning);
       // Trace transport failure cannot invalidate already verified termination.
       const trace = complete
         ? []

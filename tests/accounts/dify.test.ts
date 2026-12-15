@@ -1187,6 +1187,8 @@ test("a stream attempt reports its events and how late Dify's finished nodes arr
   assert.notEqual(reports[0].firstEventMs, null);
   assert.ok(reports[0].maxNodeLagMs! >= 2000);
   assert.equal(reports[0].lastNodeLagMs, reports[0].maxNodeLagMs);
+  // No detail read showed the run running: it ended within the first check.
+  assert.equal(reports[0].sawRunning, false);
 });
 
 test("a silent stream whose run cannot be read ends after a few failed reads", async () => {
@@ -1211,6 +1213,7 @@ test("a silent stream whose run cannot be read ends after a few failed reads", a
     assert.deepEqual(outcome, { kind: "unknown", failure: "transport" });
     assert.equal(reads, 3);
     assert.equal(reports[0].end, "silent");
+    assert.equal(reports[0].sawRunning, false);
   } finally {
     Object.assign(streamTiming, timing);
   }
@@ -1231,6 +1234,8 @@ test("a silent reconnected stream ends at a pause the run waits at", async () =>
     if (outcome.kind === "ok") assert.equal(outcome.value.status, "paused");
     assert.equal(reports[0].end, "paused");
     assert.equal(reports[0].reconnect, true);
+    // Its detail read showed the run waiting: it joined a live run.
+    assert.equal(reports[0].sawRunning, true);
   } finally {
     Object.assign(streamTiming, timing);
   }
