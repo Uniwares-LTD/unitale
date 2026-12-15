@@ -262,6 +262,9 @@ export function pauseMessageFor(input: {
       input.usageReason === "manager_turn_bound_reached")
   )
     return "book-limit";
+  // The Manager's own stop at its turn budget is a pause to continue, though the
+  // worker records its partial outcome as failed (#64, owner decision 2026-12-15).
+  if (input.code === "step_budget") return "general";
   if (input.code === "child_failed") return "provider-error";
   if (input.status === "failed" || providerErrors.includes(input.failure ?? ""))
     return "provider-error";
