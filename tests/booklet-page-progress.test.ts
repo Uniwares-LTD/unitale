@@ -78,6 +78,11 @@ test("every finish value, status, usage reason and pause code maps to a message"
     pauseMessageFor({ status: "failed", code: "step_budget" }),
     "general",
   );
+  // So does the Manager's own pause; the page shows its reason under the message.
+  assert.equal(
+    pauseMessageFor({ status: "failed", code: "paused" }),
+    "general",
+  );
   // A charge problem still wins over it.
   assert.equal(
     pauseMessageFor({
