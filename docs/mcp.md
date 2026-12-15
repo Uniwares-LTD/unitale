@@ -838,8 +838,12 @@ imported.
   stays recorded, and the next Run's context lists it for the Manager to save. A reply that
   follows earlier steps of a chain is sized with their outcomes. A `decide` reply over the limit
   still pauses after its commit, which leaves nothing waiting: each Continue pauses the same way
-  until the limits are raised. An `ask` reply carries no context, so it is sized before its
-  commit too: one over the limit rolls back, and no question shows that cannot be answered.
+  until the limits are raised. An `ask` reply carries the decision context, because the
+  decision after the answer reads it (the Manager runs `human` → `model` → `decide` with no
+  exchange between). It is sized before its commit with that context, read before the
+  transaction, plus the question and a 1 KiB margin: one over the limit rolls back, and no
+  question shows that cannot be answered. The estimate does not see revisions that earlier
+  actions of the same decision save; such a decision can still pause after its commit.
 - **Repeat safety:** one receipt per exchange, keyed on the Run and the sent fence (or
   `first`). A resend replays the stored reply, except its `context`, `model`, `carry` and
   `result`, which are read again from the booklet as it is now. A different body under that key pauses.
@@ -861,13 +865,13 @@ imported.
 `timeoutMs` 10 s) cover the exchange; it changes no default. The bounds come from the
 caps the app enforces:
 
-| Part of the reply | Cap | After JSON-string escaping |
-| --- | --- | --- |
-| `context` | 128 KiB of facts, plus 48 KiB of contents and 32 KiB of the latest result | at most about 420 KiB, about 141 KiB typical for the facts (×1.10 measured) |
-| `request` (child envelope) | 256 KiB | at most 512 KiB |
-| `form` | about 98 KB | at most about 196 KB |
-| outcomes | 8 actions and 12 chain steps | a few KiB |
-| reference originals | 16 originals, 8 MiB in all | about 10.7 MiB of base64 |
+| Part of the reply          | Cap                                                                       | After JSON-string escaping                                                  |
+| -------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `context`                  | 128 KiB of facts, plus 48 KiB of contents and 32 KiB of the latest result | at most about 420 KiB, about 141 KiB typical for the facts (×1.10 measured) |
+| `request` (child envelope) | 256 KiB                                                                   | at most 512 KiB                                                             |
+| `form`                     | about 98 KB                                                               | at most about 196 KB                                                        |
+| outcomes                   | 8 actions and 12 chain steps                                              | a few KiB                                                                   |
+| reference originals        | 16 originals, 8 MiB in all                                                | about 10.7 MiB of base64                                                    |
 
 So one reply needs at most about 12 MiB of `toolResultBytes`, and with the structured
 content counted twice at most about 13 MiB of `responseBytes`. The local suite's largest
