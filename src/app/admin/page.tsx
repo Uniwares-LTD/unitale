@@ -3,11 +3,11 @@ import { getFormatter } from "next-intl/server";
 import { PageHeader } from "@/components/page-patterns";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CircleAlert, CircleCheck } from "lucide-react";
+import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { adminPageSession } from "@/lib/server/admin-view";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
+import { HelpTip } from "@/components/runs/admin-editors";
 import { administratorDashboard } from "@/lib/server/reports";
 import { operationsSummary } from "@/lib/server/operations";
 
@@ -16,10 +16,41 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 type Level = "urgent" | "watch";
-const levelBadge: Record<Level | "good", string> = {
+type State = Level | "good";
+type Href = `/admin/${string}`;
+const levelBadge: Record<State, string> = {
   urgent: "bg-destructive/10 text-destructive dark:bg-destructive/20",
   watch: "bg-warning text-warning-foreground",
   good: "bg-success text-success-foreground",
+};
+
+/** One health area of the application. */
+type Area = {
+  key: string;
+  label: string;
+  value: string;
+  unit: string;
+  sentence: string;
+  state: State;
+  href: Href;
+  action: string;
+};
+type Attention = {
+  level: Level;
+  title: string;
+  detail: string;
+  href: Href;
+  action: string;
+};
+type Metric = { label: string; value: string };
+type Model = {
+  state: State;
+  headline: string;
+  subline: string;
+  areas: Area[];
+  attention: Attention[];
+  metrics: Metric[];
+  footnote: string;
 };
 
 export default async function AdminPage() {
@@ -36,13 +67,7 @@ export default async function AdminPage() {
   const silent = workers.filter(({ healthy }) => !healthy);
 
   // Biggest first. Each line says what is wrong and where to fix it.
-  const attention: {
-    level: Level;
-    title: string;
-    detail: string;
-    href: `/admin/${string}`;
-    action: string;
-  }[] = [
+  const attention: Attention[] = [
     ...silent.map(({ kind }) => ({
       level: "urgent" as const,
       title: `The ${kind === "ai" ? "AI" : "payment"} worker is not reporting`,
@@ -88,51 +113,85 @@ export default async function AdminPage() {
       : []),
   ];
   const urgent = attention.some(({ level }) => level === "urgent");
-  const state: Level | "good" =
+  const state: State =
     attention.length === 0 ? "good" : urgent ? "urgent" : "watch";
 
-  const tiles: {
-    label: string;
-    value: string;
-    detail: string;
-    state: Level | "good";
-    badge: string;
-  }[] = [
+  const areas: Area[] = [
     {
+      key: "workers",
       label: "Background workers",
-      value: `${workers.length - silent.length} of ${workers.length} reporting`,
-      detail:
+      value: `${count(workers.length - silent.length)} of ${count(workers.length)}`,
+      unit: "reporting",
+      sentence:
         silent.length === 0
           ? "Every enabled worker checked in."
-          : "A worker that is silent does no work.",
+          : `${silent.map(({ kind }) => (kind === "ai" ? "The AI worker" : "The payment worker")).join(" and ")} stopped reporting.`,
       state: silent.length === 0 ? "good" : "urgent",
-      badge: silent.length === 0 ? "Good" : "Check",
+      href: "/admin/operations",
+      action: "Operations",
     },
     {
+      key: "ai",
       label: "AI jobs",
-      value: `${count(operations.queued)} in progress`,
-      detail:
+      value: count(operations.queued),
+      unit: "in progress",
+      sentence:
         operations.unresolved > 0
           ? `${count(operations.unresolved)} need a decision.`
           : "None need a decision.",
       state: operations.unresolved > 0 ? "urgent" : "good",
-      badge: operations.unresolved > 0 ? "Check" : "Good",
+      href: "/admin/ai",
+      action: "AI operations",
     },
     {
+      key: "payments",
       label: "Payments",
-      value: `${count(operations.paymentPending)} waiting`,
-      detail: "Payment notices not handled yet.",
+      value: count(operations.paymentPending),
+      unit: "waiting",
+      sentence:
+        operations.paymentPending > 0
+          ? "Payment notices the worker has not handled yet."
+          : "Every payment notice is handled.",
       state: operations.paymentPending > 0 ? "watch" : "good",
-      badge: operations.paymentPending > 0 ? "Watch" : "Good",
+      href: "/admin/operations?tab=payments",
+      action: "Payments",
     },
     {
-      label: "Errors · 24h",
+      key: "errors",
+      label: "Errors",
       value: count(errors),
-      detail: "Stored application errors.",
+      unit: "in 24 hours",
+      sentence: errors > 0 ? "Stored application errors." : "No stored errors.",
       state: errors > 0 ? "watch" : "good",
-      badge: errors > 0 ? "Watch" : "Good",
+      href: "/admin/reports?severity=error",
+      action: "Reports",
     },
   ];
+
+  const model: Model = {
+    state,
+    headline:
+      attention.length === 0
+        ? "Everything is working"
+        : `${count(attention.length)} ${attention.length === 1 ? "thing needs" : "things need"} attention`,
+    subline:
+      attention.length === 0
+        ? "Workers, jobs and payments all look healthy."
+        : "The biggest problem is first.",
+    areas,
+    attention,
+    metrics: [
+      ["Application profiles", metrics.profiles],
+      ["Active admins", metrics.admins],
+      ["Suspended accounts", metrics.suspended],
+      ["Audited changes · 24h", metrics.auditedChanges],
+    ].map(([label, value]) => ({
+      label: String(label),
+      value: typeof value === "number" ? format.number(value) : String(value),
+    })),
+    footnote:
+      "Profiles count accounts that have signed in at least once. Error totals include stored events only.",
+  };
 
   return (
     <PageMessages path="/admin">
@@ -141,133 +200,175 @@ export default async function AdminPage() {
           title="Overview"
           description="What is working and what needs you."
         />
+        <OverviewBody model={model} />
+      </div>
+    </PageMessages>
+  );
+}
 
-        <section
-          aria-labelledby="admin-status"
-          className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
+function StatusIcon({
+  state,
+  className,
+}: {
+  state: State;
+  className?: string;
+}) {
+  const Icon =
+    state === "good"
+      ? CircleCheck
+      : state === "urgent"
+        ? CircleAlert
+        : TriangleAlert;
+  // The badge colour pairs keep the icon readable on light, dark and glass.
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center rounded-full p-1",
+        levelBadge[state],
+      )}
+    >
+      <Icon aria-hidden="true" className={className} />
+    </span>
+  );
+}
+
+/** Status line plus the problem list, or a calm empty state. */
+function ProblemsPanel({ model }: { model: Model }) {
+  return (
+    <section aria-labelledby="admin-status">
+      <div className="mb-3 flex items-center gap-2">
+        <h2
+          id="admin-status"
+          className="flex items-center gap-2 text-lg font-semibold"
         >
-          <Card className="justify-center">
-            <CardContent className="flex items-center gap-4">
-              <span
-                className={cn(
-                  "flex size-14 shrink-0 items-center justify-center rounded-full",
-                  levelBadge[state],
-                )}
-              >
-                {state === "good" ? (
-                  <CircleCheck aria-hidden="true" className="size-7" />
-                ) : (
-                  <CircleAlert aria-hidden="true" className="size-7" />
-                )}
-              </span>
-              <div className="min-w-0">
-                <h2 id="admin-status" className="text-2xl font-semibold">
-                  {attention.length === 0
-                    ? "Everything is working"
-                    : `${count(attention.length)} ${attention.length === 1 ? "thing needs" : "things need"} attention`}
-                </h2>
-                <p className="text-muted-foreground">
-                  {attention.length === 0
-                    ? "Workers, jobs and payments all look healthy."
-                    : "The list shows the biggest problem first."}
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-          <Card className="gap-3">
-            <CardHeader>
-              <CardTitle>
-                <h2 className="text-base font-semibold">Needs attention</h2>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {attention.length === 0 ? (
-                <p className="text-muted-foreground">
-                  Nothing right now. Problems appear here, biggest first.
-                </p>
-              ) : (
-                <ul className="divide-y">
-                  {attention.map(({ level, title, detail, href, action }) => (
-                    <li
-                      key={title}
-                      className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3 first:pt-0 last:pb-0"
-                    >
-                      <Badge className={cn("w-16", levelBadge[level])}>
-                        {level === "urgent" ? "Urgent" : "Watch"}
-                      </Badge>
-                      <span className="min-w-0 flex-1 basis-56">
-                        <span className="block font-semibold">{title}</span>
-                        <span className="block text-sm text-muted-foreground">
-                          {detail}
-                        </span>
-                      </span>
-                      <Link
-                        href={href}
-                        className="text-sm font-medium text-primary underline-offset-4 hover:underline"
-                      >
-                        {action}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-        </section>
+          <StatusIcon state={model.state} className="size-4" />
+          {model.headline}
+        </h2>
+        <HelpTip label={model.headline}>{model.subline}</HelpTip>
+      </div>
+      {model.attention.length === 0 ? (
+        <Card className="py-0">
+          <CardContent className="flex flex-col items-center gap-2 py-8 text-center">
+            <StatusIcon state="good" className="size-7" />
+            <p className="font-semibold">Nothing needs you right now</p>
+            <p className="max-w-sm text-sm text-muted-foreground">
+              When a worker stops, a job needs a decision, a payment waits or an
+              error is stored, it shows here with a link to fix it.
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card className="py-0">
+          <ul className="divide-y">
+            {model.attention.map(({ level, title, detail, href, action }) => (
+              <li key={title} className="flex items-start gap-3 p-4">
+                <StatusIcon state={level} className="size-5" />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-semibold">{title}</span>
+                  <span className="block text-sm text-muted-foreground">
+                    {detail}
+                  </span>
+                </span>
+                <Link
+                  href={href}
+                  className="shrink-0 rounded-md px-3 py-1 text-sm font-medium ring-1 ring-foreground/15 hover:bg-muted"
+                >
+                  {action}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </section>
+  );
+}
 
+function SectionTitle({
+  id,
+  children,
+  help,
+}: {
+  id: string;
+  children: string;
+  help?: string;
+}) {
+  // The help button sits beside the heading so it is not part of its name.
+  return (
+    <div className="mb-3 flex items-center gap-1">
+      <h2 id={id} className="text-lg font-semibold">
+        {children}
+      </h2>
+      {help && <HelpTip label={children}>{help}</HelpTip>}
+    </div>
+  );
+}
+
+/** A large, clickable health tile; problem tiles get a coloured edge. */
+function HealthTile({ area }: { area: Area }) {
+  return (
+    <Link
+      href={area.href}
+      className={cn(
+        "flex h-full flex-col gap-1 rounded-xl bg-card p-4 ring-1 ring-foreground/10 hover:bg-muted/40",
+        area.state === "urgent" && "ring-2 ring-destructive/60",
+        area.state === "watch" && "ring-2 ring-warning",
+      )}
+    >
+      {/* Two label lines on phones keep every number on one row. */}
+      <span className="flex min-h-[2lh] items-start gap-2 sm:min-h-0">
+        <StatusIcon state={area.state} className="size-4" />
+        <span className="text-sm font-medium">{area.label}</span>
+      </span>
+      <span className="mt-2 text-3xl font-semibold tabular-nums">
+        {area.value}
+      </span>
+      <span className="text-sm text-muted-foreground">{area.unit}</span>
+      <span className="mt-auto pt-2 text-sm text-muted-foreground">
+        {area.sentence}
+      </span>
+    </Link>
+  );
+}
+
+function MetricTile({ metric }: { metric: Metric }) {
+  return (
+    <div className="min-w-0 rounded-xl bg-muted/60 p-4">
+      <dt className="min-h-[2lh] text-sm text-muted-foreground sm:min-h-0">
+        {metric.label}
+      </dt>
+      <dd className="mt-1 text-3xl font-semibold tabular-nums">
+        {metric.value}
+      </dd>
+    </div>
+  );
+}
+
+/** Problems on the left; health and account tiles on the right. */
+function OverviewBody({ model }: { model: Model }) {
+  return (
+    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <ProblemsPanel model={model} />
+      <div className="space-y-8">
         <section aria-labelledby="admin-health">
-          <h2 id="admin-health" className="sr-only">
-            Health
-          </h2>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {tiles.map(({ label, value, detail, state: tile, badge }) => (
-              <Card key={label} className="gap-1 py-4">
-                <CardContent>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm text-muted-foreground">
-                      {label}
-                    </span>
-                    <Badge className={levelBadge[tile]}>{badge}</Badge>
-                  </div>
-                  <p className="mt-1 text-2xl font-semibold tabular-nums">
-                    {value}
-                  </p>
-                  <p className="text-sm text-muted-foreground">{detail}</p>
-                </CardContent>
-              </Card>
+          <SectionTitle id="admin-health">Health</SectionTitle>
+          <div className="grid auto-rows-fr grid-cols-2 gap-3">
+            {model.areas.map((area) => (
+              <HealthTile key={area.key} area={area} />
             ))}
           </div>
         </section>
-
         <section aria-labelledby="admin-metrics">
-          <h2 id="admin-metrics" className="mb-2 text-base font-semibold">
+          <SectionTitle id="admin-metrics" help={model.footnote}>
             Accounts and changes
-          </h2>
-          <Card className="py-4">
-            <CardContent>
-              <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                {[
-                  ["Application profiles", metrics.profiles],
-                  ["Active admins", metrics.admins],
-                  ["Suspended accounts", metrics.suspended],
-                  ["Audited changes · 24h", metrics.auditedChanges],
-                ].map(([label, value]) => (
-                  <div key={label} className="min-w-0">
-                    <dt className="text-sm text-muted-foreground">{label}</dt>
-                    <dd className="break-all text-2xl tabular-nums">
-                      {typeof value === "number" ? format.number(value) : value}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </CardContent>
-          </Card>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Profiles count accounts that have signed in at least once. Error
-            totals include stored events only.
-          </p>
+          </SectionTitle>
+          <dl className="grid grid-cols-2 gap-3">
+            {model.metrics.map((metric) => (
+              <MetricTile key={metric.label} metric={metric} />
+            ))}
+          </dl>
         </section>
       </div>
-    </PageMessages>
+    </div>
   );
 }
