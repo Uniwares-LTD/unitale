@@ -736,6 +736,8 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
           "orchestrator.get": { id: "missing" },
           "persona.search": {},
           "persona.get": { id: "missing" },
+          "responsiveness.report": { from: "2026-12-01", to: "2026-12-12" },
+          "booklets.inspect": { productionId: "a".repeat(64) },
         };
         for (const name of all) {
           const response = await call(

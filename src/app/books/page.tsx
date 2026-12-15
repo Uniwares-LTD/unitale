@@ -6,7 +6,6 @@ import { moduleEnabled } from "@/lib/project";
 import { pageSession } from "@/lib/server/session";
 import { requestBookletApplication } from "@/lib/server/booklets/application-request";
 import { BookLibrary } from "@/project/booklets/book-library";
-import { libraryStatus } from "@/project/booklets/application-contract";
 
 /** Bounds one library render to 10 picker pages (200 books). */
 const maxPages = 10;
@@ -38,25 +37,28 @@ export default async function Page({
     next = page.next;
     if (!next) break;
   }
-  const books = [];
-  // The picker bounds each page and checks ownership. Reuse its conversation
-  // read for the current cover/status; no second persistence or library model.
-  for (const row of rows) {
-    const conversation = await app.conversation(row.id);
-    const cover = conversation.reader?.pages[0];
-    books.push({
-      ...row,
-      // T1: the approved story title once one exists, else the idea text.
-      title: conversation.title,
-      completed: conversation.completed,
-      status: libraryStatus(conversation),
-      locks: conversation.locks,
-      simulated: conversation.simulated,
-      cover: cover
-        ? `/api/booklets/${encodeURIComponent(row.id)}/assets/${encodeURIComponent(cover.assetId)}`
-        : null,
-    });
-  }
+  // The picker bounds each page and checks ownership. One summary read gives
+  // every book's title, status and cover, with one query per kind (#64).
+  const summary = await app.library(rows.map((row) => row.id));
+  const books = rows.flatMap((row) => {
+    const book = summary.get(row.id);
+    return book
+      ? [
+          {
+            ...row,
+            // T1: the approved story title once one exists, else the idea text.
+            title: book.title,
+            completed: book.completed,
+            status: book.status,
+            locks: book.locks,
+            simulated: book.simulated,
+            cover: book.coverAssetId
+              ? `/api/booklets/${encodeURIComponent(row.id)}/assets/${encodeURIComponent(book.coverAssetId)}`
+              : null,
+          },
+        ]
+      : [];
+  });
   return (
     <PageMessages path="/books">
       <BookLibrary

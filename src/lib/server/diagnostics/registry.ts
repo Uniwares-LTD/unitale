@@ -46,6 +46,10 @@ import {
 } from "./capabilities/administration";
 
 import { dataOperationsStatus } from "./capabilities/data-operations";
+import {
+  bookletsInspect,
+  responsivenessReportCapability,
+} from "./capabilities/booklets";
 
 const capabilitiesList = define({
   description:
@@ -98,4 +102,6 @@ export const registry: Record<DiagnosticCapability, CapabilityDefinition> = {
   "persona.search": personaSearch,
   "persona.get": personaGet,
   "settings.get": settingsGet,
+  "responsiveness.report": responsivenessReportCapability,
+  "booklets.inspect": bookletsInspect,
 };

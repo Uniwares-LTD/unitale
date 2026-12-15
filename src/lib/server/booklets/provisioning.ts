@@ -41,6 +41,8 @@ export const bookletProvisionSchema = z.strictObject({
     .optional(),
   capacity: bookletPolicyDefaultsSchema.shape.capacity,
   retryDefaults: bookletPolicyDefaultsSchema.shape.retryDefaults,
+  // D5: optional; a policy without it runs one image check.
+  imageChecks: bookletPolicyDefaultsSchema.shape.imageChecks,
   reviewer: z.strictObject({
     id,
     revision: z.number().int().positive(),
@@ -308,6 +310,9 @@ export async function provisionBookletPolicy(
     reviewer,
     capacity: input.capacity,
     retryDefaults: input.retryDefaults,
+    ...(input.imageChecks === undefined
+      ? {}
+      : { imageChecks: input.imageChecks }),
   };
   const suiteFingerprint = fingerprint(
     z.json().parse({ suite, reviewer, nextRevision }),

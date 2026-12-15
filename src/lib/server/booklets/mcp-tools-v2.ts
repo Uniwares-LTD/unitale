@@ -40,6 +40,8 @@ import { assetIdentitySchema, defaultMaxManagerTurns } from "../../../project/bo
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
+import { exchangeSession } from "./session-db";
+import { asksTwoChecks, bookletExchangeToolV2, twoChecksRefusal, type BookletEffectsV2 } from "./exchange-v2";
 
 const count = z.number().int().nonnegative().safe();
 const input = z.strictObject({
@@ -47,7 +49,7 @@ const input = z.strictObject({
   request: z.string().max(1024 * 1024),
 });
 const output = z.strictObject({ result: z.json() });
-type Scope = {
+export type Scope = {
   db: Db;
   job: AiJob;
   production: ProductionV2;
@@ -55,6 +57,11 @@ type Scope = {
   signal: AbortSignal;
   secret: string;
   phase: NonNullable<ToolContext["phase"]>;
+  note: NonNullable<ToolContext["note"]>;
+  /** The exchange reads the facts' independent sections in parallel (#64, commitment 5). */
+  parallel?: boolean;
+  /** Before an exchange's transaction: store the original, leaving the fence to the exchange. */
+  retainOnly?: boolean;
 };
 
 /** Argument paths and fixed messages of a refused shape, never values. */
@@ -67,7 +74,7 @@ function issuePaths(error: z.ZodError) {
 }
 
 /** One context work row. A failed row carries the bounded reason it produced no result. */
-function workFact(row: WorkV2 & { resultAvailable: boolean }) {
+export function workFact(row: WorkV2 & { resultAvailable: boolean }) {
   return {
     callId: row.callId,
     requestHash: row.requestHash,
@@ -110,48 +117,62 @@ export function createBookletMcpToolsV2(
       context.ownedRun ?? (await authorizedRun(db, secret, context.clientId, name));
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     const c = bookletContext(db, actor);
-    return c.transaction(async (session) => {
-      // Re-read the native parent and prepaid binding with the owned production.
-      const job = await db.collection<AiJob>("aiJobs").findOne(
-        {
-          _id: authorized._id,
-          uid: actor.uid,
-          cancelRequested: false,
-          status: { $in: [...liveManagerStatuses] },
-          "run.target.adapter": "booklet",
-          "run.target.version": "2",
-        },
-        { session },
-      );
-      if (
-        !job ||
-        !isLiveManagerJob(job) ||
-        !job.run?.target ||
-        job.run.answerer
-      )
-        throw bookletMissing();
-      const production = await c.owned(job.run.target.id, session, 2);
-      const order = await c.entitled(production, session);
-      const flow = await db.collection("consumptionWorkflows").findOne(
-        {
-          _id: order.activeWorkflow as never,
-          uid: actor.uid,
-          orderId: production.orderId,
-          state: "active",
-          jobId: job._id,
-        },
-        { session },
-      );
-      if (
-        !flow ||
-        job.consumption?.orderId !== production.orderId ||
-        job.consumption.workflowId !== order.activeWorkflow
-      )
-        throw bookletMissing();
-      context.signal.throwIfAborted();
-      return { db, job, production, actor, signal: context.signal, secret,
-        phase: context.phase ?? (() => undefined) };
-    }).finally(() => context.phase?.("scope", performance.now() - started));
+    return c.transaction((session) =>
+      readScope(db, authorized, secret, context, session),
+    ).finally(() => context.phase?.("scope", performance.now() - started));
+  }
+  /** The Run, its production, entitlement and workflow, read on `session`. */
+  async function readScope(
+    db: Db,
+    authorized: AiJob,
+    secret: string,
+    context: ToolContext,
+    session: import("mongodb").ClientSession,
+  ): Promise<Scope> {
+    const actor = { uid: authorized.uid, authTime: authorized.authTime };
+    const c = bookletContext(db, actor);
+    // Re-read the native parent and prepaid binding with the owned production.
+    const job = await db.collection<AiJob>("aiJobs").findOne(
+      {
+        _id: authorized._id,
+        uid: actor.uid,
+        cancelRequested: false,
+        status: { $in: [...liveManagerStatuses] },
+        "run.target.adapter": "booklet",
+        "run.target.version": "2",
+      },
+      { session },
+    );
+    if (
+      !job ||
+      !isLiveManagerJob(job) ||
+      !job.run?.target ||
+      job.run.answerer
+    )
+      throw bookletMissing();
+    const production = await c.owned(job.run.target.id, session, 2);
+    const order = await c.entitled(production, session);
+    const flow = await db.collection("consumptionWorkflows").findOne(
+      {
+        _id: order.activeWorkflow as never,
+        uid: actor.uid,
+        orderId: production.orderId,
+        state: "active",
+        jobId: job._id,
+      },
+      { session },
+    );
+    if (
+      !flow ||
+      job.consumption?.orderId !== production.orderId ||
+      job.consumption.workflowId !== order.activeWorkflow
+    )
+      throw bookletMissing();
+    context.signal.throwIfAborted();
+    context.note?.({ productionId: production._id });
+    return { db, job, production, actor, signal: context.signal, secret,
+      phase: context.phase ?? (() => undefined),
+      note: context.note ?? (() => undefined) };
   }
   async function mutation(
     s: Scope,
@@ -160,6 +181,14 @@ export function createBookletMcpToolsV2(
     fence: number,
   ) {
     const key = fingerprint([s.job._id, operation, request]);
+    // In an exchange the exchange's own receipt and fence cover every action (#64).
+    if (exchangeSession(s.db))
+      return {
+        key,
+        holderId: s.job._id,
+        fence: s.production.fenceCounter,
+        expectedVersion: s.production.version,
+      };
     const prior = await s.db
       .collection<{
         _id: string;
@@ -183,6 +212,7 @@ export function createBookletMcpToolsV2(
         : s.production.version,
     };
   }
+  const effects: BookletEffectsV2 = {};
   function tool(
     name: string,
     description: string,
@@ -190,6 +220,7 @@ export function createBookletMcpToolsV2(
     write = true,
   ): RegisteredTool {
     const fullName = `booklet_${name}_v2`;
+    effects[name] = effect;
     return {
       name: fullName,
       description,
@@ -317,9 +348,18 @@ export function createBookletMcpToolsV2(
           s.phase(name, now - lapStarted);
           lapStarted = now;
         };
-        const binding = await readBookletSuiteV2(s.db, s.production, s.job, (ms) =>
-          s.phase("suiteRead", ms));
-        const aiModes = await readAiModes(s.db);
+        // Started together for the exchange; awaited where the sequential reads were.
+        const ahead = s.parallel ? {
+          binding: readBookletSuiteV2(s.db, s.production, s.job),
+          aiModes: readAiModes(s.db),
+          usage: bookletWorkUsageV2(s.db, s.production),
+          costs: bookletNativeCostsV2(s.db, s.production),
+          bounds: bookletRunBoundsV2(s.db, s.production),
+        } : null;
+        for (const pending of Object.values(ahead ?? {})) (pending as Promise<unknown>).catch(() => undefined);
+        const binding = await (ahead?.binding ?? readBookletSuiteV2(s.db, s.production, s.job, (ms) =>
+          s.phase("suiteRead", ms)));
+        const aiModes = await (ahead?.aiModes ?? readAiModes(s.db));
         lap("suite");
         const owned = { ownerId: s.actor.uid, productionId: s.production._id };
         const currentIds = s.production.subjects.flatMap((subject) =>
@@ -603,12 +643,14 @@ export function createBookletMcpToolsV2(
             covered: { pages: covered.pages.size, originals: covered.originals.size, comparisons: covered.comparisons.size } };
         }
         lap("review");
-        const workAttempts = await bookletWorkUsageV2(s.db, s.production);
+        const workAttempts = await (ahead?.usage ?? bookletWorkUsageV2(s.db, s.production));
+        // The Manager turns recorded when this context was read (#64).
+        s.note({ turn: workAttempts.managerTurns });
         lap("usage");
-        const costs = await bookletNativeCostsV2(s.db, s.production);
+        const costs = await (ahead?.costs ?? bookletNativeCostsV2(s.db, s.production));
         lap("costs");
-        const execution = await bookletRunBoundsV2(s.db, s.production, undefined, (ms) =>
-          s.phase("boundsEvents", ms));
+        const execution = await (ahead?.bounds ?? bookletRunBoundsV2(s.db, s.production, undefined, (ms) =>
+          s.phase("boundsEvents", ms)));
         lap("bounds");
         const textLimit = s.production.creativeConfigSnapshot.execution.maxTextCalls;
         // The next AI step would be refused, so pause instead of reasoning about it.
@@ -917,8 +959,9 @@ export function createBookletMcpToolsV2(
             : selected[0].nativeFile === undefined || (request.nativeFile !== undefined &&
               fingerprint(selected[0].nativeFile) !== fingerprint(request.nativeFile))))
           throw bookletConflict("Retain only the exact observed native image output.");
-        const m = await mutation(s, "refreshFence", request, request.fence);
-        const receipt = await repo.refreshFence(s.production._id, m);
+        const receipt = s.retainOnly
+          ? { fence: request.fence }
+          : await repo.refreshFence(s.production._id, await mutation(s, "refreshFence", request, request.fence));
         const media = bookletMedia(s.db, s.actor, { documentVersion: 2, maxBytes: 8 * 1024 * 1024 });
         const assetId = fingerprint([s.actor.uid, s.production._id, request.callId, request.outputKey, null]);
         const prior = await s.db.collection("bookletAssets").findOne({
@@ -1320,6 +1363,12 @@ export function createBookletMcpToolsV2(
         return { result: { references }, images };
       },
     },
+    bookletExchangeToolV2({ getDb, effects, readScope, workFact, input: input.extend({
+      // Package 0.4.0: the decide node's actions_json and reason, and its execution_ready variable.
+      decision: z.string().max(256 * 1024).optional(),
+      reason: z.string().max(4000).optional(),
+      executionReady: z.string().max(16).optional(),
+    }) }),
     tool(
       "begin_work",
       "Register child intent or atomically authorize configured text/image work or unpaid preparation, checking ownership, funding, locks and usage.",
@@ -1398,6 +1447,9 @@ export function createBookletMcpToolsV2(
           retryOf,
           correction,
         };
+        // D15: only an exchange asks for two image checks, so each discard is one it counted.
+        if (!exchangeSession(s.db) && asksTwoChecks(childRequest))
+          throw bookletConflict(twoChecksRefusal);
         const m = await mutation(s, "registerWork", request, fence);
         const receipt = await registerBookletWorkV2(
           s.db,

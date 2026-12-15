@@ -1442,9 +1442,12 @@ existing components, and new components are reusable. See
   `acceptedCredits` and resumable start are unchanged.
 - **Conversation** `/books/[id]`: turns come from the validated `request_human`
   receipts, matched to native decisions as `human_response` matches them (never
-  parsed from provider form text). Statuses are preparing, open, answered, stale,
-  expired and closed. Replies go through the `reply` command, which runs
-  `checkReply` and the existing authentic decision submission. Choices stay a
+  parsed from provider form text). Statuses are open, sent, confirming, answered,
+  stale, expired and closed. Since #64 a question is open as soon as its receipt
+  exists, before its native decision row. Replies go through the `reply` command,
+  which runs `checkReply`, holds the reply on the receipt and, once the native
+  question exists, uses the existing authentic decision submission; the worker submits
+  a held reply when it writes the row. Choices stay a
   pressed-state draft until Send; a single choice holds one option, and a typed
   note (where the question allows text) is sent with it. An approval offers
   Approve, or a change request typed in the composer and labelled with its target.

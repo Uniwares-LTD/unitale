@@ -32,14 +32,19 @@ import {
   type BookletConversation,
   type BookletEntry,
   type BookletReplyResult,
+  type BookletLibraryStatus,
   bookletHistoryKinds,
   bookletBusyMessage,
+  libraryStatus,
 } from "../../../project/booklets/application-contract";
 import {
   checkReply,
   turnReferences,
 } from "../../../project/booklets/turn-contract";
-import { humanRequestV2Schema } from "./documents-v2";
+import {
+  humanRequestV2Schema,
+  productionV2Schema,
+} from "./documents-v2";
 import {
   decisionView,
   submitAuthorizedDecision,
@@ -57,18 +62,37 @@ import { bookletMedia } from "./media";
 import {
   confirmedHumanResponse,
   lateReplies,
+  lateRepliesOf,
   readBookletDocumentV2,
 } from "./read-v2";
+import {
+  activeStatuses,
+  chargeFailures,
+  conversationState,
+  isStale,
+  type AskedQuestion,
+} from "./conversation-state";
+import {
+  formPlaceholder,
+  heldReplySchema,
+  matchesRequest,
+  type HeldReply,
+} from "./held-replies";
+import { bookletStamp, signalBooklet } from "./signals";
+import { waitForBookletChange } from "./signal-watch";
 import { assetSource, fakeParts, fakeProductions } from "./call-origins";
 import { readSettings } from "../settings";
 import { accessPermitsSession, accountAccess } from "../store/access";
 import { readWallet } from "../store/credits";
 import { readDefaultBookletPackage } from "./settings";
+import { bookletPageState } from "./page-state";
 
 // Trusted application settings on the existing `bookletWorkflowPolicies` row.
 // Capacity is immutable per execution profile revision; retry defaults affect
 // only productions created after an edit (each production snapshots its own).
 const retryAllowance = z.number().int().min(0).max(10);
+/** D5: one check reviews the picture; two also review its exact request, in parallel. */
+export const imageChecksSchema = z.union([z.literal(1), z.literal(2)]);
 export const bookletPolicyDefaultsSchema = z.strictObject({
   capacity: executionCapacitySchema,
   retryDefaults: z.strictObject({
@@ -76,6 +100,8 @@ export const bookletPolicyDefaultsSchema = z.strictObject({
     paidImage: retryAllowance,
     nonPaid: retryAllowance,
   }),
+  // Optional in a stored row: policies provisioned before it existed run one check.
+  imageChecks: imageChecksSchema.optional(),
 });
 export type BookletPolicyDefaults = z.infer<typeof bookletPolicyDefaultsSchema>;
 
@@ -171,6 +197,7 @@ async function configuration(
   const parsed = bookletPolicyDefaultsSchema.safeParse({
     capacity: row.capacity,
     retryDefaults: row.retryDefaults,
+    imageChecks: row.imageChecks,
   });
   if (
     !parsed.success ||
@@ -268,6 +295,16 @@ export async function bookletPackageSummary(
  * ownership through the delivered services; stable keys make every committed
  * effect resumable, and changed payloads under the same key conflict.
  */
+/** One book on the library page (#64, row 7). */
+export type BookletLibraryEntry = {
+  title: string;
+  completed: boolean;
+  status: BookletLibraryStatus;
+  locks: BookletChangeLocks;
+  simulated: boolean;
+  coverAssetId: string | null;
+};
+
 export function bookletApplication(
   db: Db,
   actor: CreditActor,
@@ -275,6 +312,8 @@ export function bookletApplication(
     types: readonly ProductType[];
     /** Fetches and stores a pending decision's native form (tests stub the provider). */
     loadDecisionForm?: (decision: Decision, job: AiJob) => Promise<unknown>;
+    /** The long poll's waits; tests shorten them. */
+    longPoll?: { timeoutMs?: number; checkMs?: number };
   },
 ) {
   const base = bookletRepository(db, actor);
@@ -342,6 +381,41 @@ export function bookletApplication(
     );
   }
 
+  /** `latestRun` for several productions in one read (#64). */
+  async function latestRuns(productionIds: string[]) {
+    if (!productionIds.length) return new Map<string, AiJob>();
+    // Sort only the keys, then read the chosen jobs: whole job documents never
+    // pass through the in-memory sort.
+    const latest = await aiJobs(db)
+      .aggregate<{ _id: string; jobId: string }>([
+        {
+          $match: {
+            uid: actor.uid,
+            "run.target.adapter": "booklet",
+            "run.target.version": "2",
+            "run.target.id": { $in: productionIds },
+          },
+        },
+        { $project: { _id: 1, createdAt: 1, "run.target.id": 1 } },
+        { $sort: { createdAt: -1, _id: -1 } },
+        { $group: { _id: "$run.target.id", jobId: { $first: "$_id" } } },
+      ])
+      .toArray();
+    const jobs = new Map(
+      (
+        await aiJobs(db)
+          .find({ _id: { $in: latest.map((row) => row.jobId) }, uid: actor.uid })
+          .toArray()
+      ).map((job) => [job._id, job]),
+    );
+    return new Map(
+      latest.flatMap((row) => {
+        const job = jobs.get(row.jobId);
+        return job ? [[row._id, job] as const] : [];
+      }),
+    );
+  }
+
   async function enqueue(
     productionId: string,
     runKey: string,
@@ -382,21 +456,48 @@ export function bookletApplication(
 
   /** The order's committed flow with no Run yet, if any. */
   async function unboundFlow(orderId: string) {
-    const order = await db
+    return (await unboundFlows([orderId])).get(orderId) ?? null;
+  }
+
+  /** `unboundFlow` for several orders, one read per kind of document (#64). */
+  async function unboundFlows(orderIds: string[]) {
+    const result = new Map<string, string>();
+    if (!orderIds.length) return result;
+    const orders = await db
       .collection<{ _id: string; activeWorkflow: string | null }>(
         "consumptionOrders",
       )
-      .findOne(
-        { _id: orderId, "value.ownerId": actor.uid },
+      .find(
+        { _id: { $in: orderIds }, "value.ownerId": actor.uid },
         { projection: { activeWorkflow: 1 } },
-      );
-    const flowId = order?.activeWorkflow;
-    if (!flowId) return null;
-    const flow = await db
-      .collection<{ _id: string; jobId: string | null }>("consumptionWorkflows")
-      .findOne({ _id: flowId, uid: actor.uid }, { projection: { jobId: 1 } });
-    if (!flow || flow.jobId) return null;
-    return (await runForFlow(flowId)) ? null : flowId;
+      )
+      .toArray();
+    const flowIds = orders.flatMap((order) => order.activeWorkflow ?? []);
+    if (!flowIds.length) return result;
+    const [flows, runs] = await Promise.all([
+      db
+        .collection<{ _id: string; jobId: string | null }>(
+          "consumptionWorkflows",
+        )
+        .find(
+          { _id: { $in: flowIds }, uid: actor.uid },
+          { projection: { jobId: 1 } },
+        )
+        .toArray(),
+      aiJobs(db)
+        .find(
+          { uid: actor.uid, "consumption.workflowId": { $in: flowIds } },
+          { projection: { "consumption.workflowId": 1 } },
+        )
+        .toArray(),
+    ]);
+    const bound = new Set(runs.map((run) => run.consumption?.workflowId));
+    for (const order of orders) {
+      const flow = flows.find((f) => f._id === order.activeWorkflow);
+      if (flow && !flow.jobId && !bound.has(flow._id))
+        result.set(order._id, flow._id);
+    }
+    return result;
   }
 
   /** Any Run already admitted for this flow, whatever key created it. */
@@ -441,42 +542,70 @@ export function bookletApplication(
     p: Awaited<ReturnType<typeof repo.getProduction>>,
     currentProductionId: string | null,
   ): Promise<BookletChangeLocks> {
-    let newer = false;
-    if (currentProductionId !== p._id) {
-      const current = currentProductionId
-        ? await db
-            .collection<{
-              _id: string;
-              lifecycleState: string;
-              sourceProductionId?: string | null;
-            }>("bookletProductions")
-            .findOne(
-              { _id: currentProductionId, ownerId: actor.uid },
-              { projection: { lifecycleState: 1, sourceProductionId: 1 } },
-            )
-        : null;
-      newer = !(
+    return (await changeLocksOf([{ p, currentProductionId }]))[0];
+  }
+
+  /** `changeLocks` for several productions, one read per kind (#64). */
+  async function changeLocksOf(
+    entries: {
+      p: Awaited<ReturnType<typeof repo.getProduction>>;
+      currentProductionId: string | null;
+    }[],
+    latest?: Map<string, AiJob>,
+  ): Promise<BookletChangeLocks[]> {
+    const currentIds = entries.flatMap(({ p, currentProductionId }) =>
+      currentProductionId && currentProductionId !== p._id
+        ? [currentProductionId]
+        : [],
+    );
+    const currents = currentIds.length
+      ? await db
+          .collection<{
+            _id: string;
+            lifecycleState: string;
+            sourceProductionId?: string | null;
+          }>("bookletProductions")
+          .find(
+            { _id: { $in: currentIds }, ownerId: actor.uid },
+            { projection: { lifecycleState: 1, sourceProductionId: 1 } },
+          )
+          .toArray()
+      : [];
+    const newer = entries.map(({ p, currentProductionId }) => {
+      if (currentProductionId === p._id) return false;
+      const current = currents.find((c) => c._id === currentProductionId);
+      return !(
         current?.lifecycleState === "draft" &&
         current.sourceProductionId === p._id
       );
-    }
-    if (newer) return { pages: "newer-version", version: "newer-version" };
+    });
     // A finished book back in progress is running a page edit, and any Run
     // still working (or a saved step not yet started) is work on it too.
-    let working = false;
-    if (p.currentManifestRevisionId) {
-      const latest =
-        p.lifecycleState === "in-progress" ? null : await latestRun(p._id);
-      working =
-        p.lifecycleState === "in-progress" ||
-        (latest !== null &&
-          latest.status !== "succeeded" &&
-          !canStartNewAttempt(latest)) ||
-        (await unboundFlow(p.orderId)) !== null;
-    }
-    return working
-      ? { pages: "busy", version: "busy" }
-      : { pages: null, version: null };
+    const checked = entries.filter(
+      ({ p }, index) =>
+        !newer[index] &&
+        p.currentManifestRevisionId &&
+        p.lifecycleState !== "in-progress",
+    );
+    const [runs, flows] = await Promise.all([
+      latest ?? latestRuns(checked.map(({ p }) => p._id)),
+      unboundFlows(checked.map(({ p }) => p.orderId)),
+    ]);
+    return entries.map(({ p }, index) => {
+      if (newer[index])
+        return { pages: "newer-version", version: "newer-version" };
+      const run = runs.get(p._id) ?? null;
+      const working =
+        !!p.currentManifestRevisionId &&
+        (p.lifecycleState === "in-progress" ||
+          (run !== null &&
+            run.status !== "succeeded" &&
+            !canStartNewAttempt(run)) ||
+          flows.has(p.orderId));
+      return working
+        ? { pages: "busy", version: "busy" }
+        : { pages: null, version: null };
+    });
   }
   const newerVersionMessage = "Only the latest finished version can be edited.";
   const busyBookMessage =
@@ -550,21 +679,73 @@ export function bookletApplication(
     p: Awaited<ReturnType<typeof repo.getProduction>>,
     stored: string,
   ) {
-    const artifacts = p.subjects
-      .filter((s) => s.kind === "book")
-      .flatMap((s) => s.artifacts);
-    const concept = artifacts.find((a) => a.kind === "concept");
-    const approved =
-      Boolean(p.stageLocks.story) ||
-      artifacts.some((a) => a.kind === "outline" && a.acceptedRevisionId);
-    if (!concept?.acceptedRevisionId || !approved) return stored;
-    const { content } = await repo.getRevision(
-      p._id,
-      concept.acceptedRevisionId,
-    );
-    return content.kind === "concept" && content.title.trim()
-      ? content.title.trim()
-      : stored;
+    return (await displayTitles([{ p, stored }]))[0];
+  }
+
+  /** The display title of several productions, one read of their concepts. */
+  async function displayTitles(
+    entries: {
+      p: Awaited<ReturnType<typeof repo.getProduction>>;
+      stored: string;
+    }[],
+  ) {
+    const conceptOf = (p: Awaited<ReturnType<typeof repo.getProduction>>) => {
+      const artifacts = p.subjects
+        .filter((s) => s.kind === "book")
+        .flatMap((s) => s.artifacts);
+      const concept = artifacts.find((a) => a.kind === "concept");
+      const approved =
+        Boolean(p.stageLocks.story) ||
+        artifacts.some((a) => a.kind === "outline" && a.acceptedRevisionId);
+      return approved ? (concept?.acceptedRevisionId ?? null) : null;
+    };
+    const revisionIds = entries.flatMap(({ p }) => conceptOf(p) ?? []);
+    const concepts = revisionIds.length
+      ? await db
+          .collection<{ _id: string; content: { kind?: string; title?: string } }>(
+            "bookletRevisions",
+          )
+          .find(
+            { _id: { $in: revisionIds }, ownerId: actor.uid },
+            { projection: { "content.kind": 1, "content.title": 1 } },
+          )
+          .toArray()
+      : [];
+    return entries.map(({ p, stored }) => {
+      const content = concepts.find((c) => c._id === conceptOf(p))?.content;
+      return content?.kind === "concept" && content.title?.trim()
+        ? content.title.trim()
+        : stored;
+    });
+  }
+
+  /** The first page's picture of each finished version, as the reader shows it. */
+  async function manifestCovers(
+    ps: Awaited<ReturnType<typeof repo.getProduction>>[],
+  ) {
+    const covers = new Map<string, string>();
+    const manifestIds = ps.flatMap((p) => p.currentManifestRevisionId ?? []);
+    if (!manifestIds.length) return covers;
+    const manifests = await db
+      .collection<{
+        _id: string;
+        productionId: string;
+        content: { kind?: string; pages?: { assetId: string }[] };
+      }>("bookletRevisions")
+      .find(
+        { _id: { $in: manifestIds }, ownerId: actor.uid },
+        { projection: { productionId: 1, "content.kind": 1, "content.pages": 1 } },
+      )
+      .toArray();
+    for (const p of ps) {
+      const manifest = manifests.find(
+        (m) => m._id === p.currentManifestRevisionId,
+      );
+      const first = manifest?.content.pages?.[0]?.assetId;
+      if (manifest?.content.kind === "book-manifest" && first)
+        covers.set(p._id, first);
+    }
+    return covers;
   }
 
   /** Advisory eligibility for the UI. Commands remain authoritative. */
@@ -753,21 +934,43 @@ export function bookletApplication(
   /** Resumable: book → queued order → v2 production → paid start → Run.
    * A successor (R06 new version) joins the existing book and records its
    * predecessor; the predecessor production is never changed. */
-  async function sourceCatalogId(orderId: string) {
+  async function sourcePackage(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+  ) {
     const order = await db
       .collection<{ _id: string; value: { terms: ConsumptionTerms } }>(
         "consumptionOrders",
       )
       .findOne(
-        { _id: orderId, "value.ownerId": actor.uid },
-        { projection: { "value.terms.identity": 1 } },
+        { _id: p.orderId, "value.ownerId": actor.uid },
+        { projection: { "value.terms.identity": 1, "value.terms.credits": 1 } },
       );
-    return order ? "consumption:" + order.value.terms.identity.id : null;
+    if (!order) throw bookletMissing();
+    return {
+      catalogId: "consumption:" + order.value.terms.identity.id,
+      credits: order.value.terms.credits,
+      storyPages: p.creativeConfigSnapshot.storyPages,
+      includeCover: p.creativeConfigSnapshot.includeCover,
+    };
+  }
+
+  type SourcePackage = Awaited<ReturnType<typeof sourcePackage>>;
+  function matchesSource(item: BookletPackageSummary, source: SourcePackage) {
+    return (
+      item.catalogId === source.catalogId &&
+      item.credits === source.credits &&
+      item.storyPages === source.storyPages &&
+      item.includeCover === source.includeCover
+    );
   }
 
   async function beginProduction(
     input: BookletStartCommand,
-    successor?: { bookletId: string; sourceProductionId: string },
+    successor?: {
+      bookletId: string;
+      sourceProductionId: string;
+      source: SourcePackage;
+    },
   ): Promise<BookletRunReference> {
     const bookletId =
       successor?.bookletId ??
@@ -790,6 +993,10 @@ export function bookletApplication(
     ) {
       const item = await bookletPackageSummary(db, input.catalogId);
       if (!item?.available) throw unavailable();
+      if (successor && !matchesSource(item, successor.source))
+        throw bookletConflict(
+          "A new version keeps the book's package. Review the quote again.",
+        );
       if (
         item.revision !== input.revision ||
         item.quoteHash !== input.quoteHash
@@ -906,6 +1113,7 @@ export function bookletApplication(
             : {}),
         },
         config.retryDefaults,
+        config.imageChecks === undefined ? {} : { imageChecks: config.imageChecks },
       );
     } else if (
       existing.documentVersion !== 2 ||
@@ -949,6 +1157,49 @@ export function bookletApplication(
     return enqueue(productionId, runKey, workflowId, predecessorId, inputs);
   }
 
+  /**
+   * Continue on a finished book whose last charge could not be confirmed (#64,
+   * question a): it only retries that confirmation. The parked job goes back to
+   * the worker once, which settles it from its saved execution or parks it
+   * again; the credits stay held throughout. A repeat press changes nothing.
+   */
+  async function retryCharge(
+    productionId: string,
+  ): Promise<BookletRunReference> {
+    const job = await latestRun(productionId);
+    const ended =
+      !!job?.execution &&
+      !["running", "paused"].includes(job.execution.status);
+    if (!job?.run || !ended)
+      throw bookletConflict("Only unfinished production can continue.");
+    const reference = { productionId, runId: job.run.logicalId };
+    // Already with the worker: requeued by an earlier press, or still retried on
+    // its own backoff after a failed settlement. Nothing to change.
+    if (job.status === "unknown") return reference;
+    const now = new Date();
+    const retried =
+      ["needs-review", "settlement-blocked"].includes(job.status) &&
+      chargeFailures.includes(job.failure ?? "") &&
+      (
+        await aiJobs(db).updateOne(
+          {
+            _id: job._id,
+            uid: actor.uid,
+            status: job.status,
+            failure: job.failure,
+            leaseUntil: { $lte: now },
+          },
+          {
+            $set: { status: "unknown", nextAttemptAt: now, updatedAt: now },
+            $unset: { failure: "" },
+          },
+        )
+      ).modifiedCount === 1;
+    if (!retried)
+      throw bookletConflict("Only unfinished production can continue.");
+    return reference;
+  }
+
   /** A late reply answers only the last question, and only once it expired. */
   async function lateInputs(
     productionId: string,
@@ -957,10 +1208,8 @@ export function bookletApplication(
     const human = (await humanRequests(productionId)).at(-1)?.human;
     if (human?.requestId !== late.requestId)
       throw bookletConflict("Only the latest question can take a late reply.");
-    const matches = (await nativeDecisions([human])).filter(
-      (d) =>
-        d.jobId === human.runId &&
-        d.form?.form_content === human.formContent + placeholder,
+    const matches = (await nativeDecisions([human])).filter((d) =>
+      matchesRequest(d, human),
     );
     const decision = matches.length === 1 ? matches[0] : undefined;
     if (
@@ -1251,11 +1500,9 @@ export function bookletApplication(
       requireModule("booklets");
       pathId(productionId);
       const p = await repo.getProduction(productionId);
-      const catalogId = await sourceCatalogId(p.orderId);
-      const item = catalogId
-        ? await bookletPackageSummary(db, catalogId)
-        : null;
-      const pack = item?.available ? item : null;
+      const source = await sourcePackage(p);
+      const item = await bookletPackageSummary(db, source.catalogId);
+      const pack = item?.available && matchesSource(item, source) ? item : null;
       return {
         package: pack,
         packages: pack ? [pack] : [],
@@ -1313,7 +1560,11 @@ export function bookletApplication(
     /** Resumable: book → queued order → v2 production → paid start → Run. */
     async start(raw: unknown): Promise<BookletRunReference> {
       requireModule("booklets");
-      return beginProduction(bookletStartCommandSchema.parse(raw));
+      const started = await beginProduction(
+        bookletStartCommandSchema.parse(raw),
+      );
+      await signalBooklet(db, started.productionId);
+      return started;
     },
 
     /** Allowlisted owned view: saved progress and selected (accepted) results. */
@@ -1563,6 +1814,7 @@ export function bookletApplication(
       const command = bookletProductionCommandSchema.parse(raw);
       // Fresh ownership and v2 shape before any Run, order or quote lookup.
       await repo.getProduction(productionId);
+      try {
       switch (command.action) {
         case "quote-revision": {
           const p = await repo.getProduction(productionId);
@@ -1635,7 +1887,8 @@ export function bookletApplication(
             );
           if (!book) throw bookletMissing();
           // #126: a new version keeps the book's own package (its size).
-          if ((await sourceCatalogId(p.orderId)) !== command.catalogId)
+          const source = await sourcePackage(p);
+          if (source.catalogId !== command.catalogId)
             throw bookletConflict(
               "A new version keeps the book's package. Review the quote again.",
             );
@@ -1672,7 +1925,7 @@ export function bookletApplication(
                 idea: `${p.brief.idea}\n\n${command.change}`,
               },
             },
-            { bookletId: p.bookletId, sourceProductionId: productionId },
+            { bookletId: p.bookletId, sourceProductionId: productionId, source },
           );
         }
         case "retry": {
@@ -1696,23 +1949,155 @@ export function bookletApplication(
           };
         }
         case "continue":
+          if (
+            !command.lateReply &&
+            (await repo.getProduction(productionId)).lifecycleState ===
+              "completed"
+          )
+            return await retryCharge(productionId);
           return continueWith(productionId, command.key, command.lateReply);
         case "resume":
           return resumeFlow(productionId);
         case "reply":
           return reply(productionId, command);
       }
+      } finally {
+        // The book page's long poll wakes on every command but a quote (#64).
+        if (command.action !== "quote-revision")
+          await signalBooklet(db, productionId);
+      }
+    },
+
+    /**
+     * The book page's long poll (#64, commitment 8): waits until the booklet's
+     * stamp differs from `after`, up to 25 s. Ownership is checked before the
+     * wait and again after it; the stamp itself carries no content.
+     */
+    async changes(productionId: string, after: unknown, signal?: AbortSignal) {
+      requireModule("booklets");
+      pathId(productionId);
+      const since = input(z.string().max(64), after ?? "");
+      await repo.getProduction(productionId);
+      const stamp = await waitForBookletChange(db, productionId, since, {
+        signal,
+        ...options.longPoll,
+      });
+      await repo.getProduction(productionId);
+      return { stamp };
+    },
+
+    /**
+     * What the library shows for several owned books, with one read per kind of
+     * document (#64, row 7). It equals what `conversation()` gives for each.
+     */
+    async library(
+      productionIds: string[],
+    ): Promise<Map<string, BookletLibraryEntry>> {
+      requireModule("booklets");
+      productionIds.forEach(pathId);
+      const ids = [...new Set(productionIds)];
+      const result = new Map<string, BookletLibraryEntry>();
+      if (!ids.length) return result;
+      const ps = (
+        await db
+          .collection("bookletProductions")
+          .find({ _id: { $in: ids as never[] }, ownerId: actor.uid })
+          .toArray()
+      ).map((row) => productionV2Schema.parse(row));
+      const books = await db
+        .collection<{
+          _id: string;
+          title: string;
+          currentProductionId: string | null;
+        }>("bookletBooks")
+        .find(
+          {
+            _id: { $in: ps.map((p) => p.bookletId) },
+            ownerId: actor.uid,
+            "deletion.deletedAt": null,
+          },
+          { projection: { title: 1, currentProductionId: 1 } },
+        )
+        .toArray();
+      const owned = ps.filter((p) => books.some((b) => b._id === p.bookletId));
+      const bookOfP = (p: (typeof owned)[number]) =>
+        books.find((b) => b._id === p.bookletId)!;
+      const ownedIds = owned.map((p) => p._id);
+      const [asked, latest, simulated, titles, covers] = await Promise.all([
+        humanRequestsOf(ownedIds),
+        latestRuns(ownedIds),
+        fakeProductions(db, actor.uid, ownedIds),
+        displayTitles(owned.map((p) => ({ p, stored: bookOfP(p).title }))),
+        manifestCovers(owned),
+      ]);
+      const humans = asked.map((a) => a.asked.human);
+      const runIds = [...new Set(humans.map((h) => h.runId))];
+      const [jobs, decisions, late, locks] = await Promise.all([
+        aiJobs(db)
+          .find(
+            { _id: { $in: runIds }, uid: actor.uid },
+            { projection: { status: 1 } },
+          )
+          .toArray(),
+        nativeDecisions(humans, ownedIds.length),
+        lateRepliesOf(
+          db,
+          actor.uid,
+          ownedIds,
+          humans.map((h) => h.requestId),
+        ),
+        changeLocksOf(
+          owned.map((p) => ({
+            p,
+            currentProductionId: bookOfP(p).currentProductionId,
+          })),
+          latest,
+        ),
+      ]);
+      const statusOf = new Map(jobs.map((j) => [j._id, j.status]));
+      owned.forEach((p, index) => {
+        const state = conversationState({
+          production: p,
+          asked: asked
+            .filter((a) => a.productionId === p._id)
+            .map((a) => a.asked),
+          decisions,
+          statusOf,
+          latest: latest.get(p._id) ?? null,
+          late: late.get(p._id) ?? new Map(),
+          now: Date.now(),
+        });
+        const completed = p.currentManifestRevisionId !== null;
+        result.set(p._id, {
+          title: titles[index],
+          completed,
+          status: libraryStatus({
+            completed,
+            turns: state.turns,
+            working: state.working,
+            charge: state.charge,
+            activity: state.activity === "work" ? "working" : state.activity,
+          }),
+          locks: locks[index],
+          simulated: simulated.has(p._id),
+          coverAssetId: covers.get(p._id) ?? null,
+        });
+      });
+      return result;
     },
 
     /** The owned conversation: Manager turns with their authentic replies. */
     async conversation(productionId: string): Promise<BookletConversation> {
       requireModule("booklets");
       pathId(productionId);
+      // Read first: a change after this read always gives a new stamp.
+      const stamp = await bookletStamp(db, productionId);
       const p = await repo.getProduction(productionId);
       const book = await bookOf(p);
+      // Database reads only: a question shows from its record (S2), and a
+      // form the worker could not store is fetched when the reply is sent.
       const asked = await humanRequests(productionId);
       const runIds = [...new Set(asked.map((a) => a.human.runId))];
-      await loadPendingForms(runIds);
       const [jobs, decisions, latest, late] = await Promise.all([
         aiJobs(db)
           .find(
@@ -1729,100 +2114,38 @@ export function bookletApplication(
           asked.map((a) => a.human.requestId),
         ),
       ]);
-      const statusOf = new Map(jobs.map((j) => [j._id, j.status]));
-      const turns = asked.map(({ human, createdAt }) => {
-        const matches = decisions.filter(
-          (d) =>
-            d.jobId === human.runId &&
-            d.form?.form_content === human.formContent + placeholder,
-        );
-        const decision = matches.length === 1 ? matches[0] : undefined;
-        const response = confirmedHumanResponse(decision);
-        const checked =
-          response.status === "submitted"
-            ? checkReply(human.turn!, response.response)
-            : null;
-        const lateText = late.get(human.requestId);
-        // Text typed after expiry (on Continue) is this question's answer.
-        const answered = checked?.ok
-          ? checked.reply
-          : lateText !== undefined
-            ? {
-                version: 1 as const,
-                kind: "answer" as const,
-                choices: [],
-                text: lateText,
-              }
-            : null;
-        const active = activeStatuses.includes(statusOf.get(human.runId) ?? "");
-        let status: BookletConversation["turns"][number]["status"];
-        if (answered) status = "answered";
-        else if (isStale(p, human.targets)) status = "stale";
-        else if (!decision)
-          // Ambiguous native matches are never answerable here.
-          status = matches.length || !active ? "closed" : "preparing";
-        else if (
-          decision.status === "expired" ||
-          (decision.form?.expiration_time ?? Infinity) * 1000 < Date.now()
-        )
-          status = "expired";
-        else if (
-          latest?._id === human.runId &&
-          ["submitting", "unknown"].includes(decision.status)
-        )
-          status = "confirming";
-        else
-          status = decision.status === "pending" && active ? "open" : "closed";
-        return {
-          requestId: human.requestId,
-          createdAt: createdAt.toISOString(),
-          status,
-          turn: human.turn!,
-          reply: answered,
-        };
+      const state = conversationState({
+        production: p,
+        asked,
+        decisions,
+        statusOf: new Map(jobs.map((j) => [j._id, j.status])),
+        latest,
+        late,
+        now: Date.now(),
       });
-      const confirming = turns.some((t) => t.status === "confirming");
-      const working =
-        !!latest &&
-        activeStatuses.includes(latest.status) &&
-        !confirming &&
-        !turns.some((t) => t.status === "open" || t.status === "preparing");
-      let activity: BookletConversation["activity"] = null;
-      if (
-        confirming ||
-        (latest &&
-          ["unknown", "needs-review", "settlement-blocked"].includes(
-            latest.status,
-          ))
-      )
-        activity = "confirming";
-      else if (turns.some((turn) => turn.status === "preparing"))
-        activity = "preparing-question";
-      else if (working && latest) {
-        if (latest.applicationWait) activity = "retry";
-        else if (latest.status === "queued") activity = "queued";
-        else {
-          const work = await db
-            .collection<{ service: string }>("bookletWork")
-            .findOne(
-              {
-                ownerId: actor.uid,
-                productionId,
-                runId: latest._id,
-                status: "dispatching",
-              },
-              { sort: { updatedAt: -1 }, projection: { service: 1 } },
-            );
-          const activities = new Map<string, BookletConversation["activity"]>([
-            ["story-planner", "story"],
-            ["manuscript", "story"],
-            ["art-director", "art"],
-            ["page-composer", "layout"],
-            ["image-executor", "images"],
-            ["quality-reviewer", "review"],
-          ]);
-          activity = activities.get(work?.service ?? "") ?? "working";
-        }
+      const { turns, working, charge } = state;
+      // The progress line and pause message (#64, checkpoint 7), and the work
+      // row's service for the stage activity, from one read.
+      const { service, ...progress } = await bookletPageState(
+        db,
+        actor.uid,
+        p,
+        latest,
+        working,
+        state.activity === "work",
+      );
+      let activity: BookletConversation["activity"] =
+        state.activity === "work" ? null : state.activity;
+      if (state.activity === "work" && latest) {
+        const activities = new Map<string, BookletConversation["activity"]>([
+          ["story-planner", "story"],
+          ["manuscript", "story"],
+          ["art-director", "art"],
+          ["page-composer", "layout"],
+          ["image-executor", "images"],
+          ["quality-reviewer", "review"],
+        ]);
+        activity = activities.get(service ?? "") ?? "working";
       }
       let reader: BookletConversation["reader"] = null;
       if (p.currentManifestRevisionId) {
@@ -1895,8 +2218,15 @@ export function bookletApplication(
         state: p.lifecycleState,
         working,
         activity,
+        ...progress,
+        canvas: {
+          width: p.creativeConfigSnapshot.canvas.width,
+          height: p.creativeConfigSnapshot.canvas.height,
+        },
         runId: latest?.run?.logicalId ?? null,
         completed: p.currentManifestRevisionId !== null,
+        charge,
+        stamp,
         locks: await changeLocks(p, book.currentProductionId),
         reader,
         turns,
@@ -1906,39 +2236,92 @@ export function bookletApplication(
 
   /** Validated conversational requests (with a turn) for one owned production. */
   async function humanRequests(productionId: string, requestId?: string) {
-    const rows = await db
-      .collection<{ result: { humanRequest?: unknown }; createdAt: Date }>(
-        "bookletRepositoryWrites",
-      )
-      .find(
-        {
-          ownerId: actor.uid,
-          productionId,
-          ...(requestId
-            ? { "result.humanRequest.requestId": requestId }
-            : { "result.humanRequest.turn": { $type: "object" } }),
-        },
-        {
-          projection: { "result.humanRequest": 1, createdAt: 1 },
-          sort: { createdAt: 1, _id: 1 },
-          limit: 200,
-        },
+    return (await humanRequestsOf([productionId], requestId)).map(
+      ({ asked }) => asked,
+    );
+  }
+
+  /** Validated conversational requests of several productions, in one read. */
+  async function humanRequestsOf(productionIds: string[], requestId?: string) {
+    if (!productionIds.length) return [];
+    // The first 200 questions of each book, in one read for many books (#64).
+    const groups = await receipts()
+      .aggregate<{
+        rows: {
+          _id: string;
+          productionId: string;
+          result: { humanRequest?: unknown };
+          reply?: unknown;
+          createdAt: Date;
+        }[];
+      }>(
+        [
+          {
+            $match: {
+              ownerId: actor.uid,
+              productionId: { $in: productionIds },
+              ...(requestId
+                ? { "result.humanRequest.requestId": requestId }
+                : { "result.humanRequest.turn": { $type: "object" } }),
+            },
+          },
+          { $sort: { createdAt: 1, _id: 1 } },
+          {
+            $group: {
+              _id: "$productionId",
+              rows: {
+                $push: {
+                  _id: "$_id",
+                  productionId: "$productionId",
+                  result: { humanRequest: "$result.humanRequest" },
+                  reply: "$reply",
+                  createdAt: "$createdAt",
+                },
+              },
+            },
+          },
+          { $project: { rows: { $slice: ["$rows", 200] } } },
+        ],
+        { allowDiskUse: true },
       )
       .toArray();
+    const rows = groups.flatMap((group) => group.rows);
     return rows.flatMap((row) => {
       const human = humanRequestV2Schema.safeParse(row.result.humanRequest);
+      const reply = heldReplySchema.safeParse(row.reply);
       return human.success && human.data.turn
-        ? [{ human: human.data, createdAt: row.createdAt }]
+        ? [
+            {
+              receiptId: row._id,
+              productionId: row.productionId,
+              asked: {
+                human: human.data,
+                createdAt: row.createdAt,
+                reply: reply.success ? reply.data : null,
+              } satisfies AskedQuestion,
+            },
+          ]
         : [];
     });
   }
 
-  // Native decisions are matched exactly as `human_response` matches them:
-  // the original Manager Run, the native `human` node and the exact form.
+  // A question's receipt (`requestHuman` through `mutate`); the owner's held
+  // reply sits beside its strict `result`, never inside it (#64).
+  function receipts() {
+    return db.collection<{
+      _id: string;
+      ownerId: string;
+      productionId: string;
+      result: { humanRequest?: unknown };
+      reply?: HeldReply;
+      createdAt: Date;
+    }>("bookletRepositoryWrites");
+  }
+
   /**
-   * The worker records a Human Input pause without its form; only a decision view
-   * fetches and stores it. Load forms for pending Manager questions on live Runs, so
-   * a turn can match its native form instead of staying "preparing" (staging #21).
+   * The worker stores a question's form as soon as the question arrives (#64).
+   * When that failed, a reply loads the forms of the Run's pending questions here,
+   * so it can still find its native question; the book page never does.
    */
   async function loadPendingForms(runIds: string[]) {
     if (!runIds.length) return;
@@ -1965,7 +2348,7 @@ export function bookletApplication(
       .toArray();
     await Promise.all(
       pending.map((decision) =>
-        // A failed fetch leaves the turn "preparing"; the client keeps polling it.
+        // A failed fetch leaves the reply held; the worker submits it later.
         loadDecisionForm(
           decision,
           live.find((job) => job._id === decision.jobId)!,
@@ -1974,7 +2357,13 @@ export function bookletApplication(
     );
   }
 
-  function nativeDecisions(humans: { runId: string; formContent: string }[]) {
+  // Candidates for the shared matcher (`matchesRequest`): the original Manager
+  // Run, the native `human` node and the exact form.
+  function nativeDecisions(
+    humans: { runId: string; formContent: string }[],
+    // The library reads many books at once; each keeps a single book's bound.
+    books = 1,
+  ) {
     if (!humans.length) return Promise.resolve([] as Decision[]);
     return db
       .collection<Decision>("runDecisions")
@@ -1983,30 +2372,11 @@ export function bookletApplication(
         nodeId: "human",
         jobId: { $in: [...new Set(humans.map((h) => h.runId))] },
         "form.form_content": {
-          $in: humans.map((h) => h.formContent + placeholder),
+          $in: humans.map((h) => h.formContent + formPlaceholder),
         },
       })
-      .limit(400)
+      .limit(400 * books)
       .toArray();
-  }
-
-  function isStale(
-    p: {
-      subjects: {
-        artifacts: { id: string; currentRevisionId: string | null }[];
-      }[];
-    },
-    targets: { artifactId: string; revisionId: string }[],
-  ) {
-    return targets.some(
-      (t) =>
-        !p.subjects.some((s) =>
-          s.artifacts.some(
-            (a) =>
-              a.id === t.artifactId && a.currentRevisionId === t.revisionId,
-          ),
-        ),
-    );
   }
 
   async function reply(
@@ -2017,46 +2387,92 @@ export function bookletApplication(
     >,
   ): Promise<BookletReplyResult> {
     const p = await repo.getProduction(productionId);
-    const [asked] = await humanRequests(productionId, command.requestId);
+    const [asked] = await humanRequestsOf([productionId], command.requestId);
     if (!asked) throw bookletMissing();
-    const { human } = asked;
+    const { human } = asked.asked;
     if (isStale(p, human.targets))
       throw bookletConflict("This question changed. Reload the conversation.");
     const checked = checkReply(human.turn!, command.reply);
     if (!checked.ok)
       throw new AppError("BOOKLET_REPLY_INVALID", checked.reason, 400);
-    const [matches, job] = await Promise.all([
-      nativeDecisions([human]),
-      aiJobs(db).findOne({ _id: human.runId, uid: actor.uid }),
-    ]);
-    if (matches.length !== 1 || !job)
+    const job = await aiJobs(db).findOne({ _id: human.runId, uid: actor.uid });
+    const unavailable = () =>
+      new AppError("DECISION_UNAVAILABLE", "This question is not open.", 409);
+    if (!job) throw unavailable();
+    // The reply is held on the question's receipt first (#64), so a question
+    // whose native form does not exist yet keeps it. One reply per question:
+    // the same key and reply again is a retry; anything else is refused.
+    const hash = fingerprint(checked.reply);
+    if (activeStatuses.includes(job.status))
+      await receipts().updateOne(
+        { _id: asked.receiptId, ownerId: actor.uid, reply: { $exists: false } },
+        {
+          $set: {
+            reply: {
+              key: command.key,
+              hash,
+              response: checked.reply,
+              authTime: actor.authTime,
+              at: new Date(),
+            },
+          },
+        },
+      );
+    const saved = heldReplySchema.safeParse(
+      (await receipts().findOne({ _id: asked.receiptId }))?.reply,
+    );
+    if (!saved.success) throw unavailable();
+    if (saved.data.key !== command.key || saved.data.hash !== hash)
       throw new AppError(
-        "DECISION_UNAVAILABLE",
-        "This question is not open.",
+        "DECISION_CONFLICT",
+        "An answer is already pending or submitted.",
         409,
       );
-    // The existing authentic decision path: ownership, live attempt, first
-    // answer wins, and the same key/payload is an idempotent retry.
-    const result = await submitAuthorizedDecision(
-      db,
-      { uid: actor.uid, auth_time: actor.authTime },
-      job,
-      matches[0],
-      { key: command.key, action: "continue", response: checked.reply },
-      { type: "user" },
-    );
-    return {
-      status: result.status === "submitted" ? "submitted" : "submitting",
-    };
+    const stored = saved.data;
+    const find = async () =>
+      (await nativeDecisions([human])).filter((d) => matchesRequest(d, human));
+    let matches = await find();
+    if (!matches.length) {
+      await loadPendingForms([human.runId]);
+      matches = await find();
+    }
+    if (matches.length > 1) throw unavailable();
+    let status: BookletReplyResult["status"] = "held";
+    if (matches.length === 1) {
+      // The existing authentic decision path: ownership, live attempt, first
+      // answer wins, and the same key/payload is an idempotent retry. The
+      // worker submits the same held reply, so the second one is a retry too.
+      try {
+        const result = await submitAuthorizedDecision(
+          db,
+          { uid: actor.uid, auth_time: actor.authTime },
+          job,
+          matches[0],
+          { key: stored.key, action: "continue", response: stored.response },
+          { type: "user" },
+        );
+        status = result.status === "submitted" ? "submitted" : "submitting";
+      } catch (error) {
+        const decision = await db
+          .collection<Decision>("runDecisions")
+          .findOne({ _id: matches[0]._id });
+        // The worker submitted this same reply at the same moment.
+        if (
+          !(error instanceof AppError) ||
+          error.code !== "DECISION_CONFLICT" ||
+          decision?.intent?.key !== stored.key
+        )
+          throw error;
+        status = decision.status === "submitted" ? "submitted" : "submitting";
+      }
+    }
+    return { status };
   }
 }
 
-// The native Human Input appends this placeholder to the retained form body.
-const placeholder = "\n{{#$output.response#}}";
 // Optional Manager inputs (paragraph text) that carry a reply typed after its
 // question expired; see continueWith.
 const lateInputNames = ["late_reply_for", "late_reply"];
-const activeStatuses: string[] = ["queued", "dispatching", "running", "paused"];
 // The conversational entry collects only the idea. The brief still requires an
 // audience, so it carries this fixed marker and the Manager asks the owner.
 export const audienceNotStated = "Not stated yet; ask the owner.";
