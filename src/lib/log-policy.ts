@@ -20,6 +20,7 @@ export function runtimeRecord(event: DiagnosticEvent, input: unknown = {}) {
       : {}),
     ...(event === "responsiveness-daily" ? safeDaily(fields.daily) : {}),
     ...(stepEvents.includes(event) ? safeStep(fields.step) : {}),
+    ...(event === "ai-stream-attempt" ? safeStream(fields.stream) : {}),
     severity:
       safe.status !== undefined && safe.status >= 500
         ? ("error" as const)
@@ -116,13 +117,16 @@ const warningEvents: readonly DiagnosticEvent[] = [
 ];
 const name = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
-const counts = z.record(name, z.number().int().nonnegative()).refine(
-  (value) => Object.keys(value).length <= 50,
-);
+const counts = z
+  .record(name, z.number().int().nonnegative())
+  .refine((value) => Object.keys(value).length <= 50);
 const stepSchema = z.strictObject({
   reason: z.enum(["step-limit", "creator-cancel", "dify-limit"]).optional(),
   runId: identifier.optional(),
-  productionId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  productionId: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   callId: identifier.optional(),
   newCallId: identifier.optional(),
   service: name.optional(),
@@ -151,6 +155,40 @@ export type BookletStepRecord = z.infer<typeof stepSchema>;
 function safeStep(value: unknown): { step?: BookletStepRecord } {
   const parsed = stepSchema.safeParse(value);
   return parsed.success ? { step: parsed.data } : {};
+}
+
+// One worker stream attempt (#64, checkpoint 9 item 1): identifiers, counts and
+// durations only, so a slow end can be told apart as backlog or transport.
+const streamMs = z.number().int().nonnegative().max(86_400_000);
+const streamSchema = z.strictObject({
+  jobId: z.string().regex(/^[a-f0-9]{64}$/),
+  runId: z.uuid().optional(),
+  attempt: z.number().int().nonnegative(),
+  reconnect: z.boolean(),
+  end: z.enum([
+    "finished",
+    "paused",
+    "run-ended",
+    "silent",
+    "closed",
+    "aborted",
+    "error",
+    "identity-timeout",
+  ]),
+  durationMs: streamMs,
+  events: z.number().int().nonnegative(),
+  firstEventMs: streamMs.nullable(),
+  maxNodeLagMs: streamMs.nullable(),
+  lastNodeLagMs: streamMs.nullable(),
+  /** Events already recorded by an earlier attempt, skipped without a write. */
+  skipped: z.number().int().nonnegative(),
+  /** Time spent recording this attempt's events. */
+  observeMs: streamMs,
+});
+export type StreamAttemptRecord = z.infer<typeof streamSchema>;
+function safeStream(value: unknown): { stream?: StreamAttemptRecord } {
+  const parsed = streamSchema.safeParse(value);
+  return parsed.success ? { stream: parsed.data } : {};
 }
 
 function safeMcpFields(fields: Record<string, unknown>) {

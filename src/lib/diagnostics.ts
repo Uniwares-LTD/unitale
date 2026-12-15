@@ -21,6 +21,7 @@ export const events = [
   "booklet-stopped-steps-high",
   "booklet-stop-breaker",
   "booklet-step-untimed",
+  "ai-stream-attempt",
   "server-error",
   "request-cancelled",
   "browser-error",

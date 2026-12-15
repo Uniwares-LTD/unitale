@@ -18,6 +18,7 @@ import {
   privateContextReasons,
 } from "../../runs/capabilities";
 import {
+  after,
   before,
   cursorInput,
   dateInput,
@@ -27,11 +28,15 @@ import {
   iso,
   PAGE_SIZE,
   paged,
+  timeInput,
+  timeRange,
   uidInput,
   type DiagnosticContext,
 } from "../context";
 import { bounded, clean } from "../shape";
 
+/** `run.get` lists this many of the newest transitions. */
+const TRANSITIONS = 100;
 const jobs = (context: DiagnosticContext) =>
   context.db.collection<AiJob>("aiJobs");
 const missing = () =>
@@ -264,7 +269,7 @@ export const runGet = define({
       .collection<Document & { _id: string }>("runEvents")
       .find({ jobId: { $in: ids } }, { timeoutMS: context.timeoutMS() })
       .sort({ timestamp: -1 })
-      .limit(100)
+      .limit(TRANSITIONS + 1)
       .toArray();
     const decisions = await context.db
       .collection<Document & { _id: string }>("runDecisions")
@@ -389,7 +394,9 @@ export const runGet = define({
         applications.length > PAGE_SIZE ||
         assets.length > PAGE_SIZE * 10 ||
         productAssets.length > PAGE_SIZE * 10,
-      transitions: events.map((event) => ({
+      // The newest 100; `run.events` pages and filters all of them.
+      transitionsTruncated: events.length > TRANSITIONS,
+      transitions: events.slice(0, TRANSITIONS).map((event) => ({
         attemptId: event.jobId,
         timestamp: iso(event.timestamp),
         // Answers in decision-filled events are content (run.content only).
@@ -406,6 +413,87 @@ export const runGet = define({
         expiresAt: iso(hold.expiresAt),
       })),
     };
+  },
+});
+
+const eventTypes = [
+  "stage",
+  "decision",
+  "decision-filled",
+  "decision-expired",
+] as const;
+const eventsInput = z.strictObject({
+  id: idInput,
+  attemptId: idInput.optional(),
+  type: z.enum(eventTypes).optional(),
+  nodeId: z.string().min(1).max(128).optional(),
+  status: z.enum(["running", "succeeded", "failed"]).optional(),
+  from: timeInput.optional(),
+  to: timeInput.optional(),
+  order: z.enum(["newest", "oldest"]).optional(),
+  cursor: cursorInput,
+});
+export const runEvents = define({
+  description:
+    "Every transition of a logical Run (stages, decisions), paged and filtered by attempt, type, node, status and time.",
+  inputs: {
+    id: "logical Run ID or attempt ID",
+    attemptId: "optional exact attempt ID",
+    type: `optional, one of ${eventTypes.join(", ")}`,
+    nodeId: "optional exact node ID, e.g. decide",
+    status: "optional stage status: running, succeeded or failed",
+    from: "optional YYYY-MM-DD or ISO time (inclusive)",
+    to: "optional YYYY-MM-DD or ISO time (inclusive)",
+    order: "optional newest (default) or oldest first",
+    cursor: "optional nextCursor from the previous page",
+  },
+  input: eventsInput,
+  async run(context, input: z.infer<typeof eventsInput>) {
+    const { cursor, ...criteria } = input;
+    const range = timeRange(input.from, input.to);
+    if (!range) throw new AppError("INVALID_INPUT", "Invalid time range.");
+    const anchor = await resolveAttempt(context, input.id);
+    const logicalId = anchor.run?.logicalId;
+    context.target({
+      resource: "run",
+      id: logicalId ?? anchor._id,
+      accountUid: anchor.uid,
+    });
+    const position = context.readCursor(criteria, cursor);
+    const oldest = input.order === "oldest";
+    // Indexed by account, logical Run and time.
+    const rows = await context.db
+      .collection<Document & { _id: string; timestamp: Date }>("runEvents")
+      .find(
+        {
+          uid: anchor.uid,
+          ...(logicalId ? { logicalId } : { jobId: anchor._id }),
+          ...(input.attemptId ? { jobId: input.attemptId } : {}),
+          ...(input.type ? { "event.type": input.type } : {}),
+          ...(input.nodeId ? { "event.nodeId": input.nodeId } : {}),
+          ...(input.status ? { "event.status": input.status } : {}),
+          ...(Object.keys(range).length ? { timestamp: range } : {}),
+          ...(oldest
+            ? after("timestamp", position)
+            : before("timestamp", position)),
+        },
+        { timeoutMS: context.timeoutMS() },
+      )
+      .sort(oldest ? { timestamp: 1, _id: 1 } : { timestamp: -1, _id: -1 })
+      .limit(PAGE_SIZE + 1)
+      .toArray();
+    return paged(
+      context,
+      criteria,
+      rows,
+      (row) => ({ value: row.timestamp.toISOString(), id: row._id }),
+      (row) => ({
+        attemptId: row.jobId,
+        timestamp: iso(row.timestamp),
+        // Answers in decision-filled events are content (run.content only).
+        event: transition(row.event),
+      }),
+    );
   },
 });
 

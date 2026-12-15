@@ -15,6 +15,7 @@ import {
   type AiJob,
 } from "../../src/lib/server/ai/jobs";
 import {
+  leaseTiming,
   processOneAiJob,
   type AiWorkerDependencies,
 } from "../../src/lib/server/ai/worker";
@@ -30,6 +31,7 @@ import {
 import type {
   ProviderEvent,
   ProviderExecution,
+  StreamAttempt,
   WorkflowProvider,
 } from "../../src/lib/server/ai/types";
 
@@ -293,6 +295,285 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
           (await aiJobs(db).findOne({ _id: saved._id }))?.status,
           "succeeded",
         );
+      },
+    );
+
+    await t.test(
+      "a followed run's replay of what an earlier attempt recorded costs no writes, and each attempt is logged",
+      async () => {
+        const db = await fixture();
+        const { id, runId } = await runningJob(db, "replay");
+        // A Run of 350 nodes: a 700-stage snapshot plus one usage record per node.
+        const nodes = Array.from({ length: 350 }, (_, i) => `node-${i}`);
+        const events = (extra: string[]) =>
+          [...nodes, ...extra].flatMap((node, i): ProviderEvent[] => [
+            stage(node, "running"),
+            stage(node, "succeeded"),
+            {
+              type: "usage",
+              usage: {
+                scope: "node",
+                id: node,
+                inputTokens: null,
+                outputTokens: null,
+                totalTokens: i,
+                cost: null,
+                elapsedMs: 100,
+              },
+            },
+          ]);
+        const attempt = (
+          status: ProviderExecution["status"],
+          extra: string[],
+        ) =>
+          ({
+            start: async () => {
+              throw new Error("Never POST again");
+            },
+            retrieve: async () => ({
+              kind: "ok",
+              value: execution(runId, "running"),
+            }),
+            async stream(_runId, _user, observe, _signal, options) {
+              for (const event of events(extra)) await observe(event);
+              options?.report?.({
+                reconnect: true,
+                end: status === "running" ? "closed" : "finished",
+                durationMs: 1,
+                events: 1,
+                firstEventMs: 0,
+                maxNodeLagMs: null,
+                lastNodeLagMs: null,
+              } satisfies StreamAttempt);
+              return { kind: "ok", value: execution(runId, status) };
+            },
+            stop: async () => ({ kind: "ok", value: undefined }),
+          }) satisfies WorkflowProvider;
+        await processOneAiJob(db, {
+          ...base,
+          provider: () => attempt("running", []),
+        });
+        const later = new Date(start.getTime() + 60_000);
+        const began = performance.now();
+        await processOneAiJob(db, {
+          ...base,
+          now: () => later,
+          provider: () => attempt("succeeded", ["late-1", "late-2"]),
+        });
+        // Acceptance (checkpoint 9 item 1): the end is recorded within 2 s of the
+        // finish, after a 700-stage snapshot replay.
+        const elapsed = performance.now() - began;
+        assert.ok(elapsed < 2000, `settled after ${elapsed.toFixed(0)} ms`);
+        assert.equal(
+          (await aiJobs(db).findOne({ _id: id }))?.status,
+          "succeeded",
+        );
+        assert.equal(
+          await db.collection("runEvents").countDocuments({ jobId: id }),
+          704,
+        );
+        assert.equal(
+          await db
+            .collection("aiUsage")
+            .countDocuments({ jobId: id, scope: "node" }),
+          352,
+        );
+        const records = await db
+          .collection("runtimeLogs")
+          .find({ event: "ai-stream-attempt" })
+          .sort({ timestamp: 1 })
+          .toArray();
+        assert.equal(records.length, 2);
+        assert.equal(records[0].stream.skipped, 0);
+        // Every replayed stage and usage was skipped; the two new nodes were written.
+        assert.equal(records[1].stream.skipped, 1050);
+        assert.equal(records[1].stream.jobId, id);
+        assert.equal(records[1].stream.runId, runId);
+        assert.equal(records[1].stream.end, "finished");
+        assert.ok(records[1].stream.observeMs >= 0);
+      },
+    );
+
+    await t.test(
+      "a held stream renews the job's lease, and ends at once when the lease is lost",
+      async () => {
+        const timing = { ...leaseTiming };
+        leaseTiming.renewMs = 20;
+        leaseTiming.checkMs = 10;
+        try {
+          const db = await fixture();
+          const { id, runId } = await runningJob(db, "lease");
+          const t0 = performance.now();
+          const clock = () =>
+            new Date(start.getTime() + (performance.now() - t0));
+          let renewed = false;
+          let aborted = false;
+          const provider: WorkflowProvider = {
+            start: async () => {
+              throw new Error("Never POST again");
+            },
+            retrieve: async () => ({
+              kind: "ok",
+              value: execution(runId, "running"),
+            }),
+            async stream(_runId, _user, _observe, signal) {
+              const first = (await aiJobs(db).findOne({ _id: id }))!.leaseUntil;
+              await delay(120);
+              renewed =
+                (await aiJobs(db).findOne({ _id: id }))!.leaseUntil > first;
+              // Another worker takes the job: the next renewal fails.
+              await aiJobs(db).updateOne(
+                { _id: id },
+                { $set: { lease: "someone-else" } },
+              );
+              await new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, 5000);
+                signal?.addEventListener("abort", () => {
+                  aborted = true;
+                  clearTimeout(timer);
+                  resolve();
+                });
+              });
+              return { kind: "unknown", failure: "transport" };
+            },
+            stop: async () => ({ kind: "ok", value: undefined }),
+          };
+          // The lost lease leaves the job to its new owner: this worker's write fails.
+          await assert.rejects(
+            processOneAiJob(db, {
+              ...base,
+              now: clock,
+              provider: () => provider,
+            }),
+          );
+          assert.ok(renewed);
+          assert.ok(aborted);
+          assert.ok(performance.now() - t0 < 3000);
+        } finally {
+          Object.assign(leaseTiming, timing);
+        }
+      },
+    );
+
+    await t.test(
+      "a cancellation while a stream is held ends the stream, and the next attempt stops the run",
+      async () => {
+        const timing = { ...leaseTiming };
+        leaseTiming.checkMs = 10;
+        try {
+          const db = await fixture();
+          const { id, runId } = await runningJob(db, "cancel");
+          const t0 = performance.now();
+          const clock = () =>
+            new Date(start.getTime() + (performance.now() - t0));
+          let aborted = false;
+          const stops: string[] = [];
+          const provider: WorkflowProvider = {
+            start: async () => {
+              throw new Error("Never POST again");
+            },
+            retrieve: async () => ({
+              kind: "ok",
+              value: execution(runId, stops.length ? "stopped" : "running"),
+            }),
+            async stream(_runId, _user, _observe, signal) {
+              await delay(50);
+              // The creator presses Cancel, as the Run service records it.
+              await aiJobs(db).updateOne(
+                { _id: id },
+                { $set: { cancelRequested: true, nextAttemptAt: clock() } },
+              );
+              await new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, 5000);
+                signal?.addEventListener("abort", () => {
+                  aborted = true;
+                  clearTimeout(timer);
+                  resolve();
+                });
+              });
+              return { kind: "unknown", failure: "transport" };
+            },
+            stop: async (task) => {
+              stops.push(task);
+              return { kind: "ok", value: undefined };
+            },
+          };
+          await processOneAiJob(db, {
+            ...base,
+            now: clock,
+            provider: () => provider,
+          });
+          assert.ok(aborted);
+          assert.ok(performance.now() - t0 < 3000);
+          const deferred = (await aiJobs(db).findOne({ _id: id }))!;
+          // Released for the next attempt at once.
+          assert.ok(deferred.nextAttemptAt <= clock());
+          await processOneAiJob(db, {
+            ...base,
+            now: clock,
+            provider: () => provider,
+          });
+          assert.deepEqual(stops, [taskId]);
+          assert.equal(
+            (await aiJobs(db).findOne({ _id: id }))?.status,
+            "cancelled",
+          );
+        } finally {
+          Object.assign(leaseTiming, timing);
+        }
+      },
+    );
+
+    await t.test(
+      "a cancellation before a new run's identity waits for it, so the run can be stopped",
+      async () => {
+        const timing = { ...leaseTiming };
+        leaseTiming.checkMs = 10;
+        try {
+          const db = await fixture();
+          const saved = await createAiJob(
+            db,
+            actor,
+            "early",
+            runRequest,
+            start,
+          );
+          const runId = uuidOf(saved._id);
+          let abortedBeforeIdentity = false;
+          const provider: WorkflowProvider = {
+            async start(_input, observe, signal) {
+              await aiJobs(db).updateOne(
+                { _id: saved._id },
+                { $set: { cancelRequested: true } },
+              );
+              // Several watch checks pass before Dify names the run.
+              await delay(80);
+              abortedBeforeIdentity = !!signal?.aborted;
+              await observe({ type: "identity", runId, taskId });
+              await new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, 5000);
+                signal?.addEventListener("abort", () => {
+                  clearTimeout(timer);
+                  resolve();
+                });
+              });
+              return { kind: "unknown", failure: "transport" };
+            },
+            retrieve: async () => ({
+              kind: "ok",
+              value: execution(runId, "running"),
+            }),
+            stop: async () => ({ kind: "ok", value: undefined }),
+          };
+          await processOneAiJob(db, { ...base, provider: () => provider });
+          assert.equal(abortedBeforeIdentity, false);
+          const job = (await aiJobs(db).findOne({ _id: saved._id }))!;
+          assert.equal(job.runId, runId);
+          assert.equal(job.taskId, taskId);
+          assert.notEqual(job.status, "needs-review");
+        } finally {
+          Object.assign(leaseTiming, timing);
+        }
       },
     );
 

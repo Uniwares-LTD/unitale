@@ -164,6 +164,21 @@ Once retrieval confirms termination, the worker saves that outcome without
 waiting on a live event stream. Replay remains necessary for uncertain decision
 submissions; historical paused snapshots cannot replace confirmed termination.
 Bounded terminal node metadata supplies the tracing timeline separately.
+
+A followed stream has no total deadline (#64). It ends when Dify finishes or pauses
+the Run, when the Run's detail, read every 5 s, shows that the Run ended or waits at a
+pause, or after a silence. Only the wait for Dify's response and a new Run's identity
+is bounded, at 120 s. While it holds a stream, the worker checks the job every 2 s and renews its lease
+every 30 s. It ends the stream at once when the Run was cancelled (a takeover cancels
+its responders the same way), when the review deadline passed, or when the lease
+changed hands. The next attempt then stops the Run or marks it for review. A silent
+stream whose Run detail cannot be read ends after six failed reads in a row, and the
+worker follows the Run again. A reconnect's state snapshot
+replays earlier events: stages and usage that an earlier attempt already recorded are
+skipped without a write, after one read of what the job holds. The closing trace pass
+skips recorded stages the same way. Each stream attempt writes an `ai-stream-attempt`
+runtime record. It holds identifiers, counts and durations only: whether it was a reconnect, why it ended, its events, how many it
+skipped, the time spent recording them, and how late Dify's finished nodes arrived.
 Accepted-execution timeouts use the saved polling interval; explicit provider
 retry delays still take precedence. Generated files use short-lived signed links,
 so collection must not wait for a long transport-error backoff.

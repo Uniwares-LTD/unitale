@@ -420,10 +420,16 @@ export const decisionId = (jobId: string, nodeId: string, token: string) =>
   fingerprint([jobId, nodeId, token]);
 
 /** The public Run event ID of a stage change. */
-const stageEventId = (
+export const stageEventId = (
   jobId: string,
   event: Extract<ProviderEvent, { type: "stage" }>,
 ) => fingerprint([jobId, event.type, [event.id, event.status]]);
+
+/** The ID of a usage observation's record: one per job, scope and observation. */
+export const usageRecordId = (
+  jobId: string,
+  usage: Pick<UsageObservation, "scope" | "id">,
+) => fingerprint([jobId, usage.scope, usage.id]);
 
 /**
  * Writes several stage events in one fenced transaction (#64); the same records as
@@ -697,7 +703,7 @@ export async function persistAiEvent(
           event.type === "execution" ? event.execution.usage : event.usage;
         const record: AiUsage = {
           ...usage,
-          _id: fingerprint([job._id, usage.scope, usage.id]),
+          _id: usageRecordId(job._id, usage),
           uid: job.uid,
           jobId: job._id,
           runId: current.runId,

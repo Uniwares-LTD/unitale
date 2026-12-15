@@ -53,6 +53,41 @@ export function dateRange(from?: string, to?: string) {
     ...(to ? { $lt: new Date(Date.parse(`${to}T00:00:00Z`) + 86400000) } : {}),
   };
 }
+/** A day (YYYY-MM-DD, the whole UTC day) or an exact ISO time. */
+export const timeInput = z.union([z.iso.date(), z.iso.datetime()]);
+export function timeRange(from?: string, to?: string) {
+  const start = from
+    ? new Date(from.includes("T") ? from : `${from}T00:00:00Z`)
+    : undefined;
+  const end = to
+    ? new Date(
+        to.includes("T")
+          ? Date.parse(to) + 1
+          : Date.parse(`${to}T00:00:00Z`) + 86400000,
+      )
+    : undefined;
+  if (start && end && start >= end) return null;
+  return {
+    ...(start ? { $gte: start } : {}),
+    ...(end ? { $lt: end } : {}),
+  };
+}
+/** Rows after `cursor` in ascending order (the mirror of `before`). */
+export function after(
+  field: string,
+  cursor: { value: string | number; id: string } | null,
+  idField = "_id",
+) {
+  if (!cursor) return {};
+  const value = new Date(cursor.value);
+  if (Number.isNaN(value.getTime())) return {};
+  return {
+    $or: [
+      { [field]: { $gt: value } },
+      { [field]: value, [idField]: { $gt: cursor.id } },
+    ],
+  };
+}
 export const iso = (value: Date | string | number | null | undefined) =>
   value === null || value === undefined ? null : new Date(value).toISOString();
 

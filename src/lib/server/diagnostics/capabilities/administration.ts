@@ -11,8 +11,8 @@ import type { StoredRuntimeRecord } from "../../store/runtime";
 import {
   before,
   cursorInput,
-  dateInput,
-  dateRange,
+  timeInput,
+  timeRange,
   define,
   idInput,
   iso,
@@ -189,8 +189,17 @@ const searchInput = z.strictObject({
   requestId: z.uuid().optional(),
   actorUid: uidInput.optional(),
   targetUid: uidInput.optional(),
-  from: dateInput.optional(),
-  to: dateInput.optional(),
+  runId: z.uuid().optional(),
+  attemptId: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  productionId: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  from: timeInput.optional(),
+  to: timeInput.optional(),
   cursor: cursorInput,
 });
 const runtimeRow = (item: StoredRuntimeRecord) => ({
@@ -205,6 +214,13 @@ const runtimeRow = (item: StoredRuntimeRecord) => ({
   toolName: item.toolName,
   outcome: item.outcome,
   phases: item.phases,
+  runId: item.runId,
+  productionId: item.productionId,
+  turn: item.turn,
+  // Allowlisted record bodies: step records, stream attempts, daily summaries.
+  step: "step" in item ? item.step : undefined,
+  stream: "stream" in item ? item.stream : undefined,
+  daily: item.daily,
 });
 const auditRow = (item: AuditEntry) => ({
   id: item._id,
@@ -244,15 +260,27 @@ export const reportsSearch = define({
     requestId: "optional request UUID (runtime, diagnostic-access)",
     actorUid: "optional actor/operator UID (audit, diagnostic-access)",
     targetUid: "optional target account UID (audit, diagnostic-access)",
-    from: "optional YYYY-MM-DD",
-    to: "optional YYYY-MM-DD",
+    runId: "optional Dify run UUID (runtime: MCP tool and stream records)",
+    attemptId:
+      "optional Run attempt ID (runtime: stream attempts and step records)",
+    productionId: "optional booklet production ID (runtime)",
+    from: "optional YYYY-MM-DD or ISO time (inclusive)",
+    to: "optional YYYY-MM-DD or ISO time (inclusive)",
     cursor: "optional nextCursor",
   },
   input: searchInput,
   async run(context, input: z.infer<typeof searchInput>) {
     const { cursor, ...criteria } = input;
-    const range = dateRange(input.from, input.to);
+    const range = timeRange(input.from, input.to);
     if (!range) throw new AppError("INVALID_INPUT", "Invalid date range.");
+    if (
+      input.kind !== "runtime" &&
+      (input.runId || input.attemptId || input.productionId)
+    )
+      throw new AppError(
+        "INVALID_INPUT",
+        "runId, attemptId and productionId filter runtime records only.",
+      );
     if (
       input.event &&
       !(
@@ -266,11 +294,15 @@ export const reportsSearch = define({
       throw new AppError("INVALID_INPUT", "Unknown event for this kind.");
     const after = context.readCursor(criteria, cursor);
     const timestamp = Object.keys(range).length ? { timestamp: range } : {};
-    const query = (extra: Record<string, unknown>) => ({
-      ...timestamp,
-      ...extra,
-      ...before("timestamp", after),
-    });
+    const query = (extra: Record<string, unknown>, any: object[] = []) => {
+      const page = before("timestamp", after);
+      const alternatives = [...any, ...("$or" in page ? [page] : [])];
+      return {
+        ...timestamp,
+        ...extra,
+        ...(alternatives.length ? { $and: alternatives } : {}),
+      };
+    };
     const fetch = <T extends Document>(
       name: string,
       filter: Record<string, unknown>,
@@ -288,13 +320,48 @@ export const reportsSearch = define({
     if (input.kind === "runtime") {
       const rows = await fetch<StoredRuntimeRecord>(
         "runtimeLogs",
-        query({
-          ...(input.event ? { event: input.event } : {}),
-          ...(input.severity ? { severity: input.severity } : {}),
-          ...(input.requestId
-            ? { requestId: input.requestId.toLowerCase() }
-            : {}),
-        }),
+        query(
+          {
+            ...(input.event ? { event: input.event } : {}),
+            ...(input.severity ? { severity: input.severity } : {}),
+            ...(input.requestId
+              ? { requestId: input.requestId.toLowerCase() }
+              : {}),
+          },
+          // Each identifier is kept in the place its record kind keeps it.
+          [
+            ...(input.runId
+              ? [
+                  {
+                    $or: [
+                      { runId: input.runId.toLowerCase() },
+                      { "stream.runId": input.runId.toLowerCase() },
+                    ],
+                  },
+                ]
+              : []),
+            ...(input.attemptId
+              ? [
+                  {
+                    $or: [
+                      { "stream.jobId": input.attemptId },
+                      { "step.runId": input.attemptId },
+                    ],
+                  },
+                ]
+              : []),
+            ...(input.productionId
+              ? [
+                  {
+                    $or: [
+                      { productionId: input.productionId },
+                      { "step.productionId": input.productionId },
+                    ],
+                  },
+                ]
+              : []),
+          ],
+        ),
       );
       return paged(context, criteria, rows, position, runtimeRow);
     }
