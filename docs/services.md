@@ -127,7 +127,10 @@ A domain with the hook may also name the node executions it acts on with a synch
 `observesNode(node)`. The worker then skips every other observation without a
 transaction, in the live stream and in the closing trace pass, and counts it as
 recorded. Without `observesNode`, every observation is passed to the hook as before.
-Usage and stage events are unaffected.
+Usage and stage events are unaffected. A stream that ended at the run's finish already
+delivered every observation. The job then settles first, and the closing trace adds only
+missing stage rows, without calling the hook. After any other ending, the trace passes
+its observations to the hook before settlement.
 
 The hook runs in the same transaction as the worker lease fence and receives the
 fresh server-owned job identity. It must be idempotent, use the supplied session,
