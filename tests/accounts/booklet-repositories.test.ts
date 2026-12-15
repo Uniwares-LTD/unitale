@@ -22,7 +22,10 @@ import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
 import { bookletContext } from "../../src/lib/server/booklets/context";
 import { registerBookletWorkV2 } from "../../src/lib/server/booklets/work-v2";
 import { bookletWorkUsageV2 } from "../../src/lib/server/booklets/usage-v2";
-import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
+import {
+  observeBookletNodeV2,
+  workEvidenceOperation,
+} from "../../src/lib/server/booklets/observations-v2";
 import { checkBookletSteps } from "../../src/lib/server/booklets/step-limits";
 import type { AiJob } from "../../src/lib/server/ai/jobs";
 import type {
@@ -3545,11 +3548,22 @@ test("booklet repositories preserve embedded identities and transactional bounda
           (await f.v2.getProduction(production._id)).version,
           production.version,
         );
+        // Evidence names the row's own operation, not its call ID (#64).
+        const operation = workEvidenceOperation(
+          exhausted as unknown as { _id: string },
+          String(exhausted.runId),
+        );
+        assert.equal(
+          await f.db
+            .collection("executionEvidence")
+            .countDocuments({ operationId: operation }),
+          5,
+        );
         assert.equal(
           await f.db
             .collection("executionEvidence")
             .countDocuments({ operationId: "exhaust" }),
-          5,
+          0,
         );
         // A stale worker cannot retain a result after losing its short readback claim.
         const stale = await seed("stale");
