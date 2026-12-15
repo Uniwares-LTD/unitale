@@ -1911,7 +1911,8 @@ export function bookletApplication(
             throw bookletConflict(
               "Only the latest finished version can start a new version.",
             );
-          return beginProduction(
+          // Settle the start before the asynchronous notification in finally.
+          return await beginProduction(
             {
               action: "start",
               key: command.key,
