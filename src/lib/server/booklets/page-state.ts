@@ -9,6 +9,9 @@ import {
   type PauseMessage,
 } from "../../../project/booklets/page-progress";
 
+/** The longest Manager pause reason the page shows (the contract allows the same). */
+export const pauseReasonMax = 500;
+
 /**
  * The book page's progress line and pause message (#64, checkpoint 7). The step
  * comes from the Run's newest dispatched work row; the message from the Run's
@@ -18,9 +21,6 @@ import {
  * stage activity comes from it. `pauseReason` is the Manager's own reason when it
  * paused on purpose.
  */
-/** The longest Manager pause reason the page shows. */
-export const pauseReasonMax = 500;
-
 export async function bookletPageState(
   db: Db,
   uid: string,
@@ -93,23 +93,22 @@ export async function bookletPageState(
   } catch {
     // An unreadable outcome gets the general message.
   }
+  const pause = pauseMessageFor({
+    status: latest.status,
+    failure: latest.failure,
+    code: typeof outcome.code === "string" ? outcome.code : null,
+    usageReason:
+      usageReasonOf(outcome.message) ?? usageReasonOf(outcome.reason),
+    stopped,
+  });
   // The Manager's own pause carries a readable reason its prompt writes for the
-  // creator; the page shows it under the pause message (owner decision 2026-12-15).
+  // creator; the page shows it under the general pause message only, never under
+  // a charge or stopped-step message that took precedence (owner decision 2026-12-15).
   const reason =
-    outcome.code === "paused" && typeof outcome.reason === "string"
+    pause === "general" &&
+    outcome.code === "paused" &&
+    typeof outcome.reason === "string"
       ? outcome.reason.trim().slice(0, pauseReasonMax) || null
       : null;
-  return {
-    step: null,
-    service,
-    pauseReason: reason,
-    pause: pauseMessageFor({
-      status: latest.status,
-      failure: latest.failure,
-      code: typeof outcome.code === "string" ? outcome.code : null,
-      usageReason:
-        usageReasonOf(outcome.message) ?? usageReasonOf(outcome.reason),
-      stopped,
-    }),
-  };
+  return { step: null, service, pauseReason: reason, pause };
 }

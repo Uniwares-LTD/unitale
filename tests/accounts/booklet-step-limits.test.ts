@@ -766,6 +766,16 @@ test("booklet step limits", async (t) => {
           pausedState.pauseReason,
           "The review found a title mismatch I cannot correct yet.",
         );
+        // A charge problem wins the message, and the reason stays hidden.
+        const pausedCharge = await bookletPageState(
+          db,
+          uid,
+          production,
+          { ...paused, failure: "settlement-failed" } as AiJob,
+          false,
+        );
+        assert.equal(pausedCharge.pause, "charge-failed");
+        assert.equal(pausedCharge.pauseReason, null);
         // Other codes never surface their reason.
         assert.equal(
           (await bookletPageState(db, uid, production, held, false))
