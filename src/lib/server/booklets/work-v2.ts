@@ -460,11 +460,13 @@ export async function registerBookletWorkV2(
     const artifact = subject?.artifacts.find(
       (artifact) => artifact.id === target,
     );
-    if (
-      !subject ||
-      !artifact ||
-      !responsibilities[subject.kind]?.includes(artifact.kind)
-    )
+    // Staging Run 6b: the Manager sent outline work for an artifact it never indexed, and
+    // the generic refusal didn't tell it what to correct (it repeated the request).
+    if (!subject || !artifact)
+      throw bookletConflict(
+        "A registration target is not in the production index. Index that artifact first, then send the work.",
+      );
+    if (!responsibilities[subject.kind]?.includes(artifact.kind))
       throw bookletConflict(
         "Creative target must identify an artifact responsibility for the selected operation.",
       );

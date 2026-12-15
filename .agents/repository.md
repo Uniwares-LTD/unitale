@@ -8,6 +8,10 @@
 
 - Integration branch: main
 - Deployment branches: _staging (from main)
+- Work branches: one per issue (for #64, `task/64-responsiveness`). Put every change for
+  the issue on that branch, as successive PRs from it into main, and refresh it from main.
+  Open a second branch for the same issue only for parallel implementation. Owner
+  decision, 2026-12-15, after #64 had spread across eight short-lived branches.
 
 Confirmed by the repository owner on 2026-11-15. Tracking uses the Uniwares
 organization project #2; see [tracking.json](tracking.json).

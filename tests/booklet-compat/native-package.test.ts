@@ -2321,6 +2321,7 @@ test("package 0.4.0's prompt: several actions, the final marker, batched questio
     "Index only what is missing",
     "checkpoint.refusals lists requests the app refused",
     "Item targetId/targetIds name subject IDs, never artifact IDs",
+    "registration.targets name artifacts context.index lists: index a missing one first",
     "then adds the context.sources tuples of what it was made from",
     'constraints {"attempt":2} (the app refuses an identical repeat)',
   ]) assert.ok(prompt.includes(rule), rule);

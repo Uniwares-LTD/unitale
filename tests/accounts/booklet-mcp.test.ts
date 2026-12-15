@@ -1224,6 +1224,10 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         const guessed = await invoke("index", { subjects: [{ localKey: "ryan", kind: "character", name: "Ryan" }], artifacts: [], fence: saved.fence });
         assert.equal(guessed.isError, true);
         assert.match(JSON.stringify(guessed), /Reason: subjects\.0/);
+        // Staging Run 6b: work for an artifact the Manager never indexed says to index it.
+        const unindexed = await invoke("begin_work", { ...registration, targets: ["story-outline-v2"] });
+        assert.equal(unindexed.isError, true);
+        assert.match(JSON.stringify(unindexed), /not in the production index\. Index that artifact first/);
         const registered = await successful("begin_work", registration);
         assert.deepEqual(registered, {
           callId: "call-v2",
