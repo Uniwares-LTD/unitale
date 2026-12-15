@@ -115,6 +115,8 @@ function attemptSummary(job: AiJob) {
     terminationEvidence: job.terminationEvidence ?? null,
     operatorResolved: !!job.operatorResolved,
     cancelRequested: job.cancelRequested,
+    // The worker's stop at a step limit, told apart from a creator's cancellation.
+    stopReason: job.stopReason ?? null,
     dispatch: {
       providerRunId: job.runId,
       providerTaskId: job.taskId,

@@ -45,6 +45,13 @@ export function bootstrapSettings(): BaseSettings {
       imageBytes: 8 * 1024 * 1024,
       imagePixels: 16_000_000,
       cleanupDays: 30,
+      responsivenessRecording: true,
+      workerConcurrency: 1,
+      imageStepSeconds: 300,
+      otherStepSeconds: 180,
+      stoppedStepRetries: 1,
+      stopBreakerPerHour: 5,
+      stoppedStepsWarn: 5,
     },
   });
 }

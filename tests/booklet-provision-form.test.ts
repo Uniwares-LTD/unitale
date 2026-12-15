@@ -26,6 +26,7 @@ const settings = {
       { tag: "ar", direction: "rtl" as const },
     ],
   },
+  imageChecks: 2 as const,
   retryDefaults: { paidLlm: 1, paidImage: 0, nonPaid: 2 },
   reviewer: { id: "review-policy", revision: 3 },
 };
@@ -90,6 +91,7 @@ test("row errors mark only invalid fields on the invalid row and focus it", () =
     paidLlm: "1",
     paidImage: "0",
     nonPaid: "2",
+    imageChecks: 1,
     reviewerId: "review-policy",
     reviewerRevision: "1",
   });
@@ -116,6 +118,7 @@ test("row errors mark only invalid fields on the invalid row and focus it", () =
     paidLlm: "1",
     paidImage: "0",
     nonPaid: "2",
+    imageChecks: 1,
     reviewerId: "review-policy",
     reviewerRevision: "1",
   });

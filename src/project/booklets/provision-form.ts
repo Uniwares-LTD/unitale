@@ -7,6 +7,7 @@ type Capacity = z.infer<typeof executionCapacitySchema>;
 type Defaults = { paidLlm: number; paidImage: number; nonPaid: number };
 export type Settings = {
   capacity: Capacity;
+  imageChecks: 1 | 2;
   retryDefaults: Defaults | null;
   reviewer: { id: string; revision: number };
 };
@@ -39,6 +40,7 @@ export type ProvisionForm = {
   paidLlm: string;
   paidImage: string;
   nonPaid: string;
+  imageChecks: 1 | 2;
   reviewerId: string;
   reviewerRevision: string;
 };
@@ -70,6 +72,7 @@ export const blankForm: ProvisionForm = {
   paidLlm: "",
   paidImage: "",
   nonPaid: "",
+  imageChecks: 1,
   reviewerId: "",
   reviewerRevision: "",
 };
@@ -102,6 +105,7 @@ export function formFrom({
     paidLlm: String(retryDefaults?.paidLlm ?? ""),
     paidImage: String(retryDefaults?.paidImage ?? ""),
     nonPaid: String(retryDefaults?.nonPaid ?? ""),
+    imageChecks: settings.imageChecks,
     reviewerId: reviewer.id,
     reviewerRevision: String(reviewer.revision),
   };
@@ -209,6 +213,7 @@ export function buildBody(form: ProvisionForm) {
     body: {
       orchestratorId: form.orchestratorId,
       capacity: capacity.data,
+      imageChecks: form.imageChecks,
       retryDefaults,
       reviewer: { id: reviewerId.data, revision: reviewerRevision },
     },

@@ -42,6 +42,10 @@ export const productionV2Schema = productionDocumentSchema
     subjects: z.array(subjectV2),
     creationHash: z.string().regex(/^[a-f0-9]{64}$/),
     retryPolicy: bookletRetryPolicySchema,
+    // D5, snapshotted from the policy at creation; missing means one check.
+    imageChecks: z.union([z.literal(1), z.literal(2)]).optional(),
+    // D15: pictures discarded by a failed request check; missing means none.
+    discardedImages: z.number().int().nonnegative().safe().optional(),
     checkpointVersion: z.number().int().nonnegative().safe(),
     checkpoint: z.json().nullable(),
   })
@@ -191,7 +195,8 @@ export const workV2Schema = workRegistrationV2Schema.extend({
   retryable: z.boolean(),
   retryNotBefore: z.date().optional(),
   // Why confirmed failed work produced no result: a bounded, redacted line the
-  // Manager can read. Set only by the native observer.
+  // Manager can read. Set by the native observer, or by worker readback for a
+  // dispatch its ended Run never started.
   failureReason: z.string().max(300).optional(),
   evidenceIds: ids,
   updatedAt: z.date(),
@@ -199,6 +204,25 @@ export const workV2Schema = workRegistrationV2Schema.extend({
     key: id,
     authorizedAt: z.date(),
     consumedByCallId: id.nullable(),
+  }).optional(),
+  // Step limits (#64, checkpoint 7): set where the row turns dispatching, and from
+  // the specialist node's start, so the worker can time the step.
+  dispatchedAt: z.date().optional(),
+  nodeExecutionId: id.optional(),
+  nodeStartedAt: z.date().optional(),
+  // The worker stopped this step at its limit; `end` is how the abandoned call ended.
+  stop: z.strictObject({
+    reason: z.literal("step-limit"),
+    stoppedAt: z.date(),
+    limitSeconds: z.number().int().positive().safe(),
+    end: z.strictObject({
+      at: z.date(),
+      outcome: z.enum(["succeeded", "failed", "stopped", "running", "not-found"]),
+      childRunId: z.string().uuid().nullable(),
+      durationMs: z.number().int().nonnegative().safe().nullable(),
+      tokens: z.number().int().nonnegative().safe().nullable(),
+      endedAfterRetry: z.boolean().nullable(),
+    }).optional(),
   }).optional(),
   // Worker-only readback scheduling; never authorizes another provider attempt.
   reconciliation: z.strictObject({

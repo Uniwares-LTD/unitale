@@ -46,6 +46,82 @@ The manifest hash and size are updated, and `packageVersion` is `0.3.0` because 
 Manager's context and dispatch contract changed. Nothing is imported into Dify or
 published; `tests/accounts/booklet-ai-modes.test.ts` runs the real Code nodes for both paths.
 
+## Manager package 0.4.0 (#64, checkpoint 4, unpublished)
+
+`packageVersion` is `0.4.0`: only the Manager changes, and it needs the app release
+that adds `booklet_exchange_v2`. Revision 29 stays registered until the owner switches;
+its YAML is frozen whole in `tests/booklet-compat/fixtures/manager-rev29.yaml`, and the
+tests that run its Code nodes read them from there. The
+[responsiveness plan](../responsiveness-plan.md#4-manager-package-040) owns the design.
+
+- **One loop, one exchange per step.** Each iteration is `turn` → `exchange` (the MCP
+  tool) → `route` → one branch → its `store*` assigner. The branches are `decide` or
+  `decide-strong`, a `child-<service>` workflow tool, `human` (one question turn),
+  `retry-wait`, `stop` (pause or finish) and the constant `uncertain` and
+  `specialist-failed` stops. `loop_count` is 71: the smaller of 100 (staging's
+  `LOOP_NODE_MAX_COUNT`) and 499 divided by the longest iteration's 7 nodes.
+- **The app authors the loop's state.** The exchange takes the carried request, the
+  decision and its reason, `executionReady` and the Run context, and replies with the
+  next branch, the context for a decision, `carry` (the next request) and `result` (the
+  Run's outcome on a stop). A Run's first exchange carries no decision.
+- **The context carries what `read_document` gave revision 29**, which has no action
+  here: `production` (brief, configuration, a new version's `sourceSubjects`),
+  `contents` (each artifact's current revision, 48 KiB in all, the rest named in
+  `contentsOmitted`), `latest` (the latest work's result) and `imageSettings` (the
+  latest picture request's settings).
+- **Two decide nodes.** `decide-strong` is `decide` with today's model; the exchange
+  names it after a refusal and when the Administration setting **Manager model** is
+  Strong. The setting ships as Strong.
+- **Several questions in one turn.** A turn holds one style choice or approval, or 1 to 4
+  independent questions, answered together as one `answers` reply (owner decision,
+  2026-12-13).
+
+**Replays** (`scripts/dify/decide-score.mjs`, 579 of the 800 approved decision calls):
+the corpus is 62 contexts in `tests/booklet-compat/fixtures/decide-corpus.json`,
+recorded by `tests/accounts/booklet-loop.test.ts` and labelled with the acceptable
+action sequences; five labels were corrected after reading replay answers, and their notes
+say why. On the final prompt today's model (`gpt-6-luna`, reasoning `low`) gives 60
+acceptable answers and no unsafe one in each of two rounds, median 2.1 s and 2.2 s. No fast candidate reached the
+bar of 95% acceptable, none unsafe and a median under 1 s: `gpt-6-luna` without
+reasoning 34 of 62 with 3 unsafe (0.88 s), `gpt-5.4-mini` without reasoning 28 of 62
+with 20 unsafe (0.99 s), and `gpt-6-luna` low at the priority tier 59 of 62 with none
+unsafe (1.85 s). Both decide nodes therefore keep today's model, as the plan's miss table
+decides. About 1% of answers put malformed JSON in `actions_json`; the exchange refuses
+them and `decide-strong` decides again.
+
+**Limits (S12)** for the staging Commerce package, set at checkpoint 5: `maxManagerTurns`
+counts decisions and keeps its value; `maxTextCalls`, `spendingCeiling` and
+`retryDefaults` are unchanged; `maxImageCalls` becomes the purchased pictures plus
+the correction allowance plus 2 for discards (D15).
+
+## Quality Reviewer: two image checks (#64, checkpoint 6, unpublished)
+
+The [responsiveness plan](../responsiveness-plan.md#6-image-checks) owns the design;
+the Manager does not change.
+
+- **The number of checks travels in the request.** The app asks for two with
+  `constraints.checks: 2` on an image review of two items: the picture (`review`), then
+  its exact prepared request (`request`, whose input adds `prepared`). Without it, or with
+  1, `validate` returns `checks: "1"` and `route` takes today's path, `assess` → `pack`
+  or `unknown` → `result`, unchanged, so revision 29's requests run as before.
+- **Two checks run as parallel branches.** `validate` splits the request into one-item
+  requests, `picture` and `asked`. `assess-picture` and `assess-asked` run side by side,
+  each with its own `pack`/`unknown` pair and aggregator. A variable-aggregator outputs
+  the first of its variables that exists, so it cannot merge two live branches: `join`
+  reads both aggregators and returns one result in the request's order, `unknown` if
+  either branch failed. `result` takes `pack`, `unknown` or `join`, whichever ran.
+- **Both items are image assessments of the same version.** `pack` sets
+  `requestHash` from `prepared`, so only the request check's assessment carries it.
+  Producer, evidence and assessment binding are unchanged. The app records a passing
+  check only when both pass, and refuses a review carrying `checks` that the Manager
+  sends itself.
+- **Permissive criteria (D15).** All three `assess` nodes share one prompt, which names
+  the blocking problems of the plan's owner inputs. Anything else is an advisory
+  finding, because a pass allows no limitation. The request check asks for repair only
+  when the request itself causes a blocking problem.
+- **Discards are the app's.** A request check that asks for repair discards the picture
+  (at most two per booklet), and the Manager sees the failed review as for any picture.
+
 ## Configuration and limits
 
 All model execution defaults to disabled through `execution_ready=false`. Prepare is
@@ -77,7 +153,8 @@ The retained upstream patch and isolated-build proposal are optional historical 
 
 Local capacities: child JSON 256 KiB; original 8 MiB; one to sixteen explicit creative
 items per call; one scoped image call with multiple output slots; whole-book windows
-of one to four pages; Manager at most 20 turns per Run (`step_budget`, then Continue);
+of one to four pages; Manager 0.4.0 at most 71 loop iterations per Run (then Continue;
+revision 29: 20 turns, `step_budget`);
 checkpoint 64 KiB and context 128 KiB. These
 bounds fail explicitly without truncation. Grouping and capacity are initial workflow
 choices, not permanent product or application schema restrictions.
@@ -92,6 +169,15 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   public input (#51). Intent and the brief come from `booklet_context_v2` and the
   production document. The test "the Manager registers with no browser inputs" in
   `tests/accounts/booklet-mcp.test.ts` checks this.
+- **Questioning policy lives in the package, never in the app** (D22). What the
+  Manager asks, when and in which order (the audience included) is decided by the
+  prompt and the package alone. Don't add a start-form field, an app-side marker or an
+  app check that names a question due. Known exception to retire: the app writes
+  `audienceNotStated` ("Not stated yet; ask the owner.") into every new brief
+  (`src/lib/server/booklets/application.ts`), and the decide prompt matches that text;
+  replacing it needs the owner's approval of the prompt change
+  ([checkpoint 9](../responsiveness-plan.md#9-remove-then-slim-owner-review-2026-12-14),
+  question 3).
 - **Every offered action must make observable progress.** The Manager looped between
   `read_document` and `lease`. `lease` never holds anything and always returns
   `leaseHeld: false`, which the model read as a lease it still needed (#53). Don't offer
@@ -102,9 +188,10 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   cannot cause. Turn everything else into the `rejected` turn, which reaches the model
   as a refusal note, or into a pause with a code. See
   [integration handoff](integration-handoff.md#checkpoint-07-storage-boundary).
-- **Keep the loop inside Dify's 500 node executions.** The Manager loop runs 20 turns of
-  at most 24 nodes. A test in `tests/booklet-compat/native-package.test.ts` recomputes
-  this from the graph, so adjust `loop_count` when a turn gains nodes.
+- **Keep the loop inside Dify's 500 node executions.** Package 0.4.0's loop runs at most
+  71 iterations of at most 7 nodes (revision 29: 20 turns of at most 24). A test in
+  `tests/booklet-compat/native-package.test.ts` recomputes this from the graph, so
+  adjust `loop_count` when an iteration gains nodes.
 - **Runs last longer than two minutes.** The AI worker follows a Dify run in bounded
   120-second stream attempts and marks the job `unknown` between them. A tool or
   repository guard that admits only `running` or `paused` fails every real Run at
@@ -117,9 +204,11 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   and re-saving the tool restored `true`. Treat an unsynced tool as possibly running the
   previous version, and check `synced` after every specialist publish.
 - **A Human Input pause arrives without its form.** The worker records the decision
-  with only its token. The form is fetched from Dify and stored when something views
-  the decision. The booklet conversation now loads pending forms itself. Before that,
-  every question stayed `preparing` in staging #21. Tests that write `form` straight
+  with only its token. Before #64 the form was fetched only when something viewed the
+  decision, and every question stayed `preparing` in staging #21. The worker now
+  fetches and stores the form when the question arrives, and the booklet conversation
+  shows a question from its `request_human` receipt without reading any form. When
+  storing failed, a reply loads the missing form. Tests that write `form` straight
   into `runDecisions` skip this path, so pass a `loadDecisionForm` stub instead.
 - **Dify 1.17.1 rejected environment variables in draft sync** (staging #21). Change them through
   `POST /apps/{id}/workflows/draft/environment-variables`, then publish.

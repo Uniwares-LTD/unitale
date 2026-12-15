@@ -336,6 +336,9 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
     await t.test(
       "apply binds the booklet adapter and inserts one validated policy",
       async () => {
+        // imageChecks is optional, but only 1 or 2.
+        await assert.rejects(preview({ imageChecks: 3 }));
+        assert.equal((await preview({ imageChecks: 2 })).applied, false);
         const applied = await apply();
         assert.equal(applied.applied, true);
         const record = await db
@@ -355,6 +358,8 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
           .find({})
           .toArray();
         assert.equal(rows.length, 1);
+        // Provisioned without imageChecks: the policy runs one check (D5).
+        assert.equal(rows[0].imageChecks, undefined);
         assert.deepEqual(
           {
             profileId: rows[0].profileId,

@@ -700,7 +700,21 @@ export async function lateReplies(
   productionId: string,
   requestIds: string[],
 ) {
-  const replies = new Map<string, string>();
+  return (
+    (await lateRepliesOf(db, uid, [productionId], requestIds)).get(
+      productionId,
+    ) ?? new Map<string, string>()
+  );
+}
+
+/** `lateReplies` for several productions, in one read: at most 50 each. */
+export async function lateRepliesOf(
+  db: Db,
+  uid: string,
+  productionIds: string[],
+  requestIds: string[],
+) {
+  const replies = new Map<string, Map<string, string>>();
   if (!requestIds.length) return replies;
   const rows = await db
     .collection<AiJob>("aiJobs")
@@ -708,13 +722,22 @@ export async function lateReplies(
       {
         uid,
         "run.target.adapter": "booklet",
-        "run.target.id": productionId,
+        "run.target.id": { $in: productionIds },
         "inputs.late_reply_for": { $in: requestIds },
       },
-      { projection: { inputs: 1 }, sort: { createdAt: 1 }, limit: 50 },
+      {
+        projection: { inputs: 1, "run.target.id": 1 },
+        sort: { createdAt: 1 },
+        limit: 50 * productionIds.length,
+      },
     )
     .toArray();
-  for (const row of rows)
-    replies.set(String(row.inputs.late_reply_for), String(row.inputs.late_reply));
+  for (const row of rows) {
+    const id = row.run!.target!.id;
+    if (!replies.has(id)) replies.set(id, new Map());
+    replies
+      .get(id)!
+      .set(String(row.inputs.late_reply_for), String(row.inputs.late_reply));
+  }
   return replies;
 }

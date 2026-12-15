@@ -123,6 +123,12 @@ execution metadata are supplied only when reported; missing values stay null and
 process data are excluded. Each normalized observation is capped at 1 MiB; console
 readback retains its existing 1 MiB response and 1,000-row bounds.
 
+A domain with the hook may also name the node executions it acts on with a synchronous
+`observesNode(node)`. The worker then skips every other observation without a
+transaction, in the live stream and in the closing trace pass, and counts it as
+recorded. Without `observesNode`, every observation is passed to the hook as before.
+Usage and stage events are unaffected.
+
 The hook runs in the same transaction as the worker lease fence and receives the
 fresh server-owned job identity. It must be idempotent, use the supplied session,
 perform no external I/O and retain/reconcile only accepted work. It grants no new
@@ -176,6 +182,13 @@ an internal wait, and application answers cannot approve any approval form. A lo
 submission response stays unknown in the same journal and is reconciled by existing
 native event/readback; repeating the intent does not submit again. No provider-attempt
 count, automatic successor or creative policy is added by this generic seam.
+
+One owner action re-enters settlement: Continue on a finished booklet whose last job
+was parked (`needs-review` or `settlement-blocked`) for a charge that could not be
+confirmed moves that job back to `unknown` once, by compare-and-set on its status,
+failure and expired lease (#64). The worker then settles it from its saved terminal
+execution through the normal path, or parks it again. It keeps the hold, the execution
+and the ledger as they are, and starts no Run.
 
 A server extension may supply `reconcile(db, now)` for one bounded pass over
 already accepted unresolved work, such as late child results after a parent Run

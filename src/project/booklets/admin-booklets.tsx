@@ -26,6 +26,7 @@ import {
   FieldLegend,
   FieldSet,
 } from "@/components/ui/field";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -47,6 +48,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { AiModesCard } from "./ai-modes-card";
+import { ManagerModelCard } from "./manager-model-card";
 import { bookletIdSchema } from "./contracts";
 import {
   blankCanvas,
@@ -70,6 +72,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { radioCard, recordedTime } from "./admin-choice";
 
 type View = Awaited<ReturnType<typeof bookletAdminView>>;
 type Policy = View["policies"][number];
@@ -78,12 +81,12 @@ const fields: { key: keyof Defaults; label: string; help: string }[] = [
   {
     key: "paidLlm",
     label: "Paid LLM actions",
-    help: "Extra automatic attempts after a retriable paid text failure.",
+    help: "Extra automatic attempts after a retriable paid text failure or a step stopped for taking too long.",
   },
   {
     key: "paidImage",
     label: "Paid image actions",
-    help: "Extra automatic attempts after a retriable paid image failure.",
+    help: "Extra attempts after a paid picture fails or is stopped for taking too long. 0 means no retry. Applies to new booklets.",
   },
   {
     key: "nonPaid",
@@ -102,6 +105,115 @@ const saved = z.object({
 });
 
 const savedDefault = z.object({ catalogId: z.string(), version: z.string() });
+const savedChecks = z.object({
+  policyId: z.string(),
+  imageChecks: z.union([z.literal(1), z.literal(2)]),
+  imageChecksVersion: z.string(),
+});
+const checksHelp: Record<1 | 2, string> = {
+  1: "One check reviews each generated picture.",
+  2: "Two checks review each picture and its exact request in parallel. A failed request check discards the picture; after two discards a book uses one check.",
+};
+
+function ImageChecksForm({ policy }: { policy: Policy }) {
+  const [saved, setSaved] = useState({
+    value: policy.imageChecks,
+    version: policy.imageChecksVersion,
+    state: policy.imageChecksState,
+  });
+  const [value, setValue] = useState<1 | 2>(policy.imageChecks ?? 1);
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const id = `${policy.id}-image-checks`;
+  const dirty = value !== saved.value;
+  // A missing or invalid stored value can be saved as shown.
+  const canSave = dirty || saved.state !== "valid";
+
+  async function save(): Promise<SaveResult> {
+    if (pending) return "unknown";
+    setPending(true);
+    setNotice(null);
+    try {
+      const result = await api("/api/admin/booklets", savedChecks, {
+        method: "PATCH",
+        body: {
+          policyId: policy.id,
+          expectedVersion: saved.version,
+          next: value,
+        },
+      });
+      setSaved({
+        value: result.imageChecks,
+        version: result.imageChecksVersion,
+        state: "valid",
+      });
+      setValue(result.imageChecks);
+      toast.confirm("Image checks saved for new productions.");
+      return "saved";
+    } catch (error) {
+      setNotice(
+        error instanceof ApiError
+          ? error.message
+          : "The setting couldn’t be saved. Reload and check it.",
+      );
+      return error instanceof ApiError ? "failed" : "unknown";
+    } finally {
+      setPending(false);
+    }
+  }
+
+  useLeaveGuard({ dirty, save });
+
+  return (
+    <form
+      noValidate
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canSave) void save();
+      }}
+    >
+      {notice && (
+        <Notice tone="error" title="Not saved">
+          {notice}
+        </Notice>
+      )}
+      <FieldSet className="gap-3">
+        <FieldLegend className="text-sm font-medium">Image checks</FieldLegend>
+        <RadioGroup
+          aria-label="Image checks"
+          aria-describedby={`${id}-help`}
+          value={String(value)}
+          disabled={pending}
+          onValueChange={(next) => setValue(next === "2" ? 2 : 1)}
+          className="grid gap-3 sm:grid-cols-2"
+        >
+          {([1, 2] as const).map((option) => (
+            <FieldLabel
+              key={option}
+              htmlFor={`${id}-${option}`}
+              className={radioCard}
+            >
+              <RadioGroupItem id={`${id}-${option}`} value={String(option)} />
+              {option === 1 ? "One check" : "Two checks"}
+            </FieldLabel>
+          ))}
+        </RadioGroup>
+        <FieldDescription id={`${id}-help`}>
+          {saved.state === "invalid"
+            ? "The saved value is invalid: new productions cannot start until you save one. "
+            : saved.state === "missing"
+              ? "None saved: new productions use one check. "
+              : ""}
+          {checksHelp[value]} Books already started keep their setting.
+        </FieldDescription>
+      </FieldSet>
+      <SubmitButton pending={pending} disabled={!canSave}>
+        Save image checks
+      </SubmitButton>
+    </form>
+  );
+}
 
 function DefaultPackageCard({ initial }: { initial: View["defaultPackage"] }) {
   const [current, setCurrent] = useState(initial);
@@ -419,6 +531,7 @@ function PolicyCard({
                 </SubmitButton>
               </div>
             </form>
+            <ImageChecksForm policy={policy} />
           </>
         ) : onReprovision ? (
           <div className="flex flex-wrap items-center gap-3">
@@ -969,6 +1082,22 @@ function ProvisionCard({
           </FieldSet>
 
           <FieldSet>
+            <FieldLegend>Image checks</FieldLegend>
+            <RadioGroup
+              aria-label="Image checks for new policy"
+              value={String(form.imageChecks)}
+              disabled={Boolean(pending)}
+              onValueChange={(v) => change("imageChecks", v === "2" ? 2 : 1)}
+            >
+              {([1, 2] as const).map((n) => (
+                <FieldLabel key={n} className={radioCard}>
+                  <RadioGroupItem value={String(n)} />
+                  {n === 1 ? "One check" : "Two checks"}
+                </FieldLabel>
+              ))}
+            </RadioGroup>
+          </FieldSet>
+          <FieldSet>
             <FieldLegend>Reviewer policy</FieldLegend>
             <FieldDescription>
               The reviewer publication itself comes from Dify.
@@ -1068,6 +1197,10 @@ export function AdminBooklets({ initial }: { initial: View }) {
   // Re-provision repeats a stale policy for the Manager's current configuration.
   // Otherwise the row says why it can't.
   const reprovision = (policy: Policy): { run?: () => void; note: string } => {
+    if (policy.imageChecksState === "invalid")
+      return {
+        note: "The saved image check count is invalid. Choose the correct count in a new policy.",
+      };
     const settings = policy.settings;
     if (!settings)
       return {
@@ -1110,6 +1243,7 @@ export function AdminBooklets({ initial }: { initial: View }) {
   return (
     <div className="page-stack">
       <AiModesCard initial={initial.aiModes} simulated={initial.simulated} />
+      <ManagerModelCard initial={initial.managerModel} />
       <DefaultPackageCard initial={initial.defaultPackage} />
       <ProvisionCard
         key={prefill?.count ?? 0}
@@ -1177,9 +1311,7 @@ export function AdminBooklets({ initial }: { initial: View }) {
               <TableBody>
                 {initial.retryEvidence.map((row, index) => (
                   <TableRow key={index}>
-                    <TableCell>
-                      {row.at?.replace("T", " ").slice(0, 16) ?? "—"}
-                    </TableCell>
+                    <TableCell>{recordedTime(row.at)}</TableCell>
                     <TableCell dir="ltr" className="font-mono text-xs">
                       {row.productionId.slice(0, 16)}
                     </TableCell>

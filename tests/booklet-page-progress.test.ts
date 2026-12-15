@@ -1,0 +1,309 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import {
+  forwardStage,
+  jobStatuses,
+  pauseCodes,
+  pauseMessageFor,
+  pauseMessages,
+  providerFailures,
+  stepOf,
+  usageReasonOf,
+  usageReasons,
+  workerFailures,
+} from "../src/project/booklets/page-progress";
+import {
+  afterRead,
+  FALLBACK_MS,
+} from "../src/project/booklets/conversation/delivery";
+
+const source = (path: string) =>
+  readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const all = (text: string, pattern: RegExp) =>
+  [...text.matchAll(pattern)].map((m) => m[1]);
+
+// #64, checkpoint 7: every finish code and refusal reason maps to a drafted message.
+test("every finish value, status, usage reason and pause code maps to a message", () => {
+  const inputs = [
+    ...workerFailures.map((failure) => ({ failure })),
+    ...providerFailures.map((failure) => ({ failure })),
+    ...jobStatuses.map((status) => ({ status })),
+    ...usageReasons.map((usageReason) => ({ code: "usage_gate", usageReason })),
+    ...pauseCodes.map((code) => ({ code })),
+    { stopped: "retryable" as const },
+    { stopped: "final" as const },
+    {},
+  ];
+  for (const input of inputs)
+    assert.ok(
+      pauseMessages.includes(pauseMessageFor(input)),
+      JSON.stringify(input),
+    );
+  assert.equal(pauseMessageFor({ stopped: "retryable" }), "step-too-long");
+  assert.equal(pauseMessageFor({ stopped: "final" }), "step-cannot-retry");
+  assert.equal(
+    pauseMessageFor({ code: "stopped_step_retries_on_hold" }),
+    "retries-on-hold",
+  );
+  assert.equal(
+    pauseMessageFor({
+      code: "usage_gate",
+      usageReason: "production_usage_bound_reached",
+    }),
+    "book-limit",
+  );
+  assert.equal(
+    pauseMessageFor({
+      code: "usage_gate",
+      usageReason: "ai_modes_unavailable",
+    }),
+    "general",
+  );
+  assert.equal(
+    pauseMessageFor({ status: "failed", failure: "timeout" }),
+    "provider-error",
+  );
+  assert.equal(
+    pauseMessageFor({ failure: "settlement-failed" }),
+    "charge-failed",
+  );
+  assert.equal(
+    pauseMessageFor({ status: "settlement-blocked" }),
+    "charge-failed",
+  );
+  assert.equal(pauseMessageFor({ code: "loop_guard" }), "general");
+  assert.equal(
+    usageReasonOf("blocked: manager_turn_bound_reached"),
+    "manager_turn_bound_reached",
+  );
+  assert.equal(usageReasonOf(null), null);
+});
+
+// The lists above are the code's values; a new value must be added to them.
+test("the mapped lists hold every value the worker, provider and exchange use", () => {
+  const worker = source("src/lib/server/ai/worker.ts");
+  const workerValues = [
+    ...all(worker, /defer\(\s*"([a-z]+(?:-[a-z]+)+)"/g),
+    ...all(worker, /failure:\s*"([a-z]+(?:-[a-z]+)+)"/g),
+    ...all(
+      worker.slice(
+        worker.indexOf("failure: job.responder"),
+        worker.indexOf("failure: job.responder") + 600,
+      ),
+      /"([a-z]+(?:-[a-z]+)+)"/g,
+    ),
+  ];
+  assert.ok(workerValues.length > 10);
+  for (const value of workerValues)
+    assert.ok((workerFailures as readonly string[]).includes(value), value);
+  const types = source("src/lib/server/ai/types.ts");
+  const union = types.slice(
+    types.indexOf("export type ProviderFailure ="),
+    types.indexOf(";", types.indexOf("export type ProviderFailure =")),
+  );
+  assert.deepEqual(
+    all(union, /"([a-z-]+)"/g).sort(),
+    [...providerFailures].sort(),
+  );
+  const codes = [
+    ...all(
+      source("src/lib/server/booklets/guard-v2.ts"),
+      /(?:GuardPause|guardPaused)\([^;]*?,\s*"([a-z]+(?:_[a-z]+)*)"\);/g,
+    ),
+    ...all(
+      source("src/lib/server/booklets/exchange-v2.ts"),
+      /,\s*"([a-z]+(?:_[a-z]+)+)",\s*(?:null|p\.version|reply\.version)/g,
+    ),
+    ...all(
+      source("src/lib/server/booklets/exchange-v2.ts"),
+      /code: "([a-z]+(?:_[a-z]+)*)"/g,
+    ),
+  ];
+  assert.ok(codes.length > 5);
+  for (const code of codes)
+    assert.ok((pauseCodes as readonly string[]).includes(code), code);
+});
+
+const subjects = [
+  {
+    id: "s1",
+    kind: "style-sample",
+    artifacts: [{ id: "a-sample", kind: "reference" }],
+  },
+  {
+    id: "c1",
+    kind: "character",
+    artifacts: [{ id: "a-c1", kind: "reference" }],
+  },
+  {
+    id: "l1",
+    kind: "location",
+    artifacts: [{ id: "a-l1", kind: "reference" }],
+  },
+  { id: "p1", kind: "page", artifacts: [{ id: "a-p1", kind: "page-image" }] },
+  {
+    id: "p2",
+    kind: "page",
+    artifacts: [
+      { id: "a-p2", kind: "page-image" },
+      { id: "a-p2s", kind: "page-spec" },
+    ],
+  },
+  {
+    id: "book",
+    kind: "book",
+    artifacts: [
+      { id: "a-concept", kind: "concept" },
+      { id: "a-style", kind: "style" },
+    ],
+  },
+];
+
+test("a step names its line, its stage and its picture's place", () => {
+  assert.deepEqual(
+    stepOf(
+      {
+        service: "story-planner",
+        operation: "concept",
+        targetIds: ["a-concept"],
+      },
+      subjects,
+    ),
+    {
+      stage: "story",
+      line: "concept",
+      index: null,
+      total: null,
+    },
+  );
+  assert.equal(
+    stepOf(
+      { service: "manuscript", operation: "write", targetIds: [] },
+      subjects,
+    ).line,
+    "manuscript",
+  );
+  assert.equal(
+    stepOf(
+      { service: "art-director", operation: "style", targetIds: [] },
+      subjects,
+    ).line,
+    "style",
+  );
+  assert.equal(
+    stepOf(
+      { service: "art-director", operation: "page_spec", targetIds: [] },
+      subjects,
+    ).line,
+    "plan-pictures",
+  );
+  assert.deepEqual(
+    stepOf(
+      { service: "page-composer", operation: "compose", targetIds: [] },
+      subjects,
+    ),
+    {
+      stage: "layout",
+      line: "plan-pictures",
+      index: null,
+      total: null,
+    },
+  );
+  // An operation without a drafted line keeps the stage text.
+  assert.deepEqual(
+    stepOf(
+      { service: "story-planner", operation: "roster", targetIds: [] },
+      subjects,
+    ),
+    {
+      stage: "story",
+      line: null,
+      index: null,
+      total: null,
+    },
+  );
+  assert.deepEqual(
+    stepOf(
+      { service: "image-executor", operation: "generate", targetIds: ["a-p2"] },
+      subjects,
+    ),
+    {
+      stage: "images",
+      line: "picture",
+      index: 2,
+      total: 2,
+    },
+  );
+  assert.deepEqual(
+    stepOf(
+      { service: "image-executor", operation: "generate", targetIds: ["a-l1"] },
+      subjects,
+    ),
+    {
+      stage: "images",
+      line: "picture",
+      index: 2,
+      total: 2,
+    },
+  );
+  // A review shows inside its artifact's stage.
+  assert.deepEqual(
+    stepOf(
+      {
+        service: "quality-reviewer",
+        operation: "review",
+        targetIds: ["a-concept"],
+      },
+      subjects,
+    ),
+    {
+      stage: "story",
+      line: "check-concept",
+      index: null,
+      total: null,
+    },
+  );
+  assert.deepEqual(
+    stepOf(
+      { service: "quality-reviewer", operation: "review", targetIds: ["a-p1"] },
+      subjects,
+    ),
+    {
+      stage: "images",
+      line: "check-picture",
+      index: 1,
+      total: 2,
+    },
+  );
+  assert.equal(
+    stepOf(
+      {
+        service: "quality-reviewer",
+        operation: "review",
+        targetIds: ["missing"],
+      },
+      subjects,
+    ).line,
+    null,
+  );
+});
+
+test("the stage indicator never moves back within a Run", () => {
+  assert.equal(forwardStage(null, "r1", 1), 1);
+  assert.equal(forwardStage({ runId: "r1", stage: 2 }, "r1", 0), 2);
+  assert.equal(forwardStage({ runId: "r1", stage: 2 }, "r1", 3), 3);
+  assert.equal(forwardStage({ runId: "r1", stage: 2 }, "r1", -1), 2);
+  // A new Run starts from its own stage.
+  assert.equal(forwardStage({ runId: "r1", stage: 3 }, "r2", 0), 0);
+  assert.equal(forwardStage({ runId: "r1", stage: 3 }, "r2", -1), -1);
+});
+
+// From checkpoint 2b: a change whose read failed moves to the 2 s poll.
+test("a failed read after a change falls back to the 2 s poll", () => {
+  const state = { fallbackUntil: 0 };
+  assert.equal(afterRead(state, true, 5_000), state);
+  assert.deepEqual(afterRead(state, false, 5_000), {
+    fallbackUntil: 5_000 + FALLBACK_MS,
+  });
+});

@@ -326,19 +326,20 @@ are not rehearsed:
      gh workflow run "Check Unitale deployment" --ref _staging -f environment=staging
      ```
 
-  2. Replace the Manager copy's draft by hand through the console API (no repository script
-     does this): `GET`, then `POST /console/api/apps/{id}/workflows/draft`, with
-     `Authorization: Bearer <management key>` and `X-WORKSPACE-ID` (Dify answers 401
-     without it). Copy the draft's MCP and Workflow Tool bindings into the new graph and
-     send the previous draft `hash`. If `execution_ready` is no longer `"true"` afterwards,
-     restore it through `POST …/workflows/draft/environment-variables`. Read the draft back
-     and check that its graph matches the package. Don't publish it.
+  2. Replace the Manager copy's draft with `node scripts/dify/sync-draft.mjs`: without
+     flags it only previews; `--apply` replaces the draft, keeping the copy's MCP and
+     Workflow Tool bindings and `execution_ready`, and reads it back. It uses
+     `POST /console/api/apps/{id}/workflows/draft` with the management key and
+     `X-WORKSPACE-ID` (Dify answers 401 without it) and the previous draft `hash`.
+     Don't publish it. Manager package 0.4.0 needs the app release that adds
+     `booklet_exchange_v2`, and a Dify catalog refresh after it.
   3. Re-register and provision as in steps 3-4 of **Activating `execution_ready`** above.
 - **A Run ends with "Paused to stay within this run's step limit":** staging's Dify sets
   only `LOOP_NODE_MAX_COUNT=100` (read 2026-12-07). `WORKFLOW_MAX_EXECUTION_STEPS` and
   `WORKFLOW_MAX_EXECUTION_TIME` keep their defaults of 500 steps and 1,200 seconds. The
-  Manager loop therefore ends itself after 20 turns of at most 24 steps (code
-  `step_budget`), and everything is saved. The owner continues the booklet. Raising the
+  Manager loop therefore ends itself, and everything is saved: package 0.4.0 after 71
+  iterations of at most 7 steps, revision 29 after 20 turns of at most 24 (code
+  `step_budget`). The owner continues the booklet. Raising the
   limits changes the Dify host and needs separate approval.
 - **The book shows no effect of a Manager change:** the app runs the registered version,
   not the latest Dify publication. Compare the Run's workflow version in Dify with the
@@ -390,12 +391,36 @@ fresh environment or a new profile revision, type them into the form from the re
     "languages": [{ "tag": "en", "direction": "ltr" }]
   },
   "retryDefaults": { "paidLlm": 1, "paidImage": 0, "nonPaid": 2 },
+  "imageChecks": 2,
   "reviewer": { "id": "unitale-quality-default", "revision": 1 }
 }
 ```
 
-Update this block in the same change as any new profile revision, retry default or
-reviewer policy.
+Update this block in the same change as any new profile revision, retry default,
+image-check setting or reviewer policy.
+
+`imageChecks` (issue #64, D5) is 1 or 2 and optional; a policy without it, such as one
+provisioned before the field existed, runs one check. With 2, each new picture is
+reviewed together with its exact request in one Quality Reviewer call, and a failed
+request check discards the picture, at most twice per booklet, after which the booklet
+uses one check. Change it in Administration → Booklets → Image checks; a saved value
+applies to booklets created afterwards, and setting 1 is the switch back. Before the
+first two-check booklet on staging (stage 1 of the
+[responsiveness plan](features/booklet-generation/responsiveness-plan.md#5-release-stage-1-and-the-gono-go-stage-2)):
+
+- publish the reviewer's two branches with
+  `node scripts/dify/publish-specialists.mjs quality-reviewer`, which also re-saves its
+  workflow tool;
+- raise `maxImageCalls` on the staging Commerce package to today's value plus 2, the
+  discard cap, and give the new number in the stage 1 report.
+
+`retryDefaults.paidImage` is the number of extra attempts a picture gets after it
+fails. The product owner keeps it at 0 (2026-12-13), so a failed picture is not retried
+automatically. Change it in Administration → Booklets → retry defaults ("Paid image
+actions", 0 to 10); a saved value applies to booklets created afterwards. The same
+value decides whether a picture stopped for taking too long is retried (issue #64,
+[stopped steps](runs.md#stopped-steps)): at 0 the creator sees that the step cannot be
+tried again; at 1 it is retried once on Continue.
 
 Last provisioned on 2026-12-05 for Manager package 0.3.0 (#59): Preview and Provision
 passed with orchestrator revision 10, configuration revision 11, Manager workflow
@@ -416,7 +441,7 @@ const { MongoClient } = require("mongodb");
   const db = c.db(process.env.MONGODB_DATABASE || "unitale_staging");
   const rows = await db.collection("bookletWorkflowPolicies")
     .find({ profileId: "unitale-staging-acceptance", profileRevision: 1 },
-          { projection: { _id: 0, orchestratorId: 1, configurationRevision: 1, capacity: 1, retryDefaults: 1, reviewer: 1 } })
+          { projection: { _id: 0, orchestratorId: 1, configurationRevision: 1, capacity: 1, retryDefaults: 1, imageChecks: 1, reviewer: 1 } })
     .sort({ configurationRevision: -1 }).limit(1).toArray();
   console.log(JSON.stringify(rows[0], null, 2));
   await c.close();

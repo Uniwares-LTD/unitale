@@ -14,6 +14,7 @@ import {
   createFakeRunIndexes,
 } from "../../lib/server/booklets/call-origins";
 import { creativeFieldsSchema } from "../../lib/server/booklets/documents";
+import { createResponsivenessIndexes } from "../../lib/server/booklets/responsiveness";
 import { verifyIndexes } from "../../lib/server/migration-verifiers";
 async function indexes(db: Parameters<typeof createBookletIndexes>[0]) {
   await createBookletIndexes(db);
@@ -32,6 +33,7 @@ export const bookletsServerExtension = defineServerExtension({
     await createBookletV2Indexes(db);
     await createCallOriginIndexes(db);
     await createFakeRunIndexes(db);
+    await createResponsivenessIndexes(db);
   },
   domainAdapters: [bookletDomain, bookletDomainV2],
   mcpTools: [...bookletMcpTools, ...bookletMcpToolsV2],
@@ -95,6 +97,37 @@ export const bookletsServerExtension = defineServerExtension({
         },
       ]),
       run: createFakeRunIndexes,
+    },
+    {
+      id: "booklets:0007-responsiveness",
+      description:
+        "Add the 30-day responsiveness round collection indexes and a partial index of booklet tool records by production, without converting records.",
+      releasePhase: "before-release",
+      verify: verifyIndexes([
+        {
+          collection: "responsivenessRounds",
+          name: "responsiveness_rounds_30_days",
+          key: { createdAt: 1 },
+          expireAfterSeconds: 30 * 86400,
+        },
+        {
+          collection: "responsivenessRounds",
+          name: "responsiveness_rounds_pending",
+          key: { builtAt: 1, receivedAt: 1 },
+        },
+        {
+          collection: "responsivenessRounds",
+          name: "responsiveness_rounds_received",
+          key: { receivedAt: 1 },
+        },
+        {
+          collection: "runtimeLogs",
+          name: "runtime_production_time",
+          key: { productionId: 1, timestamp: 1 },
+          partialFilterExpression: { productionId: { $exists: true } },
+        },
+      ]),
+      run: createResponsivenessIndexes,
     },
   ],
 });
