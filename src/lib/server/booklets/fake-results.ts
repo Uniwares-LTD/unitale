@@ -163,6 +163,25 @@ function create(
       ? sample(en, ar)
       : sample(`${en} (${n + 1})`, `${ar} (${n + 1})`);
   };
+  // Stage 2a (2026-12-15): the real Manager rejects text that contradicts the
+  // book, and a Fake review never gives it findings to correct it with. So the
+  // text follows the request: the item's own idea and audience, else the
+  // selected concept, else the brief. Later steps reuse the concept's title.
+  const given = (key: string) => {
+    const value = item.input[key];
+    return typeof value === "string" && value.trim() ? value.trim() : null;
+  };
+  const concept = request.sources.find((s) => s.content.kind === "concept")
+    ?.content as Content<"concept"> | undefined;
+  const idea = clip(
+    given("idea") ??
+      given("premise") ??
+      (concept ? unmark(concept.premise) : null) ??
+      p.brief.idea,
+    200,
+  );
+  const audience = given("audience") ?? concept?.audience ?? p.brief.audience;
+  const title = concept?.title ?? sample(clip(idea, 60), clip(idea, 60));
   const selected = item.targetIds ?? (item.targetId ? [item.targetId] : []);
   const owners = p.subjects
     .filter((s) => s.artifacts.some((a) => work.targetIds.includes(a.id)))
@@ -228,12 +247,12 @@ function create(
       return [
         proposal({
           kind: "concept",
-          title: sample("The Little Lantern", "الفانوس الصغير"),
+          title,
           premise: sample(
-            "When the village lights go out, a small paper lantern leads its friends through the evening garden and back home, learning that a little light is enough to be brave.",
-            "عندما تنطفئ أضواء القرية، يقود فانوس ورقي صغير أصدقاءه عبر حديقة المساء إلى البيت، ويتعلم أن قليلًا من الضوء يكفي ليكون شجاعًا.",
+            `A short illustrated story: ${idea}`,
+            `قصة مصورة قصيرة: ${idea}`,
           ),
-          audience: p.brief.audience,
+          audience,
           tone: sample("Warm and gentle", "دافئ ولطيف"),
           constraints: [],
         }),
@@ -243,12 +262,15 @@ function create(
         proposal({
           kind: "outline",
           summary: sample(
-            "The lights go out, the friends set off together, face a dark bend in the path, and find their way home by the lantern's glow.",
-            "تنطفئ الأضواء، ينطلق الأصدقاء معًا، يواجهون منعطفًا مظلمًا، ثم يجدون طريقهم إلى البيت بضوء الفانوس.",
+            `${idea}: it begins, meets a small challenge and ends warmly.`,
+            `${idea}: تبدأ القصة، ثم تواجه تحديًا صغيرًا، وتنتهي نهاية دافئة.`,
           ),
           beats: fakeBeats.map(([beat, en, ar]) => ({
             id: `test-${beat}`,
-            summary: sample(en, ar),
+            summary:
+              beat === "start"
+                ? sample(`It begins: ${idea}`, `البداية: ${idea}`)
+                : sample(en, ar),
           })),
         }),
       ];
@@ -324,7 +346,7 @@ function create(
                       {
                         id: "test-title",
                         kind: "title",
-                        text: sample("The Little Lantern", "الفانوس الصغير"),
+                        text: title,
                       },
                     ],
                   },
@@ -336,7 +358,14 @@ function create(
                 {
                   id: `test-text-${page + 1}`,
                   kind: "narration",
-                  text: line(fakePages, page),
+                  text:
+                    // The first page of every eight names the story.
+                    page % fakePages.length === 0
+                      ? sample(
+                          `This is the story: ${idea}${page ? ` (${page + 1})` : ""}`,
+                          `هذه هي القصة: ${idea}${page ? ` (${page + 1})` : ""}`,
+                        )
+                      : line(fakePages, page),
                 },
               ],
             })),
@@ -392,8 +421,8 @@ function create(
                     "منظر واسع للمكان عند الغروب.",
                   )
                 : sample(
-                    "A style sample: the lantern in the evening garden.",
-                    "عينة للأسلوب: الفانوس في حديقة المساء.",
+                    "A style sample: the main character in their world.",
+                    "عينة للأسلوب: الشخصية الرئيسية في عالمها.",
                   ),
           requiredFeatures,
           style:
@@ -432,55 +461,27 @@ function create(
 }
 
 const fakeBeats = [
-  [
-    "start",
-    "The village lights go out and the friends feel unsure.",
-    "تنطفئ أضواء القرية ويشعر الأصدقاء بالحيرة.",
-  ],
+  ["start", "", ""],
   [
     "middle",
-    "They follow the lantern along the garden path and help each other.",
-    "يتبع الأصدقاء الفانوس على درب الحديقة ويساعد بعضهم بعضًا.",
+    "A small challenge appears, and they meet it together.",
+    "يظهر تحدٍّ صغير، فيواجهونه معًا.",
   ],
   [
     "end",
-    "The lantern's glow leads everyone safely home.",
-    "يقود ضوء الفانوس الجميع إلى البيت بأمان.",
+    "A warm ending shows what they learned.",
+    "نهاية دافئة تُظهر ما تعلّموه.",
   ],
 ] as const;
 const fakePages = [
-  [
-    "One evening, every light in the village went out.",
-    "في إحدى الأمسيات، انطفأت كل أضواء القرية.",
-  ],
-  [
-    "Only a small paper lantern was still glowing.",
-    "بقي فانوس ورقي صغير وحده يضيء.",
-  ],
-  [
-    '"Follow me," said the lantern, "we can go together."',
-    "قال الفانوس: «اتبعوني، يمكننا أن نمشي معًا».",
-  ],
-  [
-    "The friends walked past the sleepy sunflowers.",
-    "مشى الأصدقاء بجانب زهور عباد الشمس النائمة.",
-  ],
-  [
-    "At the dark bend, they held hands and kept going.",
-    "عند المنعطف المظلم، أمسكوا بأيدي بعضهم وتابعوا المسير.",
-  ],
-  [
-    "The lantern glowed a little brighter with every step.",
-    "كان الفانوس يضيء أكثر قليلًا مع كل خطوة.",
-  ],
-  [
-    "At last, they saw the warm windows of home.",
-    "وأخيرًا، رأوا نوافذ البيت الدافئة.",
-  ],
-  [
-    '"A little light is enough," they smiled, "when we share it."',
-    "ابتسموا وقالوا: «قليل من الضوء يكفي حين نتشاركه».",
-  ],
+  ["", ""],
+  ["It all began on an ordinary day.", "بدأ كل شيء في يوم عادي."],
+  ["Then something unexpected happened.", "ثم حدث شيء غير متوقع."],
+  ["They wondered what to do next.", "تساءلوا عمّا يفعلونه بعد ذلك."],
+  ["Together, they tried something new.", "جرّبوا معًا شيئًا جديدًا."],
+  ["It was harder than they thought.", "كان الأمر أصعب مما ظنّوا."],
+  ["But they kept going, step by step.", "لكنهم واصلوا، خطوة بعد خطوة."],
+  ["At last, everyone smiled.", "وأخيرًا، ابتسم الجميع."],
 ] as const;
 const fakeCast = [
   ["Nour", "نور"],
@@ -489,62 +490,57 @@ const fakeCast = [
   ["Omar", "عمر"],
 ] as const;
 const fakeCastText = [
+  ["The main character, curious and kind.", "الشخصية الرئيسية، فضولية ولطيفة."],
   [
-    "A curious girl who carries a small paper lantern.",
-    "فتاة فضولية تحمل فانوسًا ورقيًا صغيرًا.",
+    "A careful friend who notices every detail.",
+    "صديق حذر ينتبه لكل التفاصيل.",
   ],
-  [
-    "Her careful friend who notices every sound.",
-    "صديقها الحذر الذي ينتبه لكل صوت.",
-  ],
-  [
-    "A cheerful neighbour who loves to sing on the way.",
-    "جارة مرحة تحب الغناء في الطريق.",
-  ],
-  [
-    "A shy little brother who stays close to the light.",
-    "أخ صغير خجول يبقى قريبًا من الضوء.",
-  ],
+  ["A cheerful companion who loves to help.", "رفيق مرح يحب المساعدة."],
+  ["A shy younger friend who stays close.", "صديق أصغر خجول يبقى قريبًا."],
 ] as const;
 const fakePlaces = [
-  ["Evening garden", "حديقة المساء"],
-  ["Village path", "درب القرية"],
-  ["Old stone bridge", "الجسر الحجري القديم"],
+  ["The starting place", "مكان البداية"],
+  ["The path", "الدرب"],
+  ["The old bridge", "الجسر القديم"],
   ["Home", "البيت"],
 ] as const;
 const fakePlaceText = [
-  [
-    "A quiet garden with sunflowers and a winding path.",
-    "حديقة هادئة فيها عباد الشمس ودرب متعرج.",
-  ],
-  [
-    "A narrow path between low houses with dark windows.",
-    "درب ضيق بين بيوت منخفضة نوافذها مطفأة.",
-  ],
+  ["The place where the story begins.", "المكان الذي تبدأ فيه القصة."],
+  ["A winding path to somewhere new.", "درب متعرج إلى مكان جديد."],
   ["A small bridge over a gentle stream.", "جسر صغير فوق جدول هادئ."],
-  [
-    "A warm house with lit windows at the end of the path.",
-    "بيت دافئ بنوافذ مضيئة في نهاية الدرب.",
-  ],
+  ["Home, warm at the end of the day.", "البيت، دافئًا في نهاية اليوم."],
 ] as const;
 const fakeLayouts = [
   [
-    "Wide scene; the characters small on the left, the lantern glowing on the right.",
-    "مشهد واسع؛ الشخصيات صغيرة في جهة، والفانوس يضيء في الجهة الأخرى.",
+    "Wide scene; the characters small on the left, open space on the right.",
+    "مشهد واسع؛ الشخصيات صغيرة في جهة، ومساحة مفتوحة في الجهة الأخرى.",
   ],
   [
-    "Close-up of the lantern lighting the friends' faces.",
-    "لقطة قريبة للفانوس يضيء وجوه الأصدقاء.",
+    "Close-up of the main character's face.",
+    "لقطة قريبة لوجه الشخصية الرئيسية.",
   ],
   [
     "The path curving across the page, text in the open sky.",
     "الدرب يمتد عبر الصفحة، والنص في السماء المفتوحة.",
   ],
   [
-    "Warm home windows at the top; the friends walking toward them.",
-    "نوافذ البيت الدافئة في الأعلى، والأصدقاء يمشون نحوها.",
+    "Home at the top; the characters walking toward it.",
+    "البيت في الأعلى، والشخصيات تمشي نحوه.",
   ],
 ] as const;
+
+/** At most `max` characters, cut at a word where possible. */
+function clip(value: string, max: number) {
+  const flat = value.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return (space > max / 2 ? cut.slice(0, space) : cut) + "…";
+}
+/** Text without the test marker `sample` adds, so it is not marked twice. */
+function unmark(value: string) {
+  return value.replace(/^(TEST SAMPLE|نص تجريبي) [0-9a-f]{8}: /, "");
+}
 
 function paginate(request: Request, p: ProductionV2): Content<"book-layout"> {
   const limits = z
