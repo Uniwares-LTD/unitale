@@ -642,6 +642,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
         deps.materialize
           ? (session) => deps.materialize!(job!, execution, session)
           : undefined,
+        { clearFailure: true },
       );
       if (complete) {
         // The page learns of the end now, not after the trace pass.
@@ -683,6 +684,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
         deps.materialize
           ? (session) => deps.materialize!(job!, execution, session)
           : undefined,
+        { clearFailure: true },
       );
     } else
       await settleAiJob(
