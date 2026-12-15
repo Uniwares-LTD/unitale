@@ -472,6 +472,46 @@ export async function persistStageEvents(
   }
 }
 
+/**
+ * Writes the stage events a closing trace found after the job settled (#64,
+ * checkpoint 9 item 1): rows the stream never carries, such as a loop's. No lease
+ * fence: the job is terminal and each row is an insert-only upsert by its event ID,
+ * so a repeat or a concurrent writer changes nothing. Returns how many were new.
+ */
+export async function persistSettledStages(
+  db: Db,
+  job: Pick<AiJob, "_id" | "uid">,
+  events: { event: Extract<ProviderEvent, { type: "stage" }>; at: Date }[],
+) {
+  if (!events.length) return 0;
+  const current = await aiJobs(db).findOne(
+    { _id: job._id, uid: job.uid, status: { $in: [...terminal] } },
+    { projection: { run: 1, runId: 1 } },
+  );
+  if (!current?.run || !current.runId) return 0;
+  const result = await db
+    .collection<Document & { _id: string }>("runEvents")
+    .bulkWrite(
+      events.map(({ event, at }) => ({
+        updateOne: {
+          filter: { _id: stageEventId(job._id, event) },
+          update: {
+            $setOnInsert: {
+              uid: job.uid,
+              jobId: job._id,
+              logicalId: current.run!.logicalId,
+              event,
+              timestamp: at,
+            },
+          },
+          upsert: true,
+        },
+      })),
+      { ordered: false },
+    );
+  return result.upsertedCount;
+}
+
 /** Returns true when a node observation's outcome is recorded (see DomainAdapter). */
 export async function persistAiEvent(
   db: Db,

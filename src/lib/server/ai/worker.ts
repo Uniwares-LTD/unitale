@@ -14,6 +14,7 @@ import {
   decisionId,
   patchAiJob,
   persistAiEvent,
+  persistSettledStages,
   persistStageEvents,
   settleAiJob,
   stageEventId,
@@ -185,8 +186,12 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
   let skipped = 0;
   let observeMs = 0;
   let recordWrites: Promise<unknown> = Promise.resolve();
+  // This attempt's last stream report (each stream reports once; the last wins):
+  // decides whether the job settles before the closing trace pass (#64).
+  let lastStream: StreamAttempt | null = null;
   /** One `ai-stream-attempt` record per provider stream; never blocks the stream. */
   function report(attempt: StreamAttempt) {
+    lastStream = attempt;
     const record = runtimeRecord("ai-stream-attempt", {
       status: 200,
       requestId: crypto.randomUUID(),
@@ -499,6 +504,33 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       current,
     );
   }
+  /**
+   * The closing trace after an early settlement: only stage rows no attempt wrote.
+   * Node outcomes and usage came with the stream and were settled; a failure here
+   * loses at most a timeline row, never the Run's outcome.
+   */
+  async function settledTrace() {
+    try {
+      const stagesOnly = ((await deps.trace?.(job!)) ?? []).filter(
+        (event): event is Extract<ProviderEvent, { type: "stage" }> =>
+          event.type === "stage",
+      );
+      if (!stagesOnly.length) return;
+      await loadKnown();
+      const late = stagesOnly
+        .filter((event) => !replayed(event))
+        .map((event) => ({
+          event,
+          at: new Date(
+            (lastStageAt = Math.max(now().getTime(), lastStageAt + 1)),
+          ),
+        }));
+      if (await persistSettledStages(db, job!, late))
+        await deps.changed?.(job!);
+    } catch {
+      // Advisory: the Run already ended as recorded.
+    }
+  }
   async function finish(execution: ProviderExecution) {
     if (["running", "paused"].includes(execution.status)) {
       job = await patchAiJob(
@@ -548,8 +580,19 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       return;
     }
     if (job!.run && deps.terminalOutput) {
+      // A stream that reached the run's end, and either started the run or joined
+      // it while it still ran (its replay then holds every earlier node), carried
+      // every node and decision. The job settles at once and the trace only adds the
+      // stage rows streams never carry, such as a loop's (#64, checkpoint 9 item 1).
+      // Any other end, including a reconnect that may have received only a terminal
+      // snapshot, keeps the trace first: it may hold outcomes the stream missed.
+      const complete =
+        lastStream?.end === "finished" &&
+        (!lastStream.reconnect || lastStream.sawRunning);
       // Trace transport failure cannot invalidate already verified termination.
-      const trace = (await deps.trace?.(job!).catch(() => [])) ?? [];
+      const trace = complete
+        ? []
+        : ((await deps.trace?.(job!).catch(() => [])) ?? []);
       // Stages any attempt already recorded are skipped without a write (#64).
       if (trace.some((event) => event.type === "stage")) await loadKnown();
       // Skips only node executions whose outcome this attempt recorded.
@@ -592,6 +635,11 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
           ? (session) => deps.materialize!(job!, execution, session)
           : undefined,
       );
+      if (complete) {
+        // The page learns of the end now, not after the trace pass.
+        await deps.changed?.(job!).catch(() => undefined);
+        await settledTrace();
+      }
       return;
     }
     if (execution.status === "partial-succeeded") {

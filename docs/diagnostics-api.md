@@ -226,7 +226,8 @@ Each worker stream attempt writes an `ai-stream-attempt` runtime record with a
 - its duration, its events and when the first event arrived;
 - how many events an earlier attempt had already recorded (`skipped`);
 - the time spent recording events (`observeMs`);
-- the largest and last delay between Dify finishing a node and the event arriving (`maxNodeLagMs`, `lastNodeLagMs`).
+- the largest and last delay between Dify finishing a node and the event arriving (`maxNodeLagMs`, `lastNodeLagMs`);
+- whether a detail read during the stream showed the run still running or paused (`sawRunning`; absent on records before 2026-12-15).
 
 A long `observeMs` close to the silence points to a recording backlog. A short
 `observeMs` with a large node delay points to transport.

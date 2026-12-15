@@ -1848,9 +1848,15 @@ record, unchanged.
      - Acceptance fixture: a reconnect that replays a 700-stage snapshot (plus 350 usage
        records) and then finishes settles in under 2 s; the first attempt that wrote
        them took about 6 s.
-     - _Not changed:_ settlement still follows the closing pass. The pass can confirm
-       decisions and feed observed child nodes that settlement reads, so it was not
-       moved; its writes now cover only what is missing.
+     - Released to staging as `c708d55` (promotion #149).
+   - _Measured on staging, Run 4 (2026-12-15, revision 29):_
+     - **End:** Dify finished at 09:50:35 and the Run was recorded as ended at 09:50:40.9, about 5–6 s later. The app had the end node at 09:50:36.3.
+     - **Closing pass:** the remaining 4.1 s went to the closing trace pass, which settlement waited for. Its only new row was the `actions` loop. Loops reach the stream as `loop_*` events, which the adapter does not map to stages.
+     - **Live lag:** the median was under 1 s throughout; the worst was 8.1 s, around the answered question. There was no backlog at the end.
+   - _Built, third part (branch `task/64-settle-first`):_
+     - **Settlement first:** the attempt's last stream ended `finished` and either started the run or was a reconnect whose detail read saw the run still running (`sawRunning`). Its replay then holds every earlier node, so it carried every node and decision. The job settles at once, after the unconfirmed-decision check, and the page is told.
+     - **The trace afterwards:** the closing trace runs after settlement and writes only stage rows no attempt wrote, such as the loop's. Those writes are unfenced, insert-only upserts on a terminal job (`persistSettledStages`). Node outcomes and usage are left as the stream recorded them, and a failed trace changes nothing.
+     - **Any other end:** `run-ended`, `silent`, `closed`, a recovered terminal state, or a reconnect that saw only the ended run keeps the old order: trace first, then settle. A reconnect's terminal snapshot can leave out earlier nodes.
      - _Still to do:_ the staging measurement against the 5 s acceptance.
 2. **Remove the bookkeeping calls: register Manager 0.4.0** (the planned stage 2). One
    exchange per step replaces four tool nodes and five code nodes, and one decision may

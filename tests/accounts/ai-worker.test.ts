@@ -298,6 +298,195 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
       },
     );
 
+    /** A provider whose one stream reports `end` after a stage and an observation. */
+    const ending = (
+      runId: string,
+      end: StreamAttempt["end"],
+      { reconnect = false, sawRunning = false } = {},
+    ): WorkflowProvider => ({
+      async start(_input, observe, _signal, report) {
+        await observe({ type: "identity", runId, taskId });
+        await observe(stage("store", "running"));
+        await observe(stage("store", "succeeded"));
+        await observe(observation(runId, "child"));
+        report?.({
+          reconnect,
+          sawRunning,
+          end,
+          durationMs: 1,
+          events: 4,
+          firstEventMs: 0,
+          maxNodeLagMs: null,
+          lastNodeLagMs: null,
+        });
+        return { kind: "ok", value: execution(runId, "succeeded") };
+      },
+      retrieve: async () => {
+        throw new Error("Unexpected retrieve");
+      },
+      stop: async () => ({ kind: "ok", value: undefined }),
+    });
+
+    await t.test(
+      "a stream that reached the run's end settles first; the trace then adds only missing stage rows",
+      async () => {
+        const db = await fixture();
+        const saved = await createAiJob(db, actor, "settle", runRequest, start);
+        const runId = uuidOf(saved._id);
+        const order: string[] = [];
+        const observedNodes: string[] = [];
+        await processOneAiJob(db, {
+          ...base,
+          provider: () => ending(runId, "finished"),
+          observeNode: async (_job, node) => {
+            observedNodes.push(node.id);
+            return true;
+          },
+          changed: async () => {
+            order.push("changed");
+          },
+          trace: async (job) => {
+            const current = await aiJobs(db).findOne({ _id: job._id });
+            order.push(`trace:${current?.status}`);
+            return [
+              stage("store", "succeeded"),
+              stage("loop", "running"),
+              stage("loop", "succeeded"),
+              observation(runId, "late"),
+            ] as ProviderEvent[];
+          },
+          terminalOutput: async () => "succeeded",
+        });
+        // Settled before the trace was read; the page heard of it first.
+        assert.ok(order.indexOf("changed") < order.indexOf("trace:succeeded"));
+        assert.ok(order.includes("trace:succeeded"));
+        // Node outcomes after settlement are left alone.
+        assert.deepEqual(observedNodes, ["child"]);
+        const events = await db
+          .collection("runEvents")
+          .find({ jobId: saved._id, "event.type": "stage" })
+          .sort({ timestamp: 1 })
+          .toArray();
+        assert.deepEqual(
+          events.map((e) => `${e.event.id}:${e.event.status}`),
+          [
+            "store:running",
+            "store:succeeded",
+            "loop:running",
+            "loop:succeeded",
+          ],
+        );
+        assert.equal(
+          (await aiJobs(db).findOne({ _id: saved._id }))?.status,
+          "succeeded",
+        );
+      },
+    );
+
+    await t.test(
+      "a trace that fails after an early settlement leaves the Run as settled",
+      async () => {
+        const db = await fixture();
+        const saved = await createAiJob(
+          db,
+          actor,
+          "trace-x",
+          runRequest,
+          start,
+        );
+        const runId = uuidOf(saved._id);
+        assert.equal(
+          await processOneAiJob(db, {
+            ...base,
+            provider: () => ending(runId, "finished"),
+            observeNode: async () => true,
+            trace: async () => {
+              throw new Error("Trace unavailable");
+            },
+            terminalOutput: async () => "succeeded",
+          }),
+          true,
+        );
+        assert.equal(
+          (await aiJobs(db).findOne({ _id: saved._id }))?.status,
+          "succeeded",
+        );
+      },
+    );
+
+    for (const [label, sawRunning, early] of [
+      [
+        "a reconnect that joined the run while it ran settles first",
+        true,
+        true,
+      ],
+      [
+        "a reconnect that saw only the ended run traces before it settles",
+        false,
+        false,
+      ],
+    ] as const)
+      await t.test(label, async () => {
+        const db = await fixture();
+        const saved = await createAiJob(
+          db,
+          actor,
+          `re-${sawRunning}`,
+          runRequest,
+          start,
+        );
+        const runId = uuidOf(saved._id);
+        let traced: string | undefined;
+        await processOneAiJob(db, {
+          ...base,
+          provider: () =>
+            ending(runId, "finished", { reconnect: true, sawRunning }),
+          observeNode: async () => true,
+          trace: async (job) => {
+            traced = (await aiJobs(db).findOne({ _id: job._id }))?.status;
+            return [];
+          },
+          terminalOutput: async () => "succeeded",
+        });
+        assert.equal(traced === "succeeded", early);
+      });
+
+    await t.test(
+      "a stream that ended any other way still traces before it settles",
+      async () => {
+        const db = await fixture();
+        const saved = await createAiJob(
+          db,
+          actor,
+          "trace-1st",
+          runRequest,
+          start,
+        );
+        const runId = uuidOf(saved._id);
+        const observedNodes: string[] = [];
+        let traced: string | undefined;
+        await processOneAiJob(db, {
+          ...base,
+          provider: () => ending(runId, "run-ended"),
+          observeNode: async (_job, node) => {
+            observedNodes.push(node.id);
+            return true;
+          },
+          trace: async (job) => {
+            traced = (await aiJobs(db).findOne({ _id: job._id }))?.status;
+            return [observation(runId, "late")] as ProviderEvent[];
+          },
+          terminalOutput: async () => "succeeded",
+        });
+        assert.notEqual(traced, "succeeded");
+        assert.deepEqual(observedNodes, ["child", "late"]);
+        assert.equal(
+          (await aiJobs(db).findOne({ _id: saved._id }))?.status,
+          "succeeded",
+        );
+      },
+    );
+
     await t.test(
       "a followed run's replay of what an earlier attempt recorded costs no writes, and each attempt is logged",
       async () => {
@@ -338,6 +527,7 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
               for (const event of events(extra)) await observe(event);
               options?.report?.({
                 reconnect: true,
+                sawRunning: true,
                 end: status === "running" ? "closed" : "finished",
                 durationMs: 1,
                 events: 1,
@@ -428,11 +618,14 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
               );
               await new Promise<void>((resolve) => {
                 const timer = setTimeout(resolve, 5000);
-                signal?.addEventListener("abort", () => {
+                const end = () => {
                   aborted = true;
                   clearTimeout(timer);
                   resolve();
-                });
+                };
+                // The watch can act before this listener is added.
+                if (signal?.aborted) end();
+                else signal?.addEventListener("abort", end);
               });
               return { kind: "unknown", failure: "transport" };
             },
@@ -485,11 +678,14 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
               );
               await new Promise<void>((resolve) => {
                 const timer = setTimeout(resolve, 5000);
-                signal?.addEventListener("abort", () => {
+                const end = () => {
                   aborted = true;
                   clearTimeout(timer);
                   resolve();
-                });
+                };
+                // The watch can act before this listener is added.
+                if (signal?.aborted) end();
+                else signal?.addEventListener("abort", end);
               });
               return { kind: "unknown", failure: "transport" };
             },
@@ -552,10 +748,12 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
               await observe({ type: "identity", runId, taskId });
               await new Promise<void>((resolve) => {
                 const timer = setTimeout(resolve, 5000);
-                signal?.addEventListener("abort", () => {
+                const end = () => {
                   clearTimeout(timer);
                   resolve();
-                });
+                };
+                if (signal?.aborted) end();
+                else signal?.addEventListener("abort", end);
               });
               return { kind: "unknown", failure: "transport" };
             },
