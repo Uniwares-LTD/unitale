@@ -107,6 +107,21 @@ async (page) => {
     await main.getByText(c.starting, { exact: true }).first().waitFor({ state: "detached", timeout: 15000 });
     await page.unroute(command);
     await page.keyboard.press("Escape");
+    // The Manager's own pause: the general message, its reason under it and Continue
+    // (owner decision 2026-12-15). The reason is model text in the book's language.
+    const reason = locale === "ar"
+      ? "وجدت المراجعة عدم تطابق في العنوان لا يمكنني تصحيحه الآن."
+      : "The review found a title mismatch I cannot correct yet.";
+    patch = () => ({ working: false, activity: null, turns: [], step: null, pause: "general", pauseReason: reason, state: "in-progress", completed: false, charge: null });
+    await page.goto(conversation);
+    const said = main.getByText(reason, { exact: true }).first();
+    await said.waitFor({ timeout: 30000 });
+    require(await said.getAttribute("dir") === "auto", `${locale}: the reason is not dir=auto`);
+    require(await page.getByRole("button", { name: c.continue, exact: true }).count() === 1, `${locale}: Continue missing after a Manager pause`);
+    await capture("390-manager-pause");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await capture("desktop-manager-pause");
+    await page.setViewportSize({ width: 390, height: 844 });
     // A step that cannot be tried again offers no Continue.
     patch = () => ({ working: false, activity: null, turns: [], step: null, pause: "step-cannot-retry", state: "in-progress", completed: false, charge: null });
     await page.goto(conversation);
