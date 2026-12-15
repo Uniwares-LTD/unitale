@@ -207,7 +207,18 @@ export function createDifyRequest(
  * detail and ends the stream when the run has ended. A fresh stream (a new run) is
  * read to its end as before. Tests shorten both.
  */
-export const streamTiming = { reconnectIdleMs: 5000, finishedIdleMs: 2000 };
+export const streamTiming = {
+  reconnectIdleMs: 5000,
+  finishedIdleMs: 2000,
+  /**
+   * While a stream follows a known run, its detail is read this often, whether or
+   * not events arrive (#64, checkpoint 9 item 1): a stream that keeps delivering
+   * late or replayed events no longer hides that the run has ended.
+   */
+  statusCheckMs: 5000,
+  /** After the detail shows the run ended, events still arriving are read this long. */
+  endedDrainMs: 10_000,
+};
 
 /** The form tokens a `workflow_paused` event names. */
 function pauseTokens(data: unknown) {
@@ -367,13 +378,30 @@ export function createDifyWorkflow(
       });
       let pending: Promise<IteratorResult<unknown>> | undefined;
       const idle = Symbol("idle");
+      // The run's detail showed it ended while events were still arriving: read
+      // them until `until` or a short silence, then end with that detail (#64).
+      let ended:
+        | { state: Awaited<ReturnType<typeof detail>>; until: number }
+        | undefined;
+      let statusAt = performance.now();
+      async function ran() {
+        statusAt = performance.now();
+        const state = await detail().catch(() => null);
+        return state?.kind === "ok" &&
+          !["running", "paused"].includes(state.value.status)
+          ? state
+          : null;
+      }
       async function next() {
         pending ??= events.next();
-        const wait = finished
-          ? streamTiming.finishedIdleMs
-          : reconnectRunId
-            ? streamTiming.reconnectIdleMs
-            : null;
+        const wait =
+          finished || ended
+            ? streamTiming.finishedIdleMs
+            : reconnectRunId
+              ? streamTiming.reconnectIdleMs
+              : runId
+                ? streamTiming.statusCheckMs
+                : null;
         if (wait === null) {
           const result = await pending;
           pending = undefined;
@@ -391,16 +419,29 @@ export function createDifyWorkflow(
       }
       try {
         for (;;) {
+          // A followed run is checked every statusCheckMs even while events keep
+          // arriving, so late or replayed events cannot hold its end back (#64).
+          if (
+            !finished &&
+            !ended &&
+            runId &&
+            performance.now() - statusAt >= streamTiming.statusCheckMs
+          ) {
+            const state = await ran();
+            if (state)
+              ended = {
+                state,
+                until: performance.now() + streamTiming.endedDrainMs,
+              };
+          }
+          if (ended && performance.now() >= ended.until) return ended.state;
           const step = await next();
           if (step === idle) {
             if (finished) return { kind: "ok", value: finished };
-            // A silent reconnected stream: end it if the run has ended.
-            const state = await detail().catch(() => null);
-            if (
-              state?.kind === "ok" &&
-              !["running", "paused"].includes(state.value.status)
-            )
-              return state;
+            if (ended) return ended.state;
+            // A silent stream: end it if the run has ended.
+            const state = await ran();
+            if (state) return state;
             continue;
           }
           if (step.done) break;
@@ -465,11 +506,7 @@ export function createDifyWorkflow(
               node: nodeObservation(runId, envelope.data),
             });
           }
-          if (
-            nodeObservations &&
-            envelope.event === "node_started" &&
-            runId
-          ) {
+          if (nodeObservations && envelope.event === "node_started" && runId) {
             // A specialist step's start, so the worker can time it (#64,
             // checkpoint 7). Only `child-*` nodes; an unreadable start is skipped.
             const started = z
@@ -626,6 +663,7 @@ export function createDifyWorkflow(
           }
         }
         if (finished) return { kind: "ok", value: finished };
+        if (ended) return ended.state;
         if (reconnectRunId && runId) {
           const state = await detail();
           // The run still shows the pause this stream skipped as answered: Dify has
@@ -643,6 +681,7 @@ export function createDifyWorkflow(
       } catch (error) {
         if (persistenceFailed) throw error;
         if (finished) return { kind: "ok", value: finished };
+        if (ended) return ended.state;
         return {
           kind: "unknown",
           failure:

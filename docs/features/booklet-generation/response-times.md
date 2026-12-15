@@ -2,8 +2,7 @@
 
 Status for #64:
 
-- **Accepted** by the product owner on 2026-12-11: the interaction targets, decisions
-  D1-D20, requirements R1-R10 and the [strengthenings](#strengthenings-accepted),
+- **Accepted** by the product owner on 2026-12-11: the interaction targets, decisions D1-D20 (D21 to D23 on 2026-12-14), requirements R1-R10 and the [strengthenings](#strengthenings-accepted),
   including S1-S13. D13-D20 and the strengthenings come from a review from four points
   of view (creator experience, Dify feasibility, app integrity, measurement and
   operations); D17 relaxes rows 2-4 of the targets.
@@ -14,7 +13,7 @@ Status for #64:
 - **Accepted** by the product owner on 2026-12-13, after the [loop probe](#loop-probe-2026-12-12):
   a conversation round that answers a question inside an active Run is judged against
   about 5.4 s typical. Its worst time is reported but is not a target, because Dify's
-  resume of the paused Run sets it. The Manager keeps MCP tool nodes (D17 unchanged).
+  resume of the paused Run sets it. The Manager keeps MCP tool nodes (D17; a measurement is planned, 2026-12-14).
 - **Decided** by the product owner on 2026-12-13: the targets are goals, and no running
   booklet action is stopped for passing one. Only the guards against stuck work stop a
   Run: D19's two step limits, kept at 5 and 3 minutes and changeable in Administration,
@@ -73,7 +72,8 @@ choice, app calls, Dify code nodes, transport and the AI worker.
 
 ## Decisions (accepted)
 
-Made by the product owner in the #64 session on 2026-12-11.
+Made by the product owner in the #64 session on 2026-12-11; D21 to D23 on 2026-12-14,
+after the stage 1 Runs.
 
 - **D1. The Manager stays a Dify workflow,** for flexibility. Moving its loop into the
   app is out of scope.
@@ -140,7 +140,8 @@ Made by the product owner on 2026-12-11, after the review:
   package change; choosing between them afterwards needs none, as D10 asks. This widens
   D10 and R8 to all Manager decisions, chosen from the two nodes.
 - **D17. The Manager keeps MCP tool nodes for now,** and targets rows 2-4 were relaxed to
-  match. The recorded alternative: HTTP request nodes are about 0.5 s faster per app
+  match. A measurement is planned (owner, 2026-12-14
+  [checkpoint 9](responsiveness-plan.md#9-remove-then-slim-owner-review-2026-12-14) item 11); D17 stands until then. The recorded alternative: HTTP request nodes are about 0.5 s faster per app
   call and would bring the typical times to 2.7 s, model time + 3.8 s and model time +
   4.4 s. Registration refuses a Manager that passes the Run capability outside the app's
   private tools, and one whose secret variable is unset ([MCP guidance](../../mcp.md)),
@@ -172,6 +173,22 @@ Made by the product owner on 2026-12-11, after the review:
   Cara's steps; today the AI worker handles one job per cycle, so she would queue behind
   them. How many booklets an environment can serve at once is a separate capacity limit,
   set by worker count, Dify workers and provider rate limits.
+- **D21. A small overshoot of a booklet's cost limit is accepted for speed** (owner,
+  2026-12-14). Limits are checked against counters kept on the production, not by
+  aggregating usage records inside each call. Step and picture-call counters change in
+  the same write as the work they count, so those limits stay exact. A call's cost is known only after its reply, so the cost limit may be passed by that booklet's calls in flight when it is read. Settlement and the purchase, credit and entitlement contracts are unchanged. An overshoot does not change what the creator pays.
+- **D22. The Manager alone decides what to ask, when and in which order** (owner,
+  2026-12-14). The app holds no questioning policy: it neither collects answers ahead of
+  the Manager (for example the audience on the start form) nor names the questions due.
+  The audience may come from the first message, from later context, or not be asked at
+  all, and a change to that order is a Manager package change, never an app change. See
+  [PRD R05](prd.md#r05--orchestration-and-human-decisions) and the
+  [authoring rules](workflow-package/README.md#authoring-rules-from-staging-acceptance).
+- **D23. A suspension or cancellation does not stop a Run at once** (owner, 2026-12-14).
+  The book need not stop mid-turn. The change sets a flag on the production; the next
+  exchange reads the production anyway, or writes it under a condition, and stops the
+  Run there. No turn checks the account or the credits. The Run capability's expiry
+  still holds, and the purchase, credit and entitlement contracts are unchanged.
 
 ## Requirements (accepted)
 

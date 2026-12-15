@@ -44,6 +44,9 @@ export type AiWorkerDependencies = {
     node: ProviderNodeObservation,
     session: ClientSession,
   ) => Promise<boolean | void>;
+  // False for a node observeNode cannot record anything for: the worker skips it
+  // without a transaction (#64, checkpoint 9 item 1). Absent: every node is observed.
+  observesNode?: (job: AiJob, node: ProviderNodeObservation) => boolean;
   // Stores a decision's form as soon as its question arrives (#64). A failure is
   // ignored: submitting a reply fetches the form instead.
   storeForm?: (job: AiJob, decisionId: string, form: unknown) => Promise<void>;
@@ -191,6 +194,15 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       else stageTimer ??= setTimeout(() => void writeStages(), STAGE_BATCH_MS);
       return;
     }
+    if (
+      event.type === "node-observation" &&
+      deps.observesNode &&
+      !deps.observesNode(job!, event.node)
+    ) {
+      // Nothing to record: no transaction, live or in the closing trace.
+      recorded.add(nodeKey(event.node));
+      return;
+    }
     await flushStages();
     // Every event takes a later time than the one before it, also right after a
     // batch of stages, so history keeps the order the events arrived in.
@@ -210,16 +222,14 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       try {
         // Internal waits the app answers itself need no form.
         if (
-          await db
-            .collection<{ _id: string }>("runDecisions")
-            .findOne(
-              {
-                _id: id,
-                applicationWait: { $ne: true },
-                form: { $exists: false },
-              },
-              { projection: { _id: 1 } },
-            )
+          await db.collection<{ _id: string }>("runDecisions").findOne(
+            {
+              _id: id,
+              applicationWait: { $ne: true },
+              form: { $exists: false },
+            },
+            { projection: { _id: 1 } },
+          )
         )
           await deps.storeForm(
             job!,

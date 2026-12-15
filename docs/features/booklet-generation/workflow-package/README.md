@@ -169,6 +169,15 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   public input (#51). Intent and the brief come from `booklet_context_v2` and the
   production document. The test "the Manager registers with no browser inputs" in
   `tests/accounts/booklet-mcp.test.ts` checks this.
+- **Questioning policy lives in the package, never in the app** (D22). What the
+  Manager asks, when and in which order (the audience included) is decided by the
+  prompt and the package alone. Don't add a start-form field, an app-side marker or an
+  app check that names a question due. Known exception to retire: the app writes
+  `audienceNotStated` ("Not stated yet; ask the owner.") into every new brief
+  (`src/lib/server/booklets/application.ts`), and the decide prompt matches that text;
+  replacing it needs the owner's approval of the prompt change
+  ([checkpoint 9](../responsiveness-plan.md#9-remove-then-slim-owner-review-2026-12-14),
+  question 3).
 - **Every offered action must make observable progress.** The Manager looped between
   `read_document` and `lease`. `lease` never holds anything and always returns
   `leaseHeld: false`, which the model read as a lease it still needed (#53). Don't offer
