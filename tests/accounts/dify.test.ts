@@ -8,7 +8,10 @@ import {
   streamTiming,
 } from "../../src/lib/server/ai/dify";
 import { readSse } from "../../src/lib/server/ai/sse";
-import type { ProviderEvent } from "../../src/lib/server/ai/types";
+import type {
+  ProviderEvent,
+  StreamAttempt,
+} from "../../src/lib/server/ai/types";
 
 const runId = "00000000-0000-4000-8000-000000000001";
 const taskId = "00000000-0000-4000-8000-000000000002";
@@ -1112,6 +1115,95 @@ test("a stream whose run still runs keeps reading past the status check", async 
     assert.equal(outcome.kind, "ok");
     if (outcome.kind === "ok") assert.equal(outcome.value.status, "succeeded");
     assert.ok(observed.some((event) => event.type === "execution"));
+  } finally {
+    Object.assign(streamTiming, timing);
+  }
+});
+
+test("a new run's stream waits for its identity only so long, and reports why it ended", async () => {
+  const timing = { ...streamTiming };
+  streamTiming.identityMs = 50;
+  try {
+    const reports: StreamAttempt[] = [];
+    const startedAt = performance.now();
+    const outcome = await createDifyWorkflow(
+      live,
+      live.bindings[0],
+      // Like fetch, an aborted request errors its body.
+      async (_url, init) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              init?.signal?.addEventListener("abort", () =>
+                controller.error(new DOMException("Aborted", "AbortError")),
+              );
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    ).start(
+      input,
+      async () => undefined,
+      undefined,
+      (attempt) => reports.push(attempt),
+    );
+    assert.ok(performance.now() - startedAt < 2000);
+    assert.deepEqual(outcome, { kind: "unknown", failure: "timeout" });
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].end, "identity-timeout");
+    assert.equal(reports[0].reconnect, false);
+    assert.equal(reports[0].events, 0);
+  } finally {
+    Object.assign(streamTiming, timing);
+  }
+});
+
+test("a stream attempt reports its events and how late Dify's finished nodes arrived", async () => {
+  const reports: StreamAttempt[] = [];
+  const finishedAt = Math.floor(Date.now() / 1000) - 3;
+  const outcome = await createDifyWorkflow(live, live.bindings[0], async () =>
+    sse(
+      started,
+      envelope("node_finished", {
+        id: "00000000-0000-4000-8000-000000000021",
+        node_id: "store",
+        title: "Store",
+        status: "succeeded",
+        elapsed_time: 0.1,
+        finished_at: finishedAt,
+      }),
+      envelope("workflow_finished", detail),
+    ),
+  ).start(
+    input,
+    async () => undefined,
+    undefined,
+    (attempt) => reports.push(attempt),
+  );
+  assert.equal(outcome.kind, "ok");
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].end, "finished");
+  assert.equal(reports[0].events, 3);
+  assert.notEqual(reports[0].firstEventMs, null);
+  assert.ok(reports[0].maxNodeLagMs! >= 2000);
+  assert.equal(reports[0].lastNodeLagMs, reports[0].maxNodeLagMs);
+});
+
+test("a silent reconnected stream ends at a pause the run waits at", async () => {
+  const timing = { ...streamTiming };
+  streamTiming.reconnectIdleMs = 30;
+  try {
+    const reports: StreamAttempt[] = [];
+    const outcome = await reconnecting(
+      () => silent(started, node("node_finished", "store-2")),
+      "paused",
+    ).stream!(runId, input.user, async () => undefined, undefined, {
+      report: (attempt) => reports.push(attempt),
+    });
+    assert.equal(outcome.kind, "ok");
+    if (outcome.kind === "ok") assert.equal(outcome.value.status, "paused");
+    assert.equal(reports[0].end, "paused");
+    assert.equal(reports[0].reconnect, true);
   } finally {
     Object.assign(streamTiming, timing);
   }

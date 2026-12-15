@@ -1827,9 +1827,30 @@ record, unchanged.
      (`observesNode`); booklet v2 observes only `decide`, `decide-strong` and the
      `child-<service>` tool nodes, so every other node execution, live, replayed or in
      the closing pass, costs no transaction. Usage events still reach the step limits.
-     _Not built yet:_ the per-attempt stream log and the cause test, removing the 120 s
-     total deadline, recording the end before the closing pass, and the acceptance
-     fixture and staging measurement.
+     Released to staging as `52095af`.
+   - _Measured on staging, Run 3 (2026-12-15, revision 29):_ the end was recorded 21 s
+     after Dify's `finished_at` (08:29:40 → 08:30:01), against 136–164 s before.
+     Nodes were recorded within about 1.5 s until 08:28:53. Then the stream ended at its
+     120 s deadline, and the reconnect at 08:29:00 recorded no new node before Dify
+     finished. The closing pass then wrote the last 69 nodes in one batch.
+   - _Built, second part (branch `task/64-end-delay-2`):_
+     - A followed stream has no total deadline. Only the wait for Dify's response and for
+       a new run's identity is bounded (120 s). A silent stream whose run waits at a
+       pause ends as paused.
+     - The worker renews the job's lease every 30 s while it holds a stream, and ends
+       the stream if a renewal fails.
+     - A reconnect reads once what the job already holds, then skips replayed stages
+       and usage without a write. The closing pass skips recorded stages the same way.
+     - Each attempt writes an `ai-stream-attempt` runtime record: reconnect, end
+       reason, events, skipped, recording time and node delay. This tells backlog
+       from transport.
+     - Acceptance fixture: a reconnect that replays a 700-stage snapshot (plus 350 usage
+       records) and then finishes settles in under 2 s; the first attempt that wrote
+       them took about 6 s.
+     - _Not changed:_ settlement still follows the closing pass. The pass can confirm
+       decisions and feed observed child nodes that settlement reads, so it was not
+       moved; its writes now cover only what is missing.
+     - _Still to do:_ the staging measurement against the 5 s acceptance.
 2. **Remove the bookkeeping calls: register Manager 0.4.0** (the planned stage 2). One
    exchange per step replaces four tool nodes and five code nodes, and one decision may
    carry several actions. Estimate: about 5–7 s saved per step.

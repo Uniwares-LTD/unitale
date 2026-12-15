@@ -12,7 +12,9 @@ import type {
   ProviderFailure,
   ProviderNodeObservation,
   ProviderOutcome,
+  StreamAttempt,
   UsageObservation,
+  WorkflowInput,
   WorkflowProvider,
 } from "./types";
 
@@ -179,8 +181,15 @@ export function createDifyRequest(
   binding: Binding,
   fetcher: typeof fetch = fetch,
 ) {
-  return (path: string, body: unknown | undefined, signal?: AbortSignal) => {
-    const deadline = AbortSignal.timeout(body === undefined ? 30_000 : 120_000);
+  /** `deadlineMs` null: no total deadline; the caller bounds the call itself. */
+  return (
+    path: string,
+    body: unknown | undefined,
+    signal?: AbortSignal,
+    deadlineMs: number | null = body === undefined ? 30_000 : 120_000,
+  ) => {
+    const deadline =
+      deadlineMs === null ? undefined : AbortSignal.timeout(deadlineMs);
     const multipart = body instanceof FormData;
     return fetcher(`${config.baseUrl}${path}`, {
       method: body === undefined ? "GET" : "POST",
@@ -193,7 +202,10 @@ export function createDifyRequest(
       ...(body === undefined
         ? {}
         : { body: multipart ? body : JSON.stringify(body) }),
-      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      signal:
+        signal && deadline
+          ? AbortSignal.any([signal, deadline])
+          : (signal ?? deadline),
       redirect: "error",
       cache: "no-store",
     });
@@ -218,6 +230,11 @@ export const streamTiming = {
   statusCheckMs: 5000,
   /** After the detail shows the run ended, events still arriving are read this long. */
   endedDrainMs: 10_000,
+  /**
+   * The only bound on a stream's length: how long it may wait for Dify's response,
+   * and for a new run's identity. Once the run is known the stream has no deadline.
+   */
+  identityMs: 120_000,
 };
 
 /** The form tokens a `workflow_paused` event names. */
@@ -258,6 +275,455 @@ export function createDifyWorkflow(
       throw new Error("AI execution identity mismatch.");
     return result;
   }
+  async function attempt(
+    input: WorkflowInput,
+    observe: (event: ProviderEvent) => Promise<void>,
+    callerSignal: AbortSignal | undefined,
+    stats: StreamAttempt,
+  ): Promise<ProviderOutcome<ProviderExecution>> {
+    // Ends the read early on an idle stop without aborting the caller's signal.
+    const local = new AbortController();
+    const signal = callerSignal
+      ? AbortSignal.any([callerSignal, local.signal])
+      : local.signal;
+    const began = performance.now();
+    const end = <T>(reason: StreamAttempt["end"], value: T) => {
+      stats.end = reason;
+      return value;
+    };
+    // A stream has no total deadline (#64, checkpoint 9 item 1): it ends on the run's
+    // end, a pause or a silence. Only waiting for the response, and for a new run's
+    // identity, is bounded.
+    let identityTimedOut = false;
+    let identityTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(
+      () => {
+        identityTimedOut = true;
+        local.abort();
+      },
+      streamTiming.identityMs,
+    );
+    const identityKnown = () => {
+      clearTimeout(identityTimer);
+      identityTimer = undefined;
+    };
+    let response: Response;
+    try {
+      response = await request(
+        binding.workflowId
+          ? `/workflows/${binding.workflowId}/run`
+          : "/workflows/run",
+        {
+          inputs: input.inputs,
+          user: input.user,
+          response_mode: "streaming",
+        },
+        signal,
+        null,
+      );
+    } catch (error) {
+      identityKnown();
+      return identityTimedOut
+        ? end("identity-timeout", { kind: "unknown", failure: "timeout" })
+        : { kind: "unknown", failure: failure(error) };
+    }
+    if (reconnectRunId) identityKnown();
+    if (!response.ok) identityKnown();
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return httpFailure(response, true);
+    }
+    if (
+      !response.body ||
+      !response.headers.get("content-type")?.includes("text/event-stream")
+    ) {
+      identityKnown();
+      await response.body?.cancel().catch(() => undefined);
+      return { kind: "unknown", failure: "invalid-response" };
+    }
+    let runId: string | undefined = reconnectRunId;
+    let taskId: string | undefined;
+    let persistenceFailed = false;
+    let finished: ProviderExecution | undefined;
+    // A form this stream reported as new, and a repeated pause it skipped.
+    let openForm = false;
+    let skippedPause = false;
+    async function emit(event: ProviderEvent) {
+      try {
+        await observe(event);
+      } catch (error) {
+        persistenceFailed = true;
+        throw error;
+      }
+    }
+    const isAnswered = async (token: string) =>
+      !!reconnectRunId && !!answered && (await answered(token));
+    async function detail() {
+      const reply = await request(
+        `/workflows/run/${runId}`,
+        undefined,
+        callerSignal,
+      );
+      if (!reply.ok) {
+        await reply.body?.cancel().catch(() => undefined);
+        return httpFailure(reply, false);
+      }
+      return {
+        kind: "ok" as const,
+        value: checked(await readJson(reply), runId),
+      };
+    }
+    const events = readSse(response.body, {
+      totalBytes: 32 * 1024 * 1024,
+      frameBytes: 16 * 1024 * 1024,
+    });
+    let pending: Promise<IteratorResult<unknown>> | undefined;
+    const idle = Symbol("idle");
+    // The run's detail showed it ended while events were still arriving: read
+    // them until `until` or a short silence, then end with that detail (#64).
+    let ended:
+      { state: Awaited<ReturnType<typeof detail>>; until: number } | undefined;
+    let statusAt = performance.now();
+    async function status() {
+      statusAt = performance.now();
+      return await detail().catch(() => null);
+    }
+    async function ran() {
+      const state = await status();
+      return state?.kind === "ok" &&
+        !["running", "paused"].includes(state.value.status)
+        ? state
+        : null;
+    }
+    /** A reconnect's pause it skipped as answered, which Dify has not resumed yet. */
+    function closing(state: Awaited<ReturnType<typeof detail>>) {
+      return state.kind === "ok" &&
+        state.value.status === "paused" &&
+        skippedPause &&
+        !openForm
+        ? {
+            kind: "ok" as const,
+            value: { ...state.value, status: "running" as const },
+          }
+        : state;
+    }
+    async function next() {
+      pending ??= events.next();
+      const wait =
+        finished || ended
+          ? streamTiming.finishedIdleMs
+          : reconnectRunId
+            ? streamTiming.reconnectIdleMs
+            : runId
+              ? streamTiming.statusCheckMs
+              : null;
+      if (wait === null) {
+        const result = await pending;
+        pending = undefined;
+        return result;
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const result = await Promise.race([
+        pending,
+        new Promise<typeof idle>((resolve) => {
+          timer = setTimeout(() => resolve(idle), wait);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (result !== idle) pending = undefined;
+      return result;
+    }
+    try {
+      for (;;) {
+        // A followed run is checked every statusCheckMs even while events keep
+        // arriving, so late or replayed events cannot hold its end back (#64).
+        if (
+          !finished &&
+          !ended &&
+          runId &&
+          performance.now() - statusAt >= streamTiming.statusCheckMs
+        ) {
+          const state = await ran();
+          if (state)
+            ended = {
+              state,
+              until: performance.now() + streamTiming.endedDrainMs,
+            };
+        }
+        if (ended && performance.now() >= ended.until)
+          return end("run-ended", ended.state);
+        const step = await next();
+        if (step === idle) {
+          if (finished) return end("finished", { kind: "ok", value: finished });
+          if (ended) return end("run-ended", ended.state);
+          // A silent stream: end it if the run has ended or waits at a pause.
+          const state = await status();
+          if (
+            state?.kind === "ok" &&
+            !["running", "paused"].includes(state.value.status)
+          )
+            return end("run-ended", state);
+          if (state?.kind === "ok" && state.value.status === "paused")
+            return end("paused", closing(state));
+          continue;
+        }
+        if (step.done) break;
+        stats.events++;
+        stats.firstEventMs ??= Math.round(performance.now() - began);
+        const raw = step.value;
+        const envelope = z
+          .object({
+            event: z.string(),
+            // Dify sends null identities on errors raised before a run exists.
+            workflow_run_id: id.nullish(),
+            task_id: id.nullish(),
+            data: z.unknown().optional(),
+          })
+          .parse(raw);
+        if (envelope.workflow_run_id) {
+          if (runId && runId !== envelope.workflow_run_id)
+            throw new Error("Run changed.");
+          if (taskId && envelope.task_id && taskId !== envelope.task_id)
+            throw new Error("Task changed.");
+          if (!runId && envelope.task_id) {
+            identityKnown();
+            runId = envelope.workflow_run_id;
+            taskId = envelope.task_id;
+            await emit({ type: "identity", runId, taskId });
+          }
+        }
+        if (
+          nodeObservations &&
+          !reconnectRunId &&
+          envelope.event === "workflow_started"
+        ) {
+          // Persist the actual publication before opt-in node observers run.
+          // Legacy events may omit it; never substitute the configured identity.
+          const started = z
+            .object({ id, workflow_id: id })
+            .safeParse(envelope.data);
+          if (started.success) {
+            await emit({
+              type: "execution",
+              execution: checked(
+                { ...started.data, status: "running", outputs: null },
+                runId,
+              ),
+            });
+          }
+        }
+        if (envelope.event === "error") {
+          // Before any run identity, Dify's status is a refusal like an HTTP reply.
+          // An error that names a run is never a refusal: that run must be reconciled.
+          const refused = z
+            .object({ status: z.number().int().min(400).max(599) })
+            .safeParse(raw);
+          return end(
+            "error",
+            !runId && !envelope.workflow_run_id && refused.success
+              ? httpFailure(new Response(null, refused.data), true)
+              : { kind: "unknown", failure: "unavailable" },
+          );
+        }
+        if (
+          nodeObservations &&
+          ["node_finished", "node_retry"].includes(envelope.event)
+        ) {
+          if (!runId) throw new Error("Missing observation identity.");
+          await emit({
+            type: "node-observation",
+            node: nodeObservation(runId, envelope.data),
+          });
+        }
+        if (nodeObservations && envelope.event === "node_started" && runId) {
+          // A specialist step's start, so the worker can time it (#64,
+          // checkpoint 7). Only `child-*` nodes; an unreadable start is skipped.
+          const started = z
+            .object({ node_id: z.string().startsWith("child-") })
+            .passthrough()
+            .safeParse(envelope.data);
+          let node: ProviderNodeObservation | null = null;
+          if (started.success)
+            try {
+              node = nodeObservation(runId, {
+                ...started.data,
+                status: "running",
+                outputs: null,
+                error: null,
+              });
+            } catch {
+              node = null;
+            }
+          if (node) await emit({ type: "node-observation", node });
+        }
+        if (["node_started", "node_finished"].includes(envelope.event)) {
+          const node = z
+            .object({
+              id: z.string().max(128),
+              node_id: z.string().max(128),
+              title: z.string().max(200).default("Stage"),
+              status: z.string().optional(),
+              elapsed_time: z.number().nonnegative().optional(),
+            })
+            .safeParse(envelope.data);
+          if (node.success)
+            await emit({
+              type: "stage",
+              id: node.data.id,
+              nodeId: node.data.node_id,
+              title: node.data.title,
+              status:
+                envelope.event === "node_started"
+                  ? "running"
+                  : ["failed", "exception"].includes(node.data.status ?? "")
+                    ? "failed"
+                    : "succeeded",
+              elapsedMs:
+                node.data.elapsed_time === undefined
+                  ? null
+                  : Math.round(node.data.elapsed_time * 1000),
+            });
+        }
+        if (envelope.event === "human_input_required") {
+          const form = z
+            .object({
+              node_id: z.string().max(128),
+              node_title: z.string().max(200).default("Decision"),
+              form_token: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/),
+            })
+            .parse(envelope.data);
+          // A reconnect's snapshot repeats a form already answered: not a question.
+          if (await isAnswered(form.form_token)) continue;
+          openForm = true;
+          await emit({
+            type: "decision",
+            nodeId: form.node_id,
+            title: form.node_title,
+            token: form.form_token,
+          });
+        }
+        if (envelope.event === "human_input_form_timeout") {
+          const form = z.object({ node_id: z.string() }).parse(envelope.data);
+          await emit({ type: "decision-expired", nodeId: form.node_id });
+          continue;
+        }
+        if (envelope.event === "human_input_form_filled") {
+          const form = z
+            .object({
+              node_id: z.string().max(128),
+              action_id: z.string().max(20),
+              submitted_data: z
+                .record(z.string(), z.json())
+                .nullable()
+                .optional(),
+            })
+            .parse(envelope.data);
+          await emit({
+            type: "decision-filled",
+            nodeId: form.node_id,
+            action: form.action_id,
+            inputs: form.submitted_data ?? {},
+          });
+        }
+        if (envelope.event === "node_finished") {
+          const node = z
+            .object({
+              id,
+              node_type: z.string().nullish(),
+              elapsed_time: z.unknown().optional(),
+              finished_at: z.number().finite().nullish(),
+              execution_metadata: z
+                .record(z.string(), z.unknown())
+                .nullable()
+                .optional(),
+              outputs: z
+                .object({ usage: z.unknown().optional() })
+                .nullable()
+                .optional(),
+            })
+            .safeParse(envelope.data);
+          if (node.success) {
+            if (node.data.finished_at) {
+              const lag = Math.max(
+                0,
+                Date.now() - node.data.finished_at * 1000,
+              );
+              stats.lastNodeLagMs = lag;
+              stats.maxNodeLagMs = Math.max(stats.maxNodeLagMs ?? 0, lag);
+            }
+            // Container metadata repeats child usage, not another billable call.
+            const container = ["loop", "iteration"].includes(
+              node.data.node_type ?? "",
+            );
+            const reported = parseUsage(
+              container
+                ? undefined
+                : (node.data.outputs?.usage ?? node.data.execution_metadata),
+              "node",
+              node.data.id,
+            );
+            const elapsed = z
+              .number()
+              .finite()
+              .nonnegative()
+              .safeParse(node.data.elapsed_time).data;
+            reported.elapsedMs =
+              elapsed === undefined ? null : Math.round(elapsed * 1000);
+            await emit({ type: "usage", usage: reported });
+          }
+        }
+        if (envelope.event === "workflow_finished") {
+          if (!runId) throw new Error("Missing accepted execution identity.");
+          const result = checked(envelope.data, runId);
+          await emit({ type: "execution", execution: result });
+          if (reconnectRunId) {
+            finished = result;
+            continue;
+          }
+          return end("finished", { kind: "ok", value: result });
+        }
+        if (envelope.event === "workflow_paused") {
+          if (!runId) throw new Error("Missing execution identity.");
+          if (reconnectRunId) {
+            // A reconnect replays earlier pauses before the resumed nodes. A pause
+            // is new when it names a form not yet answered, or, naming none, when
+            // this stream reported a new form.
+            const tokens = pauseTokens(envelope.data);
+            const repeated = tokens.length
+              ? (await Promise.all(tokens.map(isAnswered))).every(Boolean)
+              : !openForm;
+            if (repeated) {
+              skippedPause = true;
+              continue;
+            }
+          }
+          return end("paused", await detail());
+        }
+      }
+      if (finished) return end("finished", { kind: "ok", value: finished });
+      if (ended) return end("run-ended", ended.state);
+      // The run still shows the pause this stream skipped as answered: Dify has
+      // not resumed it yet. It is running; the worker reconnects at once.
+      if (reconnectRunId && runId)
+        return end("closed", closing(await detail()));
+      return end("closed", { kind: "unknown", failure: "transport" });
+    } catch (error) {
+      if (persistenceFailed) throw error;
+      if (finished) return end("finished", { kind: "ok", value: finished });
+      if (ended) return end("run-ended", ended.state);
+      if (identityTimedOut)
+        return end("identity-timeout", { kind: "unknown", failure: "timeout" });
+      return end(callerSignal?.aborted ? "aborted" : "error", {
+        kind: "unknown",
+        failure: failure(error) === "timeout" ? "timeout" : "invalid-response",
+      });
+    } finally {
+      identityKnown();
+      // Stop the body: an idle stop leaves a read pending, which only an abort ends.
+      if (pending) {
+        pending.catch(() => undefined);
+        local.abort();
+      } else await events.return(undefined).catch(() => undefined);
+    }
+  }
   return {
     async stream(runId, user, observe, signal, options) {
       id.parse(runId);
@@ -277,7 +743,7 @@ export function createDifyWorkflow(
         runId,
         nodeObservations,
         options?.answered,
-      ).start({ user, inputs: {} }, observe, signal);
+      ).start({ user, inputs: {} }, observe, signal, options?.report);
     },
     async form(token, signal) {
       if (!/^[A-Za-z0-9_-]{1,256}$/.test(token))
@@ -307,392 +773,26 @@ export function createDifyWorkflow(
       }
       await readJson(response);
     },
-    async start(input, observe, callerSignal) {
-      // Ends the read early on an idle stop without aborting the caller's signal.
-      const local = new AbortController();
-      const signal = callerSignal
-        ? AbortSignal.any([callerSignal, local.signal])
-        : local.signal;
-      let response: Response;
+    async start(input, observe, callerSignal, report) {
+      const stats: StreamAttempt = {
+        reconnect: !!reconnectRunId,
+        end: "error",
+        durationMs: 0,
+        events: 0,
+        firstEventMs: null,
+        maxNodeLagMs: null,
+        lastNodeLagMs: null,
+      };
+      const began = performance.now();
       try {
-        response = await request(
-          binding.workflowId
-            ? `/workflows/${binding.workflowId}/run`
-            : "/workflows/run",
-          {
-            inputs: input.inputs,
-            user: input.user,
-            response_mode: "streaming",
-          },
-          signal,
-        );
-      } catch (error) {
-        return { kind: "unknown", failure: failure(error) };
-      }
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => undefined);
-        return httpFailure(response, true);
-      }
-      if (
-        !response.body ||
-        !response.headers.get("content-type")?.includes("text/event-stream")
-      ) {
-        await response.body?.cancel().catch(() => undefined);
-        return { kind: "unknown", failure: "invalid-response" };
-      }
-      let runId: string | undefined = reconnectRunId;
-      let taskId: string | undefined;
-      let persistenceFailed = false;
-      let finished: ProviderExecution | undefined;
-      // A form this stream reported as new, and a repeated pause it skipped.
-      let openForm = false;
-      let skippedPause = false;
-      async function emit(event: ProviderEvent) {
-        try {
-          await observe(event);
-        } catch (error) {
-          persistenceFailed = true;
-          throw error;
-        }
-      }
-      const isAnswered = async (token: string) =>
-        !!reconnectRunId && !!answered && (await answered(token));
-      async function detail() {
-        const reply = await request(
-          `/workflows/run/${runId}`,
-          undefined,
-          callerSignal,
-        );
-        if (!reply.ok) {
-          await reply.body?.cancel().catch(() => undefined);
-          return httpFailure(reply, false);
-        }
-        return {
-          kind: "ok" as const,
-          value: checked(await readJson(reply), runId),
-        };
-      }
-      const events = readSse(response.body, {
-        totalBytes: 32 * 1024 * 1024,
-        frameBytes: 16 * 1024 * 1024,
-      });
-      let pending: Promise<IteratorResult<unknown>> | undefined;
-      const idle = Symbol("idle");
-      // The run's detail showed it ended while events were still arriving: read
-      // them until `until` or a short silence, then end with that detail (#64).
-      let ended:
-        | { state: Awaited<ReturnType<typeof detail>>; until: number }
-        | undefined;
-      let statusAt = performance.now();
-      async function ran() {
-        statusAt = performance.now();
-        const state = await detail().catch(() => null);
-        return state?.kind === "ok" &&
-          !["running", "paused"].includes(state.value.status)
-          ? state
-          : null;
-      }
-      async function next() {
-        pending ??= events.next();
-        const wait =
-          finished || ended
-            ? streamTiming.finishedIdleMs
-            : reconnectRunId
-              ? streamTiming.reconnectIdleMs
-              : runId
-                ? streamTiming.statusCheckMs
-                : null;
-        if (wait === null) {
-          const result = await pending;
-          pending = undefined;
-          return result;
-        }
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const result = await Promise.race([
-          pending,
-          new Promise<typeof idle>((resolve) => {
-            timer = setTimeout(() => resolve(idle), wait);
-          }),
-        ]).finally(() => clearTimeout(timer));
-        if (result !== idle) pending = undefined;
-        return result;
-      }
-      try {
-        for (;;) {
-          // A followed run is checked every statusCheckMs even while events keep
-          // arriving, so late or replayed events cannot hold its end back (#64).
-          if (
-            !finished &&
-            !ended &&
-            runId &&
-            performance.now() - statusAt >= streamTiming.statusCheckMs
-          ) {
-            const state = await ran();
-            if (state)
-              ended = {
-                state,
-                until: performance.now() + streamTiming.endedDrainMs,
-              };
-          }
-          if (ended && performance.now() >= ended.until) return ended.state;
-          const step = await next();
-          if (step === idle) {
-            if (finished) return { kind: "ok", value: finished };
-            if (ended) return ended.state;
-            // A silent stream: end it if the run has ended.
-            const state = await ran();
-            if (state) return state;
-            continue;
-          }
-          if (step.done) break;
-          const raw = step.value;
-          const envelope = z
-            .object({
-              event: z.string(),
-              // Dify sends null identities on errors raised before a run exists.
-              workflow_run_id: id.nullish(),
-              task_id: id.nullish(),
-              data: z.unknown().optional(),
-            })
-            .parse(raw);
-          if (envelope.workflow_run_id) {
-            if (runId && runId !== envelope.workflow_run_id)
-              throw new Error("Run changed.");
-            if (taskId && envelope.task_id && taskId !== envelope.task_id)
-              throw new Error("Task changed.");
-            if (!runId && envelope.task_id) {
-              runId = envelope.workflow_run_id;
-              taskId = envelope.task_id;
-              await emit({ type: "identity", runId, taskId });
-            }
-          }
-          if (
-            nodeObservations &&
-            !reconnectRunId &&
-            envelope.event === "workflow_started"
-          ) {
-            // Persist the actual publication before opt-in node observers run.
-            // Legacy events may omit it; never substitute the configured identity.
-            const started = z
-              .object({ id, workflow_id: id })
-              .safeParse(envelope.data);
-            if (started.success) {
-              await emit({
-                type: "execution",
-                execution: checked(
-                  { ...started.data, status: "running", outputs: null },
-                  runId,
-                ),
-              });
-            }
-          }
-          if (envelope.event === "error") {
-            // Before any run identity, Dify's status is a refusal like an HTTP reply.
-            // An error that names a run is never a refusal: that run must be reconciled.
-            const refused = z
-              .object({ status: z.number().int().min(400).max(599) })
-              .safeParse(raw);
-            return !runId && !envelope.workflow_run_id && refused.success
-              ? httpFailure(new Response(null, refused.data), true)
-              : { kind: "unknown", failure: "unavailable" };
-          }
-          if (
-            nodeObservations &&
-            ["node_finished", "node_retry"].includes(envelope.event)
-          ) {
-            if (!runId) throw new Error("Missing observation identity.");
-            await emit({
-              type: "node-observation",
-              node: nodeObservation(runId, envelope.data),
-            });
-          }
-          if (nodeObservations && envelope.event === "node_started" && runId) {
-            // A specialist step's start, so the worker can time it (#64,
-            // checkpoint 7). Only `child-*` nodes; an unreadable start is skipped.
-            const started = z
-              .object({ node_id: z.string().startsWith("child-") })
-              .passthrough()
-              .safeParse(envelope.data);
-            let node: ProviderNodeObservation | null = null;
-            if (started.success)
-              try {
-                node = nodeObservation(runId, {
-                  ...started.data,
-                  status: "running",
-                  outputs: null,
-                  error: null,
-                });
-              } catch {
-                node = null;
-              }
-            if (node) await emit({ type: "node-observation", node });
-          }
-          if (["node_started", "node_finished"].includes(envelope.event)) {
-            const node = z
-              .object({
-                id: z.string().max(128),
-                node_id: z.string().max(128),
-                title: z.string().max(200).default("Stage"),
-                status: z.string().optional(),
-                elapsed_time: z.number().nonnegative().optional(),
-              })
-              .safeParse(envelope.data);
-            if (node.success)
-              await emit({
-                type: "stage",
-                id: node.data.id,
-                nodeId: node.data.node_id,
-                title: node.data.title,
-                status:
-                  envelope.event === "node_started"
-                    ? "running"
-                    : ["failed", "exception"].includes(node.data.status ?? "")
-                      ? "failed"
-                      : "succeeded",
-                elapsedMs:
-                  node.data.elapsed_time === undefined
-                    ? null
-                    : Math.round(node.data.elapsed_time * 1000),
-              });
-          }
-          if (envelope.event === "human_input_required") {
-            const form = z
-              .object({
-                node_id: z.string().max(128),
-                node_title: z.string().max(200).default("Decision"),
-                form_token: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/),
-              })
-              .parse(envelope.data);
-            // A reconnect's snapshot repeats a form already answered: not a question.
-            if (await isAnswered(form.form_token)) continue;
-            openForm = true;
-            await emit({
-              type: "decision",
-              nodeId: form.node_id,
-              title: form.node_title,
-              token: form.form_token,
-            });
-          }
-          if (envelope.event === "human_input_form_timeout") {
-            const form = z.object({ node_id: z.string() }).parse(envelope.data);
-            await emit({ type: "decision-expired", nodeId: form.node_id });
-            continue;
-          }
-          if (envelope.event === "human_input_form_filled") {
-            const form = z
-              .object({
-                node_id: z.string().max(128),
-                action_id: z.string().max(20),
-                submitted_data: z
-                  .record(z.string(), z.json())
-                  .nullable()
-                  .optional(),
-              })
-              .parse(envelope.data);
-            await emit({
-              type: "decision-filled",
-              nodeId: form.node_id,
-              action: form.action_id,
-              inputs: form.submitted_data ?? {},
-            });
-          }
-          if (envelope.event === "node_finished") {
-            const node = z
-              .object({
-                id,
-                node_type: z.string().nullish(),
-                elapsed_time: z.unknown().optional(),
-                execution_metadata: z
-                  .record(z.string(), z.unknown())
-                  .nullable()
-                  .optional(),
-                outputs: z
-                  .object({ usage: z.unknown().optional() })
-                  .nullable()
-                  .optional(),
-              })
-              .safeParse(envelope.data);
-            if (node.success) {
-              // Container metadata repeats child usage, not another billable call.
-              const container = ["loop", "iteration"].includes(
-                node.data.node_type ?? "",
-              );
-              const reported = parseUsage(
-                container
-                  ? undefined
-                  : (node.data.outputs?.usage ?? node.data.execution_metadata),
-                "node",
-                node.data.id,
-              );
-              const elapsed = z
-                .number()
-                .finite()
-                .nonnegative()
-                .safeParse(node.data.elapsed_time).data;
-              reported.elapsedMs =
-                elapsed === undefined ? null : Math.round(elapsed * 1000);
-              await emit({ type: "usage", usage: reported });
-            }
-          }
-          if (envelope.event === "workflow_finished") {
-            if (!runId) throw new Error("Missing accepted execution identity.");
-            const result = checked(envelope.data, runId);
-            await emit({ type: "execution", execution: result });
-            if (reconnectRunId) {
-              finished = result;
-              continue;
-            }
-            return { kind: "ok", value: result };
-          }
-          if (envelope.event === "workflow_paused") {
-            if (!runId) throw new Error("Missing execution identity.");
-            if (reconnectRunId) {
-              // A reconnect replays earlier pauses before the resumed nodes. A pause
-              // is new when it names a form not yet answered, or, naming none, when
-              // this stream reported a new form.
-              const tokens = pauseTokens(envelope.data);
-              const repeated = tokens.length
-                ? (await Promise.all(tokens.map(isAnswered))).every(Boolean)
-                : !openForm;
-              if (repeated) {
-                skippedPause = true;
-                continue;
-              }
-            }
-            return await detail();
-          }
-        }
-        if (finished) return { kind: "ok", value: finished };
-        if (ended) return ended.state;
-        if (reconnectRunId && runId) {
-          const state = await detail();
-          // The run still shows the pause this stream skipped as answered: Dify has
-          // not resumed it yet. It is running; the worker reconnects at once.
-          if (
-            state.kind === "ok" &&
-            state.value.status === "paused" &&
-            skippedPause &&
-            !openForm
-          )
-            return { kind: "ok", value: { ...state.value, status: "running" } };
-          return state;
-        }
-        return { kind: "unknown", failure: "transport" };
-      } catch (error) {
-        if (persistenceFailed) throw error;
-        if (finished) return { kind: "ok", value: finished };
-        if (ended) return ended.state;
-        return {
-          kind: "unknown",
-          failure:
-            failure(error) === "timeout" ? "timeout" : "invalid-response",
-        };
+        return await attempt(input, observe, callerSignal, stats);
       } finally {
-        // Stop the body: an idle stop leaves a read pending, which only an abort ends.
-        if (pending) {
-          pending.catch(() => undefined);
-          local.abort();
-        } else await events.return(undefined).catch(() => undefined);
+        stats.durationMs = Math.round(performance.now() - began);
+        try {
+          report?.(stats);
+        } catch {
+          // A report never changes the attempt's outcome.
+        }
       }
     },
     async retrieve(runId, signal) {

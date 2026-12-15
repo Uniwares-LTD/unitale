@@ -195,6 +195,20 @@ timed), plus `booklet-stopped-steps-high` (warning, once an hour while the day's
 reach `runs.stoppedStepsWarn`) and `booklet-stop-breaker` (warning, when the retry
 breaker opens or closes). `run.get` gives a Run's `stopReason`.
 
+Each worker stream attempt writes an `ai-stream-attempt` runtime record with a
+`stream` object (#64, [Runs](runs.md)):
+
+- the job and Run IDs and the attempt number;
+- whether it was a reconnect;
+- why it ended: `finished`, `paused`, `run-ended`, `silent`, `closed`, `aborted`, `error` or `identity-timeout`;
+- its duration, its events and when the first event arrived;
+- how many events an earlier attempt had already recorded (`skipped`);
+- the time spent recording events (`observeMs`);
+- the largest and last delay between Dify finishing a node and the event arriving (`maxNodeLagMs`, `lastNodeLagMs`).
+
+A long `observeMs` close to the silence points to a recording backlog. A short
+`observeMs` with a large node delay points to transport.
+
 `booklets.inspect {productionId?}` reads booklet configuration without content: each
 booklet Manager's workflow revision, the retry defaults and image checks (1 or 2, a
 missing value read as 1, anything else as `invalid`) of its policies, and the text and
