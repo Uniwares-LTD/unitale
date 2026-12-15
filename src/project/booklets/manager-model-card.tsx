@@ -16,12 +16,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  FieldDescription,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "@/components/ui/field";
+import { FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { HelpTip } from "@/components/runs/admin-editors";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Table,
@@ -124,12 +120,19 @@ export function ManagerModelCard({
   return (
     <Card className="shadow-none">
       <CardHeader>
-        <CardTitle role="heading" aria-level={2}>
+        <CardTitle
+          role="heading"
+          aria-level={2}
+          className="flex items-center gap-1"
+        >
           Manager model
+          <HelpTip label="Manager model">
+            Changes apply from the next decision, including in books already
+            under way.
+          </HelpTip>
         </CardTitle>
         <CardDescription>
-          The model the booklet Manager uses for its decisions. Changes apply
-          from the next decision, including in books already under way.
+          The model the booklet Manager uses for its decisions.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -166,12 +169,14 @@ export function ManagerModelCard({
           }}
         >
           <FieldSet className="gap-3">
-            <FieldLegend className="text-sm font-medium">
+            <FieldLegend className="flex items-center gap-1 text-sm font-medium">
               Decision model
+              <HelpTip label="Decision model">
+                Fast: {help.fast} Strong: {help.strong}
+              </HelpTip>
             </FieldLegend>
             <RadioGroup
               aria-label="Decision model"
-              aria-describedby="manager-model-help"
               value={value}
               disabled={pending}
               onValueChange={(next) => setValue(next as Model)}
@@ -183,14 +188,14 @@ export function ManagerModelCard({
                   htmlFor={`manager-model-${option}`}
                   className={radioCard}
                 >
-                  <RadioGroupItem id={`manager-model-${option}`} value={option} />
+                  <RadioGroupItem
+                    id={`manager-model-${option}`}
+                    value={option}
+                  />
                   {label(option)}
                 </FieldLabel>
               ))}
             </RadioGroup>
-            <FieldDescription id="manager-model-help">
-              {help[value]}
-            </FieldDescription>
           </FieldSet>
           <SubmitButton pending={pending} disabled={!canSave}>
             Save Manager model
