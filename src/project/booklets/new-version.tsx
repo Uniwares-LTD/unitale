@@ -41,8 +41,9 @@ export function useNewVersion(productionId: string) {
     setProblem(null);
     setQuoting(true);
     try {
+      // #126: the book's own package; a new version never changes its size.
       const entry = await api(
-        "/api/booklets?section=default",
+        `/api/booklets?section=version&production=${encodeURIComponent(productionId)}`,
         bookletEntrySchema,
       );
       if (!entry.package) {

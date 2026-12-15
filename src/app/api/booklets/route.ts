@@ -6,7 +6,9 @@ import { requireSession, requireVerified } from "@/lib/server/session";
 export const dynamic = "force-dynamic";
 
 // GET: domain-picker rows (default), `section=packages` published summaries,
-// or `section=default` for the conversation entry (default package, balance).
+// `section=default` for the conversation entry (default package, packages on
+// sale, balance), or `section=version&production=<id>` for a new version of
+// that finished book (its own package only).
 export async function GET(request: Request) {
   return endpoint(request, async (session) => {
     const query = new URL(request.url).searchParams;
@@ -17,7 +19,9 @@ export async function GET(request: Request) {
         ? await app.packages({ cursor })
         : query.get("section") === "default"
           ? await app.entry()
-          : await app.picker({ search: query.get("search"), cursor }),
+          : query.get("section") === "version"
+            ? await app.versionEntry(query.get("production") ?? "")
+            : await app.picker({ search: query.get("search"), cursor }),
     );
   });
 }

@@ -29,6 +29,8 @@ import {
 import type { OrchestratorTemplateSummary } from "@/lib/contracts/orchestrator-templates";
 import type { WorkflowVersionSelection } from "@/lib/contracts/workflow-versions";
 import { WorkflowVersionPicker } from "./workflow-version-picker";
+import { HelpTip } from "./admin-editors";
+import { orchestratorHelp } from "@/lib/admin-labels";
 import { CopyId } from "@/components/copy-id";
 import { StatusBadge, type StatusTone } from "@/components/status-badge";
 import {
@@ -98,6 +100,7 @@ function ConfirmChange({
   disabled,
   title,
   description,
+  help,
   onConfirm,
 }: {
   label: string;
@@ -107,31 +110,35 @@ function ConfirmChange({
   disabled: boolean;
   title: string;
   description: string;
+  help: string;
   onConfirm: () => void;
 }) {
   return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>
-        <Button variant={variant} disabled={disabled}>
-          {label}
-        </Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            variant={variant === "destructive" ? "destructive" : "default"}
-            onClick={onConfirm}
-          >
-            {action}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <span className="inline-flex items-center gap-0.5">
+      <AlertDialog>
+        <AlertDialogTrigger asChild>
+          <Button variant={variant} disabled={disabled}>
+            {label}
+          </Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{title}</AlertDialogTitle>
+            <AlertDialogDescription>{description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant={variant === "destructive" ? "destructive" : "default"}
+              onClick={onConfirm}
+            >
+              {action}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <HelpTip label={action}>{help}</HelpTip>
+    </span>
   );
 }
 
@@ -557,36 +564,59 @@ export function OrchestratorEditor({
       </TableCell>
       <TableCell className="py-3 align-top whitespace-normal">
         <div className="flex flex-wrap gap-2">
-          <WorkflowVersionPicker
-            copy={!app.owned}
-            appId={app.id}
-            currentWorkflowId={app.workflowId}
-            disabled={
-              creating ||
-              !!changing ||
-              !app.available ||
-              !!active ||
-              app.status === "registering"
-            }
-            onRegister={(selection) =>
-              void (app.owned
-                ? register(app.id, selection)
-                : copyApp(app.id, selection))
-            }
-            label={
-              !app.owned
-                ? "Create a copy for this environment"
-                : app.status === "registering"
-                  ? "Registering..."
+          <span className="inline-flex items-center gap-0.5">
+            <span title={app.owned ? undefined : orchestratorHelp.copy}>
+              <WorkflowVersionPicker
+                copy={!app.owned}
+                appId={app.id}
+                currentWorkflowId={app.workflowId}
+                disabled={
+                  creating ||
+                  !!changing ||
+                  !app.available ||
+                  !!active ||
+                  app.status === "registering"
+                }
+                onRegister={(selection) =>
+                  void (app.owned
+                    ? register(app.id, selection)
+                    : copyApp(app.id, selection))
+                }
+                label={
+                  !app.owned
+                    ? "Create a copy for this environment"
+                    : app.status === "registering"
+                      ? "Registering..."
+                      : app.registered && app.status !== "disabled"
+                        ? "Re-register"
+                        : app.status === "failed"
+                          ? "Retry registration"
+                          : app.status === "disabled"
+                            ? "Enable"
+                            : "Register"
+                }
+              />
+            </span>
+            <HelpTip
+              label={
+                !app.owned
+                  ? "Create a copy for this environment"
                   : app.registered && app.status !== "disabled"
                     ? "Re-register"
-                    : app.status === "failed"
-                      ? "Retry registration"
-                      : app.status === "disabled"
-                        ? "Enable"
-                        : "Register"
-            }
-          />
+                    : app.status === "disabled"
+                      ? "Enable"
+                      : "Register"
+              }
+            >
+              {!app.owned
+                ? orchestratorHelp.copy
+                : app.registered && app.status !== "disabled"
+                  ? orchestratorHelp.reregister
+                  : app.status === "disabled"
+                    ? orchestratorHelp.enable
+                    : orchestratorHelp.register}
+            </HelpTip>
+          </span>
           {app.registered && app.orchestratorId && (
             <>
               {app.status !== "disabled" && app.status !== "unavailable" && (
@@ -596,6 +626,7 @@ export function OrchestratorEditor({
                   disabled={creating || !!changing || !!active}
                   title={`Disable ${app.name}?`}
                   description="New Runs can no longer use this orchestrator, and anything built on it stops working until you enable it again. Runs already started keep going."
+                  help={orchestratorHelp.disable}
                   onConfirm={() => void change("disable", app.orchestratorId!)}
                 />
               )}
@@ -611,6 +642,11 @@ export function OrchestratorEditor({
                   remove(app) === "Delete registration"
                     ? "The Dify app is no longer available, so this removes only this application's record. Run history is kept. Anything built on it stops working."
                     : "This application stops using it, and anything built on it stops working. The Dify app and Run history are kept, and you can register it again."
+                }
+                help={
+                  remove(app) === "Delete registration"
+                    ? orchestratorHelp.deleteRegistration
+                    : orchestratorHelp.unregister
                 }
                 onConfirm={() => void change("unregister", app.orchestratorId!)}
               />
@@ -629,10 +665,37 @@ export function OrchestratorEditor({
               Workflow
             </TableHead>
             <TableHead scope="col" className="w-[22%]">
-              Status
+              <span className="inline-flex items-center gap-1">
+                Status
+                <HelpTip label="status badges">
+                  <div className="max-w-xs space-y-1">
+                    <p>{orchestratorHelp.environment}</p>
+                    <p>{orchestratorHelp.mcp}</p>
+                  </div>
+                </HelpTip>
+              </span>
             </TableHead>
             <TableHead scope="col" className="w-[28%]">
-              IDs
+              <span className="inline-flex items-center gap-1">
+                IDs
+                <HelpTip label="IDs">
+                  <div className="max-w-xs space-y-1">
+                    {[
+                      ["Dify app ID", orchestratorHelp.difyAppId],
+                      ["Orchestrator ID", orchestratorHelp.orchestratorId],
+                      [
+                        "Registered version",
+                        orchestratorHelp.registeredVersion,
+                      ],
+                      ["Copied from version", orchestratorHelp.copiedFrom],
+                    ].map(([name, text]) => (
+                      <p key={name}>
+                        {name}: {text}
+                      </p>
+                    ))}
+                  </div>
+                </HelpTip>
+              </span>
             </TableHead>
             <TableHead scope="col">Actions</TableHead>
           </TableRow>
@@ -647,34 +710,47 @@ export function OrchestratorEditor({
         <h2 id="dify-apps-heading" className="text-xl font-semibold">
           Dify workflows
         </h2>
-        <div className="flex flex-wrap gap-2">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button disabled={creating || !!active || !!changing}>
-                {creating ? "Creating..." : "Create orchestrator"}
-                <ChevronDown aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="w-80 max-w-[calc(100vw-2rem)]"
-            >
-              {templates.map((template) => (
-                <DropdownMenuItem
-                  key={template.id}
-                  onSelect={() => void create(template)}
-                  className="items-start whitespace-normal"
-                >
-                  <span>
-                    <span className="block font-medium">{template.title}</span>
-                    <span className="block text-xs text-muted-foreground">
-                      {template.description}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-0.5">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button disabled={creating || !!active || !!changing}>
+                  {creating ? "Creating..." : "Create orchestrator"}
+                  <ChevronDown aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-80 max-w-[calc(100vw-2rem)]"
+              >
+                {templates.map((template) => (
+                  <DropdownMenuItem
+                    key={template.id}
+                    onSelect={() => void create(template)}
+                    className="items-start whitespace-normal"
+                  >
+                    <span>
+                      <span className="block font-medium">
+                        {template.title}
+                      </span>
+                      <code
+                        dir="ltr"
+                        className="block font-mono text-xs text-muted-foreground"
+                      >
+                        {template.id}
+                      </code>
+                      <span className="block text-xs text-muted-foreground">
+                        {template.description}
+                      </span>
                     </span>
-                  </span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <HelpTip label="Create orchestrator">
+              {orchestratorHelp.create}
+            </HelpTip>
+          </span>
           <Button
             variant="outline"
             disabled={refreshing || !!changing || creating}
@@ -684,10 +760,15 @@ export function OrchestratorEditor({
           </Button>
         </div>
       </div>
-      <p className="text-sm text-muted-foreground">
-        Each Dify app belongs to one environment. Copy a published version to
-        use it here; the source stays unchanged.
-      </p>
+      <div className="flex items-start gap-1">
+        <p className="text-sm text-muted-foreground">
+          Each Dify app belongs to one environment. Copy a published version to
+          use it here; the source stays unchanged.
+        </p>
+        <HelpTip label="environments">
+          {orchestratorHelp.environmentRule}
+        </HelpTip>
+      </div>
       {message && <Notice title={message} />}
       {!apps.length && (
         <Card>

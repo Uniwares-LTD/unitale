@@ -260,6 +260,8 @@ async function main() {
     for (const definition of [
       pack("fixture-short", 4, 20),
       pack("fixture-long", 8, 35),
+      // #126: the largest size the fixture profile (capacity 12) serves.
+      pack("fixture-large", 12, 50),
       pack("fixture-unavailable", 6, 25, 2),
     ]) {
       const saved = await saveCatalogDraft(db, actor, definition, 0, types);

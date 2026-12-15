@@ -1,4 +1,5 @@
-import { formatAdminNumber } from "@/lib/admin-labels";
+import { aiOperationsHelp, formatAdminNumber } from "@/lib/admin-labels";
+import { HelpTip } from "@/components/runs/admin-editors";
 import { DateLabel } from "@/components/localized-value";
 import { AdminStateLabel as StateLabel } from "@/components/admin-state-label";
 import { PageMessages } from "@/components/page-messages";
@@ -79,19 +80,29 @@ export default async function AdminAiPage({
         />
         <Card>
           <CardHeader>
-            <CardTitle>
-              {(summary.queued === 1
-                ? formatAdminNumber(summary.queued) + " active execution"
-                : formatAdminNumber(summary.queued) + " active executions") +
-                " · oldest " +
-                (summary.queueAgeSeconds ?? 0) +
-                " seconds · " +
-                summary.unresolved +
-                " need review"}
+            <CardTitle className="flex items-center gap-1">
+              <span>
+                {(summary.queued === 1
+                  ? formatAdminNumber(summary.queued) + " active execution"
+                  : formatAdminNumber(summary.queued) + " active executions") +
+                  " · oldest " +
+                  (summary.queueAgeSeconds ?? 0) +
+                  " seconds · " +
+                  summary.unresolved +
+                  " need review"}
+              </span>
+              <HelpTip label="active executions and review counts">
+                {aiOperationsHelp.summary}
+              </HelpTip>
             </CardTitle>
-            <CardDescription>
-              Accept only saved results with billing evidence. Otherwise release
-              the credits.
+            <CardDescription className="flex items-center gap-1">
+              <span>
+                Accept only saved results with billing evidence. Otherwise
+                release the credits.
+              </span>
+              <HelpTip label="when Accept is offered">
+                {aiOperationsHelp.acceptRule}
+              </HelpTip>
             </CardDescription>
           </CardHeader>
         </Card>
@@ -148,8 +159,11 @@ export default async function AdminAiPage({
                     <dd>
                       <UserLink uid={job.uid} />
                     </dd>
-                    <dt className="text-muted-foreground">
+                    <dt className="flex items-center gap-1 text-muted-foreground">
                       Provider execution
+                      <HelpTip label="Provider execution">
+                        {aiOperationsHelp.providerExecution}
+                      </HelpTip>
                     </dt>
                     <dd className="break-all font-mono text-xs">
                       {job.runId ? <bdi>{job.runId}</bdi> : unknown}
