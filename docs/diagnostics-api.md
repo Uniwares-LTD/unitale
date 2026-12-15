@@ -259,6 +259,22 @@ Responses never include:
 
 A key-name deny-list in `shape.ts` backs up the explicit projections.
 
+## Worker errors
+
+When an error ends a worker attempt, the job keeps a bounded description of it in
+`failureDetail.reason` (#64). `run.get` and `run.diagnose` return it. This covers
+`settlement-failed`, and an error that leaves the job leased for the next worker.
+
+The description holds at most 300 characters:
+
+- the error's class;
+- its application or database code;
+- the paths and codes of schema issues;
+- the first frame in the application's source, as `src/…:line`.
+
+It never holds an error message or a value. A later attempt that fails overwrites it,
+and its `at` says when it was recorded.
+
 ## Private-context failures
 
 The public failure code stays `private-context-unavailable`. New failed attempts

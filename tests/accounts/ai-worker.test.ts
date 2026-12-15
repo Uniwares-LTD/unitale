@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { AppError } from "../../src/lib/auth-policy";
 import { setTimeout as delay } from "node:timers/promises";
 import { MongoClient, type Db } from "mongodb";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
@@ -380,6 +381,27 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
           (await aiJobs(db).findOne({ _id: saved._id }))?.status,
           "succeeded",
         );
+      },
+    );
+
+    await t.test(
+      "a settlement that fails keeps a bounded reason for diagnostics",
+      async () => {
+        const db = await fixture();
+        const saved = await createAiJob(db, actor, "why", runRequest, start);
+        const runId = uuidOf(saved._id);
+        await processOneAiJob(db, {
+          ...base,
+          provider: () => ending(runId, "finished"),
+          observeNode: async () => true,
+          terminalOutput: async () => {
+            throw new AppError("BOOKLET_CONFLICT", "a book's private text");
+          },
+        });
+        const job = (await aiJobs(db).findOne({ _id: saved._id }))!;
+        assert.equal(job.failure, "settlement-failed");
+        assert.match(job.failureDetail!.reason, /^Error BOOKLET_CONFLICT/);
+        assert.ok(!job.failureDetail!.reason.includes("private"));
       },
     );
 
