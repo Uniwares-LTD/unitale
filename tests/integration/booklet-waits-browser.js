@@ -37,25 +37,39 @@ async (page) => {
   const context = page.context();
   // What the next conversation read returns on top of the real one.
   let patch = null;
-  await page.route(/\/api\/booklets\/[a-f0-9]{64}\?section=conversation$/, async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    await route.fulfill({ response, json: patch ? { ...body, ...patch(body) } : body });
-  });
+  await page.route(
+    /\/api\/booklets\/[a-f0-9]{64}\?section=conversation$/,
+    async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({
+        response,
+        json: patch ? { ...body, ...patch(body) } : body,
+      });
+    },
+  );
   // The page starts from its server-rendered state; while a patch is set, the
   // long poll reports a change at once, so the page reads the patched state.
   let changes = 0;
-  await page.route(/\/api\/booklets\/[a-f0-9]{64}\?section=changes/, async (route) => {
-    if (!patch) return route.continue();
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    await route.fulfill({ json: { stamp: `patched-${++changes}` } });
-  });
+  await page.route(
+    /\/api\/booklets\/[a-f0-9]{64}\?section=changes/,
+    async (route) => {
+      if (!patch) return route.continue();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.fulfill({ json: { stamp: `patched-${++changes}` } });
+    },
+  );
   for (const locale of ["en", "ar"]) {
     const c = copy[locale];
     const main = page.locator("#main-content");
-    const capture = (name) => page.screenshot({ path: `output/playwright/waits-${locale}-${name}.png` });
+    const capture = (name) =>
+      page.screenshot({
+        path: `output/playwright/waits-${locale}-${name}.png`,
+      });
     await context.clearCookies({ name: "unitale-locale" });
-    await context.addCookies([{ name: "unitale-locale", value: locale, url: origin }]);
+    await context.addCookies([
+      { name: "unitale-locale", value: locale, url: origin },
+    ]);
     await page.setViewportSize({ width: 390, height: 844 });
     patch = null;
     await page.goto(origin + "/books/new");
@@ -75,22 +89,50 @@ async (page) => {
       pause: null,
     });
     await page.goto(conversation);
-    await main.getByText(c.picture, { exact: false }).first().waitFor({ timeout: 30000 });
-    require(await page.locator("html").getAttribute("dir") === (locale === "ar" ? "rtl" : "ltr"), `${locale}: direction`);
-    require(!(await main.getByText(c.long).count()), `${locale}: long-wait line before 20 s`);
+    await main
+      .getByText(c.picture, { exact: false })
+      .first()
+      .waitFor({ timeout: 30000 });
+    require((await page.locator("html").getAttribute("dir")) ===
+      (locale === "ar" ? "rtl" : "ltr"), `${locale}: direction`);
+    require(!(await main
+      .getByText(c.long)
+      .count()), `${locale}: long-wait line before 20 s`);
     await main.getByText(c.long).first().waitFor({ timeout: 25000 });
-    require(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${locale}: overflow at 390px`);
+    require(await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ), `${locale}: overflow at 390px`);
     await capture("390-long-wait");
     // A review of the concept after the pictures keeps the indicator on Pictures.
-    patch = () => ({ working: true, activity: "story", turns: [], step: { stage: "story", line: "check-concept", index: null, total: null }, pause: null });
+    patch = () => ({
+      working: true,
+      activity: "story",
+      turns: [],
+      step: { stage: "story", line: "check-concept", index: null, total: null },
+      pause: null,
+    });
     await page.waitForTimeout(3000);
     await capture("390-no-step-back");
 
     // A stopped step that can be tried again: its message and Continue.
-    patch = () => ({ working: false, activity: null, turns: [], step: null, pause: "step-too-long", state: "in-progress", completed: false, charge: null });
+    patch = () => ({
+      working: false,
+      activity: null,
+      turns: [],
+      step: null,
+      pause: "step-too-long",
+      state: "in-progress",
+      completed: false,
+      charge: null,
+    });
     await page.goto(conversation);
-    await main.getByText(c.stopped, { exact: false }).first().waitFor({ timeout: 30000 });
-    require(await page.getByRole("button", { name: c.continue, exact: true }).count() === 1, `${locale}: Continue missing`);
+    await main
+      .getByText(c.stopped, { exact: false })
+      .first()
+      .waitFor({ timeout: 30000 });
+    require((await page
+      .getByRole("button", { name: c.continue, exact: true })
+      .count()) === 1, `${locale}: Continue missing`);
     await capture("390-stopped");
     // Continue says at once that the book starts again, before the server answers
     // (#64, question d); a refused Continue drops the line.
@@ -98,63 +140,137 @@ async (page) => {
     await page.route(command, async (route) => {
       if (route.request().method() !== "POST") return route.continue();
       await new Promise((resolve) => setTimeout(resolve, 3000));
-      await route.fulfill({ status: 409, contentType: "application/json",
-        body: JSON.stringify({ error: { code: "BOOKLET_CONFLICT", message: "Fixture refusal." } }) });
+      await route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: { code: "BOOKLET_CONFLICT", message: "Fixture refusal." },
+        }),
+      });
     });
     await page.getByRole("button", { name: c.continue, exact: true }).click();
-    await main.getByText(c.starting, { exact: true }).first().waitFor({ timeout: 2000 });
+    await main
+      .getByText(c.starting, { exact: true })
+      .first()
+      .waitFor({ timeout: 2000 });
     await capture("390-starting-again");
-    await main.getByText(c.starting, { exact: true }).first().waitFor({ state: "detached", timeout: 15000 });
+    await main
+      .getByText(c.starting, { exact: true })
+      .first()
+      .waitFor({ state: "detached", timeout: 15000 });
     await page.unroute(command);
     await page.keyboard.press("Escape");
     // The Manager's own pause: the general message, its reason under it and Continue
     // (owner decision 2026-12-15). The reason is model text in the book's language.
-    const reason = locale === "ar"
-      ? "وجدت المراجعة عدم تطابق في العنوان لا يمكنني تصحيحه الآن."
-      : "The review found a title mismatch I cannot correct yet.";
-    patch = () => ({ working: false, activity: null, turns: [], step: null, pause: "general", pauseReason: reason, state: "in-progress", completed: false, charge: null });
+    const reason =
+      locale === "ar"
+        ? "وجدت المراجعة عدم تطابق في العنوان لا يمكنني تصحيحه الآن."
+        : "The review found a title mismatch I cannot correct yet.";
+    patch = () => ({
+      working: false,
+      activity: null,
+      turns: [],
+      step: null,
+      pause: "general",
+      pauseReason: reason,
+      state: "in-progress",
+      completed: false,
+      charge: null,
+    });
     await page.goto(conversation);
     const said = main.getByText(reason, { exact: true }).first();
     await said.waitFor({ timeout: 30000 });
-    require(await said.getAttribute("dir") === "auto", `${locale}: the reason is not dir=auto`);
-    require(await page.getByRole("button", { name: c.continue, exact: true }).count() === 1, `${locale}: Continue missing after a Manager pause`);
+    require((await said.getAttribute("dir")) ===
+      "auto", `${locale}: the reason is not dir=auto`);
+    require((await page
+      .getByRole("button", { name: c.continue, exact: true })
+      .count()) === 1, `${locale}: Continue missing after a Manager pause`);
     await capture("390-manager-pause");
     await page.setViewportSize({ width: 1280, height: 900 });
     await capture("desktop-manager-pause");
     await page.setViewportSize({ width: 390, height: 844 });
     // A step that cannot be tried again offers no Continue.
-    patch = () => ({ working: false, activity: null, turns: [], step: null, pause: "step-cannot-retry", state: "in-progress", completed: false, charge: null });
+    patch = () => ({
+      working: false,
+      activity: null,
+      turns: [],
+      step: null,
+      pause: "step-cannot-retry",
+      state: "in-progress",
+      completed: false,
+      charge: null,
+    });
     await page.goto(conversation);
-    await main.getByText(c.final, { exact: false }).first().waitFor({ timeout: 30000 });
-    require(!(await page.getByRole("button", { name: c.continue, exact: true }).count()), `${locale}: Continue shown for a final stop`);
+    await main
+      .getByText(c.final, { exact: false })
+      .first()
+      .waitFor({ timeout: 30000 });
+    require(!(await page
+      .getByRole("button", { name: c.continue, exact: true })
+      .count()), `${locale}: Continue shown for a final stop`);
     await page.setViewportSize({ width: 1280, height: 900 });
     await capture("desktop-final");
     // A charge that could not be made says to press Continue, and offers it.
     await page.setViewportSize({ width: 390, height: 844 });
-    patch = () => ({ working: false, activity: null, turns: [], step: null, pause: null, state: "in-progress", completed: false, charge: "failed" });
+    patch = () => ({
+      working: false,
+      activity: null,
+      turns: [],
+      step: null,
+      pause: null,
+      state: "in-progress",
+      completed: false,
+      charge: "failed",
+    });
     await page.goto(conversation);
-    await main.getByText(c.charge, { exact: false }).first().waitFor({ timeout: 30000 });
-    require(await page.getByRole("button", { name: c.continue, exact: true }).count() === 1, `${locale}: Continue missing after a failed charge`);
+    await main
+      .getByText(c.charge, { exact: false })
+      .first()
+      .waitFor({ timeout: 30000 });
+    require((await page
+      .getByRole("button", { name: c.continue, exact: true })
+      .count()) === 1, `${locale}: Continue missing after a failed charge`);
     await capture("390-charge-failed");
     // A finished book offers Continue too, which only retries the charge (#64, question a):
     // no "Starting again" line follows it (its change box: booklet-new-version-credits.js).
-    patch = () => ({ working: false, activity: null, turns: [], step: null, pause: null, state: "completed", completed: true, charge: "failed" });
+    patch = () => ({
+      working: false,
+      activity: null,
+      turns: [],
+      step: null,
+      pause: null,
+      state: "completed",
+      completed: true,
+      charge: "failed",
+    });
     await page.goto(conversation);
-    await main.getByText(c.charge, { exact: false }).first().waitFor({ timeout: 30000 });
-    require(await page.getByRole("button", { name: c.continue, exact: true }).count() === 1, `${locale}: Continue missing for a finished book`);
+    await main
+      .getByText(c.charge, { exact: false })
+      .first()
+      .waitFor({ timeout: 30000 });
+    require((await page
+      .getByRole("button", { name: c.continue, exact: true })
+      .count()) === 1, `${locale}: Continue missing for a finished book`);
     await page.route(command, async (route) => {
       if (route.request().method() !== "POST") return route.continue();
       await new Promise((resolve) => setTimeout(resolve, 2000));
-      await route.fulfill({ status: 409, contentType: "application/json",
-        body: JSON.stringify({ error: { code: "BOOKLET_CONFLICT", message: "Fixture refusal." } }) });
+      await route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: { code: "BOOKLET_CONFLICT", message: "Fixture refusal." },
+        }),
+      });
     });
     await page.getByRole("button", { name: c.continue, exact: true }).click();
     await page.waitForTimeout(1000);
-    require(!(await main.getByText(c.starting, { exact: true }).count()), `${locale}: a charge retry said Starting again`);
+    require(!(await main
+      .getByText(c.starting, { exact: true })
+      .count()), `${locale}: a charge retry said Starting again`);
     await page.waitForTimeout(2000);
     await page.unroute(command);
     await page.keyboard.press("Escape");
   }
   require(!errors.length, errors.join("\n"));
   return "booklet waits: en and ar at 390 px and desktop";
-}
+};
