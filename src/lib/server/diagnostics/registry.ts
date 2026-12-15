@@ -14,6 +14,7 @@ import {
   runContent,
   runDiagnose,
   runGet,
+  runEvents,
   runSearch,
 } from "./capabilities/runs";
 import {
@@ -80,6 +81,7 @@ export const registry: Record<DiagnosticCapability, CapabilityDefinition> = {
   "reports.get": reportsGet,
   "run.search": runSearch,
   "run.get": runGet,
+  "run.events": runEvents,
   "run.diagnose": runDiagnose,
   "run.content": runContent,
   "account.search": accountSearch,

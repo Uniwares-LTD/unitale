@@ -147,7 +147,7 @@ Call `capabilities.list` for the inputs each capability accepts.
 | Deployment data   | `data-operations.status`                                                                   |
 | Configuration     | `configuration.check`                                                                      |
 | Reports           | `reports.search`, `reports.get` (runtime, audit, diagnostic-access)                        |
-| Runs              | `run.search`, `run.get`, `run.diagnose`, `run.content`*                                    |
+| Runs              | `run.search`, `run.get`, `run.events`, `run.diagnose`, `run.content`*                      |
 | Accounts          | `account.search`, `account.get`                                                            |
 | Credits           | `credits.get`, `credits.ledger`, `credits.holds`                                           |
 | Payments          | `payments.search`, `payments.get`                                                          |
@@ -165,6 +165,28 @@ These bounded projections exclude image bytes, object-store locations and lease
 tokens. `resultMetadataTruncated` reports incomplete asset/application metadata;
 individual product reference lists also report truncation. This distinguishes a
 completed workflow from a completed save that did not attach the expected images.
+
+`run.get` lists a Run's newest 100 transitions. `transitionsTruncated` says when there
+are more. `run.events {id}` pages through all of them, 25 at a time, newest first, or
+oldest first with `order: "oldest"`. It filters by:
+
+- `attemptId`;
+- `type`: `stage`, `decision`, `decision-filled` or `decision-expired`;
+- `nodeId`;
+- stage `status`;
+- `from` and `to`, each a day or an exact ISO time, both inclusive.
+
+The rows have the same metadata-only shape as `run.get`'s transitions.
+
+`reports.search` also takes `from` and `to` as exact ISO times. For runtime records it
+filters by:
+
+- `runId`, a Dify run UUID, from MCP tool and stream attempt records;
+- `attemptId`, a Run attempt ID, from stream attempt and step records;
+- `productionId`, a booklet production ID.
+
+Runtime rows include their allowlisted bodies: `runId`, `productionId`, `turn`, and the
+`step`, `stream` and `daily` objects.
 
 `responsiveness.report {from, to}` (dates, at most 31 days) reads the booklet
 round timings of [issue 64](features/booklet-generation/response-times.md). By row it
