@@ -141,6 +141,36 @@ test("booklet application facade", async (t) => {
     const preview = await previewCatalog(db, admin, saved.id, types);
     return publishCatalog(db, admin, saved.id, revision, preview.hash, types);
   }
+  // #126: another booklet package on sale, with its own size and price.
+  async function publishPackage(
+    db: Db,
+    id: string,
+    credits: number,
+    storyPages: number,
+  ) {
+    const base = terms(1, credits);
+    const saved = await saveCatalogDraft(
+      db,
+      admin,
+      {
+        ...base,
+        terms: {
+          ...base.terms,
+          identity: { id, revision: 1, schemaVersion: 1 },
+        },
+        // Enough pictures for every page, cover, sample and reference.
+        fields: {
+          ...fields,
+          storyPages,
+          execution: { ...fields.execution, maxImageCalls: 30 },
+        },
+      },
+      0,
+      types,
+    );
+    const preview = await previewCatalog(db, admin, saved.id, types);
+    return publishCatalog(db, admin, saved.id, 1, preview.hash, types);
+  }
   async function orchestrator(db: Db, id: string, revision = 1) {
     const definition = orchestratorSchema.parse({
       id,
@@ -410,6 +440,9 @@ test("booklet application facade", async (t) => {
         // No setting, or a setting naming no published package: nothing offered.
         assert.deepEqual(await app.entry(), {
           package: null,
+          packages: [
+            await app.quote({ action: "quote", catalogId: catalog.id }),
+          ],
           availableCredits: 30,
         });
         await setDefault("consumption:missing");
@@ -1134,6 +1167,218 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
+      "#126: any available package starts a book at its own price",
+      async () => {
+        const { db, catalog, app } = await fixture(100);
+        await db
+          .collection("bookletSettings")
+          .updateOne(
+            { _id: "default-package" as never },
+            { $set: { catalogId: catalog.id } },
+            { upsert: true },
+          );
+        const large = await publishPackage(db, "booklet-large", 35, 8);
+        // 12 pages is above the fixture profile's capacity (8): not on sale.
+        const tooBig = await publishPackage(db, "booklet-huge", 50, 12);
+        const entry = await app.entry();
+        assert.equal(entry.package?.catalogId, catalog.id);
+        assert.deepEqual(
+          entry.packages.map((p) => [p.catalogId, p.storyPages, p.credits]),
+          [
+            [catalog.id, 4, 20],
+            [large.id, 8, 35],
+          ],
+        );
+        assert.equal((await app.packages()).rows.length, 3);
+        const idea = (
+          pack: { id: string; revision: number; hash: string },
+          credits: number,
+        ) => ({
+          action: "start-idea" as const,
+          key: randomUUID(),
+          catalogId: pack.id,
+          revision: pack.revision,
+          quoteHash: pack.hash,
+          acceptedCredits: credits,
+          idea: "A lantern who is afraid of the dark",
+          language: "en" as const,
+        });
+        await assert.rejects(app.startIdea(idea(tooBig, 50)), /unavailable/);
+        await assert.rejects(
+          app.startIdea({ ...idea(large, 35), acceptedCredits: 20 }),
+          /price changed/,
+        );
+        assert.equal(await db.collection("bookletBooks").countDocuments(), 0);
+        const command = idea(large, 35);
+        const result = await app.startIdea(command);
+        // A same-key retry resumes the same book and never charges twice.
+        assert.deepEqual(await app.startIdea(command), result);
+        assert.equal(await charges(db), 1);
+        assert.equal((await app.entry()).availableCredits, 65);
+        const p = await bookletRepositoryV2(db, owner).getProduction(
+          result.productionId,
+        );
+        assert.equal(p.creativeConfigSnapshot.storyPages, 8);
+      },
+    );
+
+    await t.test(
+      "#126: the entry lists an available package beyond the first page of 20",
+      async () => {
+        const { db, app } = await fixture(100);
+        // 20 published sizes above capacity (not on sale) sort first.
+        for (let i = 0; i < 20; i++)
+          await publishPackage(
+            db,
+            `booklet-a${String(i).padStart(2, "0")}`,
+            50,
+            12,
+          );
+        const late = await publishPackage(db, "booklet-z-late", 35, 8);
+        assert.notEqual((await app.packages()).next, null);
+        assert.ok(
+          (await app.entry()).packages.some((p) => p.catalogId === late.id),
+        );
+      },
+    );
+
+    await t.test(
+      "#126: a first start with a published but unavailable package is refused before any charge",
+      async () => {
+        const { db, app } = await fixture(100);
+        const large = await publishPackage(db, "booklet-large", 35, 8);
+        // Still published, but its workflow policy is withdrawn: not on sale.
+        await db.collection("bookletWorkflowPolicies").deleteMany({});
+        assert.equal((await app.entry()).packages.length, 0);
+        await assert.rejects(
+          app.startIdea({
+            action: "start-idea",
+            key: randomUUID(),
+            catalogId: large.id,
+            revision: large.revision,
+            quoteHash: large.hash,
+            acceptedCredits: 35,
+            idea: "A lantern who is afraid of the dark",
+            language: "en",
+          }),
+          /unavailable/,
+        );
+        assert.equal(await charges(db), 0);
+        assert.equal(await db.collection("bookletBooks").countDocuments(), 0);
+        assert.equal(
+          await db.collection("consumptionOrders").countDocuments(),
+          0,
+        );
+        assert.equal((await app.entry()).availableCredits, 100);
+      },
+    );
+
+    await t.test(
+      "#126: republishing the same catalog cannot resize or reprice a new version",
+      async () => {
+        const { db, app, id, catalog } = await finishedBook(100);
+        const paid = await charges(db);
+        for (const [revision, credits, storyPages] of [
+          [2, 35, 4],
+          [3, 20, 8],
+          [4, 20, 4],
+        ]) {
+          const revised = terms(revision, credits);
+          revised.fields = {
+            ...fields,
+            storyPages,
+            execution: { ...fields.execution, maxImageCalls: 30 },
+          };
+          const saved = await saveCatalogDraft(
+            db,
+            admin,
+            revised,
+            revision - 1,
+            types,
+          );
+          const preview = await previewCatalog(db, admin, saved.id, types);
+          const publication = await publishCatalog(
+            db,
+            admin,
+            saved.id,
+            revision,
+            preview.hash,
+            types,
+          );
+          const entry = await app.versionEntry(id);
+          if (revision === 4) {
+            assert.equal(entry.package?.revision, 4);
+            continue;
+          }
+          assert.equal(entry.package, null);
+          assert.deepEqual(entry.packages, []);
+          await assert.rejects(
+            app.command(id, {
+              action: "start-version",
+              key: randomUUID(),
+              catalogId: catalog.id,
+              revision,
+              quoteHash: publication.hash,
+              acceptedCredits: credits,
+              change: "Make the dragon blue.",
+            }),
+            /keeps the book's package/,
+          );
+          assert.equal(await charges(db), paid);
+        }
+      },
+    );
+
+    await t.test(
+      "#126: a new version keeps the book's own package",
+      async () => {
+        const { db, catalog, app, id } = await finishedBook(100);
+        const large = await publishPackage(db, "booklet-large", 35, 8);
+        // The default differs from the book's package; the quote does not.
+        await db
+          .collection("bookletSettings")
+          .updateOne(
+            { _id: "default-package" as never },
+            { $set: { catalogId: large.id } },
+            { upsert: true },
+          );
+        assert.equal((await app.entry()).package?.credits, 35);
+        const version = await app.versionEntry(id);
+        assert.equal(version.package?.catalogId, catalog.id);
+        assert.equal(version.package?.credits, 20);
+        assert.deepEqual(version.packages, [version.package]);
+        const command = {
+          action: "start-version",
+          key: randomUUID(),
+          catalogId: large.id,
+          revision: large.revision,
+          quoteHash: large.hash,
+          acceptedCredits: 35,
+          change: "Make the dragon blue.",
+        };
+        const paid = await charges(db);
+        await assert.rejects(
+          app.command(id, command),
+          /keeps the book's package/,
+        );
+        assert.equal(await charges(db), paid);
+        const next = (await app.command(id, {
+          ...command,
+          catalogId: catalog.id,
+          revision: catalog.revision,
+          quoteHash: catalog.hash,
+          acceptedCredits: 20,
+        })) as { productionId: string };
+        assert.notEqual(next.productionId, id);
+        assert.equal(await charges(db), paid + 1);
+        // A stranger cannot read another owner's book package.
+        await assert.rejects(
+          bookletApplication(db, stranger, { types }).versionEntry(id),
+        );
+      },
+    );
+
+    await t.test(
       "R06: overlapping new versions with different keys charge only once",
       // Fails instead of hanging if a request never reaches the gate below.
       { timeout: 30_000 },
@@ -1748,19 +1993,6 @@ test("booklet application facade", async (t) => {
         );
         const preview = await previewCatalog(db, admin, other.id, types);
         await publishCatalog(db, admin, other.id, 1, preview.hash, types);
-        await assert.rejects(
-          app.startIdea({
-            action: "start-idea",
-            key: randomUUID(),
-            catalogId: catalog.id,
-            revision: catalog.revision,
-            quoteHash: catalog.hash,
-            acceptedCredits: 20,
-            idea: "A lantern who is afraid of the dark",
-            language: "en",
-          }),
-          /default package changed/,
-        );
         await db
           .collection("bookletWorkflowPolicies")
           .updateOne({}, { $unset: { retryDefaults: "" } });
@@ -1800,12 +2032,10 @@ test("booklet application facade", async (t) => {
           expectedVersion: saved.version,
         });
         assert.equal((await app.entry()).package?.catalogId, other.id);
-        await assert.rejects(
-          app.startIdea({ ...idea, key: randomUUID() }),
-          /default package changed/,
-        );
+        // #126: the default only preselects; any available package starts.
+        await app.startIdea({ ...idea, key: randomUUID() });
         assert.deepEqual(await app.startIdea(idea), started);
-        assert.equal(await charges(db), 1);
+        assert.equal(await charges(db), 2);
         assert.equal(
           await db.collection("auditEvents").countDocuments({
             event: "booklet-default-package-updated",

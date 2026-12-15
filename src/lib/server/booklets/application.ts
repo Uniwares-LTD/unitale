@@ -664,7 +664,7 @@ export function bookletApplication(
               approved &&
               Boolean(
                 concept?.acceptedRevisionId &&
-                  matchedRevIds.has(concept.acceptedRevisionId),
+                matchedRevIds.has(concept.acceptedRevisionId),
               )
             );
           })
@@ -934,9 +934,43 @@ export function bookletApplication(
   /** Resumable: book → queued order → v2 production → paid start → Run.
    * A successor (R06 new version) joins the existing book and records its
    * predecessor; the predecessor production is never changed. */
+  async function sourcePackage(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+  ) {
+    const order = await db
+      .collection<{ _id: string; value: { terms: ConsumptionTerms } }>(
+        "consumptionOrders",
+      )
+      .findOne(
+        { _id: p.orderId, "value.ownerId": actor.uid },
+        { projection: { "value.terms.identity": 1, "value.terms.credits": 1 } },
+      );
+    if (!order) throw bookletMissing();
+    return {
+      catalogId: "consumption:" + order.value.terms.identity.id,
+      credits: order.value.terms.credits,
+      storyPages: p.creativeConfigSnapshot.storyPages,
+      includeCover: p.creativeConfigSnapshot.includeCover,
+    };
+  }
+
+  type SourcePackage = Awaited<ReturnType<typeof sourcePackage>>;
+  function matchesSource(item: BookletPackageSummary, source: SourcePackage) {
+    return (
+      item.catalogId === source.catalogId &&
+      item.credits === source.credits &&
+      item.storyPages === source.storyPages &&
+      item.includeCover === source.includeCover
+    );
+  }
+
   async function beginProduction(
     input: BookletStartCommand,
-    successor?: { bookletId: string; sourceProductionId: string },
+    successor?: {
+      bookletId: string;
+      sourceProductionId: string;
+      source: SourcePackage;
+    },
   ): Promise<BookletRunReference> {
     const bookletId =
       successor?.bookletId ??
@@ -959,6 +993,10 @@ export function bookletApplication(
     ) {
       const item = await bookletPackageSummary(db, input.catalogId);
       if (!item?.available) throw unavailable();
+      if (successor && !matchesSource(item, successor.source))
+        throw bookletConflict(
+          "A new version keeps the book's package. Review the quote again.",
+        );
       if (
         item.revision !== input.revision ||
         item.quoteHash !== input.quoteHash
@@ -1427,15 +1465,47 @@ export function bookletApplication(
     },
 
     /** Conversation entry: the admin-selected default package (null when
-     * unset or unavailable) and the owner's currently available credits. */
+     * unset or unavailable), every available package on sale (#126), and the
+     * owner's currently available credits. Reads every page of packages,
+     * up to a safety cap of 10 pages (200 catalogs). */
     async entry(): Promise<BookletEntry> {
       requireModule("booklets");
       const catalogId = await readDefaultBookletPackage(db);
       const item = catalogId
         ? await bookletPackageSummary(db, catalogId)
         : null;
+      const all: BookletPackageSummary[] = [];
+      let cursor: string | null = null;
+      for (let i = 0; i < 10; i++) {
+        const page: BookletPackagePage = await this.packages({ cursor });
+        all.push(...page.rows);
+        cursor = page.next;
+        if (!cursor) break;
+      }
+      const packages = all
+        .filter((row) => row.available)
+        .sort((a, b) => a.storyPages - b.storyPages || a.credits - b.credits);
       return {
         package: item?.available ? item : null,
+        packages,
+        availableCredits: (await readWallet(db, actor.uid, { actor }))
+          .available,
+      };
+    },
+
+    /** New-version entry (#126): the finished book's own package at its
+     * current published revision (null when unavailable) and the balance.
+     * A new version never changes the book's size. */
+    async versionEntry(productionId: string): Promise<BookletEntry> {
+      requireModule("booklets");
+      pathId(productionId);
+      const p = await repo.getProduction(productionId);
+      const source = await sourcePackage(p);
+      const item = await bookletPackageSummary(db, source.catalogId);
+      const pack = item?.available && matchesSource(item, source) ? item : null;
+      return {
+        package: pack,
+        packages: pack ? [pack] : [],
         availableCredits: (await readWallet(db, actor.uid, { actor }))
           .available,
       };
@@ -1450,12 +1520,10 @@ export function bookletApplication(
         "value.ownerId": actor.uid,
         "value.idempotencyKey": input.key,
       });
-      // A saved order can resume with its frozen package even if the default
-      // or the published version changes after consent.
-      if (!prior && (await readDefaultBookletPackage(db)) !== input.catalogId)
-        throw bookletConflict(
-          "The default package changed. Review the quote again.",
-        );
+      // A saved order resumes with its frozen package even if the package
+      // or its published version changes after consent. A first attempt may
+      // use any available package on sale (#126); beginProduction rechecks
+      // its revision, quote and price.
       if (prior && !bookletTerms(prior.value.terms))
         throw bookletConflict("Changed order retry.");
       const published = prior
@@ -1818,6 +1886,12 @@ export function bookletApplication(
               { projection: { title: 1, currentProductionId: 1 } },
             );
           if (!book) throw bookletMissing();
+          // #126: a new version keeps the book's own package (its size).
+          const source = await sourcePackage(p);
+          if (source.catalogId !== command.catalogId)
+            throw bookletConflict(
+              "A new version keeps the book's package. Review the quote again.",
+            );
           const successorId = fingerprint([
             actor.uid,
             "booklet-start-production",
@@ -1837,7 +1911,8 @@ export function bookletApplication(
             throw bookletConflict(
               "Only the latest finished version can start a new version.",
             );
-          return beginProduction(
+          // Settle the start before the asynchronous notification in finally.
+          return await beginProduction(
             {
               action: "start",
               key: command.key,
@@ -1851,7 +1926,7 @@ export function bookletApplication(
                 idea: `${p.brief.idea}\n\n${command.change}`,
               },
             },
-            { bookletId: p.bookletId, sourceProductionId: productionId },
+            { bookletId: p.bookletId, sourceProductionId: productionId, source },
           );
         }
         case "retry": {

@@ -7,7 +7,7 @@ async (page) => {
     if (!condition) throw new Error(message);
   };
   const button = (name) => page.getByRole("button", { name, exact: true });
-  const price = "**/api/booklets?section=default";
+  const price = "**/api/booklets?section=version*";
   let available = 0;
   let checks = 0;
   let posts = 0;
