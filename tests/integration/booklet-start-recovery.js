@@ -77,7 +77,8 @@ async (page) => {
     require(await reply.inputValue() === "My cousin" && !(await reply.isEditable()), "An unconfirmed reply did not preserve its pending draft");
     require(replies.length === 1 && replies[0] === 202, "The reply was missing or replayed during confirmation");
     await entry.unroute(conversationApi, holdAcknowledgement);
-    await entry.getByText("My cousin", { exact: true }).waitFor();
+    // #64, row 1: the message shows in the chat at once; the box keeps it until confirmed.
+    await entry.getByRole("list", { name: "Conversation" }).getByText("My cousin", { exact: true }).waitFor();
     await entry.getByRole("button", { name: /^4.5$/ }).waitFor();
     require(replies.length === 1 && replies[0] === 202, "The accepted reply was missing or automatically replayed");
     require(await reply.inputValue() === "", "Confirmed reply did not clear the submitted draft");

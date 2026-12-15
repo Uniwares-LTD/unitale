@@ -560,3 +560,44 @@ test("requests missing an operation's inputs are refused before the model runs, 
   refused("page-composer", "compose", { items: [{ itemId: "item-1", input: { pageIds: ["page-1"] } }] }, /One selected layout/);
   refused("story-planner", "concept", { items: [{ input: {} }] }, /itemId/);
 });
+
+test("the Quality Reviewer's prompt holds the blocking image problems (D15), the same in all three of its checks", () => {
+  // The owner's list, under "Blocking problems for an image check (D15)" in the plan.
+  const plan = readFileSync(resolve("docs/features/booklet-generation/responsiveness-plan.md"), "utf8");
+  const section = plan.slice(plan.indexOf("### Blocking problems for an image check (D15)"));
+  const blocking = section.slice(0, section.indexOf("\n### ", 10)).split("\n")
+    .filter((line) => line.startsWith("- ")).map((line) => line.slice(2).trim().replace(/;$/, ""));
+  assert.equal(blocking.length, 6);
+  const text = prompt("quality-reviewer").replace(/\s+/g, " ");
+  for (const problem of blocking) assert.ok(text.includes(problem.replace(/\s+/g, " ")), problem);
+  assert.match(text, /Record anything else you notice in a picture as an advisory finding, not a limitation/);
+  assert.match(text, /an item whose input carries prepared is the request check/);
+  for (const id of ["assess-picture", "assess-asked"])
+    assert.equal(node("quality-reviewer", id).prompt_template[0].text, prompt("quality-reviewer"), id);
+});
+
+test("the two checks pack their own items, and the join returns one result in the request's order", () => {
+  const hash = (c: string) => c.repeat(64);
+  const scope = { targetIds: ["picture"], targetHash: hash("a"), referencePositions: [0], continuityPairs: [] };
+  const full = { contractVersion: 2, invocationId: "review-invocation", callId: "review", service: "quality-reviewer", operation: "image",
+    intent: "create", items: [{ itemId: "review", input: scope },
+      { itemId: "request", input: { ...scope, prepared: { callId: "prepare", requestHash: hash("b") } } }],
+    sources: [], references: [{ assetId: "asset", sha256: hash("c"), bytes: 10, nativeFileId: "file-1" }], constraints: { checks: 2 } };
+  const split = run("quality-reviewer", "validate", { request: JSON.stringify(full), references: [{ id: "file-1" }], execution_ready: "true" });
+  assert.equal(split.checks, "2");
+  const answer = (part: string, disposition: string) => {
+    const item = JSON.parse(part).items[0];
+    return run("quality-reviewer", "pack-" + (item.itemId === "review" ? "picture" : "asked"), { request: part, response: { items: [{
+      itemId: item.itemId, status: "succeeded", limitations: [], proposals: [{ kind: "assessment", subjectId: "picture",
+        content: JSON.stringify({ coverage: { targetIds: ["picture"], referencePositions: [0] }, disposition, limitations: [], findings: [] }) }] }] } }).result;
+  };
+  const joined = JSON.parse(run("quality-reviewer", "join", { request: split.request,
+    asked: answer(split.asked, "pass"), picture: answer(split.picture, "pass") }).result);
+  assert.deepEqual(joined.items.map((i: any) => i.itemId), ["review", "request"]);
+  assert.equal(joined.status, "succeeded");
+  assert.deepEqual(joined.items.map((i: any) => i.proposals[0].content.requestHash), [null, hash("b")]);
+  // One check returns no branch requests.
+  const one = run("quality-reviewer", "validate", { request: JSON.stringify({ ...full, items: [full.items[0]], constraints: {} }),
+    references: [{ id: "file-1" }], execution_ready: "true" });
+  assert.deepEqual([one.checks, one.picture, one.asked], ["1", "", ""]);
+});

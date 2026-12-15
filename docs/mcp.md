@@ -255,6 +255,31 @@ To add a read-only `get_catalog_item_v1` tool:
 5. Deploy, refresh Dify's catalog, then add/update affected workflow nodes and
    publish. Discovery refresh does not rewrite workflows or enable agent tools.
 
+On staging both Dify steps have console API calls (Dify 1.17.1, found by the #64 loop
+probe on 2026-12-12), so neither needs the Dify UI:
+
+- **Refresh the catalog:** `node scripts/dify/refresh-mcp.mjs --apply` calls
+  `GET /console/api/workspaces/current/tool-provider/mcp/update/<provider UUID>` and
+  prints the tools added, removed and changed. The UUID is listed by
+  `/workspaces/current/tool-providers?type=mcp`; the MCP-only list shows the server
+  identifier in its place. Without `--apply` it only lists the tools.
+- **Bring a workflow tool back in step** after its child app gained or lost an input
+  and was published (Dify then reports the tool `synced: false`):
+  `node scripts/dify/publish-specialists.mjs <service>` publishes the specialist and
+  re-saves its tool through `POST /workspaces/current/tool-provider/workflow/update`
+  with its current parameters, and prints whether it now reports `synced: true`.
+
+Both have been exercised: the resync on the loop probe's child app, and the catalog
+refresh at checkpoint 0 of the [responsiveness plan](features/booklet-generation/responsiveness-plan.md).
+
+The other staging Dify scripts are in `scripts/dify/`: `sync-draft.mjs` (Manager
+draft), `sync-specialist.mjs`, `loop-probe.mjs` and
+`decide-score.mjs` (replays the decide corpus on the replay app "Unitale decide replay
+[staging]" and scores it with `decide-scoring.mjs`; every call counts against the
+approved cap in `output/decide-replay-ledger.json`; `--models`, `--dry-run` and
+`--rescore` make no model call). They read the management key from
+`~/.config/unitale/unitale/staging` and print no key.
+
 Keep compatible additions under the same tool name. For required parameter
 changes, renamed fields, or incompatible result/behavior changes, add a `_v2`
 tool and retain `_v1` until consumers migrate. Roll back by restoring the earlier
@@ -454,7 +479,12 @@ specialist registration and guarded text/image/preparation dispatch
 through `booklet_begin_work_v2`. Registration accepts sources cited without `content`
 and an omitted `requestHash`: it fills content from the stored revisions, derives the
 hash and returns the completed `childRequest` for dispatch. A read-only `recall` returns
-that stored request again for registered, undispatched work.
+that stored request again for registered, undispatched work. Outside an exchange it
+refuses a Quality Reviewer request whose `constraints.checks` is other than 1: only the
+exchange asks for a picture's request check (#64, checkpoint 6).
+Only a request check that asks for repair discards the picture, and only below the cap of
+two discards a booklet; a blocked or inconclusive request check is recorded and goes back to
+the Manager without a discard.
 Registration also completes what a caller leaves out, unless the caller sent its own
 `requestHash`: `references` defaults to `[]` and `constraints` to `{}`; `cast` gets
 `maxCharacters`, `locations` gets `maxLocations` and `paginate` gets `canvas`, `direction`,
@@ -563,6 +593,8 @@ reviewed several items). Both forms record the same assessment and replay the sa
 It derives policy/Reviewer identities from the originating Run's server configuration,
 matches an exact retained native proposal, and returns `{assessmentId,complete,fence}`
 through the existing atomic receipt path. It cannot fabricate execution or coverage.
+For a review with `constraints.checks: 2` it records a passing assessment only when both
+items passed (#64, checkpoint 6).
 Issue 59's AI test modes (local only; D1-D12 decided on 2026-12-03) extend four of these tools.
 `booklet_context_v2` also accepts optional `brief: true`, which returns only
 `{productionId,version,state,checkpointVersion,checkpoint,fence,brief,work}` with `work`
@@ -637,6 +669,14 @@ reconciliation answers at once instead of leaving the row `dispatching`. It is `
 while the stored retry policy for its category allows, and a retry is a new registration
 with `retryOf`; a failed earlier attempt needs no correction metadata. Context `work[]`
 rows and the reconcile summary both carry `failureReason`.
+A dispatch its Run never started is released the same way (#64): when the worker's
+readback finds the parent execution ended, the row never started and every node of its
+service in the trace recorded on another row, it reads once more, and on the second such
+readback records the row `failed` with reason `child_not_started`. This covers an exchange
+whose reply step failed or paused after the dispatch committed, so the Manager never ran
+the child. The trace must show at least one node, so a trace not yet loaded is not taken
+for an empty one. A node the trace has that no row records counts as this row's start. The
+released row counts as one attempt under the retry policy, as any failed dispatch does.
 Replies expose status, result availability and a typed work-document locator; they
 do not copy large bodies into the Manager checkpoint. Missing/uncertain evidence never
 grants safe replay. This is non-paid readback, not automatic worker recovery or cost
@@ -743,3 +783,94 @@ Migration `booklets:0003-mcp` adds indexes without changing existing records. Th
 staging and receipts. `npm run test:booklet-mcp` uses the real handler, fake identity
 provider and disposable MongoDB replica set (cached test binary required), with no
 secrets or paid calls. Live Dify acceptance remains T28.
+
+### Booklet exchange (#64)
+
+`booklet_exchange_v2` runs one Manager turn in one call and one booklet transaction.
+Nothing calls it until Manager package 0.4.0 is registered, and that package needs the
+app release that adds it; the other v2 tools are unchanged. It is in the v2 list, under `extension:booklets:write`, so the catalog
+version stays the same. Refresh the Dify catalog when the package that uses it is
+imported.
+
+- **Input:** `{runContext, request, decision?, reason?, executionReady?}`. `request` is a
+  JSON string of
+  `{decision?: {actions, reason}, childResult?: {callId}, humanResponse?: {requestId, response?}, expectedVersion?, fence?}`;
+  package 0.4.0 sends the `carry` of the previous reply there, and the decide node's
+  `actions_json` and `reason` beside it as `decision` and `reason` (a request may not
+  carry both). `executionReady` is the environment variable `execution_ready`: any value but
+  `"true"` pauses before a decision; a call without it is not gated by it. The answer
+  itself is read from the app's record, not from `response`; a Run's first exchange
+  takes a late answer to the open question.
+  A decision has 1 to 8 actions: `save_revision`, `index`, `request_human`,
+  `record_acceptance`, `complete`, `service` (register and dispatch together, with
+  `final`), `retain_original`, `reconcile_work`, `wait` and `pause`. Each action takes
+  the same fields as the tool it replaces, without `fence`. A specialist, question,
+  wait or pause must be the last action.
+- **Checks:** the app runs revision 29's `guard` checks with their messages, except
+  that Generate needs no passing image-request review (D5). The actions run in order;
+  the first refusal keeps the actions before it and skips the rest. A refusal inside the
+  review chain counts as one for the action that started it: the chain's earlier steps
+  in that exchange roll back with it. A refused service is recorded under `begin_work`,
+  as revision 29 records it, so its repeat checks apply.
+- **Reply:** structured content with `next` (`decide`, `decide-strong`,
+  `child:<service>`, `ask`, `wait`, `pause` or `finish`), `model` (`fast` or `strong`, from
+  the Administration setting **Manager model**; a refusal always names `decide-strong`),
+  `version`, `fence`, `outcomes`, `refusal`, `context` (a JSON string, for a decision only:
+  empty otherwise, a question's included, since the Manager's `human` node reads only the
+  form), `request`
+  (the child request), `form`, `waitForm`, `reason`, `code`, `carry` (the next
+  request, for the branch `next` names) and `result` (the Run's outcome JSON on
+  `pause` and `finish`). The context adds, to revision 29's facts, what
+  `read_document` gave it: `production` (brief, configuration, a new version's
+  `sourceSubjects`), `contents` (each artifact's current revision, 48 KiB in all, the
+  rest named in `contentsOmitted`), `latest` (the latest work's result, up to 32 KiB)
+  and `imageSettings` (the latest picture request's settings). They take up to four
+  reads after the transaction, in parallel, each only when there is something to find. The next child's reference originals follow
+  as MCP image blocks, in request order. The tool never answers with an MCP error once
+  the Run is authorized: an invalid request, a changed resend, a stale fence, a reply
+  over the limit or an error inside the app replies `pause` with a `code`
+  (`invalid_request`, `changed_exchange`, `stale_fence`, `reply_too_large`,
+  `app_error`) and the fence the booklet has; a request rejected before the booklet is
+  read replies with `version` and `fence` null. A dispatch whose reply would be over the
+  limit, the Manager's or a review the app builds after a result, is sized before the commit
+  and rolls back, so no work waits for a child that never runs. Once the limits are raised,
+  the step sent again after Continue is dispatched once; a result whose exchange rolled back
+  stays recorded, and the next Run's context lists it for the Manager to save. A reply that
+  follows earlier steps of a chain is sized with their outcomes. A `decide` reply over the limit
+  still pauses after its commit, which leaves nothing waiting: each Continue pauses the same way
+  until the limits are raised. An `ask` reply carries no context, so it is sized before its
+  commit too: one over the limit rolls back, and no question shows that cannot be answered.
+- **Repeat safety:** one receipt per exchange, keyed on the Run and the sent fence (or
+  `first`). A resend replays the stored reply, except its `context`, `model`, `carry` and
+  `result`, which are read again from the booklet as it is now. A different body under that key pauses.
+  The fence advances once per exchange. Provider readback, original storage and
+  `reconcile_work` run before the transaction, so before these checks; they are
+  idempotent, and a later refusal or rollback does not undo them.
+- **Reviews:** after a final result the exchange saves it and dispatches its review;
+  the review's exchange records the assessment and, on a complete pass, the acceptance.
+  A Fake specialist's result exists at dispatch, so the chain continues in the same
+  call. A picture's original is stored before the transaction that saves it, so a
+  Fake picture takes two steps in one call, and the reply lists both.
+- **Result wait:** for `childResult`, the exchange polls the work row every 200 ms,
+  starts the provider readback at 300 ms and again at 3.5 s, and stops at 7 s. It then
+  replies `decide` with the row as it is.
+
+**Limits it needs.** The settings in the
+[integration handoff](features/booklet-generation/workflow-package/integration-handoff.md)
+(`requestBytes` at least 2 MiB, `toolResultBytes` 16 MiB, `responseBytes` 32 MiB,
+`timeoutMs` 10 s) cover the exchange; it changes no default. The bounds come from the
+caps the app enforces:
+
+| Part of the reply | Cap | After JSON-string escaping |
+| --- | --- | --- |
+| `context` | 128 KiB of facts, plus 48 KiB of contents and 32 KiB of the latest result | at most about 420 KiB, about 141 KiB typical for the facts (×1.10 measured) |
+| `request` (child envelope) | 256 KiB | at most 512 KiB |
+| `form` | about 98 KB | at most about 196 KB |
+| outcomes | 8 actions and 12 chain steps | a few KiB |
+| reference originals | 16 originals, 8 MiB in all | about 10.7 MiB of base64 |
+
+So one reply needs at most about 12 MiB of `toolResultBytes`, and with the structured
+content counted twice at most about 13 MiB of `responseBytes`. The local suite's largest
+reply was 16 KB, with a 13 KB context; the default 31 KiB `toolResultBytes` is too small
+for a real booklet's context. The result wait (7 s at most) and the actions fit inside
+the 10 s `timeoutMs`. `npm run test:accounts` runs `tests/accounts/booklet-exchange.test.ts`.

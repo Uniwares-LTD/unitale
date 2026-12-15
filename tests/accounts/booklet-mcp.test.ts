@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -12,21 +12,8 @@ import { Binary } from "mongodb";
 import sharp from "sharp";
 import { readTurn } from "../../src/project/booklets/turn-contract";
 import { bookletApplication } from "../../src/lib/server/booklets/application";
+import { sha, suiteFixture } from "./booklet-test-helpers";
 
-function suiteFixture() {
-  const exported = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/manager/workflow.yaml", "utf8"));
-  const graph = exported.workflow.graph as { nodes: { id: string; data: Record<string, unknown> }[] };
-  const workflowId = randomUUID();
-  const children = Object.fromEntries(graph.nodes.filter((node) => node.id.startsWith("child-") && node.data.provider_type === "workflow").map((node) => {
-    node.data.provider_id = "configured-" + node.id;
-    return [node.id.slice(6), { appId: randomUUID(), workflowId: randomUUID(), providerId: node.data.provider_id, toolName: node.data.tool_name }];
-  }));
-  const manifest = JSON.parse(readFileSync("docs/features/booklet-generation/workflow-package/manifest.json", "utf8"));
-  const suite = { managerWorkflowId: workflowId, children,
-    providerPackages: manifest.requiredPlugins.map((plugin: { installedPackageIdentifier: string }) => plugin.installedPackageIdentifier) as string[],
-  };
-  return { suite, workflowId, graph };
-}
 test("the Manager registers with no browser inputs, as booklet Runs send none", () => {
   const { graph } = suiteFixture();
   const inspected = inspectDifyWorkflow(graph, "raw-v1");
@@ -36,12 +23,16 @@ test("the Manager registers with no browser inputs, as booklet Runs send none", 
 });
 test("the Manager cannot choose a lease step; writes carry their own fence", () => {
   const { graph } = suiteFixture();
-  const node = (id: string) => graph.nodes.find((n) => n.id === id)!.data as Record<string, any>;
-  const actions: string[] = node("decide").structured_output.schema.properties.action.enum;
+  const node = (id: string) => graph.nodes.find((n) => n.id === id)!.data as { prompt_template: { text: string }[] };
+  // Package 0.4.0: the app's exchange actions are the prompt's list; neither offers a lease.
+  const prompt = node("decide").prompt_template[0].text;
+  const actions = prompt.match(/^Allowed actions: (.*)$/m)![1].split(", ");
   assert.ok(actions.includes("request_human") && !actions.includes("lease"));
-  assert.match(node("guard").code, /^ACTIONS = \[(?![^\]]*"lease")[^\]]*\]$/m);
-  const prompt = JSON.stringify(node("decide").prompt_template);
-  assert.doesNotMatch(prompt, /Reacquire short leases|Allowed actions:[^\n]*\blease\b/);
+  assert.doesNotMatch(prompt, /Reacquire short leases|\blease\b \{/);
+  // Revision 29's guard, still registered until the switch, refuses one too.
+  const rev29 = parseYaml(readFileSync("tests/booklet-compat/fixtures/manager-rev29.yaml", "utf8")).workflow.graph.nodes
+    .find((n: { id: string }) => n.id === "guard").data;
+  assert.match(rev29.code, /^ACTIONS = \[(?![^\]]*"lease")[^\]]*\]$/m);
   refused(() => runNativeCode("manager", "guard", { context: "{}", decision: {
     action: "lease", request_json: JSON.stringify({ action: "acquire", fence: 0 }), reason: "test" } }),
     /Unsupported (Manager )?action/);
@@ -139,13 +130,13 @@ function refused(run: () => unknown, expected: RegExp) {
 
 const serviceToken = "s".repeat(43),
   runToken = "r".repeat(43);
-const sha = (b: Buffer | string) =>
-  createHash("sha256").update(b).digest("hex");
 // Isolated actual Code functions, not a Dify execution engine.
 function runNativeCode(role: string, id: string, args: Record<string, unknown>) {
   const python = process.env.BOOKLET_PYTHON ?? (existsSync("output/tooling/python312/python.exe")
     ? resolve("output/tooling/python312/python.exe") : "python3");
-  const graph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/" + role + "/workflow.yaml", "utf8")).workflow.graph;
+  // Revision 29's code nodes run from the frozen fixture; 0.4.0 removes them (#64).
+  const graph = parseYaml(readFileSync(role === "manager" ? "tests/booklet-compat/fixtures/manager-rev29.yaml"
+    : "docs/features/booklet-generation/workflow-package/" + role + "/workflow.yaml", "utf8")).workflow.graph;
   const executed = spawnSync(python, ["-c",
     "import json,sys; v=json.load(sys.stdin); s={}; exec(v['code'],s); print(json.dumps(s['main'](**v['args']),ensure_ascii=False))"], {
     input: JSON.stringify({ code: graph.nodes.find((node: { id: string; data: Record<string, unknown> }) => node.id === id)!.data.code, args }),
@@ -1333,11 +1324,15 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         assert.equal(getUser.mock.callCount() - accountChecks, 1);
         // Each context section reports its time, so a timed-out call shows the section still running.
         const phaseNames: string[] = [];
+        const noted: { productionId?: string; turn?: number }[] = [];
         const contextTool = bookletMcpToolsV2.find((tool) => tool.name === "booklet_context_v2")!;
         await contextTool.run({ runContext: v2Token, request: "{}" }, {
           clientId: "fixture", appName: "fixture", requestId: "phase-check", signal: new AbortController().signal,
           phase: (name, ms) => { assert.ok(ms >= 0); phaseNames.push(name); },
+          note: (fields) => { noted.push(fields); },
         });
+        // The call's runtime record names its production and Manager turn (#64).
+        assert.deepEqual(noted, [{ productionId: production._id }, { turn: 0 }]);
         // suiteRead and boundsEvents are parts of suite and bounds, recorded first.
         assert.deepEqual(phaseNames, ["scope", "suiteRead", "suite", "facts", "preflight", "corrections", "review", "usage", "costs", "boundsEvents", "bounds"]);
         assert.equal(facts.productionId, production._id);
@@ -2110,8 +2105,9 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             return new Response(events.map((event) => "data: " + JSON.stringify(event) + "\n\n").join(""),
               { headers: { "content-type": "text/event-stream" } });
           }, undefined, true);
-          const streamed = await provider.start({ user: "fixture", inputs: {} }, (event) =>
-            persistAiEvent(db, parent!, event, new Date(), (job, node, session) => observeBookletNodeV2(db, job, node, session)));
+          const streamed = await provider.start({ user: "fixture", inputs: {} }, async (event) => {
+            await persistAiEvent(db, parent!, event, new Date(), (job, node, session) => observeBookletNodeV2(db, job, node, session));
+          });
           assert.equal(streamed.kind, "unknown"); // Dropped before parent completion; never POST again.
           const captured = await db.collection("bookletWork").findOne({ productionId: production._id, callId: "call-v2" });
           assert.deepEqual(captured!.resultPayload, result);
@@ -2260,7 +2256,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const waiting = runNativeCode("manager", "guard", { context: JSON.stringify(current), decision: { action: "wait",
             request_json: JSON.stringify({ callId: retried.callId }), reason: "Wait automatically for the registered retry" } });
           await successful("checkpoint", JSON.parse(waiting.checkpoint));
-          const graph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/manager/workflow.yaml", "utf8")).workflow.graph;
+          const graph = parseYaml(readFileSync("tests/booklet-compat/fixtures/manager-rev29.yaml", "utf8")).workflow.graph;
           const waitTemplate = graph.nodes.find((node: { id: string }) => node.id === "retry-wait").data.form_content;
           const formContent = waitTemplate.replace("{{#guard.waitForm#}}", waiting.waitForm);
           const originalParent = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run-v2" }))!;
@@ -2700,8 +2696,9 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           await db.collection("aiJobs").updateOne({ _id: "run-v2" as never }, { $set: {
             "run.orchestrator.responseMode": "raw-v1", leaseUntil: new Date(Date.now() + 180000) } });
           const parent = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run-v2" }))!;
-          // The worker records the pause without its form. The conversation loads it,
-          // as the generic decision view does with the provider's form endpoint.
+          // A question shows from its record as soon as the Manager asks (#64, S2),
+          // before the worker writes its decision row. The page never fetches a form;
+          // a reply loads it when the worker could not store it.
           const loaded: string[] = [];
           const app = bookletApplication(db, { uid: "owner", authTime: 1 }, { types: [],
             loadDecisionForm: async (decision, job) => {
@@ -2720,16 +2717,15 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             status: "pending", createdAt: new Date(Date.UTC(2020, 0, 1 + i)) }));
           await db.collection("runDecisions").insertMany(stale as never[]);
           const before = await app.conversation(production._id);
-          assert.deepEqual(before.turns.map((x) => [x.status, x.reply]), [["preparing", null]]);
-          loaded.length = 0;
-          await persistAiEvent(db, parent, { type: "decision", nodeId: "human", title: "Booklet conversation", token });
-          assert.equal((await db.collection("runDecisions").findOne({ jobId: parent._id, token }))!.form, undefined);
-          assert.equal((await app.conversation(production._id)).turns[0].status, "open");
-          assert.equal(loaded[0], `${parent._id}:${token}`); // Newest first, within the bound of five.
-          await db.collection("runDecisions").deleteMany({ _id: { $in: stale.map((s) => s._id) } as never });
-          loaded.length = 0;
-          await app.conversation(production._id);
-          assert.deepEqual(loaded, []); // A stored form is never fetched again.
+          assert.deepEqual(before.turns.map((x) => [x.status, x.reply]), [["open", null]]);
+          assert.deepEqual(loaded, []);
+          // A Run whose execution ended answers nothing more while it settles.
+          await db.collection("aiJobs").updateOne({ _id: "run-v2" as never },
+            { $set: { execution: { runId: "ended", status: "succeeded" } } });
+          const ended = await app.conversation(production._id);
+          assert.deepEqual([ended.turns.map((x) => x.status), ended.charge], [["closed"], "confirming"]);
+          await db.collection("aiJobs").updateOne({ _id: "run-v2" as never }, parent.execution
+            ? { $set: { execution: parent.execution } } : { $unset: { execution: "" } });
           const reply = { version: 1 as const, kind: "approve" as const, target };
           const command = { action: "reply" as const, key: randomUUID(), requestId: human.requestId, reply };
           await assert.rejects(app.command(production._id, { ...command,
@@ -2738,9 +2734,31 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             reply: { ...reply, target: { ...target, contentHash: "0".repeat(64) } } }), /different-version/);
           await assert.rejects(bookletApplication(db, { uid: "foreign", authTime: 1 }, { types: [] })
             .command(production._id, command), /not found/i);
-          await app.command(production._id, command);
-          // Same key and reply: idempotent; a different reply loses to the first.
-          await app.command(production._id, command);
+          // Sent before the decision row exists: the reply is held on the question.
+          assert.deepEqual(await app.command(production._id, command), { status: "held" });
+          assert.deepEqual((await app.conversation(production._id)).turns.map((x) => [x.status, x.reply]),
+            [["sent", reply]]);
+          // Same key and reply: a retry; a different reply loses to the first.
+          assert.deepEqual(await app.command(production._id, command), { status: "held" });
+          await assert.rejects(app.command(production._id, { ...command, key: randomUUID(),
+            reply: { version: 1, kind: "changes", target, text: "Shorter" } }), /already pending or submitted/);
+          // While nothing matched, each reply tried the Run's formless rows (all stale here).
+          assert.ok(loaded.length && (loaded as string[]).every((x) => x.includes(":stale-")));
+          loaded.length = 0;
+          // The worker writes the row but could not store its form. The page still
+          // shows the reply as sent, without fetching anything.
+          await persistAiEvent(db, parent, { type: "decision", nodeId: "human", title: "Booklet conversation", token });
+          assert.equal((await db.collection("runDecisions").findOne({ jobId: parent._id, token }))!.form, undefined);
+          assert.equal((await app.conversation(production._id)).turns[0].status, "sent");
+          assert.deepEqual(loaded, []);
+          // A resend loads the Run's pending forms and submits the held reply.
+          assert.deepEqual(await app.command(production._id, command), { status: "submitted" });
+          assert.equal(loaded[0], `${parent._id}:${token}`); // Newest first, within the bound of five.
+          await db.collection("runDecisions").deleteMany({ _id: { $in: stale.map((s) => s._id) } as never });
+          loaded.length = 0;
+          assert.deepEqual(await app.command(production._id, command), { status: "submitted" });
+          await app.conversation(production._id);
+          assert.deepEqual(loaded, []); // A stored form is never fetched again.
           await assert.rejects(app.command(production._id, { ...command, key: randomUUID(),
             reply: { version: 1, kind: "changes", target, text: "Shorter" } }), /already pending or submitted/);
           const answered = await successful("read_document", { kind: "human_response", id: human.requestId });
@@ -2751,12 +2769,14 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           assert.equal(after.idea, (await db.collection("bookletProductions").findOne({ _id: production._id as never }))!.brief.idea);
           const decisions = db.collection<Decision>("runDecisions");
           const decisionKey = { jobId: parent._id, token };
-          for (const status of ["submitting", "unknown"]) {
-            await decisions.updateOne(decisionKey, { $set: { status } });
-            const pending = await app.conversation(production._id);
-            assert.equal(pending.activity, "confirming");
-            assert.deepEqual(pending.turns.map((x) => [x.status, x.reply]), [["confirming", null]]);
-          }
+          // Being submitted, the reply shows as sent; an uncertain submission is confirmed.
+          await decisions.updateOne(decisionKey, { $set: { status: "submitting" } });
+          assert.deepEqual((await app.conversation(production._id)).turns.map((x) => [x.status, x.reply]),
+            [["sent", reply]]);
+          await decisions.updateOne(decisionKey, { $set: { status: "unknown" } });
+          const uncertain = await app.conversation(production._id);
+          assert.equal(uncertain.activity, "confirming");
+          assert.deepEqual(uncertain.turns.map((x) => [x.status, x.reply]), [["confirming", null]]);
           await decisions.updateOne(decisionKey, { $set: {
             status: "submitted", confirmedInputs: { response: "different response" },
           } });
@@ -2785,6 +2805,58 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           await db.collection("aiJobs").deleteOne({ _id: "late-successor" as never });
           await decisions.updateOne(decisionKey, { $set: { status: "submitted", "form.expiration_time": null,
             confirmedInputs: { response: JSON.stringify(reply) } } });
+          // Later questions of the same Run, asked the way the Manager asks.
+          async function ask() {
+            const context = await successful("context", {});
+            const again = { ...request, fence: context.fence };
+            const plan = runNativeCode("manager", "guard", { context: JSON.stringify(context), decision: {
+              action: "request_human", request_json: JSON.stringify(again), reason: "Ask again" } });
+            const intent = await successful("checkpoint", JSON.parse(plan.checkpoint));
+            const ready = JSON.parse(runNativeCode("manager", "saved", { raw: { result: intent },
+              context: JSON.stringify(context), request: plan.request, dispatch: plan.dispatch,
+              action: "request_human" }).request);
+            const asked = await successful("request_human", ready);
+            const consumed = runNativeCode("manager", "consume", { raw: { result: asked }, action: "request_human",
+              request: JSON.stringify(ready), context: await successful("context", {}),
+              version: intent.checkpointVersion });
+            await successful("checkpoint", JSON.parse(consumed.checkpoint));
+            return asked;
+          }
+          // The worker writes a question's row and stores its form, as `observe` does.
+          async function nativeQuestion(asked: { formContent: string }, nativeToken: string) {
+            await persistAiEvent(db, parent, { type: "decision", nodeId: "human", title: "Booklet conversation",
+              token: nativeToken });
+            const row = (await decisions.findOne({ jobId: parent._id, token: nativeToken }))!;
+            await decisions.updateOne({ _id: row._id }, { $set: { form: {
+              form_content: asked.formContent + "\n{{#$output.response#}}",
+              inputs: [{ type: "paragraph", output_variable_name: "response" }],
+              user_actions: [{ id: "continue", title: "Continue" }], resolved_default_values: {},
+            } } });
+            return row._id;
+          }
+          // A reply held before the row existed is submitted by the worker's hook.
+          const second = await ask();
+          const secondCommand = { action: "reply" as const, key: randomUUID(), requestId: second.requestId, reply };
+          assert.deepEqual(await app.command(production._id, secondCommand), { status: "held" });
+          const secondRow = await nativeQuestion(second, "second-turn-token");
+          await bookletDomainV2.formStored!(db, parent, secondRow);
+          const hooked = (await decisions.findOne({ _id: secondRow }))!;
+          assert.deepEqual([hooked.status, hooked.intent?.key], ["submitted", secondCommand.key]);
+          assert.deepEqual(await app.command(production._id, secondCommand), { status: "submitted" });
+          // The server and the worker submit the same reply at once: one submission.
+          const third = await ask();
+          const thirdCommand = { action: "reply" as const, key: randomUUID(), requestId: third.requestId, reply };
+          assert.deepEqual(await app.command(production._id, thirdCommand), { status: "held" });
+          const thirdRow = await nativeQuestion(third, "third-turn-token");
+          const [, raced] = await Promise.all([
+            bookletDomainV2.formStored!(db, parent, thirdRow),
+            app.command(production._id, thirdCommand),
+          ]);
+          assert.ok(["submitted", "submitting"].includes((raced as { status: string }).status));
+          const once = (await decisions.findOne({ _id: thirdRow }))!;
+          assert.deepEqual([once.status, once.intent?.key], ["submitted", thirdCommand.key]);
+          assert.deepEqual((await app.conversation(production._id)).turns.map((x) => x.status),
+            ["answered", "answered", "answered"]);
         });
         await t.test("human requests bind native presentation and authenticated first-wins responses", async () => {
           const initial = await successful("context", {});
@@ -2809,7 +2881,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           await successful("checkpoint", checkpoint);
           const read = () => successful("read_document", { kind: "human_response", id: human.requestId });
           assert.equal((await read()).value.status, "pending");
-          const yaml = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/manager/workflow.yaml", "utf8"));
+          const yaml = parseYaml(readFileSync("tests/booklet-compat/fixtures/manager-rev29.yaml", "utf8"));
           const template = yaml.workflow.graph.nodes.find((node: { id: string }) => node.id === "human").data.form_content;
           const formContent = template.replace("{{#consume.form#}}", consumed.form);
           assert.equal(fingerprint(formContent), human.presentationHash);
@@ -4134,11 +4206,15 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           const current = await ok("context", {});
           const plan = runNativeCode("manager", "guard", { context: JSON.stringify(current), decision: { action: "complete",
             request_json: JSON.stringify({ manifestRevisionId: manifest.revisionId, fence: current.fence }), reason: "Complete the selected booklet" } });
-          const intent = await ok("checkpoint", JSON.parse(plan.checkpoint));
-          const ready = JSON.parse(runNativeCode("manager", "saved", { raw: { result: intent }, context: JSON.stringify(current),
-            request: plan.request, dispatch: plan.dispatch, action: "complete" }).request);
-          const completed = await ok("complete", ready);
-          assert.deepEqual(await ok("complete", ready), completed);
+          assert.equal(plan.action, "complete");
+          // The exchange (#64) completes it: the same checks and the same records as below.
+          const exchange = { fence: current.fence, decision: { reason: "Complete the selected booklet",
+            actions: [{ action: "complete", manifestRevisionId: manifest.revisionId }] } };
+          const finished = await invoke("exchange", exchange, token);
+          assert.notEqual(finished.isError, true, JSON.stringify(finished));
+          assert.equal(finished.structuredContent.next, "finish", JSON.stringify(finished.structuredContent));
+          assert.equal(finished.structuredContent.outcomes[0].result.status, "complete");
+          assert.deepEqual((await invoke("exchange", exchange, token)).structuredContent, finished.structuredContent);
           assert.equal((await repo.getProduction(productionId)).lifecycleState, "completed");
           assert.equal((await repo.getProduction(productionId)).currentManifestRevisionId, manifest.revisionId);
           assert.equal(await db.collection("consumptionCharges").countDocuments({ orderId }), 1);

@@ -1,5 +1,5 @@
 {
-  "packageVersion": "0.3.0",
+  "packageVersion": "0.4.0",
   "contractVersion": 2,
   "status": "locally-validated-candidate",
   "implementationBase": "713da2d2c3730686504627f3ba76724d07a57768",
@@ -28,8 +28,8 @@
     {
       "service": "manager",
       "path": "manager/workflow.yaml",
-      "sha256": "29bc76797f56e11225221911bbdefb33ef085243666607d6bd71bf1f56e041d2",
-      "bytes": 163417,
+      "sha256": "503947aca7181f78dcbbf37f03a3981f8cc5bce20990128383bea6780dd6cded",
+      "bytes": 74626,
       "publicationId": null,
       "workflowToolId": null
     },
@@ -76,8 +76,8 @@
     {
       "service": "quality-reviewer",
       "path": "quality-reviewer/workflow.yaml",
-      "sha256": "9e45f209bf51c184adac8e9fb25e3f1e32ea0ad033b4fbda86aa0be300522159",
-      "bytes": 28518,
+      "sha256": "b3b56a6df2d11c19a1b2fc9bf2b138c5fa82db97e47097580e224c3868dbea1a",
+      "bytes": 79331,
       "publicationId": null,
       "workflowToolId": null
     }

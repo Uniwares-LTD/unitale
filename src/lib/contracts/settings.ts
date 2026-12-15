@@ -9,6 +9,13 @@ import {
 
 /** Upper bound for one managed file; each account still has its own quota. */
 export const MAX_FILE_BYTES = 1024 * 1024 * 1024;
+/** A booklet step limit in seconds: 0 (off), or 60 to 1,800 (#64). */
+const stepSeconds = z
+  .number()
+  .int()
+  .refine((value) => value === 0 || (value >= 60 && value <= 1800), {
+    message: "Use 0 (off) or 60 to 1,800 seconds.",
+  });
 
 export const creditPackSchema = z.strictObject({
   id: z.string().regex(/^[a-z0-9-]{1,64}$/),
@@ -83,6 +90,17 @@ export const baseSettingsSchema = z
         .max(8 * 1024 * 1024),
       imagePixels: z.number().int().min(1024).max(16_000_000),
       cleanupDays: z.number().int().min(1).max(3650),
+      // Background timing summaries of booklet rounds; never on the reply path (#64).
+      responsivenessRecording: z.boolean().default(true),
+      // Jobs one AI worker process follows at once (#64); 1 keeps today's order.
+      workerConcurrency: z.number().int().min(1).max(3).default(1),
+      // Booklet step limits (#64, D19): the worker stops a specialist call that runs
+      // longer. Guards against stuck work, not targets; 0 turns one off.
+      imageStepSeconds: stepSeconds.default(300),
+      otherStepSeconds: stepSeconds.default(180),
+      stoppedStepRetries: z.number().int().min(0).max(3).default(1),
+      stopBreakerPerHour: z.number().int().min(0).max(100).default(5),
+      stoppedStepsWarn: z.number().int().min(0).max(1000).default(5),
     }),
   })
   .superRefine((value, ctx) => {
@@ -111,6 +129,15 @@ export const baseSettingsSchema = z
       });
   });
 export type BaseSettings = z.infer<typeof baseSettingsSchema>;
+/** The booklet step-limit settings the worker reads live (#64, checkpoint 7). */
+export type StepLimits = Pick<
+  BaseSettings["runs"],
+  | "imageStepSeconds"
+  | "otherStepSeconds"
+  | "stoppedStepRetries"
+  | "stopBreakerPerHour"
+  | "stoppedStepsWarn"
+>;
 export const settingsUpdateSchema = z.strictObject({
   revision: z.number().int().nonnegative(),
   reason: z.string().trim().max(300).default(""),

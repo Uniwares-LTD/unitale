@@ -1,0 +1,594 @@
+import "server-only";
+import { canonical, fingerprint } from "../foundation/canonical";
+
+/**
+ * The Manager revision 29 `guard`, `carried` and `consume` code nodes, ported for the
+ * booklet exchange (#64, checkpoint 3). Each function keeps the node's checks, order
+ * and messages; `tests/booklet-compat/guard-differential.test.ts` runs the frozen
+ * Python beside this code. Intended differences are listed there, with their reasons.
+ */
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type J = any;
+type Obj = Record<string, J>;
+
+export const guardActions = [
+  "read_document", "index", "begin_work", "retain_original", "save_revision",
+  "request_human", "record_assessment", "reconcile_work", "record_acceptance",
+  "complete", "story-planner", "manuscript", "art-director", "page-composer",
+  "image-executor", "quality-reviewer", "wait", "pause",
+] as const;
+export const guardServices = [
+  "story-planner", "manuscript", "art-director", "page-composer", "image-executor",
+  "quality-reviewer",
+] as const;
+const SERVICES: readonly string[] = guardServices;
+const ACTIONS: readonly string[] = guardActions;
+
+/** A model mistake: nothing is sent, and the model reads the note next turn. */
+export class GuardReject extends Error {}
+/** The Run stops with a readable reason. */
+export class GuardPause extends Error {
+  constructor(readonly reason: string, readonly code: string) {
+    super(reason);
+  }
+}
+/** Revision 29 failed its node here (a Python ValueError). */
+export class GuardInvalid extends Error {}
+
+const isObj = (v: unknown): v is Obj =>
+  v !== null && typeof v === "object" && !Array.isArray(v);
+/** Python's `dict.get(key, default)`: the default only when the key is absent. */
+function get(o: unknown, key: string, fallback: J = null): J {
+  if (!isObj(o)) throw new TypeError("'" + typeName(o) + "' object has no attribute 'get'");
+  return Object.hasOwn(o, key) ? o[key] : fallback;
+}
+function typeName(v: unknown) {
+  return v === null || v === undefined ? "NoneType" : Array.isArray(v) ? "list"
+    : typeof v === "string" ? "str" : typeof v === "boolean" ? "bool"
+    : typeof v === "number" ? (Number.isInteger(v) ? "int" : "float") : "dict";
+}
+/** Python truthiness. */
+function truthy(v: unknown) {
+  if (v === null || v === undefined || v === false || v === 0 || v === "") return false;
+  if (Array.isArray(v)) return v.length > 0;
+  if (isObj(v)) return Object.keys(v).length > 0;
+  return true;
+}
+/** Python `str()` of a JSON value. */
+export function pyStr(v: unknown): string {
+  if (v === null || v === undefined) return "None";
+  if (v === true) return "True";
+  if (v === false) return "False";
+  if (typeof v === "string") return v;
+  if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(v);
+  return JSON.stringify(v);
+}
+/** Python slicing counts code points, not UTF-16 units. */
+export const pySlice = (s: string, n: number) => Array.from(s).slice(0, n).join("");
+const bytes = (s: string) => Buffer.byteLength(s, "utf8");
+/** Python's `json.dumps(value, ensure_ascii=False)`, with its spaced separators. */
+export function pyDumps(v: unknown): string {
+  if (v === null || v === undefined) return "null";
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "number") return String(v);
+  if (typeof v === "string") return JSON.stringify(v);
+  if (Array.isArray(v)) return "[" + v.map(pyDumps).join(", ") + "]";
+  return "{" + Object.entries(v as Obj).map(([k, x]) => JSON.stringify(k) + ": " + pyDumps(x)).join(", ") + "}";
+}
+const digest = (v: unknown) => fingerprint(v);
+const isInt = (v: unknown) => typeof v === "number" && Number.isInteger(v);
+const sortedKeys = (o: Obj) => Object.keys(o).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+function iterable(v: unknown): unknown[] {
+  if (Array.isArray(v)) return v;
+  if (typeof v === "string") return Array.from(v);
+  if (isObj(v)) return Object.keys(v);
+  throw new TypeError("'" + typeName(v) + "' object is not iterable");
+}
+/** `JSON.parse` that also rejects lone surrogates, as Python's UTF-8 encoding does. */
+function storable(s: string) {
+  return s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "?");
+}
+
+function tuples(rows: unknown) {
+  if (!Array.isArray(rows) || !rows.every((s) => isObj(s) &&
+    ["artifactId", "revisionId", "contentHash"].every((k) => typeof s[k] === "string")))
+    throw new GuardReject("sources must be a list of {artifactId, revisionId, contentHash} objects.");
+  return rows.map((s: Obj) => ({ artifactId: s.artifactId, revisionId: s.revisionId, contentHash: s.contentHash }));
+}
+
+export type GuardStep = {
+  action: string;
+  request: Obj;
+  checkpoint: { expectedVersion: J; fence: J; state: Obj };
+  paid: boolean;
+  dispatchChild: boolean;
+  dispatch: Obj;
+  sources: Obj;
+  reason: string;
+  waitForm: string;
+  code: string;
+};
+
+function emit(c: Obj, action: string, request: Obj, paid: boolean, requestHash: string,
+  reason: string, waitForm = "", code = ""): GuardStep {
+  const pendingRequest = action === "begin_work" && get(request, "action") === "register"
+    ? request.childRequest : request;
+  const items = get(pendingRequest, "items", []);
+  if (!Array.isArray(items) || !items.every((i) => isObj(i) && typeof i.itemId === "string"))
+    throw new GuardReject("items must be a list of objects, each with a string itemId.");
+  const pending = {
+    action, callId: get(pendingRequest, "callId"), invocationId: get(pendingRequest, "invocationId"),
+    requestHash, reason, sources: tuples(get(pendingRequest, "sources", [])),
+    itemIds: items.map((i: Obj) => i.itemId), mutationKey: get(request, "mutationKey"),
+  };
+  const checkpoint = { expectedVersion: c.checkpointVersion, fence: c.fence, state: { ...c.checkpoint, pending } };
+  if (bytes(canonical(checkpoint)) > 65536) {
+    if (action === "pause" || action === "rejected") throw new GuardInvalid("Checkpoint capacity exceeded");
+    throw new GuardReject("This request does not fit the checkpoint. Cite fewer sources or items in one request.");
+  }
+  const references = get(request, "references", []);
+  return {
+    action, request, checkpoint, paid, dispatchChild: SERVICES.includes(action),
+    dispatch: { action: "dispatch", callId: get(request, "callId"), requestHash, fence: c.fence, aiModeProtocol: 1 },
+    sources: { sources: tuples(get(request, "sources", [])), references: Array.isArray(references) ? references : [] },
+    reason, waitForm, code,
+  };
+}
+
+function fresh(context: Obj): Obj {
+  const c = structuredClone(context);
+  if (!isObj(c.checkpoint)) c.checkpoint = {};
+  return c;
+}
+function refusedCount(c: Obj, action: string) {
+  return (c.checkpoint.refusals || []).reduce((sum: number, x: J) =>
+    sum + (isObj(x) && x.action === action ? (get(x, "count", 0) as number) : 0), 0);
+}
+
+/** The Run is ending: a continued Run may read, retry and count again. */
+export function guardPaused(context: Obj, reason: string, code: string) {
+  const c = fresh(context);
+  const state = c.checkpoint;
+  const previous = state.lastResult || {};
+  if (previous.unchanged === true) state.lastResult = { ...previous, unchanged: false };
+  if (truthy(state.refusals)) state.refusals = [];
+  if (truthy(state.idle)) state.idle = 0;
+  return emit(c, "pause", {}, false, digest({}), reason, "", code);
+}
+
+export type GuardDecision = { action?: J; request_json?: J; reason?: J } | null;
+
+/** The guard node's `main`: a step to run, a rejected step, a pause, or a thrown GuardInvalid. */
+export function guardMain(context: Obj, decision: GuardDecision, carry = "", carried: GuardDecision = null): GuardStep {
+  if (carry && carried !== null) decision = carried;
+  let d: Obj = isObj(decision) ? decision : {};
+  if (!isObj(d)) d = {};
+  let reason = typeof d.reason === "string" ? d.reason : "";
+  reason = storable(reason);
+  try {
+    try {
+      return plan(fresh(context), d, reason, carry);
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof RangeError)
+        throw new GuardReject("The request is malformed (" + error.name + ": " + pySlice(error.message, 120) +
+          "). Check every field against its documented shape.");
+      throw error;
+    }
+  } catch (error) {
+    if (error instanceof GuardPause) return guardPaused(context, error.reason, error.code);
+    if (!(error instanceof GuardReject)) throw error;
+    const note = pySlice(error.message, 600);
+    const c = fresh(context);
+    const action = typeof d.action === "string" ? d.action : "unknown";
+    const requestHash = digest(["rejected", action, typeof d.request_json === "string" ? storable(d.request_json) : ""]);
+    const last = c.checkpoint.lastResult || {};
+    if (last.refused === true && last.action === action && last.requestHash === requestHash)
+      return guardPaused(context, "The booklet manager repeated a " + action + " request that had just been refused: " + note +
+        " Continue the booklet to try again.", "app_refused");
+    if (refusedCount(c, action) >= 2)
+      return guardPaused(context, "The booklet manager's " + action + " requests were refused three times; the last reason: " +
+        note + " Continue the booklet to try again.", "app_refused");
+    return emit(c, "rejected", { action }, false, requestHash, note);
+  }
+}
+
+function hasPrivate(v: unknown): boolean {
+  if (isObj(v)) return Object.entries(v).some(([k, x]) =>
+    ["runContext", "credentials", "authorization"].includes(k) || hasPrivate(x));
+  return Array.isArray(v) && v.some(hasPrivate);
+}
+
+/** Options the exchange sets; revision 29 behaves as with the defaults. */
+export type GuardOptions = {
+  /** D5: Generate no longer needs a passing review of its prepared request. */
+  generateNeedsPreflight?: boolean;
+  /** Owner decision 2026-12-13: a turn may ask 1 to 4 questions instead of one interaction. */
+  batchedQuestions?: boolean;
+  /** Package 0.4.0 has no read actions, so a refusal does not tell it to read. */
+  noReads?: boolean;
+};
+let options: GuardOptions = {};
+export function withGuardOptions<T>(value: GuardOptions, run: () => T): T {
+  const before = options;
+  options = value;
+  try {
+    return run();
+  } finally {
+    options = before;
+  }
+}
+
+function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
+  const state = c.checkpoint;
+  let action: string = d.action;
+  if (!ACTIONS.includes(action)) throw new GuardReject("Unsupported action; choose one of the allowed actions.");
+  const raw = d.request_json;
+  let request: J;
+  try {
+    request = typeof raw === "string" && raw.trim() ? JSON.parse(raw) : null;
+  } catch {
+    request = null;
+  }
+  if ((action === "pause" || action === "wait") && !isObj(request)) request = {};
+  if (!isObj(request)) throw new GuardReject("request_json must be one JSON object holding this action's arguments.");
+  if (hasPrivate(request)) throw new GuardInvalid("Model cannot supply private bindings");
+  if (action === "pause")
+    throw new GuardPause(reason || "The booklet manager paused without giving a reason. Continue the booklet to carry on.", "paused");
+  const previous = state.lastResult || {};
+  const journal = (state.journal || []).filter(isObj);
+  if (isInt(state.idle) && state.idle >= 8)
+    // Eight turns of reads and refusals with nothing saved: stop paying to loop (#64, run 1afb2236).
+    throw new GuardPause("The booklet manager made no progress in " + pyStr(state.idle) + " steps (last: " +
+      journal.slice(-4).map((x: Obj) => pyStr(get(x, "action")) + " " + pyStr(get(x, "outcome"))).join(", ") +
+      "). Continue the booklet to try again.", "loop_guard");
+  if (action === "read_document" && previous.unchanged === true && previous.kind === get(request, "kind") &&
+    get(previous, "id") === get(request, "id") && !truthy(get(request, "cursor")) &&
+    canonical(get(previous, "path", [])) === "[]" && get(previous, "offset", 0) === 0)
+    // A third identical read: pause with a readable reason instead of looping (#64, run 68a9db9e).
+    throw new GuardPause("The booklet manager kept re-reading an unchanged " + pyStr(get(previous, "kind")) +
+      " document instead of choosing its next step. Continue the booklet to try again.", "loop_guard");
+  if (SERVICES.includes(action) && !(action === "image-executor" && get(request, "operation") === "prepare")) {
+    const usage = c.usage || {};
+    const image = action === "image-executor";
+    const allowed = image ? get(usage, "canDispatchImage", get(usage, "canDispatch")) : get(usage, "canDispatch");
+    if (!truthy(allowed))
+      // Manager turns outlive the specialist budget (#64): pause rather than fail the Run.
+      throw new GuardPause("The app cannot run " + action + " work for this booklet now" +
+        (truthy(get(usage, "reason")) ? " (" + pyStr(usage.reason) + ")" : "") + ": its " + (image ? "image" : "text") +
+        " calls, spending, limits or AI mode do not allow it. Continue the booklet once that changes.", "usage_gate");
+  }
+  if (action === "index" && c.indexComplete === true && Array.isArray(c.index)) {
+    const known = new Map<J, Set<J>>();
+    for (const s of c.index) if (isObj(s))
+      known.set(get(s, "id"), new Set((get(s, "artifacts") || []).map((a: Obj) => get(a, "id"))));
+    const subjects = get(request, "subjects") || [];
+    const artifacts = get(request, "artifacts") || [];
+    if ((truthy(subjects) || truthy(artifacts)) &&
+      iterable(subjects).every((s) => isObj(s) && known.has(get(s, "id"))) &&
+      iterable(artifacts).every((a) => isObj(a) && (known.get(get(a, "subjectId")) ?? new Set()).has(get(a, "artifactId"))))
+      throw new GuardReject("Everything in this index request is already indexed (see context.index). Do not index it again; choose the next step.");
+  }
+  let isCarried = false;
+  if (SERVICES.includes(action) && typeof carry === "string" && carry.trim())
+    isCarried = get(JSON.parse(carry), "callId") === get(request, "callId");
+  const work: Obj | null = SERVICES.includes(action)
+    ? (c.work as Obj[]).find((w) => get(w, "callId") === get(request, "callId")) ?? null : null;
+  if (SERVICES.includes(action) && !work) {
+    // New specialist work is registered by the workflow, not the model: the app
+    // completes source content and computes the hash; the next turn dispatches it.
+    const registration = (Object.hasOwn(request, "registration") ? request.registration : null) || {};
+    delete request.registration;
+    let targets = isObj(registration) ? get(registration, "targets") : null;
+    if (action === "quality-reviewer" && !truthy(targets)) {
+      // A review is registered for exactly the artifacts it inspects.
+      const found = new Set<string>();
+      for (const i of iterable(get(request, "items", [])))
+        for (const t of iterable(get(get(i, "input") || {}, "targetIds", []))) if (typeof t === "string") found.add(t);
+      targets = [...found].sort();
+    }
+    if (!Array.isArray(targets) || !targets.length)
+      throw new GuardReject("New specialist work needs registration.targets: the artifact IDs this work is for.");
+    request = { action: "register", childRequest: request, targets, fence: c.fence,
+      ...Object.fromEntries(["retryOf", "correction"].filter((k) => truthy(get(registration, k)))
+        .map((k) => [k, registration[k]])) };
+    action = "begin_work";
+  } else if (SERVICES.includes(action) && !isCarried) {
+    // The model chose work that already exists. Only registered, undispatched work can run:
+    // recall the app-completed request instead of trusting a copy; the next turn dispatches it.
+    if (get(work, "status") !== "registered" || ![null, action].includes(get(work, "service")))
+      throw new GuardReject("Work " + pyStr(get(request, "callId")) + " already exists with status " + pyStr(get(work, "status")) +
+        ". Only registered, undispatched work can be dispatched: use a new callId for new work, retry failed retryable work with registration.retryOf, or " +
+        (options.noReads ? "reconcile_work." : "reconcile_work/read its document."));
+    let exact = false;
+    if (iterable(get(request, "sources", [])).every((s) => isObj(s) && Object.hasOwn(s, "content"))) {
+      const probe: Obj = Object.fromEntries(Object.entries(request).filter(([k]) => k !== "registration"));
+      probe.references = iterable(get(probe, "references", [])).map((ref) =>
+        Object.fromEntries(Object.entries(ref as Obj).filter(([k]) => k !== "nativeFileId" && k !== "url")));
+      exact = digest(probe) === get(work, "requestHash");
+    }
+    if (exact) delete request.registration;
+    else {
+      if (!Object.hasOwn(request, "callId")) throw new TypeError("'callId'");
+      request = { action: "recall", callId: request.callId, fence: c.fence };
+      action = "begin_work";
+    }
+  } else if (SERVICES.includes(action)) delete request.registration;
+  for (const name of [...new Set([action, d.action])]) {
+    if (refusedCount(c, name) >= 3) {
+      // Refused three times with different arguments: guessing further only pays to loop (#64, run d8649a28).
+      const notes = (state.refusals || []).filter((x: J) => isObj(x) && x.action === name).map((x: Obj) => pyStr(get(x, "note", "")));
+      throw new GuardPause("The booklet manager's " + name + " requests were refused three times; the last reason: " +
+        pySlice(notes.length ? notes[notes.length - 1] : "", 600) + " Continue the booklet to try again.", "app_refused");
+    }
+  }
+  if (action === "begin_work" && get(request, "action") === "register")
+    // The app derives the hash from the completed payload; a model value is never trusted.
+    delete request.requestHash;
+  if (action === "request_human") {
+    const turn = get(request, "turn");
+    const parts = isObj(turn) ? get(turn, "parts") : null;
+    const count = (types: string[]) => Array.isArray(parts) ? parts.filter((part: Obj) => isObj(part) && types.includes(get(part, "type"))).length : 0;
+    const questions = count(["question"]), choices = count(["styles", "approval"]);
+    const fits = options.batchedQuestions
+      ? (choices === 1 && questions === 0) || (choices === 0 && questions >= 1 && questions <= 4)
+      : questions + choices === 1;
+    if (!Array.isArray(parts) || !isInt(get(turn, "version")) || typeof turn.version === "boolean" || turn.version !== 1 ||
+      !parts.every(isObj) || !fits)
+      throw new GuardReject(options.batchedQuestions
+        ? "Human Input requires turn {version:1, parts:[...]} with exactly one styles or approval part, or 1 to 4 question parts."
+        : "Human Input requires turn {version:1, parts:[...]} with exactly one question, styles or approval part.");
+    if (canonical(get(request, "presentation")) !== canonical({ version: 1, cards: [] }))
+      throw new GuardReject('request_human.presentation must be exactly {"version":1,"cards":[]}: the app derives conversational fallback cards.');
+  }
+  if (action === "begin_work" && get(request, "action") === "register") {
+    const child = get(request, "childRequest");
+    if (!isObj(child) || get(child, "contractVersion") !== 2 || !SERVICES.includes(get(child, "service")))
+      throw new GuardReject("Complete child request required for registration: contractVersion 2 and a known service.");
+  }
+  const trustedPass = (row: Obj) => get(row, "disposition") === "pass" && get(row, "complete") === true &&
+    get(row, "policyBinding") === c.policyBinding && get(row, "reviewerBinding") === c.reviewerBinding;
+  const passed = (mode: string, targetHash: J, rows: Obj[]) =>
+    rows.some((a) => get(a, "mode") === mode && get(a, "targetHash") === targetHash && trustedPass(a));
+  const wholeBookPass = (revisionId: J) => {
+    const review = c.manifestReview || {};
+    const required = get(review, "required", {});
+    const covered = get(review, "covered", {});
+    return get(review, "manifestRevisionId") === revisionId && get(review, "policyBinding") === c.policyBinding &&
+      get(review, "reviewerBinding") === c.reviewerBinding && get(required, "pages", 0) > 0 &&
+      ["pages", "originals", "comparisons"].every((k) => get(covered, k, -1) === get(required, k));
+  };
+  let paid: boolean;
+  let requestHash: string;
+  if (SERVICES.includes(action)) {
+    if (get(request, "service") !== action || get(request, "contractVersion") !== 2)
+      throw new GuardReject("Child service/version mismatch: service must equal the chosen action and contractVersion must be 2.");
+    for (const source of iterable(get(request, "sources", []))) {
+      if (!isObj(source)) throw new TypeError("list indices must be integers or slices, not str");
+      if (!Object.hasOwn(source, "content")) throw new TypeError("'content'");
+      if (digest(source.content) !== source.contentHash) throw new GuardInvalid("Modified source content");
+    }
+    paid = !(action === "image-executor" && get(request, "operation") === "prepare");
+    // Transient transport handles do not change meaningful request identity.
+    const meaningful: Obj = { ...request };
+    meaningful.references = iterable(get(request, "references", [])).map((ref) =>
+      Object.fromEntries(Object.entries(ref as Obj).filter(([k]) => k !== "nativeFileId" && k !== "url")));
+    requestHash = digest(meaningful);
+    if (get(work, "status") !== "registered" || get(work, "requestHash") !== requestHash) {
+      if (isCarried) throw new GuardInvalid("Unregistered/changed/already dispatched or unknown work; reconcile before replay");
+      throw new GuardReject("Work " + pyStr(get(request, "callId")) + " is unregistered, changed, already dispatched or unknown; " +
+        (options.noReads ? "reconcile_work before any replay." : "reconcile_work or read its document before any replay."));
+    }
+    if (get(work, "dispatchReady") === false)
+      throw new GuardReject("Retry backoff pending; preserve this call and use wait {callId} until retryNotBefore.");
+    if (truthy(c.cancelled) || truthy(c.leaseHeld))
+      throw new GuardReject("Child dispatch currently blocked: the booklet is cancelled or another holder has the lease. Pause.");
+    if (paid) {
+      const allowed = action === "image-executor"
+        ? get(c.usage, "canDispatchImage", get(c.usage, "canDispatch")) : get(c.usage, "canDispatch");
+      if (!truthy(allowed)) throw new GuardReject("Paid dispatch currently blocked. Pause.");
+      const correction = get(work, "correction");
+      if (truthy(correction)) {
+        const chain = (c.corrections as Obj[]).find((x) => get(x, "rootId") === get(correction, "rootId") &&
+          get(x, "family") === get(correction, "family"));
+        const defaultLimit = correction.family === "image" ? 1 : 3;
+        if (!chain || chain.used >= Math.min(chain.limit, defaultLimit))
+          throw new GuardReject("Durable correction allowance exhausted for this target. Do not correct it again; pause or ask the creator.");
+        // Registration already verified confirmed findings against immutable baselines.
+        // The bounded assessment preview is not an authorization list.
+      }
+    }
+    if (action === "image-executor" && get(request, "operation") === "generate") {
+      for (const item of request.items) {
+        const prepared = item.input.prepared;
+        if (!truthy(get(prepared, "callId")) || prepared.callId === get(request, "callId"))
+          throw new GuardReject("Generate requires a distinct callId from its retained Prepare.");
+        if (options.generateNeedsPreflight !== false) {
+          const body = Object.fromEntries(Object.entries(prepared as Obj).filter(([k]) => k !== "requestHash"));
+          if (!Object.hasOwn(prepared, "requestHash")) throw new TypeError("'requestHash'");
+          if (digest(body) !== prepared.requestHash ||
+            !passed("image_request", prepared.requestHash, [get(work, "preflight") || {}]))
+            throw new GuardReject("Exact independent preflight pass required: record a passing image_request review of this prepared request before Generate.");
+        }
+      }
+    }
+  } else {
+    paid = false;
+    requestHash = digest(Object.fromEntries(Object.entries(request).filter(([k]) => k !== "fence")));
+  }
+  if (action === "record_acceptance") {
+    const manifest = c.manifestReview || {};
+    const modes = truthy(get(request, "assetIds")) ? ["image", "correction"] : ["text", "specification", "correction"];
+    const review = c.acceptanceReview || {};
+    let accepted: boolean;
+    if (get(manifest, "manifestRevisionId") === get(request, "revisionId"))
+      accepted = wholeBookPass(get(request, "revisionId")) && get(manifest, "manifestHash") === get(request, "contentHash");
+    else {
+      // Evaluated in order and only as far as needed, as Python's `and` is.
+      const subset = () => {
+        const reviewTargets = new Set(iterable(get(review, "targetIds", [])));
+        return iterable(request.targetIds).every((t) => reviewTargets.has(t));
+      };
+      const sameAssets = () => {
+        const assetIds = new Set(iterable(get(request, "assetIds", [])));
+        const reviewAssets = new Set(iterable(get(review, "assetIds", [])));
+        return assetIds.size === reviewAssets.size && [...assetIds].every((a) => reviewAssets.has(a));
+      };
+      accepted = trustedPass(review) && modes.includes(get(review, "mode")) && get(review, "revisionId") === get(request, "revisionId") &&
+        get(review, "contentHash") === get(request, "contentHash") && truthy(get(request, "targetIds")) && subset() && sameAssets();
+    }
+    if (!accepted)
+      throw new GuardReject(options.noReads
+        ? "Review exact artifact before acceptance: context.acceptanceReview must show a complete pass for this revisionId and contentHash. It appears after that revision's review is recorded; then copy revisionId, contentHash and assetIds from it."
+        : "Review exact artifact before acceptance: context.acceptanceReview must show a complete pass for this revisionId and contentHash. It appears on the turn after you record that revision's assessment or read that revision (read_document {kind:\"revision\",id}); then copy revisionId, contentHash and assetIds from it.");
+  }
+  if (action === "complete" && !wholeBookPass(get(request, "manifestRevisionId")))
+    throw new GuardReject("Whole-book selected-revision actual-page/continuity coverage incomplete: context.manifestReview must cover every page, original and comparison of this manifest before complete.");
+  const again = (state.refusals || []).find((x: J) => isObj(x) && x.action === action && x.requestHash === requestHash);
+  if (again && get(again, "count", 0) >= 2)
+    // Refused twice already, with reads in between: pause instead of paying to loop (#64, run b05be7a0).
+    throw new GuardPause("The app refused the same " + action + " request " + pyStr(again.count) + " times: " +
+      pySlice(pyStr(get(again, "note", "")), 600) + " Continue the booklet to try again.", "app_refused");
+  const last = state.lastResult || {};
+  if (last.refused === true && last.action === action && last.requestHash === requestHash &&
+    canonical(get(last, "requestKeys", sortedKeys(request))) === canonical(sortedKeys(request)))
+    // The same request straight after its refusal: stop instead of failing the Run.
+    throw new GuardPause("The booklet manager repeated a " + action + " request that had just been refused: " +
+      pySlice(pyStr(get(last, "note", "")), 600) + " Continue the booklet to try again.", "app_refused");
+  let waitForm = "";
+  if (action === "wait") {
+    const waited = (c.work as Obj[]).find((w) => get(w, "callId") === get(request, "callId"));
+    if (canonical(sortedKeys(request)) !== canonical(["callId"]) || !waited || get(waited, "status") !== "registered" ||
+      !truthy(get(waited, "retryNotBefore")))
+      throw new GuardReject("Wait requires {callId} of an owned registered retry with stored eligibility; otherwise pause.");
+    waitForm = "Booklet retry wait " + digest(["booklet-retry-wait", request.callId]);
+    if (previous.unchanged === true) state.lastResult = { ...previous, unchanged: false };
+    if (truthy(state.refusals)) state.refusals = [];
+  }
+  return emit(c, action, request, paid, requestHash, reason, waitForm);
+}
+
+/** The `carried` node: dispatch registered work without another reasoning call. */
+export function carriedDecision(carry: string, context: Obj, options: GuardOptions = {}) {
+  const child = JSON.parse(carry);
+  const c = context;
+  const work = (c.work as Obj[]).find((w) => get(w, "callId") === get(child, "callId")) ?? null;
+  if (work && get(work, "status") === "registered" && get(work, "dispatchReady") === false && truthy(get(work, "retryNotBefore")))
+    return { action: "wait", request_json: JSON.stringify({ callId: child.callId }), reason: "Wait for the registered retry's backoff before dispatch." };
+  // Pause, rather than fail the Run, when a dispatch gate guard enforces is closed now.
+  const pause = (why: string) => ({ action: "pause", request_json: "{}",
+    reason: "Registered " + pyStr(child.service) + " work " + pyStr(child.callId) + " is not dispatched yet: " + why });
+  const image = child.service === "image-executor";
+  if (!(image && get(child, "operation") === "prepare")) {
+    const usage = c.usage || {};
+    if (!truthy(image ? get(usage, "canDispatchImage", get(usage, "canDispatch")) : get(usage, "canDispatch")))
+      return pause("paid dispatch is currently blocked.");
+    const correction = get(work || {}, "correction");
+    if (truthy(correction)) {
+      const chain = ((get(c, "corrections", []) as Obj[])).find((x) => get(x, "rootId") === get(correction, "rootId") &&
+        get(x, "family") === get(correction, "family"));
+      if (!chain || chain.used >= Math.min(chain.limit, get(correction, "family") === "image" ? 1 : 3))
+        return pause("its correction allowance is exhausted.");
+    }
+  }
+  const preflight = get(work || {}, "preflight") || {};
+  if (options.generateNeedsPreflight !== false && image && get(child, "operation") === "generate" &&
+    !(get(preflight, "disposition") === "pass" && get(preflight, "complete") === true))
+    return pause("Generate needs an exact independent preflight pass first.");
+  return { action: child.service, request_json: carry, reason: "Dispatch the work registered in the previous turn, unchanged." };
+}
+
+const IDLE = ["read_document", "reconcile_work", "sources"];
+/** `consume`'s small durable memory: later results replace lastResult, so keep what the model still needs. */
+function remember(state: Obj, before: Obj, action: string, outcome: string, ref: J, note = "") {
+  const journal = (before.journal || []).filter(isObj).slice(-11);
+  const refText = pySlice(pyStrOrEmpty(ref), 120);
+  state.journal = [...journal, { action, outcome, ref: refText, ...(note ? { note: pySlice(note, 160) } : {}) }];
+  const idle = isInt(before.idle) ? before.idle : 0;
+  // Writes are progress. A first read of a document or of one of its pages is neither progress nor a loop.
+  const first = action === "read_document" && outcome === "ok" &&
+    !journal.some((x: Obj) => x.action === action && x.ref === refText);
+  state.idle = outcome === "ok" && !IDLE.includes(action) ? 0 : first ? idle : idle + 1;
+  const earlier = before.lastResult;
+  if (before.lastAction === "read_document" && isObj(earlier) && earlier.refused !== true) {
+    const now = state.lastResult || {};
+    if (!(action === "read_document" && outcome === "ok" && now.kind === earlier.kind && now.id === earlier.id)) {
+      // A different result is replacing a document the model read: keep that document.
+      let kept: Obj = Object.fromEntries(Object.entries(earlier).filter(([k]) => k !== "unchanged" && k !== "note"));
+      if (bytes(pyDumps(kept)) > 24576)
+        kept = { kind: get(earlier, "kind"), id: get(earlier, "id"), documentHash: get(earlier, "documentHash"), tooLarge: true };
+      state.lastRead = kept;
+    }
+  }
+  if (action === "save_revision" && outcome === "ok") delete state.lastRead;
+  return state;
+}
+function pyStrOrEmpty(v: J) {
+  return v === null || v === undefined || v === "" ? "" : pyStr(v);
+}
+function fitted(expected: J, fence: J, state: Obj) {
+  const checkpoint = { expectedVersion: expected, fence, state };
+  for (const key of ["lastRead", "journal"]) {
+    if (bytes(pyDumps(checkpoint)) <= 65536) break;
+    delete state[key];
+  }
+  return checkpoint;
+}
+
+/** `consume` for a refused step: the workflow's own rejection or an app refusal. */
+export function consumeRefusal(checkpoint: Obj, action: string, request: Obj, pending: Obj,
+  refusal: { rejected: string } | { appReason: string } | { recall: true }) {
+  const before = isObj(checkpoint) ? checkpoint : {};
+  let note: string;
+  if ("rejected" in refusal)
+    note = "The workflow did not send this " + action + " request: " + pySlice(refusal.rejected || "it was invalid.", 600) + " " +
+      "Correct exactly that and send the request again, or pause. Do not repeat it unchanged.";
+  else if ("recall" in refusal)
+    note = "Registered work " + pyStr(get(request, "callId")) + " could not be recalled for dispatch. Read its work document and reconcile it; do not choose it again unchanged.";
+  else if (refusal.appReason)
+    note = "The app refused this " + action + " request: " + pySlice(refusal.appReason, 500) + " " +
+      "Correct exactly that and send the request again, or pause. Do not repeat it unchanged.";
+  else
+    note = "The app refused this " + action + " request; the reason is not visible here. A refused write normally changes nothing; read the affected state if unsure. " +
+      "Check every argument against its documented shape, IDs, fence and capacity, then send a corrected request or pause. Do not repeat it unchanged.";
+  // Remember refusals across read-only turns: lastResult alone is replaced by the next read.
+  const prior = (before.refusals || []).filter(isObj);
+  const hit = prior.find((x: Obj) => x.action === action && x.requestHash === get(pending, "requestHash"));
+  const refusals = [...prior.filter((x: Obj) => x !== hit).slice(-7),
+    { action, requestHash: get(pending, "requestHash"), count: (hit ? get(hit, "count", 0) : 0) + 1, note }];
+  const state = { ...before, lastAction: action, lastResult: { refused: true, action, requestHash: get(pending, "requestHash"),
+    requestKeys: sortedKeys(request), note }, pending: null, refusals };
+  const ref = get(pending, "callId") || get(request, "artifactId") || get(request, "id");
+  return { state: remember(state, before, action, "refused", ref, note), note };
+}
+
+/** `consume` for a step that succeeded, with the result it saved. */
+export function consumeSuccess(checkpoint: Obj, action: string, request: Obj, result: Obj, saved: Obj) {
+  const before = isObj(checkpoint) ? checkpoint : {};
+  const state: Obj = { ...before, lastAction: action, lastResult: saved, pending: null };
+  // A success ends that action's refusal history, reads included; other actions' refusals stay.
+  state.refusals = (state.refusals || []).filter((x: J) => isObj(x) && x.action !== action);
+  if (!state.refusals.length) delete state.refusals;
+  if (action === "request_human") {
+    // Keep the small interaction available while later reads replace lastResult.
+    const interaction = (get(get(request, "turn") || {}, "parts", []) as Obj[])
+      .find((part) => ["question", "styles", "approval"].includes(get(part, "type"))) ?? null;
+    // Questions asked together: the first stays `part`, as revision 29 keeps it; all are listed.
+    const questions = (get(get(request, "turn") || {}, "parts", []) as Obj[]).filter((part) => get(part, "type") === "question");
+    state.humanInteraction = interaction
+      ? { requestId: result.requestId, part: interaction, ...(questions.length > 1 ? { questions } : {}) } : null;
+  }
+  const r = request;
+  const ref = get(r, "callId") || get(get(r, "childRequest") || {}, "callId") || get(result, "revisionId") ||
+    get(r, "revisionId") || get(r, "artifactId") || get(result, "requestId") ||
+    [...Object.keys(get(result, "subjects") || {}), ...Object.keys(get(result, "artifacts") || {})].join(",");
+  return remember(state, before, action, "ok", ref);
+}
+
+/** `consume`'s bound: drop the read copy, then the journal, before failing. */
+export function fitCheckpoint(expected: number, fence: number, state: Obj) {
+  const checkpoint = fitted(expected, fence, state);
+  if (bytes(pyDumps(checkpoint)) > 65536)
+    throw new GuardInvalid("Retain oversized result through trusted observation/transfer before checkpoint; do not truncate");
+  return checkpoint.state;
+}
