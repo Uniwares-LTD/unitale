@@ -97,7 +97,10 @@ specialists. Human decisions come from the authenticated, signed-in owner throug
 become stale when targets change and cannot be fabricated by tools. Manager alone
 decides whether human approval is needed, what to ask and when/how to ask. The app
 records authentic answers but does not require approval for generation, downstream
-use or completion. Manager acceptance, human responses and quality assessments are
+use or completion. The app holds no questioning policy: it does not collect answers
+ahead of the Manager (for example the audience on the start form) or name the
+questions due, so changing what is asked, or in which order, is a Manager package
+change and never an app change ([D22](response-times.md#decisions-accepted)). Manager acceptance, human responses and quality assessments are
 separate records/concepts. No fixed review mode or personas. Prove generated
 parent/child, bounded loops and Human Input against the deployed Dify version;
 offline fixtures alone do not prove live compatibility.
@@ -110,12 +113,12 @@ contracts and replaceable versioned model/workflow bindings.
 
 ### R06 — Revision gates
 
-| Category | Allowance unit | Lock boundary |
-| --- | --- | --- |
-| Story | Requested revision round | First reference generation |
-| Style | Affected style reference images | First character/location sheet generation |
-| Character/location | Stable reference-image identity | First page or cover generation |
-| Page/cover | Selected physical page | Entitlement expiry/closure |
+| Category           | Allowance unit                  | Lock boundary                             |
+| ------------------ | ------------------------------- | ----------------------------------------- |
+| Story              | Requested revision round        | First reference generation                |
+| Style              | Affected style reference images | First character/location sheet generation |
+| Character/location | Stable reference-image identity | First page or cover generation            |
+| Page/cover         | Selected physical page          | Entitlement expiry/closure                |
 
 Extra paid revisions obey the same locks. Shared-style changes quote all affected
 samples. Consume once per request, never per retry. Clarifications and automatic

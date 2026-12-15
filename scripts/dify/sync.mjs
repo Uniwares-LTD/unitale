@@ -88,7 +88,18 @@ export async function syncDraft({
         !placeholder.endsWith("_BINDING_REQUIRED")
       )
         continue;
-      const current = live.get(node.id);
+      let current = live.get(node.id);
+      if (!current && node.data.provider_type === "mcp") {
+        // A node the draft does not have yet (0.4.0's exchange): an MCP tool takes the
+        // provider every MCP node of the draft is bound to, when they all agree.
+        const values = new Set(
+          [...live.values()]
+            .filter((d) => d.provider_type === "mcp")
+            .map((d) => d[key]),
+        );
+        if (values.size === 1)
+          current = { provider_type: "mcp", [key]: [...values][0] };
+      }
       if (!current) stop(`The staging draft has no node "${node.id}".`);
       if (current.provider_type !== node.data.provider_type)
         stop(`Node "${node.id}" changed provider type.`);

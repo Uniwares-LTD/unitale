@@ -22,7 +22,10 @@ import type {
 import { createCreditIndexes } from "../../src/lib/server/store/credits";
 import { bootstrapSettings } from "../../src/lib/server/settings";
 import { baseSettingsSchema } from "../../src/lib/contracts/settings";
-import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
+import {
+  bookletNodeObservedV2,
+  observeBookletNodeV2,
+} from "../../src/lib/server/booklets/observations-v2";
 import {
   breakerOpen,
   checkBookletSteps,
@@ -147,6 +150,21 @@ function row(jobId: string, callId: string, extra: Partial<Row> = {}): Row {
     ...(extra.actionKey ? { actionKey: extra.actionKey } : {}),
   });
 }
+
+test("only the Manager's decide nodes and the specialist child nodes are observed", () => {
+  const seen = (nodeId: string, nodeType: string | null) =>
+    bookletNodeObservedV2({ nodeId, nodeType });
+  assert.ok(seen("decide", "llm"));
+  assert.ok(seen("decide-strong", "llm"));
+  assert.ok(seen("child-story-planner", "tool"));
+  assert.ok(seen("child-quality-reviewer", "tool"));
+  assert.ok(!seen("child-story-planner", "llm"));
+  assert.ok(!seen("decide", "tool"));
+  assert.ok(!seen("child-unknown", "tool"));
+  assert.ok(!seen("record-stage", "tool"));
+  assert.ok(!seen("can-reason", "code"));
+  assert.ok(!seen("decide", null));
+});
 
 test("booklet step limits", async (t) => {
   const repl = await MongoMemoryReplSet.create({

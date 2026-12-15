@@ -255,6 +255,48 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
     );
 
     await t.test(
+      "a node the domain does not observe is never passed on, in the stream or the trace pass",
+      async () => {
+        const db = await fixture();
+        const saved = await createAiJob(db, actor, "skip", runRequest, start);
+        const runId = uuidOf(saved._id);
+        const observedNodes: string[] = [];
+        const provider: WorkflowProvider = {
+          async start(_input, observe) {
+            await observe({ type: "identity", runId, taskId });
+            await observe(observation(runId, "kept"));
+            await observe(observation(runId, "skipped"));
+            return { kind: "ok", value: execution(runId, "succeeded") };
+          },
+          retrieve: async () => {
+            throw new Error("Unexpected retrieve");
+          },
+          stop: async () => ({ kind: "ok", value: undefined }),
+        };
+        await processOneAiJob(db, {
+          ...base,
+          provider: () => provider,
+          observesNode: (_job, node) => node.id !== "skipped",
+          observeNode: async (_job, node) => {
+            observedNodes.push(node.id);
+            return true;
+          },
+          trace: async () =>
+            [
+              observation(runId, "kept"),
+              observation(runId, "skipped"),
+            ] as ProviderEvent[],
+          terminalOutput: async () => "succeeded",
+        });
+        assert.deepEqual(observedNodes, ["kept"]);
+        assert.equal(
+          (await aiJobs(db).findOne({ _id: saved._id }))?.status,
+          "succeeded",
+        );
+      },
+    );
+
+    await t.test(
       "a stream that ends while the run runs is followed again at once, skipping answered forms",
       async () => {
         const db = await fixture();

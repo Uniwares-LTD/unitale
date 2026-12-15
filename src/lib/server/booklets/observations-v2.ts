@@ -77,7 +77,26 @@ function unpack(outputs: ProviderNodeObservation["outputs"]) {
 }
 
 /** The Manager's decision nodes; the reason row keeps which one ran (commitment 6). */
-export const managerDecideNodes: readonly string[] = ["decide", "decide-strong"];
+export const managerDecideNodes: readonly string[] = [
+  "decide",
+  "decide-strong",
+];
+
+/**
+ * The nodes `observeBookletNodeV2` can record anything for: the Manager's decide
+ * nodes and the specialist `child-*` tool nodes. Every other node it accepts as
+ * recorded without a write, so the worker skips them without a transaction (#64,
+ * checkpoint 9 item 1).
+ */
+export function bookletNodeObservedV2(node: {
+  nodeId: string;
+  nodeType?: string | null;
+}) {
+  return node.nodeType === "llm"
+    ? managerDecideNodes.includes(node.nodeId)
+    : node.nodeType === "tool" &&
+        services.some((service) => node.nodeId === `child-${service}`);
+}
 
 /** Called only by the native worker observation hook, in its fenced transaction.
  * Retention is independent of current dispatch/entitlement, so late bytes can survive
@@ -245,8 +264,7 @@ export async function observeBookletNodeV2(
   }
   if (node.status === "failed" || node.status === "exception") {
     // The worker stopped this step: its late record changes nothing.
-    if (await refuseLateResult(db, job, target.id, node, session))
-      return false;
+    if (await refuseLateResult(db, job, target.id, node, session)) return false;
     await recordChildFailure(
       db,
       job,

@@ -123,6 +123,12 @@ execution metadata are supplied only when reported; missing values stay null and
 process data are excluded. Each normalized observation is capped at 1 MiB; console
 readback retains its existing 1 MiB response and 1,000-row bounds.
 
+A domain with the hook may also name the node executions it acts on with a synchronous
+`observesNode(node)`. The worker then skips every other observation without a
+transaction, in the live stream and in the closing trace pass, and counts it as
+recorded. Without `observesNode`, every observation is passed to the hook as before.
+Usage and stage events are unaffected.
+
 The hook runs in the same transaction as the worker lease fence and receives the
 fresh server-owned job identity. It must be idempotent, use the supplied session,
 perform no external I/O and retain/reconcile only accepted work. It grants no new

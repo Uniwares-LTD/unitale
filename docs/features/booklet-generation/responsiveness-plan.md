@@ -3,7 +3,7 @@
 ## Contract and decisions
 
 - **Requirements:** [Booklet responsiveness](response-times.md), accepted by the product
-  owner on 2026-12-11: targets rows 1-9, decisions D1-D20, requirements R1-R10 and the
+  owner on 2026-12-11: targets rows 1-9, decisions D1-D20 (D21 to D23 added on 2026-12-14), requirements R1-R10 and the
   strengthenings, including S1-S13. Issue #64.
 - **Repository base:** this plan travels with the requirements in PR #125, branch
   `plan/64-requirements-review`. The first implementation branch is stacked on that
@@ -27,7 +27,8 @@
   administration settings, and measurement.
 - **Exclusions:**
   - moving the Manager loop into the app (D1);
-  - HTTP request nodes (D17);
+  - HTTP request nodes (D17), until [checkpoint 9](#9-remove-then-slim-owner-review-2026-12-14)
+    measures them (owner, 2026-12-14);
   - a control to stop a running step;
   - production deployment, which follows the existing release process.
 
@@ -78,20 +79,20 @@ Read on 2026-12-12 from `langgenius/dify` tag `1.17.1` (the staging version) and
 `langgenius/graphon` tag `v0.7.0`, which that Dify release pins. Nothing here was run
 live; the checkpoint 0 probe confirms the items that say so.
 
-| Question                                               | Answer from source                                                                                                                                                                                                                                                    | Evidence                                                                                                                                                             | Effect on the plan                                                                                                                                                                   |
-| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Does paused time count toward the run time limit?      | No. Dify has two limits: a step and time limit checked between nodes, and a wall-clock timer that stops the run when it fires. Both restart on every resume, and the timer is cancelled during a pause                                                                | graphon `graph_engine/layers/execution_limits.py:66-72,85-121`, `graph_engine/graph_engine.py:242-261,312-317`; dify `core/app/apps/execution_coordinator.py:83-148` | A question may wait as long as its form allows. No probe                                                                                                                             |
-| Can an if-else read a tool node's `json` output?       | No. `json` is a list, selectors follow object keys only, and a selector that finds nothing fails the node                                                                                                                                                             | graphon `runtime/variable_pool.py:192-302`, `utils/condition/processor.py:90-93`                                                                                     | `route` never reads `json`                                                                                                                                                           |
-| Can an if-else read a tool result another way?         | Yes. An MCP tool that declares an output schema and returns structured content exposes each top-level key as its own variable. The app's MCP handler already does both, and the transport probe's code node already reads one this way                                | dify `core/tools/mcp_tool/tool.py:108-112`; `src/lib/server/mcp/handler.ts:116,213`; `scripts/dify-transport-probe.mjs:131`                                          | `route` reads `[exchange, next]` directly, with no `next` code node. Reply keys avoid `text`, `files` and `json`, which are the node's own outputs. Probe confirms it for an if-else |
-| Does Dify report an MCP tool error to the workflow?    | No. The error flag is read nowhere; an error is handled like a success with text                                                                                                                                                                                      | dify `core/mcp/types.py:885` (only occurrence)                                                                                                                       | The exchange always answers with structured content and a `next`, also for refusals and its own failures                                                                             |
-| Does a tool node have a time limit?                    | No per-node limit and none for a workflow-tool call. A child is bounded only by its own run limits                                                                                                                                                                    | graphon `entities/base_node_data.py:17-22,133-151`; dify `core/tools/workflow_as_tool/tool.py:119-131`                                                               | The worker stops long steps (checkpoint 7). No probe                                                                                                                                 |
-| Is there a read of one node execution by its ID?       | No. Only the full list for a run                                                                                                                                                                                                                                      | dify `controllers/console/app/workflow_run.py:286-311`                                                                                                               | The readback keeps the run's node list. It is the fallback only, because the worker records child results at once (checkpoint 2a)                                                    |
-| Do image blocks from an MCP tool reach a child?        | Yes by reading each step: image blocks become the tool node's `files`, and a child's file or file-list Start variable accepts them. No size check was found in Dify                                                                                                   | dify `core/tools/mcp_tool/tool.py:88-91`, `core/tools/workflow_as_tool/provider.py:34-41`; graphon `nodes/tool/tool_node.py:238-248,338-351`                         | Kept. First run end to end in the real-provider journey of checkpoint 5, with a fallback decided below                                                                               |
-| Can a Start input carry the opening context?           | In Dify, yes: only the variable's own `max_length` is enforced. In the app, not today: registration treats a Start input as a creator input, capped at 4,000 characters (`src/lib/contracts/runs.ts:378-379`), and the loop has no path that skips its first exchange | dify `core/app/apps/base_app_generator.py:230-301`; `src/lib/server/runs/dify-capabilities.ts:100-118`                                                               | Not built in this plan (commitment 9). Recorded as a later way to save about 0.6 s on rounds that start a Run                                                                        |
-| Does stopping a run stop a child that is running?      | No. The child is a separate run with its own task; nothing forwards the stop. It ends by itself or at its own limit. Dify marks the parent's node as failed at once, while the child still runs                                                                       | dify `core/tools/workflow_as_tool/tool.py:119-131`, `core/app/apps/workflow/app_generator.py:203-215`, `core/app/workflow/layers/persistence.py:204-213,466-474`     | A stopped step is retried at once; its first call is logged and looked up afterwards (checkpoint 7). Probe confirms what the parent's record shows                                   |
-| Can the app stop the child itself?                     | No. Both stop endpoints need the run's task ID. A child's task ID is a random value made inside Dify, and it is not a system variable, so neither the stream, the run record nor the child exposes it                                                                 | dify `core/app/apps/workflow/app_generator.py:215`, `core/workflow/system_variables.py:22-38`                                                                        | No stop of a specialist is built. No probe                                                                                                                                           |
-| Can the app find a child's run afterwards?             | Yes by reading. The console API lists an app's runs with status and start time; a run's detail carries its inputs, status, duration and tokens. A child inherits its parent's trigger type                                                                            | dify `controllers/console/app/workflow_run.py:195-284`, `fields/workflow_run_fields.py:123-128`, `core/tools/workflow_as_tool/tool.py:119-126`                       | The abandoned-call lookup (checkpoint 7). Probe confirms a child is found by its call ID                                                                                             |
-| Is there a fixed wait in a question's pause or resume? | No. The stream ends at the pause; submitting the form starts the resume at once on the same run. The worker follows it through the run's events stream                                                                                                                | dify `core/app/apps/streaming_utils.py:35-63`, `services/human_input_service.py:265-288`                                                                             | Row 2 has no hidden wait. Probe measures the actual time                                                                                                                             |
+| Question                                               | Answer from source                                                                                                                                                                                                                                                                                      | Evidence                                                                                                                                                             | Effect on the plan                                                                                                                                                                   |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Does paused time count toward the run time limit?      | No. Dify has two limits: a step and time limit checked between nodes, and a wall-clock timer that stops the run when it fires. Both restart on every resume, and the timer is cancelled during a pause                                                                                                  | graphon `graph_engine/layers/execution_limits.py:66-72,85-121`, `graph_engine/graph_engine.py:242-261,312-317`; dify `core/app/apps/execution_coordinator.py:83-148` | A question may wait as long as its form allows. No probe                                                                                                                             |
+| Can an if-else read a tool node's `json` output?       | No. `json` is a list, selectors follow object keys only, and a selector that finds nothing fails the node                                                                                                                                                                                               | graphon `runtime/variable_pool.py:192-302`, `utils/condition/processor.py:90-93`                                                                                     | `route` never reads `json`                                                                                                                                                           |
+| Can an if-else read a tool result another way?         | Yes. An MCP tool that declares an output schema and returns structured content exposes each top-level key as its own variable. The app's MCP handler already does both, and the transport probe's code node already reads one this way                                                                  | dify `core/tools/mcp_tool/tool.py:108-112`; `src/lib/server/mcp/handler.ts:116,213`; `scripts/dify-transport-probe.mjs:131`                                          | `route` reads `[exchange, next]` directly, with no `next` code node. Reply keys avoid `text`, `files` and `json`, which are the node's own outputs. Probe confirms it for an if-else |
+| Does Dify report an MCP tool error to the workflow?    | No. The error flag is read nowhere; an error is handled like a success with text                                                                                                                                                                                                                        | dify `core/mcp/types.py:885` (only occurrence)                                                                                                                       | The exchange always answers with structured content and a `next`, also for refusals and its own failures                                                                             |
+| Does a tool node have a time limit?                    | No per-node limit and none for a workflow-tool call. A child is bounded only by its own run limits                                                                                                                                                                                                      | graphon `entities/base_node_data.py:17-22,133-151`; dify `core/tools/workflow_as_tool/tool.py:119-131`                                                               | The worker stops long steps (checkpoint 7). No probe                                                                                                                                 |
+| Is there a read of one node execution by its ID?       | No. Only the full list for a run                                                                                                                                                                                                                                                                        | dify `controllers/console/app/workflow_run.py:286-311`                                                                                                               | The readback keeps the run's node list. It is the fallback only, because the worker records child results at once (checkpoint 2a)                                                    |
+| Do image blocks from an MCP tool reach a child?        | Yes by reading each step: image blocks become the tool node's `files`, and a child's file or file-list Start variable accepts them. No size check was found in Dify                                                                                                                                     | dify `core/tools/mcp_tool/tool.py:88-91`, `core/tools/workflow_as_tool/provider.py:34-41`; graphon `nodes/tool/tool_node.py:238-248,338-351`                         | Kept. First run end to end in the real-provider journey of checkpoint 5, with a fallback decided below                                                                               |
+| Can a Start input carry the opening context?           | In Dify, yes: only the variable's own `max_length` is enforced. In the app, not today: registration treats a Start input as a creator input, capped at 4,000 characters (`src/lib/contracts/runs.ts:378-379`), and the loop has no path that skips its first exchange. Checkpoint 9 item 4 proposes one | dify `core/app/apps/base_app_generator.py:230-301`; `src/lib/server/runs/dify-capabilities.ts:100-118`                                                               | Not built in this plan (commitment 9). Recorded as a later way to save about 0.6 s on rounds that start a Run                                                                        |
+| Does stopping a run stop a child that is running?      | No. The child is a separate run with its own task; nothing forwards the stop. It ends by itself or at its own limit. Dify marks the parent's node as failed at once, while the child still runs                                                                                                         | dify `core/tools/workflow_as_tool/tool.py:119-131`, `core/app/apps/workflow/app_generator.py:203-215`, `core/app/workflow/layers/persistence.py:204-213,466-474`     | A stopped step is retried at once; its first call is logged and looked up afterwards (checkpoint 7). Probe confirms what the parent's record shows                                   |
+| Can the app stop the child itself?                     | No. Both stop endpoints need the run's task ID. A child's task ID is a random value made inside Dify, and it is not a system variable, so neither the stream, the run record nor the child exposes it                                                                                                   | dify `core/app/apps/workflow/app_generator.py:215`, `core/workflow/system_variables.py:22-38`                                                                        | No stop of a specialist is built. No probe                                                                                                                                           |
+| Can the app find a child's run afterwards?             | Yes by reading. The console API lists an app's runs with status and start time; a run's detail carries its inputs, status, duration and tokens. A child inherits its parent's trigger type                                                                                                              | dify `controllers/console/app/workflow_run.py:195-284`, `fields/workflow_run_fields.py:123-128`, `core/tools/workflow_as_tool/tool.py:119-126`                       | The abandoned-call lookup (checkpoint 7). Probe confirms a child is found by its call ID                                                                                             |
+| Is there a fixed wait in a question's pause or resume? | No. The stream ends at the pause; submitting the form starts the resume at once on the same run. The worker follows it through the run's events stream                                                                                                                                                  | dify `core/app/apps/streaming_utils.py:35-63`, `services/human_input_service.py:265-288`                                                                             | Row 2 has no hidden wait. Probe measures the actual time                                                                                                                             |
 
 The source default for both of Dify's run time limits is 3,600 s; the
 [staging deployment](../../staging-first-deployment.md) guide says 1,200 s. The plan does
@@ -158,7 +159,7 @@ and the owner sees it.
 | The skeleton loop or child start-up puts a derived row over its typical time   | In order: remove nodes from the branch that misses; merge the review's two exchanges into one where the reviewer's result needs no decision. If a row still exceeds its worst time, halt and ask the owner about D17's recorded alternative                                                                                                                                                                                                                                                                                                                                                                                         |
 | Image blocks do not reach a child's file input                                 | The exchange sends the reference locators instead, and the child loads its references the way revision 29 does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | No fast model passes checkpoint 4's bar                                        | Both decide nodes use today's model, and the setting ships as `strong`. Rows 2-4 were then expected over their typical times and inside their worst ones: about 4.1 s, 6.2 s and 7.3 s, from the baseline's 1.9 s decision and before the loop probe. With the loop probe's transport and the measured 2.1 s decision, rows 3 and 4 also miss their worst times and rounds that start a Run come to about 5.6 s; see the [shipped strong model view](#shipped-strong-model-view). Work continues up to the go/no-go, where the owner chooses: accept it, add the Start input of commitment 9 as new work, or take D17's alternative |
-| An exchange needs more than 20 round trips                                     | Move reads out of the transaction into the parallel pre-read, then drop reads the action list does not need. Halt only if a three-action exchange still exceeds 0.8 s on the local replica set                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| An exchange needs more than 20 round trips                                     | Move reads out of the transaction into the parallel pre-read, then drop reads the action list does not need. Halt only if a three-action exchange still exceeds 0.8 s on the local replica set. Checkpoint 9 replaces this bar with 6 sequential round trips                                                                                                                                                                                                                                                                                                                                                                        |
 | A stopped step's child keeps running                                           | Expected. The step is retried at once with a new call ID; the first call is logged and looked up afterwards (checkpoint 7)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | The probe's if-else cannot route on the tool's variable                        | Add a `next` code node after `exchange`: one more node and about 0.12 s per exchange. Report the derived rows with it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | The probe shows a stopped parent's node record differs from the source reading | No halt. The worker marks the step failed itself when it stops a Run, so the rule does not depend on Dify's record. Report the difference                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -227,7 +228,9 @@ These are settled here; the implementing agent does not reopen them.
      `callId`, and the checks, each started by the exchange that receives the previous
      result.
 3. **One transaction per exchange.** It keeps what the credit transaction and its
-   `readWallet` guarantee (`src/lib/server/store/credits.ts`):
+   `readWallet` guarantee (`src/lib/server/store/credits.ts`). Checkpoint 9 items 3 and 8
+   propose changes to the first two points below; the suspension write waits for that
+   checkpoint's question 1:
    - the access document and the wallet are written once per exchange, so a suspension
      racing the exchange still conflicts and retries;
    - `getWork`, `getRevision`, `getCorrection` and `getProduction` take the exchange's
@@ -255,8 +258,8 @@ These are settled here; the implementing agent does not reopen them.
      exchange transaction.
    - Run, cancellation, entitlement and workflow state are read in every writing
      exchange (S6).
-   - Usage, costs and bounds are computed only when a turn can dispatch paid work, with
-     the three aggregates run in parallel.
+   - Usage, costs and bounds are computed only when a turn can dispatch paid work, with the three aggregates run in parallel. Checkpoint 9 item 9 proposes counters in
+     their place (D21).
 6. **The Manager's model setting (D16).** A new `bookletSettings` row
    (`_id: "manager-model"`, `fast` or `strong`), with an audit event like the AI modes.
    - The fast node keeps the ID `decide`; the strong node is `decide-strong`. The
@@ -291,7 +294,8 @@ These are settled here; the implementing agent does not reopen them.
    - One request per change stays well inside Nginx's 10 a second per IP, and its 180 s
      read timeout.
 9. **A Run's first turn.** A Run starts with empty inputs, so the first exchange carries no
-   decision and returns the context and `next: decide` or `decide-strong`.
+   decision and returns the context and `next: decide` or `decide-strong`. Checkpoint 9
+   item 4 proposes a Start input instead, pending that checkpoint's question 2.
    - That adds one exchange, about 0.9 s, to rounds that start a Run: a new book's first
      message, Continue, and Retry, approval or a change request when no Run is active.
      Answering inside an active Run resumes it and adds nothing. Their derived typical
@@ -585,7 +589,9 @@ Manager, so the Fake journeys run once, at stage 2.
 
 ### Go/no-go pass rule
 
-Decided now, so that stage 2 needs the owner only when it fails. Every line is read
+Decided now, so that stage 2 needs the owner only when it fails. Its node counts and
+Run-start figures are derived again when the items of [checkpoint 9](#9-remove-then-slim-owner-review-2026-12-14) ship;
+the rule is not rewritten before then. Every line is read
 through the diagnostics API: the `responsiveness.report` and `booklets.inspect`
 capabilities of checkpoint 1. The agent continues to stage 3 when all of these hold, and
 halts with the report otherwise. The owner kept this rule on 2026-12-13, after
@@ -1720,6 +1726,198 @@ Helps the registered Manager without re-registration.
 - **Continuation:** final integrated review of the whole diff from the base commit
   recorded in stage 1 to `main`, then the owner's acceptance.
 
+### 9. Remove, then slim (owner review, 2026-12-14)
+
+Status: **planned, not started.** Raised by the stage 1 Runs on revision 29. The owner
+asked that every step slowing a user interaction be removed first, then slimmed, and
+only then made parallel or non-blocking. Figures marked _measured_ come from staging on
+2026-12-14; the others are estimates from the code and are checked when each item is
+built.
+
+**Where a revision 29 Run spent its time** (Run `daebe1b7`, measured from Dify's node
+executions and the app's `mcp-tool` records):
+
+| Part                                                                         | Time                      |
+| ---------------------------------------------------------------------------- | ------------------------- |
+| 80 bookkeeping tool nodes (`context`, `before`, `Refresh state`, `after`)    | 136 s of Dify's 283 s     |
+| 28 action, dispatch and child tool nodes                                     | 62 s                      |
+| 16 Manager decisions                                                         | 35 s                      |
+| 113 code nodes, about 0.19 s each                                            | 21 s                      |
+| Job created → Dify run created                                               | 2.3 s (0.8 s on Continue) |
+| Other Dify time: the wait for the answer and the time between nodes          | about 29 s                |
+| Dify finished → the app recorded the end                                     | 164 s (136 s on Continue) |
+| One MCP tool node in Dify / the same call in the app                         | about 1.7 s / 0.6–0.9 s   |
+| Database round trips in one `booklet_exchange_v2` call (traced, 34 commands) | 25 sequential             |
+
+**Owner decisions (2026-12-14):**
+
+- **Remove, then slim, then parallelise.** Each item below says which it is; removals
+  are built first.
+- **A small overshoot of a booklet's usage limits is accepted** in exchange for limit
+  checks that do not block a call. Confirmed by the owner: the overshoot applies to the cost limit, and it does not change what the creator pays ([D21](response-times.md#decisions-accepted),
+  [contracts](contracts.md)).
+- **The Manager alone decides what to ask and in which order**, including whether to
+  ask about the audience at all
+  ([D22](response-times.md#decisions-accepted), [PRD R05](prd.md#r05--orchestration-and-human-decisions),
+  [authoring rules](workflow-package/README.md#authoring-rules-from-staging-acceptance)).
+  The app does not collect the audience on the start form, and a change to the
+  questioning order must never need an app change.
+- **The word-by-word reveal of a new turn stays** (`prose-reveal.ts`).
+- **A suspension or cancellation does not stop a Run at once**
+  ([D23](response-times.md#decisions-accepted)). It sets a flag on the production, which
+  the next exchange already reads or writes under its condition, so the Run stops there.
+  No turn checks the account or the credits.
+- **Prompt changes that this checkpoint needs are approved,** each with a read-only
+  review before it ships (owner, 2026-12-14).
+- **A measurement of D17 is planned** (item 11), with the owner's approval of this plan;
+  D17 stays decided until it is measured. About 1 s of every tool node is transport and
+  Dify, more than the 0.6 s D17 was costed on.
+- **Context travels with every exchange,** not only at a Run's start, so the Manager
+  never fetches it separately. How much of it each turn carries is open (question 2
+  below).
+
+**End delay: what is known and what is not.**
+
+- _Measured:_ in both Runs the stream open when Dify finished did not end on the
+  finish. It ran to its 120 s deadline; the worker retried after `pollSeconds`
+  (`nextAttemptAt` 15:03:37 and 15:15:01), read the ended run and spent about 35 s on
+  the closing pass before it recorded the end (15:04:11 and 15:15:37).
+- _Measured:_ node executions were first recorded about 2 minutes after Dify ran
+  them (Continue: `decide` ran at 15:12:30 and was recorded at 15:14:41; `before`
+  15:12:46 → 15:14:48), in a burst that ended at that attempt's deadline.
+- _From the code:_ every stream has the 120 s deadline, a reconnect included, because a
+  reconnect is sent as a converted POST (`dify.ts:183`, `:255-268`). A reconnect asks
+  for the state snapshot (`include_state_snapshot=true`), and the worker handles each
+  event in turn with its database writes (`dify.ts:339`).
+- _Hypotheses, to tell apart first:_ (a) the snapshot replays earlier events, the worker falls
+  behind working through them, and replayed events keep the 5 s silence check
+  (`streamTiming.reconnectIdleMs`) from firing. (b) the path through Cloudflare, which carries every worker stream (`DIFY_BASE_URL` is
+  the public `https://dify.uniwares.co.uk/v1`), holds events back. Host load is not
+  measured; diagnostics show MongoDB at 11 ms and one AI worker. Only the 100 newest
+  events of one attempt were read through diagnostics.
+
+**Work, in order.** Each item is its own commit with its tests. Items 9 and 10 add
+production fields: each updates the [model guide](model.md), its JSON example and both
+Mermaid schema versions in the same change, then runs `npm run docs:booklet-model` and
+`npm run check:docs`. The usage, work, run-event and job collections stay the accounting
+record, unchanged.
+
+1. **Remove the end delay** (worker, app only). Saves 136–164 s at every stop, pause
+   and finish.
+   - First, tell the causes apart: log each stream attempt (start, end, reason, events
+     received, snapshot or live, and each event's delay against Dify's own time), replay
+     a recorded snapshot in a fixture, and follow one staging run over the internal
+     address of item 12 as well as the public one.
+   - Whatever the cause, the worker reads the run's detail every 5 s while it follows a
+     run and ends the stream when the run has ended.
+   - A stream that follows a run has no total deadline; it ends on the run's end or on 5 s
+     of silence, whichever comes first.
+   - A reconnect skips node executions already recorded without writing anything;
+     replayed events cost no database round trip.
+   - The end is recorded and shown before the closing trace pass, which then writes only
+     the missing node executions, in one batch.
+   - Acceptance: a fixture Run of 300 s with a reconnect snapshot of 700 events records
+     its end within 2 s of `workflow_finished`; on staging, the end is recorded within
+     5 s of Dify's `finished_at`.
+   - _Built, first part (2026-12-15, branch `task/64-end-delay`):_ while a stream follows
+     a known run, the adapter reads the run's detail every `streamTiming.statusCheckMs`
+     (5 s), whether or not events arrive. Once the detail shows the run ended, it reads
+     events still arriving for at most `endedDrainMs` (10 s) or until 2 s of silence,
+     then ends with that detail. A domain may now name the node executions it observes
+     (`observesNode`); booklet v2 observes only `decide`, `decide-strong` and the
+     `child-<service>` tool nodes, so every other node execution, live, replayed or in
+     the closing pass, costs no transaction. Usage events still reach the step limits.
+     _Not built yet:_ the per-attempt stream log and the cause test, removing the 120 s
+     total deadline, recording the end before the closing pass, and the acceptance
+     fixture and staging measurement.
+2. **Remove the bookkeeping calls: register Manager 0.4.0** (the planned stage 2). One
+   exchange per step replaces four tool nodes and five code nodes, and one decision may
+   carry several actions. Estimate: about 5–7 s saved per step.
+3. **Remove work from the exchange** (app only). Drop what no rule needs: the first-use wallet and access upserts, the expired-hold and
+   lot sweep, the wallet write-back, the repeated job read, and the revisions read when no
+   artifact has a revision. The repeated access read and the suspension write go too (D23). Estimate: 25 → about 18 sequential round trips.
+4. **Remove the separate context fetch.** The exchange's reply already carries the next
+   context; the opening context becomes a Start input of the Run, so a Run's first turn
+   needs no exchange. The input is filled by the app, hidden from the creator and above the 4,000-character
+   cap for creator inputs, so it changes the authoring rule "Booklet Runs start with
+   `inputs: {}`" and its registration test. It waits for question 2. Commitment 9's objection (a new registered input kind and a second
+   path through the first turn) is accepted as the cost. Estimated: about 1.5–2 s per
+   Run start.
+5. **Remove waits from the Run start** (worker, app only): write the first stage at
+   once instead of after 250 ms; create the Run capability with the job and drop its
+   read-back; read the Dify credential once per process. Under D23 also: reuse the account check made moments
+   before, and use a fenced job update instead of the full wallet transaction for a
+   dispatch that reserves no credits. Estimate: 0.5–1 s.
+6. **Remove delivery hops to the page:** the booklet signal fires when the exchange
+   commits, not after its reply; a long poll that wakes returns the conversation itself;
+   a read already in flight is repeated when a newer stamp arrives during it.
+   Estimated: 0.5–1.5 s per round.
+7. **Remove Dify nodes left in 0.4.0:** pass the child's output to the next exchange
+   through a variable aggregator as a hint only: the exchange may then skip its wait
+   when the worker has recorded the same execution, and a result is still trusted only
+   through its observed execution (commitment 4, R10); estimate at least 0.3 s per child
+   step; move `finish`'s formatting into the exchange's reply
+   (0.19 s per Run); merge the Quality Reviewer's `pack-picture`, `pack-asked` and `join`
+   into one code node (0.19 s per two-check review). A passing review's acceptance is
+   already recorded in the review's exchange (commitment 2). Each keeps checkpoint 4 and 6's tests and the 500-execution limit.
+8. **Slim the exchange's transaction to its writes.** Reads run in parallel before the
+   transaction opens, outside the session, because a session cannot run operations in
+   parallel. The transaction then holds only the writes: one production update under the
+   version and fence condition (instead of one per action), the receipt and the commit.
+   The conditional update makes a stale read fail and retry, as the snapshot did. Under
+   D23 the book, order and workflow checks become flags on the production, and the
+   receipt can be kept on the production under its fence, so an exchange becomes one read
+   and one conditional single-document update, with no transaction (estimate: 2
+   sequential round trips). Usage
+   records and timings are written after the reply. Target: at most 6 sequential round trips (estimate: about 0.1 s on staging).
+9. **Make usage limits non-blocking (D21).** Counters on the production (steps, cost,
+   picture calls, discarded pictures) change in the exchange's one write and are checked
+   there; the aggregates over `aiUsage`, `aiJobs`, `bookletWork` and `runEvents` leave
+   the call. Settlement still reads the usage records exactly at the end; a counter that
+   drifts is corrected then.
+10. **Replace the 11 context reads with a read model.** A compact state summary on the
+    production (artifacts and their accepted revisions, open work, the last review, the
+    counters of item 9), kept current by the same write that changes them. A decision's
+    context is then that document, carried in the reply. The history collections remain
+    the accounting and audit record.
+11. **Measure D17:** an HTTP request node in place of the `exchange` MCP node, on
+    staging Dify. To settle first: whether `route` can read an HTTP reply without a code
+    node, the body limit against replies with reference images, and how the Run
+    capability travels without leaving the private tools. Kept only if it saves at
+    least 0.5 s per exchange.
+12. **Route the app and Dify to each other inside the host** (Infrastructure). _Measured:_
+    each MCP tool call is three HTTP requests (session setup, a notification, the call);
+    the app answers the first two in about 20 ms each, yet a tool node costs about 1 s
+    more in Dify than in the app. Every request leaves srv1 for Cloudflare and comes back
+    through the tunnel, both for Dify calling the app and for the worker calling Dify.
+    Internal addresses would remove that hairpin. Measure a call over each path first;
+    item 11 would also cut the three requests to one.
+13. **Explain the spikes:** `scope` between 0.18 s and 0.85 s for the same commands, and
+    account checks of 0.26–0.54 s every 20–80 s despite the 5-minute cache. Also log a
+    worker change stream that fails, which today falls back silently to the 2 s poll.
+
+**Acceptance for the checkpoint:**
+
+- the local round-trip test (`booklet-exchange.test.ts`) counts sequential round trips,
+  not commands, with a ceiling of 6 for a three-action exchange;
+- on staging, with 0.4.0 registered: an exchange's app time at or under 0.3 s typical;
+  a Run start at or under 0.5 s from the job to Dify's run; the end recorded within 5 s;
+- the go/no-go rows measured again with the same report.
+
+**Questions for the owner:**
+
+1. **Revocation delay.** Decided (D23): a flag on the production, caught by the next
+   exchange; no account or credit check on each turn. The Run capability's `expiresAt`
+   still holds.
+2. **How much context each turn carries.** The proposal: a core (brief, checkpoint, read
+   model summary) on every turn, plus the sections the Manager names in its decision for
+   the next turn, under a byte limit; a missing section is read with `read_document`.
+   For discussion before it is built.
+3. **The audience marker.** The app writes `audienceNotStated` ("Not stated yet; ask the
+   owner.") into every new brief, and the Manager prompt matches that text, so the
+   questioning policy is partly in the app (D22). Approved (owner, 2026-12-14): replace it with a neutral "not stated" value and change
+   the decide prompt to match, with a review.
+
 ### Review scope for every checkpoint
 
 Two clean read-only reviews of the same state. Checkpoint 8 reviews the complete
@@ -1753,7 +1951,8 @@ Drafted here so that no checkpoint stops to ask. On 2026-12-12 the owner accepte
 - retrying a stopped step at once, without waiting for its first call to end, provided
   the records cover detection and mitigation;
 - the corrected node counts (5, 15 and 20);
-- keeping the first exchange of a Run instead of a Start input (commitment 9).
+- keeping the first exchange of a Run instead of a Start input (commitment 9), reopened
+  by checkpoint 9 item 4.
 
 The owner also approved the three new stopped-step rules below (standing approval 10).
 
@@ -1839,17 +2038,18 @@ The booklet model is unaffected by the fixes after checkpoint 7: they changed no
 field or index, so the model guide, its JSON example and both diagrams stand
 (`npm run docs:booklet-model` regenerates them unchanged).
 
-| Checkpoint                     | State                                            | Evidence                                                                       | Remaining                                                                                                                 |
-| ------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| 0 Probe                        | Done                                             | PR #130, reviewed head `82317ab`                                               | None                                                                                                                      |
-| 1 Measurement                  | Done                                             | PR #131, reviewed head `7553262`                                               | Staging figures at stage 1                                                                                                |
-| 2a Worker                      | Done, ships at one job                           | PR #132, reviewed head `69476af`                                               | The owner sets `runs.workerConcurrency` to 3 at the sitting                                                               |
-| 2b Question, finish and page   | Done                                             | PR #133, reviewed head `bc43f59`                                               | Staging figures at stage 1                                                                                                |
-| 3 Exchange                     | Done                                             | PR #134, reviewed head `6283079`                                               | Staging time per exchange and the reply sizes, at stage 1                                                                 |
-| 4 Manager package 0.4.0        | Done, ships with the Strong model                | PR #135, reviewed head `e988b3c`                                               | The real loop first runs at stage 2; see the [shipped strong model view](#shipped-strong-model-view)                      |
-| 6 Image checks                 | Done                                             | PR #136, head `6b30448`                                                        | The real Dify join first runs at stage 1 or 2b; two checks need `imageChecks` 2                                           |
-| 7 Page experience, long waits  | Done                                             | PR #137, head `3097d8f`; extra round and full review at `fed70d8`              | None: the owner's extra review round and a full review (2026-12-14) found nothing blocking                                |
-| Fixes after checkpoint 7       | Done                                             | Commits `3a8f45b` to `053268a`                                                 | None                                                                                                                      |
-| Fix release (a, d, f, i, k, l) | Done, not yet released                           | Branch `task/64-fix-release`                                                   | Review, then a PR into `main` and a new promotion to `_staging`                                                          |
-| 5 Release, stage 1, stage 2    | Released to `_staging`, blocked on its migration | #138 merged as `7bbcd50`; promotion #139 as `162b3af`; Release run 49272038744 | The owner prepares and applies the plan for `booklets:0007-responsiveness`, then the `release` job is rerun; then stage 1 |
-| 8 Acceptance and documentation | Not started                                      | The [checkpoint](#8-acceptance-and-documentation-stage-3)                      | After stage 2                                                                                                             |
+| Checkpoint                     | State                              | Evidence                                                                                                                        | Remaining                                                                                                                                                                                   |
+| ------------------------------ | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 Probe                        | Done                               | PR #130, reviewed head `82317ab`                                                                                                | None                                                                                                                                                                                        |
+| 1 Measurement                  | Done                               | PR #131, reviewed head `7553262`                                                                                                | Staging figures at stage 1                                                                                                                                                                  |
+| 2a Worker                      | Done, ships at one job             | PR #132, reviewed head `69476af`                                                                                                | The owner sets `runs.workerConcurrency` to 3 at the sitting                                                                                                                                 |
+| 2b Question, finish and page   | Done                               | PR #133, reviewed head `bc43f59`                                                                                                | Staging figures at stage 1                                                                                                                                                                  |
+| 3 Exchange                     | Done                               | PR #134, reviewed head `6283079`                                                                                                | Staging time per exchange and the reply sizes, at stage 1                                                                                                                                   |
+| 4 Manager package 0.4.0        | Done, ships with the Strong model  | PR #135, reviewed head `e988b3c`                                                                                                | The real loop first runs at stage 2; see the [shipped strong model view](#shipped-strong-model-view)                                                                                        |
+| 6 Image checks                 | Done                               | PR #136, head `6b30448`                                                                                                         | The real Dify join first runs at stage 1 or 2b; two checks need `imageChecks` 2                                                                                                             |
+| 7 Page experience, long waits  | Done                               | PR #137, head `3097d8f`; extra round and full review at `fed70d8`                                                               | None: the owner's extra review round and a full review (2026-12-14) found nothing blocking                                                                                                  |
+| Fixes after checkpoint 7       | Done                               | Commits `3a8f45b` to `053268a`                                                                                                  | None                                                                                                                                                                                        |
+| Fix release (a, d, f, i, k, l) | Done, not yet released             | Branch `task/64-fix-release`                                                                                                    | Review, then a PR into `main` and a new promotion to `_staging`                                                                                                                             |
+| 5 Release, stage 1, stage 2    | Released; stage 1 halted at step 2 | Fix release #141 as `ff1c3fa`; promotion #142 as `2f029e7`; Release run 49294451224 (attempt 2, after 0007 was applied by hand) | Revision 29's Runs stop at `step_budget` and are recorded `failed`, as before this release; the owner chooses option A (go on) or B (fix the recording first). Evidence in `output/stage1/` |
+| 8 Acceptance and documentation | Not started                        | The [checkpoint](#8-acceptance-and-documentation-stage-3)                                                                       | After stage 2                                                                                                                                                                               |
+| 9 Remove, then slim            | In progress: item 1, first part    | The [checkpoint](#9-remove-then-slim-owner-review-2026-12-14)                                                                   | Item 1 (end delay) first, app only; question 2 stays open for items 4 and 10                                                                                                                |
