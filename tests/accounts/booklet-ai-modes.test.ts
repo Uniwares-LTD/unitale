@@ -699,6 +699,7 @@ test("simulated text follows the request's idea, audience and title", () => {
   assert.match(outline.summary, /Two snails racing/);
   // The concept's own marker is not repeated inside the new text.
   assert.equal(outline.summary.match(/TEST SAMPLE/g)?.length, 1);
+  assert.doesNotMatch(outline.summary, /short illustrated story/);
   const manuscript = content(
     fakeResult(
       work("manuscript", "write", "a-manuscript", {}, [source]),

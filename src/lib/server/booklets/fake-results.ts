@@ -169,7 +169,9 @@ function create(
   // selected concept, else the brief. Later steps reuse the concept's title.
   const given = (key: string) => {
     const value = item.input[key];
-    return typeof value === "string" && value.trim() ? value.trim() : null;
+    return typeof value === "string" && value.trim()
+      ? unmark(value.trim())
+      : null;
   };
   const concept = request.sources.find((s) => s.content.kind === "concept")
     ?.content as Content<"concept"> | undefined;
@@ -537,9 +539,12 @@ function clip(value: string, max: number) {
   const space = cut.lastIndexOf(" ");
   return (space > max / 2 ? cut.slice(0, space) : cut) + "…";
 }
-/** Text without the test marker `sample` adds, so it is not marked twice. */
+/** Text without the test marker `sample` adds, nor the concept's lead-in, so neither
+ * is repeated when a later step names the story. */
 function unmark(value: string) {
-  return value.replace(/^(TEST SAMPLE|نص تجريبي) [0-9a-f]{8}: /, "");
+  return value
+    .replace(/^(TEST SAMPLE|نص تجريبي) [0-9a-f]{8}: /, "")
+    .replace(/^(A short illustrated story|قصة مصورة قصيرة): /, "");
 }
 
 function paginate(request: Request, p: ProductionV2): Content<"book-layout"> {

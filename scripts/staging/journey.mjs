@@ -172,6 +172,28 @@ try {
         await first.click();
         await page.waitForTimeout(400);
         if (await send.isEnabled().catch(() => false)) await send.click();
+        // Answered only once the page took it: the question changed or its options closed.
+        const taken = await page
+          .waitForFunction(
+            (before) => {
+              const legend = document.querySelector("#book-question");
+              return (
+                !legend ||
+                legend.textContent?.slice(0, 160) !== before ||
+                !legend
+                  .closest("fieldset, [aria-labelledby='book-question']")
+                  ?.querySelector("button:enabled, input:enabled")
+              );
+            },
+            prompt,
+            { timeout: 10000 },
+          )
+          .then(() => true)
+          .catch(() => false);
+        if (!taken) {
+          log({ event: "choice-not-taken", prompt });
+          continue;
+        }
         log({ event: "chose", prompt, option: text, options: count });
       } else if (await reply.isEnabled().catch(() => false)) {
         await reply.fill("Whatever you think is best, please go ahead.");
