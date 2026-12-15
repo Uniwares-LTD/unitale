@@ -428,8 +428,11 @@ test("booklet exchange", async (t) => {
           presentation: { version: 1, cards: [] }, turn: { version: 1, parts: [{ type: "prose", text: "The story is ready." },
             { type: "question", kind: "text", prompt: "Is the story right?", options: [], freeText: true }] } }] } });
       assert.equal(asked.next, "ask", brief(asked));
-      // The Manager's human node reads only the form: a question carries no context (#64, question k).
-      assert.equal(asked.context, "");
+      // The question carries the context for the decision after the answer: the Manager's
+      // Ask branch runs human → model → decide with no exchange between (stage 2a, 2026-12-15).
+      const askedContext = JSON.parse(asked.context);
+      assert.equal(askedContext.productionId, (await production())._id);
+      assert.equal(askedContext.checkpoint.humanInteraction.requestId, asked.outcomes[0].result.document.id);
       // The form travels once, in `form`; the outcome names the answer's document.
       const human = { requestId: asked.outcomes[0].result.document.id };
       // Package 0.4.0 stores carry and sends it back after the answer (commitment 1).
@@ -463,6 +466,20 @@ test("booklet exchange", async (t) => {
       assert.equal(paused.code, "reply_too_large");
       // Nothing is saved: the page never shows a question that cannot be answered.
       assert.equal(paused.fence, fence);
+      assert.equal(await fenceNow(), fence);
+      assert.deepEqual((await production()).checkpoint, before);
+    });
+    await t.test("a question that fits only without its context rolls back before its save", async () => {
+      const fence = await fenceNow();
+      const before = (await production()).checkpoint;
+      const decision = { reason: "Ask the creator.", actions: [{ action: "request_human", question: "Is the story right?",
+        targets: [], responseContract: { mode: "raw-v1" }, presentation: { version: 1, cards: [] },
+        turn: { version: 1, parts: [{ type: "question", kind: "text", prompt: "Is the story right?", options: [], freeText: true }] } }] };
+      // The limit admits this question's reply without a context, never with one.
+      const small = mcpLimitsSchema.parse({ ...limits, toolResultBytes: 2048 + 512 });
+      const paused = (await call("booklet_exchange_v2", { fence, decision }, runToken, small)).structuredContent;
+      assert.equal(paused.next, "pause", brief(paused));
+      assert.equal(paused.code, "reply_too_large");
       assert.equal(await fenceNow(), fence);
       assert.deepEqual((await production()).checkpoint, before);
     });

@@ -158,10 +158,10 @@ function askCarry(checkpoint: Obj, fence: number | null | undefined) {
 /** An image block's bytes in the result: base64, plus its framing. */
 const pictureBytes = (bytes: number) => 4 * Math.ceil(bytes / 3) + 64;
 /** Why a reply with these images does not fit the call's limits, or null when it does. */
-function overLimit(reply: ExchangeReply, pictures: number, context: ToolContext): string | null {
+function overLimit(reply: ExchangeReply, pictures: number, context: ToolContext, extraText = 0): string | null {
   const limit = context.limits?.toolResultBytes;
   if (!limit) return null;
-  const text = Buffer.byteLength(JSON.stringify(reply));
+  const text = Buffer.byteLength(JSON.stringify(reply)) + extraText;
   // The response carries the structured content twice, plus about 1 KiB of protocol.
   const response = context.limits?.responseBytes ?? Infinity;
   if (text + pictures <= limit && 2 * text + pictures + 1024 <= response) return null;
@@ -312,6 +312,11 @@ export function bookletExchangeToolV2(deps: {
     // Network work runs before the transaction: provider readback and original download.
     const early = new Map<number, { result?: unknown; error?: unknown }>();
     let facts: Obj | null = null;
+    // A question's reply carries the context for the decision after the answer: the
+    // Manager's Ask branch runs human → model → decide with no exchange between them
+    // (stage 2a, 2026-12-15). Its size is read here, before the save, so a question too
+    // large to send still rolls back (question k, option chosen 2026-12-15).
+    let askBytes: number | null = null;
     for (let attempt = 0; ; attempt++) {
       const continued = (stored: Stored) => stored.next === "continue";
       const actions = request.decision?.actions ?? [];
@@ -323,6 +328,11 @@ export function bookletExchangeToolV2(deps: {
         ? ((attempt === 0 && unchanged) || ((await readProduction()) as Obj | null)) : null;
       if ((needsFacts || needsEarly) && !before) throw bookletConflict("The booklet is unavailable.");
       facts = needsFacts ? ((await effects.context({ aiModeProtocol: 1 }, outside(before!))) as Obj) : null;
+      if (askBytes === null && actions.some((item) => item.action === "request_human")) {
+        const current = before ?? ((await readProduction()) as Obj | null);
+        if (!current) throw bookletConflict("The booklet is unavailable.");
+        askBytes = Buffer.byteLength(JSON.stringify(await decisionContext(current, outside)));
+      }
       if (request.decision && needsEarly && before)
         for (const [index, item] of request.decision.actions.entries()) {
           if (item.action !== "retain_original" && item.action !== "reconcile_work") continue;
@@ -338,7 +348,7 @@ export function bookletExchangeToolV2(deps: {
           try {
             const later: (() => Promise<void>)[] = [];
             const { stored, production } = await transaction(request, facts, early, answer, refusedAt, attempt, authorized, secret, context, later,
-              { prior, setting });
+              { prior, setting, askBytes: askBytes ?? 0 });
             // Records of the committed exchange, off the reply path (#64, checkpoint 7).
             for (const write of later) void write().catch(() => undefined);
             if (continued(stored) && depth < 2) {
@@ -379,7 +389,8 @@ export function bookletExchangeToolV2(deps: {
     secret: string,
     context: ToolContext,
     later: (() => Promise<void>)[] = [],
-    sizing: { prior: Stored["outcomes"]; setting: Promise<ManagerModel> } = { prior: [], setting: Promise.resolve("fast") },
+    sizing: { prior: Stored["outcomes"]; setting: Promise<ManagerModel>; askBytes?: number } =
+      { prior: [], setting: Promise.resolve("fast") },
   ): Promise<{ stored: Stored; production: Obj }> {
     const db = deps.getDb();
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
@@ -839,13 +850,25 @@ export function bookletExchangeToolV2(deps: {
         const over = overLimit({ ...result, outcomes: [...sizing.prior, ...result.outcomes],
           model: managerModel(await sizing.setting, result.refusal !== null).model, context: "", result: "",
           carry: result.next === "ask" ? askCarry(state, result.fence) : childCarry(result.request, result.fence) },
-          pictures, context);
+          pictures, context,
+          // The question's context, read before the save, plus its turn, which the
+          // checkpoint gains with this save (the form is about its size), plus a margin.
+          result.next === "ask" ? (sizing.askBytes ?? 0) + Buffer.byteLength(JSON.stringify(result.form)) + 1024 : 0);
         if (over) throw new ReplyTooLarge(over);
       }
       await receipts.insertOne({ _id: key, ownerId: actor.uid, productionId: p._id, inputHash, result,
         scope: "exchange-v2:" + p._id, key: String(request.fence ?? "first") + ":" + authorized._id, createdAt: new Date() } as never);
       return done(result);
     });
+  }
+
+  /** The context a decision reads: the shared facts and the production's documents. */
+  async function decisionContext(production: Obj, outside: (production: Obj) => Scope) {
+    const [facts, documents] = await Promise.all([
+      deps.effects.context({ aiModeProtocol: 1 }, outside(production)) as Promise<Obj>,
+      documentFacts(outside(production).db, production),
+    ]);
+    return JSON.stringify({ ...facts, ...documents });
   }
 
   /** After the commit: the context for a decision and the next child's originals. */
@@ -862,7 +885,8 @@ export function bookletExchangeToolV2(deps: {
     let reply: ExchangeReply = { ...stored, ...(decide ? { next: model.next } : {}), model: model.model, context: "",
       carry: "", result: "" };
     let attached: { data: Uint8Array; mimeType: string }[] = [];
-    // Only a decision reads the context: the Manager's human node reads only the form.
+    // A decision reads the context, and so does the decision after a question's answer.
+    if (reply.next === "ask") reply = { ...reply, context: await decisionContext(production, outside) };
     if (decide) {
       const [facts, documents] = await Promise.all([
         deps.effects.context({ aiModeProtocol: 1 }, outside(production)) as Promise<Obj>,
