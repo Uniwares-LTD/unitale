@@ -192,6 +192,33 @@ export async function difyKeysFixture() {
           mode: "workflow",
           enable_site: sites.get(match[1]),
         });
+      // Dify 1.17.1 GET /apps/{id}/export returns { data: "<DSL>" }. JSON is
+      // valid YAML, and the imports handler above reads it back with JSON.parse.
+      if (match[2] === "/export" && request.method === "GET") {
+        const query = new URL(request.url, "http://localhost").searchParams;
+        const version = (history.get(match[1]) ?? []).find(
+          (row) => row.id === query.get("workflow_id"),
+        );
+        if (query.get("include_secret") !== "false" || !version)
+          return send({}, 404);
+        return send({
+          data: JSON.stringify({
+            version: "0.4.0",
+            kind: "app",
+            app: {
+              name: names.get(match[1]),
+              mode: "workflow",
+              description: "Local workflow fixture",
+            },
+            workflow: {
+              graph: version.graph,
+              features: version.features,
+              environment_variables: [],
+              conversation_variables: [],
+            },
+          }),
+        });
+      }
       if (match[2] === "/site-enable" && request.method === "POST") {
         const chunks = [];
         for await (const chunk of request) chunks.push(chunk);
