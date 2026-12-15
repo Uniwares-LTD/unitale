@@ -20,6 +20,12 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
 
 ### Changes
 
+- **Administration overview**: problems come first in a left column, each with its
+  own button to the page that fixes it, and a calm empty state when nothing is
+  wrong. Health (workers, AI jobs, payments, errors) and account numbers are large
+  linked tiles on the right; problem tiles get a coloured edge. Explanations moved
+  into information buttons so both columns start level, and phone tiles reserve two
+  label lines so numbers line up.
 - **Application settings editors**: credit packs, external MCP mappings and built-in
   tool credentials are edited as rows with add and remove instead of raw JSON, and
   save in the same shape. Size limits are typed in KB or MB and stored in bytes; time
