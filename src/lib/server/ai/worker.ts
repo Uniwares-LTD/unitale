@@ -251,15 +251,32 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
           } else {
             const saved = await aiJobs(db).findOne(
               { _id: job!._id },
-              { projection: { cancelRequested: 1, lease: 1 } },
+              {
+                projection: {
+                  cancelRequested: 1,
+                  lease: 1,
+                  runId: 1,
+                  taskId: 1,
+                },
+              },
             );
             if (!saved || saved.lease !== job!.lease) {
               leaseAbort.abort();
               return;
             }
-            job = { ...job!, cancelRequested: saved.cancelRequested };
+            job = {
+              ...job!,
+              cancelRequested: saved.cancelRequested,
+              runId: saved.runId,
+              taskId: saved.taskId,
+            };
           }
-          if (job!.cancelRequested || current >= job!.reviewAfter)
+          // Only a known run can be stopped: before its identity arrives, the new
+          // run's stream keeps reading it, so the next attempt can stop it.
+          if (
+            job!.runId &&
+            (job!.cancelRequested || current >= job!.reviewAfter)
+          )
             heldAbort.abort();
         } catch {
           // A failed check is tried again at the next one.

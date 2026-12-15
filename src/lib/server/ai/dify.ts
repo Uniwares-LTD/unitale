@@ -474,6 +474,7 @@ export function createDifyWorkflow(
           continue;
         }
         if (step.done) break;
+        failedReads = 0;
         stats.events++;
         stats.firstEventMs ??= Math.round(performance.now() - began);
         const raw = step.value;

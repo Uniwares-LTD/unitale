@@ -525,6 +525,59 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
     );
 
     await t.test(
+      "a cancellation before a new run's identity waits for it, so the run can be stopped",
+      async () => {
+        const timing = { ...leaseTiming };
+        leaseTiming.checkMs = 10;
+        try {
+          const db = await fixture();
+          const saved = await createAiJob(
+            db,
+            actor,
+            "early",
+            runRequest,
+            start,
+          );
+          const runId = uuidOf(saved._id);
+          let abortedBeforeIdentity = false;
+          const provider: WorkflowProvider = {
+            async start(_input, observe, signal) {
+              await aiJobs(db).updateOne(
+                { _id: saved._id },
+                { $set: { cancelRequested: true } },
+              );
+              // Several watch checks pass before Dify names the run.
+              await delay(80);
+              abortedBeforeIdentity = !!signal?.aborted;
+              await observe({ type: "identity", runId, taskId });
+              await new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, 5000);
+                signal?.addEventListener("abort", () => {
+                  clearTimeout(timer);
+                  resolve();
+                });
+              });
+              return { kind: "unknown", failure: "transport" };
+            },
+            retrieve: async () => ({
+              kind: "ok",
+              value: execution(runId, "running"),
+            }),
+            stop: async () => ({ kind: "ok", value: undefined }),
+          };
+          await processOneAiJob(db, { ...base, provider: () => provider });
+          assert.equal(abortedBeforeIdentity, false);
+          const job = (await aiJobs(db).findOne({ _id: saved._id }))!;
+          assert.equal(job.runId, runId);
+          assert.equal(job.taskId, taskId);
+          assert.notEqual(job.status, "needs-review");
+        } finally {
+          Object.assign(leaseTiming, timing);
+        }
+      },
+    );
+
+    await t.test(
       "a stream that ends while the run runs is followed again at once, skipping answered forms",
       async () => {
         const db = await fixture();
