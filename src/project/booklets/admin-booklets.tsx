@@ -26,6 +26,7 @@ import {
   FieldLegend,
   FieldSet,
 } from "@/components/ui/field";
+import { HelpTip } from "@/components/runs/admin-editors";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -179,10 +180,16 @@ function ImageChecksForm({ policy }: { policy: Policy }) {
         </Notice>
       )}
       <FieldSet className="gap-3">
-        <FieldLegend className="text-sm font-medium">Image checks</FieldLegend>
+        <FieldLegend className="flex items-center gap-1 text-sm font-medium">
+          Image checks
+          <HelpTip label="Image checks">
+            {checksHelp[1]} {checksHelp[2]} Books already started keep their
+            setting.
+          </HelpTip>
+        </FieldLegend>
         <RadioGroup
           aria-label="Image checks"
-          aria-describedby={`${id}-help`}
+          aria-describedby={saved.state === "valid" ? undefined : `${id}-help`}
           value={String(value)}
           disabled={pending}
           onValueChange={(next) => setValue(next === "2" ? 2 : 1)}
@@ -199,14 +206,13 @@ function ImageChecksForm({ policy }: { policy: Policy }) {
             </FieldLabel>
           ))}
         </RadioGroup>
-        <FieldDescription id={`${id}-help`}>
-          {saved.state === "invalid"
-            ? "The saved value is invalid: new productions cannot start until you save one. "
-            : saved.state === "missing"
-              ? "None saved: new productions use one check. "
-              : ""}
-          {checksHelp[value]} Books already started keep their setting.
-        </FieldDescription>
+        {saved.state !== "valid" && (
+          <FieldDescription id={`${id}-help`}>
+            {saved.state === "invalid"
+              ? "The saved value is invalid: new productions cannot start until you save one."
+              : "None saved: new productions use one check."}
+          </FieldDescription>
+        )}
       </FieldSet>
       <SubmitButton pending={pending} disabled={!canSave}>
         Save image checks
@@ -320,7 +326,12 @@ function DefaultPackageCard({ initial }: { initial: View["defaultPackage"] }) {
           }}
         >
           <Field data-invalid={Boolean(error)}>
-            <FieldLabel htmlFor={fieldId}>Published catalog ID</FieldLabel>
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor={fieldId}>Published catalog ID</FieldLabel>
+              <HelpTip label="Published catalog ID">
+                Enter the full consumption catalog ID listed in Commerce.
+              </HelpTip>
+            </div>
             <Input
               id={fieldId}
               dir="ltr"
@@ -328,17 +339,12 @@ function DefaultPackageCard({ initial }: { initial: View["defaultPackage"] }) {
               readOnly={pending}
               maxLength={128}
               aria-invalid={Boolean(error)}
-              aria-describedby={
-                fieldId + "-help" + (error ? " " + fieldId + "-error" : "")
-              }
+              aria-describedby={error ? fieldId + "-error" : undefined}
               onChange={(event) => {
                 setCatalogId(event.target.value);
                 setError(null);
               }}
             />
-            <FieldDescription id={fieldId + "-help"}>
-              Enter the full consumption catalog ID listed in Commerce.
-            </FieldDescription>
             <FieldError id={fieldId + "-error"}>{error}</FieldError>
           </Field>
           <SubmitButton pending={pending} disabled={!dirty}>
@@ -930,9 +936,15 @@ function ProvisionCard({
           }}
         >
           <Field data-invalid={Boolean(errors.orchestratorId)}>
-            <FieldLabel htmlFor={provisionId("orchestratorId")}>
-              Manager
-            </FieldLabel>
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor={provisionId("orchestratorId")}>
+                Manager
+              </FieldLabel>
+              <HelpTip label="Manager">
+                Greyed-out apps say why they cannot be the Manager. Disable any
+                earlier Manager for the same profile first.
+              </HelpTip>
+            </div>
             <Select
               value={form.orchestratorId}
               disabled={Boolean(pending)}
@@ -962,7 +974,7 @@ function ProvisionCard({
             <FieldDescription id={`${provisionId("orchestratorId")}-help`}>
               {managers.length === 0
                 ? "No Dify apps are registered. Register the Manager in Orchestrators first."
-                : `${eligible} of ${truncated ? "the first " : ""}${managers.length} registered Dify apps can be the Manager. Greyed-out ones say why not. Disable any earlier Manager for the same profile first.`}
+                : `${eligible} of ${truncated ? "the first " : ""}${managers.length} registered Dify apps can be the Manager.`}
             </FieldDescription>
             <FieldError id={`${provisionId("orchestratorId")}-error`}>
               {errors.orchestratorId}
@@ -970,11 +982,13 @@ function ProvisionCard({
           </Field>
 
           <FieldSet>
-            <FieldLegend>Execution profile</FieldLegend>
-            <FieldDescription>
-              Capacity is fixed for each profile revision. To change it, use a
-              new revision.
-            </FieldDescription>
+            <FieldLegend className="flex items-center gap-1">
+              Execution profile
+              <HelpTip label="Execution profile">
+                Capacity is fixed for each profile revision. To change it, use a
+                new revision.
+              </HelpTip>
+            </FieldLegend>
             <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
               {text("profileId", "Profile ID", undefined, false)}
               {text("profileRevision", "Profile revision")}
@@ -1069,11 +1083,13 @@ function ProvisionCard({
           </FieldSet>
 
           <FieldSet>
-            <FieldLegend>Retry defaults</FieldLegend>
-            <FieldDescription>
-              Extra automatic attempts, 0 to 10. You can change these later on
-              the policy.
-            </FieldDescription>
+            <FieldLegend className="flex items-center gap-1">
+              Retry defaults
+              <HelpTip label="Retry defaults">
+                Extra automatic attempts, 0 to 10. You can change these later on
+                the policy.
+              </HelpTip>
+            </FieldLegend>
             <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-4">
               {fields.map(({ key, label }) => (
                 <div key={key}>{text(key, label)}</div>
@@ -1082,7 +1098,12 @@ function ProvisionCard({
           </FieldSet>
 
           <FieldSet>
-            <FieldLegend>Image checks</FieldLegend>
+            <FieldLegend className="flex items-center gap-1">
+              Image checks
+              <HelpTip label="Image checks">
+                {checksHelp[1]} {checksHelp[2]}
+              </HelpTip>
+            </FieldLegend>
             <RadioGroup
               aria-label="Image checks for new policy"
               value={String(form.imageChecks)}
@@ -1098,10 +1119,12 @@ function ProvisionCard({
             </RadioGroup>
           </FieldSet>
           <FieldSet>
-            <FieldLegend>Reviewer policy</FieldLegend>
-            <FieldDescription>
-              The reviewer publication itself comes from Dify.
-            </FieldDescription>
+            <FieldLegend className="flex items-center gap-1">
+              Reviewer policy
+              <HelpTip label="Reviewer policy">
+                The reviewer publication itself comes from Dify.
+              </HelpTip>
+            </FieldLegend>
             <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
               {text("reviewerId", "Policy ID", undefined, false)}
               {text("reviewerRevision", "Policy revision")}

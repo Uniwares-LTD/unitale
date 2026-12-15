@@ -19,11 +19,11 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import {
-  FieldDescription,
   FieldLabel,
   FieldLegend,
   FieldSet,
 } from "@/components/ui/field";
+import { HelpTip } from "@/components/runs/admin-editors";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Table,
@@ -245,12 +245,12 @@ export function AiModesCard({
           <div className="grid gap-6 sm:grid-cols-2">
             {choices.map(({ key, legend, help }) => (
               <FieldSet key={key} className="gap-3">
-                <FieldLegend className="text-sm font-medium">
+                <FieldLegend className="flex items-center gap-1 text-sm font-medium">
                   {legend}
+                  <HelpTip label={legend}>{help}</HelpTip>
                 </FieldLegend>
                 <RadioGroup
                   aria-label={legend}
-                  aria-describedby={`ai-mode-${key}-help`}
                   value={values[key]}
                   disabled={pending}
                   onValueChange={(value) =>
@@ -273,9 +273,6 @@ export function AiModesCard({
                     </FieldLabel>
                   ))}
                 </RadioGroup>
-                <FieldDescription id={`ai-mode-${key}-help`}>
-                  {help}
-                </FieldDescription>
               </FieldSet>
             ))}
           </div>
