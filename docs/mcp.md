@@ -838,8 +838,12 @@ imported.
   stays recorded, and the next Run's context lists it for the Manager to save. A reply that
   follows earlier steps of a chain is sized with their outcomes. A `decide` reply over the limit
   still pauses after its commit, which leaves nothing waiting: each Continue pauses the same way
-  until the limits are raised. An `ask` reply carries no context, so it is sized before its
-  commit too: one over the limit rolls back, and no question shows that cannot be answered.
+  until the limits are raised. An `ask` reply carries the decision context, because the
+  decision after the answer reads it (the Manager runs `human` → `model` → `decide` with no
+  exchange between). It is sized before its commit with that context, read before the
+  transaction, plus the question and a 1 KiB margin: one over the limit rolls back, and no
+  question shows that cannot be answered. The estimate does not see revisions that earlier
+  actions of the same decision save; such a decision can still pause after its commit.
 - **Repeat safety:** one receipt per exchange, keyed on the Run and the sent fence (or
   `first`). A resend replays the stored reply, except its `context`, `model`, `carry` and
   `result`, which are read again from the booklet as it is now. A different body under that key pauses.
