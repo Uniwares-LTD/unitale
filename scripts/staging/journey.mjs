@@ -132,6 +132,7 @@ try {
   // A question is answered once. It shows again only as a new question, after the book
   // has worked on the answer (stage 2a book 1 typed into a busy composer).
   const answered = new Set();
+  let notTaken = 0;
   const deadline = t0 + 60 * 60 * 1000;
   while (Date.now() < deadline) {
     await page.waitForTimeout(3000);
@@ -192,8 +193,14 @@ try {
           .catch(() => false);
         if (!taken) {
           log({ event: "choice-not-taken", prompt });
+          // Clicking again could toggle a multi-select off; three misses end the journey.
+          if (++notTaken >= 3) {
+            await shot(page, "stuck");
+            break;
+          }
           continue;
         }
+        notTaken = 0;
         log({ event: "chose", prompt, option: text, options: count });
       } else if (await reply.isEnabled().catch(() => false)) {
         await reply.fill("Whatever you think is best, please go ahead.");
