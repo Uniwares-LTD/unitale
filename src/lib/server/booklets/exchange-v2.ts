@@ -33,30 +33,65 @@ import { stoppedRetry } from "./step-retries";
 /** Revision 29's checks with the exchange's changes: D5, Generate needs no preflight; and up to
  * four questions in one turn (owner decision, 2026-12-13). */
 const guardMain = (...args: Parameters<typeof guardMainR29>) =>
-  withGuardOptions({ generateNeedsPreflight: false, batchedQuestions: true, noReads: true }, () => guardMainR29(...args));
+  withGuardOptions(
+    { generateNeedsPreflight: false, batchedQuestions: true, noReads: true },
+    () => guardMainR29(...args),
+  );
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- The checkpoint and facts are untyped JSON, as the Manager reads them. */
 type Obj = Record<string, any>;
-export type BookletEffectsV2 = Record<string, (request: unknown, s: Scope) => Promise<unknown>>;
+export type BookletEffectsV2 = Record<
+  string,
+  (request: unknown, s: Scope) => Promise<unknown>
+>;
 
 const count = z.number().int().nonnegative().safe();
 /** Exchange actions (S4): app actions, then at most one Dify-side step, last. */
 export const exchangeActions = [
-  "save_revision", "index", "request_human", "record_acceptance", "complete",
-  "service", "retain_original", "reconcile_work", "wait", "pause",
+  "save_revision",
+  "index",
+  "request_human",
+  "record_acceptance",
+  "complete",
+  "service",
+  "retain_original",
+  "reconcile_work",
+  "wait",
+  "pause",
 ] as const;
-const difySteps: readonly string[] = ["service", "request_human", "wait", "pause"];
-const factActions: readonly string[] = ["service", "wait", "record_acceptance", "complete"];
+const difySteps: readonly string[] = [
+  "service",
+  "request_human",
+  "wait",
+  "pause",
+];
+const factActions: readonly string[] = [
+  "service",
+  "wait",
+  "record_acceptance",
+  "complete",
+];
 const earlyActions: readonly string[] = ["retain_original", "reconcile_work"];
-const textKinds: readonly string[] = ["concept", "outline", "description", "roster", "manuscript"];
+const textKinds: readonly string[] = [
+  "concept",
+  "outline",
+  "description",
+  "roster",
+  "manuscript",
+];
 const action = z.object({ action: z.enum(exchangeActions) }).catchall(z.json());
 const exchangeRequest = z.strictObject({
   decision: z
-    .strictObject({ actions: z.array(action).min(1).max(8), reason: z.string().max(4000).default("") })
+    .strictObject({
+      actions: z.array(action).min(1).max(8),
+      reason: z.string().max(4000).default(""),
+    })
     .optional(),
   childResult: z.strictObject({ callId: id }).optional(),
   // The answer itself is read from the app's record; a sent response is ignored.
-  humanResponse: z.strictObject({ requestId: id, response: z.json().optional() }).optional(),
+  humanResponse: z
+    .strictObject({ requestId: id, response: z.json().optional() })
+    .optional(),
   expectedVersion: count.optional(),
   fence: count.optional(),
 });
@@ -80,7 +115,9 @@ export const exchangeReply = z.strictObject({
   version: count.nullable(),
   fence: count.nullable(),
   outcomes: z.array(outcome),
-  refusal: z.strictObject({ action: z.string(), reason: z.string() }).nullable(),
+  refusal: z
+    .strictObject({ action: z.string(), reason: z.string() })
+    .nullable(),
   context: z.string(),
   request: z.string(),
   form: z.string(),
@@ -104,7 +141,9 @@ export const exchangeResultWait = {
   readbackTimeoutMs: 20000,
   /** How long an exchange after a question waits for the page to record the answer. */
   answerMs: 3000,
-  readback: reconcileBookletWorkV2 as (...args: Parameters<typeof reconcileBookletWorkV2>) => Promise<unknown>,
+  readback: reconcileBookletWorkV2 as (
+    ...args: Parameters<typeof reconcileBookletWorkV2>
+  ) => Promise<unknown>,
 };
 
 /** Bounds on the document facts a decision's context carries, in bytes of JSON. */
@@ -112,14 +151,21 @@ export const documentBytes = { contents: 48 * 1024, latest: 32 * 1024 };
 
 /** Inside a turn, "decide" means a decision follows; the reply names the node (commitment 6). */
 const decides = "decide";
-function managerModel(setting: ManagerModel, refused: boolean): { next: "decide" | "decide-strong"; model: ManagerModel } {
+function managerModel(
+  setting: ManagerModel,
+  refused: boolean,
+): { next: "decide" | "decide-strong"; model: ManagerModel } {
   // A refused decision goes to the strong model once.
   const model = refused ? "strong" : setting;
   return { next: model === "fast" ? "decide" : "decide-strong", model };
 }
 
 class ActionRefused extends Error {
-  constructor(readonly index: number, readonly reason: string, readonly action: string) {
+  constructor(
+    readonly index: number,
+    readonly reason: string,
+    readonly action: string,
+  ) {
     super(reason);
   }
 }
@@ -132,16 +178,28 @@ export const discardCap = 2;
 /** The item of a two-check review that checks the picture's request, or null (D5). */
 function requestCheck(row: WorkV2): string | null {
   const request = row.requestPayload as Obj | undefined;
-  if (row.operation !== "image" || request?.constraints?.checks !== 2 || !Array.isArray(request.items)) return null;
-  const item = (request.items as Obj[]).find((entry) => isObj(entry.input) && isObj(entry.input.prepared));
+  if (
+    row.operation !== "image" ||
+    request?.constraints?.checks !== 2 ||
+    !Array.isArray(request.items)
+  )
+    return null;
+  const item = (request.items as Obj[]).find(
+    (entry) => isObj(entry.input) && isObj(entry.input.prepared),
+  );
   return typeof item?.itemId === "string" ? item.itemId : null;
 }
 /** A review request that asks for the checks only the app sets (D5, D15); `checks: 1` is
  * today's path. Revision 29's image reviews carry `prepared` too, so that alone is not a
  * request check. */
 export function asksTwoChecks(request: unknown): boolean {
-  return isObj(request) && request.service === "quality-reviewer" && isObj(request.constraints) &&
-    "checks" in request.constraints && request.constraints.checks !== 1;
+  return (
+    isObj(request) &&
+    request.service === "quality-reviewer" &&
+    isObj(request.constraints) &&
+    "checks" in request.constraints &&
+    request.constraints.checks !== 1
+  );
 }
 /** The refusal of a review that asks for the app's request check (D15), from either tool. */
 export const twoChecksRefusal =
@@ -152,44 +210,106 @@ class ReplyTooLarge extends Error {}
 
 /** What an ask reply carries to the next exchange: the question it asked, and the fence. */
 function askCarry(checkpoint: Obj, fence: number | null | undefined) {
-  return JSON.stringify({ humanResponse: { requestId: String(checkpoint.humanInteraction?.requestId ??
-    checkpoint.lastResult?.document?.id ?? "") }, fence: fence ?? undefined });
+  return JSON.stringify({
+    humanResponse: {
+      requestId: String(
+        checkpoint.humanInteraction?.requestId ??
+          checkpoint.lastResult?.document?.id ??
+          "",
+      ),
+    },
+    fence: fence ?? undefined,
+  });
 }
 /** An image block's bytes in the result: base64, plus its framing. */
 const pictureBytes = (bytes: number) => 4 * Math.ceil(bytes / 3) + 64;
 /** Why a reply with these images does not fit the call's limits, or null when it does. */
-function overLimit(reply: ExchangeReply, pictures: number, context: ToolContext, extraText = 0): string | null {
+function overLimit(
+  reply: ExchangeReply,
+  pictures: number,
+  context: ToolContext,
+  extraText = 0,
+): string | null {
   const limit = context.limits?.toolResultBytes;
   if (!limit) return null;
   const text = Buffer.byteLength(JSON.stringify(reply)) + extraText;
   // The response carries the structured content twice, plus about 1 KiB of protocol.
   const response = context.limits?.responseBytes ?? Infinity;
-  if (text + pictures <= limit && 2 * text + pictures + 1024 <= response) return null;
-  return "This booklet step's reply (" + (text + pictures) + " bytes) exceeds the MCP tool result or response limit (" +
-    limit + " and " + response + " bytes). Raise the limits in Administration, then continue the booklet.";
+  if (text + pictures <= limit && 2 * text + pictures + 1024 <= response)
+    return null;
+  return (
+    "This booklet step's reply (" +
+    (text + pictures) +
+    " bytes) exceeds the MCP tool result or response limit (" +
+    limit +
+    " and " +
+    response +
+    " bytes). Raise the limits in Administration, then continue the booklet."
+  );
 }
 
-const empty = { context: "", request: "", form: "", waitForm: "", reason: "", code: "", carry: "", result: "" };
+const empty = {
+  context: "",
+  request: "",
+  form: "",
+  waitForm: "",
+  reason: "",
+  code: "",
+  carry: "",
+  result: "",
+};
 /** Revision 29's `pause` node outcome. */
 const pauseResult = (reason: string, code: string) =>
-  JSON.stringify({ status: "partial", reason, code: code || "paused", message: reason.slice(0, 600) });
-function pauseReply(reason: string, code: string, version: number | null, fence: number | null): ExchangeReply {
-  return { next: "pause", model: "strong", version, fence, outcomes: [], refusal: null, ...empty, reason, code,
-    result: pauseResult(reason, code) };
+  JSON.stringify({
+    status: "partial",
+    reason,
+    code: code || "paused",
+    message: reason.slice(0, 600),
+  });
+function pauseReply(
+  reason: string,
+  code: string,
+  version: number | null,
+  fence: number | null,
+): ExchangeReply {
+  return {
+    next: "pause",
+    model: "strong",
+    version,
+    fence,
+    outcomes: [],
+    refusal: null,
+    ...empty,
+    reason,
+    code,
+    result: pauseResult(reason, code),
+  };
 }
 const isRefusal = (error: unknown) =>
-  error instanceof ZodError || (error instanceof AppError && error.status >= 400 && error.status < 500 &&
+  error instanceof ZodError ||
+  (error instanceof AppError &&
+    error.status >= 400 &&
+    error.status < 500 &&
     !["FORBIDDEN", "RUN_ACCESS_DENIED"].includes(error.code));
 
 export function bookletExchangeToolV2(deps: {
   getDb: () => Db;
   effects: BookletEffectsV2;
-  readScope: (db: Db, authorized: AiJob, secret: string, context: ToolContext, session: ClientSession) => Promise<Scope>;
+  readScope: (
+    db: Db,
+    authorized: AiJob,
+    secret: string,
+    context: ToolContext,
+    session: ClientSession,
+  ) => Promise<Scope>;
   input: z.ZodObject;
   workFact: (row: WorkV2 & { resultAvailable: boolean }) => Obj;
 }): RegisteredTool {
   const { effects } = deps;
-  const images = new WeakMap<object, { data: Uint8Array; mimeType: string }[]>();
+  const images = new WeakMap<
+    object,
+    { data: Uint8Array; mimeType: string }[]
+  >();
   return {
     name: "booklet_exchange_v2",
     description:
@@ -213,17 +333,34 @@ export function bookletExchangeToolV2(deps: {
             name: error instanceof Error ? error.name : typeof error,
             code: (error as { code?: unknown } | null)?.code ?? null,
           });
-        const reason = error instanceof AppError || error instanceof ZodError ? refusalReason(error, raw) : "";
+        const reason =
+          error instanceof AppError || error instanceof ZodError
+            ? refusalReason(error, raw)
+            : "";
         // The rollback left the fence where it was; the reply carries it (commitment 1).
         const target = context.ownedRun?.run?.target;
-        const current = target ? await deps.getDb().collection("bookletProductions").findOne(
-          { _id: target.id as never, ownerId: context.ownedRun!.uid },
-          { projection: { version: 1, fenceCounter: 1 } }).catch(() => null) : null;
-        reply = pauseReply(error instanceof ReplyTooLarge ? error.message
-          : "The app could not complete this booklet step" + (reason ? ": " + reason : ".") + " Continue the booklet to try again.",
+        const current = target
+          ? await deps
+              .getDb()
+              .collection("bookletProductions")
+              .findOne(
+                { _id: target.id as never, ownerId: context.ownedRun!.uid },
+                { projection: { version: 1, fenceCounter: 1 } },
+              )
+              .catch(() => null)
+          : null;
+        reply = pauseReply(
+          error instanceof ReplyTooLarge
+            ? error.message
+            : "The app could not complete this booklet step" +
+                (reason ? ": " + reason : ".") +
+                " Continue the booklet to try again.",
           error instanceof ReplyTooLarge ? "reply_too_large" : "app_error",
           typeof current?.version === "number" ? current.version : null,
-          typeof current?.fenceCounter === "number" ? current.fenceCounter : null);
+          typeof current?.fenceCounter === "number"
+            ? current.fenceCounter
+            : null,
+        );
       }
       const sized = fit(reply, attached, context);
       if (sized !== reply) attached = [];
@@ -233,36 +370,98 @@ export function bookletExchangeToolV2(deps: {
   };
 
   /** Keep the reply and its images inside the tool result limit, or pause saying why. */
-  function fit(reply: ExchangeReply, attached: { data: Uint8Array }[], context: ToolContext): ExchangeReply {
-    const over = overLimit(reply, attached.reduce((sum, image) => sum + pictureBytes(image.data.byteLength), 0), context);
-    return over ? pauseReply(over, "reply_too_large", reply.version, reply.fence) : reply;
+  function fit(
+    reply: ExchangeReply,
+    attached: { data: Uint8Array }[],
+    context: ToolContext,
+  ): ExchangeReply {
+    const over = overLimit(
+      reply,
+      attached.reduce(
+        (sum, image) => sum + pictureBytes(image.data.byteLength),
+        0,
+      ),
+      context,
+    );
+    return over
+      ? pauseReply(over, "reply_too_large", reply.version, reply.fence)
+      : reply;
   }
 
   /** `prior`: the outcomes of the chain's earlier steps, which this step's reply lists first. */
-  async function exchange(raw: Record<string, unknown>, context: ToolContext, depth = 0, prior: Stored["outcomes"] = []): Promise<{
-    reply: ExchangeReply; images: { data: Uint8Array; mimeType: string }[];
+  async function exchange(
+    raw: Record<string, unknown>,
+    context: ToolContext,
+    depth = 0,
+    prior: Stored["outcomes"] = [],
+  ): Promise<{
+    reply: ExchangeReply;
+    images: { data: Uint8Array; mimeType: string }[];
   }> {
-    const value = deps.input.parse(raw) as { runContext: string; request: string; decision?: string; reason?: string;
-      executionReady?: string };
+    const value = deps.input.parse(raw) as {
+      runContext: string;
+      request: string;
+      decision?: string;
+      reason?: string;
+      executionReady?: string;
+    };
     const authorized = context.ownedRun;
-    if (!authorized?.run?.target) throw bookletConflict("The exchange needs the Run the handler authorized.");
+    if (!authorized?.run?.target)
+      throw bookletConflict(
+        "The exchange needs the Run the handler authorized.",
+      );
     const secret = value.runContext;
-    if (value.request.includes(secret) || value.decision?.includes(secret) || value.reason?.includes(secret))
-      return { reply: pauseReply("Private Run context cannot enter the request payload.", "invalid_request", null, null), images: [] };
+    if (
+      value.request.includes(secret) ||
+      value.decision?.includes(secret) ||
+      value.reason?.includes(secret)
+    )
+      return {
+        reply: pauseReply(
+          "Private Run context cannot enter the request payload.",
+          "invalid_request",
+          null,
+          null,
+        ),
+        images: [],
+      };
     const parsed = exchangeRequest.safeParse(safeJson(value.request));
     if (!parsed.success)
-      return { reply: pauseReply("The booklet manager sent an exchange the app cannot read (" +
-        refusalReason(parsed.error, raw) + "). Continue the booklet to try again.", "invalid_request", null, null), images: [] };
+      return {
+        reply: pauseReply(
+          "The booklet manager sent an exchange the app cannot read (" +
+            refusalReason(parsed.error, raw) +
+            "). Continue the booklet to try again.",
+          "invalid_request",
+          null,
+          null,
+        ),
+        images: [],
+      };
     const request: ExchangeRequest = parsed.data;
     if (value.decision) {
       // Package 0.4.0 sends the decide node's actions_json beside the app-authored carry.
       if (request.decision)
-        return { reply: pauseReply("The booklet manager sent two decisions in one exchange. Continue the booklet to try again.",
-          "invalid_request", null, null), images: [] };
+        return {
+          reply: pauseReply(
+            "The booklet manager sent two decisions in one exchange. Continue the booklet to try again.",
+            "invalid_request",
+            null,
+            null,
+          ),
+          images: [],
+        };
       const actions = decisionActions.safeParse(safeJson(value.decision));
-      if (actions.success) request.decision = { actions: actions.data, reason: value.reason ?? "" };
-      else request.unreadable = "The decision's actions_json must be a JSON list of 1 to 8 actions, each with an \"action\" name (" +
-        refusalReason(actions.error, raw) + "). Send the actions again as that list.";
+      if (actions.success)
+        request.decision = {
+          actions: actions.data,
+          reason: value.reason ?? "",
+        };
+      else
+        request.unreadable =
+          'The decision\'s actions_json must be a JSON list of 1 to 8 actions, each with an "action" name (' +
+          refusalReason(actions.error, raw) +
+          "). Send the actions again as that list.";
     }
     const db = deps.getDb();
     // Read beside the rest; only the reply needs it.
@@ -271,11 +470,20 @@ export function bookletExchangeToolV2(deps: {
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     const productionId = authorized.run.target.id;
     const outside = (production: Obj): Scope => ({
-      db, job: authorized, production: production as never, actor, signal: context.signal, secret,
-      phase: context.phase ?? (() => undefined), note: context.note ?? (() => undefined), parallel: true,
+      db,
+      job: authorized,
+      production: production as never,
+      actor,
+      signal: context.signal,
+      secret,
+      phase: context.phase ?? (() => undefined),
+      note: context.note ?? (() => undefined),
+      parallel: true,
     });
     const readProduction = () =>
-      db.collection("bookletProductions").findOne({ _id: productionId as never, ownerId: actor.uid });
+      db
+        .collection("bookletProductions")
+        .findOne({ _id: productionId as never, ownerId: actor.uid });
 
     // Reads before the transaction opens: the result wait, the creator's answer and the
     // guard's facts, as revision 29's context node read them at the start of a turn.
@@ -284,29 +492,62 @@ export function bookletExchangeToolV2(deps: {
     if (request.childResult) {
       const started = await readProduction();
       if (!started) throw bookletConflict("The booklet is unavailable.");
-      const waited = await waitForResult(db, actor, started as Obj, request.childResult.callId, context);
+      const waited = await waitForResult(
+        db,
+        actor,
+        started as Obj,
+        request.childResult.callId,
+        context,
+      );
       // A final picture's original is stored before the transaction: storage is not transactional.
-      const stored = await retainPicture(db, actor, started as Obj, request.childResult.callId, outside);
+      const stored = await retainPicture(
+        db,
+        actor,
+        started as Obj,
+        request.childResult.callId,
+        outside,
+      );
       if (!waited && !stored) unchanged = started as Obj;
     }
     const readAnswer = async (requestId: string) =>
-      answerOf(await readBookletDocumentV2(db, actor, productionId, { kind: "human_response", id: requestId })
-        .catch((error) => {
+      answerOf(
+        await readBookletDocumentV2(db, actor, productionId, {
+          kind: "human_response",
+          id: requestId,
+        }).catch((error) => {
           if (error instanceof AppError && error.status === 404) return null;
           throw error;
-        }));
+        }),
+      );
     // A Run's first exchange takes an answer to the last question that arrived without the
     // Run: text typed on Continue after it expired (revision 29's Manager read it itself).
-    if (request.fence === undefined && !request.humanResponse && !request.childResult && !request.decision) {
+    if (
+      request.fence === undefined &&
+      !request.humanResponse &&
+      !request.childResult &&
+      !request.decision
+    ) {
       const open = (await readProduction())?.checkpoint?.humanInteraction;
-      if (isObj(open) && typeof open.requestId === "string" && open.response === undefined) request.inferredAnswer = open.requestId;
+      if (
+        isObj(open) &&
+        typeof open.requestId === "string" &&
+        open.response === undefined
+      )
+        request.inferredAnswer = open.requestId;
     }
     const asked = request.humanResponse?.requestId ?? request.inferredAnswer;
     let answer = asked ? await readAnswer(asked) : null;
     // The page records its submission just after Dify accepts it, while Dify already resumes.
-    for (const started = performance.now(); request.humanResponse && answer?.status !== "submitted" &&
-      performance.now() - started < exchangeResultWait.answerMs && !context.signal.aborted;) {
-      await new Promise((resolve) => setTimeout(resolve, exchangeResultWait.pollMs));
+    for (
+      const started = performance.now();
+      request.humanResponse &&
+      answer?.status !== "submitted" &&
+      performance.now() - started < exchangeResultWait.answerMs &&
+      !context.signal.aborted;
+    ) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, exchangeResultWait.pollMs),
+      );
       answer = await readAnswer(request.humanResponse.requestId);
     }
     // Network work runs before the transaction: provider readback and original download.
@@ -322,33 +563,79 @@ export function bookletExchangeToolV2(deps: {
       const actions = request.decision?.actions ?? [];
       // Only these actions' checks read facts beyond the production itself (commitment 5);
       // a child result can chain into a reviewer and an acceptance, which read them too.
-      const needsFacts = Boolean(request.childResult) || actions.some((item) => factActions.includes(item.action));
-      const needsEarly = early.size === 0 && actions.some((item) => earlyActions.includes(item.action));
-      const before = needsFacts || needsEarly
-        ? ((attempt === 0 && unchanged) || ((await readProduction()) as Obj | null)) : null;
-      if ((needsFacts || needsEarly) && !before) throw bookletConflict("The booklet is unavailable.");
-      facts = needsFacts ? ((await effects.context({ aiModeProtocol: 1 }, outside(before!))) as Obj) : null;
-      if (askBytes === null && actions.some((item) => item.action === "request_human")) {
+      const needsFacts =
+        Boolean(request.childResult) ||
+        actions.some((item) => factActions.includes(item.action));
+      const needsEarly =
+        early.size === 0 &&
+        actions.some((item) => earlyActions.includes(item.action));
+      const before =
+        needsFacts || needsEarly
+          ? (attempt === 0 && unchanged) ||
+            ((await readProduction()) as Obj | null)
+          : null;
+      if ((needsFacts || needsEarly) && !before)
+        throw bookletConflict("The booklet is unavailable.");
+      facts = needsFacts
+        ? ((await effects.context(
+            { aiModeProtocol: 1 },
+            outside(before!),
+          )) as Obj)
+        : null;
+      if (
+        askBytes === null &&
+        actions.some((item) => item.action === "request_human")
+      ) {
         const current = before ?? ((await readProduction()) as Obj | null);
         if (!current) throw bookletConflict("The booklet is unavailable.");
-        askBytes = Buffer.byteLength(JSON.stringify(await decisionContext(current, outside)));
+        askBytes = Buffer.byteLength(
+          JSON.stringify(await decisionContext(current, outside)),
+        );
       }
       if (request.decision && needsEarly && before)
         for (const [index, item] of request.decision.actions.entries()) {
-          if (item.action !== "retain_original" && item.action !== "reconcile_work") continue;
+          if (
+            item.action !== "retain_original" &&
+            item.action !== "reconcile_work"
+          )
+            continue;
           const { action: name, ...args } = item;
           const effect = effects[name];
-          early.set(index, await effect(name === "retain_original" ? { ...args, fence: before.fenceCounter } : args,
-            { ...outside(before), retainOnly: true })
-            .then((result) => ({ result }), (error) => ({ error })));
+          early.set(
+            index,
+            await effect(
+              name === "retain_original"
+                ? { ...args, fence: before.fenceCounter }
+                : args,
+              { ...outside(before), retainOnly: true },
+            ).then(
+              (result) => ({ result }),
+              (error) => ({ error }),
+            ),
+          );
         }
       try {
-        let refusedAt: { index: number; reason: string; action: string } | null = null;
+        let refusedAt: {
+          index: number;
+          reason: string;
+          action: string;
+        } | null = null;
         for (;;) {
           try {
             const later: (() => Promise<void>)[] = [];
-            const { stored, production } = await transaction(request, facts, early, answer, refusedAt, attempt, authorized, secret, context, later,
-              { prior, setting, askBytes: askBytes ?? 0 });
+            const { stored, production } = await transaction(
+              request,
+              facts,
+              early,
+              answer,
+              refusedAt,
+              attempt,
+              authorized,
+              secret,
+              context,
+              later,
+              { prior, setting, askBytes: askBytes ?? 0 },
+            );
             // Records of the committed exchange, off the reply path (#64, checkpoint 7).
             for (const write of later) void write().catch(() => undefined);
             if (continued(stored) && depth < 2) {
@@ -358,17 +645,45 @@ export function bookletExchangeToolV2(deps: {
               const carry = { ...raw };
               delete carry.decision;
               delete carry.reason;
-              const next = await exchange({ ...carry, request: JSON.stringify({ childResult: { callId }, fence: stored.fence }) },
-                context, depth + 1, [...prior, ...stored.outcomes]);
+              const next = await exchange(
+                {
+                  ...carry,
+                  request: JSON.stringify({
+                    childResult: { callId },
+                    fence: stored.fence,
+                  }),
+                },
+                context,
+                depth + 1,
+                [...prior, ...stored.outcomes],
+              );
               // The reply lists both steps' outcomes; a resend replays both receipts.
-              return { ...next, reply: { ...next.reply, outcomes: [...stored.outcomes, ...next.reply.outcomes] } };
+              return {
+                ...next,
+                reply: {
+                  ...next.reply,
+                  outcomes: [...stored.outcomes, ...next.reply.outcomes],
+                },
+              };
             }
-            return await finish(continued(stored) ? { ...stored, next: decides, request: "" } : stored,
-              production, outside, context, await setting, value.executionReady);
+            return await finish(
+              continued(stored)
+                ? { ...stored, next: decides, request: "" }
+                : stored,
+              production,
+              outside,
+              context,
+              await setting,
+              value.executionReady,
+            );
           } catch (error) {
             if (!(error instanceof ActionRefused) || refusedAt) throw error;
             // No savepoints: abort, then commit the actions before it with the refusal (D13).
-            refusedAt = { index: error.index, reason: error.reason, action: error.action };
+            refusedAt = {
+              index: error.index,
+              reason: error.reason,
+              action: error.action,
+            };
           }
         }
       } catch (error) {
@@ -389,30 +704,69 @@ export function bookletExchangeToolV2(deps: {
     secret: string,
     context: ToolContext,
     later: (() => Promise<void>)[] = [],
-    sizing: { prior: Stored["outcomes"]; setting: Promise<ManagerModel>; askBytes?: number } =
-      { prior: [], setting: Promise.resolve("fast") },
+    sizing: {
+      prior: Stored["outcomes"];
+      setting: Promise<ManagerModel>;
+      askBytes?: number;
+    } = { prior: [], setting: Promise.resolve("fast") },
   ): Promise<{ stored: Stored; production: Obj }> {
     const db = deps.getDb();
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     return bookletContext(db, actor).transaction(async (session) => {
       later.length = 0;
       const bound = sessionDb(db, session);
-      const s = await deps.readScope(bound, authorized, secret, context, session);
+      const s = await deps.readScope(
+        bound,
+        authorized,
+        secret,
+        context,
+        session,
+      );
       const p = s.production;
-      const receipts = bound.collection<{ _id: string; ownerId: string; productionId: string; inputHash: string; result: Stored }>(
-        "bookletRepositoryWrites");
-      const key = fingerprint([actor.uid, "exchange-v2", p._id, authorized._id, request.fence ?? "first"]);
+      const receipts = bound.collection<{
+        _id: string;
+        ownerId: string;
+        productionId: string;
+        inputHash: string;
+        result: Stored;
+      }>("bookletRepositoryWrites");
+      const key = fingerprint([
+        actor.uid,
+        "exchange-v2",
+        p._id,
+        authorized._id,
+        request.fence ?? "first",
+      ]);
       const inputHash = fingerprint(omit(request, ["inferredAnswer"]));
       const prior = await receipts.findOne({ _id: key });
-      const done = (result: Stored) => ({ stored: result, production: exchangeProduction(bound).get(p._id) ?? s.production });
+      const done = (result: Stored) => ({
+        stored: result,
+        production: exchangeProduction(bound).get(p._id) ?? s.production,
+      });
       if (prior) {
         if (prior.inputHash === inputHash) return done(prior.result);
-        return done(stored(pauseReply("This booklet step was already sent with different content. Continue the booklet to try again.",
-          "changed_exchange", p.version, p.fenceCounter)));
+        return done(
+          stored(
+            pauseReply(
+              "This booklet step was already sent with different content. Continue the booklet to try again.",
+              "changed_exchange",
+              p.version,
+              p.fenceCounter,
+            ),
+          ),
+        );
       }
       if (request.fence !== undefined && request.fence !== p.fenceCounter)
-        return done(stored(pauseReply("The booklet changed since the manager's previous step. Continue the booklet to carry on.",
-          "stale_fence", p.version, p.fenceCounter)));
+        return done(
+          stored(
+            pauseReply(
+              "The booklet changed since the manager's previous step. Continue the booklet to carry on.",
+              "stale_fence",
+              p.version,
+              p.fenceCounter,
+            ),
+          ),
+        );
       if (facts && facts.version !== p.version) {
         if (attempt < 2) throw new ProductionMoved();
         throw bookletConflict("The booklet kept changing during this step.");
@@ -424,13 +778,18 @@ export function bookletExchangeToolV2(deps: {
       let refusal: Stored["refusal"] = null;
       let reply: Partial<Stored> = { next: decides };
       const refresh = async () => {
-        s.production = await bookletContext(bound, actor).owned(p._id, session, 2);
+        s.production = await bookletContext(bound, actor).owned(
+          p._id,
+          session,
+          2,
+        );
       };
       const run = async (name: string, args: Obj, index: number) => {
         try {
           return (await effects[name]({ ...args, fence }, s)) as Obj;
         } catch (error) {
-          if (isRefusal(error)) throw new ActionRefused(index, refusalReason(error, args), name);
+          if (isRefusal(error))
+            throw new ActionRefused(index, refusalReason(error, args), name);
           throw error;
         }
       };
@@ -442,19 +801,49 @@ export function bookletExchangeToolV2(deps: {
       if (request.childResult) {
         const pending = state.pending;
         const row = await bound.collection<WorkV2>("bookletWork").findOne({
-          ownerId: actor.uid, productionId: p._id, callId: request.childResult.callId,
+          ownerId: actor.uid,
+          productionId: p._id,
+          callId: request.childResult.callId,
         });
-        if (isObj(pending) && pending.callId === request.childResult.callId && row && guardServices.includes(pending.action)) {
-          const available = row.resultPayload !== undefined && ["succeeded", "partial", "failed"].includes(row.status) &&
+        if (
+          isObj(pending) &&
+          pending.callId === request.childResult.callId &&
+          row &&
+          guardServices.includes(pending.action)
+        ) {
+          const available =
+            row.resultPayload !== undefined &&
+            ["succeeded", "partial", "failed"].includes(row.status) &&
             row.requestHash === pending.requestHash;
-          const saved = { document: { kind: "work", id: row.callId }, requestHash: row.requestHash, status: row.status,
-            ...(available ? {} : { resultAvailable: false }) };
-          state = consumeSuccess(state, pending.action, { callId: row.callId }, {}, saved);
+          const saved = {
+            document: { kind: "work", id: row.callId },
+            requestHash: row.requestHash,
+            status: row.status,
+            ...(available ? {} : { resultAvailable: false }),
+          };
+          state = consumeSuccess(
+            state,
+            pending.action,
+            { callId: row.callId },
+            {},
+            saved,
+          );
           outcomes.push({ action: "childResult", status: "ok", result: saved });
           // A review's result is always recorded: the exchange has no record_assessment action.
-          if (available && (pending.final === true || isObj(pending.review) || pending.action === "quality-reviewer")) {
+          if (
+            available &&
+            (pending.final === true ||
+              isObj(pending.review) ||
+              pending.action === "quality-reviewer")
+          ) {
             if (refusedAt?.index === chained) {
-              ({ state, refusal } = refuse(state, refusedAt.action, { callId: row.callId }, null, { appReason: refusedAt.reason }));
+              ({ state, refusal } = refuse(
+                state,
+                refusedAt.action,
+                { callId: row.callId },
+                null,
+                { appReason: refusedAt.reason },
+              ));
               outcomes.push({ action: refusedAt.action, status: "refused" });
             } else await afterResult(row, pending, chained);
           }
@@ -462,20 +851,38 @@ export function bookletExchangeToolV2(deps: {
       }
       // A creator's answer, read from the app's authenticated record, not the request body.
       const asked = request.humanResponse?.requestId ?? request.inferredAnswer;
-      if (asked && isObj(state.humanInteraction) && state.humanInteraction.requestId === asked && answer?.status === "submitted") {
-        state.humanInteraction = { ...state.humanInteraction, response: answer.response, ...(answer.late ? { late: true } : {}) };
+      if (
+        asked &&
+        isObj(state.humanInteraction) &&
+        state.humanInteraction.requestId === asked &&
+        answer?.status === "submitted"
+      ) {
+        state.humanInteraction = {
+          ...state.humanInteraction,
+          response: answer.response,
+          ...(answer.late ? { late: true } : {}),
+        };
         outcomes.push({ action: "humanResponse", status: "ok" });
       }
       // A decision made on an answer the app has not recorded is not applied (hostile or lost reply).
-      const unread = request.unreadable ?? (request.humanResponse && request.decision && outcomes.at(-1)?.action !== "humanResponse"
-        ? "No answer to the question is recorded, so this decision was not applied. Ask the question again or pause." : null);
-      if (unread) ({ state, refusal } = refuse(state, "decision", {}, null, { rejected: unread }));
+      const unread =
+        request.unreadable ??
+        (request.humanResponse &&
+        request.decision &&
+        outcomes.at(-1)?.action !== "humanResponse"
+          ? "No answer to the question is recorded, so this decision was not applied. Ask the question again or pause."
+          : null);
+      if (unread)
+        ({ state, refusal } = refuse(state, "decision", {}, null, {
+          rejected: unread,
+        }));
 
       const actions = request.decision?.actions ?? [];
       const reason = request.decision?.reason ?? "";
       for (const [index, item] of actions.entries()) {
         const { action: name, ...args } = item;
-        const guardAction = name === "service" ? String(args.service ?? "") : name;
+        const guardAction =
+          name === "service" ? String(args.service ?? "") : name;
         const final = name === "service" && args.final === true;
         const childArgs = name === "service" ? omit(args, ["final"]) : args;
         if (refusal || reply.next !== decides) {
@@ -485,14 +892,21 @@ export function bookletExchangeToolV2(deps: {
         if (difySteps.includes(name) && index < actions.length - 1) {
           // S4: a specialist, question, wait or pause ends the decision; the actions before it stand.
           ({ state, refusal } = refuse(state, name, args, null, {
-            rejected: "A specialist, question, wait or pause must be the decision's last action.",
+            rejected:
+              "A specialist, question, wait or pause must be the decision's last action.",
           }));
           outcomes.push({ action: name, status: "refused" });
           continue;
         }
-        if (name === "service" && !(guardServices as readonly string[]).includes(guardAction)) {
+        if (
+          name === "service" &&
+          !(guardServices as readonly string[]).includes(guardAction)
+        ) {
           ({ state, refusal } = refuse(state, name, args, null, {
-            rejected: "service must name a specialist: " + guardServices.join(", ") + ".",
+            rejected:
+              "service must name a specialist: " +
+              guardServices.join(", ") +
+              ".",
           }));
           outcomes.push({ action: name, status: "refused" });
           continue;
@@ -506,9 +920,20 @@ export function bookletExchangeToolV2(deps: {
           continue;
         }
         if (refusedAt?.index === index) {
-          const planned = guardPending(c, state, guardAction, childArgs, reason);
-          ({ state, refusal } = refuse(state, planned?.action ?? guardAction, planned?.request ?? childArgs,
-            planned?.pending ?? null, { appReason: refusedAt.reason }));
+          const planned = guardPending(
+            c,
+            state,
+            guardAction,
+            childArgs,
+            reason,
+          );
+          ({ state, refusal } = refuse(
+            state,
+            planned?.action ?? guardAction,
+            planned?.request ?? childArgs,
+            planned?.pending ?? null,
+            { appReason: refusedAt.reason },
+          ));
           refusal = { action: name, reason: refusal!.reason };
           outcomes.push({ action: name, status: "refused" });
           continue;
@@ -516,16 +941,38 @@ export function bookletExchangeToolV2(deps: {
         c.checkpoint = state;
         let step: GuardStep;
         try {
-          step = guardMain(c, { action: guardAction, request_json: JSON.stringify(childArgs), reason });
+          step = guardMain(c, {
+            action: guardAction,
+            request_json: JSON.stringify(childArgs),
+            reason,
+          });
         } catch (error) {
-          if (!(error instanceof GuardInvalid) && !(error instanceof SyntaxError)) throw error;
-          reply = { ...pauseReply("The booklet manager sent a request the app cannot accept (" + error.message +
-            "). Continue the booklet to try again.", "invalid_request", null, null) };
+          if (
+            !(error instanceof GuardInvalid) &&
+            !(error instanceof SyntaxError)
+          )
+            throw error;
+          reply = {
+            ...pauseReply(
+              "The booklet manager sent a request the app cannot accept (" +
+                error.message +
+                "). Continue the booklet to try again.",
+              "invalid_request",
+              null,
+              null,
+            ),
+          };
           outcomes.push({ action: name, status: "refused" });
           continue;
         }
         if (step.action === "rejected") {
-          ({ state, refusal } = refuse(state, String(step.request.action), step.request, step.checkpoint.state.pending, { rejected: step.reason }));
+          ({ state, refusal } = refuse(
+            state,
+            String(step.request.action),
+            step.request,
+            step.checkpoint.state.pending,
+            { rejected: step.reason },
+          ));
           refusal = { action: name, reason: refusal!.reason };
           outcomes.push({ action: name, status: "refused" });
           continue;
@@ -546,14 +993,23 @@ export function bookletExchangeToolV2(deps: {
           const done = early.get(index)!;
           if (done.error !== undefined) {
             if (!isRefusal(done.error)) throw done.error;
-            ({ state, refusal } = refuse(state, name, args, step.checkpoint.state.pending,
-              { appReason: refusalReason(done.error, args) }));
+            ({ state, refusal } = refuse(
+              state,
+              name,
+              args,
+              step.checkpoint.state.pending,
+              { appReason: refusalReason(done.error, args) },
+            ));
             outcomes.push({ action: name, status: "refused" });
             continue;
           }
           const result = done.result as Obj;
           state = consumeSuccess(state, name, args, result, result);
-          outcomes.push({ action: name, status: "ok", result: result as never });
+          outcomes.push({
+            action: name,
+            status: "ok",
+            result: result as never,
+          });
           continue;
         }
         if (name === "service") {
@@ -562,41 +1018,82 @@ export function bookletExchangeToolV2(deps: {
         }
         await refresh();
         const result = await run(name, step.request, index);
-        const saved = name === "request_human"
-          ? { document: { kind: "human_response", id: result.requestId }, presentationHash: result.presentationHash }
-          : result;
+        const saved =
+          name === "request_human"
+            ? {
+                document: { kind: "human_response", id: result.requestId },
+                presentationHash: result.presentationHash,
+              }
+            : result;
         state = consumeSuccess(state, name, step.request, result, saved);
-        outcomes.push({ action: name, status: "ok", result: (name === "request_human" ? saved : result) as never });
+        outcomes.push({
+          action: name,
+          status: "ok",
+          result: (name === "request_human" ? saved : result) as never,
+        });
         if (name === "index") {
           await refresh();
-          c.index = s.production.subjects.map((subject) => ({ id: subject.id,
-            artifacts: subject.artifacts.map((artifact) => ({ id: artifact.id })) }));
+          c.index = s.production.subjects.map((subject) => ({
+            id: subject.id,
+            artifacts: subject.artifacts.map((artifact) => ({
+              id: artifact.id,
+            })),
+          }));
           c.indexComplete = true;
         }
-        if (name === "request_human") reply = { next: "ask", form: String(result.formContent) };
+        if (name === "request_human")
+          reply = { next: "ask", form: String(result.formContent) };
         if (name === "complete") reply = { next: "finish" };
       }
 
       /** Register new work, recall registered work, then dispatch it, as the carried node did. */
-      async function service(first: GuardStep, final: boolean, index: number, extra: Obj = {}, label = "service"): Promise<boolean> {
+      async function service(
+        first: GuardStep,
+        final: boolean,
+        index: number,
+        extra: Obj = {},
+        label = "service",
+      ): Promise<boolean> {
         let child: Obj;
         if (first.action === "begin_work") {
           await refresh();
           const registered = await run("begin_work", first.request, index);
-          state = consumeSuccess(state, "begin_work", first.request, registered, omit(registered, ["childRequest"]));
+          state = consumeSuccess(
+            state,
+            "begin_work",
+            first.request,
+            registered,
+            omit(registered, ["childRequest"]),
+          );
           child = registered.childRequest;
           const row = await bound.collection<WorkV2>("bookletWork").findOne({
-            ownerId: actor.uid, productionId: p._id, callId: child.callId,
+            ownerId: actor.uid,
+            productionId: p._id,
+            callId: child.callId,
           });
           if (row) {
-            const fact = deps.workFact({ ...row, resultAvailable: row.resultPayload !== undefined });
-            c.work = [fact, ...(c.work ?? []).filter((w: Obj) => w.callId !== fact.callId)];
+            const fact = deps.workFact({
+              ...row,
+              resultAvailable: row.resultPayload !== undefined,
+            });
+            c.work = [
+              fact,
+              ...(c.work ?? []).filter((w: Obj) => w.callId !== fact.callId),
+            ];
           }
           c.checkpoint = state;
-          const decision = carriedDecision(JSON.stringify(child), c, { generateNeedsPreflight: false });
+          const decision = carriedDecision(JSON.stringify(child), c, {
+            generateNeedsPreflight: false,
+          });
           const step = guardMain(c, decision, JSON.stringify(child), decision);
           if (step.action === "rejected") {
-            ({ state, refusal } = refuse(state, String(step.request.action), step.request, step.checkpoint.state.pending, { rejected: step.reason }));
+            ({ state, refusal } = refuse(
+              state,
+              String(step.request.action),
+              step.request,
+              step.checkpoint.state.pending,
+              { rejected: step.reason },
+            ));
             refusal = { action: label, reason: refusal!.reason };
             outcomes.push({ action: label, status: "refused" });
             return false;
@@ -617,37 +1114,82 @@ export function bookletExchangeToolV2(deps: {
         }
         // The retry of a step the worker stopped waits while the breaker is open
         // (#64, checkpoint 7). The registered work stays, for a later recall.
-        const retry = await stoppedRetry(db, bound, actor.uid, p._id, String(first.request.callId), session);
+        const retry = await stoppedRetry(
+          db,
+          bound,
+          actor.uid,
+          p._id,
+          String(first.request.callId),
+          session,
+        );
         if (retry?.hold) {
-          reply = { next: "pause", reason: retry.hold, code: "stopped_step_retries_on_hold" };
+          reply = {
+            next: "pause",
+            reason: retry.hold,
+            code: "stopped_step_retries_on_hold",
+          };
           outcomes.push({ action: label, status: "ok" });
           return false;
         }
         if (retry && "record" in retry) later.push(retry.record);
         // One paid authorization per call: registered → dispatching (S5).
         await refresh();
-        const dispatched = await run("begin_work", {
-          action: "dispatch", callId: first.request.callId, requestHash: first.dispatch.requestHash, aiModeProtocol: 1,
-        }, index);
-        const pending = { ...first.checkpoint.state.pending, ...(final ? { final: true } : {}), ...extra };
+        const dispatched = await run(
+          "begin_work",
+          {
+            action: "dispatch",
+            callId: first.request.callId,
+            requestHash: first.dispatch.requestHash,
+            aiModeProtocol: 1,
+          },
+          index,
+        );
+        const pending = {
+          ...first.checkpoint.state.pending,
+          ...(final ? { final: true } : {}),
+          ...extra,
+        };
         if (dispatched.simulated === true) {
           // Fake: the app finished this step at dispatch; the exchange goes on in the same call.
-          const saved = { document: { kind: "work", id: first.request.callId }, requestHash: dispatched.requestHash,
-            status: dispatched.status, simulated: true };
-          state = consumeSuccess(state, first.action, first.request, dispatched, saved);
+          const saved = {
+            document: { kind: "work", id: first.request.callId },
+            requestHash: dispatched.requestHash,
+            status: dispatched.status,
+            simulated: true,
+          };
+          state = consumeSuccess(
+            state,
+            first.action,
+            first.request,
+            dispatched,
+            saved,
+          );
           outcomes.push({ action: label, status: "ok", result: saved });
           const row = await workRow(first.request.callId);
-          if (row && (final || isObj(extra.review) || row.service === "quality-reviewer")) await afterResult(row, pending, index);
+          if (
+            row &&
+            (final || isObj(extra.review) || row.service === "quality-reviewer")
+          )
+            await afterResult(row, pending, index);
           return true;
         }
         state = { ...state, pending };
-        reply = { next: "child:" + first.action, request: JSON.stringify(first.request) };
-        outcomes.push({ action: label, status: "ok", result: { callId: dispatched.callId, status: dispatched.status } });
+        reply = {
+          next: "child:" + first.action,
+          request: JSON.stringify(first.request),
+        };
+        outcomes.push({
+          action: label,
+          status: "ok",
+          result: { callId: dispatched.callId, status: dispatched.status },
+        });
         return true;
       }
 
       async function workRow(callId: string) {
-        return bound.collection<WorkV2>("bookletWork").findOne({ ownerId: actor.uid, productionId: p._id, callId });
+        return bound
+          .collection<WorkV2>("bookletWork")
+          .findOne({ ownerId: actor.uid, productionId: p._id, callId });
       }
 
       /**
@@ -655,169 +1197,413 @@ export function bookletExchangeToolV2(deps: {
        * is accepted, without another decision. A picture's Prepare goes on to its Generate.
        */
       async function afterResult(row: WorkV2, info: Obj, index: number) {
-        if (++steps > chainSteps || !["succeeded", "partial"].includes(row.status)) return;
+        if (
+          ++steps > chainSteps ||
+          !["succeeded", "partial"].includes(row.status)
+        )
+          return;
         if (isObj(info.review)) return reviewed(row, info.review, index);
         // A review the Manager sent: record it; the Manager decides on acceptance.
-        if (row.service === "quality-reviewer") return reviewed(row, null, index);
-        if (row.service === "image-executor" && row.operation === "prepare") return generate(row, index);
+        if (row.service === "quality-reviewer")
+          return reviewed(row, null, index);
+        if (row.service === "image-executor" && row.operation === "prepare")
+          return generate(row, index);
         const revisions: Obj[] = [];
         if (row.service === "image-executor") {
-          const output = z.object({ items: z.array(z.object({ outputs: z.array(z.object({ outputKey: id })) })).length(1) })
+          const output = z
+            .object({
+              items: z
+                .array(
+                  z.object({ outputs: z.array(z.object({ outputKey: id })) }),
+                )
+                .length(1),
+            })
             .safeParse(row.resultPayload);
-          const first = output.success ? output.data.items[0].outputs[0] : undefined;
-          const assetId = first && fingerprint([actor.uid, p._id, row.callId, first.outputKey, null]);
-          const asset = assetId ? await bound.collection("bookletAssets").findOne({
-            _id: assetId as never, ownerId: actor.uid, productionId: p._id, state: "ready", originalAssetId: null,
-          }) : null;
+          const first = output.success
+            ? output.data.items[0].outputs[0]
+            : undefined;
+          const assetId =
+            first &&
+            fingerprint([actor.uid, p._id, row.callId, first.outputKey, null]);
+          const asset = assetId
+            ? await bound.collection("bookletAssets").findOne({
+                _id: assetId as never,
+                ownerId: actor.uid,
+                productionId: p._id,
+                state: "ready",
+                originalAssetId: null,
+              })
+            : null;
           if (!asset) {
             // Its original is not stored yet: end this transaction and store it first.
-            state = { ...state, pending: { action: "image-executor", callId: row.callId, requestHash: row.requestHash,
-              invocationId: null, final: true } };
+            state = {
+              ...state,
+              pending: {
+                action: "image-executor",
+                callId: row.callId,
+                requestHash: row.requestHash,
+                invocationId: null,
+                final: true,
+              },
+            };
             reply = { next: "continue", request: row.callId };
             return;
           }
           const target = row.targetIds[0];
           await refresh();
           const kind = artifactOf(target)?.kind;
-          const identity = { assetId: String(asset._id), sha256: String(asset.sha256) };
-          const saved = await run("save_revision", { artifactId: target, content: { kind, asset: identity }, assets: [identity],
-            sources: row.sources, evidence: row.evidenceIds, mutationKey: fingerprint(["exchange-picture", row.callId, first!.outputKey]) }, index);
-          state = consumeSuccess(state, "save_revision", { artifactId: target }, saved, saved);
-          outcomes.push({ action: "chain:save_revision", status: "ok", result: saved as never });
+          const identity = {
+            assetId: String(asset._id),
+            sha256: String(asset.sha256),
+          };
+          const saved = await run(
+            "save_revision",
+            {
+              artifactId: target,
+              content: { kind, asset: identity },
+              assets: [identity],
+              sources: row.sources,
+              evidence: row.evidenceIds,
+              mutationKey: fingerprint([
+                "exchange-picture",
+                row.callId,
+                first!.outputKey,
+              ]),
+            },
+            index,
+          );
+          state = consumeSuccess(
+            state,
+            "save_revision",
+            { artifactId: target },
+            saved,
+            saved,
+          );
+          outcomes.push({
+            action: "chain:save_revision",
+            status: "ok",
+            result: saved as never,
+          });
           // The exact request this picture was drawn from, for a second check (D5).
-          const prepared = (row.requestPayload as Obj | undefined)?.items?.[0]?.input?.prepared;
-          revisions.push({ ...saved, artifactId: target, ...(isObj(prepared) ? { prepared } : {}) });
+          const prepared = (row.requestPayload as Obj | undefined)?.items?.[0]
+            ?.input?.prepared;
+          revisions.push({
+            ...saved,
+            artifactId: target,
+            ...(isObj(prepared) ? { prepared } : {}),
+          });
         } else
           for (const target of row.targetIds) {
             await refresh();
             if (!artifactOf(target)) continue;
-            const saved = await run("save_revision", { artifactId: target, content: { callId: row.callId } }, index);
-            state = consumeSuccess(state, "save_revision", { artifactId: target }, saved, saved);
-            outcomes.push({ action: "chain:save_revision", status: "ok", result: saved as never });
+            const saved = await run(
+              "save_revision",
+              { artifactId: target, content: { callId: row.callId } },
+              index,
+            );
+            state = consumeSuccess(
+              state,
+              "save_revision",
+              { artifactId: target },
+              saved,
+              saved,
+            );
+            outcomes.push({
+              action: "chain:save_revision",
+              status: "ok",
+              result: saved as never,
+            });
             revisions.push({ ...saved, artifactId: target });
           }
         if (revisions.length) await review(revisions, index);
       }
       function artifactOf(artifactId: string) {
         for (const subject of s.production.subjects)
-          for (const artifact of subject.artifacts) if (artifact.id === artifactId) return artifact;
+          for (const artifact of subject.artifacts)
+            if (artifact.id === artifactId) return artifact;
         return undefined;
       }
       /** A Prepare's final request goes on to its Generate under its own callId. */
       async function generate(prepare: WorkV2, index: number) {
-        const result = z.object({ items: z.array(z.object({ prepared: z.record(z.string(), z.json()) })).length(1) })
+        const result = z
+          .object({
+            items: z
+              .array(z.object({ prepared: z.record(z.string(), z.json()) }))
+              .length(1),
+          })
           .safeParse(prepare.resultPayload);
-        const asked = z.record(z.string(), z.json()).safeParse(prepare.requestPayload);
+        const asked = z
+          .record(z.string(), z.json())
+          .safeParse(prepare.requestPayload);
         if (!result.success || !asked.success) return;
         const request = asked.data as Obj;
         const child = {
           ...request,
-          invocationId: fingerprint(["exchange-generate-invocation", prepare.callId]),
+          invocationId: fingerprint([
+            "exchange-generate-invocation",
+            prepare.callId,
+          ]),
           callId: fingerprint(["exchange-generate", prepare.callId]),
           operation: "generate",
-          items: [{ itemId: request.items?.[0]?.itemId ?? "item-1", input: { prepared: result.data.items[0].prepared } }],
+          items: [
+            {
+              itemId: request.items?.[0]?.itemId ?? "item-1",
+              input: { prepared: result.data.items[0].prepared },
+            },
+          ],
         };
         await start(child, prepare.targetIds, { final: true }, index);
       }
       /** Review one saved revision; the others wait in the review's queue. */
       async function review(queue: Obj[], index: number) {
         const [next, ...rest] = queue;
-        const revision = await bookletRepositoryV2(bound, actor).getRevision(p._id, next.revisionId);
-        const image = revision.kind === "reference" || revision.kind === "page-image";
-        const operation = image ? "image" : textKinds.includes(revision.kind) ? "text" : "specification";
+        const revision = await bookletRepositoryV2(bound, actor).getRevision(
+          p._id,
+          next.revisionId,
+        );
+        const image =
+          revision.kind === "reference" || revision.kind === "page-image";
+        const operation = image
+          ? "image"
+          : textKinds.includes(revision.kind)
+            ? "text"
+            : "specification";
         const earlier = await bound.collection("bookletWork").countDocuments({
-          ownerId: actor.uid, productionId: p._id, service: "quality-reviewer", "reviewScope.targetHash": revision.contentHash,
+          ownerId: actor.uid,
+          productionId: p._id,
+          service: "quality-reviewer",
+          "reviewScope.targetHash": revision.contentHash,
         });
         const attempt = earlier + 1;
         const references: Obj[] = [];
         for (const asset of revision.assets) {
-          const row = await bound.collection("bookletAssets").findOne({ _id: asset.assetId as never, ownerId: actor.uid },
-            { projection: { bytes: 1, sha256: 1 } });
-          if (row) references.push({ assetId: asset.assetId, sha256: String(row.sha256), bytes: Number(row.bytes) });
+          const row = await bound
+            .collection("bookletAssets")
+            .findOne(
+              { _id: asset.assetId as never, ownerId: actor.uid },
+              { projection: { bytes: 1, sha256: 1 } },
+            );
+          if (row)
+            references.push({
+              assetId: asset.assetId,
+              sha256: String(row.sha256),
+              bytes: Number(row.bytes),
+            });
         }
-        const scope = { targetIds: [revision.artifactId], targetHash: revision.contentHash,
-          referencePositions: references.map((_, position) => position), continuityPairs: [] };
+        const scope = {
+          targetIds: [revision.artifactId],
+          targetHash: revision.contentHash,
+          referencePositions: references.map((_, position) => position),
+          continuityPairs: [],
+        };
         // D5, D15: with two checks, and fewer than two pictures discarded, the same call also
         // checks the picture's exact request. Both items are image assessments of this version;
         // the request item carries `prepared`, so its assessment carries the request's hash.
-        const two = image && isObj(next.prepared) && s.production.imageChecks === 2 &&
+        const two =
+          image &&
+          isObj(next.prepared) &&
+          s.production.imageChecks === 2 &&
           (s.production.discardedImages ?? 0) + discarded < discardCap;
         const child = {
           contractVersion: 2,
-          invocationId: fingerprint(["exchange-review-invocation", revision._id, attempt]),
+          invocationId: fingerprint([
+            "exchange-review-invocation",
+            revision._id,
+            attempt,
+          ]),
           callId: fingerprint(["exchange-review", revision._id, attempt]),
           service: "quality-reviewer",
           operation,
           intent: "create",
-          items: [{ itemId: "review", input: scope },
-            ...(two ? [{ itemId: "request", input: { ...scope, prepared: next.prepared } }] : [])],
-          sources: [{ artifactId: revision.artifactId, revisionId: revision._id, contentHash: revision.contentHash },
-            ...revision.sources.filter((source) => source.revisionId !== revision._id)],
+          items: [
+            { itemId: "review", input: scope },
+            ...(two
+              ? [
+                  {
+                    itemId: "request",
+                    input: { ...scope, prepared: next.prepared },
+                  },
+                ]
+              : []),
+          ],
+          sources: [
+            {
+              artifactId: revision.artifactId,
+              revisionId: revision._id,
+              contentHash: revision.contentHash,
+            },
+            ...revision.sources.filter(
+              (source) => source.revisionId !== revision._id,
+            ),
+          ],
           references,
           // A repeat review of the same version carries the attempt marker (commitment 2);
           // `checks` tells the reviewer to run its two branches.
-          constraints: { ...(attempt > 1 ? { attempt } : {}), ...(two ? { checks: 2 } : {}) },
+          constraints: {
+            ...(attempt > 1 ? { attempt } : {}),
+            ...(two ? { checks: 2 } : {}),
+          },
         };
-        await start(child, [revision.artifactId], { review: { revisionId: revision._id, contentHash: revision.contentHash,
-          artifactId: revision.artifactId, assetIds: revision.assets.map((asset) => asset.assetId), queue: rest } }, index);
+        await start(
+          child,
+          [revision.artifactId],
+          {
+            review: {
+              revisionId: revision._id,
+              contentHash: revision.contentHash,
+              artifactId: revision.artifactId,
+              assetIds: revision.assets.map((asset) => asset.assetId),
+              queue: rest,
+            },
+          },
+          index,
+        );
       }
       /** A review's result: record each assessment, and accept the version on a complete pass. */
       async function reviewed(row: WorkV2, info: Obj | null, index: number) {
         // Parsed as leniently as before two checks: proposals are read only for a two-check review.
-        const items = z.object({ items: z.array(z.object({ itemId: id, status: z.string(), proposals: z.unknown() })) })
+        const items = z
+          .object({
+            items: z.array(
+              z.object({
+                itemId: id,
+                status: z.string(),
+                proposals: z.unknown(),
+              }),
+            ),
+          })
           .safeParse(row.resultPayload);
         const asked = requestCheck(row);
         /** The disposition of an item's only proposal, when it has exactly one. */
-        const verdict = (item: { proposals: unknown }) => Array.isArray(item.proposals) && item.proposals.length === 1 &&
-          isObj(item.proposals[0]) && isObj(item.proposals[0].content) ? item.proposals[0].content.disposition : undefined;
+        const verdict = (item: { proposals: unknown }) =>
+          Array.isArray(item.proposals) &&
+          item.proposals.length === 1 &&
+          isObj(item.proposals[0]) &&
+          isObj(item.proposals[0].content)
+            ? item.proposals[0].content.disposition
+            : undefined;
         // Two checks pass only together: when either fails or is inconclusive, neither passing
         // check is recorded (the repository refuses it too), so the version never shows a pass.
-        const together = items.success && items.data.items.every((item) => item.status === "succeeded" &&
-          verdict(item) === "pass");
-        let passed = items.success && (asked
-          ? together
-          : items.data.items.some((item) => item.status === "succeeded"));
+        const together =
+          items.success &&
+          items.data.items.every(
+            (item) => item.status === "succeeded" && verdict(item) === "pass",
+          );
+        let passed =
+          items.success &&
+          (asked
+            ? together
+            : items.data.items.some((item) => item.status === "succeeded"));
         // The request check is recorded first: when it discards the picture, the picture's own
         // assessment is not recorded, so a discarded version can never show a passing review.
         const ordered = items.success
-          ? [...items.data.items].sort((a, b) => Number(b.itemId === asked) - Number(a.itemId === asked)) : [];
+          ? [...items.data.items].sort(
+              (a, b) => Number(b.itemId === asked) - Number(a.itemId === asked),
+            )
+          : [];
         let discard = false;
         for (const item of ordered) {
           if (item.status !== "succeeded" || discard) continue;
           if (asked && !together && verdict(item) === "pass") continue;
-          const recorded = await run("record_assessment", { callId: row.callId, itemId: item.itemId }, index);
-          state = consumeSuccess(state, "record_assessment", { callId: row.callId }, recorded, recorded);
-          outcomes.push({ action: "chain:record_assessment", status: "ok", result: recorded as never });
-          const assessment = await bound.collection("bookletAssessments").findOne({ _id: recorded.assessmentId as never },
-            { projection: { "assessment.disposition": 1, complete: 1 } });
-          if (assessment?.assessment?.disposition !== "pass" || assessment.complete !== true) passed = false;
+          const recorded = await run(
+            "record_assessment",
+            { callId: row.callId, itemId: item.itemId },
+            index,
+          );
+          state = consumeSuccess(
+            state,
+            "record_assessment",
+            { callId: row.callId },
+            recorded,
+            recorded,
+          );
+          outcomes.push({
+            action: "chain:record_assessment",
+            status: "ok",
+            result: recorded as never,
+          });
+          const assessment = await bound
+            .collection("bookletAssessments")
+            .findOne(
+              { _id: recorded.assessmentId as never },
+              { projection: { "assessment.disposition": 1, complete: 1 } },
+            );
+          if (
+            assessment?.assessment?.disposition !== "pass" ||
+            assessment.complete !== true
+          )
+            passed = false;
           // D15: a request check that asks for repair discards the picture, at most twice a booklet.
           // `two` sends the request check only below the cap, so this test holds for every request
           // check sent; it is repeated so a repair is never counted past the cap.
-          if (item.itemId === asked && assessment?.assessment?.disposition === "repair" &&
-            (s.production.discardedImages ?? 0) + discarded < discardCap) discard = true;
+          if (
+            item.itemId === asked &&
+            assessment?.assessment?.disposition === "repair" &&
+            (s.production.discardedImages ?? 0) + discarded < discardCap
+          )
+            discard = true;
         }
         if (discard) {
           discarded++;
-          outcomes.push({ action: "chain:discard_image", status: "ok", result: { callId: row.callId } });
+          outcomes.push({
+            action: "chain:discard_image",
+            status: "ok",
+            result: { callId: row.callId },
+          });
         }
         // A failed or inconclusive review goes back to the Manager with the review in its context.
         if (!passed || !info) return;
-        const accepted = await run("record_acceptance", { revisionId: info.revisionId, contentHash: info.contentHash,
-          targetIds: [info.artifactId], assetIds: info.assetIds }, index);
-        state = consumeSuccess(state, "record_acceptance", { revisionId: info.revisionId }, accepted, accepted);
-        outcomes.push({ action: "chain:record_acceptance", status: "ok", result: accepted as never });
-        if (Array.isArray(info.queue) && info.queue.length) await review(info.queue, index);
+        const accepted = await run(
+          "record_acceptance",
+          {
+            revisionId: info.revisionId,
+            contentHash: info.contentHash,
+            targetIds: [info.artifactId],
+            assetIds: info.assetIds,
+          },
+          index,
+        );
+        state = consumeSuccess(
+          state,
+          "record_acceptance",
+          { revisionId: info.revisionId },
+          accepted,
+          accepted,
+        );
+        outcomes.push({
+          action: "chain:record_acceptance",
+          status: "ok",
+          result: accepted as never,
+        });
+        if (Array.isArray(info.queue) && info.queue.length)
+          await review(info.queue, index);
       }
       /** Register and dispatch app-built work through the same checks as a Manager's service action. */
-      async function start(child: Obj, targets: string[], extra: Obj, index: number) {
+      async function start(
+        child: Obj,
+        targets: string[],
+        extra: Obj,
+        index: number,
+      ) {
         if (refusal || reply.next !== decides) return;
         c.checkpoint = state;
-        const step = guardMain(c, { action: String(child.service), request_json: JSON.stringify({ ...child, registration: { targets } }),
-          reason: "Continue the chain after the previous result." });
+        const step = guardMain(c, {
+          action: String(child.service),
+          request_json: JSON.stringify({ ...child, registration: { targets } }),
+          reason: "Continue the chain after the previous result.",
+        });
         if (step.action === "rejected") {
-          ({ state, refusal } = refuse(state, String(step.request.action), step.request, step.checkpoint.state.pending, { rejected: step.reason }));
-          outcomes.push({ action: "chain:" + child.service, status: "refused" });
+          ({ state, refusal } = refuse(
+            state,
+            String(step.request.action),
+            step.request,
+            step.checkpoint.state.pending,
+            { rejected: step.reason },
+          ));
+          outcomes.push({
+            action: "chain:" + child.service,
+            status: "refused",
+          });
           return;
         }
         if (step.action === "pause") {
@@ -825,47 +1611,104 @@ export function bookletExchangeToolV2(deps: {
           reply = { next: "pause", reason: step.reason, code: step.code };
           return;
         }
-        await service(step, extra.final === true, index, omit(extra, ["final"]), "chain:" + child.service);
+        await service(
+          step,
+          extra.final === true,
+          index,
+          omit(extra, ["final"]),
+          "chain:" + child.service,
+        );
       }
 
       state = fitCheckpoint(p.checkpointVersion, fence, state);
-      const closed = await bookletRepositoryV2(bound, actor, undefined, { atomicMutations: true })
-        .closeExchange(p._id, { fence, expectedCheckpointVersion: s.production.checkpointVersion, state,
-          ...(discarded ? { discarded } : {}) });
+      const closed = await bookletRepositoryV2(bound, actor, undefined, {
+        atomicMutations: true,
+      }).closeExchange(p._id, {
+        fence,
+        expectedCheckpointVersion: s.production.checkpointVersion,
+        state,
+        ...(discarded ? { discarded } : {}),
+      });
       const result: Stored = {
-        next: reply.next ?? decides, version: closed.version, fence: closed.fence ?? fence + 1,
+        next: reply.next ?? decides,
+        version: closed.version,
+        fence: closed.fence ?? fence + 1,
         // Plain JSON only: an undefined field would fail the reply schema outside the catch.
-        outcomes: JSON.parse(JSON.stringify(outcomes)), refusal, request: reply.request ?? "", form: reply.form ?? "", waitForm: reply.waitForm ?? "",
-        reason: reply.reason ?? "", code: reply.code ?? "",
+        outcomes: JSON.parse(JSON.stringify(outcomes)),
+        refusal,
+        request: reply.request ?? "",
+        form: reply.form ?? "",
+        waitForm: reply.waitForm ?? "",
+        reason: reply.reason ?? "",
+        code: reply.code ?? "",
       };
       if (result.next.startsWith("child:") || result.next === "ask") {
         // A dispatch's or a question's reply is known before the commit, a dispatch's
         // originals by their stored bytes. One over the limit rolls back: no paid call is
         // left waiting for a child the Manager never runs, no question shows that cannot
         // be answered, and the step can be sent again after Continue.
-        const references = result.next === "ask" ? null
-          : bookletReferencesV2Schema.safeParse((safeJson(result.request) as Obj | undefined)?.references ?? []);
-        const pictures = references?.success ? references.data.reduce((sum, ref) => sum + pictureBytes(ref.bytes), 0) : 0;
+        const references =
+          result.next === "ask"
+            ? null
+            : bookletReferencesV2Schema.safeParse(
+                (safeJson(result.request) as Obj | undefined)?.references ?? [],
+              );
+        const pictures = references?.success
+          ? references.data.reduce(
+              (sum, ref) => sum + pictureBytes(ref.bytes),
+              0,
+            )
+          : 0;
         // The reply as finish sends it, after the chain's earlier outcomes.
-        const over = overLimit({ ...result, outcomes: [...sizing.prior, ...result.outcomes],
-          model: managerModel(await sizing.setting, result.refusal !== null).model, context: "", result: "",
-          carry: result.next === "ask" ? askCarry(state, result.fence) : childCarry(result.request, result.fence) },
-          pictures, context,
+        const over = overLimit(
+          {
+            ...result,
+            outcomes: [...sizing.prior, ...result.outcomes],
+            model: managerModel(await sizing.setting, result.refusal !== null)
+              .model,
+            context: "",
+            result: "",
+            carry:
+              result.next === "ask"
+                ? askCarry(state, result.fence)
+                : childCarry(result.request, result.fence),
+          },
+          pictures,
+          context,
           // The question's context, read before the save, plus its turn, which the
           // checkpoint gains with this save (the form is about its size), plus a margin.
-          result.next === "ask" ? (sizing.askBytes ?? 0) + Buffer.byteLength(JSON.stringify(result.form)) + 1024 : 0);
+          result.next === "ask"
+            ? (sizing.askBytes ?? 0) +
+                Buffer.byteLength(JSON.stringify(result.form)) +
+                1024
+            : 0,
+        );
         if (over) throw new ReplyTooLarge(over);
       }
-      await receipts.insertOne({ _id: key, ownerId: actor.uid, productionId: p._id, inputHash, result,
-        scope: "exchange-v2:" + p._id, key: String(request.fence ?? "first") + ":" + authorized._id, createdAt: new Date() } as never);
+      await receipts.insertOne({
+        _id: key,
+        ownerId: actor.uid,
+        productionId: p._id,
+        inputHash,
+        result,
+        scope: "exchange-v2:" + p._id,
+        key: String(request.fence ?? "first") + ":" + authorized._id,
+        createdAt: new Date(),
+      } as never);
       return done(result);
     });
   }
 
   /** The context a decision reads: the shared facts and the production's documents. */
-  async function decisionContext(production: Obj, outside: (production: Obj) => Scope) {
+  async function decisionContext(
+    production: Obj,
+    outside: (production: Obj) => Scope,
+  ) {
     const [facts, documents] = await Promise.all([
-      deps.effects.context({ aiModeProtocol: 1 }, outside(production)) as Promise<Obj>,
+      deps.effects.context(
+        { aiModeProtocol: 1 },
+        outside(production),
+      ) as Promise<Obj>,
       documentFacts(outside(production).db, production),
     ]);
     return JSON.stringify({ ...facts, ...documents });
@@ -882,58 +1725,121 @@ export function bookletExchangeToolV2(deps: {
   ) {
     const model = managerModel(setting, stored.refusal !== null);
     const decide = stored.next === decides;
-    let reply: ExchangeReply = { ...stored, ...(decide ? { next: model.next } : {}), model: model.model, context: "",
-      carry: "", result: "" };
+    let reply: ExchangeReply = {
+      ...stored,
+      ...(decide ? { next: model.next } : {}),
+      model: model.model,
+      context: "",
+      carry: "",
+      result: "",
+    };
     let attached: { data: Uint8Array; mimeType: string }[] = [];
     // A decision reads the context, and so does the decision after a question's answer.
-    if (reply.next === "ask") reply = { ...reply, context: await decisionContext(production, outside) };
+    if (reply.next === "ask")
+      reply = { ...reply, context: await decisionContext(production, outside) };
     if (decide) {
       const [facts, documents] = await Promise.all([
-        deps.effects.context({ aiModeProtocol: 1 }, outside(production)) as Promise<Obj>,
+        deps.effects.context(
+          { aiModeProtocol: 1 },
+          outside(production),
+        ) as Promise<Obj>,
         documentFacts(outside(production).db, production),
       ]);
       // The facts node's gate: reason only while activation, usage, cancellation and the lease allow it.
       // Package 0.4.0 passes its execution_ready variable; a direct call without it is not gated by it.
       const canReason = facts.usage?.canReason ?? facts.usage?.canDispatch;
       const completed = facts.state === "completed";
-      if (decide && (completed || !canReason || facts.cancelled || facts.leaseHeld ||
-        (executionReady !== undefined && executionReady !== "true")))
-        reply = { ...reply, next: "pause", code: completed ? "completed" : "usage_gate",
-          reason: completed ? "The booklet is complete."
+      if (
+        decide &&
+        (completed ||
+          !canReason ||
+          facts.cancelled ||
+          facts.leaseHeld ||
+          (executionReady !== undefined && executionReady !== "true"))
+      )
+        reply = {
+          ...reply,
+          next: "pause",
+          code: completed ? "completed" : "usage_gate",
+          reason: completed
+            ? "The booklet is complete."
             : "The booklet manager cannot take another step now: its calls, spending, limits, AI mode or cancellation do not allow it. Continue the booklet once that changes.",
           // Revision 29's facts node: report a committed completion, or the gate.
-          result: JSON.stringify(completed
-            ? { status: "complete", lastAction: "complete", checkpointVersion: facts.checkpointVersion }
-            : { status: "partial", reason: "activation_or_usage_or_cancellation_gate", checkpointVersion: facts.checkpointVersion }) };
-      else reply = { ...reply, context: JSON.stringify({ ...facts, ...documents }) };
+          result: JSON.stringify(
+            completed
+              ? {
+                  status: "complete",
+                  lastAction: "complete",
+                  checkpointVersion: facts.checkpointVersion,
+                }
+              : {
+                  status: "partial",
+                  reason: "activation_or_usage_or_cancellation_gate",
+                  checkpointVersion: facts.checkpointVersion,
+                },
+          ),
+        };
+      else
+        reply = {
+          ...reply,
+          context: JSON.stringify({ ...facts, ...documents }),
+        };
     }
     // What the next exchange is sent, after the branch the reply names; nothing when the loop ends.
     const fence = reply.fence ?? undefined;
-    const checkpoint = isObj(production.checkpoint) ? production.checkpoint : {};
-    if (reply.next === "pause") reply.result ||= pauseResult(reply.reason, reply.code);
+    const checkpoint = isObj(production.checkpoint)
+      ? production.checkpoint
+      : {};
+    if (reply.next === "pause")
+      reply.result ||= pauseResult(reply.reason, reply.code);
     else if (reply.next === "finish")
-      reply.result = JSON.stringify({ status: "complete", lastAction: "complete", checkpointVersion: production.checkpointVersion });
+      reply.result = JSON.stringify({
+        status: "complete",
+        lastAction: "complete",
+        checkpointVersion: production.checkpointVersion,
+      });
     else if (reply.next.startsWith("child:"))
       reply.carry = childCarry(reply.request, fence);
-    else if (reply.next === "ask")
-      reply.carry = askCarry(checkpoint, fence);
+    else if (reply.next === "ask") reply.carry = askCarry(checkpoint, fence);
     else reply.carry = JSON.stringify({ fence });
     if (reply.next.startsWith("child:") && reply.request) {
       const child = JSON.parse(reply.request) as Obj;
-      const references = bookletReferencesV2Schema.safeParse(child.references ?? []);
+      const references = bookletReferencesV2Schema.safeParse(
+        child.references ?? [],
+      );
       if (references.success && references.data.length) {
-        const media = bookletMedia(deps.getDb(), outside(production).actor, { documentVersion: 2, maxBytes: 8 * 1024 * 1024 });
+        const media = bookletMedia(deps.getDb(), outside(production).actor, {
+          documentVersion: 2,
+          maxBytes: 8 * 1024 * 1024,
+        });
         for (const ref of references.data) {
           context.signal.throwIfAborted();
-          const original = await media.read(String(production._id), ref.assetId);
-          if (original.asset.originalAssetId || original.asset.sha256 !== ref.sha256 || original.asset.bytes !== ref.bytes)
-            throw bookletConflict("Source must match its exact retained original identity.");
-          attached.push({ data: original.bytes, mimeType: original.asset.mime });
+          const original = await media.read(
+            String(production._id),
+            ref.assetId,
+          );
+          if (
+            original.asset.originalAssetId ||
+            original.asset.sha256 !== ref.sha256 ||
+            original.asset.bytes !== ref.bytes
+          )
+            throw bookletConflict(
+              "Source must match its exact retained original identity.",
+            );
+          attached.push({
+            data: original.bytes,
+            mimeType: original.asset.mime,
+          });
         }
       }
     }
     if (JSON.stringify(reply).includes(outside({}).secret)) {
-      reply = pauseReply("Private Run context cannot be returned.", "invalid_request", reply.version, reply.fence);
+      reply = pauseReply(
+        "Private Run context cannot be returned.",
+        "invalid_request",
+        reply.version,
+        reply.fence,
+      );
       attached = [];
     }
     return { reply, images: attached };
@@ -947,30 +1853,90 @@ export function bookletExchangeToolV2(deps: {
    * transaction and in parallel, each only when it has something to find; contents past the bound are named, not sent.
    */
   async function documentFacts(db: Db, production: Obj) {
-    const artifacts = (Array.isArray(production.subjects) ? production.subjects : [])
-      .flatMap((subject: Obj) => (Array.isArray(subject.artifacts) ? subject.artifacts : []) as Obj[]);
-    const current = artifacts.filter((artifact) => typeof artifact.currentRevisionId === "string");
-    const last = isObj(production.checkpoint) && isObj(production.checkpoint.lastResult) ? production.checkpoint.lastResult : {};
-    const work = isObj(last.document) && last.document.kind === "work" && typeof last.document.id === "string" ? last.document.id : null;
-    const owner = { ownerId: production.ownerId, productionId: production._id, documentVersion: 2 as const };
-    const sourceId = typeof production.sourceProductionId === "string" ? production.sourceProductionId : null;
+    const artifacts = (
+      Array.isArray(production.subjects) ? production.subjects : []
+    ).flatMap(
+      (subject: Obj) =>
+        (Array.isArray(subject.artifacts) ? subject.artifacts : []) as Obj[],
+    );
+    const current = artifacts.filter(
+      (artifact) => typeof artifact.currentRevisionId === "string",
+    );
+    const last =
+      isObj(production.checkpoint) && isObj(production.checkpoint.lastResult)
+        ? production.checkpoint.lastResult
+        : {};
+    const work =
+      isObj(last.document) &&
+      last.document.kind === "work" &&
+      typeof last.document.id === "string"
+        ? last.document.id
+        : null;
+    const owner = {
+      ownerId: production.ownerId,
+      productionId: production._id,
+      documentVersion: 2 as const,
+    };
+    const sourceId =
+      typeof production.sourceProductionId === "string"
+        ? production.sourceProductionId
+        : null;
     const [revisions, latest, source, picture] = await Promise.all([
       current.length
-        ? db.collection("bookletRevisions").find({ ...owner, _id: { $in: current.map((a) => a.currentRevisionId) as never[] } },
-          { projection: { _id: 1, content: 1 } }).toArray()
+        ? db
+            .collection("bookletRevisions")
+            .find(
+              {
+                ...owner,
+                _id: {
+                  $in: current.map((a) => a.currentRevisionId) as never[],
+                },
+              },
+              { projection: { _id: 1, content: 1 } },
+            )
+            .toArray()
         : [],
-      work ? db.collection<WorkV2>("bookletWork").findOne({ ...owner, callId: work },
-        { projection: { callId: 1, service: 1, operation: 1, status: 1, resultPayload: 1 } }) : null,
+      work
+        ? db.collection<WorkV2>("bookletWork").findOne(
+            { ...owner, callId: work },
+            {
+              projection: {
+                callId: 1,
+                service: 1,
+                operation: 1,
+                status: 1,
+                resultPayload: 1,
+              },
+            },
+          )
+        : null,
       // A new paid version reuses its predecessor's revisions by their IDs.
-      sourceId ? db.collection("bookletProductions").findOne({ _id: sourceId as never, ownerId: production.ownerId },
-        { projection: { subjects: 1 } }) : null,
+      sourceId
+        ? db
+            .collection("bookletProductions")
+            .findOne(
+              { _id: sourceId as never, ownerId: production.ownerId },
+              { projection: { subjects: 1 } },
+            )
+        : null,
       // The latest picture request's settings, which a correction or the next picture repeats;
       // read only once a picture is indexed.
-      !artifacts.some((artifact) => artifact.kind === "reference" || artifact.kind === "page-image") ? null
-        : db.collection<WorkV2>("bookletWork").findOne({ ...owner, service: "image-executor", operation: "prepare" },
-        { sort: { createdAt: -1 }, projection: { "requestPayload.items.input.settings": 1 } }),
+      !artifacts.some(
+        (artifact) =>
+          artifact.kind === "reference" || artifact.kind === "page-image",
+      )
+        ? null
+        : db.collection<WorkV2>("bookletWork").findOne(
+            { ...owner, service: "image-executor", operation: "prepare" },
+            {
+              sort: { createdAt: -1 },
+              projection: { "requestPayload.items.input.settings": 1 },
+            },
+          ),
     ]);
-    const byId = new Map(revisions.map((row) => [String(row._id), row.content]));
+    const byId = new Map(
+      revisions.map((row) => [String(row._id), row.content]),
+    );
     const contents: Obj = {};
     const omitted: string[] = [];
     let bytes = 0;
@@ -978,39 +1944,95 @@ export function bookletExchangeToolV2(deps: {
       const content = byId.get(String(artifact.currentRevisionId));
       if (content === undefined) continue;
       const size = Buffer.byteLength(JSON.stringify(content));
-      if (bytes + size > documentBytes.contents) omitted.push(String(artifact.id));
+      if (bytes + size > documentBytes.contents)
+        omitted.push(String(artifact.id));
       else {
         bytes += size;
         contents[String(artifact.id)] = content;
       }
     }
-    const result = latest && Buffer.byteLength(JSON.stringify(latest.resultPayload ?? null)) <= documentBytes.latest
-      ? { callId: latest.callId, service: latest.service, operation: latest.operation, status: latest.status,
-        result: latest.resultPayload ?? null }
-      : latest ? { callId: latest.callId, service: latest.service, operation: latest.operation, status: latest.status,
-        result: null, resultOmitted: true } : null;
+    const result =
+      latest &&
+      Buffer.byteLength(JSON.stringify(latest.resultPayload ?? null)) <=
+        documentBytes.latest
+        ? {
+            callId: latest.callId,
+            service: latest.service,
+            operation: latest.operation,
+            status: latest.status,
+            result: latest.resultPayload ?? null,
+          }
+        : latest
+          ? {
+              callId: latest.callId,
+              service: latest.service,
+              operation: latest.operation,
+              status: latest.status,
+              result: null,
+              resultOmitted: true,
+            }
+          : null;
     return {
-      production: { brief: production.brief ?? null, creativeConfig: production.creativeConfigSnapshot ?? null,
-        sourceProductionId: sourceId, ...(source ? { sourceSubjects: source.subjects ?? [] } : {}) },
-      contents, contentsOmitted: omitted, latest: result,
-      imageSettings: (picture?.requestPayload as { items?: { input?: { settings?: unknown } }[] } | undefined)?.items?.[0]?.input?.settings ?? null,
+      production: {
+        brief: production.brief ?? null,
+        creativeConfig: production.creativeConfigSnapshot ?? null,
+        sourceProductionId: sourceId,
+        ...(source ? { sourceSubjects: source.subjects ?? [] } : {}),
+      },
+      contents,
+      contentsOmitted: omitted,
+      latest: result,
+      imageSettings:
+        (
+          picture?.requestPayload as
+            { items?: { input?: { settings?: unknown } }[] } | undefined
+        )?.items?.[0]?.input?.settings ?? null,
     };
   }
 
   /** Store a final picture's first original before the transaction that saves it. */
-  async function retainPicture(db: Db, actor: { uid: string; authTime: number }, production: Obj, callId: string,
-    outside: (production: Obj) => Scope): Promise<boolean> {
-    const pending = isObj(production.checkpoint) ? production.checkpoint.pending : null;
-    if (!isObj(pending) || pending.callId !== callId || pending.action !== "image-executor" || pending.final !== true) return false;
-    const row = await db.collection<WorkV2>("bookletWork").findOne({ ownerId: actor.uid, productionId: production._id, callId });
-    if (!row || row.operation !== "generate" || !["succeeded", "partial"].includes(row.status)) return false;
-    const output = z.object({ items: z.array(z.object({ outputs: z.array(z.object({ outputKey: id })) })).length(1) })
+  async function retainPicture(
+    db: Db,
+    actor: { uid: string; authTime: number },
+    production: Obj,
+    callId: string,
+    outside: (production: Obj) => Scope,
+  ): Promise<boolean> {
+    const pending = isObj(production.checkpoint)
+      ? production.checkpoint.pending
+      : null;
+    if (
+      !isObj(pending) ||
+      pending.callId !== callId ||
+      pending.action !== "image-executor" ||
+      pending.final !== true
+    )
+      return false;
+    const row = await db
+      .collection<WorkV2>("bookletWork")
+      .findOne({ ownerId: actor.uid, productionId: production._id, callId });
+    if (
+      !row ||
+      row.operation !== "generate" ||
+      !["succeeded", "partial"].includes(row.status)
+    )
+      return false;
+    const output = z
+      .object({
+        items: z
+          .array(z.object({ outputs: z.array(z.object({ outputKey: id })) }))
+          .length(1),
+      })
       .safeParse(row.resultPayload);
     const first = output.success ? output.data.items[0].outputs[0] : undefined;
     if (!first) return false;
     // A failure leaves the original missing; the chain then stops and the Manager decides.
-    await effects.retain_original({ callId, outputKey: first.outputKey, fence: production.fenceCounter },
-      { ...outside(production), retainOnly: true }).catch(() => undefined);
+    await effects
+      .retain_original(
+        { callId, outputKey: first.outputKey, fence: production.fenceCounter },
+        { ...outside(production), retainOnly: true },
+      )
+      .catch(() => undefined);
     return true;
   }
 
@@ -1018,35 +2040,64 @@ export function bookletExchangeToolV2(deps: {
    * Wait for the worker to record a dispatched call's result; read the provider if it is
    * slow. True when it had to wait.
    */
-  async function waitForResult(db: Db, actor: { uid: string; authTime: number }, production: Obj, callId: string,
-    context: ToolContext): Promise<boolean> {
-    const pending = isObj(production.checkpoint) ? production.checkpoint.pending : null;
+  async function waitForResult(
+    db: Db,
+    actor: { uid: string; authTime: number },
+    production: Obj,
+    callId: string,
+    context: ToolContext,
+  ): Promise<boolean> {
+    const pending = isObj(production.checkpoint)
+      ? production.checkpoint.pending
+      : null;
     if (!isObj(pending) || pending.callId !== callId) return false;
-    const read = () => db.collection<WorkV2>("bookletWork").findOne({ ownerId: actor.uid, productionId: production._id, callId });
+    const read = () =>
+      db
+        .collection<WorkV2>("bookletWork")
+        .findOne({ ownerId: actor.uid, productionId: production._id, callId });
     let row = await read();
-    const waiting = () => row?.status === "dispatching" && row.resultPayload === undefined && pending.action === row.service;
+    const waiting = () =>
+      row?.status === "dispatching" &&
+      row.resultPayload === undefined &&
+      pending.action === row.service;
     const started = performance.now();
     let readbacks = 0;
     let reading = false;
     const waited = waiting();
-    while (waiting() && !context.signal.aborted && performance.now() - started < exchangeResultWait.ms) {
-      const due = [exchangeResultWait.readbackAfterMs, exchangeResultWait.secondReadbackAfterMs][readbacks];
+    while (
+      waiting() &&
+      !context.signal.aborted &&
+      performance.now() - started < exchangeResultWait.ms
+    ) {
+      const due = [
+        exchangeResultWait.readbackAfterMs,
+        exchangeResultWait.secondReadbackAfterMs,
+      ][readbacks];
       if (!reading && due !== undefined && performance.now() - started >= due) {
         readbacks += 1;
         reading = true;
         // Not awaited: a slow provider must not hide a result the worker records meanwhile.
         void exchangeResultWait
-          .readback(db, actor, String(production._id), callId, AbortSignal.timeout(exchangeResultWait.readbackTimeoutMs))
+          .readback(
+            db,
+            actor,
+            String(production._id),
+            callId,
+            AbortSignal.timeout(exchangeResultWait.readbackTimeoutMs),
+          )
           .catch(() => undefined)
           .finally(() => {
             reading = false;
           });
       }
-      await new Promise((resolve) => setTimeout(resolve, exchangeResultWait.pollMs));
+      await new Promise((resolve) =>
+        setTimeout(resolve, exchangeResultWait.pollMs),
+      );
       row = await read();
     }
     context.signal.throwIfAborted();
-    if (performance.now() - started > exchangeResultWait.pollMs) context.phase?.("resultWait", performance.now() - started);
+    if (performance.now() - started > exchangeResultWait.pollMs)
+      context.phase?.("resultWait", performance.now() - started);
     return waited;
   }
 }
@@ -1058,32 +2109,74 @@ export function bookletExchangeToolV2(deps: {
 function productionFacts(s: Scope): Obj {
   const p = s.production;
   return {
-    productionId: p._id, version: p.version, state: p.lifecycleState, checkpointVersion: p.checkpointVersion,
-    checkpoint: p.checkpoint ?? {}, fence: p.fenceCounter,
-    leaseHeld: !!p.mutationLease && p.mutationLease.expiresAt > new Date(), cancelled: s.job.cancelRequested,
-    index: p.subjects.map((subject) => ({ id: subject.id, artifacts: subject.artifacts.map((artifact) => ({ id: artifact.id })) })),
-    indexComplete: true, sources: [], work: [], assessments: [], corrections: [], usage: {},
+    productionId: p._id,
+    version: p.version,
+    state: p.lifecycleState,
+    checkpointVersion: p.checkpointVersion,
+    checkpoint: p.checkpoint ?? {},
+    fence: p.fenceCounter,
+    leaseHeld: !!p.mutationLease && p.mutationLease.expiresAt > new Date(),
+    cancelled: s.job.cancelRequested,
+    index: p.subjects.map((subject) => ({
+      id: subject.id,
+      artifacts: subject.artifacts.map((artifact) => ({ id: artifact.id })),
+    })),
+    indexComplete: true,
+    sources: [],
+    work: [],
+    assessments: [],
+    corrections: [],
+    usage: {},
   };
 }
 /** The next request after a dispatch: the child's result, under the reply's fence. */
 function childCarry(request: string, fence: number | null | undefined) {
-  return JSON.stringify({ childResult: { callId: String((safeJson(request) as Obj | undefined)?.callId ?? "") }, fence: fence ?? undefined });
+  return JSON.stringify({
+    childResult: {
+      callId: String((safeJson(request) as Obj | undefined)?.callId ?? ""),
+    },
+    fence: fence ?? undefined,
+  });
 }
 function stored(reply: ExchangeReply): Stored {
   return omit(reply, ["context", "model"]) as Stored;
 }
-function refuse(state: Obj, action: string, request: Obj, pending: Obj | null,
-  refusal: { rejected: string } | { appReason: string }) {
-  const { state: next, note } = consumeRefusal(state, action, request, pending ?? {}, refusal);
+function refuse(
+  state: Obj,
+  action: string,
+  request: Obj,
+  pending: Obj | null,
+  refusal: { rejected: string } | { appReason: string },
+) {
+  const { state: next, note } = consumeRefusal(
+    state,
+    action,
+    request,
+    pending ?? {},
+    refusal,
+  );
   return { state: next, refusal: { action, reason: note } };
 }
 /** What the guard sent for an action the app then refused: its action (`begin_work` for a
  * service), its request and its pending step, as revision 29's `consume` records them. */
-function guardPending(c: Obj, state: Obj, name: string, args: Obj, reason: string) {
+function guardPending(
+  c: Obj,
+  state: Obj,
+  name: string,
+  args: Obj,
+  reason: string,
+) {
   try {
-    const step = guardMain({ ...c, checkpoint: state }, { action: name, request_json: JSON.stringify(args), reason });
+    const step = guardMain(
+      { ...c, checkpoint: state },
+      { action: name, request_json: JSON.stringify(args), reason },
+    );
     if (["rejected", "pause", "wait"].includes(step.action)) return null;
-    return { action: step.action, request: step.request, pending: step.checkpoint.state.pending as Obj };
+    return {
+      action: step.action,
+      request: step.request,
+      pending: step.checkpoint.state.pending as Obj,
+    };
   } catch {
     return null;
   }
@@ -1093,11 +2186,17 @@ function answerOf(read: unknown): Obj | null {
   if (!isObj(read)) return null;
   if (read.type === "value" && isObj(read.value)) return read.value;
   if (read.type === "object" && Array.isArray(read.sections))
-    return Object.fromEntries(read.sections.filter((s: Obj) => isObj(s) && s.complete === true).map((s: Obj) => [s.key, s.value]));
+    return Object.fromEntries(
+      read.sections
+        .filter((s: Obj) => isObj(s) && s.complete === true)
+        .map((s: Obj) => [s.key, s.value]),
+    );
   return null;
 }
 function omit<T extends Obj>(value: T, keys: string[]) {
-  return Object.fromEntries(Object.entries(value).filter(([k]) => !keys.includes(k))) as T;
+  return Object.fromEntries(
+    Object.entries(value).filter(([k]) => !keys.includes(k)),
+  ) as T;
 }
 function isObj(v: unknown): v is Obj {
   return v !== null && typeof v === "object" && !Array.isArray(v);
