@@ -66,6 +66,10 @@ function jobDependencies(db: Db): AiWorkerDependencies {
     resumePaused: async (job) => hook(job)?.resumePaused?.(db, job),
     observeNode: async (job, node, session) =>
       hook(job)?.observeNode?.(db, job, node, session),
+    observesNode: (job, node) => {
+      const domain = hook(job);
+      return !!domain?.observeNode && (domain.observesNode?.(node) ?? true);
+    },
     checkSteps: async (job) =>
       (stepLimits && (await hook(job)?.checkSteps?.(db, job, stepLimits))) ??
       false,

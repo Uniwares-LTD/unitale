@@ -1819,6 +1819,17 @@ record, unchanged.
    - Acceptance: a fixture Run of 300 s with a reconnect snapshot of 700 events records
      its end within 2 s of `workflow_finished`; on staging, the end is recorded within
      5 s of Dify's `finished_at`.
+   - _Built, first part (2026-12-15, branch `task/64-end-delay`):_ while a stream follows
+     a known run, the adapter reads the run's detail every `streamTiming.statusCheckMs`
+     (5 s), whether or not events arrive. Once the detail shows the run ended, it reads
+     events still arriving for at most `endedDrainMs` (10 s) or until 2 s of silence,
+     then ends with that detail. A domain may now name the node executions it observes
+     (`observesNode`); booklet v2 observes only `decide`, `decide-strong` and the
+     `child-<service>` tool nodes, so every other node execution, live, replayed or in
+     the closing pass, costs no transaction. Usage events still reach the step limits.
+     _Not built yet:_ the per-attempt stream log and the cause test, removing the 120 s
+     total deadline, recording the end before the closing pass, and the acceptance
+     fixture and staging measurement.
 2. **Remove the bookkeeping calls: register Manager 0.4.0** (the planned stage 2). One
    exchange per step replaces four tool nodes and five code nodes, and one decision may
    carry several actions. Estimate: about 5–7 s saved per step.
@@ -2041,4 +2052,4 @@ field or index, so the model guide, its JSON example and both diagrams stand
 | Fix release (a, d, f, i, k, l) | Done, not yet released             | Branch `task/64-fix-release`                                                                                                    | Review, then a PR into `main` and a new promotion to `_staging`                                                                                                                             |
 | 5 Release, stage 1, stage 2    | Released; stage 1 halted at step 2 | Fix release #141 as `ff1c3fa`; promotion #142 as `2f029e7`; Release run 49294451224 (attempt 2, after 0007 was applied by hand) | Revision 29's Runs stop at `step_budget` and are recorded `failed`, as before this release; the owner chooses option A (go on) or B (fix the recording first). Evidence in `output/stage1/` |
 | 8 Acceptance and documentation | Not started                        | The [checkpoint](#8-acceptance-and-documentation-stage-3)                                                                       | After stage 2                                                                                                                                                                               |
-| 9 Remove, then slim            | Planned (owner, 2026-12-14)        | The [checkpoint](#9-remove-then-slim-owner-review-2026-12-14)                                                                   | Item 1 (end delay) first, app only; question 2 stays open for items 4 and 10                                                                                                                |
+| 9 Remove, then slim            | In progress: item 1, first part    | The [checkpoint](#9-remove-then-slim-owner-review-2026-12-14)                                                                   | Item 1 (end delay) first, app only; question 2 stays open for items 4 and 10                                                                                                                |

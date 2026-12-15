@@ -44,6 +44,9 @@ export interface DomainAdapter {
     session: ClientSession,
     // True when the node's outcome is recorded, so a later trace may skip it.
   ): Promise<boolean | void>;
+  // Whether observeNode can record anything for this node. A node it cannot is
+  // skipped without a transaction, live and in the closing trace (#64). Absent: all.
+  observesNode?(node: import("./ai/types").ProviderNodeObservation): boolean;
   // After the worker recorded a question's decision row and stored its form:
   // submits a reply the owner sent before the row existed (#64). Never throws.
   formStored?(db: Db, job: AiJob, decisionId: string): Promise<void>;

@@ -1015,6 +1015,108 @@ test("after the finish a reconnected stream stops reading once it is silent", as
   }
 });
 
+/** A stream that delivers its events, then a node event every few milliseconds forever. */
+function endless(signal: AbortSignal | null | undefined, ...events: unknown[]) {
+  const bytes = (event: unknown) =>
+    new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let count = 0;
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const event of events) controller.enqueue(bytes(event));
+        timer = setInterval(
+          () =>
+            controller.enqueue(
+              bytes(node("node_finished", `late-${(count++).toString()}`)),
+            ),
+          5,
+        );
+        signal?.addEventListener("abort", () => clearInterval(timer));
+      },
+      cancel() {
+        clearInterval(timer);
+      },
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+
+test("a stream that keeps delivering events after its run ended stops after the status check and drain", async () => {
+  const timing = { ...streamTiming };
+  Object.assign(streamTiming, {
+    reconnectIdleMs: 1000,
+    finishedIdleMs: 1000,
+    statusCheckMs: 50,
+    endedDrainMs: 100,
+  });
+  try {
+    for (const reconnect of [false, true]) {
+      let detailReads = 0;
+      const provider = createDifyWorkflow(
+        live,
+        live.bindings[0],
+        async (url, init) => {
+          if (String(url).includes("/events?") || String(url).endsWith("/run"))
+            return endless(init?.signal, started);
+          detailReads++;
+          return Response.json({ ...detail, status: "succeeded" });
+        },
+      );
+      const startedAt = performance.now();
+      const outcome = reconnect
+        ? await provider.stream!(runId, input.user, async () => undefined)
+        : await provider.start(input, async () => undefined);
+      const elapsed = performance.now() - startedAt;
+      assert.ok(elapsed < 900, `ended after ${elapsed.toFixed(0)} ms`);
+      assert.ok(detailReads >= 1);
+      assert.equal(outcome.kind, "ok");
+      if (outcome.kind === "ok")
+        assert.equal(outcome.value.status, "succeeded");
+    }
+  } finally {
+    Object.assign(streamTiming, timing);
+  }
+});
+
+test("a stream whose run still runs keeps reading past the status check", async () => {
+  const timing = { ...streamTiming };
+  Object.assign(streamTiming, { statusCheckMs: 20, endedDrainMs: 20 });
+  try {
+    let detailReads = 0;
+    const provider = createDifyWorkflow(live, live.bindings[0], async (url) => {
+      if (String(url).endsWith("/run")) {
+        const bytes = (event: unknown) =>
+          new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(bytes(started));
+              setTimeout(() => {
+                controller.enqueue(
+                  bytes(envelope("workflow_finished", detail)),
+                );
+                controller.close();
+              }, 150);
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      detailReads++;
+      return Response.json({ ...detail, status: "running" });
+    });
+    const observed: ProviderEvent[] = [];
+    const outcome = await provider.start(input, collect(observed));
+    assert.ok(detailReads >= 2);
+    assert.equal(outcome.kind, "ok");
+    if (outcome.kind === "ok") assert.equal(outcome.value.status, "succeeded");
+    assert.ok(observed.some((event) => event.type === "execution"));
+  } finally {
+    Object.assign(streamTiming, timing);
+  }
+});
+
 test("a pause that names no form is new only after a new question in the same stream", async () => {
   const bare = envelope("workflow_paused", {});
   const details = { count: 0 };
@@ -1095,8 +1197,5 @@ test("a specialist node's start reaches the worker with Dify's start time (#64, 
   // Inputs never enter the observation.
   assert.equal(JSON.stringify(starts[0]).includes("private"), false);
   // The stage events are unchanged.
-  assert.equal(
-    observed.filter((event) => event.type === "stage").length,
-    3,
-  );
+  assert.equal(observed.filter((event) => event.type === "stage").length, 3);
 });
