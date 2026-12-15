@@ -842,8 +842,8 @@ imported.
   decision after the answer reads it (the Manager runs `human` → `model` → `decide` with no
   exchange between). It is sized before its commit with that context, read before the
   transaction, plus the question and a 1 KiB margin: one over the limit rolls back, and no
-  question shows that cannot be answered. The estimate does not see revisions that earlier
-  actions of the same decision save; such a decision can still pause after its commit.
+  question shows that cannot be answered. When the same decision also saves, the transaction
+  reads the current revisions again, which it sees with its own saves, and adds what they grew.
 - **Repeat safety:** one receipt per exchange, keyed on the Run and the sent fence (or
   `first`). A resend replays the stored reply, except its `context`, `model`, `carry` and
   `result`, which are read again from the booklet as it is now. A different body under that key pauses.
