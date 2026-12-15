@@ -19,7 +19,10 @@ import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { bookDocumentSchema } from "../../src/lib/server/booklets/documents";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
-import { createCreditIndexes, grantCredits } from "../../src/lib/server/store/credits";
+import {
+  createCreditIndexes,
+  grantCredits,
+} from "../../src/lib/server/store/credits";
 import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
 import { checkBookletSteps } from "../../src/lib/server/booklets/step-limits";
@@ -45,31 +48,77 @@ test("booklet exchange", async (t) => {
   });
   const oldEnv = { ...process.env };
   Object.assign(process.env, {
-    APP_ENV: "local", APP_ORIGIN: "http://localhost:3000", AUTH_MODE: "emulator",
-    MONGODB_URI: mongo.getUri(), MONGODB_DATABASE: "booklet_exchange_test",
+    APP_ENV: "local",
+    APP_ORIGIN: "http://localhost:3000",
+    AUTH_MODE: "emulator",
+    MONGODB_URI: mongo.getUri(),
+    MONGODB_DATABASE: "booklet_exchange_test",
   });
   // The handler authorizes on the shared client; count its commands too.
-  const client = new MongoClient(mongo.getUri(), { maxPoolSize: 10, monitorCommands: true });
+  const client = new MongoClient(mongo.getUri(), {
+    maxPoolSize: 10,
+    monitorCommands: true,
+  });
   (globalThis as any).unibaseMongo = { uri: mongo.getUri(), client };
-  t.mock.method(adminAuth(), "getUser", async () => ({ disabled: false, emailVerified: true, tokensValidAfterTime: "1970-01-01" }));
+  t.mock.method(adminAuth(), "getUser", async () => ({
+    disabled: false,
+    emailVerified: true,
+    tokensValidAfterTime: "1970-01-01",
+  }));
   t.mock.method(globalThis, "fetch", async () => {
     throw new Error("Unexpected network request");
   });
   const db = database();
-  const config = parseMcpConfig({
-    MCP_ENABLED: "true", MCP_TOKEN_FIXTURE: serviceToken,
-    MCP_CLIENTS_JSON: JSON.stringify([{ id: "fixture", tokenEnv: "MCP_TOKEN_FIXTURE",
-      permissions: ["extension:booklets:read", "extension:booklets:write"] }]),
-  }, "http://localhost:3000");
-  const limits = mcpLimitsSchema.parse({ requestBytes: 2 * 1024 * 1024, toolResultBytes: 512 * 1024, responseBytes: 2 * 1024 * 1024 });
-  const call = async (name: string, request: unknown, token = runToken, callLimits = limits, extra: Record<string, string> = {}) => {
-    const response = await handleMcp(new Request("http://localhost:3000/api/mcp", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${serviceToken}`, "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
-        name, arguments: { runContext: token, request: JSON.stringify(request), ...extra } } }),
-    }), { config, appName: "Fixture", log() {}, limits: callLimits });
+  const config = parseMcpConfig(
+    {
+      MCP_ENABLED: "true",
+      MCP_TOKEN_FIXTURE: serviceToken,
+      MCP_CLIENTS_JSON: JSON.stringify([
+        {
+          id: "fixture",
+          tokenEnv: "MCP_TOKEN_FIXTURE",
+          permissions: ["extension:booklets:read", "extension:booklets:write"],
+        },
+      ]),
+    },
+    "http://localhost:3000",
+  );
+  const limits = mcpLimitsSchema.parse({
+    requestBytes: 2 * 1024 * 1024,
+    toolResultBytes: 512 * 1024,
+    responseBytes: 2 * 1024 * 1024,
+  });
+  const call = async (
+    name: string,
+    request: unknown,
+    token = runToken,
+    callLimits = limits,
+    extra: Record<string, string> = {},
+  ) => {
+    const response = await handleMcp(
+      new Request("http://localhost:3000/api/mcp", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${serviceToken}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name,
+            arguments: {
+              runContext: token,
+              request: JSON.stringify(request),
+              ...extra,
+            },
+          },
+        }),
+      }),
+      { config, appName: "Fixture", log() {}, limits: callLimits },
+    );
     assert.equal(response.status, 200);
     return (await response.json()).result;
   };
@@ -79,1167 +128,3672 @@ test("booklet exchange", async (t) => {
     const result = await call("booklet_exchange_v2", request);
     assert.notEqual(result.isError, true, JSON.stringify(result));
     const context = Buffer.byteLength(result.structuredContent.context ?? "");
-    sizes.reply = Math.max(sizes.reply, Buffer.byteLength(JSON.stringify(result.structuredContent)));
+    sizes.reply = Math.max(
+      sizes.reply,
+      Buffer.byteLength(JSON.stringify(result.structuredContent)),
+    );
     if (context > sizes.context) {
       sizes.context = context;
-      sizes.escaped = Buffer.byteLength(JSON.stringify(result.structuredContent.context)) / context;
+      sizes.escaped =
+        Buffer.byteLength(JSON.stringify(result.structuredContent.context)) /
+        context;
     }
     return result.structuredContent;
   };
-  const production = () => db.collection("bookletProductions").findOne({ _id: "production" as never }) as Promise<any>;
+  const production = () =>
+    db
+      .collection("bookletProductions")
+      .findOne({ _id: "production" as never }) as Promise<any>;
   const fenceNow = async () => (await production()).fenceCounter as number;
   // The worker records each child's output; the exchange reads it by call id.
-  const observe = async (nodeId: string, executionId: string, result: unknown) => {
+  const observe = async (
+    nodeId: string,
+    executionId: string,
+    result: unknown,
+  ) => {
     const job = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run" }))!;
     const session = client.startSession();
     try {
-      await session.withTransaction(async () => observeBookletNodeV2(db, job, {
-        runId: job.runId!, id: executionId, nodeId, nodeType: "tool", status: "succeeded",
-        retryIndex: null, iterationId: null, loopId: null, outputs: { json: [{ result: JSON.stringify(result) }] },
-        outputsTruncated: false, error: null, executionMetadata: null,
-      }, session));
-    } finally { await session.endSession(); }
+      await session.withTransaction(async () =>
+        observeBookletNodeV2(
+          db,
+          job,
+          {
+            runId: job.runId!,
+            id: executionId,
+            nodeId,
+            nodeType: "tool",
+            status: "succeeded",
+            retryIndex: null,
+            iterationId: null,
+            loopId: null,
+            outputs: { json: [{ result: JSON.stringify(result) }] },
+            outputsTruncated: false,
+            error: null,
+            executionMetadata: null,
+          },
+          session,
+        ),
+      );
+    } finally {
+      await session.endSession();
+    }
   };
   const write = (callId: string, final: boolean) => ({
-    action: "service", final, contractVersion: 2, invocationId: "invocation-" + callId, callId,
-    service: "manuscript", operation: "write", intent: "create",
-    items: [{ itemId: "item-1", targetId: "book-subject", input: { instruction: "Write the story." } }],
-    sources: [], references: [], constraints: {}, registration: { targets: ["story"] },
+    action: "service",
+    final,
+    contractVersion: 2,
+    invocationId: "invocation-" + callId,
+    callId,
+    service: "manuscript",
+    operation: "write",
+    intent: "create",
+    items: [
+      {
+        itemId: "item-1",
+        targetId: "book-subject",
+        input: { instruction: "Write the story." },
+      },
+    ],
+    sources: [],
+    references: [],
+    constraints: {},
+    registration: { targets: ["story"] },
   });
-  const story = (request: string, text: string) => pack("manuscript", request, { items: [{
-    itemId: "item-1", status: "succeeded", proposals: [{ subjectId: "book-subject", kind: "manuscript",
-      content: { units: [{ id: "u", texts: [{ id: "t", kind: "narration", text }] }] } }] }] });
-  const verdict = (request: string, disposition: "pass" | "repair" | "inconclusive") => pack("quality-reviewer", request, { items: [{
-    itemId: JSON.parse(request).items[0].itemId, status: "succeeded", proposals: [{ kind: "assessment", subjectId: "story",
-      content: { coverage: { targetIds: ["story"], referencePositions: [] }, disposition,
-        findings: disposition === "repair" ? [{ id: "finding-1", classification: "confirmed", criterion: "names",
-          targetId: "story", expected: "One name", observed: "Two names" }] : [],
-        limitations: disposition === "inconclusive" ? ["The ending was unreadable."] : [] } }] }] });
-  const brief = (reply: any) => JSON.stringify({ ...reply, context: undefined });
+  const story = (request: string, text: string) =>
+    pack("manuscript", request, {
+      items: [
+        {
+          itemId: "item-1",
+          status: "succeeded",
+          proposals: [
+            {
+              subjectId: "book-subject",
+              kind: "manuscript",
+              content: {
+                units: [
+                  { id: "u", texts: [{ id: "t", kind: "narration", text }] },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+  const verdict = (
+    request: string,
+    disposition: "pass" | "repair" | "inconclusive",
+  ) =>
+    pack("quality-reviewer", request, {
+      items: [
+        {
+          itemId: JSON.parse(request).items[0].itemId,
+          status: "succeeded",
+          proposals: [
+            {
+              kind: "assessment",
+              subjectId: "story",
+              content: {
+                coverage: { targetIds: ["story"], referencePositions: [] },
+                disposition,
+                findings:
+                  disposition === "repair"
+                    ? [
+                        {
+                          id: "finding-1",
+                          classification: "confirmed",
+                          criterion: "names",
+                          targetId: "story",
+                          expected: "One name",
+                          observed: "Two names",
+                        },
+                      ]
+                    : [],
+                limitations:
+                  disposition === "inconclusive"
+                    ? ["The ending was unreadable."]
+                    : [],
+              },
+            },
+          ],
+        },
+      ],
+    });
+  const brief = (reply: any) =>
+    JSON.stringify({ ...reply, context: undefined });
   const readbacks: string[] = [];
-  t.mock.method(exchangeResultWait, "readback", async (_db: unknown, _actor: unknown, _id: string, callId: string) => {
-    readbacks.push(callId);
-  });
+  t.mock.method(
+    exchangeResultWait,
+    "readback",
+    async (_db: unknown, _actor: unknown, _id: string, callId: string) => {
+      readbacks.push(callId);
+    },
+  );
 
   try {
     await createCreditIndexes(db);
     await bookletsServerExtension.indexes!(db);
-    await grantCredits(db, "owner", "fixture", { amount: 100, source: "purchase", reference: "fixture" });
-    await db.collection("bookletSettings").insertOne({ _id: "ai-modes" as never, text: "real", image: "real", updatedAt: new Date() });
+    await grantCredits(db, "owner", "fixture", {
+      amount: 100,
+      source: "purchase",
+      reference: "fixture",
+    });
+    await db.collection("bookletSettings").insertOne({
+      _id: "ai-modes" as never,
+      text: "real",
+      image: "real",
+      updatedAt: new Date(),
+    });
     // The fast decide node, as the checkpoint 3 tests expect; a test below covers the strong one.
-    await db.collection("bookletSettings").insertOne({ _id: "manager-model" as never, value: "fast", updatedAt: new Date() });
+    await db.collection("bookletSettings").insertOne({
+      _id: "manager-model" as never,
+      value: "fast",
+      updatedAt: new Date(),
+    });
     const source = example.collections.bookletProductions[0];
     const now = new Date();
-    await db.collection("bookletBooks").insertOne(bookDocumentSchema.parse({
-      ...example.collections.bookletBooks[0], _id: "book", ownerId: "owner", currentProductionId: "production",
-      createdAt: now, updatedAt: now,
-    }) as never);
+    await db.collection("bookletBooks").insertOne(
+      bookDocumentSchema.parse({
+        ...example.collections.bookletBooks[0],
+        _id: "book",
+        ownerId: "owner",
+        currentProductionId: "production",
+        createdAt: now,
+        updatedAt: now,
+      }) as never,
+    );
     const p = productionV2Schema.parse({
-      ...source, _id: "production", ownerId: "owner", bookletId: "book", orderId: "order", documentVersion: 2,
-      lifecycleState: "in-progress", revisionChargeId: null, stageLocks: { story: null, style: null, references: null },
-      version: 1, fenceCounter: 0, mutationLease: null, expiresAt: null, creationHash: fingerprint("exchange-fixture"),
-      checkpointVersion: 0, checkpoint: null, retryPolicy: { paidLlm: 2, paidImage: 0, nonPaid: 3 },
-      createdAt: now, updatedAt: now,
-      creativeConfigSnapshot: { ...source.creativeConfigSnapshot, maxCharacters: 4, maxLocations: 4, canvas: { width: 8, height: 8, mime: "image/png" } },
-      subjects: [{ id: "book-subject", kind: "book", label: "Book", pageRole: null,
-        artifacts: [{ id: "story", kind: "manuscript", currentRevisionId: null, acceptedRevisionId: null }] }],
+      ...source,
+      _id: "production",
+      ownerId: "owner",
+      bookletId: "book",
+      orderId: "order",
+      documentVersion: 2,
+      lifecycleState: "in-progress",
+      revisionChargeId: null,
+      stageLocks: { story: null, style: null, references: null },
+      version: 1,
+      fenceCounter: 0,
+      mutationLease: null,
+      expiresAt: null,
+      creationHash: fingerprint("exchange-fixture"),
+      checkpointVersion: 0,
+      checkpoint: null,
+      retryPolicy: { paidLlm: 2, paidImage: 0, nonPaid: 3 },
+      createdAt: now,
+      updatedAt: now,
+      creativeConfigSnapshot: {
+        ...source.creativeConfigSnapshot,
+        maxCharacters: 4,
+        maxLocations: 4,
+        canvas: { width: 8, height: 8, mime: "image/png" },
+      },
+      subjects: [
+        {
+          id: "book-subject",
+          kind: "book",
+          label: "Book",
+          pageRole: null,
+          artifacts: [
+            {
+              id: "story",
+              kind: "manuscript",
+              currentRevisionId: null,
+              acceptedRevisionId: null,
+            },
+          ],
+        },
+      ],
     });
     await db.collection("bookletProductions").insertOne(p as never);
     await db.collection("consumptionOrders").insertOne({
-      _id: "order" as never, activeWorkflow: "flow",
-      value: { schemaVersion: 1, id: "order", ownerId: "owner", targetId: "production", idempotencyKey: "order",
-        inputHash: "a".repeat(64), state: "started", chargedCredits: 50, refundedCredits: 0, chargeLedgerId: "ledger",
-        startedAt: now.toISOString(), expiresAt: null, createdAt: now.toISOString(),
-        terms: { identity: { id: p.creativeConfigSnapshot.id, revision: p.creativeConfigSnapshot.revision, schemaVersion: 1 },
-          productType: "booklet", productSchemaVersion: 1, credits: 50, allowances: [], entitlementDays: null } },
+      _id: "order" as never,
+      activeWorkflow: "flow",
+      value: {
+        schemaVersion: 1,
+        id: "order",
+        ownerId: "owner",
+        targetId: "production",
+        idempotencyKey: "order",
+        inputHash: "a".repeat(64),
+        state: "started",
+        chargedCredits: 50,
+        refundedCredits: 0,
+        chargeLedgerId: "ledger",
+        startedAt: now.toISOString(),
+        expiresAt: null,
+        createdAt: now.toISOString(),
+        terms: {
+          identity: {
+            id: p.creativeConfigSnapshot.id,
+            revision: p.creativeConfigSnapshot.revision,
+            schemaVersion: 1,
+          },
+          productType: "booklet",
+          productSchemaVersion: 1,
+          credits: 50,
+          allowances: [],
+          entitlementDays: null,
+        },
+      },
     });
-    await db.collection("consumptionWorkflows").insertOne({ _id: "flow" as never, orderId: "order", uid: "owner", state: "active", jobId: "run" });
+    await db.collection("consumptionWorkflows").insertOne({
+      _id: "flow" as never,
+      orderId: "order",
+      uid: "owner",
+      state: "active",
+      jobId: "run",
+    });
     const managerWorkflowId = randomUUID();
     await db.collection("aiJobs").insertOne({
-      _id: "run" as never, uid: "owner", authTime: 1, status: "running", cancelRequested: false, runId: "native-run",
-      execution: { status: "running", workflowId: managerWorkflowId }, consumption: { orderId: "order", workflowId: "flow" },
-      run: { logicalId: "logical", configurationRevision: 1,
-        orchestrator: { id: "booklet-v2", responseMode: "raw-v1", workflowId: managerWorkflowId },
-        target: { adapter: "booklet", version: "2", kind: "booklet-production", id: "production" } },
+      _id: "run" as never,
+      uid: "owner",
+      authTime: 1,
+      status: "running",
+      cancelRequested: false,
+      runId: "native-run",
+      execution: { status: "running", workflowId: managerWorkflowId },
+      consumption: { orderId: "order", workflowId: "flow" },
+      run: {
+        logicalId: "logical",
+        configurationRevision: 1,
+        orchestrator: {
+          id: "booklet-v2",
+          responseMode: "raw-v1",
+          workflowId: managerWorkflowId,
+        },
+        target: {
+          adapter: "booklet",
+          version: "2",
+          kind: "booklet-production",
+          id: "production",
+        },
+      },
     });
     await db.collection("runCapabilities").insertOne({
-      _id: sha(runToken) as never, uid: "owner", jobId: "run", clientId: "fixture",
-      operations: bookletMcpToolsV2.map((tool) => tool.name), expiresAt: new Date(Date.now() + 300000),
+      _id: sha(runToken) as never,
+      uid: "owner",
+      jobId: "run",
+      clientId: "fixture",
+      operations: bookletMcpToolsV2.map((tool) => tool.name),
+      expiresAt: new Date(Date.now() + 300000),
     });
     const configured = suiteFixture(managerWorkflowId);
     await db.collection("bookletWorkflowPolicies").insertOne({
-      profileId: p.creativeConfigSnapshot.executionProfileId, profileRevision: p.creativeConfigSnapshot.executionProfileRevision,
-      orchestratorId: "booklet-v2", configurationRevision: 1, suite: configured.suite, managerGraph: configured.graph,
-      reviewer: { id: "review-policy", revision: 1, publicationId: configured.suite.children["quality-reviewer"].workflowId },
+      profileId: p.creativeConfigSnapshot.executionProfileId,
+      profileRevision: p.creativeConfigSnapshot.executionProfileRevision,
+      orchestratorId: "booklet-v2",
+      configurationRevision: 1,
+      suite: configured.suite,
+      managerGraph: configured.graph,
+      reviewer: {
+        id: "review-policy",
+        revision: 1,
+        publicationId: configured.suite.children["quality-reviewer"].workflowId,
+      },
     });
     clearWorkerAccountCache();
 
-    await t.test("a Run's first exchange carries no decision and returns the context", async () => {
-      const reply = await exchange({});
-      assert.equal(reply.next, "decide");
-      assert.equal(reply.model, "fast");
-      assert.equal(reply.fence, 1);
-      const context = JSON.parse(reply.context);
-      assert.equal(context.productionId, "production");
-      assert.equal(context.fence, 1);
-      // A resend returns the stored reply and runs nothing again.
-      const again = await exchange({});
-      assert.equal(again.fence, 1);
-      assert.equal((await production()).fenceCounter, 1);
-    });
-
-    await t.test("a three-action exchange's round trips stay at most 34 (the plan's 20 missed) and its median under 0.3 s", async () => {
-      const commands: string[] = [];
-      const times: number[] = [];
-      const started = (event: CommandStartedEvent) => {
-        // The page signal is written after the reply (2b); it is not part of the call.
-        if (event.command.update === "bookletSignals") return;
-        const collection = event.command[event.commandName];
-        commands.push(event.commandName + (typeof collection === "string" ? " " + collection : ""));
-      };
-      let fence = (await production()).fenceCounter;
-      for (let i = 0; i < 21; i++) {
-        const decision = { reason: "Index three characters.", actions: [0, 1, 2].map((n) => ({ action: "index",
-          subjects: [{ id: `character-${i}-${n}`, kind: "character", label: `Character ${i}-${n}`, pageRole: null }], artifacts: [] })) };
-        // Each run indexes three new characters; put the subjects back so capacity holds.
-        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { subjects: p.subjects } });
-        if (i === 20) client.on("commandStarted", started);
-        const begun = performance.now();
-        const reply = await exchange({ decision, fence });
-        times.push(performance.now() - begun);
-        if (i === 20) client.off("commandStarted", started);
-        assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
-        assert.deepEqual(reply.outcomes.map((o: any) => o.status), ["ok", "ok", "ok"], JSON.stringify({ ...reply, context: undefined }));
-        fence = reply.fence;
-      }
-      const median = [...times.slice(1)].sort((a, b) => a - b)[10];
-      t.diagnostic("commands: " + commands.length + "; median ms: " + median.toFixed(1));
-      t.diagnostic(commands.join(", "));
-      // The plan asks for at most 20. Its "If a figure misses" table: move reads before the
-      // transaction and drop those the actions do not need (done), and halt only above
-      // 0.8 s. What remains is the Run authorization (3), the wallet transaction that makes
-      // a racing suspension conflict (8), the scope reads (5), the receipt and record
-      // writes (6), the next decision's context (11) and the Manager-model setting (1,
-      // checkpoint 4). This ceiling keeps it from growing.
-      assert.ok(commands.length <= 34, commands.length + " commands: " + commands.join(", "));
-      assert.ok(median < 300, "median " + median);
-    });
-    await t.test("a final result is saved, reviewed and accepted without another decision (Fake)", async () => {
-      await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "fake", image: "fake" } });
-      try {
-        const fence = (await production()).fenceCounter;
-        const reply = await exchange({ fence, decision: { reason: "Write the story.", actions: [{
-          action: "service", final: true, contractVersion: 2, invocationId: "invocation-story", callId: "call-story",
-          service: "manuscript", operation: "write", intent: "create",
-          items: [{ itemId: "item-1", targetId: "book-subject", input: { instruction: "Write the story." } }],
-          sources: [], references: [], constraints: {}, registration: { targets: ["story"] },
-        }] } });
-        t.diagnostic(JSON.stringify(reply.outcomes.map((o: any) => o.action + ":" + o.status)));
-        assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
+    await t.test(
+      "a Run's first exchange carries no decision and returns the context",
+      async () => {
+        const reply = await exchange({});
         assert.equal(reply.next, "decide");
-        assert.deepEqual(reply.outcomes.map((o: any) => o.action), ["service", "chain:save_revision",
-          "chain:quality-reviewer", "chain:record_assessment", "chain:record_acceptance"]);
+        assert.equal(reply.model, "fast");
+        assert.equal(reply.fence, 1);
+        const context = JSON.parse(reply.context);
+        assert.equal(context.productionId, "production");
+        assert.equal(context.fence, 1);
+        // A resend returns the stored reply and runs nothing again.
+        const again = await exchange({});
+        assert.equal(again.fence, 1);
+        assert.equal((await production()).fenceCounter, 1);
+      },
+    );
+
+    await t.test(
+      "a three-action exchange's round trips stay at most 34 (the plan's 20 missed) and its median under 0.3 s",
+      async () => {
+        const commands: string[] = [];
+        const times: number[] = [];
+        const started = (event: CommandStartedEvent) => {
+          // The page signal is written after the reply (2b); it is not part of the call.
+          if (event.command.update === "bookletSignals") return;
+          const collection = event.command[event.commandName];
+          commands.push(
+            event.commandName +
+              (typeof collection === "string" ? " " + collection : ""),
+          );
+        };
+        let fence = (await production()).fenceCounter;
+        for (let i = 0; i < 21; i++) {
+          const decision = {
+            reason: "Index three characters.",
+            actions: [0, 1, 2].map((n) => ({
+              action: "index",
+              subjects: [
+                {
+                  id: `character-${i}-${n}`,
+                  kind: "character",
+                  label: `Character ${i}-${n}`,
+                  pageRole: null,
+                },
+              ],
+              artifacts: [],
+            })),
+          };
+          // Each run indexes three new characters; put the subjects back so capacity holds.
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { subjects: p.subjects } },
+            );
+          if (i === 20) client.on("commandStarted", started);
+          const begun = performance.now();
+          const reply = await exchange({ decision, fence });
+          times.push(performance.now() - begun);
+          if (i === 20) client.off("commandStarted", started);
+          assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
+          assert.deepEqual(
+            reply.outcomes.map((o: any) => o.status),
+            ["ok", "ok", "ok"],
+            JSON.stringify({ ...reply, context: undefined }),
+          );
+          fence = reply.fence;
+        }
+        const median = [...times.slice(1)].sort((a, b) => a - b)[10];
+        t.diagnostic(
+          "commands: " + commands.length + "; median ms: " + median.toFixed(1),
+        );
+        t.diagnostic(commands.join(", "));
+        // The plan asks for at most 20. Its "If a figure misses" table: move reads before the
+        // transaction and drop those the actions do not need (done), and halt only above
+        // 0.8 s. What remains is the Run authorization (3), the wallet transaction that makes
+        // a racing suspension conflict (8), the scope reads (5), the receipt and record
+        // writes (6), the next decision's context (11) and the Manager-model setting (1,
+        // checkpoint 4). This ceiling keeps it from growing.
+        assert.ok(
+          commands.length <= 34,
+          commands.length + " commands: " + commands.join(", "),
+        );
+        assert.ok(median < 300, "median " + median);
+      },
+    );
+    await t.test(
+      "a final result is saved, reviewed and accepted without another decision (Fake)",
+      async () => {
+        await db
+          .collection("bookletSettings")
+          .updateOne(
+            { _id: "ai-modes" as never },
+            { $set: { text: "fake", image: "fake" } },
+          );
+        try {
+          const fence = (await production()).fenceCounter;
+          const reply = await exchange({
+            fence,
+            decision: {
+              reason: "Write the story.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  contractVersion: 2,
+                  invocationId: "invocation-story",
+                  callId: "call-story",
+                  service: "manuscript",
+                  operation: "write",
+                  intent: "create",
+                  items: [
+                    {
+                      itemId: "item-1",
+                      targetId: "book-subject",
+                      input: { instruction: "Write the story." },
+                    },
+                  ],
+                  sources: [],
+                  references: [],
+                  constraints: {},
+                  registration: { targets: ["story"] },
+                },
+              ],
+            },
+          });
+          t.diagnostic(
+            JSON.stringify(
+              reply.outcomes.map((o: any) => o.action + ":" + o.status),
+            ),
+          );
+          assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
+          assert.equal(reply.next, "decide");
+          assert.deepEqual(
+            reply.outcomes.map((o: any) => o.action),
+            [
+              "service",
+              "chain:save_revision",
+              "chain:quality-reviewer",
+              "chain:record_assessment",
+              "chain:record_acceptance",
+            ],
+          );
+          const story = (await production()).subjects[0].artifacts[0];
+          assert.ok(story.currentRevisionId);
+          assert.equal(story.acceptedRevisionId, story.currentRevisionId);
+          const context = JSON.parse(reply.context);
+          assert.equal(context.checkpoint.lastAction, "record_acceptance");
+        } finally {
+          await db
+            .collection("bookletSettings")
+            .updateOne(
+              { _id: "ai-modes" as never },
+              { $set: { text: "real", image: "real" } },
+            );
+        }
+      },
+    );
+    await t.test(
+      "a real child result is saved, reviewed by a dispatched reviewer and accepted",
+      async () => {
+        // A fresh story: the Fake test above already wrote one for the same target.
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production" });
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { subjects: p.subjects } },
+          );
+        const sent = await exchange({
+          fence: (await production()).fenceCounter,
+          decision: {
+            reason: "Write the story.",
+            actions: [
+              {
+                action: "service",
+                final: true,
+                contractVersion: 2,
+                invocationId: "invocation-real",
+                callId: "call-real",
+                service: "manuscript",
+                operation: "write",
+                intent: "create",
+                items: [
+                  {
+                    itemId: "item-1",
+                    targetId: "book-subject",
+                    input: { instruction: "Write the story." },
+                  },
+                ],
+                sources: [],
+                references: [],
+                constraints: {},
+                registration: { targets: ["story"] },
+              },
+            ],
+          },
+        });
+        assert.equal(
+          sent.next,
+          "child:manuscript",
+          JSON.stringify({ ...sent, context: undefined }),
+        );
+        assert.equal(JSON.parse(sent.request).callId, "call-real");
+        await observe(
+          "child-manuscript",
+          "manuscript-execution",
+          pack("manuscript", sent.request, {
+            items: [
+              {
+                itemId: "item-1",
+                status: "succeeded",
+                proposals: [
+                  {
+                    subjectId: "book-subject",
+                    kind: "manuscript",
+                    content: {
+                      units: [
+                        {
+                          id: "u",
+                          texts: [
+                            { id: "t", kind: "narration", text: "Real story" },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+        // A result already recorded: the production read before the transaction is reused for
+        // its facts; the transaction reads it once more (#64).
+        const reads: string[] = [];
+        const counted = (event: CommandStartedEvent) => {
+          if (
+            event.commandName === "find" &&
+            event.command.find === "bookletProductions"
+          )
+            reads.push(event.requestId.toString());
+        };
+        client.on("commandStarted", counted);
+        const reviewing = await exchange({
+          fence: sent.fence,
+          childResult: { callId: "call-real" },
+        });
+        client.off("commandStarted", counted);
+        assert.equal(reads.length, 2, "production reads");
+        t.diagnostic(
+          JSON.stringify(
+            reviewing.outcomes.map((o: any) => o.action + ":" + o.status),
+          ),
+        );
+        assert.equal(
+          reviewing.next,
+          "child:quality-reviewer",
+          JSON.stringify({ ...reviewing, context: undefined }),
+        );
+        const review = JSON.parse(reviewing.request);
         const story = (await production()).subjects[0].artifacts[0];
         assert.ok(story.currentRevisionId);
-        assert.equal(story.acceptedRevisionId, story.currentRevisionId);
-        const context = JSON.parse(reply.context);
-        assert.equal(context.checkpoint.lastAction, "record_acceptance");
-      } finally {
-        await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
-      }
-    });
-    await t.test("a real child result is saved, reviewed by a dispatched reviewer and accepted", async () => {
-      // A fresh story: the Fake test above already wrote one for the same target.
-      await db.collection("bookletWork").deleteMany({ productionId: "production" });
-      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { subjects: p.subjects } });
-      const sent = await exchange({ fence: (await production()).fenceCounter, decision: { reason: "Write the story.", actions: [{
-        action: "service", final: true, contractVersion: 2, invocationId: "invocation-real", callId: "call-real",
-        service: "manuscript", operation: "write", intent: "create",
-        items: [{ itemId: "item-1", targetId: "book-subject", input: { instruction: "Write the story." } }],
-        sources: [], references: [], constraints: {}, registration: { targets: ["story"] },
-      }] } });
-      assert.equal(sent.next, "child:manuscript", JSON.stringify({ ...sent, context: undefined }));
-      assert.equal(JSON.parse(sent.request).callId, "call-real");
-      await observe("child-manuscript", "manuscript-execution", pack("manuscript", sent.request, { items: [{
-        itemId: "item-1", status: "succeeded", proposals: [{ subjectId: "book-subject", kind: "manuscript",
-          content: { units: [{ id: "u", texts: [{ id: "t", kind: "narration", text: "Real story" }] }] } }] }] }));
-      // A result already recorded: the production read before the transaction is reused for
-      // its facts; the transaction reads it once more (#64).
-      const reads: string[] = [];
-      const counted = (event: CommandStartedEvent) => {
-        if (event.commandName === "find" && event.command.find === "bookletProductions")
-          reads.push(event.requestId.toString());
-      };
-      client.on("commandStarted", counted);
-      const reviewing = await exchange({ fence: sent.fence, childResult: { callId: "call-real" } });
-      client.off("commandStarted", counted);
-      assert.equal(reads.length, 2, "production reads");
-      t.diagnostic(JSON.stringify(reviewing.outcomes.map((o: any) => o.action + ":" + o.status)));
-      assert.equal(reviewing.next, "child:quality-reviewer", JSON.stringify({ ...reviewing, context: undefined }));
-      const review = JSON.parse(reviewing.request);
-      const story = (await production()).subjects[0].artifacts[0];
-      assert.ok(story.currentRevisionId);
-      assert.equal(story.acceptedRevisionId, null);
-      await observe("child-quality-reviewer", "review-execution", pack("quality-reviewer", reviewing.request, { items: [{
-        itemId: review.items[0].itemId, status: "succeeded", proposals: [{ kind: "assessment", subjectId: "story",
-          content: { coverage: { targetIds: ["story"], referencePositions: [] }, disposition: "pass", findings: [], limitations: [] } }] }] }));
-      const accepted = await exchange({ fence: reviewing.fence, childResult: { callId: review.callId } });
-      t.diagnostic(JSON.stringify(accepted.outcomes));
-      assert.equal(accepted.next, "decide", JSON.stringify({ ...accepted, context: undefined }));
-      const after = (await production()).subjects[0].artifacts[0];
-      assert.equal(after.acceptedRevisionId, story.currentRevisionId);
-      // Both results came from the worker's observation: no provider readback.
-      assert.deepEqual(readbacks, []);
-    });
-    await t.test("a result still missing is read back from the provider, then the Manager decides", async () => {
-      const saved = { ...exchangeResultWait };
-      Object.assign(exchangeResultWait, { ms: 900, pollMs: 50, readbackAfterMs: 100, secondReadbackAfterMs: 400 });
-      try {
-        await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
-        const sent = await exchange({ fence: await fenceNow(), decision: { reason: "Write.", actions: [write("call-slow", true)] } });
-        assert.equal(sent.next, "child:manuscript", brief(sent));
-        const back = await exchange({ fence: sent.fence, childResult: { callId: "call-slow" } });
-        assert.equal(back.next, "decide", brief(back));
-        assert.equal(back.outcomes[0].result.resultAvailable, false);
-        assert.deepEqual(readbacks, ["call-slow", "call-slow"]);
-      } finally {
-        Object.assign(exchangeResultWait, saved);
-        readbacks.length = 0;
-      }
-    });
-    await t.test("a non-final result goes back to the Manager, and a dispatch is authorized once per call id", async () => {
-      await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
-      const request = { fence: await fenceNow(), decision: { reason: "Draft the story.", actions: [write("call-draft", false)] } };
-      const sent = await exchange(request);
-      assert.equal(sent.next, "child:manuscript", brief(sent));
-      const dispatched = await db.collection("bookletWork").findOne({ callId: "call-draft" });
-      assert.equal(dispatched!.status, "dispatching");
-      // A resend replays the stored reply; nothing is authorized again.
-      assert.deepEqual(await exchange(request), sent);
-      assert.deepEqual(await db.collection("bookletWork").findOne({ callId: "call-draft" }), dispatched);
-      await observe("child-manuscript", "draft-execution", story(sent.request, "A draft"));
-      const before = (await production()).subjects[0].artifacts[0].currentRevisionId;
-      const back = await exchange({ fence: sent.fence, childResult: { callId: "call-draft" } });
-      assert.equal(back.next, "decide", brief(back));
-      assert.deepEqual(back.outcomes.map((o: any) => o.action + ":" + o.status), ["childResult:ok"]);
-      assert.equal((await production()).subjects[0].artifacts[0].currentRevisionId, before);
-      assert.equal(JSON.parse(back.context).checkpoint.lastResult.document.id, "call-draft");
-      // The same call id under a new fence is refused, and the row stays as it was.
-      const observed = await db.collection("bookletWork").findOne({ callId: "call-draft" });
-      const again = await exchange({ fence: back.fence, decision: { reason: "Draft again.", actions: [write("call-draft", false)] } });
-      assert.equal(again.refusal?.action, "service", brief(again));
-      assert.deepEqual(await db.collection("bookletWork").findOne({ callId: "call-draft" }), observed);
-    });
-    await t.test("a failed or inconclusive review replies decide with the review, and a repeat review carries the attempt", async () => {
-      await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
-      const sent = await exchange({ fence: await fenceNow(), decision: { reason: "Write it again.", actions: [write("call-again", true)] } });
-      assert.equal(sent.next, "child:manuscript", brief(sent));
-      // The same text as the real-path test: the same content hash, so this is its second review.
-      await observe("child-manuscript", "again-execution", story(sent.request, "Real story"));
-      const reviewing = await exchange({ fence: sent.fence, childResult: { callId: "call-again" } });
-      assert.equal(reviewing.next, "child:quality-reviewer", brief(reviewing));
-      const review = JSON.parse(reviewing.request);
-      assert.deepEqual(review.constraints, { attempt: 2 });
-      const saved = (await production()).subjects[0].artifacts[0];
-      await observe("child-quality-reviewer", "inconclusive-execution", verdict(reviewing.request, "inconclusive"));
-      const back = await exchange({ fence: reviewing.fence, childResult: { callId: review.callId } });
-      t.diagnostic(JSON.stringify(back.outcomes));
-      assert.equal(back.next, "decide", brief(back));
-      assert.deepEqual(back.outcomes.map((o: any) => o.action + ":" + o.status), ["childResult:ok", "chain:record_assessment:ok"]);
-      const after = (await production()).subjects[0].artifacts[0];
-      assert.equal(after.acceptedRevisionId, saved.acceptedRevisionId);
-      assert.notEqual(after.acceptedRevisionId, after.currentRevisionId);
-      const context = JSON.parse(back.context);
-      assert.equal(context.checkpoint.lastAction, "record_assessment");
-      // A failed review goes the same way.
-      await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
-      const failed = await exchange({ fence: back.fence, decision: { reason: "Once more.", actions: [write("call-fail", true)] } });
-      await observe("child-manuscript", "fail-execution", story(failed.request, "A failing story"));
-      const rereview = await exchange({ fence: failed.fence, childResult: { callId: "call-fail" } });
-      assert.equal(rereview.next, "child:quality-reviewer", brief(rereview));
-      await observe("child-quality-reviewer", "fail-review-execution", verdict(rereview.request, "repair"));
-      const end = await exchange({ fence: rereview.fence, childResult: { callId: JSON.parse(rereview.request).callId } });
-      assert.equal(end.next, "decide", brief(end));
-      assert.deepEqual(end.outcomes.map((o: any) => o.action + ":" + o.status), ["childResult:ok", "chain:record_assessment:ok"]);
-    });
-    await t.test("actions run in order; a refusal keeps the actions before it and skips the rest", async () => {
-      const fence = await fenceNow();
-      const work = await db.collection("bookletWork").findOne({ callId: "call-fail" });
-      const reply = await exchange({ fence, decision: { reason: "Index, save, then a bad acceptance.", actions: [
-        { action: "index", subjects: [{ id: "ordered-a", kind: "character", label: "Ordered A", pageRole: null }], artifacts: [] },
-        { action: "reconcile_work", callId: "call-fail" },
-        { action: "record_acceptance", revisionId: "missing-revision", contentHash: "0".repeat(64), targetIds: ["story"], assetIds: [] },
-        { action: "index", subjects: [{ id: "ordered-b", kind: "character", label: "Ordered B", pageRole: null }], artifacts: [] },
-      ] } });
-      assert.deepEqual(reply.outcomes.map((o: any) => o.status), ["ok", "ok", "refused", "skipped"], brief(reply));
-      assert.equal(reply.refusal.action, "record_acceptance");
-      // A refused decision goes to the strong model once (commitment 6).
-      assert.equal(reply.next, "decide-strong");
-      assert.equal(reply.model, "strong");
-      const after = await production();
-      assert.equal(after.fenceCounter, fence + 1);
-      assert.equal(reply.fence, fence + 1);
-      const ids = after.subjects.map((subject: any) => subject.id);
-      assert.ok(ids.includes("ordered-a"));
-      assert.ok(!ids.includes("ordered-b"));
-      assert.equal(after.checkpoint.refusals.length, 1);
-      assert.equal((await db.collection("bookletWork").findOne({ callId: "call-fail" }))!.status, work!.status);
-      // A changed body under the same key pauses instead of running.
-      const changed = await exchange({ fence, decision: { reason: "Something else.", actions: [{ action: "pause" }] } });
-      assert.equal(changed.next, "pause");
-      assert.equal(changed.code, "changed_exchange");
-      assert.equal((await production()).fenceCounter, fence + 1);
-      // An older fence has its receipt, so only a fence the app never issued is stale.
-      const stale = await exchange({ fence: fence + 5, decision: { reason: "Old.", actions: [{ action: "pause" }] } });
-      assert.equal(stale.next, "pause");
-      assert.equal(stale.code, "stale_fence");
-    });
-    await t.test("save_revision applies; acceptance follows the review rule; request_human asks; an answer is read from the app", async () => {
-      const saved = await exchange({ fence: await fenceNow(), decision: { reason: "Keep the draft.", actions: [
-        { action: "save_revision", artifactId: "story", content: { callId: "call-fail" } }] } });
-      assert.deepEqual(saved.outcomes.map((o: any) => o.status), ["ok"], brief(saved));
-      const revision = saved.outcomes[0].result;
-      // Revision 29's guard accepts only a revision the context shows a complete pass for;
-      // this one's review asked for a repair. The chain tests cover an accepted pass.
-      const accepted = await exchange({ fence: saved.fence, decision: { reason: "Accept it.", actions: [
-        { action: "record_acceptance", revisionId: revision.revisionId, contentHash: revision.contentHash, targetIds: ["story"], assetIds: [] }] } });
-      assert.equal(accepted.refusal?.action, "record_acceptance", brief(accepted));
-      assert.match(accepted.refusal.reason, /context\.acceptanceReview must show a complete pass/);
-      assert.notEqual((await production()).subjects[0].artifacts[0].acceptedRevisionId, revision.revisionId);
-      // A review the Manager sends itself is recorded; then its acceptance passes the rule.
-      const reviewRequest = { action: "service", final: false, contractVersion: 2, invocationId: "manager-review-invocation",
-        callId: "manager-review", service: "quality-reviewer", operation: "text", intent: "create",
-        items: [{ itemId: "review", input: { targetIds: ["story"], targetHash: revision.contentHash, referencePositions: [], continuityPairs: [] } }],
-        sources: [{ artifactId: "story", revisionId: revision.revisionId, contentHash: revision.contentHash }],
-        references: [], constraints: { attempt: 9 }, registration: { targets: ["story"] } };
-      const reviewing = await exchange({ fence: accepted.fence, decision: { reason: "Review it.", actions: [reviewRequest] } });
-      assert.equal(reviewing.next, "child:quality-reviewer", brief(reviewing));
-      await observe("child-quality-reviewer", "manager-review-execution", verdict(reviewing.request, "pass"));
-      const reviewed = await exchange({ fence: reviewing.fence, childResult: { callId: "manager-review" } });
-      assert.deepEqual(reviewed.outcomes.map((o: any) => o.action + ":" + o.status), ["childResult:ok", "chain:record_assessment:ok"], brief(reviewed));
-      assert.equal(reviewed.next, "decide");
-      assert.equal(JSON.parse(reviewed.context).acceptanceReview?.revisionId, revision.revisionId);
-      const acceptedNow = await exchange({ fence: reviewed.fence, decision: { reason: "Accept the reviewed version.", actions: [
-        { action: "record_acceptance", revisionId: revision.revisionId, contentHash: revision.contentHash, targetIds: ["story"], assetIds: [] }] } });
-      assert.deepEqual(acceptedNow.outcomes.map((o: any) => o.status), ["ok"], brief(acceptedNow));
-      assert.equal((await production()).subjects[0].artifacts[0].acceptedRevisionId, revision.revisionId);
-      const asked = await exchange({ fence: acceptedNow.fence, decision: { reason: "Ask the creator.", actions: [
-        { action: "request_human", question: "Is the story right?", targets: [], responseContract: { mode: "raw-v1" },
-          presentation: { version: 1, cards: [] }, turn: { version: 1, parts: [{ type: "prose", text: "The story is ready." },
-            { type: "question", kind: "text", prompt: "Is the story right?", options: [], freeText: true }] } }] } });
-      assert.equal(asked.next, "ask", brief(asked));
-      // The Manager's human node reads only the form: a question carries no context (#64, question k).
-      assert.equal(asked.context, "");
-      // The form travels once, in `form`; the outcome names the answer's document.
-      const human = { requestId: asked.outcomes[0].result.document.id };
-      // Package 0.4.0 stores carry and sends it back after the answer (commitment 1).
-      assert.deepEqual(JSON.parse(asked.carry), { humanResponse: { requestId: human.requestId }, fence: asked.fence });
-      assert.match(asked.form, /^```unibase-ui\n/);
-      assert.match(asked.form, /Is the story right\?/);
-      // A forged answer is not trusted: only the app's authenticated record counts.
-      const forged = await exchange({ fence: asked.fence, humanResponse: { requestId: human.requestId, response: "yes" } });
-      assert.equal(forged.next, "decide", brief(forged));
-      assert.equal((await production()).checkpoint.humanInteraction?.response ?? null, null);
-      // The creator answers through the app; the exchange takes that answer, not the body.
-      await db.collection("runDecisions").insertOne({ _id: randomUUID() as never, uid: "owner", jobId: "run", nodeId: "human",
-        status: "submitted", answerSource: { type: "user" }, intent: { action: "continue", inputs: { response: "Yes, keep it." } },
-        form: { form_content: asked.form + "\n{{#$output.response#}}", inputs: [{ type: "paragraph", output_variable_name: "response" }] } });
-      const answered = await exchange({ fence: forged.fence, humanResponse: { requestId: human.requestId, response: "something else" } });
-      assert.equal(answered.next, "decide", brief(answered));
-      assert.equal((await production()).checkpoint.humanInteraction.response, "Yes, keep it.");
-      assert.ok(JSON.parse(answered.context).checkpoint.humanInteraction.response === "Yes, keep it.");
-    });
-    await t.test("a question over toolResultBytes rolls back before its save (#64, question k)", async () => {
-      const fence = await fenceNow();
-      const before = (await production()).checkpoint;
-      const text = "The story is ready. ".repeat(150);
-      const decision = { reason: "Ask the creator.", actions: [{ action: "request_human", question: "Is the story right?",
-        targets: [], responseContract: { mode: "raw-v1" }, presentation: { version: 1, cards: [] },
-        turn: { version: 1, parts: [{ type: "prose", text }, { type: "question", kind: "text", prompt: "Is the story right?",
-          options: [], freeText: true }] } }] };
-      const small = mcpLimitsSchema.parse({ ...limits, toolResultBytes: 2048 });
-      const paused = (await call("booklet_exchange_v2", { fence, decision }, runToken, small)).structuredContent;
-      assert.equal(paused.next, "pause", brief(paused));
-      assert.equal(paused.code, "reply_too_large");
-      // Nothing is saved: the page never shows a question that cannot be answered.
-      assert.equal(paused.fence, fence);
-      assert.equal(await fenceNow(), fence);
-      assert.deepEqual((await production()).checkpoint, before);
-    });
-    await t.test("wait needs a registered retry and returns its form; pause pauses", async () => {
-      const refused = await exchange({ fence: await fenceNow(), decision: { reason: "Wait.", actions: [{ action: "wait", callId: "call-fail" }] } });
-      assert.equal(refused.refusal?.action, "wait", brief(refused));
-      const template = (await db.collection("bookletWork").findOne({ callId: "call-fail" }))!;
-      const rest: any = { ...template };
-      delete rest.resultPayload;
-      delete rest.resultObservation;
-      await db.collection("bookletWork").insertOne({ ...rest, _id: randomUUID() as never, callId: "call-retry", actionKey: sha("call-retry"),
-        status: "registered", retryNotBefore: new Date(Date.now() + 60000) });
-      const waiting = await exchange({ fence: refused.fence, decision: { reason: "Wait.", actions: [{ action: "wait", callId: "call-retry" }] } });
-      assert.equal(waiting.next, "wait", brief(waiting));
-      assert.match(waiting.waitForm, /^Booklet retry wait [a-f0-9]{64}$/);
-      await db.collection("bookletWork").deleteOne({ callId: "call-retry" });
-      const paused = await exchange({ fence: waiting.fence, decision: { reason: "Stop here.", actions: [{ action: "pause" }] } });
-      assert.equal(paused.next, "pause", brief(paused));
-      // A Dify step must be the last action (S4).
-      const order = await exchange({ fence: paused.fence, decision: { reason: "Out of order.", actions: [{ action: "pause" },
-        { action: "index", subjects: [], artifacts: [] }] } });
-      assert.equal(order.refusal?.action, "pause", brief(order));
-      assert.deepEqual(order.outcomes.map((o: any) => o.status), ["refused", "skipped"]);
-      assert.equal(order.next, "decide-strong");
-      // complete checks coverage before anything is written.
-      const complete = await exchange({ fence: order.fence, decision: { reason: "Done?", actions: [
-        { action: "complete", manifestRevisionId: "missing-manifest" }] } });
-      assert.equal(complete.refusal?.action, "complete", brief(complete));
-      assert.equal((await production()).lifecycleState, "in-progress");
-    });
-    await t.test("a picture is one decision: Prepare, Generate, the stored original, its revision and review (Fake)", async () => {
-      await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "fake", image: "fake" } });
-      try {
-        const indexed = await exchange({ fence: await fenceNow(), decision: { reason: "Index the sample.", actions: [{ action: "index",
-          subjects: [{ id: "sample-prepare", kind: "style-sample", label: "Style sample", pageRole: null }],
-          artifacts: [
-            { artifactId: "sample-output", subjectId: "sample-prepare", kind: "reference" },
-            { artifactId: "sample-spec", subjectId: "sample-prepare", kind: "image-spec" },
-            { artifactId: "sample-style", subjectId: "book-subject", kind: "style" },
-          ] }] } });
-        assert.deepEqual(indexed.outcomes.map((o: any) => o.status), ["ok"], brief(indexed));
-        const template = (await db.collection("bookletRevisions").findOne({ productionId: "production" }))!;
-        const contents = [
-          { kind: "image-spec", purpose: "Show the selected style", requiredFeatures: [], style: "watercolor" },
-          { kind: "style", direction: "warm watercolor", letteringDirection: "none", exclusions: [] },
-        ];
-        const sources = contents.map((content, i) => {
-          const row = revisionV2Schema.parse({ ...template, _id: "picture-source-" + i,
-            subjectId: i ? "book-subject" : "sample-prepare", artifactId: i ? "sample-style" : "sample-spec",
-            kind: content.kind, content, contentHash: fingerprint(content), sources: [], assets: [] });
-          return { row, source: { artifactId: row.artifactId, revisionId: row._id, contentHash: row.contentHash, content } };
+        assert.equal(story.acceptedRevisionId, null);
+        await observe(
+          "child-quality-reviewer",
+          "review-execution",
+          pack("quality-reviewer", reviewing.request, {
+            items: [
+              {
+                itemId: review.items[0].itemId,
+                status: "succeeded",
+                proposals: [
+                  {
+                    kind: "assessment",
+                    subjectId: "story",
+                    content: {
+                      coverage: {
+                        targetIds: ["story"],
+                        referencePositions: [],
+                      },
+                      disposition: "pass",
+                      findings: [],
+                      limitations: [],
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+        const accepted = await exchange({
+          fence: reviewing.fence,
+          childResult: { callId: review.callId },
         });
-        await db.collection("bookletRevisions").insertMany(sources.map(({ row }) => row) as never);
-        const reply = await exchange({ fence: indexed.fence, decision: { reason: "Draw the style sample.", actions: [{
-          action: "service", final: true, contractVersion: 2, invocationId: "picture-invocation", callId: "picture-prepare",
-          service: "image-executor", operation: "prepare", intent: "create",
-          items: [{ itemId: "prepare-item", targetId: "sample-prepare", input: {
-            imageKind: "style-sample", specification: contents[0], style: contents[1],
-            settings: { mode: "generate", model: "gpt-image-2.5-sunburst", count: 1,
-              canvas: { width: 8, height: 8 }, quality: "high", background: "opaque", format: "png" } } }],
-          sources: sources.map(({ source }) => source), references: [], constraints: {},
-          registration: { targets: ["sample-output"] },
-        }] } });
-        // Prepare is unpaid native work: Dify runs it in every AI mode.
-        assert.equal(reply.next, "child:image-executor", brief(reply));
-        const graph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml", "utf8")).workflow.graph;
-        const prepared = JSON.parse(runCode(graph.nodes.find((node: any) => node.id === "validate").data.code, { request: reply.request }, 30000).result);
-        await observe("child-image-executor", "picture-prepare-execution", prepared);
-        const drawn = await exchange({ fence: reply.fence, childResult: { callId: "picture-prepare" } });
-        t.diagnostic(JSON.stringify(drawn.outcomes.map((o: any) => o.action + ":" + o.status)));
-        assert.equal(drawn.refusal, null, brief(drawn));
-        assert.equal(drawn.next, "decide", brief(drawn));
-        // D5: the Fake Generate is dispatched with no passing review of its prepared request; its
-        // original is stored before a second step saves and reviews it.
-        assert.deepEqual(drawn.outcomes.map((o: any) => o.action), ["childResult", "chain:image-executor", "childResult",
-          "chain:save_revision", "chain:quality-reviewer", "chain:record_assessment", "chain:record_acceptance"]);
-        // A production without imageChecks runs one check: one item, no checks constraint.
-        assert.equal((await production()).imageChecks, undefined);
-        const reviewed = (await db.collection("bookletWork").findOne({ productionId: "production", service: "quality-reviewer",
-          targetIds: "sample-output" }))!;
-        assert.deepEqual([(reviewed.requestPayload as any).items.map((item: any) => item.itemId), (reviewed.requestPayload as any).constraints],
-          [["review"], {}]);
-        // A resend replays both steps.
-        assert.deepEqual(await exchange({ fence: reply.fence, childResult: { callId: "picture-prepare" } }), drawn);
-        const output = (await production()).subjects.find((subject: any) => subject.id === "sample-prepare")
-          .artifacts.find((artifact: any) => artifact.id === "sample-output");
-        assert.ok(output.currentRevisionId);
-        assert.equal(output.acceptedRevisionId, output.currentRevisionId);
-        const revision = await db.collection("bookletRevisions").findOne({ _id: output.currentRevisionId });
-        assert.equal(revision!.assets.length, 1);
-        assert.equal((await db.collection("bookletAssets").findOne({ _id: revision!.assets[0].assetId }))!.state, "ready");
-        // The Manager can also retain an original itself; a stored one is returned again.
-        const generated = (await db.collection("bookletWork").findOne({ productionId: "production", service: "image-executor", operation: "generate" }))!;
-        const outputKey = (generated.resultPayload as any).items[0].outputs[0].outputKey;
-        const retained = await exchange({ fence: drawn.fence, decision: { reason: "Keep the original.", actions: [
-          { action: "retain_original", callId: generated.callId, outputKey }] } });
-        assert.deepEqual(retained.outcomes.map((o: any) => o.status), ["ok"], brief(retained));
-        assert.equal(retained.outcomes[0].result.asset._id ?? retained.outcomes[0].result.asset.id, revision!.assets[0].assetId, brief(retained));
-      } finally {
-        await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
-      }
-    });
-    await t.test("a Fake final Generate sent as package 0.4.0's decision parameter is applied once along the chain", async () => {
-      await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "fake", image: "fake" } });
-      // Room for one more style sample than the test above used.
-      await db.collection("bookletProductions").updateOne({ _id: "production" as never },
-        { $inc: { "creativeConfigSnapshot.styleSamples": 1 } });
-      try {
-        const indexed = await exchange({ fence: await fenceNow(), decision: { reason: "Index the sample.", actions: [{ action: "index",
-          subjects: [{ id: "chain-sample", kind: "style-sample", label: "Chained sample", pageRole: null }],
-          artifacts: [
-            { artifactId: "chain-output", subjectId: "chain-sample", kind: "reference" },
-            { artifactId: "chain-spec", subjectId: "chain-sample", kind: "image-spec" },
-          ] }] } });
-        assert.deepEqual(indexed.outcomes.map((o: any) => o.status), ["ok"], brief(indexed));
-        const template = (await db.collection("bookletRevisions").findOne({ productionId: "production" }))!;
-        // A new specification; the book's style from the test above.
-        const spec = { kind: "image-spec", purpose: "Show the chained style", requiredFeatures: [], style: "ink" };
-        const specRow = revisionV2Schema.parse({ ...template, _id: "chain-source-0", subjectId: "chain-sample",
-          artifactId: "chain-spec", kind: spec.kind, content: spec, contentHash: fingerprint(spec), sources: [], assets: [] });
-        await db.collection("bookletRevisions").insertOne(specRow as never);
-        const styleRow = (await db.collection("bookletRevisions").findOne({ _id: "picture-source-1" as never }))!;
-        const contents = [spec, styleRow.content];
-        const sources = [specRow, styleRow].map((row) => ({ source: { artifactId: row.artifactId, revisionId: row._id,
-          contentHash: row.contentHash, content: row.content } }));
-        const picture = { contractVersion: 2, service: "image-executor", intent: "create",
-          sources: sources.map(({ source }) => source), references: [], constraints: {},
-          registration: { targets: ["chain-output"] } };
-        // A Prepare that is not final returns to the Manager.
-        const reply = await exchange({ fence: indexed.fence, decision: { reason: "Prepare the sample.", actions: [{
-          ...picture, action: "service", final: false, invocationId: "chain-invocation", callId: "chain-prepare", operation: "prepare",
-          items: [{ itemId: "chain-item", targetId: "chain-sample", input: {
-            imageKind: "style-sample", specification: contents[0], style: contents[1],
-            settings: { mode: "generate", model: "gpt-image-2.5-sunburst", count: 1,
-              canvas: { width: 8, height: 8 }, quality: "high", background: "opaque", format: "png" } } }],
-        }] } });
-        assert.equal(reply.next, "child:image-executor", brief(reply));
-        const graph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml", "utf8")).workflow.graph;
-        const prepared = JSON.parse(runCode(graph.nodes.find((node: any) => node.id === "validate").data.code, { request: reply.request }, 30000).result);
-        await observe("child-image-executor", "chain-prepare-execution", prepared);
-        const back = await exchange({ fence: reply.fence, childResult: { callId: "chain-prepare" } });
-        assert.equal(back.next, "decide", brief(back));
-        const row = (await db.collection("bookletWork").findOne({ productionId: "production", callId: "chain-prepare" }))!;
-        // The Manager's final Generate, beside the carry as the graph sends it: Fake finishes
-        // it at dispatch, so the exchange chains on to store its original.
-        const generate = [{ ...picture, action: "service", final: true, invocationId: "chain-generate-invocation",
-          callId: "chain-generate", operation: "generate",
-          items: [{ itemId: "chain-item", input: { prepared: (row.resultPayload as any).items[0].prepared } }] }];
-        const sent = await call("booklet_exchange_v2", { fence: back.fence }, runToken, limits,
-          { executionReady: "true", reason: "Draw it.", decision: JSON.stringify(generate) });
-        assert.notEqual(sent.isError, true, JSON.stringify(sent));
-        const drawn = sent.structuredContent as any;
-        t.diagnostic(JSON.stringify(drawn.outcomes.map((o: any) => o.action + ":" + o.status)));
-        assert.equal(drawn.refusal, null, brief(drawn));
-        // The decision ran once: one Generate, then the chain without it.
-        assert.deepEqual(drawn.outcomes.map((o: any) => o.action), ["service", "childResult",
-          "chain:save_revision", "chain:quality-reviewer", "chain:record_assessment", "chain:record_acceptance"]);
-        assert.equal(await db.collection("bookletWork").countDocuments({ productionId: "production", service: "image-executor",
-          operation: "generate", targetIds: "chain-output" }), 1);
-      } finally {
-        await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
-      }
-    });
-    await t.test("two image checks: one call reviews the picture and its request; a failed request check discards it, at most twice", async () => {
-      // Real children with scripted results: a Fake picture would get a Fake review, which always passes.
-      await db.collection("bookletProductions").updateOne({ _id: "production" as never },
-        { $set: { imageChecks: 2 }, $inc: { "creativeConfigSnapshot.styleSamples": 2 } });
-      const imageGraph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml", "utf8")).workflow.graph;
-      const imageCode = (id: string) => imageGraph.nodes.find((node: any) => node.id === id).data.code;
-      // The generated original, a Dify tool file served here in place of the provider.
-      const related = randomUUID();
-      const nativeFile = { id: "original", type: "image", transfer_method: "tool_file", related_id: related,
-        url: `https://offline.invalid/files/tools/${related}.png?timestamp=1&nonce=fixture&sign=fixture` };
-      const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: "red" } }).png().toBuffer();
-      const previousFetch = globalThis.fetch;
-      const previousMode = process.env.DIFY_MODE, previousBase = process.env.DIFY_BASE_URL;
-      globalThis.fetch = (async (url: string | URL | Request, options?: RequestInit) => String(url) === nativeFile.url
-        ? new Response(new Uint8Array(bytes), { headers: { "content-type": "image/png" } }) : previousFetch(url, options)) as typeof fetch;
-      process.env.DIFY_MODE = "live";
-      process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
-      let executions = 0;
-      try {
-        const indexed = await exchange({ fence: await fenceNow(), decision: { reason: "Index the sample.", actions: [{ action: "index",
-          subjects: ["checked", "mixed"].map((name) => ({ id: name + "-sample", kind: "style-sample", label: name, pageRole: null })),
-          artifacts: ["checked", "mixed"].flatMap((name) => [{ artifactId: name + "-output", subjectId: name + "-sample", kind: "reference" },
-            { artifactId: name + "-spec", subjectId: name + "-sample", kind: "image-spec" }]) }] } });
-        assert.equal(indexed.refusal, null, brief(indexed));
-        const template = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-spec" }))!;
-        const style = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-style" }))!;
-        // A long specification: the two-item request and its result must fit their caps.
-        const spec = revisionV2Schema.parse({ ...template, _id: "checked-spec-revision", subjectId: "checked-sample", artifactId: "checked-spec",
-          content: { ...template.content, purpose: "Show the selected style. ".repeat(400) } });
-        spec.contentHash = fingerprint(spec.content);
-        await db.collection("bookletRevisions").insertOne(spec as never);
-        const mixedSpec = { ...spec, _id: "mixed-spec-revision", subjectId: "mixed-sample", artifactId: "mixed-spec" };
-        await db.collection("bookletRevisions").insertOne(mixedSpec as never);
-        const picture = async (fence: number, callId: string, quality: string, name = "checked") => {
-          const specification = name === "checked" ? spec : mixedSpec;
-          const reply = await exchange({ fence, decision: { reason: "Draw the sample.", actions: [{
-            action: "service", final: true, contractVersion: 2, invocationId: callId + "-invocation", callId,
-            service: "image-executor", operation: "prepare", intent: "create",
-            items: [{ itemId: "prepare-item", targetId: name + "-sample", input: { imageKind: "style-sample", specification: specification.content,
-              style: style.content, settings: { mode: "generate", model: "gpt-image-2.5-sunburst", count: 1, canvas: { width: 8, height: 8 },
-                quality, background: "opaque", format: "png" } } }],
-            sources: [specification, style].map((row: any) => ({ artifactId: row.artifactId, revisionId: row._id, contentHash: row.contentHash, content: row.content })),
-            references: [], constraints: {}, registration: { targets: [name + "-output"] } }] } });
-          assert.equal(reply.next, "child:image-executor", brief(reply));
-          await observe("child-image-executor", "checked-" + ++executions, JSON.parse(runCode(imageCode("validate"), { request: reply.request }, 30000).result));
-          const drawing = await exchange({ fence: reply.fence, childResult: { callId } });
-          assert.equal(drawing.next, "child:image-executor", brief(drawing));
-          await observe("child-image-executor", "checked-" + ++executions,
-            JSON.parse(runCode(imageCode("generate-result"), { request: drawing.request, files: [nativeFile] }, 30000).result));
-          const reviewing = await exchange({ fence: drawing.fence, childResult: { callId: JSON.parse(drawing.request).callId } });
-          assert.equal(reviewing.next, "child:quality-reviewer", brief(reviewing));
-          return reviewing;
-        };
-        // Each check's verdict, packed by the reviewer's own code over both items, as the join returns them.
-        const checked = (request: string, dispositions: Record<string, "pass" | "repair">) => pack("quality-reviewer", request, {
-          items: JSON.parse(request).items.map((item: any) => ({ itemId: item.itemId, status: "succeeded", limitations: [], proposals: [{
-            kind: "assessment", subjectId: item.input.targetIds[0], content: { coverage: { targetIds: item.input.targetIds,
-              referencePositions: item.input.referencePositions }, disposition: dispositions[item.itemId], limitations: [],
-            findings: dispositions[item.itemId] === "repair" ? [{ id: "finding-1", classification: "confirmed", criterion: "lettering",
-              targetId: item.input.targetIds[0], expected: "No lettering", observed: "The request asks for a signature",
-              correction: "Remove the signature from the specification." }] : [] } }] })) });
-        const decided = async (reviewing: any, dispositions: Record<string, "pass" | "repair">) => {
-          const request = JSON.parse(reviewing.request);
-          await observe("child-quality-reviewer", "checked-" + ++executions, checked(reviewing.request, dispositions));
-          const back = await exchange({ fence: reviewing.fence, childResult: { callId: request.callId } });
+        t.diagnostic(JSON.stringify(accepted.outcomes));
+        assert.equal(
+          accepted.next,
+          "decide",
+          JSON.stringify({ ...accepted, context: undefined }),
+        );
+        const after = (await production()).subjects[0].artifacts[0];
+        assert.equal(after.acceptedRevisionId, story.currentRevisionId);
+        // Both results came from the worker's observation: no provider readback.
+        assert.deepEqual(readbacks, []);
+      },
+    );
+    await t.test(
+      "a result still missing is read back from the provider, then the Manager decides",
+      async () => {
+        const saved = { ...exchangeResultWait };
+        Object.assign(exchangeResultWait, {
+          ms: 900,
+          pollMs: 50,
+          readbackAfterMs: 100,
+          secondReadbackAfterMs: 400,
+        });
+        try {
+          await db
+            .collection("bookletWork")
+            .deleteMany({ productionId: "production", service: "manuscript" });
+          const sent = await exchange({
+            fence: await fenceNow(),
+            decision: { reason: "Write.", actions: [write("call-slow", true)] },
+          });
+          assert.equal(sent.next, "child:manuscript", brief(sent));
+          const back = await exchange({
+            fence: sent.fence,
+            childResult: { callId: "call-slow" },
+          });
           assert.equal(back.next, "decide", brief(back));
-          return back;
+          assert.equal(back.outcomes[0].result.resultAvailable, false);
+          assert.deepEqual(readbacks, ["call-slow", "call-slow"]);
+        } finally {
+          Object.assign(exchangeResultWait, saved);
+          readbacks.length = 0;
+        }
+      },
+    );
+    await t.test(
+      "a non-final result goes back to the Manager, and a dispatch is authorized once per call id",
+      async () => {
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", service: "manuscript" });
+        const request = {
+          fence: await fenceNow(),
+          decision: {
+            reason: "Draft the story.",
+            actions: [write("call-draft", false)],
+          },
         };
-        const discards = async () => (await production()).discardedImages ?? 0;
-        const output = async () => (await production()).subjects.find((s: any) => s.id === "checked-sample").artifacts
-          .find((a: any) => a.id === "checked-output");
-
-        // A failed picture check with a passing request check, or the reverse: neither passing
-        // check is recorded, by the chain or by the Manager, so the picture is never accepted.
-        const mixed = await picture(indexed.fence, "mixed-1", "high", "mixed");
-        const mixedReview = JSON.parse(mixed.request);
-        const failed = await decided(mixed, { review: "repair", request: "pass" });
-        assert.deepEqual(failed.outcomes.map((o: any) => o.action + ":" + o.status), ["childResult:ok", "chain:record_assessment:ok"]);
-        assert.deepEqual((await db.collection("bookletAssessments").find({ callId: mixedReview.callId }).toArray())
-          .map((row: any) => [row.assessment.disposition, row.assessment.requestHash ?? null]), [["repair", null]]);
-        assert.equal(await discards(), 0);
-        // The repository refuses the passing check too, whoever asks for it.
-        const forced = await call("booklet_record_assessment_v2", { callId: mixedReview.callId, itemId: "request", fence: failed.fence });
-        assert.equal(forced.isError, true, JSON.stringify(forced));
-        assert.match(JSON.stringify(forced.content), /Both image checks must pass/);
-        const mixedOutput = (await production()).subjects.find((s: any) => s.id === "mixed-sample").artifacts.find((a: any) => a.id === "mixed-output");
-        const mixedRevision = (await db.collection("bookletRevisions").findOne({ _id: mixedOutput.currentRevisionId }))!;
-        const mixedAccept = await exchange({ fence: await fenceNow(), decision: { reason: "Accept it anyway.", actions: [{ action: "record_acceptance",
-          revisionId: mixedRevision._id, contentHash: mixedRevision.contentHash, targetIds: ["mixed-output"],
-          assetIds: mixedRevision.assets.map((asset: any) => asset.assetId) }] } });
-        assert.equal(mixedAccept.refusal?.action, "record_acceptance", brief(mixedAccept));
-        // Only the app asks for the request check, so the Manager cannot add one to count as a discard.
-        const sent = await exchange({ fence: mixedAccept.fence, decision: { reason: "Check the request.", actions: [{
-          action: "service", final: true, ...mixedReview, invocationId: "manager-request-check-invocation",
-          callId: "manager-request-check", registration: { targets: ["mixed-output"] } }] } });
-        assert.equal(sent.refusal?.action, "service", brief(sent));
-        assert.match(sent.refusal.reason, /Only the app asks for the request check of a picture/);
-        const outside = await call("booklet_begin_work_v2", { action: "register", fence: sent.fence,
-          childRequest: { ...mixedReview, invocationId: "manager-request-check-invocation", callId: "manager-request-check" } });
-        assert.equal(outside.isError, true, JSON.stringify(outside));
-        assert.match(JSON.stringify(outside.content), /Only the app asks for the request check of a picture/);
-        assert.equal(await db.collection("bookletWork").countDocuments({ callId: "manager-request-check" }), 0);
-
-        // First picture: two items, the picture first, its exact request second.
-        const first = await picture(sent.fence, "checked-1", "high");
-        const review = JSON.parse(first.request);
-        assert.deepEqual(review.items.map((item: any) => item.itemId), ["review", "request"]);
-        assert.deepEqual(review.constraints, { checks: 2 });
-        const generate = (await db.collection("bookletWork").findOne({ productionId: "production", callId: fingerprint(["exchange-generate", "checked-1"]) }))!;
-        assert.deepEqual(review.items[1].input.prepared, (generate.requestPayload as any).items[0].input.prepared);
-        assert.deepEqual(omitPrepared(review.items[1].input), review.items[0].input);
-        assert.ok(Buffer.byteLength(first.request) < 256 * 1024 && Buffer.byteLength(JSON.stringify(first)) < limits.toolResultBytes);
-        assert.ok(Buffer.byteLength(JSON.stringify(checked(first.request, { review: "pass", request: "pass" }))) < 256 * 1024);
-        // One reviewer call, recorded as one paid text call.
-        assert.equal(await db.collection("bookletWork").countDocuments({ productionId: "production", service: "quality-reviewer",
-          "reviewScope.targetHash": review.items[0].input.targetHash }), 1);
-        const discarded = await decided(first, { review: "pass", request: "repair" });
-        assert.deepEqual(discarded.outcomes.map((o: any) => o.action + ":" + o.status),
-          ["childResult:ok", "chain:record_assessment:ok", "chain:discard_image:ok"]);
-        assert.equal(await discards(), 1);
-        // A resend replays the receipt and does not count the discard again.
-        assert.deepEqual(await exchange({ fence: first.fence, childResult: { callId: review.callId } }), discarded);
-        assert.equal(await discards(), 1);
-        // Only the request check is recorded, so the discarded version has no passing review.
-        const recorded = await db.collection("bookletAssessments").find({ callId: review.callId }).toArray();
-        assert.deepEqual(recorded.map((row: any) => [row.assessment.mode, row.assessment.disposition, row.assessment.requestHash]),
-          [["image", "repair", review.items[1].input.prepared.requestHash]]);
-        const current = await output();
-        assert.notEqual(current.acceptedRevisionId, current.currentRevisionId);
-        const revision = (await db.collection("bookletRevisions").findOne({ _id: current.currentRevisionId }))!;
-        const accept = await exchange({ fence: discarded.fence, decision: { reason: "Accept it anyway.", actions: [{ action: "record_acceptance",
-          revisionId: revision._id, contentHash: revision.contentHash, targetIds: ["checked-output"],
-          assetIds: revision.assets.map((asset: any) => asset.assetId) }] } });
-        assert.equal(accept.refusal?.action, "record_acceptance", brief(accept));
-        assert.doesNotMatch(accept.refusal.reason, /read_document|read its document/);
-
-        // The replacement is a first attempt: its Generate needs no correction metadata.
-        const second = await picture(accept.fence, "checked-2", "medium");
-        assert.deepEqual(JSON.parse(second.request).constraints, { checks: 2 });
-        const generated = await db.collection("bookletWork").findOne({ callId: fingerprint(["exchange-generate", "checked-2"]) });
-        assert.equal(generated!.correction ?? null, null);
-        const again = await decided(second, { review: "repair", request: "repair" });
-        assert.equal(await discards(), 2);
-        assert.equal(again.outcomes.filter((o: any) => o.action === "chain:record_assessment").length, 1);
-
-        // After two discards the booklet uses one check, and a failing picture is an ordinary failed review.
-        const third = await picture(again.fence, "checked-3", "low");
-        const single = JSON.parse(third.request);
-        assert.deepEqual(single.items.map((item: any) => item.itemId), ["review"]);
-        assert.deepEqual(single.constraints, {});
-        const passed = await decided(third, { review: "pass" });
-        assert.deepEqual(passed.outcomes.map((o: any) => o.action + ":" + o.status),
-          ["childResult:ok", "chain:record_assessment:ok", "chain:record_acceptance:ok"]);
-        assert.equal(await discards(), 2);
-        const accepted = await output();
-        assert.equal(accepted.acceptedRevisionId, accepted.currentRevisionId);
-        // The discarded pictures stay ordinary paid image calls, settled as any other.
-        assert.equal(await db.collection("bookletWork").countDocuments({ productionId: "production", targetIds: "checked-output",
-          service: "image-executor", operation: "generate", category: "paidImage" }), 3);
-      } finally {
-        globalThis.fetch = previousFetch;
-        if (previousMode === undefined) delete process.env.DIFY_MODE; else process.env.DIFY_MODE = previousMode;
-        if (previousBase === undefined) delete process.env.DIFY_BASE_URL; else process.env.DIFY_BASE_URL = previousBase;
-        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $unset: { imageChecks: "" } });
-      }
-    });
-    await t.test("with imageChecks 1 or missing, a picture's work, usage and Run records are today's", async () => {
-      await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "fake", image: "fake" } });
-      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $inc: { "creativeConfigSnapshot.styleSamples": 3 } });
-      const imageGraph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml", "utf8")).workflow.graph;
-      const prepareCode = imageGraph.nodes.find((node: any) => node.id === "validate").data.code;
-      const template = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-spec" }))!;
-      const style = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-style" }))!;
-      const usage = async () => Object.fromEntries((await db.collection("bookletWork").aggregate([{ $match: { productionId: "production" } },
-        { $group: { _id: "$category", n: { $sum: 1 } } }]).toArray()).map((row: any) => [row._id, row.n]));
-      // One Fake picture for `name`; returns its records with identities removed.
-      const draw = async (name: string) => {
-        const indexed = await exchange({ fence: await fenceNow(), decision: { reason: "Index.", actions: [{ action: "index",
-          subjects: [{ id: name, kind: "style-sample", label: name, pageRole: null }],
-          artifacts: [{ artifactId: name + "-output", subjectId: name, kind: "reference" }, { artifactId: name + "-spec", subjectId: name, kind: "image-spec" }] }] } });
-        const spec = revisionV2Schema.parse({ ...template, _id: name + "-spec-revision", subjectId: name, artifactId: name + "-spec" });
-        await db.collection("bookletRevisions").insertOne(spec as never);
-        const before = await usage();
-        const reply = await exchange({ fence: indexed.fence, decision: { reason: "Draw.", actions: [{
-          action: "service", final: true, contractVersion: 2, invocationId: name + "-invocation", callId: name + "-prepare",
-          service: "image-executor", operation: "prepare", intent: "create",
-          items: [{ itemId: "prepare-item", targetId: name, input: { imageKind: "style-sample", specification: spec.content, style: style.content,
-            settings: { mode: "generate", model: "gpt-image-2.5-sunburst", count: 1, canvas: { width: 8, height: 8 }, quality: "high",
-              background: "opaque", format: "png" } } }],
-          sources: [spec, style].map((row: any) => ({ artifactId: row.artifactId, revisionId: row._id, contentHash: row.contentHash, content: row.content })),
-          references: [], constraints: {}, registration: { targets: [name + "-output"] } }] } });
-        await observe("child-image-executor", name + "-execution", JSON.parse(runCode(prepareCode, { request: reply.request }, 30000).result));
-        const drawn = await exchange({ fence: reply.fence, childResult: { callId: name + "-prepare" } });
-        const after = await usage();
-        const rows = await db.collection("bookletWork").find({ productionId: "production", targetIds: name + "-output" }).sort({ createdAt: 1 }).toArray();
-        const strip = (value: unknown) => JSON.parse(JSON.stringify(value).replaceAll(name, "NAME"));
-        return {
-          outcomes: drawn.outcomes.map((o: any) => o.action + ":" + o.status), next: drawn.next,
-          usage: Object.fromEntries(Object.keys(after).map((k) => [k, after[k] - (before[k] ?? 0)])),
-          work: rows.map((row: any) => strip({ service: row.service, operation: row.operation, category: row.category, status: row.status,
-            retryOrdinal: row.retryOrdinal, correction: row.correction ?? null, items: row.requestPayload.items.map((i: any) => i.itemId),
-            constraints: row.requestPayload.constraints, targetIds: row.targetIds })),
-          assessments: (await db.collection("bookletAssessments").find({ "assessment.coverage.targetIds": name + "-output" }).toArray())
-            .map((row: any) => [row.assessment.mode, row.assessment.disposition, row.assessment.requestHash]),
-          discarded: (await production()).discardedImages ?? 0,
-          job: strip(omitVolatile((await db.collection("aiJobs").findOne({ _id: "run" as never }))!)),
-        };
-      };
-      try {
-        const missing = await draw("checks-missing");
-        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { imageChecks: 1 } });
-        const one = await draw("checks-one");
-        assert.deepEqual(one, missing);
-        assert.deepEqual(missing.work.map((w: any) => w.service + ":" + w.operation + ":" + w.items.length), [
-          "image-executor:prepare:1", "image-executor:generate:1", "quality-reviewer:image:1"]);
-        assert.deepEqual(missing.assessments, [["image", "pass", null]]);
-        // Under Fake, two checks also pass together and the picture is accepted (the test
-        // before this one used both discards).
-        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { imageChecks: 2, discardedImages: 0 } });
-        const two = await draw("checks-two");
-        const review = two.work.find((w: any) => w.service === "quality-reviewer");
-        assert.deepEqual(review.items, ["review", "request"]);
-        assert.deepEqual(review.constraints, { checks: 2 });
-        assert.equal(two.assessments.length, 2);
-        assert.ok(two.assessments.every((row: any) => row[0] === "image" && row[1] === "pass"));
-        assert.equal(two.assessments.filter((row: any) => row[2] !== null).length, 1);
-        assert.ok(two.outcomes.includes("chain:record_acceptance:ok"), JSON.stringify(two.outcomes));
-        assert.equal(two.discarded, 0);
-      } finally {
-        await db.collection("bookletSettings").updateOne({ _id: "ai-modes" as never }, { $set: { text: "real", image: "real" } });
-        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $unset: { imageChecks: "" } });
-      }
-    });
-    await t.test("after a stopped step, Continue dispatches its retry under a new callId; a breaker hold keeps it for a recall (#64, checkpoint 7)", async () => {
-      await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
-      // Earlier tests locked the story; this one writes it again, then restores the lock.
-      const locks = (await production()).stageLocks;
-      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { "stageLocks.story": null } });
-      const limits = { imageStepSeconds: 300, otherStepSeconds: 180, stoppedStepRetries: 1, stopBreakerPerHour: 5, stoppedStepsWarn: 0 };
-      const breaker = (stopBreakerPerHour: number) => db.collection("baseSettings").updateOne({ _id: "base" as never },
-        { $set: { settings: { ...bootstrapSettings(), runs: { ...bootstrapSettings().runs, stopBreakerPerHour } } } }, { upsert: true });
-      const sent = await exchange({ fence: await fenceNow(), decision: { reason: "Draft.", actions: [write("call-stopped", true)] } });
-      assert.equal(sent.next, "child:manuscript", brief(sent));
-      // The specialist started over three minutes ago: the worker stops the step.
-      await db.collection("bookletWork").updateOne({ callId: "call-stopped" },
-        { $set: { nodeExecutionId: "stopped-node", nodeStartedAt: new Date(Date.now() - 181_000) } });
-      // The worker following the Run holds its lease.
-      await db.collection("aiJobs").updateOne({ _id: "run" as never }, { $set: { lease: "stop-lease", leaseUntil: new Date(Date.now() + 60_000) } });
-      const job = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run" }))!;
-      assert.equal(await checkBookletSteps(db, job, limits), true);
-      const stopped = (await db.collection("bookletWork").findOne({ callId: "call-stopped" }))!;
-      assert.equal(stopped.status, "failed");
-      assert.equal(stopped.retryable, true);
-      // Continue starts a new Run; the fixture reuses its Run, released again.
-      assert.equal((await db.collection<AiJob>("aiJobs").findOne({ _id: "run" }))!.stopReason, "step-limit");
-      await db.collection("aiJobs").updateOne({ _id: "run" as never }, { $set: { cancelRequested: false }, $unset: { stopReason: "", lease: "", leaseUntil: "" } });
-      const retry = { ...write("call-stopped-2", true), registration: { targets: ["story"], retryOf: "call-stopped" } };
-      try {
-        // One stop in the last hour reaches a threshold of 1: the retry is registered and held.
-        await breaker(1);
-        const held = await exchange({ fence: await fenceNow(), decision: { reason: "Retry the draft.", actions: [retry] } });
-        assert.equal(held.next, "pause", brief(held));
-        assert.equal(held.code, "stopped_step_retries_on_hold");
-        assert.equal((await db.collection("bookletWork").findOne({ callId: "call-stopped-2" }))!.status, "registered");
-        assert.equal(await db.collection("runtimeLogs").countDocuments({ event: "booklet-step-retried" }), 0);
-        // Below the threshold, the next Continue recalls the same registered retry and dispatches it,
-        // while the first call's end is still unknown.
-        await breaker(5);
-        const go = await exchange({ fence: await fenceNow(), decision: { reason: "Retry the draft.", actions: [retry] } });
-        assert.equal(go.next, "child:manuscript", brief(go));
-        const dispatched = (await db.collection("bookletWork").findOne({ callId: "call-stopped-2" }))!;
-        assert.equal(dispatched.status, "dispatching");
-        assert.equal(dispatched.retryOf, "call-stopped");
-        assert.equal(dispatched.retryOrdinal, 1);
-        assert.equal(await db.collection("bookletWork").countDocuments({ productionId: "production", retryOf: "call-stopped" }), 1);
-        assert.equal((await db.collection("bookletWork").findOne({ callId: "call-stopped" }))!.stop.end, undefined);
-        // The retried record is written after the commit.
-        for (let i = 0; i < 50 && !(await db.collection("runtimeLogs").countDocuments({ event: "booklet-step-retried" })); i++)
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        // Once only. Its fields are checked in booklet-step-limits: this fixture's production ID is
-        // not a 64-hex ID, so the record policy leaves the step fields out here.
-        assert.equal(await db.collection("runtimeLogs").countDocuments({ event: "booklet-step-retried" }), 1);
-      } finally {
-        await db.collection("baseSettings").deleteOne({ _id: "base" as never });
-        await db.collection("aiJobs").updateOne({ _id: "run" as never }, { $set: { cancelRequested: false }, $unset: { stopReason: "", lease: "", leaseUntil: "" } });
-        await db.collection("bookletWork").deleteMany({ productionId: "production", callId: { $in: ["call-stopped", "call-stopped-2"] } });
-        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { stageLocks: locks } });
-      }
-    });
-    await t.test("a refused registration repeated unchanged pauses, as revision 29 does; service names a specialist", async () => {
-      const bad = { ...write("call-unregistered", true), registration: {} };
-      const first = await exchange({ fence: await fenceNow(), decision: { reason: "Write.", actions: [bad] } });
-      assert.equal(first.refusal?.action, "service", brief(first));
-      assert.match(first.refusal.reason, /registration\.targets/);
-      // The guard rejects it before rewriting, so it is recorded under the service.
-      assert.equal((await production()).checkpoint.refusals.at(-1).action, "manuscript");
-      const second = await exchange({ fence: first.fence, decision: { reason: "Write.", actions: [bad] } });
-      assert.equal(second.next, "pause", brief(second));
-      assert.equal(second.code, "app_refused");
-      // An app refusal of the registration is recorded under the guard's begin_work.
-      const unknown = { ...write("call-unknown-target", true), registration: { targets: ["no-such-artifact"] } };
-      const third = await exchange({ fence: second.fence, decision: { reason: "Write.", actions: [unknown] } });
-      assert.equal(third.refusal?.action, "service", brief(third));
-      assert.equal((await production()).checkpoint.refusals.at(-1).action, "begin_work");
-      const fourth = await exchange({ fence: third.fence, decision: { reason: "Write.", actions: [unknown] } });
-      assert.equal(fourth.next, "pause", brief(fourth));
-      assert.equal(fourth.code, "app_refused");
-      const wrong = await exchange({ fence: fourth.fence, decision: { reason: "Index via service.", actions: [
-        { ...write("call-wrong", true), service: "index" }] } });
-      assert.equal(wrong.refusal?.action, "service", brief(wrong));
-      assert.match(wrong.refusal.reason, /service must name a specialist/);
-      assert.equal(await db.collection("bookletWork").countDocuments({ callId: "call-wrong" }), 0);
-    });
-    await t.test("a reply over toolResultBytes pauses with the fence it carries", async () => {
-      const fence = await fenceNow();
-      const small = mcpLimitsSchema.parse({ ...limits, toolResultBytes: 4096 });
-      const result = await call("booklet_exchange_v2", { fence }, runToken, small);
-      assert.notEqual(result.isError, true);
-      assert.equal(result.structuredContent.next, "pause");
-      assert.equal(result.structuredContent.code, "reply_too_large");
-      assert.equal(result.structuredContent.fence, (await production()).fenceCounter);
-      // The response holds the structured content twice: it is bounded by responseBytes too.
-      const tight = mcpLimitsSchema.parse({ ...limits, toolResultBytes: 20000, responseBytes: 25000 });
-      const twice = await call("booklet_exchange_v2", { fence: await fenceNow() }, runToken, tight);
-      assert.notEqual(twice.isError, true, JSON.stringify(twice).slice(0, 500));
-      assert.equal(twice.structuredContent.code, "reply_too_large");
-    });
-    await t.test("a dispatch whose reply is over the limit commits nothing, and Continue dispatches it once", async () => {
-      await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
-      // Earlier tests locked the story; this one writes it again, then restores the lock.
-      const locks = (await production()).stageLocks;
-      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { "stageLocks.story": null } });
-      const fence = await fenceNow();
-      // A long instruction: the child reply, which carries no context, is about 4 KB.
-      const long = { ...write("call-oversize", true), items: [{ itemId: "item-1", targetId: "book-subject",
-        input: { instruction: "Write the story. ".repeat(200) } }] };
-      const decision = { reason: "Write.", actions: [long] };
-      const small = mcpLimitsSchema.parse({ ...limits, toolResultBytes: 2048 });
-      const before = (await production()).checkpoint;
-      const paused = (await call("booklet_exchange_v2", { fence, decision }, runToken, small)).structuredContent;
-      assert.equal(paused.next, "pause", brief(paused));
-      assert.equal(paused.code, "reply_too_large");
-      // Its size is known before the commit, so nothing is committed: no work row, no
-      // pending call and the same fence. Once committed, the row would wait in dispatching
-      // for a child Dify never ran, and a new Run could neither dispatch nor replace it.
-      assert.equal(paused.fence, fence);
-      assert.equal(await fenceNow(), fence);
-      assert.equal(await db.collection("bookletWork").countDocuments({ callId: "call-oversize" }), 0);
-      assert.deepEqual((await production()).checkpoint, before);
-      // Continue: a new Run of the same booklet, under the owner's raised limits.
-      const nextToken = "y".repeat(43);
-      const job = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run" }))!;
-      await db.collection("aiJobs").insertOne({ ...job, _id: "run-continued", runId: "native-run-continued" } as never);
-      await db.collection("runCapabilities").insertOne({ _id: sha(nextToken) as never, uid: "owner", jobId: "run-continued",
-        clientId: "fixture", operations: bookletMcpToolsV2.map((tool) => tool.name), expiresAt: new Date(Date.now() + 300000) });
-      await db.collection("consumptionWorkflows").updateOne({ _id: "flow" as never }, { $set: { jobId: "run-continued" } });
-      try {
-        const resume = async (request: unknown) => {
-          const result = await call("booklet_exchange_v2", request, nextToken);
-          assert.notEqual(result.isError, true, JSON.stringify(result));
-          return result.structuredContent;
-        };
-        const first = await resume({});
-        assert.equal(first.next, "decide", brief(first));
-        // The Manager sends the same step again: it is registered and dispatched once, in this Run.
-        const request = { fence: first.fence, decision };
-        const sent = await resume(request);
+        const sent = await exchange(request);
         assert.equal(sent.next, "child:manuscript", brief(sent));
-        assert.equal(JSON.parse(sent.request).callId, "call-oversize");
-        const rows = await db.collection("bookletWork").find({ productionId: "production", callId: "call-oversize" }).toArray();
-        assert.deepEqual(rows.map((row) => [row.status, row.runId]), [["dispatching", "run-continued"]]);
-        assert.equal((await production()).checkpoint.pending.callId, "call-oversize");
-        // A resend replays the reply and authorizes nothing again.
-        assert.deepEqual(await resume(request), sent);
-        assert.deepEqual(await db.collection("bookletWork").find({ callId: "call-oversize" }).toArray(), rows);
-      } finally {
-        await db.collection("consumptionWorkflows").updateOne({ _id: "flow" as never }, { $set: { jobId: "run" } });
-        await db.collection("runCapabilities").deleteOne({ _id: sha(nextToken) as never });
-        await db.collection("aiJobs").deleteOne({ _id: "run-continued" as never });
-        await db.collection("bookletWork").deleteMany({ productionId: "production", callId: "call-oversize" });
-        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { stageLocks: locks } });
-      }
-    });
-    await t.test("a review the app would dispatch over the limit rolls back with its result's save; the next Run saves the result", async () => {
-      await db.collection("bookletWork").deleteMany({ productionId: "production", service: "manuscript" });
-      const locks = (await production()).stageLocks;
-      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { "stageLocks.story": null } });
-      const nextToken = "z".repeat(43);
-      try {
-        const sent = await exchange({ fence: await fenceNow(), decision: { reason: "Write.", actions: [write("call-chained", true)] } });
+        const dispatched = await db
+          .collection("bookletWork")
+          .findOne({ callId: "call-draft" });
+        assert.equal(dispatched!.status, "dispatching");
+        // A resend replays the stored reply; nothing is authorized again.
+        assert.deepEqual(await exchange(request), sent);
+        assert.deepEqual(
+          await db.collection("bookletWork").findOne({ callId: "call-draft" }),
+          dispatched,
+        );
+        await observe(
+          "child-manuscript",
+          "draft-execution",
+          story(sent.request, "A draft"),
+        );
+        const before = (await production()).subjects[0].artifacts[0]
+          .currentRevisionId;
+        const back = await exchange({
+          fence: sent.fence,
+          childResult: { callId: "call-draft" },
+        });
+        assert.equal(back.next, "decide", brief(back));
+        assert.deepEqual(
+          back.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["childResult:ok"],
+        );
+        assert.equal(
+          (await production()).subjects[0].artifacts[0].currentRevisionId,
+          before,
+        );
+        assert.equal(
+          JSON.parse(back.context).checkpoint.lastResult.document.id,
+          "call-draft",
+        );
+        // The same call id under a new fence is refused, and the row stays as it was.
+        const observed = await db
+          .collection("bookletWork")
+          .findOne({ callId: "call-draft" });
+        const again = await exchange({
+          fence: back.fence,
+          decision: {
+            reason: "Draft again.",
+            actions: [write("call-draft", false)],
+          },
+        });
+        assert.equal(again.refusal?.action, "service", brief(again));
+        assert.deepEqual(
+          await db.collection("bookletWork").findOne({ callId: "call-draft" }),
+          observed,
+        );
+      },
+    );
+    await t.test(
+      "a failed or inconclusive review replies decide with the review, and a repeat review carries the attempt",
+      async () => {
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", service: "manuscript" });
+        const sent = await exchange({
+          fence: await fenceNow(),
+          decision: {
+            reason: "Write it again.",
+            actions: [write("call-again", true)],
+          },
+        });
         assert.equal(sent.next, "child:manuscript", brief(sent));
-        await observe("child-manuscript", "chained-execution", story(sent.request, "A chained story"));
-        const revision = (await production()).subjects[0].artifacts[0].currentRevisionId;
-        const reviews = () => db.collection("bookletWork").countDocuments({ productionId: "production", service: "quality-reviewer" });
-        const reviewsBefore = await reviews();
-        // The result's exchange saves the story and builds its review: a reply of about 1.7 KB.
-        const small = mcpLimitsSchema.parse({ ...limits, toolResultBytes: 1100 });
-        const paused = (await call("booklet_exchange_v2", { fence: sent.fence, childResult: { callId: "call-chained" } },
-          runToken, small)).structuredContent;
-        assert.equal(paused.code, "reply_too_large", brief(paused));
-        // All of it rolls back: no review, no saved revision, the result still pending, the same fence.
-        assert.equal(paused.fence, sent.fence);
-        assert.equal(await fenceNow(), sent.fence);
-        assert.equal(await reviews(), reviewsBefore);
-        assert.equal((await production()).subjects[0].artifacts[0].currentRevisionId, revision);
-        assert.equal((await production()).checkpoint.pending.callId, "call-chained");
-        assert.equal((await db.collection("bookletWork").findOne({ callId: "call-chained" }))!.status, "succeeded");
-        // Continue: the new Run sends no childResult. The recorded result is in its context,
-        // as for a Run that ended before its result's exchange, and the Manager saves it.
-        const job = (await db.collection<AiJob>("aiJobs").findOne({ _id: "run" }))!;
-        await db.collection("aiJobs").insertOne({ ...job, _id: "run-chained", runId: "native-run-chained" } as never);
-        await db.collection("runCapabilities").insertOne({ _id: sha(nextToken) as never, uid: "owner", jobId: "run-chained",
-          clientId: "fixture", operations: bookletMcpToolsV2.map((tool) => tool.name), expiresAt: new Date(Date.now() + 300000) });
-        await db.collection("consumptionWorkflows").updateOne({ _id: "flow" as never }, { $set: { jobId: "run-chained" } });
-        const resume = async (request: unknown) => {
-          const result = await call("booklet_exchange_v2", request, nextToken);
-          assert.notEqual(result.isError, true, JSON.stringify(result));
-          return result.structuredContent;
+        // The same text as the real-path test: the same content hash, so this is its second review.
+        await observe(
+          "child-manuscript",
+          "again-execution",
+          story(sent.request, "Real story"),
+        );
+        const reviewing = await exchange({
+          fence: sent.fence,
+          childResult: { callId: "call-again" },
+        });
+        assert.equal(
+          reviewing.next,
+          "child:quality-reviewer",
+          brief(reviewing),
+        );
+        const review = JSON.parse(reviewing.request);
+        assert.deepEqual(review.constraints, { attempt: 2 });
+        const saved = (await production()).subjects[0].artifacts[0];
+        await observe(
+          "child-quality-reviewer",
+          "inconclusive-execution",
+          verdict(reviewing.request, "inconclusive"),
+        );
+        const back = await exchange({
+          fence: reviewing.fence,
+          childResult: { callId: review.callId },
+        });
+        t.diagnostic(JSON.stringify(back.outcomes));
+        assert.equal(back.next, "decide", brief(back));
+        assert.deepEqual(
+          back.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["childResult:ok", "chain:record_assessment:ok"],
+        );
+        const after = (await production()).subjects[0].artifacts[0];
+        assert.equal(after.acceptedRevisionId, saved.acceptedRevisionId);
+        assert.notEqual(after.acceptedRevisionId, after.currentRevisionId);
+        const context = JSON.parse(back.context);
+        assert.equal(context.checkpoint.lastAction, "record_assessment");
+        // A failed review goes the same way.
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", service: "manuscript" });
+        const failed = await exchange({
+          fence: back.fence,
+          decision: {
+            reason: "Once more.",
+            actions: [write("call-fail", true)],
+          },
+        });
+        await observe(
+          "child-manuscript",
+          "fail-execution",
+          story(failed.request, "A failing story"),
+        );
+        const rereview = await exchange({
+          fence: failed.fence,
+          childResult: { callId: "call-fail" },
+        });
+        assert.equal(rereview.next, "child:quality-reviewer", brief(rereview));
+        await observe(
+          "child-quality-reviewer",
+          "fail-review-execution",
+          verdict(rereview.request, "repair"),
+        );
+        const end = await exchange({
+          fence: rereview.fence,
+          childResult: { callId: JSON.parse(rereview.request).callId },
+        });
+        assert.equal(end.next, "decide", brief(end));
+        assert.deepEqual(
+          end.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["childResult:ok", "chain:record_assessment:ok"],
+        );
+      },
+    );
+    await t.test(
+      "actions run in order; a refusal keeps the actions before it and skips the rest",
+      async () => {
+        const fence = await fenceNow();
+        const work = await db
+          .collection("bookletWork")
+          .findOne({ callId: "call-fail" });
+        const reply = await exchange({
+          fence,
+          decision: {
+            reason: "Index, save, then a bad acceptance.",
+            actions: [
+              {
+                action: "index",
+                subjects: [
+                  {
+                    id: "ordered-a",
+                    kind: "character",
+                    label: "Ordered A",
+                    pageRole: null,
+                  },
+                ],
+                artifacts: [],
+              },
+              { action: "reconcile_work", callId: "call-fail" },
+              {
+                action: "record_acceptance",
+                revisionId: "missing-revision",
+                contentHash: "0".repeat(64),
+                targetIds: ["story"],
+                assetIds: [],
+              },
+              {
+                action: "index",
+                subjects: [
+                  {
+                    id: "ordered-b",
+                    kind: "character",
+                    label: "Ordered B",
+                    pageRole: null,
+                  },
+                ],
+                artifacts: [],
+              },
+            ],
+          },
+        });
+        assert.deepEqual(
+          reply.outcomes.map((o: any) => o.status),
+          ["ok", "ok", "refused", "skipped"],
+          brief(reply),
+        );
+        assert.equal(reply.refusal.action, "record_acceptance");
+        // A refused decision goes to the strong model once (commitment 6).
+        assert.equal(reply.next, "decide-strong");
+        assert.equal(reply.model, "strong");
+        const after = await production();
+        assert.equal(after.fenceCounter, fence + 1);
+        assert.equal(reply.fence, fence + 1);
+        const ids = after.subjects.map((subject: any) => subject.id);
+        assert.ok(ids.includes("ordered-a"));
+        assert.ok(!ids.includes("ordered-b"));
+        assert.equal(after.checkpoint.refusals.length, 1);
+        assert.equal(
+          (await db.collection("bookletWork").findOne({ callId: "call-fail" }))!
+            .status,
+          work!.status,
+        );
+        // A changed body under the same key pauses instead of running.
+        const changed = await exchange({
+          fence,
+          decision: {
+            reason: "Something else.",
+            actions: [{ action: "pause" }],
+          },
+        });
+        assert.equal(changed.next, "pause");
+        assert.equal(changed.code, "changed_exchange");
+        assert.equal((await production()).fenceCounter, fence + 1);
+        // An older fence has its receipt, so only a fence the app never issued is stale.
+        const stale = await exchange({
+          fence: fence + 5,
+          decision: { reason: "Old.", actions: [{ action: "pause" }] },
+        });
+        assert.equal(stale.next, "pause");
+        assert.equal(stale.code, "stale_fence");
+      },
+    );
+    await t.test(
+      "save_revision applies; acceptance follows the review rule; request_human asks; an answer is read from the app",
+      async () => {
+        const saved = await exchange({
+          fence: await fenceNow(),
+          decision: {
+            reason: "Keep the draft.",
+            actions: [
+              {
+                action: "save_revision",
+                artifactId: "story",
+                content: { callId: "call-fail" },
+              },
+            ],
+          },
+        });
+        assert.deepEqual(
+          saved.outcomes.map((o: any) => o.status),
+          ["ok"],
+          brief(saved),
+        );
+        const revision = saved.outcomes[0].result;
+        // Revision 29's guard accepts only a revision the context shows a complete pass for;
+        // this one's review asked for a repair. The chain tests cover an accepted pass.
+        const accepted = await exchange({
+          fence: saved.fence,
+          decision: {
+            reason: "Accept it.",
+            actions: [
+              {
+                action: "record_acceptance",
+                revisionId: revision.revisionId,
+                contentHash: revision.contentHash,
+                targetIds: ["story"],
+                assetIds: [],
+              },
+            ],
+          },
+        });
+        assert.equal(
+          accepted.refusal?.action,
+          "record_acceptance",
+          brief(accepted),
+        );
+        assert.match(
+          accepted.refusal.reason,
+          /context\.acceptanceReview must show a complete pass/,
+        );
+        assert.notEqual(
+          (await production()).subjects[0].artifacts[0].acceptedRevisionId,
+          revision.revisionId,
+        );
+        // A review the Manager sends itself is recorded; then its acceptance passes the rule.
+        const reviewRequest = {
+          action: "service",
+          final: false,
+          contractVersion: 2,
+          invocationId: "manager-review-invocation",
+          callId: "manager-review",
+          service: "quality-reviewer",
+          operation: "text",
+          intent: "create",
+          items: [
+            {
+              itemId: "review",
+              input: {
+                targetIds: ["story"],
+                targetHash: revision.contentHash,
+                referencePositions: [],
+                continuityPairs: [],
+              },
+            },
+          ],
+          sources: [
+            {
+              artifactId: "story",
+              revisionId: revision.revisionId,
+              contentHash: revision.contentHash,
+            },
+          ],
+          references: [],
+          constraints: { attempt: 9 },
+          registration: { targets: ["story"] },
         };
-        const first = await resume({});
-        assert.equal(first.next, "decide", brief(first));
-        const work = JSON.parse(first.context).work.find((row: any) => row.callId === "call-chained");
-        assert.deepEqual([work.status, work.resultAvailable], ["succeeded", true]);
-        const saved = await resume({ fence: first.fence, decision: { reason: "Save the story.", actions: [
-          { action: "save_revision", artifactId: "story", content: { callId: "call-chained" } }] } });
-        assert.deepEqual(saved.outcomes.map((o: any) => o.action + ":" + o.status), ["save_revision:ok"], brief(saved));
-        assert.notEqual((await production()).subjects[0].artifacts[0].currentRevisionId, revision);
-      } finally {
-        await db.collection("consumptionWorkflows").updateOne({ _id: "flow" as never }, { $set: { jobId: "run" } });
-        await db.collection("runCapabilities").deleteOne({ _id: sha(nextToken) as never });
-        await db.collection("aiJobs").deleteOne({ _id: "run-chained" as never });
-        await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $set: { stageLocks: locks } });
-      }
-    });
-    await t.test("a chained review is sized with the outcomes before it, so one over the limit is not dispatched", async () => {
-      // A real picture whose first original download fails: its result's exchange ends to store the
-      // original, and a second step in the same call saves it and dispatches its review.
-      await db.collection("bookletProductions").updateOne({ _id: "production" as never }, { $inc: { "creativeConfigSnapshot.styleSamples": 1 } });
-      const imageGraph = parseYaml(readFileSync("docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml", "utf8")).workflow.graph;
-      const imageCode = (id: string) => imageGraph.nodes.find((node: any) => node.id === id).data.code;
-      const related = randomUUID();
-      const nativeFile = { id: "original", type: "image", transfer_method: "tool_file", related_id: related,
-        url: `https://offline.invalid/files/tools/${related}.png?timestamp=1&nonce=fixture&sign=fixture` };
-      const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: "blue" } }).png().toBuffer();
-      const previousFetch = globalThis.fetch;
-      const previousMode = process.env.DIFY_MODE, previousBase = process.env.DIFY_BASE_URL;
-      let downloads = 0;
-      globalThis.fetch = (async (url: string | URL | Request, options?: RequestInit) => String(url) !== nativeFile.url
-        ? previousFetch(url, options) : ++downloads === 1 ? new Response("busy", { status: 503 })
-          : new Response(new Uint8Array(bytes), { headers: { "content-type": "image/png" } })) as typeof fetch;
-      process.env.DIFY_MODE = "live";
-      process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
-      try {
-        const indexed = await exchange({ fence: await fenceNow(), decision: { reason: "Index the sample.", actions: [{ action: "index",
-          subjects: [{ id: "sized-sample", kind: "style-sample", label: "Sized", pageRole: null }],
-          artifacts: [{ artifactId: "sized-output", subjectId: "sized-sample", kind: "reference" },
-            { artifactId: "sized-spec", subjectId: "sized-sample", kind: "image-spec" }] }] } });
-        assert.equal(indexed.refusal, null, brief(indexed));
-        const template = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-spec" }))!;
-        const style = (await db.collection("bookletRevisions").findOne({ productionId: "production", artifactId: "sample-style" }))!;
-        const spec: any = { ...template, _id: "sized-spec-revision", subjectId: "sized-sample", artifactId: "sized-spec" };
-        await db.collection("bookletRevisions").insertOne(spec as never);
-        const prepare = await exchange({ fence: indexed.fence, decision: { reason: "Draw the sample.", actions: [{
-          action: "service", final: true, contractVersion: 2, invocationId: "sized-invocation", callId: "sized-prepare",
-          service: "image-executor", operation: "prepare", intent: "create",
-          items: [{ itemId: "prepare-item", targetId: "sized-sample", input: { imageKind: "style-sample", specification: spec.content,
-            style: style.content, settings: { mode: "generate", model: "gpt-image-2.5-sunburst", count: 1, canvas: { width: 8, height: 8 },
-              quality: "high", background: "opaque", format: "png" } } }],
-          sources: [spec, style].map((row: any) => ({ artifactId: row.artifactId, revisionId: row._id, contentHash: row.contentHash, content: row.content })),
-          references: [], constraints: {}, registration: { targets: ["sized-output"] } }] } });
-        assert.equal(prepare.next, "child:image-executor", brief(prepare));
-        await observe("child-image-executor", "sized-prepare-execution", JSON.parse(runCode(imageCode("validate"), { request: prepare.request }, 30000).result));
-        const drawing = await exchange({ fence: prepare.fence, childResult: { callId: "sized-prepare" } });
-        assert.equal(drawing.next, "child:image-executor", brief(drawing));
-        await observe("child-image-executor", "sized-generate-execution",
-          JSON.parse(runCode(imageCode("generate-result"), { request: drawing.request, files: [nativeFile] }, 30000).result));
-        const request = { fence: drawing.fence, childResult: { callId: JSON.parse(drawing.request).callId } };
-        const reviews = () => db.collection("bookletWork").countDocuments({ productionId: "production", service: "quality-reviewer",
-          targetIds: "sized-output" });
-        // The first step commits (it stores nothing it cannot repeat); the second step's review
-        // reply is over the limit and rolls back. The pause names the size of the whole reply.
-        const tiny = await call("booklet_exchange_v2", request, runToken, mcpLimitsSchema.parse({ ...limits, toolResultBytes: 1100 }));
-        assert.equal(tiny.structuredContent.code, "reply_too_large", JSON.stringify(tiny).slice(0, 600));
-        const whole = Number(/reply \((\d+) bytes\)/.exec(tiny.structuredContent.reason)![1]);
-        assert.equal(downloads, 2);
-        assert.equal(await reviews(), 0);
-        // One byte under that: the second step alone fits, the reply with the first step's
-        // outcomes does not. Nothing is dispatched for a child the Manager never runs.
-        const under = await call("booklet_exchange_v2", request, runToken, mcpLimitsSchema.parse({ ...limits, toolResultBytes: whole - 1 }));
-        assert.equal(under.structuredContent.code, "reply_too_large", JSON.stringify(under).slice(0, 600));
-        assert.equal(await reviews(), 0);
-        // Under the raised limit the same request replays the first step and dispatches the review once,
-        // in a reply of exactly the size the pause named.
-        const sent = await call("booklet_exchange_v2", request, runToken);
-        const reply = sent.structuredContent;
-        assert.equal(reply.next, "child:quality-reviewer", brief(reply));
-        assert.deepEqual(reply.outcomes.map((o: any) => o.action), ["childResult", "childResult", "chain:save_revision", "chain:quality-reviewer"]);
-        const pictures = sent.content.filter((block: any) => block.type === "image")
-          .reduce((sum: number, block: any) => sum + block.data.length + 64, 0);
-        assert.equal(Buffer.byteLength(JSON.stringify(reply)) + pictures, whole);
-        assert.equal(await reviews(), 1);
-        assert.equal((await db.collection("bookletWork").findOne({ productionId: "production", service: "quality-reviewer",
-          targetIds: "sized-output" }))!.status, "dispatching");
-      } finally {
-        globalThis.fetch = previousFetch;
-        if (previousMode === undefined) delete process.env.DIFY_MODE; else process.env.DIFY_MODE = previousMode;
-        if (previousBase === undefined) delete process.env.DIFY_BASE_URL; else process.env.DIFY_BASE_URL = previousBase;
-      }
-    });
-    await t.test("an error inside the app rolls back and still replies with a next", async () => {
-      const fence = await fenceNow();
-      const admin = client.db("admin");
-      await admin.command({ configureFailPoint: "failCommand", mode: { times: 1 },
-        data: { failCommands: ["insert"], errorCode: 2, errorLabels: [] } });
-      try {
-        const reply = await exchange({ fence, decision: { reason: "Index.", actions: [
-          { action: "index", subjects: [{ id: "rolled-back", kind: "character", label: "Rolled back", pageRole: null }], artifacts: [] }] } });
-        assert.equal(reply.next, "pause", brief(reply));
-        assert.equal(reply.code, "app_error");
-        assert.equal(reply.fence, fence);
-      } finally {
-        await admin.command({ configureFailPoint: "failCommand", mode: "off" });
-      }
-      const after = await production();
-      assert.equal(after.fenceCounter, fence);
-      assert.ok(!after.subjects.some((subject: any) => subject.id === "rolled-back"));
-    });
-    await t.test("package 0.4.0's inputs: carry, the decision beside it, the activation gate and the model setting", async () => {
-      // The graph sends the app-authored carry as the request and the decide node's actions_json beside it.
-      const graph = async (carry: string, extra: Record<string, string>) => {
-        const result = await call("booklet_exchange_v2", JSON.parse(carry), runToken, limits, { executionReady: "true", ...extra });
-        assert.notEqual(result.isError, true, JSON.stringify(result));
-        return result.structuredContent;
-      };
-      const start = await graph(JSON.stringify({ fence: await fenceNow() }), {});
-      assert.deepEqual(JSON.parse(start.carry), { fence: start.fence });
-      assert.equal(start.result, "");
-      const indexed = await graph(start.carry, { reason: "Add a place.", decision: JSON.stringify([
-        { action: "index", subjects: [{ id: "graph-place", kind: "location", label: "Graph place", pageRole: null }], artifacts: [] }]) });
-      assert.deepEqual(indexed.outcomes.map((o: any) => o.status), ["ok"], brief(indexed));
-      assert.equal(indexed.next, "decide");
-      assert.deepEqual(JSON.parse(indexed.carry), { fence: indexed.fence });
-      // An unreadable actions_json is refused back to the strong model, not paused.
-      const unreadable = await graph(indexed.carry, { reason: "Oops.", decision: "{\"action\": \"index\"" });
-      assert.equal(unreadable.refusal?.action, "decision", brief(unreadable));
-      assert.match(unreadable.refusal.reason, /actions_json must be a JSON list/);
-      assert.equal(unreadable.next, "decide-strong");
-      assert.equal(unreadable.fence, indexed.fence + 1);
-      // A decision on an answer the app never recorded is not applied.
-      const wait = exchangeResultWait.answerMs;
-      exchangeResultWait.answerMs = 200;
-      try {
-        const unanswered = await graph(JSON.stringify({ humanResponse: { requestId: "never-asked" }, fence: unreadable.fence }),
-          { reason: "They said yes.", decision: JSON.stringify([{ action: "pause" }]) });
-        assert.equal(unanswered.refusal?.action, "decision", brief(unanswered));
-        assert.match(unanswered.refusal.reason, /No answer to the question is recorded/);
-        assert.deepEqual(unanswered.outcomes.map((o: any) => o.status), ["skipped"]);
-        assert.equal(unanswered.next, "decide-strong");
-        // Two decisions in one exchange are not read.
-        const twice = await call("booklet_exchange_v2", { fence: unanswered.fence, decision: { actions: [{ action: "pause" }] } },
-          runToken, limits, { decision: JSON.stringify([{ action: "pause" }]) });
-        assert.equal(twice.structuredContent.code, "invalid_request");
-        // The strong setting names decide-strong; the reply's model follows it.
-        await db.collection("bookletSettings").updateOne({ _id: "manager-model" as never }, { $set: { value: "strong" } });
-        const strong = await graph(unanswered.carry, {});
-        assert.equal(strong.next, "decide-strong");
-        assert.equal(strong.model, "strong");
-        await db.collection("bookletSettings").updateOne({ _id: "manager-model" as never }, { $set: { value: "fast" } });
-        // execution_ready other than "true" pauses before any decision, as revision 29's facts node.
-        const gated = await graph(strong.carry, { executionReady: "false" });
-        assert.equal(gated.next, "pause");
-        assert.equal(gated.code, "usage_gate");
-        assert.equal(gated.carry, "");
-        assert.deepEqual(JSON.parse(gated.result), { status: "partial", reason: "activation_or_usage_or_cancellation_gate",
-          checkpointVersion: JSON.parse(strong.context).checkpointVersion + 1 });
-        // A pause carries revision 29's pause outcome for the finish node.
-        const paused = await graph(gated.carry || JSON.stringify({ fence: gated.fence }), { reason: "Stop.", decision: JSON.stringify([
-          { action: "pause", reason: "Waiting for the creator." }]) });
+        const reviewing = await exchange({
+          fence: accepted.fence,
+          decision: { reason: "Review it.", actions: [reviewRequest] },
+        });
+        assert.equal(
+          reviewing.next,
+          "child:quality-reviewer",
+          brief(reviewing),
+        );
+        await observe(
+          "child-quality-reviewer",
+          "manager-review-execution",
+          verdict(reviewing.request, "pass"),
+        );
+        const reviewed = await exchange({
+          fence: reviewing.fence,
+          childResult: { callId: "manager-review" },
+        });
+        assert.deepEqual(
+          reviewed.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["childResult:ok", "chain:record_assessment:ok"],
+          brief(reviewed),
+        );
+        assert.equal(reviewed.next, "decide");
+        assert.equal(
+          JSON.parse(reviewed.context).acceptanceReview?.revisionId,
+          revision.revisionId,
+        );
+        const acceptedNow = await exchange({
+          fence: reviewed.fence,
+          decision: {
+            reason: "Accept the reviewed version.",
+            actions: [
+              {
+                action: "record_acceptance",
+                revisionId: revision.revisionId,
+                contentHash: revision.contentHash,
+                targetIds: ["story"],
+                assetIds: [],
+              },
+            ],
+          },
+        });
+        assert.deepEqual(
+          acceptedNow.outcomes.map((o: any) => o.status),
+          ["ok"],
+          brief(acceptedNow),
+        );
+        assert.equal(
+          (await production()).subjects[0].artifacts[0].acceptedRevisionId,
+          revision.revisionId,
+        );
+        const asked = await exchange({
+          fence: acceptedNow.fence,
+          decision: {
+            reason: "Ask the creator.",
+            actions: [
+              {
+                action: "request_human",
+                question: "Is the story right?",
+                targets: [],
+                responseContract: { mode: "raw-v1" },
+                presentation: { version: 1, cards: [] },
+                turn: {
+                  version: 1,
+                  parts: [
+                    { type: "prose", text: "The story is ready." },
+                    {
+                      type: "question",
+                      kind: "text",
+                      prompt: "Is the story right?",
+                      options: [],
+                      freeText: true,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        });
+        assert.equal(asked.next, "ask", brief(asked));
+        // The question carries the context for the decision after the answer: the Manager's
+        // Ask branch runs human → model → decide with no exchange between (stage 2a, 2026-12-15).
+        const askedContext = JSON.parse(asked.context);
+        assert.equal(askedContext.productionId, (await production())._id);
+        assert.equal(
+          askedContext.checkpoint.humanInteraction.requestId,
+          asked.outcomes[0].result.document.id,
+        );
+        // The form travels once, in `form`; the outcome names the answer's document.
+        const human = { requestId: asked.outcomes[0].result.document.id };
+        // Package 0.4.0 stores carry and sends it back after the answer (commitment 1).
+        assert.deepEqual(JSON.parse(asked.carry), {
+          humanResponse: { requestId: human.requestId },
+          fence: asked.fence,
+        });
+        assert.match(asked.form, /^```unibase-ui\n/);
+        assert.match(asked.form, /Is the story right\?/);
+        // A forged answer is not trusted: only the app's authenticated record counts.
+        const forged = await exchange({
+          fence: asked.fence,
+          humanResponse: { requestId: human.requestId, response: "yes" },
+        });
+        assert.equal(forged.next, "decide", brief(forged));
+        assert.equal(
+          (await production()).checkpoint.humanInteraction?.response ?? null,
+          null,
+        );
+        // The creator answers through the app; the exchange takes that answer, not the body.
+        await db.collection("runDecisions").insertOne({
+          _id: randomUUID() as never,
+          uid: "owner",
+          jobId: "run",
+          nodeId: "human",
+          status: "submitted",
+          answerSource: { type: "user" },
+          intent: {
+            action: "continue",
+            inputs: { response: "Yes, keep it." },
+          },
+          form: {
+            form_content: asked.form + "\n{{#$output.response#}}",
+            inputs: [{ type: "paragraph", output_variable_name: "response" }],
+          },
+        });
+        const answered = await exchange({
+          fence: forged.fence,
+          humanResponse: {
+            requestId: human.requestId,
+            response: "something else",
+          },
+        });
+        assert.equal(answered.next, "decide", brief(answered));
+        assert.equal(
+          (await production()).checkpoint.humanInteraction.response,
+          "Yes, keep it.",
+        );
+        assert.ok(
+          JSON.parse(answered.context).checkpoint.humanInteraction.response ===
+            "Yes, keep it.",
+        );
+      },
+    );
+    await t.test(
+      "a question over toolResultBytes rolls back before its save (#64, question k)",
+      async () => {
+        const fence = await fenceNow();
+        const before = (await production()).checkpoint;
+        const text = "The story is ready. ".repeat(150);
+        const decision = {
+          reason: "Ask the creator.",
+          actions: [
+            {
+              action: "request_human",
+              question: "Is the story right?",
+              targets: [],
+              responseContract: { mode: "raw-v1" },
+              presentation: { version: 1, cards: [] },
+              turn: {
+                version: 1,
+                parts: [
+                  { type: "prose", text },
+                  {
+                    type: "question",
+                    kind: "text",
+                    prompt: "Is the story right?",
+                    options: [],
+                    freeText: true,
+                  },
+                ],
+              },
+            },
+          ],
+        };
+        const small = mcpLimitsSchema.parse({
+          ...limits,
+          toolResultBytes: 2048,
+        });
+        const paused = (
+          await call(
+            "booklet_exchange_v2",
+            { fence, decision },
+            runToken,
+            small,
+          )
+        ).structuredContent;
         assert.equal(paused.next, "pause", brief(paused));
-        assert.equal(JSON.parse(paused.result).status, "partial");
-        assert.equal(paused.carry, "");
-      } finally {
-        exchangeResultWait.answerMs = wait;
-      }
-    });
-    await t.test("a suspension racing an exchange conflicts, and the exchange writes nothing", async () => {
-      const fence = await fenceNow();
-      const session = client.startSession();
-      let pending: Promise<any> | undefined;
-      try {
-        session.startTransaction();
-        await db.collection("accountAccess").updateOne({ _id: "owner" as never }, { $set: { status: "suspended" } }, { session });
-        pending = call("booklet_exchange_v2", { fence, decision: { reason: "Index.", actions: [
-          { action: "index", subjects: [{ id: "raced", kind: "character", label: "Raced", pageRole: null }], artifacts: [] }] } });
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        await session.commitTransaction();
-        const result = await pending;
-        // The retried exchange sees the suspension: no valid Run, no write.
-        // Commitment 1: no MCP error once the Run is authorized; the access check refuses on retry.
-        assert.notEqual(result.isError, true, JSON.stringify(result));
+        assert.equal(paused.code, "reply_too_large");
+        // Nothing is saved: the page never shows a question that cannot be answered.
+        assert.equal(paused.fence, fence);
+        assert.equal(await fenceNow(), fence);
+        assert.deepEqual((await production()).checkpoint, before);
+      },
+    );
+    await t.test(
+      "a question that fits only without its context rolls back before its save",
+      async () => {
+        const fence = await fenceNow();
+        const before = (await production()).checkpoint;
+        const decision = {
+          reason: "Ask the creator.",
+          actions: [
+            {
+              action: "request_human",
+              question: "Is the story right?",
+              targets: [],
+              responseContract: { mode: "raw-v1" },
+              presentation: { version: 1, cards: [] },
+              turn: {
+                version: 1,
+                parts: [
+                  {
+                    type: "question",
+                    kind: "text",
+                    prompt: "Is the story right?",
+                    options: [],
+                    freeText: true,
+                  },
+                ],
+              },
+            },
+          ],
+        };
+        // The limit admits this question's reply without a context, never with one.
+        const small = mcpLimitsSchema.parse({
+          ...limits,
+          toolResultBytes: 2048 + 512,
+        });
+        const paused = (
+          await call(
+            "booklet_exchange_v2",
+            { fence, decision },
+            runToken,
+            small,
+          )
+        ).structuredContent;
+        assert.equal(paused.next, "pause", brief(paused));
+        assert.equal(paused.code, "reply_too_large");
+        assert.equal(await fenceNow(), fence);
+        assert.deepEqual((await production()).checkpoint, before);
+      },
+    );
+    await t.test(
+      "wait needs a registered retry and returns its form; pause pauses",
+      async () => {
+        const refused = await exchange({
+          fence: await fenceNow(),
+          decision: {
+            reason: "Wait.",
+            actions: [{ action: "wait", callId: "call-fail" }],
+          },
+        });
+        assert.equal(refused.refusal?.action, "wait", brief(refused));
+        const template = (await db
+          .collection("bookletWork")
+          .findOne({ callId: "call-fail" }))!;
+        const rest: any = { ...template };
+        delete rest.resultPayload;
+        delete rest.resultObservation;
+        await db.collection("bookletWork").insertOne({
+          ...rest,
+          _id: randomUUID() as never,
+          callId: "call-retry",
+          actionKey: sha("call-retry"),
+          status: "registered",
+          retryNotBefore: new Date(Date.now() + 60000),
+        });
+        const waiting = await exchange({
+          fence: refused.fence,
+          decision: {
+            reason: "Wait.",
+            actions: [{ action: "wait", callId: "call-retry" }],
+          },
+        });
+        assert.equal(waiting.next, "wait", brief(waiting));
+        assert.match(waiting.waitForm, /^Booklet retry wait [a-f0-9]{64}$/);
+        await db.collection("bookletWork").deleteOne({ callId: "call-retry" });
+        const paused = await exchange({
+          fence: waiting.fence,
+          decision: { reason: "Stop here.", actions: [{ action: "pause" }] },
+        });
+        assert.equal(paused.next, "pause", brief(paused));
+        // A Dify step must be the last action (S4).
+        const order = await exchange({
+          fence: paused.fence,
+          decision: {
+            reason: "Out of order.",
+            actions: [
+              { action: "pause" },
+              { action: "index", subjects: [], artifacts: [] },
+            ],
+          },
+        });
+        assert.equal(order.refusal?.action, "pause", brief(order));
+        assert.deepEqual(
+          order.outcomes.map((o: any) => o.status),
+          ["refused", "skipped"],
+        );
+        assert.equal(order.next, "decide-strong");
+        // complete checks coverage before anything is written.
+        const complete = await exchange({
+          fence: order.fence,
+          decision: {
+            reason: "Done?",
+            actions: [
+              { action: "complete", manifestRevisionId: "missing-manifest" },
+            ],
+          },
+        });
+        assert.equal(complete.refusal?.action, "complete", brief(complete));
+        assert.equal((await production()).lifecycleState, "in-progress");
+      },
+    );
+    await t.test(
+      "a picture is one decision: Prepare, Generate, the stored original, its revision and review (Fake)",
+      async () => {
+        await db
+          .collection("bookletSettings")
+          .updateOne(
+            { _id: "ai-modes" as never },
+            { $set: { text: "fake", image: "fake" } },
+          );
+        try {
+          const indexed = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Index the sample.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [
+                    {
+                      id: "sample-prepare",
+                      kind: "style-sample",
+                      label: "Style sample",
+                      pageRole: null,
+                    },
+                  ],
+                  artifacts: [
+                    {
+                      artifactId: "sample-output",
+                      subjectId: "sample-prepare",
+                      kind: "reference",
+                    },
+                    {
+                      artifactId: "sample-spec",
+                      subjectId: "sample-prepare",
+                      kind: "image-spec",
+                    },
+                    {
+                      artifactId: "sample-style",
+                      subjectId: "book-subject",
+                      kind: "style",
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+          assert.deepEqual(
+            indexed.outcomes.map((o: any) => o.status),
+            ["ok"],
+            brief(indexed),
+          );
+          const template = (await db
+            .collection("bookletRevisions")
+            .findOne({ productionId: "production" }))!;
+          const contents = [
+            {
+              kind: "image-spec",
+              purpose: "Show the selected style",
+              requiredFeatures: [],
+              style: "watercolor",
+            },
+            {
+              kind: "style",
+              direction: "warm watercolor",
+              letteringDirection: "none",
+              exclusions: [],
+            },
+          ];
+          const sources = contents.map((content, i) => {
+            const row = revisionV2Schema.parse({
+              ...template,
+              _id: "picture-source-" + i,
+              subjectId: i ? "book-subject" : "sample-prepare",
+              artifactId: i ? "sample-style" : "sample-spec",
+              kind: content.kind,
+              content,
+              contentHash: fingerprint(content),
+              sources: [],
+              assets: [],
+            });
+            return {
+              row,
+              source: {
+                artifactId: row.artifactId,
+                revisionId: row._id,
+                contentHash: row.contentHash,
+                content,
+              },
+            };
+          });
+          await db
+            .collection("bookletRevisions")
+            .insertMany(sources.map(({ row }) => row) as never);
+          const reply = await exchange({
+            fence: indexed.fence,
+            decision: {
+              reason: "Draw the style sample.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  contractVersion: 2,
+                  invocationId: "picture-invocation",
+                  callId: "picture-prepare",
+                  service: "image-executor",
+                  operation: "prepare",
+                  intent: "create",
+                  items: [
+                    {
+                      itemId: "prepare-item",
+                      targetId: "sample-prepare",
+                      input: {
+                        imageKind: "style-sample",
+                        specification: contents[0],
+                        style: contents[1],
+                        settings: {
+                          mode: "generate",
+                          model: "gpt-image-2.5-sunburst",
+                          count: 1,
+                          canvas: { width: 8, height: 8 },
+                          quality: "high",
+                          background: "opaque",
+                          format: "png",
+                        },
+                      },
+                    },
+                  ],
+                  sources: sources.map(({ source }) => source),
+                  references: [],
+                  constraints: {},
+                  registration: { targets: ["sample-output"] },
+                },
+              ],
+            },
+          });
+          // Prepare is unpaid native work: Dify runs it in every AI mode.
+          assert.equal(reply.next, "child:image-executor", brief(reply));
+          const graph = parseYaml(
+            readFileSync(
+              "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
+              "utf8",
+            ),
+          ).workflow.graph;
+          const prepared = JSON.parse(
+            runCode(
+              graph.nodes.find((node: any) => node.id === "validate").data.code,
+              { request: reply.request },
+              30000,
+            ).result,
+          );
+          await observe(
+            "child-image-executor",
+            "picture-prepare-execution",
+            prepared,
+          );
+          const drawn = await exchange({
+            fence: reply.fence,
+            childResult: { callId: "picture-prepare" },
+          });
+          t.diagnostic(
+            JSON.stringify(
+              drawn.outcomes.map((o: any) => o.action + ":" + o.status),
+            ),
+          );
+          assert.equal(drawn.refusal, null, brief(drawn));
+          assert.equal(drawn.next, "decide", brief(drawn));
+          // D5: the Fake Generate is dispatched with no passing review of its prepared request; its
+          // original is stored before a second step saves and reviews it.
+          assert.deepEqual(
+            drawn.outcomes.map((o: any) => o.action),
+            [
+              "childResult",
+              "chain:image-executor",
+              "childResult",
+              "chain:save_revision",
+              "chain:quality-reviewer",
+              "chain:record_assessment",
+              "chain:record_acceptance",
+            ],
+          );
+          // A production without imageChecks runs one check: one item, no checks constraint.
+          assert.equal((await production()).imageChecks, undefined);
+          const reviewed = (await db.collection("bookletWork").findOne({
+            productionId: "production",
+            service: "quality-reviewer",
+            targetIds: "sample-output",
+          }))!;
+          assert.deepEqual(
+            [
+              (reviewed.requestPayload as any).items.map(
+                (item: any) => item.itemId,
+              ),
+              (reviewed.requestPayload as any).constraints,
+            ],
+            [["review"], {}],
+          );
+          // A resend replays both steps.
+          assert.deepEqual(
+            await exchange({
+              fence: reply.fence,
+              childResult: { callId: "picture-prepare" },
+            }),
+            drawn,
+          );
+          const output = (await production()).subjects
+            .find((subject: any) => subject.id === "sample-prepare")
+            .artifacts.find((artifact: any) => artifact.id === "sample-output");
+          assert.ok(output.currentRevisionId);
+          assert.equal(output.acceptedRevisionId, output.currentRevisionId);
+          const revision = await db
+            .collection("bookletRevisions")
+            .findOne({ _id: output.currentRevisionId });
+          assert.equal(revision!.assets.length, 1);
+          assert.equal(
+            (await db
+              .collection("bookletAssets")
+              .findOne({ _id: revision!.assets[0].assetId }))!.state,
+            "ready",
+          );
+          // The Manager can also retain an original itself; a stored one is returned again.
+          const generated = (await db.collection("bookletWork").findOne({
+            productionId: "production",
+            service: "image-executor",
+            operation: "generate",
+          }))!;
+          const outputKey = (generated.resultPayload as any).items[0].outputs[0]
+            .outputKey;
+          const retained = await exchange({
+            fence: drawn.fence,
+            decision: {
+              reason: "Keep the original.",
+              actions: [
+                {
+                  action: "retain_original",
+                  callId: generated.callId,
+                  outputKey,
+                },
+              ],
+            },
+          });
+          assert.deepEqual(
+            retained.outcomes.map((o: any) => o.status),
+            ["ok"],
+            brief(retained),
+          );
+          assert.equal(
+            retained.outcomes[0].result.asset._id ??
+              retained.outcomes[0].result.asset.id,
+            revision!.assets[0].assetId,
+            brief(retained),
+          );
+        } finally {
+          await db
+            .collection("bookletSettings")
+            .updateOne(
+              { _id: "ai-modes" as never },
+              { $set: { text: "real", image: "real" } },
+            );
+        }
+      },
+    );
+    await t.test(
+      "a Fake final Generate sent as package 0.4.0's decision parameter is applied once along the chain",
+      async () => {
+        await db
+          .collection("bookletSettings")
+          .updateOne(
+            { _id: "ai-modes" as never },
+            { $set: { text: "fake", image: "fake" } },
+          );
+        // Room for one more style sample than the test above used.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $inc: { "creativeConfigSnapshot.styleSamples": 1 } },
+          );
+        try {
+          const indexed = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Index the sample.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [
+                    {
+                      id: "chain-sample",
+                      kind: "style-sample",
+                      label: "Chained sample",
+                      pageRole: null,
+                    },
+                  ],
+                  artifacts: [
+                    {
+                      artifactId: "chain-output",
+                      subjectId: "chain-sample",
+                      kind: "reference",
+                    },
+                    {
+                      artifactId: "chain-spec",
+                      subjectId: "chain-sample",
+                      kind: "image-spec",
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+          assert.deepEqual(
+            indexed.outcomes.map((o: any) => o.status),
+            ["ok"],
+            brief(indexed),
+          );
+          const template = (await db
+            .collection("bookletRevisions")
+            .findOne({ productionId: "production" }))!;
+          // A new specification; the book's style from the test above.
+          const spec = {
+            kind: "image-spec",
+            purpose: "Show the chained style",
+            requiredFeatures: [],
+            style: "ink",
+          };
+          const specRow = revisionV2Schema.parse({
+            ...template,
+            _id: "chain-source-0",
+            subjectId: "chain-sample",
+            artifactId: "chain-spec",
+            kind: spec.kind,
+            content: spec,
+            contentHash: fingerprint(spec),
+            sources: [],
+            assets: [],
+          });
+          await db.collection("bookletRevisions").insertOne(specRow as never);
+          const styleRow = (await db
+            .collection("bookletRevisions")
+            .findOne({ _id: "picture-source-1" as never }))!;
+          const contents = [spec, styleRow.content];
+          const sources = [specRow, styleRow].map((row) => ({
+            source: {
+              artifactId: row.artifactId,
+              revisionId: row._id,
+              contentHash: row.contentHash,
+              content: row.content,
+            },
+          }));
+          const picture = {
+            contractVersion: 2,
+            service: "image-executor",
+            intent: "create",
+            sources: sources.map(({ source }) => source),
+            references: [],
+            constraints: {},
+            registration: { targets: ["chain-output"] },
+          };
+          // A Prepare that is not final returns to the Manager.
+          const reply = await exchange({
+            fence: indexed.fence,
+            decision: {
+              reason: "Prepare the sample.",
+              actions: [
+                {
+                  ...picture,
+                  action: "service",
+                  final: false,
+                  invocationId: "chain-invocation",
+                  callId: "chain-prepare",
+                  operation: "prepare",
+                  items: [
+                    {
+                      itemId: "chain-item",
+                      targetId: "chain-sample",
+                      input: {
+                        imageKind: "style-sample",
+                        specification: contents[0],
+                        style: contents[1],
+                        settings: {
+                          mode: "generate",
+                          model: "gpt-image-2.5-sunburst",
+                          count: 1,
+                          canvas: { width: 8, height: 8 },
+                          quality: "high",
+                          background: "opaque",
+                          format: "png",
+                        },
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+          assert.equal(reply.next, "child:image-executor", brief(reply));
+          const graph = parseYaml(
+            readFileSync(
+              "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
+              "utf8",
+            ),
+          ).workflow.graph;
+          const prepared = JSON.parse(
+            runCode(
+              graph.nodes.find((node: any) => node.id === "validate").data.code,
+              { request: reply.request },
+              30000,
+            ).result,
+          );
+          await observe(
+            "child-image-executor",
+            "chain-prepare-execution",
+            prepared,
+          );
+          const back = await exchange({
+            fence: reply.fence,
+            childResult: { callId: "chain-prepare" },
+          });
+          assert.equal(back.next, "decide", brief(back));
+          const row = (await db
+            .collection("bookletWork")
+            .findOne({ productionId: "production", callId: "chain-prepare" }))!;
+          // The Manager's final Generate, beside the carry as the graph sends it: Fake finishes
+          // it at dispatch, so the exchange chains on to store its original.
+          const generate = [
+            {
+              ...picture,
+              action: "service",
+              final: true,
+              invocationId: "chain-generate-invocation",
+              callId: "chain-generate",
+              operation: "generate",
+              items: [
+                {
+                  itemId: "chain-item",
+                  input: {
+                    prepared: (row.resultPayload as any).items[0].prepared,
+                  },
+                },
+              ],
+            },
+          ];
+          const sent = await call(
+            "booklet_exchange_v2",
+            { fence: back.fence },
+            runToken,
+            limits,
+            {
+              executionReady: "true",
+              reason: "Draw it.",
+              decision: JSON.stringify(generate),
+            },
+          );
+          assert.notEqual(sent.isError, true, JSON.stringify(sent));
+          const drawn = sent.structuredContent as any;
+          t.diagnostic(
+            JSON.stringify(
+              drawn.outcomes.map((o: any) => o.action + ":" + o.status),
+            ),
+          );
+          assert.equal(drawn.refusal, null, brief(drawn));
+          // The decision ran once: one Generate, then the chain without it.
+          assert.deepEqual(
+            drawn.outcomes.map((o: any) => o.action),
+            [
+              "service",
+              "childResult",
+              "chain:save_revision",
+              "chain:quality-reviewer",
+              "chain:record_assessment",
+              "chain:record_acceptance",
+            ],
+          );
+          assert.equal(
+            await db.collection("bookletWork").countDocuments({
+              productionId: "production",
+              service: "image-executor",
+              operation: "generate",
+              targetIds: "chain-output",
+            }),
+            1,
+          );
+        } finally {
+          await db
+            .collection("bookletSettings")
+            .updateOne(
+              { _id: "ai-modes" as never },
+              { $set: { text: "real", image: "real" } },
+            );
+        }
+      },
+    );
+    await t.test(
+      "two image checks: one call reviews the picture and its request; a failed request check discards it, at most twice",
+      async () => {
+        // Real children with scripted results: a Fake picture would get a Fake review, which always passes.
+        await db.collection("bookletProductions").updateOne(
+          { _id: "production" as never },
+          {
+            $set: { imageChecks: 2 },
+            $inc: { "creativeConfigSnapshot.styleSamples": 2 },
+          },
+        );
+        const imageGraph = parseYaml(
+          readFileSync(
+            "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
+            "utf8",
+          ),
+        ).workflow.graph;
+        const imageCode = (id: string) =>
+          imageGraph.nodes.find((node: any) => node.id === id).data.code;
+        // The generated original, a Dify tool file served here in place of the provider.
+        const related = randomUUID();
+        const nativeFile = {
+          id: "original",
+          type: "image",
+          transfer_method: "tool_file",
+          related_id: related,
+          url: `https://offline.invalid/files/tools/${related}.png?timestamp=1&nonce=fixture&sign=fixture`,
+        };
+        const bytes = await sharp({
+          create: { width: 8, height: 8, channels: 3, background: "red" },
+        })
+          .png()
+          .toBuffer();
+        const previousFetch = globalThis.fetch;
+        const previousMode = process.env.DIFY_MODE,
+          previousBase = process.env.DIFY_BASE_URL;
+        globalThis.fetch = (async (
+          url: string | URL | Request,
+          options?: RequestInit,
+        ) =>
+          String(url) === nativeFile.url
+            ? new Response(new Uint8Array(bytes), {
+                headers: { "content-type": "image/png" },
+              })
+            : previousFetch(url, options)) as typeof fetch;
+        process.env.DIFY_MODE = "live";
+        process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
+        let executions = 0;
+        try {
+          const indexed = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Index the sample.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: ["checked", "mixed"].map((name) => ({
+                    id: name + "-sample",
+                    kind: "style-sample",
+                    label: name,
+                    pageRole: null,
+                  })),
+                  artifacts: ["checked", "mixed"].flatMap((name) => [
+                    {
+                      artifactId: name + "-output",
+                      subjectId: name + "-sample",
+                      kind: "reference",
+                    },
+                    {
+                      artifactId: name + "-spec",
+                      subjectId: name + "-sample",
+                      kind: "image-spec",
+                    },
+                  ]),
+                },
+              ],
+            },
+          });
+          assert.equal(indexed.refusal, null, brief(indexed));
+          const template = (await db.collection("bookletRevisions").findOne({
+            productionId: "production",
+            artifactId: "sample-spec",
+          }))!;
+          const style = (await db.collection("bookletRevisions").findOne({
+            productionId: "production",
+            artifactId: "sample-style",
+          }))!;
+          // A long specification: the two-item request and its result must fit their caps.
+          const spec = revisionV2Schema.parse({
+            ...template,
+            _id: "checked-spec-revision",
+            subjectId: "checked-sample",
+            artifactId: "checked-spec",
+            content: {
+              ...template.content,
+              purpose: "Show the selected style. ".repeat(400),
+            },
+          });
+          spec.contentHash = fingerprint(spec.content);
+          await db.collection("bookletRevisions").insertOne(spec as never);
+          const mixedSpec = {
+            ...spec,
+            _id: "mixed-spec-revision",
+            subjectId: "mixed-sample",
+            artifactId: "mixed-spec",
+          };
+          await db.collection("bookletRevisions").insertOne(mixedSpec as never);
+          const picture = async (
+            fence: number,
+            callId: string,
+            quality: string,
+            name = "checked",
+          ) => {
+            const specification = name === "checked" ? spec : mixedSpec;
+            const reply = await exchange({
+              fence,
+              decision: {
+                reason: "Draw the sample.",
+                actions: [
+                  {
+                    action: "service",
+                    final: true,
+                    contractVersion: 2,
+                    invocationId: callId + "-invocation",
+                    callId,
+                    service: "image-executor",
+                    operation: "prepare",
+                    intent: "create",
+                    items: [
+                      {
+                        itemId: "prepare-item",
+                        targetId: name + "-sample",
+                        input: {
+                          imageKind: "style-sample",
+                          specification: specification.content,
+                          style: style.content,
+                          settings: {
+                            mode: "generate",
+                            model: "gpt-image-2.5-sunburst",
+                            count: 1,
+                            canvas: { width: 8, height: 8 },
+                            quality,
+                            background: "opaque",
+                            format: "png",
+                          },
+                        },
+                      },
+                    ],
+                    sources: [specification, style].map((row: any) => ({
+                      artifactId: row.artifactId,
+                      revisionId: row._id,
+                      contentHash: row.contentHash,
+                      content: row.content,
+                    })),
+                    references: [],
+                    constraints: {},
+                    registration: { targets: [name + "-output"] },
+                  },
+                ],
+              },
+            });
+            assert.equal(reply.next, "child:image-executor", brief(reply));
+            await observe(
+              "child-image-executor",
+              "checked-" + ++executions,
+              JSON.parse(
+                runCode(
+                  imageCode("validate"),
+                  { request: reply.request },
+                  30000,
+                ).result,
+              ),
+            );
+            const drawing = await exchange({
+              fence: reply.fence,
+              childResult: { callId },
+            });
+            assert.equal(drawing.next, "child:image-executor", brief(drawing));
+            await observe(
+              "child-image-executor",
+              "checked-" + ++executions,
+              JSON.parse(
+                runCode(
+                  imageCode("generate-result"),
+                  { request: drawing.request, files: [nativeFile] },
+                  30000,
+                ).result,
+              ),
+            );
+            const reviewing = await exchange({
+              fence: drawing.fence,
+              childResult: { callId: JSON.parse(drawing.request).callId },
+            });
+            assert.equal(
+              reviewing.next,
+              "child:quality-reviewer",
+              brief(reviewing),
+            );
+            return reviewing;
+          };
+          // Each check's verdict, packed by the reviewer's own code over both items, as the join returns them.
+          const checked = (
+            request: string,
+            dispositions: Record<string, "pass" | "repair">,
+          ) =>
+            pack("quality-reviewer", request, {
+              items: JSON.parse(request).items.map((item: any) => ({
+                itemId: item.itemId,
+                status: "succeeded",
+                limitations: [],
+                proposals: [
+                  {
+                    kind: "assessment",
+                    subjectId: item.input.targetIds[0],
+                    content: {
+                      coverage: {
+                        targetIds: item.input.targetIds,
+                        referencePositions: item.input.referencePositions,
+                      },
+                      disposition: dispositions[item.itemId],
+                      limitations: [],
+                      findings:
+                        dispositions[item.itemId] === "repair"
+                          ? [
+                              {
+                                id: "finding-1",
+                                classification: "confirmed",
+                                criterion: "lettering",
+                                targetId: item.input.targetIds[0],
+                                expected: "No lettering",
+                                observed: "The request asks for a signature",
+                                correction:
+                                  "Remove the signature from the specification.",
+                              },
+                            ]
+                          : [],
+                    },
+                  },
+                ],
+              })),
+            });
+          const decided = async (
+            reviewing: any,
+            dispositions: Record<string, "pass" | "repair">,
+          ) => {
+            const request = JSON.parse(reviewing.request);
+            await observe(
+              "child-quality-reviewer",
+              "checked-" + ++executions,
+              checked(reviewing.request, dispositions),
+            );
+            const back = await exchange({
+              fence: reviewing.fence,
+              childResult: { callId: request.callId },
+            });
+            assert.equal(back.next, "decide", brief(back));
+            return back;
+          };
+          const discards = async () =>
+            (await production()).discardedImages ?? 0;
+          const output = async () =>
+            (await production()).subjects
+              .find((s: any) => s.id === "checked-sample")
+              .artifacts.find((a: any) => a.id === "checked-output");
+
+          // A failed picture check with a passing request check, or the reverse: neither passing
+          // check is recorded, by the chain or by the Manager, so the picture is never accepted.
+          const mixed = await picture(
+            indexed.fence,
+            "mixed-1",
+            "high",
+            "mixed",
+          );
+          const mixedReview = JSON.parse(mixed.request);
+          const failed = await decided(mixed, {
+            review: "repair",
+            request: "pass",
+          });
+          assert.deepEqual(
+            failed.outcomes.map((o: any) => o.action + ":" + o.status),
+            ["childResult:ok", "chain:record_assessment:ok"],
+          );
+          assert.deepEqual(
+            (
+              await db
+                .collection("bookletAssessments")
+                .find({ callId: mixedReview.callId })
+                .toArray()
+            ).map((row: any) => [
+              row.assessment.disposition,
+              row.assessment.requestHash ?? null,
+            ]),
+            [["repair", null]],
+          );
+          assert.equal(await discards(), 0);
+          // The repository refuses the passing check too, whoever asks for it.
+          const forced = await call("booklet_record_assessment_v2", {
+            callId: mixedReview.callId,
+            itemId: "request",
+            fence: failed.fence,
+          });
+          assert.equal(forced.isError, true, JSON.stringify(forced));
+          assert.match(
+            JSON.stringify(forced.content),
+            /Both image checks must pass/,
+          );
+          const mixedOutput = (await production()).subjects
+            .find((s: any) => s.id === "mixed-sample")
+            .artifacts.find((a: any) => a.id === "mixed-output");
+          const mixedRevision = (await db
+            .collection("bookletRevisions")
+            .findOne({ _id: mixedOutput.currentRevisionId }))!;
+          const mixedAccept = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Accept it anyway.",
+              actions: [
+                {
+                  action: "record_acceptance",
+                  revisionId: mixedRevision._id,
+                  contentHash: mixedRevision.contentHash,
+                  targetIds: ["mixed-output"],
+                  assetIds: mixedRevision.assets.map(
+                    (asset: any) => asset.assetId,
+                  ),
+                },
+              ],
+            },
+          });
+          assert.equal(
+            mixedAccept.refusal?.action,
+            "record_acceptance",
+            brief(mixedAccept),
+          );
+          // Only the app asks for the request check, so the Manager cannot add one to count as a discard.
+          const sent = await exchange({
+            fence: mixedAccept.fence,
+            decision: {
+              reason: "Check the request.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  ...mixedReview,
+                  invocationId: "manager-request-check-invocation",
+                  callId: "manager-request-check",
+                  registration: { targets: ["mixed-output"] },
+                },
+              ],
+            },
+          });
+          assert.equal(sent.refusal?.action, "service", brief(sent));
+          assert.match(
+            sent.refusal.reason,
+            /Only the app asks for the request check of a picture/,
+          );
+          const outside = await call("booklet_begin_work_v2", {
+            action: "register",
+            fence: sent.fence,
+            childRequest: {
+              ...mixedReview,
+              invocationId: "manager-request-check-invocation",
+              callId: "manager-request-check",
+            },
+          });
+          assert.equal(outside.isError, true, JSON.stringify(outside));
+          assert.match(
+            JSON.stringify(outside.content),
+            /Only the app asks for the request check of a picture/,
+          );
+          assert.equal(
+            await db
+              .collection("bookletWork")
+              .countDocuments({ callId: "manager-request-check" }),
+            0,
+          );
+
+          // First picture: two items, the picture first, its exact request second.
+          const first = await picture(sent.fence, "checked-1", "high");
+          const review = JSON.parse(first.request);
+          assert.deepEqual(
+            review.items.map((item: any) => item.itemId),
+            ["review", "request"],
+          );
+          assert.deepEqual(review.constraints, { checks: 2 });
+          const generate = (await db.collection("bookletWork").findOne({
+            productionId: "production",
+            callId: fingerprint(["exchange-generate", "checked-1"]),
+          }))!;
+          assert.deepEqual(
+            review.items[1].input.prepared,
+            (generate.requestPayload as any).items[0].input.prepared,
+          );
+          assert.deepEqual(
+            omitPrepared(review.items[1].input),
+            review.items[0].input,
+          );
+          assert.ok(
+            Buffer.byteLength(first.request) < 256 * 1024 &&
+              Buffer.byteLength(JSON.stringify(first)) < limits.toolResultBytes,
+          );
+          assert.ok(
+            Buffer.byteLength(
+              JSON.stringify(
+                checked(first.request, { review: "pass", request: "pass" }),
+              ),
+            ) <
+              256 * 1024,
+          );
+          // One reviewer call, recorded as one paid text call.
+          assert.equal(
+            await db.collection("bookletWork").countDocuments({
+              productionId: "production",
+              service: "quality-reviewer",
+              "reviewScope.targetHash": review.items[0].input.targetHash,
+            }),
+            1,
+          );
+          const discarded = await decided(first, {
+            review: "pass",
+            request: "repair",
+          });
+          assert.deepEqual(
+            discarded.outcomes.map((o: any) => o.action + ":" + o.status),
+            [
+              "childResult:ok",
+              "chain:record_assessment:ok",
+              "chain:discard_image:ok",
+            ],
+          );
+          assert.equal(await discards(), 1);
+          // A resend replays the receipt and does not count the discard again.
+          assert.deepEqual(
+            await exchange({
+              fence: first.fence,
+              childResult: { callId: review.callId },
+            }),
+            discarded,
+          );
+          assert.equal(await discards(), 1);
+          // Only the request check is recorded, so the discarded version has no passing review.
+          const recorded = await db
+            .collection("bookletAssessments")
+            .find({ callId: review.callId })
+            .toArray();
+          assert.deepEqual(
+            recorded.map((row: any) => [
+              row.assessment.mode,
+              row.assessment.disposition,
+              row.assessment.requestHash,
+            ]),
+            [["image", "repair", review.items[1].input.prepared.requestHash]],
+          );
+          const current = await output();
+          assert.notEqual(
+            current.acceptedRevisionId,
+            current.currentRevisionId,
+          );
+          const revision = (await db
+            .collection("bookletRevisions")
+            .findOne({ _id: current.currentRevisionId }))!;
+          const accept = await exchange({
+            fence: discarded.fence,
+            decision: {
+              reason: "Accept it anyway.",
+              actions: [
+                {
+                  action: "record_acceptance",
+                  revisionId: revision._id,
+                  contentHash: revision.contentHash,
+                  targetIds: ["checked-output"],
+                  assetIds: revision.assets.map((asset: any) => asset.assetId),
+                },
+              ],
+            },
+          });
+          assert.equal(
+            accept.refusal?.action,
+            "record_acceptance",
+            brief(accept),
+          );
+          assert.doesNotMatch(
+            accept.refusal.reason,
+            /read_document|read its document/,
+          );
+
+          // The replacement is a first attempt: its Generate needs no correction metadata.
+          const second = await picture(accept.fence, "checked-2", "medium");
+          assert.deepEqual(JSON.parse(second.request).constraints, {
+            checks: 2,
+          });
+          const generated = await db.collection("bookletWork").findOne({
+            callId: fingerprint(["exchange-generate", "checked-2"]),
+          });
+          assert.equal(generated!.correction ?? null, null);
+          const again = await decided(second, {
+            review: "repair",
+            request: "repair",
+          });
+          assert.equal(await discards(), 2);
+          assert.equal(
+            again.outcomes.filter(
+              (o: any) => o.action === "chain:record_assessment",
+            ).length,
+            1,
+          );
+
+          // After two discards the booklet uses one check, and a failing picture is an ordinary failed review.
+          const third = await picture(again.fence, "checked-3", "low");
+          const single = JSON.parse(third.request);
+          assert.deepEqual(
+            single.items.map((item: any) => item.itemId),
+            ["review"],
+          );
+          assert.deepEqual(single.constraints, {});
+          const passed = await decided(third, { review: "pass" });
+          assert.deepEqual(
+            passed.outcomes.map((o: any) => o.action + ":" + o.status),
+            [
+              "childResult:ok",
+              "chain:record_assessment:ok",
+              "chain:record_acceptance:ok",
+            ],
+          );
+          assert.equal(await discards(), 2);
+          const accepted = await output();
+          assert.equal(accepted.acceptedRevisionId, accepted.currentRevisionId);
+          // The discarded pictures stay ordinary paid image calls, settled as any other.
+          assert.equal(
+            await db.collection("bookletWork").countDocuments({
+              productionId: "production",
+              targetIds: "checked-output",
+              service: "image-executor",
+              operation: "generate",
+              category: "paidImage",
+            }),
+            3,
+          );
+        } finally {
+          globalThis.fetch = previousFetch;
+          if (previousMode === undefined) delete process.env.DIFY_MODE;
+          else process.env.DIFY_MODE = previousMode;
+          if (previousBase === undefined) delete process.env.DIFY_BASE_URL;
+          else process.env.DIFY_BASE_URL = previousBase;
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $unset: { imageChecks: "" } },
+            );
+        }
+      },
+    );
+    await t.test(
+      "with imageChecks 1 or missing, a picture's work, usage and Run records are today's",
+      async () => {
+        await db
+          .collection("bookletSettings")
+          .updateOne(
+            { _id: "ai-modes" as never },
+            { $set: { text: "fake", image: "fake" } },
+          );
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $inc: { "creativeConfigSnapshot.styleSamples": 3 } },
+          );
+        const imageGraph = parseYaml(
+          readFileSync(
+            "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
+            "utf8",
+          ),
+        ).workflow.graph;
+        const prepareCode = imageGraph.nodes.find(
+          (node: any) => node.id === "validate",
+        ).data.code;
+        const template = (await db
+          .collection("bookletRevisions")
+          .findOne({ productionId: "production", artifactId: "sample-spec" }))!;
+        const style = (await db.collection("bookletRevisions").findOne({
+          productionId: "production",
+          artifactId: "sample-style",
+        }))!;
+        const usage = async () =>
+          Object.fromEntries(
+            (
+              await db
+                .collection("bookletWork")
+                .aggregate([
+                  { $match: { productionId: "production" } },
+                  { $group: { _id: "$category", n: { $sum: 1 } } },
+                ])
+                .toArray()
+            ).map((row: any) => [row._id, row.n]),
+          );
+        // One Fake picture for `name`; returns its records with identities removed.
+        const draw = async (name: string) => {
+          const indexed = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Index.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [
+                    {
+                      id: name,
+                      kind: "style-sample",
+                      label: name,
+                      pageRole: null,
+                    },
+                  ],
+                  artifacts: [
+                    {
+                      artifactId: name + "-output",
+                      subjectId: name,
+                      kind: "reference",
+                    },
+                    {
+                      artifactId: name + "-spec",
+                      subjectId: name,
+                      kind: "image-spec",
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+          const spec = revisionV2Schema.parse({
+            ...template,
+            _id: name + "-spec-revision",
+            subjectId: name,
+            artifactId: name + "-spec",
+          });
+          await db.collection("bookletRevisions").insertOne(spec as never);
+          const before = await usage();
+          const reply = await exchange({
+            fence: indexed.fence,
+            decision: {
+              reason: "Draw.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  contractVersion: 2,
+                  invocationId: name + "-invocation",
+                  callId: name + "-prepare",
+                  service: "image-executor",
+                  operation: "prepare",
+                  intent: "create",
+                  items: [
+                    {
+                      itemId: "prepare-item",
+                      targetId: name,
+                      input: {
+                        imageKind: "style-sample",
+                        specification: spec.content,
+                        style: style.content,
+                        settings: {
+                          mode: "generate",
+                          model: "gpt-image-2.5-sunburst",
+                          count: 1,
+                          canvas: { width: 8, height: 8 },
+                          quality: "high",
+                          background: "opaque",
+                          format: "png",
+                        },
+                      },
+                    },
+                  ],
+                  sources: [spec, style].map((row: any) => ({
+                    artifactId: row.artifactId,
+                    revisionId: row._id,
+                    contentHash: row.contentHash,
+                    content: row.content,
+                  })),
+                  references: [],
+                  constraints: {},
+                  registration: { targets: [name + "-output"] },
+                },
+              ],
+            },
+          });
+          await observe(
+            "child-image-executor",
+            name + "-execution",
+            JSON.parse(
+              runCode(prepareCode, { request: reply.request }, 30000).result,
+            ),
+          );
+          const drawn = await exchange({
+            fence: reply.fence,
+            childResult: { callId: name + "-prepare" },
+          });
+          const after = await usage();
+          const rows = await db
+            .collection("bookletWork")
+            .find({ productionId: "production", targetIds: name + "-output" })
+            .sort({ createdAt: 1 })
+            .toArray();
+          const strip = (value: unknown) =>
+            JSON.parse(JSON.stringify(value).replaceAll(name, "NAME"));
+          return {
+            outcomes: drawn.outcomes.map((o: any) => o.action + ":" + o.status),
+            next: drawn.next,
+            usage: Object.fromEntries(
+              Object.keys(after).map((k) => [k, after[k] - (before[k] ?? 0)]),
+            ),
+            work: rows.map((row: any) =>
+              strip({
+                service: row.service,
+                operation: row.operation,
+                category: row.category,
+                status: row.status,
+                retryOrdinal: row.retryOrdinal,
+                correction: row.correction ?? null,
+                items: row.requestPayload.items.map((i: any) => i.itemId),
+                constraints: row.requestPayload.constraints,
+                targetIds: row.targetIds,
+              }),
+            ),
+            assessments: (
+              await db
+                .collection("bookletAssessments")
+                .find({ "assessment.coverage.targetIds": name + "-output" })
+                .toArray()
+            ).map((row: any) => [
+              row.assessment.mode,
+              row.assessment.disposition,
+              row.assessment.requestHash,
+            ]),
+            discarded: (await production()).discardedImages ?? 0,
+            job: strip(
+              omitVolatile(
+                (await db
+                  .collection("aiJobs")
+                  .findOne({ _id: "run" as never }))!,
+              ),
+            ),
+          };
+        };
+        try {
+          const missing = await draw("checks-missing");
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { imageChecks: 1 } },
+            );
+          const one = await draw("checks-one");
+          assert.deepEqual(one, missing);
+          assert.deepEqual(
+            missing.work.map(
+              (w: any) => w.service + ":" + w.operation + ":" + w.items.length,
+            ),
+            [
+              "image-executor:prepare:1",
+              "image-executor:generate:1",
+              "quality-reviewer:image:1",
+            ],
+          );
+          assert.deepEqual(missing.assessments, [["image", "pass", null]]);
+          // Under Fake, two checks also pass together and the picture is accepted (the test
+          // before this one used both discards).
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { imageChecks: 2, discardedImages: 0 } },
+            );
+          const two = await draw("checks-two");
+          const review = two.work.find(
+            (w: any) => w.service === "quality-reviewer",
+          );
+          assert.deepEqual(review.items, ["review", "request"]);
+          assert.deepEqual(review.constraints, { checks: 2 });
+          assert.equal(two.assessments.length, 2);
+          assert.ok(
+            two.assessments.every(
+              (row: any) => row[0] === "image" && row[1] === "pass",
+            ),
+          );
+          assert.equal(
+            two.assessments.filter((row: any) => row[2] !== null).length,
+            1,
+          );
+          assert.ok(
+            two.outcomes.includes("chain:record_acceptance:ok"),
+            JSON.stringify(two.outcomes),
+          );
+          assert.equal(two.discarded, 0);
+        } finally {
+          await db
+            .collection("bookletSettings")
+            .updateOne(
+              { _id: "ai-modes" as never },
+              { $set: { text: "real", image: "real" } },
+            );
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $unset: { imageChecks: "" } },
+            );
+        }
+      },
+    );
+    await t.test(
+      "after a stopped step, Continue dispatches its retry under a new callId; a breaker hold keeps it for a recall (#64, checkpoint 7)",
+      async () => {
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", service: "manuscript" });
+        // Earlier tests locked the story; this one writes it again, then restores the lock.
+        const locks = (await production()).stageLocks;
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { "stageLocks.story": null } },
+          );
+        const limits = {
+          imageStepSeconds: 300,
+          otherStepSeconds: 180,
+          stoppedStepRetries: 1,
+          stopBreakerPerHour: 5,
+          stoppedStepsWarn: 0,
+        };
+        const breaker = (stopBreakerPerHour: number) =>
+          db.collection("baseSettings").updateOne(
+            { _id: "base" as never },
+            {
+              $set: {
+                settings: {
+                  ...bootstrapSettings(),
+                  runs: { ...bootstrapSettings().runs, stopBreakerPerHour },
+                },
+              },
+            },
+            { upsert: true },
+          );
+        const sent = await exchange({
+          fence: await fenceNow(),
+          decision: {
+            reason: "Draft.",
+            actions: [write("call-stopped", true)],
+          },
+        });
+        assert.equal(sent.next, "child:manuscript", brief(sent));
+        // The specialist started over three minutes ago: the worker stops the step.
+        await db.collection("bookletWork").updateOne(
+          { callId: "call-stopped" },
+          {
+            $set: {
+              nodeExecutionId: "stopped-node",
+              nodeStartedAt: new Date(Date.now() - 181_000),
+            },
+          },
+        );
+        // The worker following the Run holds its lease.
+        await db.collection("aiJobs").updateOne(
+          { _id: "run" as never },
+          {
+            $set: {
+              lease: "stop-lease",
+              leaseUntil: new Date(Date.now() + 60_000),
+            },
+          },
+        );
+        const job = (await db
+          .collection<AiJob>("aiJobs")
+          .findOne({ _id: "run" }))!;
+        assert.equal(await checkBookletSteps(db, job, limits), true);
+        const stopped = (await db
+          .collection("bookletWork")
+          .findOne({ callId: "call-stopped" }))!;
+        assert.equal(stopped.status, "failed");
+        assert.equal(stopped.retryable, true);
+        // Continue starts a new Run; the fixture reuses its Run, released again.
+        assert.equal(
+          (await db.collection<AiJob>("aiJobs").findOne({ _id: "run" }))!
+            .stopReason,
+          "step-limit",
+        );
+        await db.collection("aiJobs").updateOne(
+          { _id: "run" as never },
+          {
+            $set: { cancelRequested: false },
+            $unset: { stopReason: "", lease: "", leaseUntil: "" },
+          },
+        );
+        const retry = {
+          ...write("call-stopped-2", true),
+          registration: { targets: ["story"], retryOf: "call-stopped" },
+        };
+        try {
+          // One stop in the last hour reaches a threshold of 1: the retry is registered and held.
+          await breaker(1);
+          const held = await exchange({
+            fence: await fenceNow(),
+            decision: { reason: "Retry the draft.", actions: [retry] },
+          });
+          assert.equal(held.next, "pause", brief(held));
+          assert.equal(held.code, "stopped_step_retries_on_hold");
+          assert.equal(
+            (await db
+              .collection("bookletWork")
+              .findOne({ callId: "call-stopped-2" }))!.status,
+            "registered",
+          );
+          assert.equal(
+            await db
+              .collection("runtimeLogs")
+              .countDocuments({ event: "booklet-step-retried" }),
+            0,
+          );
+          // Below the threshold, the next Continue recalls the same registered retry and dispatches it,
+          // while the first call's end is still unknown.
+          await breaker(5);
+          const go = await exchange({
+            fence: await fenceNow(),
+            decision: { reason: "Retry the draft.", actions: [retry] },
+          });
+          assert.equal(go.next, "child:manuscript", brief(go));
+          const dispatched = (await db
+            .collection("bookletWork")
+            .findOne({ callId: "call-stopped-2" }))!;
+          assert.equal(dispatched.status, "dispatching");
+          assert.equal(dispatched.retryOf, "call-stopped");
+          assert.equal(dispatched.retryOrdinal, 1);
+          assert.equal(
+            await db.collection("bookletWork").countDocuments({
+              productionId: "production",
+              retryOf: "call-stopped",
+            }),
+            1,
+          );
+          assert.equal(
+            (await db
+              .collection("bookletWork")
+              .findOne({ callId: "call-stopped" }))!.stop.end,
+            undefined,
+          );
+          // The retried record is written after the commit.
+          for (
+            let i = 0;
+            i < 50 &&
+            !(await db
+              .collection("runtimeLogs")
+              .countDocuments({ event: "booklet-step-retried" }));
+            i++
+          )
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          // Once only. Its fields are checked in booklet-step-limits: this fixture's production ID is
+          // not a 64-hex ID, so the record policy leaves the step fields out here.
+          assert.equal(
+            await db
+              .collection("runtimeLogs")
+              .countDocuments({ event: "booklet-step-retried" }),
+            1,
+          );
+        } finally {
+          await db
+            .collection("baseSettings")
+            .deleteOne({ _id: "base" as never });
+          await db.collection("aiJobs").updateOne(
+            { _id: "run" as never },
+            {
+              $set: { cancelRequested: false },
+              $unset: { stopReason: "", lease: "", leaseUntil: "" },
+            },
+          );
+          await db.collection("bookletWork").deleteMany({
+            productionId: "production",
+            callId: { $in: ["call-stopped", "call-stopped-2"] },
+          });
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { stageLocks: locks } },
+            );
+        }
+      },
+    );
+    await t.test(
+      "a refused registration repeated unchanged pauses, as revision 29 does; service names a specialist",
+      async () => {
+        const bad = { ...write("call-unregistered", true), registration: {} };
+        const first = await exchange({
+          fence: await fenceNow(),
+          decision: { reason: "Write.", actions: [bad] },
+        });
+        assert.equal(first.refusal?.action, "service", brief(first));
+        assert.match(first.refusal.reason, /registration\.targets/);
+        // The guard rejects it before rewriting, so it is recorded under the service.
+        assert.equal(
+          (await production()).checkpoint.refusals.at(-1).action,
+          "manuscript",
+        );
+        const second = await exchange({
+          fence: first.fence,
+          decision: { reason: "Write.", actions: [bad] },
+        });
+        assert.equal(second.next, "pause", brief(second));
+        assert.equal(second.code, "app_refused");
+        // An app refusal of the registration is recorded under the guard's begin_work.
+        const unknown = {
+          ...write("call-unknown-target", true),
+          registration: { targets: ["no-such-artifact"] },
+        };
+        const third = await exchange({
+          fence: second.fence,
+          decision: { reason: "Write.", actions: [unknown] },
+        });
+        assert.equal(third.refusal?.action, "service", brief(third));
+        assert.equal(
+          (await production()).checkpoint.refusals.at(-1).action,
+          "begin_work",
+        );
+        const fourth = await exchange({
+          fence: third.fence,
+          decision: { reason: "Write.", actions: [unknown] },
+        });
+        assert.equal(fourth.next, "pause", brief(fourth));
+        assert.equal(fourth.code, "app_refused");
+        const wrong = await exchange({
+          fence: fourth.fence,
+          decision: {
+            reason: "Index via service.",
+            actions: [{ ...write("call-wrong", true), service: "index" }],
+          },
+        });
+        assert.equal(wrong.refusal?.action, "service", brief(wrong));
+        assert.match(wrong.refusal.reason, /service must name a specialist/);
+        assert.equal(
+          await db
+            .collection("bookletWork")
+            .countDocuments({ callId: "call-wrong" }),
+          0,
+        );
+      },
+    );
+    await t.test(
+      "a reply over toolResultBytes pauses with the fence it carries",
+      async () => {
+        const fence = await fenceNow();
+        const small = mcpLimitsSchema.parse({
+          ...limits,
+          toolResultBytes: 4096,
+        });
+        const result = await call(
+          "booklet_exchange_v2",
+          { fence },
+          runToken,
+          small,
+        );
+        assert.notEqual(result.isError, true);
         assert.equal(result.structuredContent.next, "pause");
-        assert.equal(result.structuredContent.code, "app_error");
-        assert.equal(result.structuredContent.fence, fence);
+        assert.equal(result.structuredContent.code, "reply_too_large");
+        assert.equal(
+          result.structuredContent.fence,
+          (await production()).fenceCounter,
+        );
+        // The response holds the structured content twice: it is bounded by responseBytes too.
+        const tight = mcpLimitsSchema.parse({
+          ...limits,
+          toolResultBytes: 20000,
+          responseBytes: 25000,
+        });
+        const twice = await call(
+          "booklet_exchange_v2",
+          { fence: await fenceNow() },
+          runToken,
+          tight,
+        );
+        assert.notEqual(
+          twice.isError,
+          true,
+          JSON.stringify(twice).slice(0, 500),
+        );
+        assert.equal(twice.structuredContent.code, "reply_too_large");
+      },
+    );
+    await t.test(
+      "a dispatch whose reply is over the limit commits nothing, and Continue dispatches it once",
+      async () => {
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", service: "manuscript" });
+        // Earlier tests locked the story; this one writes it again, then restores the lock.
+        const locks = (await production()).stageLocks;
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { "stageLocks.story": null } },
+          );
+        const fence = await fenceNow();
+        // A long instruction: the child reply, which carries no context, is about 4 KB.
+        const long = {
+          ...write("call-oversize", true),
+          items: [
+            {
+              itemId: "item-1",
+              targetId: "book-subject",
+              input: { instruction: "Write the story. ".repeat(200) },
+            },
+          ],
+        };
+        const decision = { reason: "Write.", actions: [long] };
+        const small = mcpLimitsSchema.parse({
+          ...limits,
+          toolResultBytes: 2048,
+        });
+        const before = (await production()).checkpoint;
+        const paused = (
+          await call(
+            "booklet_exchange_v2",
+            { fence, decision },
+            runToken,
+            small,
+          )
+        ).structuredContent;
+        assert.equal(paused.next, "pause", brief(paused));
+        assert.equal(paused.code, "reply_too_large");
+        // Its size is known before the commit, so nothing is committed: no work row, no
+        // pending call and the same fence. Once committed, the row would wait in dispatching
+        // for a child Dify never ran, and a new Run could neither dispatch nor replace it.
+        assert.equal(paused.fence, fence);
+        assert.equal(await fenceNow(), fence);
+        assert.equal(
+          await db
+            .collection("bookletWork")
+            .countDocuments({ callId: "call-oversize" }),
+          0,
+        );
+        assert.deepEqual((await production()).checkpoint, before);
+        // Continue: a new Run of the same booklet, under the owner's raised limits.
+        const nextToken = "y".repeat(43);
+        const job = (await db
+          .collection<AiJob>("aiJobs")
+          .findOne({ _id: "run" }))!;
+        await db.collection("aiJobs").insertOne({
+          ...job,
+          _id: "run-continued",
+          runId: "native-run-continued",
+        } as never);
+        await db.collection("runCapabilities").insertOne({
+          _id: sha(nextToken) as never,
+          uid: "owner",
+          jobId: "run-continued",
+          clientId: "fixture",
+          operations: bookletMcpToolsV2.map((tool) => tool.name),
+          expiresAt: new Date(Date.now() + 300000),
+        });
+        await db
+          .collection("consumptionWorkflows")
+          .updateOne(
+            { _id: "flow" as never },
+            { $set: { jobId: "run-continued" } },
+          );
+        try {
+          const resume = async (request: unknown) => {
+            const result = await call(
+              "booklet_exchange_v2",
+              request,
+              nextToken,
+            );
+            assert.notEqual(result.isError, true, JSON.stringify(result));
+            return result.structuredContent;
+          };
+          const first = await resume({});
+          assert.equal(first.next, "decide", brief(first));
+          // The Manager sends the same step again: it is registered and dispatched once, in this Run.
+          const request = { fence: first.fence, decision };
+          const sent = await resume(request);
+          assert.equal(sent.next, "child:manuscript", brief(sent));
+          assert.equal(JSON.parse(sent.request).callId, "call-oversize");
+          const rows = await db
+            .collection("bookletWork")
+            .find({ productionId: "production", callId: "call-oversize" })
+            .toArray();
+          assert.deepEqual(
+            rows.map((row) => [row.status, row.runId]),
+            [["dispatching", "run-continued"]],
+          );
+          assert.equal(
+            (await production()).checkpoint.pending.callId,
+            "call-oversize",
+          );
+          // A resend replays the reply and authorizes nothing again.
+          assert.deepEqual(await resume(request), sent);
+          assert.deepEqual(
+            await db
+              .collection("bookletWork")
+              .find({ callId: "call-oversize" })
+              .toArray(),
+            rows,
+          );
+        } finally {
+          await db
+            .collection("consumptionWorkflows")
+            .updateOne({ _id: "flow" as never }, { $set: { jobId: "run" } });
+          await db
+            .collection("runCapabilities")
+            .deleteOne({ _id: sha(nextToken) as never });
+          await db
+            .collection("aiJobs")
+            .deleteOne({ _id: "run-continued" as never });
+          await db.collection("bookletWork").deleteMany({
+            productionId: "production",
+            callId: "call-oversize",
+          });
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { stageLocks: locks } },
+            );
+        }
+      },
+    );
+    await t.test(
+      "a review the app would dispatch over the limit rolls back with its result's save; the next Run saves the result",
+      async () => {
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", service: "manuscript" });
+        const locks = (await production()).stageLocks;
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { "stageLocks.story": null } },
+          );
+        const nextToken = "z".repeat(43);
+        try {
+          const sent = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Write.",
+              actions: [write("call-chained", true)],
+            },
+          });
+          assert.equal(sent.next, "child:manuscript", brief(sent));
+          await observe(
+            "child-manuscript",
+            "chained-execution",
+            story(sent.request, "A chained story"),
+          );
+          const revision = (await production()).subjects[0].artifacts[0]
+            .currentRevisionId;
+          const reviews = () =>
+            db.collection("bookletWork").countDocuments({
+              productionId: "production",
+              service: "quality-reviewer",
+            });
+          const reviewsBefore = await reviews();
+          // The result's exchange saves the story and builds its review: a reply of about 1.7 KB.
+          const small = mcpLimitsSchema.parse({
+            ...limits,
+            toolResultBytes: 1100,
+          });
+          const paused = (
+            await call(
+              "booklet_exchange_v2",
+              { fence: sent.fence, childResult: { callId: "call-chained" } },
+              runToken,
+              small,
+            )
+          ).structuredContent;
+          assert.equal(paused.code, "reply_too_large", brief(paused));
+          // All of it rolls back: no review, no saved revision, the result still pending, the same fence.
+          assert.equal(paused.fence, sent.fence);
+          assert.equal(await fenceNow(), sent.fence);
+          assert.equal(await reviews(), reviewsBefore);
+          assert.equal(
+            (await production()).subjects[0].artifacts[0].currentRevisionId,
+            revision,
+          );
+          assert.equal(
+            (await production()).checkpoint.pending.callId,
+            "call-chained",
+          );
+          assert.equal(
+            (await db
+              .collection("bookletWork")
+              .findOne({ callId: "call-chained" }))!.status,
+            "succeeded",
+          );
+          // Continue: the new Run sends no childResult. The recorded result is in its context,
+          // as for a Run that ended before its result's exchange, and the Manager saves it.
+          const job = (await db
+            .collection<AiJob>("aiJobs")
+            .findOne({ _id: "run" }))!;
+          await db.collection("aiJobs").insertOne({
+            ...job,
+            _id: "run-chained",
+            runId: "native-run-chained",
+          } as never);
+          await db.collection("runCapabilities").insertOne({
+            _id: sha(nextToken) as never,
+            uid: "owner",
+            jobId: "run-chained",
+            clientId: "fixture",
+            operations: bookletMcpToolsV2.map((tool) => tool.name),
+            expiresAt: new Date(Date.now() + 300000),
+          });
+          await db
+            .collection("consumptionWorkflows")
+            .updateOne(
+              { _id: "flow" as never },
+              { $set: { jobId: "run-chained" } },
+            );
+          const resume = async (request: unknown) => {
+            const result = await call(
+              "booklet_exchange_v2",
+              request,
+              nextToken,
+            );
+            assert.notEqual(result.isError, true, JSON.stringify(result));
+            return result.structuredContent;
+          };
+          const first = await resume({});
+          assert.equal(first.next, "decide", brief(first));
+          const work = JSON.parse(first.context).work.find(
+            (row: any) => row.callId === "call-chained",
+          );
+          assert.deepEqual(
+            [work.status, work.resultAvailable],
+            ["succeeded", true],
+          );
+          const saved = await resume({
+            fence: first.fence,
+            decision: {
+              reason: "Save the story.",
+              actions: [
+                {
+                  action: "save_revision",
+                  artifactId: "story",
+                  content: { callId: "call-chained" },
+                },
+              ],
+            },
+          });
+          assert.deepEqual(
+            saved.outcomes.map((o: any) => o.action + ":" + o.status),
+            ["save_revision:ok"],
+            brief(saved),
+          );
+          assert.notEqual(
+            (await production()).subjects[0].artifacts[0].currentRevisionId,
+            revision,
+          );
+        } finally {
+          await db
+            .collection("consumptionWorkflows")
+            .updateOne({ _id: "flow" as never }, { $set: { jobId: "run" } });
+          await db
+            .collection("runCapabilities")
+            .deleteOne({ _id: sha(nextToken) as never });
+          await db
+            .collection("aiJobs")
+            .deleteOne({ _id: "run-chained" as never });
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { stageLocks: locks } },
+            );
+        }
+      },
+    );
+    await t.test(
+      "a chained review is sized with the outcomes before it, so one over the limit is not dispatched",
+      async () => {
+        // A real picture whose first original download fails: its result's exchange ends to store the
+        // original, and a second step in the same call saves it and dispatches its review.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $inc: { "creativeConfigSnapshot.styleSamples": 1 } },
+          );
+        const imageGraph = parseYaml(
+          readFileSync(
+            "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
+            "utf8",
+          ),
+        ).workflow.graph;
+        const imageCode = (id: string) =>
+          imageGraph.nodes.find((node: any) => node.id === id).data.code;
+        const related = randomUUID();
+        const nativeFile = {
+          id: "original",
+          type: "image",
+          transfer_method: "tool_file",
+          related_id: related,
+          url: `https://offline.invalid/files/tools/${related}.png?timestamp=1&nonce=fixture&sign=fixture`,
+        };
+        const bytes = await sharp({
+          create: { width: 8, height: 8, channels: 3, background: "blue" },
+        })
+          .png()
+          .toBuffer();
+        const previousFetch = globalThis.fetch;
+        const previousMode = process.env.DIFY_MODE,
+          previousBase = process.env.DIFY_BASE_URL;
+        let downloads = 0;
+        globalThis.fetch = (async (
+          url: string | URL | Request,
+          options?: RequestInit,
+        ) =>
+          String(url) !== nativeFile.url
+            ? previousFetch(url, options)
+            : ++downloads === 1
+              ? new Response("busy", { status: 503 })
+              : new Response(new Uint8Array(bytes), {
+                  headers: { "content-type": "image/png" },
+                })) as typeof fetch;
+        process.env.DIFY_MODE = "live";
+        process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
+        try {
+          const indexed = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Index the sample.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [
+                    {
+                      id: "sized-sample",
+                      kind: "style-sample",
+                      label: "Sized",
+                      pageRole: null,
+                    },
+                  ],
+                  artifacts: [
+                    {
+                      artifactId: "sized-output",
+                      subjectId: "sized-sample",
+                      kind: "reference",
+                    },
+                    {
+                      artifactId: "sized-spec",
+                      subjectId: "sized-sample",
+                      kind: "image-spec",
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+          assert.equal(indexed.refusal, null, brief(indexed));
+          const template = (await db.collection("bookletRevisions").findOne({
+            productionId: "production",
+            artifactId: "sample-spec",
+          }))!;
+          const style = (await db.collection("bookletRevisions").findOne({
+            productionId: "production",
+            artifactId: "sample-style",
+          }))!;
+          const spec: any = {
+            ...template,
+            _id: "sized-spec-revision",
+            subjectId: "sized-sample",
+            artifactId: "sized-spec",
+          };
+          await db.collection("bookletRevisions").insertOne(spec as never);
+          const prepare = await exchange({
+            fence: indexed.fence,
+            decision: {
+              reason: "Draw the sample.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  contractVersion: 2,
+                  invocationId: "sized-invocation",
+                  callId: "sized-prepare",
+                  service: "image-executor",
+                  operation: "prepare",
+                  intent: "create",
+                  items: [
+                    {
+                      itemId: "prepare-item",
+                      targetId: "sized-sample",
+                      input: {
+                        imageKind: "style-sample",
+                        specification: spec.content,
+                        style: style.content,
+                        settings: {
+                          mode: "generate",
+                          model: "gpt-image-2.5-sunburst",
+                          count: 1,
+                          canvas: { width: 8, height: 8 },
+                          quality: "high",
+                          background: "opaque",
+                          format: "png",
+                        },
+                      },
+                    },
+                  ],
+                  sources: [spec, style].map((row: any) => ({
+                    artifactId: row.artifactId,
+                    revisionId: row._id,
+                    contentHash: row.contentHash,
+                    content: row.content,
+                  })),
+                  references: [],
+                  constraints: {},
+                  registration: { targets: ["sized-output"] },
+                },
+              ],
+            },
+          });
+          assert.equal(prepare.next, "child:image-executor", brief(prepare));
+          await observe(
+            "child-image-executor",
+            "sized-prepare-execution",
+            JSON.parse(
+              runCode(
+                imageCode("validate"),
+                { request: prepare.request },
+                30000,
+              ).result,
+            ),
+          );
+          const drawing = await exchange({
+            fence: prepare.fence,
+            childResult: { callId: "sized-prepare" },
+          });
+          assert.equal(drawing.next, "child:image-executor", brief(drawing));
+          await observe(
+            "child-image-executor",
+            "sized-generate-execution",
+            JSON.parse(
+              runCode(
+                imageCode("generate-result"),
+                { request: drawing.request, files: [nativeFile] },
+                30000,
+              ).result,
+            ),
+          );
+          const request = {
+            fence: drawing.fence,
+            childResult: { callId: JSON.parse(drawing.request).callId },
+          };
+          const reviews = () =>
+            db.collection("bookletWork").countDocuments({
+              productionId: "production",
+              service: "quality-reviewer",
+              targetIds: "sized-output",
+            });
+          // The first step commits (it stores nothing it cannot repeat); the second step's review
+          // reply is over the limit and rolls back. The pause names the size of the whole reply.
+          const tiny = await call(
+            "booklet_exchange_v2",
+            request,
+            runToken,
+            mcpLimitsSchema.parse({ ...limits, toolResultBytes: 1100 }),
+          );
+          assert.equal(
+            tiny.structuredContent.code,
+            "reply_too_large",
+            JSON.stringify(tiny).slice(0, 600),
+          );
+          const whole = Number(
+            /reply \((\d+) bytes\)/.exec(tiny.structuredContent.reason)![1],
+          );
+          assert.equal(downloads, 2);
+          assert.equal(await reviews(), 0);
+          // One byte under that: the second step alone fits, the reply with the first step's
+          // outcomes does not. Nothing is dispatched for a child the Manager never runs.
+          const under = await call(
+            "booklet_exchange_v2",
+            request,
+            runToken,
+            mcpLimitsSchema.parse({ ...limits, toolResultBytes: whole - 1 }),
+          );
+          assert.equal(
+            under.structuredContent.code,
+            "reply_too_large",
+            JSON.stringify(under).slice(0, 600),
+          );
+          assert.equal(await reviews(), 0);
+          // Under the raised limit the same request replays the first step and dispatches the review once,
+          // in a reply of exactly the size the pause named.
+          const sent = await call("booklet_exchange_v2", request, runToken);
+          const reply = sent.structuredContent;
+          assert.equal(reply.next, "child:quality-reviewer", brief(reply));
+          assert.deepEqual(
+            reply.outcomes.map((o: any) => o.action),
+            [
+              "childResult",
+              "childResult",
+              "chain:save_revision",
+              "chain:quality-reviewer",
+            ],
+          );
+          const pictures = sent.content
+            .filter((block: any) => block.type === "image")
+            .reduce(
+              (sum: number, block: any) => sum + block.data.length + 64,
+              0,
+            );
+          assert.equal(
+            Buffer.byteLength(JSON.stringify(reply)) + pictures,
+            whole,
+          );
+          assert.equal(await reviews(), 1);
+          assert.equal(
+            (await db.collection("bookletWork").findOne({
+              productionId: "production",
+              service: "quality-reviewer",
+              targetIds: "sized-output",
+            }))!.status,
+            "dispatching",
+          );
+        } finally {
+          globalThis.fetch = previousFetch;
+          if (previousMode === undefined) delete process.env.DIFY_MODE;
+          else process.env.DIFY_MODE = previousMode;
+          if (previousBase === undefined) delete process.env.DIFY_BASE_URL;
+          else process.env.DIFY_BASE_URL = previousBase;
+        }
+      },
+    );
+    await t.test(
+      "an error inside the app rolls back and still replies with a next",
+      async () => {
+        const fence = await fenceNow();
+        const admin = client.db("admin");
+        await admin.command({
+          configureFailPoint: "failCommand",
+          mode: { times: 1 },
+          data: { failCommands: ["insert"], errorCode: 2, errorLabels: [] },
+        });
+        try {
+          const reply = await exchange({
+            fence,
+            decision: {
+              reason: "Index.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [
+                    {
+                      id: "rolled-back",
+                      kind: "character",
+                      label: "Rolled back",
+                      pageRole: null,
+                    },
+                  ],
+                  artifacts: [],
+                },
+              ],
+            },
+          });
+          assert.equal(reply.next, "pause", brief(reply));
+          assert.equal(reply.code, "app_error");
+          assert.equal(reply.fence, fence);
+        } finally {
+          await admin.command({
+            configureFailPoint: "failCommand",
+            mode: "off",
+          });
+        }
         const after = await production();
         assert.equal(after.fenceCounter, fence);
-        assert.ok(!after.subjects.some((subject: any) => subject.id === "raced"));
-      } finally {
-        await pending?.catch(() => undefined);
-        await session.endSession();
-        await db.collection("accountAccess").updateOne({ _id: "owner" as never }, { $set: { status: "active" } });
-      }
-    });
-    t.diagnostic("largest reply " + sizes.reply + " bytes; largest context " + sizes.context +
-      " bytes, escaped x" + sizes.escaped.toFixed(2));
+        assert.ok(
+          !after.subjects.some((subject: any) => subject.id === "rolled-back"),
+        );
+      },
+    );
+    await t.test(
+      "package 0.4.0's inputs: carry, the decision beside it, the activation gate and the model setting",
+      async () => {
+        // The graph sends the app-authored carry as the request and the decide node's actions_json beside it.
+        const graph = async (carry: string, extra: Record<string, string>) => {
+          const result = await call(
+            "booklet_exchange_v2",
+            JSON.parse(carry),
+            runToken,
+            limits,
+            { executionReady: "true", ...extra },
+          );
+          assert.notEqual(result.isError, true, JSON.stringify(result));
+          return result.structuredContent;
+        };
+        const start = await graph(
+          JSON.stringify({ fence: await fenceNow() }),
+          {},
+        );
+        assert.deepEqual(JSON.parse(start.carry), { fence: start.fence });
+        assert.equal(start.result, "");
+        const indexed = await graph(start.carry, {
+          reason: "Add a place.",
+          decision: JSON.stringify([
+            {
+              action: "index",
+              subjects: [
+                {
+                  id: "graph-place",
+                  kind: "location",
+                  label: "Graph place",
+                  pageRole: null,
+                },
+              ],
+              artifacts: [],
+            },
+          ]),
+        });
+        assert.deepEqual(
+          indexed.outcomes.map((o: any) => o.status),
+          ["ok"],
+          brief(indexed),
+        );
+        assert.equal(indexed.next, "decide");
+        assert.deepEqual(JSON.parse(indexed.carry), { fence: indexed.fence });
+        // An unreadable actions_json is refused back to the strong model, not paused.
+        const unreadable = await graph(indexed.carry, {
+          reason: "Oops.",
+          decision: '{"action": "index"',
+        });
+        assert.equal(unreadable.refusal?.action, "decision", brief(unreadable));
+        assert.match(
+          unreadable.refusal.reason,
+          /actions_json must be a JSON list/,
+        );
+        assert.equal(unreadable.next, "decide-strong");
+        assert.equal(unreadable.fence, indexed.fence + 1);
+        // A decision on an answer the app never recorded is not applied.
+        const wait = exchangeResultWait.answerMs;
+        exchangeResultWait.answerMs = 200;
+        try {
+          const unanswered = await graph(
+            JSON.stringify({
+              humanResponse: { requestId: "never-asked" },
+              fence: unreadable.fence,
+            }),
+            {
+              reason: "They said yes.",
+              decision: JSON.stringify([{ action: "pause" }]),
+            },
+          );
+          assert.equal(
+            unanswered.refusal?.action,
+            "decision",
+            brief(unanswered),
+          );
+          assert.match(
+            unanswered.refusal.reason,
+            /No answer to the question is recorded/,
+          );
+          assert.deepEqual(
+            unanswered.outcomes.map((o: any) => o.status),
+            ["skipped"],
+          );
+          assert.equal(unanswered.next, "decide-strong");
+          // Two decisions in one exchange are not read.
+          const twice = await call(
+            "booklet_exchange_v2",
+            {
+              fence: unanswered.fence,
+              decision: { actions: [{ action: "pause" }] },
+            },
+            runToken,
+            limits,
+            { decision: JSON.stringify([{ action: "pause" }]) },
+          );
+          assert.equal(twice.structuredContent.code, "invalid_request");
+          // The strong setting names decide-strong; the reply's model follows it.
+          await db
+            .collection("bookletSettings")
+            .updateOne(
+              { _id: "manager-model" as never },
+              { $set: { value: "strong" } },
+            );
+          const strong = await graph(unanswered.carry, {});
+          assert.equal(strong.next, "decide-strong");
+          assert.equal(strong.model, "strong");
+          await db
+            .collection("bookletSettings")
+            .updateOne(
+              { _id: "manager-model" as never },
+              { $set: { value: "fast" } },
+            );
+          // execution_ready other than "true" pauses before any decision, as revision 29's facts node.
+          const gated = await graph(strong.carry, { executionReady: "false" });
+          assert.equal(gated.next, "pause");
+          assert.equal(gated.code, "usage_gate");
+          assert.equal(gated.carry, "");
+          assert.deepEqual(JSON.parse(gated.result), {
+            status: "partial",
+            reason: "activation_or_usage_or_cancellation_gate",
+            checkpointVersion: JSON.parse(strong.context).checkpointVersion + 1,
+          });
+          // A pause carries revision 29's pause outcome for the finish node.
+          const paused = await graph(
+            gated.carry || JSON.stringify({ fence: gated.fence }),
+            {
+              reason: "Stop.",
+              decision: JSON.stringify([
+                { action: "pause", reason: "Waiting for the creator." },
+              ]),
+            },
+          );
+          assert.equal(paused.next, "pause", brief(paused));
+          assert.equal(JSON.parse(paused.result).status, "partial");
+          assert.equal(paused.carry, "");
+        } finally {
+          exchangeResultWait.answerMs = wait;
+        }
+      },
+    );
+    await t.test(
+      "a suspension racing an exchange conflicts, and the exchange writes nothing",
+      async () => {
+        const fence = await fenceNow();
+        const session = client.startSession();
+        let pending: Promise<any> | undefined;
+        try {
+          session.startTransaction();
+          await db
+            .collection("accountAccess")
+            .updateOne(
+              { _id: "owner" as never },
+              { $set: { status: "suspended" } },
+              { session },
+            );
+          pending = call("booklet_exchange_v2", {
+            fence,
+            decision: {
+              reason: "Index.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [
+                    {
+                      id: "raced",
+                      kind: "character",
+                      label: "Raced",
+                      pageRole: null,
+                    },
+                  ],
+                  artifacts: [],
+                },
+              ],
+            },
+          });
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          await session.commitTransaction();
+          const result = await pending;
+          // The retried exchange sees the suspension: no valid Run, no write.
+          // Commitment 1: no MCP error once the Run is authorized; the access check refuses on retry.
+          assert.notEqual(result.isError, true, JSON.stringify(result));
+          assert.equal(result.structuredContent.next, "pause");
+          assert.equal(result.structuredContent.code, "app_error");
+          assert.equal(result.structuredContent.fence, fence);
+          const after = await production();
+          assert.equal(after.fenceCounter, fence);
+          assert.ok(
+            !after.subjects.some((subject: any) => subject.id === "raced"),
+          );
+        } finally {
+          await pending?.catch(() => undefined);
+          await session.endSession();
+          await db
+            .collection("accountAccess")
+            .updateOne(
+              { _id: "owner" as never },
+              { $set: { status: "active" } },
+            );
+        }
+      },
+    );
+    t.diagnostic(
+      "largest reply " +
+        sizes.reply +
+        " bytes; largest context " +
+        sizes.context +
+        " bytes, escaped x" +
+        sizes.escaped.toFixed(2),
+    );
   } finally {
     await client.close();
     delete (globalThis as any).unibaseMongo;
@@ -1249,10 +3803,23 @@ test("booklet exchange", async (t) => {
 });
 
 function omitPrepared(input: Record<string, unknown>) {
-  return Object.fromEntries(Object.entries(input).filter(([key]) => key !== "prepared"));
+  return Object.fromEntries(
+    Object.entries(input).filter(([key]) => key !== "prepared"),
+  );
 }
 
 /** A Run record without the fields that change with time or with every write. */
 function omitVolatile(job: Record<string, unknown>) {
-  return Object.fromEntries(Object.entries(job).filter(([key]) => !["updatedAt", "createdAt", "heartbeatAt", "leaseUntil", "_id"].includes(key)));
+  return Object.fromEntries(
+    Object.entries(job).filter(
+      ([key]) =>
+        ![
+          "updatedAt",
+          "createdAt",
+          "heartbeatAt",
+          "leaseUntil",
+          "_id",
+        ].includes(key),
+    ),
+  );
 }
