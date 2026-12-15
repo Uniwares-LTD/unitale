@@ -11,6 +11,7 @@ export const diagnosticCapabilities = {
   "reports.get": "metadata",
   "run.search": "metadata",
   "run.get": "metadata",
+  "run.events": "metadata",
   "run.diagnose": "metadata",
   "run.content": "content",
   "account.search": "metadata",

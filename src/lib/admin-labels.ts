@@ -69,6 +69,7 @@ const adminStates: Record<string, string> = {
   "mcp-tool": "Mcp tool",
   "responsiveness-daily": "Responsiveness daily",
   "booklet-step-stopped": "Booklet step stopped",
+  "ai-stream-attempt": "AI stream attempt",
   "booklet-step-retried": "Booklet step retried",
   "booklet-abandoned-call": "Booklet abandoned call",
   "booklet-late-result-refused": "Booklet late result refused",

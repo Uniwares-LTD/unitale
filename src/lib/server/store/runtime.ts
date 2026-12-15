@@ -28,6 +28,7 @@ export async function writeRuntimeRecord(
       ...(record.turn === undefined ? {} : { turn: record.turn }),
       ...(record.daily ? { daily: record.daily } : {}),
       ...("step" in record && record.step ? { step: record.step } : {}),
+      ...("stream" in record && record.stream ? { stream: record.stream } : {}),
       ...(record.status === undefined ? {} : { status: record.status }),
       ...(record.durationMs === undefined
         ? {}

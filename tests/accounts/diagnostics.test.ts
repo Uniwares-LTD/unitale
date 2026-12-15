@@ -715,6 +715,7 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
           "reports.get": { kind: "audit", id: "missing" },
           "run.search": { failure: "private-context-unavailable" },
           "run.get": { id: "logical-1" },
+          "run.events": { id: "logical-1" },
           "run.diagnose": { id: jobId },
           "run.content": { id: jobId },
           "account.search": { email: "member@example.test" },
@@ -788,6 +789,171 @@ test("diagnostics: grants, authentication, capabilities and read-only evidence",
           uid: "member-1",
         });
         assert.equal(credits.body.data.lots[0].expiredPendingSettlement, true);
+      },
+    );
+
+    await t.test(
+      "a Run's transitions page and filter past run.get's newest 100",
+      async () => {
+        const eventsJob = "9".repeat(64);
+        await db
+          .collection("aiJobs")
+          .insertOne(job(eventsJob, "logical-events") as never);
+        const base = Date.parse("2026-12-15T08:00:00Z");
+        await db.collection("runEvents").insertMany(
+          Array.from({ length: 120 }, (_, i) => ({
+            _id: `event-${String(i).padStart(3, "0")}`,
+            uid: "member-1",
+            jobId: eventsJob,
+            logicalId: "logical-events",
+            timestamp: new Date(base + i * 1000),
+            event:
+              i % 40 === 39
+                ? { type: "decision", nodeId: "human", title: "Question" }
+                : {
+                    type: "stage",
+                    id: `node-${i}`,
+                    nodeId: i % 2 ? "decide" : "store",
+                    title: "Stage",
+                    status: "succeeded",
+                    elapsedMs: 10,
+                  },
+          })) as never[],
+        );
+        const get = await call(grant.id, "run.get", { id: "logical-events" });
+        assert.equal(get.body.data.transitions.length, 100);
+        assert.equal(get.body.data.transitionsTruncated, true);
+        const seen = new Set<string>();
+        let cursor: string | undefined;
+        let pages = 0;
+        do {
+          const page = await call(grant.id, "run.events", {
+            id: "logical-events",
+            order: "oldest",
+            ...(cursor ? { cursor } : {}),
+          });
+          assert.equal(page.status, 200);
+          for (const row of page.body.data.rows) seen.add(row.timestamp);
+          if (pages === 0)
+            assert.equal(
+              page.body.data.rows[0].timestamp,
+              new Date(base).toISOString(),
+            );
+          cursor = page.body.data.nextCursor ?? undefined;
+          pages++;
+        } while (cursor);
+        // Every transition once, in five pages of 25.
+        assert.equal(seen.size, 120);
+        assert.equal(pages, 5);
+        const newest = await call(grant.id, "run.events", {
+          id: eventsJob,
+        });
+        assert.equal(
+          newest.body.data.rows[0].timestamp,
+          new Date(base + 119_000).toISOString(),
+        );
+        const decisions = await call(grant.id, "run.events", {
+          id: "logical-events",
+          type: "decision",
+        });
+        assert.equal(decisions.body.data.rows.length, 3);
+        assert.equal(decisions.body.data.rows[0].event.nodeId, "human");
+        const window = await call(grant.id, "run.events", {
+          id: "logical-events",
+          nodeId: "decide",
+          from: new Date(base + 10_000).toISOString(),
+          to: new Date(base + 19_000).toISOString(),
+        });
+        assert.deepEqual(
+          window.body.data.rows.map(
+            (row: { event: { id: string } }) => row.event.id,
+          ),
+          ["node-19", "node-17", "node-15", "node-13", "node-11"],
+        );
+        const backwards = await call(grant.id, "run.events", {
+          id: "logical-events",
+          from: "2026-12-16",
+          to: "2026-12-15",
+        });
+        assert.equal(backwards.body.error.code, "INVALID_INPUT");
+      },
+    );
+
+    await t.test(
+      "runtime records filter by Run, attempt and production, and keep their bodies",
+      async () => {
+        const runId = "00000000-0000-4000-8000-0000000000aa";
+        const attemptId = "f".repeat(64);
+        const at = new Date("2026-12-15T09:00:00Z");
+        await db.collection("runtimeLogs").insertMany([
+          {
+            _id: "stream-1",
+            timestamp: at,
+            event: "ai-stream-attempt",
+            severity: "info",
+            stream: {
+              jobId: attemptId,
+              runId,
+              attempt: 2,
+              reconnect: true,
+              end: "run-ended",
+              durationMs: 30000,
+              events: 400,
+              firstEventMs: 120,
+              maxNodeLagMs: 40000,
+              lastNodeLagMs: 2000,
+              skipped: 380,
+              observeMs: 900,
+            },
+          },
+          {
+            _id: "tool-1",
+            timestamp: new Date(at.getTime() + 1000),
+            event: "mcp-tool",
+            severity: "info",
+            runId,
+            productionId: "b".repeat(64),
+            toolName: "booklet_context_v2",
+          },
+          {
+            _id: "other-1",
+            timestamp: new Date(at.getTime() + 2000),
+            event: "mcp-tool",
+            severity: "info",
+            runId: "00000000-0000-4000-8000-0000000000bb",
+          },
+        ] as never[]);
+        const byRun = await call(grant.id, "reports.search", {
+          kind: "runtime",
+          runId,
+        });
+        assert.deepEqual(
+          byRun.body.data.rows.map((row: { id: string }) => row.id),
+          ["tool-1", "stream-1"],
+        );
+        assert.equal(byRun.body.data.rows[1].stream.skipped, 380);
+        assert.equal(byRun.body.data.rows[0].productionId, "b".repeat(64));
+        const byAttempt = await call(grant.id, "reports.search", {
+          kind: "runtime",
+          attemptId,
+          from: "2026-12-15T08:59:00Z",
+          to: "2026-12-15T09:00:00Z",
+        });
+        assert.deepEqual(
+          byAttempt.body.data.rows.map((row: { id: string }) => row.id),
+          ["stream-1"],
+        );
+        const byProduction = await call(grant.id, "reports.search", {
+          kind: "runtime",
+          event: "mcp-tool",
+          productionId: "b".repeat(64),
+        });
+        assert.equal(byProduction.body.data.rows.length, 1);
+        const wrongKind = await call(grant.id, "reports.search", {
+          kind: "audit",
+          runId,
+        });
+        assert.equal(wrongKind.body.error.code, "INVALID_INPUT");
       },
     );
 
