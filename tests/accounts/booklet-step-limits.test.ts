@@ -632,6 +632,7 @@ test("booklet step limits", async (t) => {
         assert.deepEqual(await bookletPageState(db, uid, production, picture.job, true), {
           step: { stage: "images", line: "picture", index: 2, total: 2 },
           pause: null,
+          pauseReason: null,
           service: "image-executor",
         });
         // paidImage 0: the stopped picture cannot be tried again.
@@ -667,9 +668,29 @@ test("booklet step limits", async (t) => {
           (await bookletPageState(db, uid, production, held, false)).pause,
           "retries-on-hold",
         );
+        // The Manager's own pause shows the general message with its reason.
+        const paused = {
+          ...held,
+          execution: {
+            ...held.execution!,
+            outputs: {
+              booklet_result: JSON.stringify({
+                status: "partial",
+                code: "paused",
+                reason: "  The review found a title mismatch I cannot correct yet. ",
+              }),
+            },
+          },
+        } as AiJob;
+        const pausedState = await bookletPageState(db, uid, production, paused, false);
+        assert.equal(pausedState.pause, "general");
+        assert.equal(pausedState.pauseReason, "The review found a title mismatch I cannot correct yet.");
+        // Other codes never surface their reason.
+        assert.equal((await bookletPageState(db, uid, production, held, false)).pauseReason, null);
         assert.deepEqual(await bookletPageState(db, uid, production, null, false), {
           step: null,
           pause: null,
+          pauseReason: null,
           service: null,
         });
       },

@@ -365,6 +365,8 @@ export const bookletConversationSchema = z.object({
     .default(null),
   // Why a stopped book stopped, as one of the drafted messages (S8).
   pause: z.enum(pauseMessages).nullable().default(null),
+  // The Manager's own words when it paused on purpose: model text, shown as data.
+  pauseReason: z.string().max(500).nullable().default(null),
   // The book's picture size, so a picture's place is kept before it loads (row 8).
   canvas: z
     .object({ width: positive, height: positive })

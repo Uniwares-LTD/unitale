@@ -905,6 +905,15 @@ export function BookConversation({
               )}
               {!expired &&
                 data.state === "in-progress" &&
+                data.pauseReason && (
+                  // The Manager's own words when it paused on purpose: model
+                  // text in the book's language, shown as data.
+                  <p className="text-pretty" dir="auto">
+                    {data.pauseReason}
+                  </p>
+                )}
+              {!expired &&
+                data.state === "in-progress" &&
                 continuable.includes(data.pause ?? "general") && (
                   // The message's one next action (S8).
                   <Button
