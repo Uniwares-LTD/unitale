@@ -28,8 +28,8 @@
     {
       "service": "manager",
       "path": "manager/workflow.yaml",
-      "sha256": "503947aca7181f78dcbbf37f03a3981f8cc5bce20990128383bea6780dd6cded",
-      "bytes": 74626,
+      "sha256": "535809e21162463aba0058296d9145efc3db9e4c0f09a522c50db652d6130a1c",
+      "bytes": 74616,
       "publicationId": null,
       "workflowToolId": null
     },
@@ -104,26 +104,13 @@
       "sha256": "6ba39f5e8928a00b6396ff8a91144123175fd201e1065c996eadf9d4cb363523"
     }
   ],
-  "pendingEvidence": [
-    "E1",
-    "E2",
-    "E3",
-    "E4",
-    "E5"
-  ],
+  "pendingEvidence": ["E1", "E2", "E3", "E4", "E5"],
   "activationBlockers": [
     "Shared-provider import/configuration/export readback passed for all seven disabled candidates; revised-binding execution and full application acceptance remain pending.",
     "Local Unitale MCP/retention, authenticated responses, durable continuation and trusted observations pass fixtures; actual application-connected Dify Manager execution and deployed image conversion remain unverified."
   ],
   "stagingEvidence": "README.md#historical-no-money-staging-evidence",
-  "localCheckpointCompletion": [
-    1,
-    2,
-    3,
-    4,
-    5,
-    6
-  ],
+  "localCheckpointCompletion": [1, 2, 3, 4, 5, 6],
   "review": {
     "mode": "10C.3 scoped local review; earlier whole-package reviews cover the 09 baseline",
     "implementationSha256": "b10028f3205c200e78bae889767cfdfafebc03ad1b51cb540e0cb0268a9cae70",

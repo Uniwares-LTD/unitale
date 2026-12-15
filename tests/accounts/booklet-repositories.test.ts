@@ -1028,16 +1028,18 @@ test("booklet repositories preserve embedded identities and transactional bounda
           sha256: "a".repeat(64),
           bytes: 100,
         });
-        for (const target of [
-          "book-subject",
-          "book-concept",
-          "missing-target",
-        ]) {
+        // An unindexed target says to index it (staging Run 6b); an indexed artifact of
+        // the wrong kind keeps the responsibility reason.
+        for (const [target, reason] of [
+          ["book-subject", /not in the production index/],
+          ["book-concept", /artifact responsibility/],
+          ["missing-target", /not in the production index/],
+        ] as const) {
           const invalid = structuredClone(request);
           invalid.items[0].targetId = target;
           await assert.rejects(
             invoke(firstMutation, { ...payload(invalid), targets: [target] }),
-            /artifact responsibility/,
+            reason,
           );
         }
         const wrongSubject = {

@@ -1857,7 +1857,11 @@ record, unchanged.
      - **Settlement first:** the attempt's last stream ended `finished` and either started the run or was a reconnect whose detail read saw the run still running (`sawRunning`). Its replay then holds every earlier node, so it carried every node and decision. The job settles at once, after the unconfirmed-decision check, and the page is told.
      - **The trace afterwards:** the closing trace runs after settlement and writes only stage rows no attempt wrote, such as the loop's. Those writes are unfenced, insert-only upserts on a terminal job (`persistSettledStages`). Node outcomes and usage are left as the stream recorded them, and a failed trace changes nothing.
      - **Any other end:** `run-ended`, `silent`, `closed`, a recovered terminal state, or a reconnect that saw only the ended run keeps the old order: trace first, then settle. A reconnect's terminal snapshot can leave out earlier nodes.
-     - _Still to do:_ the staging measurement against the 5 s acceptance.
+     - Released to staging as `1b014ac` (promotion #153).
+   - _Measured on staging, Run 6b (2026-12-15, `_staging` `76f2403`):_
+     - **End:** Dify's end node finished at 14:28:00.102. The closing stream reported `finished` (reconnect, `sawRunning: true`) at 14:28:00.743, and the Run was recorded as ended at 14:28:01.257: about **1.2 s**, within the 5 s acceptance (Run 4: about 5.5 s). The trace pass wrote the `actions` row afterwards, at 14:28:06.
+     - **Before it:** Run 5 had stayed `unknown` because two books on one account shared a Manager-chosen call ID, and their evidence conflicted (`EXECUTION_IDEMPOTENCY_CONFLICT`). Evidence is now scoped to its work row and Run (#156), and Run 5 settled at its first retry on that build. Run 6 stopped when Dify's sandbox killed the `facts` code node at 15 s (normally 0.2 s, same input).
+     - **The book:** Run 6b paused with `app_refused`. The Manager sent outline work for `book-outline` three times without indexing that artifact, and the refusal didn't say so. The prompt now states that `registration.targets` must be listed in `context.index`, and the app's refusal says to index the artifact first (branch `task/64-responsiveness`).
 2. **Remove the bookkeeping calls: register Manager 0.4.0** (the planned stage 2). One
    exchange per step replaces four tool nodes and five code nodes, and one decision may
    carry several actions. Estimate: about 5–7 s saved per step.
