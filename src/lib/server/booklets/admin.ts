@@ -15,6 +15,8 @@ import { bookletSettings, defaultBookletPackageId } from "./settings";
 import { aiModesAdminView } from "./ai-modes";
 import { managerModelAdminView } from "./manager-model";
 import { simulatedSummary } from "./call-origins";
+import type { OrchestratorRecord } from "../runs/orchestrators";
+import { managerIneligibility } from "./provisioning";
 
 type Actor = { uid: string; auth_time: number };
 const retryDefaults = bookletPolicyDefaultsSchema.shape.retryDefaults;
@@ -44,6 +46,18 @@ export async function bookletAdminView(db: Db, actor: Actor) {
           { session, projection: { revision: 1 } },
         )
         .toArray();
+      // Registered Dify apps, for the provisioning Manager picker (up to the
+      // 1,000 apps the registration catalog itself reads).
+      const apps = await db
+        .collection<OrchestratorRecord>("orchestrators")
+        .find(
+          {
+            "definition.appId": { $exists: true, $ne: "" },
+            lifecycle: { $ne: "unregistered" },
+          },
+          { session, sort: { _id: 1 }, limit: 1001 },
+        )
+        .toArray();
       const events = await db
         .collection("auditEvents")
         .find(
@@ -67,6 +81,12 @@ export async function bookletAdminView(db: Db, actor: Actor) {
           version: defaultPackageVersion(setting),
           available: pack?.available ?? false,
         },
+        managersTruncated: apps.length > 1000,
+        managers: apps.slice(0, 1000).map((app) => ({
+          id: app._id,
+          name: app.definition.name,
+          reason: managerIneligibility(app),
+        })),
         policies: rows.map((row) => {
           const capacity = bookletPolicyDefaultsSchema.shape.capacity.safeParse(
             row.capacity,
@@ -117,6 +137,19 @@ export async function bookletAdminView(db: Db, actor: Actor) {
             reviewer: reviewer.success
               ? { id: reviewer.data.id, revision: reviewer.data.revision }
               : null,
+            // Full stored settings, so Re-provision can prefill the form.
+            settings:
+              capacity.success && reviewer.success
+                ? {
+                    capacity: capacity.data,
+                    imageChecks: checks.success ? checks.data : (1 as const),
+                    retryDefaults: defaults.success ? defaults.data : null,
+                    reviewer: {
+                      id: reviewer.data.id,
+                      revision: reviewer.data.revision,
+                    },
+                  }
+                : null,
           };
         }),
         retryEvidence: events.map((event) => ({
