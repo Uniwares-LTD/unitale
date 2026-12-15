@@ -269,7 +269,7 @@ The description holds at most 300 characters:
 
 - the error's class;
 - its application or database code;
-- the paths and codes of schema issues;
+- the paths and codes of schema issues (keys that look like data show as `(key)`);
 - the first frame in the application's source, as `src/…:line`.
 
 It never holds an error message or a value. A later attempt that fails overwrites it,

@@ -15,6 +15,11 @@ test("an error's detail names its kind and code, never its message or values", (
   const zod = errorDetail(parsed.error);
   assert.match(zod, /^ZodError items\.0\.id:invalid_type/);
   assert.ok(!zod.includes("private"));
+  // A record keyed by data names no key.
+  const keyed = z
+    .record(z.string(), z.number())
+    .safeParse({ "owner-7f3a.slug": "x" });
+  assert.equal(errorDetail(keyed.error), "ZodError (key):invalid_type");
 
   const mongo = Object.assign(new Error("E11000 dup key: { _id: 'secret' }"), {
     name: "MongoServerError",

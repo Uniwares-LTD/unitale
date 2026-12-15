@@ -30,7 +30,7 @@ function describe(error: Error) {
       .slice(0, 3)
       .map(
         (issue) =>
-          `${issue.path.map((part) => safe(String(part))).join(".") || "(root)"}:${safe(issue.code)}`,
+          `${issue.path.map(pathPart).join(".") || "(root)"}:${safe(issue.code)}`,
       )
       .join(",")}`;
   const coded = error as Error & { code?: unknown; codeName?: unknown };
@@ -51,6 +51,17 @@ function sourceFrame(error: unknown) {
     if (match) return `${match[1].replaceAll("\\", "/")}:${match[2]}`;
   }
   return null;
+}
+
+/**
+ * A schema path part: an index, or a field name the code defines. Keys that look like
+ * data (with digits, dashes or dots, as a record keyed by an ID or slug has) are masked.
+ */
+function pathPart(part: PropertyKey) {
+  if (typeof part === "number") return String(part);
+  return typeof part === "string" && /^[A-Za-z_]{1,32}$/.test(part)
+    ? part
+    : "(key)";
 }
 
 /** Identifier-like text only; anything else becomes `?`. */
