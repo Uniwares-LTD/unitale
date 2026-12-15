@@ -669,6 +669,7 @@ test("simulated text follows the request's idea, audience and title", () => {
       },
     }) as unknown as WorkV2;
   const content = (result: ReturnType<typeof fakeResult>) =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the test reads several content kinds
     (result.items[0] as unknown as { proposals: { content: any }[] })
       .proposals[0].content;
   const idea = "Two snails racing to the garden party";
