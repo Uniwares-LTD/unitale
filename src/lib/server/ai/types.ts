@@ -97,6 +97,12 @@ export type WorkflowInput = {
 export type StreamAttempt = {
   /** A reconnect to a known run, which Dify answers with a state snapshot first. */
   reconnect: boolean;
+  /**
+   * A detail read during the stream showed the run still running or paused. A
+   * reconnect that saw this followed the run live after its full replay; one that did
+   * not may have received only a terminal snapshot, which can omit earlier nodes.
+   */
+  sawRunning: boolean;
   end:
     | "finished"
     | "paused"

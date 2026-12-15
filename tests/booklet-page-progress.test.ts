@@ -73,6 +73,20 @@ test("every finish value, status, usage reason and pause code maps to a message"
     "charge-failed",
   );
   assert.equal(pauseMessageFor({ code: "loop_guard" }), "general");
+  // A turn-budget stop is recorded failed but reads as a pause to continue.
+  assert.equal(
+    pauseMessageFor({ status: "failed", code: "step_budget" }),
+    "general",
+  );
+  // A charge problem still wins over it.
+  assert.equal(
+    pauseMessageFor({
+      status: "failed",
+      code: "step_budget",
+      failure: "settlement-failed",
+    }),
+    "charge-failed",
+  );
   assert.equal(
     usageReasonOf("blocked: manager_turn_bound_reached"),
     "manager_turn_bound_reached",

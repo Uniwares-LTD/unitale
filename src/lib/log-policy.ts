@@ -165,6 +165,8 @@ const streamSchema = z.strictObject({
   runId: z.uuid().optional(),
   attempt: z.number().int().nonnegative(),
   reconnect: z.boolean(),
+  /** A detail read during the stream showed the run still running (older records lack it). */
+  sawRunning: z.boolean().optional(),
   end: z.enum([
     "finished",
     "paused",

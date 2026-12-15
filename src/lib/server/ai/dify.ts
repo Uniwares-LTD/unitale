@@ -388,7 +388,13 @@ export function createDifyWorkflow(
     let failedReads = 0;
     async function status() {
       statusAt = performance.now();
-      return await detail().catch(() => null);
+      const state = await detail().catch(() => null);
+      if (
+        state?.kind === "ok" &&
+        ["running", "paused"].includes(state.value.status)
+      )
+        stats.sawRunning = true;
+      return state;
     }
     async function ran() {
       const state = await status();
@@ -785,6 +791,7 @@ export function createDifyWorkflow(
     async start(input, observe, callerSignal, report) {
       const stats: StreamAttempt = {
         reconnect: !!reconnectRunId,
+        sawRunning: false,
         end: "error",
         durationMs: 0,
         events: 0,

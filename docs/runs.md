@@ -176,7 +176,19 @@ stream whose Run detail cannot be read ends after six failed reads in a row, and
 worker follows the Run again. A reconnect's state snapshot
 replays earlier events: stages and usage that an earlier attempt already recorded are
 skipped without a write, after one read of what the job holds. The closing trace pass
-skips recorded stages the same way. Each stream attempt writes an `ai-stream-attempt`
+skips recorded stages the same way.
+
+Sometimes the attempt's last stream ran to the run's finish and carried every node and
+decision. That holds when the stream started the run. It also holds when the stream
+reconnected while the run was still running, because its replay then includes every
+earlier node. In those cases the job settles at once. The trace runs afterwards and
+adds only the stage rows no stream carries, such as a loop's.
+
+After any other ending, the trace runs first and the job settles after it. That
+includes a reconnect that saw only the ended run, because its terminal snapshot can
+leave out earlier nodes.
+
+Each stream attempt writes an `ai-stream-attempt`
 runtime record. It holds identifiers, counts and durations only: whether it was a reconnect, why it ended, its events, how many it
 skipped, the time spent recording them, and how late Dify's finished nodes arrived.
 Accepted-execution timeouts use the saved polling interval; explicit provider
