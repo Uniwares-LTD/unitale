@@ -3967,7 +3967,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           // No Dify graph or paid model is executed by this fixture.
           await db.collection("aiJobs").updateOne({ _id: admitted.attemptId as never }, { $set: {
             status: "running", runId: nativeRunId, execution: { status: "running", workflowId: configured.workflowId },
-            lease: "connected-worker", leaseUntil: new Date(Date.now() + 180000) } });
+            lease: "connected-worker", leaseUntil: new Date(Date.now() + 1_800_000) } });
           await db.collection("consumptionWorkflows").updateOne({ _id: paid.workflowId as never }, { $set: { jobId: admitted.attemptId } });
           await db.collection("runCapabilities").insertOne({ _id: sha(token) as never, uid: actor.uid, jobId: admitted.attemptId,
             clientId: "fixture", operations: bookletMcpToolsV2.map((tool) => tool.name), expiresAt: new Date(Date.now() + 600000) });
@@ -4172,7 +4172,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               token = (successfulStop ? "g" : "d").repeat(43);
               await db.collection("aiJobs").updateOne({ _id: admitted.attemptId as never }, { $set: { status: "running", runId: nativeRunId,
                 execution: { status: "running", workflowId: configured.workflowId }, lease: "connected-worker",
-                leaseUntil: new Date(Date.now() + 180000) } });
+                leaseUntil: new Date(Date.now() + 1_800_000) } });
               await db.collection("consumptionWorkflows").updateOne({ _id: workflowId as never }, { $set: { jobId: admitted.attemptId } });
               await db.collection("runCapabilities").insertOne({ _id: sha(token) as never, uid: actor.uid, jobId: admitted.attemptId,
                 clientId: "fixture", operations: bookletMcpToolsV2.map((tool) => tool.name), expiresAt: new Date(Date.now() + 600000) });
