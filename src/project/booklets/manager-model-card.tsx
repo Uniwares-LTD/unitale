@@ -120,12 +120,19 @@ export function ManagerModelCard({
   return (
     <Card className="shadow-none">
       <CardHeader>
-        <CardTitle role="heading" aria-level={2}>
+        <CardTitle
+          role="heading"
+          aria-level={2}
+          className="flex items-center gap-1"
+        >
           Manager model
+          <HelpTip label="Manager model">
+            Changes apply from the next decision, including in books already
+            under way.
+          </HelpTip>
         </CardTitle>
         <CardDescription>
-          The model the booklet Manager uses for its decisions. Changes apply
-          from the next decision, including in books already under way.
+          The model the booklet Manager uses for its decisions.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">

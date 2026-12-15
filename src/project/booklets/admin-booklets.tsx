@@ -544,10 +544,10 @@ function PolicyCard({
             <Button type="button" variant="outline" onClick={onReprovision}>
               Re-provision
             </Button>
-            <p className="text-sm text-muted-foreground">
+            <HelpTip label="Re-provision">
               Fills the form above with this policy’s settings for the Manager’s
               current configuration.
-            </p>
+            </HelpTip>
           </div>
         ) : (
           <p className="text-sm text-muted-foreground">{note}</p>
@@ -909,13 +909,19 @@ function ProvisionCard({
   return (
     <Card className="shadow-none" id="provision-card">
       <CardHeader>
-        <CardTitle role="heading" aria-level={2}>
+        <CardTitle
+          role="heading"
+          aria-level={2}
+          className="flex items-center gap-1"
+        >
           Provision workflow policy
+          <HelpTip label="Provision workflow policy">
+            Reads the chosen Manager and its six specialist publications back
+            from Dify, checks them and binds them to an execution profile.
+          </HelpTip>
         </CardTitle>
         <CardDescription>
-          Reads the chosen Manager and its six specialist publications back from
-          Dify, checks them and binds them to an execution profile. Preview
-          first; provisioning writes once and can’t be edited.
+          Preview first; provisioning writes once and can’t be edited.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
