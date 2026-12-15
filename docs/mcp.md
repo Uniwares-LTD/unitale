@@ -865,13 +865,13 @@ imported.
 `timeoutMs` 10 s) cover the exchange; it changes no default. The bounds come from the
 caps the app enforces:
 
-| Part of the reply | Cap | After JSON-string escaping |
-| --- | --- | --- |
-| `context` | 128 KiB of facts, plus 48 KiB of contents and 32 KiB of the latest result | at most about 420 KiB, about 141 KiB typical for the facts (×1.10 measured) |
-| `request` (child envelope) | 256 KiB | at most 512 KiB |
-| `form` | about 98 KB | at most about 196 KB |
-| outcomes | 8 actions and 12 chain steps | a few KiB |
-| reference originals | 16 originals, 8 MiB in all | about 10.7 MiB of base64 |
+| Part of the reply          | Cap                                                                       | After JSON-string escaping                                                  |
+| -------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `context`                  | 128 KiB of facts, plus 48 KiB of contents and 32 KiB of the latest result | at most about 420 KiB, about 141 KiB typical for the facts (×1.10 measured) |
+| `request` (child envelope) | 256 KiB                                                                   | at most 512 KiB                                                             |
+| `form`                     | about 98 KB                                                               | at most about 196 KB                                                        |
+| outcomes                   | 8 actions and 12 chain steps                                              | a few KiB                                                                   |
+| reference originals        | 16 originals, 8 MiB in all                                                | about 10.7 MiB of base64                                                    |
 
 So one reply needs at most about 12 MiB of `toolResultBytes`, and with the structured
 content counted twice at most about 13 MiB of `responseBytes`. The local suite's largest
