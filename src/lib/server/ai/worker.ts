@@ -2,6 +2,7 @@ import "server-only";
 
 import type { ClientSession, Db } from "mongodb";
 import { AppError } from "@/lib/auth-policy";
+import { errorDetail } from "./error-detail";
 import { calculateAiCharge } from "@/lib/ai-pricing";
 import { readWallet } from "../store/credits";
 import type { Reservation } from "../store/credit-types";
@@ -473,7 +474,13 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       await flushStages();
     }
   }
-  async function defer(failure: string, review = false, delay?: number) {
+  async function defer(
+    failure: string,
+    review = false,
+    delay?: number,
+    // Why the attempt failed, when an error caused it (see errorDetail).
+    detail?: string,
+  ) {
     const current = now();
     const needsReview = review || current >= job!.reviewAfter;
     await patchAiJob(
@@ -486,6 +493,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
             ? "paused"
             : "unknown",
         failure,
+        ...(detail ? { failureDetail: { reason: detail, at: current } } : {}),
         lease: null,
         leaseUntil: new Date(0),
         nextAttemptAt: new Date(
@@ -915,6 +923,8 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       );
     }
   } catch (error) {
+    // Kept on the job for diagnostics: settlement failures otherwise say nothing.
+    const detail = errorDetail(error);
     if (
       error instanceof AppError &&
       job.status === "queued" &&
@@ -985,22 +995,29 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       error instanceof AppError &&
       error.code === "RESULT_MEDIA_UNAVAILABLE"
     )
-      await defer("settlement-failed", true);
+      await defer("settlement-failed", true, undefined, detail);
     else if (now() >= job.reviewAfter) {
       // Saved successful provider evidence can still fail product materialization.
       // Escalate that failure as well; otherwise the early recovery branch above
       // would retry a permanently stale source forever, keeping its credits held.
-      await defer("settlement-failed", true);
+      await defer("settlement-failed", true, undefined, detail);
     } else if (
       job.execution &&
       !["running", "paused"].includes(job.execution.status)
     ) {
       // Preserve terminal evidence and the hold, but show reconciliation rather
       // than leaving a completed provider execution labelled Running for hours.
-      await defer("settlement-failed");
+      await defer("settlement-failed", false, undefined, detail);
     } else {
       // Keep the original lease on DB failures. The next worker must recover from
       // persisted dispatch intent; a caught exception never authorizes re-dispatch.
+      // The reason is still recorded when the job can be written (#64).
+      await patchAiJob(
+        db,
+        job,
+        { failureDetail: { reason: detail, at: now() } },
+        now(),
+      ).catch(() => undefined);
       throw error;
     }
   } finally {
