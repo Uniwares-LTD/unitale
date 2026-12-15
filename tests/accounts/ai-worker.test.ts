@@ -399,6 +399,7 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
       async () => {
         const timing = { ...leaseTiming };
         leaseTiming.renewMs = 20;
+        leaseTiming.checkMs = 10;
         try {
           const db = await fixture();
           const { id, runId } = await runningJob(db, "lease");
@@ -448,6 +449,75 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
           assert.ok(renewed);
           assert.ok(aborted);
           assert.ok(performance.now() - t0 < 3000);
+        } finally {
+          Object.assign(leaseTiming, timing);
+        }
+      },
+    );
+
+    await t.test(
+      "a cancellation while a stream is held ends the stream, and the next attempt stops the run",
+      async () => {
+        const timing = { ...leaseTiming };
+        leaseTiming.checkMs = 10;
+        try {
+          const db = await fixture();
+          const { id, runId } = await runningJob(db, "cancel");
+          const t0 = performance.now();
+          const clock = () =>
+            new Date(start.getTime() + (performance.now() - t0));
+          let aborted = false;
+          const stops: string[] = [];
+          const provider: WorkflowProvider = {
+            start: async () => {
+              throw new Error("Never POST again");
+            },
+            retrieve: async () => ({
+              kind: "ok",
+              value: execution(runId, stops.length ? "stopped" : "running"),
+            }),
+            async stream(_runId, _user, _observe, signal) {
+              await delay(50);
+              // The creator presses Cancel, as the Run service records it.
+              await aiJobs(db).updateOne(
+                { _id: id },
+                { $set: { cancelRequested: true, nextAttemptAt: clock() } },
+              );
+              await new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, 5000);
+                signal?.addEventListener("abort", () => {
+                  aborted = true;
+                  clearTimeout(timer);
+                  resolve();
+                });
+              });
+              return { kind: "unknown", failure: "transport" };
+            },
+            stop: async (task) => {
+              stops.push(task);
+              return { kind: "ok", value: undefined };
+            },
+          };
+          await processOneAiJob(db, {
+            ...base,
+            now: clock,
+            provider: () => provider,
+          });
+          assert.ok(aborted);
+          assert.ok(performance.now() - t0 < 3000);
+          const deferred = (await aiJobs(db).findOne({ _id: id }))!;
+          // Released for the next attempt at once.
+          assert.ok(deferred.nextAttemptAt <= clock());
+          await processOneAiJob(db, {
+            ...base,
+            now: clock,
+            provider: () => provider,
+          });
+          assert.deepEqual(stops, [taskId]);
+          assert.equal(
+            (await aiJobs(db).findOne({ _id: id }))?.status,
+            "cancelled",
+          );
         } finally {
           Object.assign(leaseTiming, timing);
         }

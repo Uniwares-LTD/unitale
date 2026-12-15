@@ -96,7 +96,7 @@ const QUICK_END_MS = 2000;
  * renewed this often while one is held. A renewal that fails means another worker may
  * own the job: the stream ends at once.
  */
-export const leaseTiming = { renewMs: 30_000 };
+export const leaseTiming = { renewMs: 30_000, checkMs: 2000 };
 const LEASE_MS = 180_000;
 
 /** The usage fields a record keeps; a replayed observation that adds none is skipped. */
@@ -168,12 +168,15 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
   let provider: WorkflowProvider | undefined;
   // A step stopped at its limit ends this job's stream, not the worker (#64).
   const stepAbort = new AbortController();
-  // A lease renewal that failed: another worker may own the job now.
+  // The job's lease changed hands: another worker owns the job now.
   const leaseAbort = new AbortController();
+  // A cancellation or the review deadline seen while a stream was held.
+  const heldAbort = new AbortController();
   const signal = AbortSignal.any([
     ...(deps.signal ? [deps.signal] : []),
     stepAbort.signal,
     leaseAbort.signal,
+    heldAbort.signal,
   ]);
   // What earlier attempts already recorded, read once when a run is followed again:
   // its snapshot replays them, and they are skipped without a write (#64).
@@ -218,29 +221,58 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
    * stream is checked too.
    */
   async function timed<T>(hold: () => Promise<T>): Promise<T> {
-    let renewing: Promise<void> | undefined;
-    const renewal = setInterval(() => {
-      renewing ??= (async () => {
+    // A held stream has no deadline, so the job is watched while it is held: a
+    // cancellation (also a takeover's, set on its responders) or the review
+    // deadline ends the stream, and the next attempt acts on it at once.
+    let watching: Promise<void> | undefined;
+    let renewedAt = Date.now();
+    const watch = setInterval(() => {
+      watching ??= (async () => {
         try {
           const current = now();
-          job = await patchAiJob(
-            db,
-            job!,
-            { leaseUntil: new Date(current.getTime() + LEASE_MS) },
-            current,
-          );
+          if (Date.now() - renewedAt >= leaseTiming.renewMs) {
+            try {
+              job = await patchAiJob(
+                db,
+                job!,
+                { leaseUntil: new Date(current.getTime() + LEASE_MS) },
+                current,
+              );
+              renewedAt = Date.now();
+            } catch {
+              // Only a lease that changed hands ends the stream; a failed write
+              // is tried again at the next check, well inside the lease.
+              const saved = await aiJobs(db)
+                .findOne({ _id: job!._id }, { projection: { lease: 1 } })
+                .catch(() => null);
+              if (saved && saved.lease !== job!.lease) leaseAbort.abort();
+              return;
+            }
+          } else {
+            const saved = await aiJobs(db).findOne(
+              { _id: job!._id },
+              { projection: { cancelRequested: 1, lease: 1 } },
+            );
+            if (!saved || saved.lease !== job!.lease) {
+              leaseAbort.abort();
+              return;
+            }
+            job = { ...job!, cancelRequested: saved.cancelRequested };
+          }
+          if (job!.cancelRequested || current >= job!.reviewAfter)
+            heldAbort.abort();
         } catch {
-          leaseAbort.abort();
+          // A failed check is tried again at the next one.
         } finally {
-          renewing = undefined;
+          watching = undefined;
         }
       })();
-    }, leaseTiming.renewMs);
+    }, leaseTiming.checkMs);
     try {
       return await checked(hold);
     } finally {
-      clearInterval(renewal);
-      await renewing;
+      clearInterval(watch);
+      await watching;
     }
   }
   async function checked<T>(hold: () => Promise<T>): Promise<T> {
@@ -812,7 +844,9 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       await defer(
         outcome.failure,
         !job.runId,
-        deps.signal?.aborted || stepStop ? 0 : outcome.retryAfterMs,
+        deps.signal?.aborted || stepStop || heldAbort.signal.aborted
+          ? 0
+          : outcome.retryAfterMs,
       );
     }
   } catch (error) {

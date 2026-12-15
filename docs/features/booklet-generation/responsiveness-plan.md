@@ -1837,8 +1837,9 @@ record, unchanged.
      - A followed stream has no total deadline. Only the wait for Dify's response and for
        a new run's identity is bounded (120 s). A silent stream whose run waits at a
        pause ends as paused.
-     - The worker renews the job's lease every 30 s while it holds a stream, and ends
-       the stream if a renewal fails.
+     - While it holds a stream, the worker checks the job every 2 s and renews its
+       lease every 30 s. It ends the stream on a cancellation, the review deadline or a
+       lost lease. A silent stream whose run cannot be read ends after six failed reads.
      - A reconnect reads once what the job already holds, then skips replayed stages
        and usage without a write. The closing pass skips recorded stages the same way.
      - Each attempt writes an `ai-stream-attempt` runtime record: reconnect, end

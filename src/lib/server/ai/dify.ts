@@ -235,6 +235,8 @@ export const streamTiming = {
    * and for a new run's identity. Once the run is known the stream has no deadline.
    */
   identityMs: 120_000,
+  /** A silent stream ends after this many failed detail reads in a row. */
+  failedStatusReads: 6,
 };
 
 /** The form tokens a `workflow_paused` event names. */
@@ -383,6 +385,7 @@ export function createDifyWorkflow(
     let ended:
       { state: Awaited<ReturnType<typeof detail>>; until: number } | undefined;
     let statusAt = performance.now();
+    let failedReads = 0;
     async function status() {
       statusAt = performance.now();
       return await detail().catch(() => null);
@@ -456,6 +459,11 @@ export function createDifyWorkflow(
           if (ended) return end("run-ended", ended.state);
           // A silent stream: end it if the run has ended or waits at a pause.
           const state = await status();
+          // Without a deadline, a stream that stays silent while its run cannot be
+          // read ends after a few failed reads; the worker follows it again.
+          failedReads = state?.kind === "ok" ? 0 : failedReads + 1;
+          if (failedReads >= streamTiming.failedStatusReads)
+            return end("silent", { kind: "unknown", failure: "transport" });
           if (
             state?.kind === "ok" &&
             !["running", "paused"].includes(state.value.status)

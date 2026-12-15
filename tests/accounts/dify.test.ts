@@ -1189,6 +1189,33 @@ test("a stream attempt reports its events and how late Dify's finished nodes arr
   assert.equal(reports[0].lastNodeLagMs, reports[0].maxNodeLagMs);
 });
 
+test("a silent stream whose run cannot be read ends after a few failed reads", async () => {
+  const timing = { ...streamTiming };
+  Object.assign(streamTiming, { reconnectIdleMs: 10, failedStatusReads: 3 });
+  try {
+    let reads = 0;
+    const reports: StreamAttempt[] = [];
+    const provider = createDifyWorkflow(live, live.bindings[0], async (url) => {
+      if (String(url).includes("/events?"))
+        return silent(started, node("node_started", "store-2"));
+      reads++;
+      return new Response("unavailable", { status: 503 });
+    });
+    const outcome = await provider.stream!(
+      runId,
+      input.user,
+      async () => undefined,
+      undefined,
+      { report: (attempt) => reports.push(attempt) },
+    );
+    assert.deepEqual(outcome, { kind: "unknown", failure: "transport" });
+    assert.equal(reads, 3);
+    assert.equal(reports[0].end, "silent");
+  } finally {
+    Object.assign(streamTiming, timing);
+  }
+});
+
 test("a silent reconnected stream ends at a pause the run waits at", async () => {
   const timing = { ...streamTiming };
   streamTiming.reconnectIdleMs = 30;
