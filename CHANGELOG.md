@@ -20,6 +20,50 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
 
 ### Changes
 
+- **Application settings editors**: credit packs, external MCP mappings and built-in
+  tool credentials are edited as rows with add and remove instead of raw JSON, and
+  save in the same shape. Size limits are typed in KB or MB and stored in bytes; time
+  limits show their unit beside the box. Every field has an information button (hover, focus or tap) with a
+  one-sentence explanation (a new `Tooltip` primitive from the shadcn CLI; no new
+  dependency). Number boxes refuse values outside the allowed range before saving,
+  refused text boxes say what is allowed, and an emptied number is refused instead
+  of saved as 0.
+- **Orchestrators help**: IDs, the environment and MCP badges and the copy action on
+  the Orchestrators page have information buttons, and the create menu shows each
+  template's ID. The create menu, the environment note, the Copy, Register,
+  Re-register, Enable, Disable and Unregister buttons and the workflow version box
+  also have one. The Personas page (persona fields and model settings) and the AI
+  operations page (summary, provider execution, explanation, Accept and Release) have
+  them too.
+- **Orchestrator copy errors**: a failed Dify export now says the app version could not
+  be exported and what to check, with the Dify status code, instead of "Dify rejected
+  the request". The local Dify test fixture answers the export request, and the
+  orchestrators integration test copies an app version.
+- **Persona save**: after saving, the Personas table shows the record the server
+  stored (trimmed text and the real revision) instead of a local guess.
+- **Commerce administration**: catalog and provider forms use readable labels with
+  units and a one-sentence help per field; amounts show their major-unit value and
+  Unix times their UTC date beside the stored number. Refunding credits asks for
+  confirmation, and each listed record shows its key values; its full record opens
+  from a Details button as labelled values with the exact JSON (and a Copy button)
+  behind "Show exact JSON". Catalog drafts and provider changes open in a side panel
+  (full width on phones) with one folding section per group of the form, flat rows
+  for lists such as revision allowances, and a confirmation before unsaved draft
+  edits are discarded. Publication previews show readable values and tables instead
+  of raw JSON, with Publish and Cancel. Switching tabs closes open panels, clears
+  the status message, keeps each tab's account filter separate and records the tab
+  in the address so a reload stays on it.
+  Generated labels are sentence case with acronyms kept ("Execution profile ID"),
+  a catalog's product type is labelled "Product type" rather than Google Play's, and
+  each revision allowance row fits on one line with its kind select beside the value.
+- **Reports pages**: results show numbered pages (First, Newer, "Page 2 of 50",
+  Older, Last, plus arrow buttons beside the results title), and compact tiles beside
+  the page header (under it on narrow screens) show the records, errors and warnings for the applied filters
+  (audit shows records only); the error and warning tiles open that severity. The report filters accept an optional `page`;
+  cursors keep working for older links and API callers, and both together are
+  refused. Event and severity apply as soon as they change, active filters show as
+  chips that each remove one filter, and every filter box shows the filters the
+  results were read with.
 - **Administration menu** is a side menu: on `/admin` the application side menu shows
   the administrator pages in their groups (Overview, Commerce, People, AI, System and
   More) with a link back to the application. Administrators also get an
@@ -94,6 +138,11 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
   longer need a Google OAuth JavaScript origin or redirect URI. Only the Auth Emulator
   keeps the redirect flow. The `/__/auth/` proxy remains for one release as a fallback.
 
+- Adopt Handbook d9460ee: Claude startup routing injects only the Session contract,
+  Workflow adherence and Session and token economy sections, the shared reviewer is a
+  generated read-only Claude subagent, and `.claude/settings.json` sets the shared
+  `sonnet` subagent model and `autoCompactWindow` of 400000.
+
 - Adopt Handbook dc22bea: the AGENTS.md session-contract block keeps blank lines
   inside its markers, so Prettier leaves it unchanged.
 
@@ -153,6 +202,8 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
   These planning decisions are now implemented locally; publication, installation
   and live migration acceptance remain separate gates.
 - Local real-Firebase Google sign-in uses the hosted popup helper and existing session exchange (extended to hosted environments by the popup entry above). Only the exact Firebase helper origin is added to the frame policy.
+- **Radio buttons** show their dot in the centre of the circle in right-to-left
+  languages too. It sat about 8 px off centre in Arabic.
 
 ### Upgrade notes
 

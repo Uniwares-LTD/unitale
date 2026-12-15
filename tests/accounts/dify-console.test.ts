@@ -63,6 +63,17 @@ test("Dify Console fixtures isolate management authentication and bound mutation
     );
     globalThis.fetch = async () =>
       new Response("private-missing", { status: 404 });
+    await assert.rejects(
+      difyJson(
+        "/apps/11111111-1111-4111-8111-111111111111/export?include_secret=false&workflow_id=22222222-2222-4222-8222-222222222222",
+        { management: true },
+      ),
+      (e: unknown) =>
+        e instanceof AppError &&
+        e.code === "DIFY_EXPORT_REJECTED" &&
+        e.message.startsWith("Dify could not export this app version (404).") &&
+        !e.message.includes("private-missing"),
+    );
     for (const status of [400, 401, 403, 404, 405, 409, 422, 429]) {
       globalThis.fetch = async () =>
         new Response("private-credential-canary", { status });
