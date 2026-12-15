@@ -567,6 +567,8 @@ export function bookletExchangeToolV2(deps: {
     // decision's own saves change before it asks (#64 F3).
     let askContents = 0;
     for (let attempt = 0; ; attempt++) {
+      // A retry after another write measures the question again, from the new state.
+      if (attempt > 0) askBytes = null;
       const continued = (stored: Stored) => stored.next === "continue";
       const actions = request.decision?.actions ?? [];
       // Only these actions' checks read facts beyond the production itself (commitment 5);
