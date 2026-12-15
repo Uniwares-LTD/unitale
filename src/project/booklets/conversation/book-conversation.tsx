@@ -845,8 +845,7 @@ export function BookConversation({
             <Notice tone="success" title={t("m47bfa636e9a3")} />
           ) : chargeFailed ? (
             <Notice tone="error" title={t("m73a6872c7f5e")}>
-              {(data.state === "in-progress" ||
-                data.state === "completed") && (
+              {(data.state === "in-progress" || data.state === "completed") && (
                 // The message says to press Continue (S8); on a finished
                 // book it retries the charge only.
                 <Button
@@ -903,15 +902,13 @@ export function BookConversation({
                 // one sentence oddly; wrap it like the wider layouts do.
                 <p className="text-pretty">{t("m1a313d9b59e5")}</p>
               )}
-              {!expired &&
-                data.state === "in-progress" &&
-                data.pauseReason && (
-                  // The Manager's own words when it paused on purpose: model
-                  // text in the book's language, shown as data.
-                  <p className="text-pretty" dir="auto">
-                    {data.pauseReason}
-                  </p>
-                )}
+              {!expired && data.state === "in-progress" && data.pauseReason && (
+                // The Manager's own words when it paused on purpose: model
+                // text in the book's language, shown as data.
+                <p className="text-pretty" dir="auto">
+                  {data.pauseReason}
+                </p>
+              )}
               {!expired &&
                 data.state === "in-progress" &&
                 continuable.includes(data.pause ?? "general") && (
@@ -1130,7 +1127,9 @@ function ReplyDock({
   const asks = turn ? turnQuestions(turn.turn) : [];
   const batched = asks.length > 1;
   const [step, setStep] = useState(0);
-  const [answered, setAnswered] = useState<{ choices: string[]; text: string }[]>([]);
+  const [answered, setAnswered] = useState<
+    { choices: string[]; text: string }[]
+  >([]);
   useLeaveGuard({
     dirty:
       batched &&
@@ -1139,7 +1138,11 @@ function ReplyDock({
       (choices.length > 0 ||
         answered.some((a) => a.choices.length > 0 || !!a.text.trim())),
   });
-  const interaction = turn ? (batched ? asks[step] : interactionOf(turn.turn)) : null;
+  const interaction = turn
+    ? batched
+      ? asks[step]
+      : interactionOf(turn.turn)
+    : null;
   const approval = interaction?.type === "approval" ? interaction : null;
   const multiple =
     interaction?.type === "question" && interaction.kind === "multiple";
@@ -1180,7 +1183,8 @@ function ReplyDock({
         ?.closest("[data-slot=conversation-dock]")
         ?.querySelectorAll<HTMLElement>(dockControls) ?? []),
     ];
-    (controls.find((control) => !control.closest("[data-stepper]")) ??
+    (
+      controls.find((control) => !control.closest("[data-stepper]")) ??
       controls[0]
     )?.focus();
   }, [step]);
@@ -1231,10 +1235,18 @@ function ReplyDock({
     if (!text && !choices.length) return;
     if (batched) {
       const current = { choices, text };
-      const unfit = answerProblem(asks[step], { version: 1, kind: "answer", ...current });
+      const unfit = answerProblem(asks[step], {
+        version: 1,
+        kind: "answer",
+        ...current,
+      });
       if (unfit) return setProblem(unfit);
       setProblem(null);
-      const kept = [...answered.slice(0, step), current, ...answered.slice(step + 1)];
+      const kept = [
+        ...answered.slice(0, step),
+        current,
+        ...answered.slice(step + 1),
+      ];
       if (step < asks.length - 1) return goTo(step + 1, kept);
       setAnswered(kept);
       void submit({

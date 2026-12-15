@@ -174,7 +174,9 @@ test("booklet step limits", async (t) => {
   const client = new MongoClient(repl.getUri());
   await client.connect();
   let sequence = 0;
-  async function fixture(retryPolicy = { paidLlm: 1, paidImage: 0, nonPaid: 0 }) {
+  async function fixture(
+    retryPolicy = { paidLlm: 1, paidImage: 0, nonPaid: 0 },
+  ) {
     const db = client.db(`steps_${++sequence}`);
     await createCreditIndexes(db);
     await createAiIndexes(db);
@@ -254,10 +256,14 @@ test("booklet step limits", async (t) => {
           ...saved,
           runs: { ...saved.runs, imageStepSeconds },
         }).success;
-      assert.deepEqual(
-        [0, 59, 60, 1800, 1801, 60.5].map(parse),
-        [true, false, true, true, false, false],
-      );
+      assert.deepEqual([0, 59, 60, 1800, 1801, 60.5].map(parse), [
+        true,
+        false,
+        true,
+        true,
+        false,
+        false,
+      ]);
     });
 
     await t.test(
@@ -325,7 +331,10 @@ test("booklet step limits", async (t) => {
         assert.ok(Date.now() - started < 10_000);
         // Only the trace's late record of the stopped node, refused.
         assert.equal(events, 1);
-        assert.equal((await records(db, "booklet-late-result-refused")).length, 1);
+        assert.equal(
+          (await records(db, "booklet-late-result-refused")).length,
+          1,
+        );
         assert.equal(rowAtStop, "failed");
         const settled = (await aiJobs(db).findOne({ _id: job._id }))!;
         assert.equal(settled.status, "cancelled");
@@ -396,7 +405,10 @@ test("booklet step limits", async (t) => {
         });
         assert.ok(streamMs < 1000);
         assert.equal(stopped, true);
-        assert.equal((await work(db).findOne({ callId: "call-1" }))!.status, "failed");
+        assert.equal(
+          (await work(db).findOne({ callId: "call-1" }))!.status,
+          "failed",
+        );
         const settled = (await aiJobs(db).findOne({ _id: job._id }))!;
         assert.equal(settled.status, "cancelled");
         assert.equal(settled.stopReason, "step-limit");
@@ -408,7 +420,9 @@ test("booklet step limits", async (t) => {
       async () => {
         const db = await fixture();
         const { job, runId } = await runningJob(db, "restart");
-        await work(db).insertOne(row(job._id, "call-1", { dispatchedAt: new Date() }));
+        await work(db).insertOne(
+          row(job._id, "call-1", { dispatchedAt: new Date() }),
+        );
         let attempt = 0;
         let stopped = false;
         const provider: WorkflowProvider = {
@@ -449,8 +463,11 @@ test("booklet step limits", async (t) => {
           provider: () => provider,
           authorize: async () => true,
           validateOutput: () => true,
-          observeNode: (current: AiJob, node: Parameters<typeof observeBookletNodeV2>[2], session: Parameters<typeof observeBookletNodeV2>[3]) =>
-            observeBookletNodeV2(db, current, node, session),
+          observeNode: (
+            current: AiJob,
+            node: Parameters<typeof observeBookletNodeV2>[2],
+            session: Parameters<typeof observeBookletNodeV2>[3],
+          ) => observeBookletNodeV2(db, current, node, session),
           // A test-only limit of 3 s; the settings allow 60 s or more.
           checkSteps: (current: AiJob) =>
             checkBookletSteps(db, current, { ...limits, otherStepSeconds: 3 }),
@@ -460,11 +477,20 @@ test("booklet step limits", async (t) => {
         assert.equal(timed.status, "dispatching");
         assert.equal(timed.nodeExecutionId, "node-1");
         // The next worker claims the job and stops the step from the stored start.
-        await aiJobs(db).updateOne({ _id: job._id }, { $set: { nextAttemptAt: new Date(0) } });
+        await aiJobs(db).updateOne(
+          { _id: job._id },
+          { $set: { nextAttemptAt: new Date(0) } },
+        );
         await processOneAiJob(db, deps);
         assert.equal(attempt, 2);
-        assert.equal((await work(db).findOne({ callId: "call-1" }))!.status, "failed");
-        assert.equal((await aiJobs(db).findOne({ _id: job._id }))!.status, "cancelled");
+        assert.equal(
+          (await work(db).findOne({ callId: "call-1" }))!.status,
+          "failed",
+        );
+        assert.equal(
+          (await aiJobs(db).findOne({ _id: job._id }))!.status,
+          "cancelled",
+        );
       },
     );
 
@@ -506,7 +532,10 @@ test("booklet step limits", async (t) => {
         assert.equal(generate.stop?.limitSeconds, 200);
         // With `paidImage` 1 a stopped picture is retried once.
         assert.equal(generate.retryable, true);
-        assert.equal((await work(db).findOne({ callId: "prepare" }))!.status, "dispatching");
+        assert.equal(
+          (await work(db).findOne({ callId: "prepare" }))!.status,
+          "dispatching",
+        );
       },
     );
 
@@ -516,7 +545,9 @@ test("booklet step limits", async (t) => {
         const db = await fixture();
         const { job } = await runningJob(db, "signals", true);
         await work(db).insertOne(
-          row(job._id, "signals", { nodeStartedAt: new Date(Date.now() - 181_000) }),
+          row(job._id, "signals", {
+            nodeStartedAt: new Date(Date.now() - 181_000),
+          }),
         );
         // The stop record is written; the warning's read of the stop records fails.
         const failing = new Proxy(db, {
@@ -532,7 +563,9 @@ test("booklet step limits", async (t) => {
                         throw new Error("signal read failed");
                       };
                     const value = Reflect.get(inner, key, inner);
-                    return typeof value === "function" ? value.bind(inner) : value;
+                    return typeof value === "function"
+                      ? value.bind(inner)
+                      : value;
                   },
                 });
               };
@@ -540,10 +573,19 @@ test("booklet step limits", async (t) => {
             return typeof value === "function" ? value.bind(target) : value;
           },
         }) as Db;
-        await assert.rejects(stopSignals(failing, limits, new Date()), /signal read failed/);
+        await assert.rejects(
+          stopSignals(failing, limits, new Date()),
+          /signal read failed/,
+        );
         assert.equal(await checkBookletSteps(failing, job, limits), true);
-        assert.equal((await work(db).findOne({ callId: "signals" }))!.status, "failed");
-        assert.equal((await aiJobs(db).findOne({ _id: job._id }))!.stopReason, "step-limit");
+        assert.equal(
+          (await work(db).findOne({ callId: "signals" }))!.status,
+          "failed",
+        );
+        assert.equal(
+          (await aiJobs(db).findOne({ _id: job._id }))!.stopReason,
+          "step-limit",
+        );
       },
     );
 
@@ -575,7 +617,10 @@ test("booklet step limits", async (t) => {
           }),
         );
         assert.equal(await checkBookletSteps(db, second.job, limits), true);
-        assert.equal((await work(db).findOne({ callId: "text-1" }))!.retryable, true);
+        assert.equal(
+          (await work(db).findOne({ callId: "text-1" }))!.retryable,
+          true,
+        );
         const third = await runningJob(db, "text-2", true);
         await work(db).insertOne(
           row(third.job._id, "text-2", {
@@ -588,7 +633,10 @@ test("booklet step limits", async (t) => {
         // paidLlm allowance 2 would allow another attempt; the stop cap does not.
         await db
           .collection("bookletProductions")
-          .updateOne({ _id: productionId as never }, { $set: { "retryPolicy.paidLlm": 2 } });
+          .updateOne(
+            { _id: productionId as never },
+            { $set: { "retryPolicy.paidLlm": 2 } },
+          );
         assert.equal(await checkBookletSteps(db, third.job, limits), true);
         const again = (await work(db).findOne({ callId: "text-2" }))!;
         assert.equal(again.status, "failed");
@@ -601,10 +649,16 @@ test("booklet step limits", async (t) => {
           }),
         );
         assert.equal(
-          await checkBookletSteps(db, fourth.job, { ...limits, stoppedStepRetries: 0 }),
+          await checkBookletSteps(db, fourth.job, {
+            ...limits,
+            stoppedStepRetries: 0,
+          }),
           true,
         );
-        assert.equal((await work(db).findOne({ callId: "text-3" }))!.retryable, false);
+        assert.equal(
+          (await work(db).findOne({ callId: "text-3" }))!.retryable,
+          false,
+        );
       },
     );
 
@@ -615,8 +669,16 @@ test("booklet step limits", async (t) => {
         const production = {
           _id: productionId,
           subjects: [
-            { id: "p1", kind: "page", artifacts: [{ id: "image-1", kind: "page-image" }] },
-            { id: "p2", kind: "page", artifacts: [{ id: "image-2", kind: "page-image" }] },
+            {
+              id: "p1",
+              kind: "page",
+              artifacts: [{ id: "image-1", kind: "page-image" }],
+            },
+            {
+              id: "p2",
+              kind: "page",
+              artifacts: [{ id: "image-2", kind: "page-image" }],
+            },
           ],
         };
         const picture = await runningJob(db, "page-picture", true);
@@ -629,12 +691,15 @@ test("booklet step limits", async (t) => {
             nodeStartedAt: new Date(Date.now() - 301_000),
           }),
         );
-        assert.deepEqual(await bookletPageState(db, uid, production, picture.job, true), {
-          step: { stage: "images", line: "picture", index: 2, total: 2 },
-          pause: null,
-          pauseReason: null,
-          service: "image-executor",
-        });
+        assert.deepEqual(
+          await bookletPageState(db, uid, production, picture.job, true),
+          {
+            step: { stage: "images", line: "picture", index: 2, total: 2 },
+            pause: null,
+            pauseReason: null,
+            service: "image-executor",
+          },
+        );
         // paidImage 0: the stopped picture cannot be tried again.
         assert.equal(await checkBookletSteps(db, picture.job, limits), true);
         const stopped = (await aiJobs(db).findOne({ _id: picture.job._id }))!;
@@ -645,12 +710,15 @@ test("booklet step limits", async (t) => {
         // A text step with its allowance left can be tried again.
         const text = await runningJob(db, "page-text", true);
         await work(db).insertOne(
-          row(text.job._id, "page-text", { nodeStartedAt: new Date(Date.now() - 181_000) }),
+          row(text.job._id, "page-text", {
+            nodeStartedAt: new Date(Date.now() - 181_000),
+          }),
         );
         assert.equal(await checkBookletSteps(db, text.job, limits), true);
         const textStopped = (await aiJobs(db).findOne({ _id: text.job._id }))!;
         assert.equal(
-          (await bookletPageState(db, uid, production, textStopped, false)).pause,
+          (await bookletPageState(db, uid, production, textStopped, false))
+            .pause,
           "step-too-long",
         );
         // The Manager's pause code decides when nothing was stopped.
@@ -660,7 +728,10 @@ test("booklet step limits", async (t) => {
           execution: {
             ...textStopped.execution!,
             outputs: {
-              booklet_result: JSON.stringify({ status: "partial", code: "stopped_step_retries_on_hold" }),
+              booklet_result: JSON.stringify({
+                status: "partial",
+                code: "stopped_step_retries_on_hold",
+              }),
             },
           },
         } as AiJob;
@@ -677,22 +748,39 @@ test("booklet step limits", async (t) => {
               booklet_result: JSON.stringify({
                 status: "partial",
                 code: "paused",
-                reason: "  The review found a title mismatch I cannot correct yet. ",
+                reason:
+                  "  The review found a title mismatch I cannot correct yet. ",
               }),
             },
           },
         } as AiJob;
-        const pausedState = await bookletPageState(db, uid, production, paused, false);
+        const pausedState = await bookletPageState(
+          db,
+          uid,
+          production,
+          paused,
+          false,
+        );
         assert.equal(pausedState.pause, "general");
-        assert.equal(pausedState.pauseReason, "The review found a title mismatch I cannot correct yet.");
+        assert.equal(
+          pausedState.pauseReason,
+          "The review found a title mismatch I cannot correct yet.",
+        );
         // Other codes never surface their reason.
-        assert.equal((await bookletPageState(db, uid, production, held, false)).pauseReason, null);
-        assert.deepEqual(await bookletPageState(db, uid, production, null, false), {
-          step: null,
-          pause: null,
-          pauseReason: null,
-          service: null,
-        });
+        assert.equal(
+          (await bookletPageState(db, uid, production, held, false))
+            .pauseReason,
+          null,
+        );
+        assert.deepEqual(
+          await bookletPageState(db, uid, production, null, false),
+          {
+            step: null,
+            pause: null,
+            pauseReason: null,
+            service: null,
+          },
+        );
       },
     );
 
@@ -723,7 +811,10 @@ test("booklet step limits", async (t) => {
           (await aiJobs(db).findOne({ _id: cancelled.job._id }))!.stopReason,
           undefined,
         );
-        assert.equal((await work(db).findOne({ callId: "cancelled" }))!.status, "dispatching");
+        assert.equal(
+          (await work(db).findOne({ callId: "cancelled" }))!.status,
+          "dispatching",
+        );
       },
     );
 
@@ -746,21 +837,30 @@ test("booklet step limits", async (t) => {
           await observe(db, job, start("old", dispatchedAt.getTime() - 31_000)),
           false,
         );
-        assert.equal((await work(db).findOne({ callId: "call-1" }))!.nodeStartedAt, undefined);
+        assert.equal(
+          (await work(db).findOne({ callId: "call-1" }))!.nodeStartedAt,
+          undefined,
+        );
         const at = Date.now() - 5_000;
         assert.equal(await observe(db, job, start("node-1", at)), false);
         // A repeat with another time never overwrites the stored start.
         await observe(db, job, start("node-1", at + 4000));
         const stored = (await work(db).findOne({ callId: "call-1" }))!;
         assert.equal(stored.nodeExecutionId, "node-1");
-        assert.equal(stored.nodeStartedAt!.getTime(), Math.floor(at / 1000) * 1000);
+        assert.equal(
+          stored.nodeStartedAt!.getTime(),
+          Math.floor(at / 1000) * 1000,
+        );
         // Two open rows of the service: the step has no timer.
         await work(db).insertOne(row(job._id, "call-2", { dispatchedAt }));
-        await work(db).updateOne({ callId: "call-1" }, { $unset: { nodeStartedAt: "", nodeExecutionId: "" } });
+        await work(db).updateOne(
+          { callId: "call-1" },
+          { $unset: { nodeStartedAt: "", nodeExecutionId: "" } },
+        );
         await observe(db, job, start("node-2", Date.now()));
         assert.equal((await records(db, "booklet-step-untimed")).length, 1);
         assert.equal(
-          (await work(db).countDocuments({ nodeStartedAt: { $exists: true } })),
+          await work(db).countDocuments({ nodeStartedAt: { $exists: true } }),
           0,
         );
       },
@@ -848,7 +948,11 @@ test("booklet step limits", async (t) => {
               ? { ...job, ...patch }
               : {
                   ...job,
-                  execution: execution(runId, "failed", workflowFailure("Max execution time exceeded: timed out")),
+                  execution: execution(
+                    runId,
+                    "failed",
+                    workflowFailure("Max execution time exceeded: timed out"),
+                  ),
                 };
           await observe(db, current, {
             id: "node-" + key,
@@ -864,11 +968,13 @@ test("booklet step limits", async (t) => {
           assert.equal(failed.retryable, true);
         }
         const stops = await records(db, "booklet-step-stopped");
-        assert.deepEqual(
-          stops.map((r) => r.step.reason).sort(),
-          ["creator-cancel", "dify-limit"],
+        assert.deepEqual(stops.map((r) => r.step.reason).sort(), [
+          "creator-cancel",
+          "dify-limit",
+        ]);
+        assert.ok(
+          stops.every((r) => r.step.secondsRun >= 29 && !r.step.limitSeconds),
         );
-        assert.ok(stops.every((r) => r.step.secondsRun >= 29 && !r.step.limitSeconds));
       },
     );
 
@@ -885,26 +991,36 @@ test("booklet step limits", async (t) => {
           }),
         );
         await work(db).insertMany([
-          row("job-b", "retry", { status: "registered", retryOf: "first", retryOrdinal: 1 }),
+          row("job-b", "retry", {
+            status: "registered",
+            retryOf: "first",
+            retryOrdinal: 1,
+          }),
           row("job-b", "fresh", { status: "registered" }),
         ]);
         const session = client.startSession();
         try {
           const check = (callId: string, breaker: number) =>
-            db.collection("baseSettings")
+            db
+              .collection("baseSettings")
               .updateOne(
                 { _id: "base" as never },
                 {
                   $set: {
                     settings: {
                       ...bootstrapSettings(),
-                      runs: { ...bootstrapSettings().runs, stopBreakerPerHour: breaker },
+                      runs: {
+                        ...bootstrapSettings().runs,
+                        stopBreakerPerHour: breaker,
+                      },
                     },
                   },
                 },
                 { upsert: true },
               )
-              .then(() => stoppedRetry(db, db, uid, productionId, callId, session));
+              .then(() =>
+                stoppedRetry(db, db, uid, productionId, callId, session),
+              );
           // A first attempt is never held.
           assert.equal(await check("fresh", 1), null);
           // One stop in the last hour reaches a threshold of 1: held.
@@ -930,10 +1046,25 @@ test("booklet step limits", async (t) => {
           await session.endSession();
         }
         // The breaker's records: one when it opens, one when it closes.
-        await work(db).updateOne({ callId: "first" }, { $set: { "stop.stoppedAt": new Date() } });
-        await stopSignals(db, { ...limits, stopBreakerPerHour: 1, stoppedStepsWarn: 0 }, new Date());
-        await stopSignals(db, { ...limits, stopBreakerPerHour: 1, stoppedStepsWarn: 0 }, new Date());
-        await stopSignals(db, { ...limits, stopBreakerPerHour: 2, stoppedStepsWarn: 0 }, new Date());
+        await work(db).updateOne(
+          { callId: "first" },
+          { $set: { "stop.stoppedAt": new Date() } },
+        );
+        await stopSignals(
+          db,
+          { ...limits, stopBreakerPerHour: 1, stoppedStepsWarn: 0 },
+          new Date(),
+        );
+        await stopSignals(
+          db,
+          { ...limits, stopBreakerPerHour: 1, stoppedStepsWarn: 0 },
+          new Date(),
+        );
+        await stopSignals(
+          db,
+          { ...limits, stopBreakerPerHour: 2, stoppedStepsWarn: 0 },
+          new Date(),
+        );
         const breaker = await db
           .collection("runtimeLogs")
           .find({ event: "booklet-stop-breaker" })
@@ -965,8 +1096,14 @@ test("booklet step limits", async (t) => {
         assert.equal(high.length, 1);
         assert.equal(high[0].severity, "warn");
         assert.equal(high[0].step.count, 5);
-        assert.deepEqual(high[0].step.byService, { manuscript: 3, "image-executor": 2 });
-        assert.deepEqual(high[0].step.byReason, { "creator-cancel": 1, "step-limit": 4 });
+        assert.deepEqual(high[0].step.byService, {
+          manuscript: 3,
+          "image-executor": 2,
+        });
+        assert.deepEqual(high[0].step.byReason, {
+          "creator-cancel": 1,
+          "step-limit": 4,
+        });
         // A record that cannot be written never fails its caller.
         const offline = new MongoClient("mongodb://127.0.0.1:9/", {
           serverSelectionTimeoutMS: 200,
@@ -995,12 +1132,31 @@ test("booklet step limits", async (t) => {
         const started = (minutes: number) =>
           new Date(now.getTime() - minutes * 60_000 - 180_000);
         await work(db).insertMany([
-          row(job._id, "ok", { status: "failed", stop: stop(5), nodeStartedAt: started(5) }),
-          row(job._id, "bad", { status: "failed", stop: stop(6), nodeStartedAt: started(6) }),
-          row(job._id, "lost", { status: "failed", stop: stop(70), nodeStartedAt: started(70) }),
-          row(job._id, "slow", { status: "failed", stop: stop(1), nodeStartedAt: started(1) }),
+          row(job._id, "ok", {
+            status: "failed",
+            stop: stop(5),
+            nodeStartedAt: started(5),
+          }),
+          row(job._id, "bad", {
+            status: "failed",
+            stop: stop(6),
+            nodeStartedAt: started(6),
+          }),
+          row(job._id, "lost", {
+            status: "failed",
+            stop: stop(70),
+            nodeStartedAt: started(70),
+          }),
+          row(job._id, "slow", {
+            status: "failed",
+            stop: stop(1),
+            nodeStartedAt: started(1),
+          }),
           // The retry of "ok" was dispatched right after its stop.
-          row(job._id, "ok-retry", { retryOf: "ok", dispatchedAt: stop(5).stoppedAt }),
+          row(job._id, "ok-retry", {
+            retryOf: "ok",
+            dispatchedAt: stop(5).stoppedAt,
+          }),
         ]);
         const runs = [
           { id: randomUUID(), call: "ok", status: "succeeded", minutes: 5 },
@@ -1011,7 +1167,8 @@ test("booklet step limits", async (t) => {
         const calls: string[] = [];
         const fake = (async (path: string) => {
           calls.push(path);
-          if (path.includes("triggered_from=debugging")) return { data: [], has_more: false };
+          if (path.includes("triggered_from=debugging"))
+            return { data: [], has_more: false };
           if (path.includes("/workflow-runs?"))
             return {
               data: runs.map((run) => ({
@@ -1033,9 +1190,17 @@ test("booklet step limits", async (t) => {
         }) as never;
         resetStepMaintenance();
         assert.equal(await stepMaintenance(db, now, limits, fake), true);
-        assert.ok(calls.every((path) => path.startsWith(`/apps/${appId}/workflow-runs`)));
+        assert.ok(
+          calls.every((path) =>
+            path.startsWith(`/apps/${appId}/workflow-runs`),
+          ),
+        );
         const ends = Object.fromEntries(
-          (await work(db).find({ stop: { $exists: true } }).toArray()).map((r) => [r.callId, r.stop?.end]),
+          (
+            await work(db)
+              .find({ stop: { $exists: true } })
+              .toArray()
+          ).map((r) => [r.callId, r.stop?.end]),
         );
         assert.equal(ends.ok?.outcome, "succeeded");
         assert.equal(ends.ok?.tokens, 1234);
@@ -1046,29 +1211,62 @@ test("booklet step limits", async (t) => {
         // Still running inside its window: looked up again next minute.
         assert.equal(ends.slow, undefined);
         // Throttled to once a minute.
-        assert.equal(await stepMaintenance(db, new Date(now.getTime() + 2000), limits, fake), false);
-        const abandoned = await records(db, "booklet-abandoned-call");
-        assert.deepEqual(
-          abandoned.map((r) => r.step.outcome).sort(),
-          ["failed", "not-found", "succeeded"],
+        assert.equal(
+          await stepMaintenance(
+            db,
+            new Date(now.getTime() + 2000),
+            limits,
+            fake,
+          ),
+          false,
         );
+        const abandoned = await records(db, "booklet-abandoned-call");
+        assert.deepEqual(abandoned.map((r) => r.step.outcome).sort(), [
+          "failed",
+          "not-found",
+          "succeeded",
+        ]);
         // Without a console connection the lookup waits, then records not-found.
         resetStepMaintenance();
         const failing = (async () => {
           throw new Error("no console");
         }) as never;
-        await stepMaintenance(db, new Date(now.getTime() + 60_000), limits, failing);
-        assert.equal((await work(db).findOne({ callId: "slow" }))!.stop?.end, undefined);
+        await stepMaintenance(
+          db,
+          new Date(now.getTime() + 60_000),
+          limits,
+          failing,
+        );
+        assert.equal(
+          (await work(db).findOne({ callId: "slow" }))!.stop?.end,
+          undefined,
+        );
         resetStepMaintenance();
-        await stepMaintenance(db, new Date(now.getTime() + 66 * 60_000), limits, failing);
-        assert.equal((await work(db).findOne({ callId: "slow" }))!.stop?.end?.outcome, "not-found");
+        await stepMaintenance(
+          db,
+          new Date(now.getTime() + 66 * 60_000),
+          limits,
+          failing,
+        );
+        assert.equal(
+          (await work(db).findOne({ callId: "slow" }))!.stop?.end?.outcome,
+          "not-found",
+        );
 
         // The cycle's console budget: each request takes 4 s of a 10 s budget.
         // The first row finishes; the second runs out of time and is left,
         // without a not-found, for the next minute.
         await work(db).insertMany([
-          row(job._id, "first", { status: "failed", stop: stop(4), nodeStartedAt: started(4) }),
-          row(job._id, "second", { status: "failed", stop: stop(3), nodeStartedAt: started(3) }),
+          row(job._id, "first", {
+            status: "failed",
+            stop: stop(4),
+            nodeStartedAt: started(4),
+          }),
+          row(job._id, "second", {
+            status: "failed",
+            stop: stop(3),
+            nodeStartedAt: started(3),
+          }),
         ]);
         const timed = [
           { id: randomUUID(), call: "first", status: "succeeded", minutes: 4 },
@@ -1100,21 +1298,41 @@ test("booklet step limits", async (t) => {
         const budget = { budgetMs: 10_000, clock: () => clock };
         resetStepMaintenance();
         await stepMaintenance(db, now, limits, slowConsole, budget);
-        assert.equal((await work(db).findOne({ callId: "first" }))!.stop?.end?.outcome, "succeeded");
-        assert.equal((await work(db).findOne({ callId: "second" }))!.stop?.end, undefined);
+        assert.equal(
+          (await work(db).findOne({ callId: "first" }))!.stop?.end?.outcome,
+          "succeeded",
+        );
+        assert.equal(
+          (await work(db).findOne({ callId: "second" }))!.stop?.end,
+          undefined,
+        );
         // List and detail for the first row, then one list for the second.
         assert.equal(budgeted.length, 3);
         resetStepMaintenance();
         await stepMaintenance(db, now, limits, slowConsole, budget);
-        assert.equal((await work(db).findOne({ callId: "second" }))!.stop?.end?.outcome, "succeeded");
+        assert.equal(
+          (await work(db).findOne({ callId: "second" }))!.stop?.end?.outcome,
+          "succeeded",
+        );
         await work(db).deleteMany({ callId: { $in: ["first", "second"] } });
-        await db.collection("runtimeLogs").deleteMany({ event: "booklet-abandoned-call", "step.callId": { $in: ["first", "second"] } });
+        await db.collection("runtimeLogs").deleteMany({
+          event: "booklet-abandoned-call",
+          "step.callId": { $in: ["first", "second"] },
+        });
 
         // A slow oldest row that is still running uses the whole budget every
         // cycle; the next cycle starts after it, so the row behind it is looked up.
         await work(db).insertMany([
-          row(job._id, "hog", { status: "failed", stop: stop(6), nodeStartedAt: started(6) }),
-          row(job._id, "behind", { status: "failed", stop: stop(5), nodeStartedAt: started(5) }),
+          row(job._id, "hog", {
+            status: "failed",
+            stop: stop(6),
+            nodeStartedAt: started(6),
+          }),
+          row(job._id, "behind", {
+            status: "failed",
+            stop: stop(5),
+            nodeStartedAt: started(5),
+          }),
         ]);
         const queue = [
           { id: randomUUID(), call: "hog", status: "running", minutes: 6 },
@@ -1135,21 +1353,44 @@ test("booklet step limits", async (t) => {
             id: call.id,
             status: call.status,
             inputs: { request: JSON.stringify({ callId: call.call }) },
-            ...(call.status === "running" ? {} : { finished_at: Math.floor(now.getTime() / 1000) }),
+            ...(call.status === "running"
+              ? {}
+              : { finished_at: Math.floor(now.getTime() / 1000) }),
           };
         }) as never;
         resetStepMaintenance();
         await stepMaintenance(db, now, limits, hogConsole, budget);
-        assert.equal((await work(db).findOne({ callId: "behind" }))!.stop?.end, undefined);
+        assert.equal(
+          (await work(db).findOne({ callId: "behind" }))!.stop?.end,
+          undefined,
+        );
         // Not reset: the throttle is passed by a later time, keeping the start row.
-        await stepMaintenance(db, new Date(now.getTime() + 60_000), limits, hogConsole, budget);
-        assert.equal((await work(db).findOne({ callId: "behind" }))!.stop?.end?.outcome, "succeeded");
-        assert.equal((await work(db).findOne({ callId: "hog" }))!.stop?.end, undefined);
+        await stepMaintenance(
+          db,
+          new Date(now.getTime() + 60_000),
+          limits,
+          hogConsole,
+          budget,
+        );
+        assert.equal(
+          (await work(db).findOne({ callId: "behind" }))!.stop?.end?.outcome,
+          "succeeded",
+        );
+        assert.equal(
+          (await work(db).findOne({ callId: "hog" }))!.stop?.end,
+          undefined,
+        );
         await work(db).deleteMany({ callId: { $in: ["hog", "behind"] } });
-        await db.collection("runtimeLogs").deleteMany({ event: "booklet-abandoned-call", "step.callId": { $in: ["hog", "behind"] } });
+        await db.collection("runtimeLogs").deleteMany({
+          event: "booklet-abandoned-call",
+          "step.callId": { $in: ["hog", "behind"] },
+        });
 
         // The report counts each of them.
-        await writeStepRecord(db, "booklet-step-retried", { callId: "ok", newCallId: "ok-retry" });
+        await writeStepRecord(db, "booklet-step-retried", {
+          callId: "ok",
+          newCallId: "ok-retry",
+        });
         const second = row(job._id, "twice", {
           status: "failed",
           actionKey: hash("action-ok"),
