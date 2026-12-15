@@ -191,6 +191,8 @@ function fixtureProduction(
   });
 }
 
+// Revision 29's Fake path. Package 0.4.0 has no such nodes: the exchange simulates the
+// step itself, covered by the Fake cases in booklet-exchange.test.ts (#59).
 test("the Manager skips the specialist only when the app says the step is simulated", () => {
   const graph = parseYaml(
     readFileSync(

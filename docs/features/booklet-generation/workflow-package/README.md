@@ -26,25 +26,18 @@ configuration/bindings, failure handling and target probes. Application storage 
 shared-runtime integration are implemented in 07-08; v2 runtime registration and
 local connected journeys are verified through 09.6, with final 09.7 review complete locally. Existing Dify apps and shared plugins were preserved during disposable probes.
 
-## Test/Fake steps (Issue 59, unpublished)
+## Test/Fake steps (Issue 59)
 
-Only the Manager changes; the six specialists stay byte-for-byte the same. Under the
+Only the Manager is involved; the six specialists stay byte-for-byte the same. Under the
 approved D1 = C, the Manager keeps its real `decide` call. When an admin sets Text or Image
-to Fake, the app finishes the specialist step itself at dispatch:
+to Fake, the app finishes the specialist or image step itself, so no child workflow runs.
 
-1. Both `context` reads and every `dispatch` send `aiModeProtocol: 1`. A Manager without it
-   is told it cannot dispatch while a mode is Fake, so an old publication pauses safely.
-2. `dispatch-saved` accepts `{status, simulated: true, result}` and routes it through the new
-   **Simulated step** branch. **Use the app's simulated result** hands that result to
-   `action-result`, so `after-context` and `consume` check it against the retained work as
-   for any child. A real answer still requires `dispatching` and never names `simulated`.
-3. `consume` keeps `simulated: true` on `lastResult`. The prompt tells `decide` to use
-   `executionLocator {simulatedCallId}` for a simulated review and to retain a placeholder
-   output without `nativeFile`.
-
-The manifest hash and size are updated, and `packageVersion` is `0.3.0` because the
-Manager's context and dispatch contract changed. Nothing is imported into Dify or
-published; `tests/accounts/booklet-ai-modes.test.ts` runs the real Code nodes for both paths.
+Package 0.3.0 added Manager nodes for this; package 0.4.0 replaced them and was never
+imported. In 0.4.0 the Manager no longer sends `aiModeProtocol`: `booklet_exchange_v2`
+sends `aiModeProtocol: 1` itself, and a simulated step finishes inside the same exchange
+call. `tests/accounts/booklet-exchange.test.ts` covers that path in Fake mode. Nothing is
+imported into Dify or published yet; the Manager published there (revision 29) cannot run
+a book in a Fake mode.
 
 ## Manager package 0.4.0 (#64, checkpoint 4, unpublished)
 

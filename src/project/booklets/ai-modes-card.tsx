@@ -91,8 +91,9 @@ function State({ view }: { view: AiModesAdminView }) {
     <>
       {usesFake(view.modes) && (
         <Notice tone="warning" title="Fake AI is on">
-          {pair(view.modes)}. New steps that use Fake AI make no provider call.
-          Books with any fake part can’t be used as quality evidence.
+          {pair(view.modes)}. New Fake steps make no specialist or image call;
+          the Manager’s own call stays real. Books with any fake part can’t be
+          used as quality evidence.
         </Notice>
       )}
       {view.reason === "production" &&

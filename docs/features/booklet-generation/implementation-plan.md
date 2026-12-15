@@ -2324,7 +2324,8 @@ The work is not released, published to Dify or proven on staging.
   [staging runbook](../../staging-first-deployment.md#roll-back-after-ai-test-modes)
   notes the limit. A part or picture with no source record counts as Real and keeps
   its real review (D8).
-- **Manager package 0.3.0 is built** in the repository. It keeps the real `decide`
-  call (D1 = C) and sends `aiModeProtocol: 1`, so it uses the app's simulated result
-  instead of calling a specialist. It is not imported into Dify, and the Manager
-  published there cannot yet run a book in a Fake mode.
+- **Manager package 0.4.0 is built** in the repository and replaces 0.3.0, which was
+  never imported. It keeps the real `decide` call (D1 = C); `booklet_exchange_v2`
+  sends `aiModeProtocol: 1` itself and finishes a simulated step in the same call, so
+  no specialist runs. It is not imported into Dify, and the Manager published there
+  cannot yet run a book in a Fake mode.
