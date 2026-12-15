@@ -506,14 +506,19 @@ function PolicyCard({
             >
               {fields.map(({ key, label, help }) => (
                 <Field key={key} data-invalid={Boolean(errors[key])}>
-                  <FieldLabel htmlFor={id(key)}>{label}</FieldLabel>
+                  <div className="flex items-center gap-1">
+                    <FieldLabel htmlFor={id(key)}>{label}</FieldLabel>
+                    <HelpTip label={label}>{help}</HelpTip>
+                  </div>
                   <Input
                     id={id(key)}
                     inputMode="numeric"
                     value={values[key]}
                     readOnly={pending}
                     aria-invalid={Boolean(errors[key])}
-                    aria-describedby={`${id(key)}-help${errors[key] ? ` ${id(key)}-error` : ""}`}
+                    aria-describedby={
+                      errors[key] ? `${id(key)}-error` : undefined
+                    }
                     onChange={(event) => {
                       setValues((old) => ({
                         ...old,
@@ -522,12 +527,6 @@ function PolicyCard({
                       setErrors((old) => ({ ...old, [key]: undefined }));
                     }}
                   />
-                  <p
-                    id={`${id(key)}-help`}
-                    className="text-sm text-muted-foreground"
-                  >
-                    {help}
-                  </p>
                   <FieldError id={`${id(key)}-error`}>{errors[key]}</FieldError>
                 </Field>
               ))}
@@ -884,7 +883,10 @@ function ProvisionCard({
     numeric = true,
   ) => (
     <Field data-invalid={Boolean(errors[name])}>
-      <FieldLabel htmlFor={provisionId(name)}>{label}</FieldLabel>
+      <div className="flex items-center gap-1">
+        <FieldLabel htmlFor={provisionId(name)}>{label}</FieldLabel>
+        {help && <HelpTip label={label}>{help}</HelpTip>}
+      </div>
       <Input
         id={provisionId(name)}
         dir="ltr"
@@ -893,14 +895,9 @@ function ProvisionCard({
         readOnly={Boolean(pending)}
         maxLength={numeric ? 6 : 256}
         aria-invalid={Boolean(errors[name])}
-        aria-describedby={described(name, Boolean(help))}
+        aria-describedby={described(name, false)}
         onChange={(event) => change(name, event.target.value)}
       />
-      {help && (
-        <FieldDescription id={`${provisionId(name)}-help`}>
-          {help}
-        </FieldDescription>
-      )}
       <FieldError id={`${provisionId(name)}-error`}>{errors[name]}</FieldError>
     </Field>
   );
@@ -1097,8 +1094,8 @@ function ProvisionCard({
               </HelpTip>
             </FieldLegend>
             <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-4">
-              {fields.map(({ key, label }) => (
-                <div key={key}>{text(key, label)}</div>
+              {fields.map(({ key, label, help }) => (
+                <div key={key}>{text(key, label, help)}</div>
               ))}
             </div>
           </FieldSet>
