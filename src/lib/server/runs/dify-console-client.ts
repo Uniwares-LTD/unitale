@@ -124,6 +124,16 @@ export async function difyJson(
         `Dify rejected app key creation (${response.status}). Check management permissions and the app’s key limit.`,
         409,
       );
+    if (
+      management &&
+      options.body === undefined &&
+      /^\/apps\/[a-f0-9-]+\/export\?/.test(path)
+    )
+      throw new AppError(
+        "DIFY_EXPORT_REJECTED",
+        `Dify could not export this app version (${response.status}). Check that the app still exists and the version is published, then refresh and try again.`,
+        response.status === 401 || response.status === 403 ? 409 : 502,
+      );
     throw new AppError(
       "DIFY_REJECTED",
       `Dify rejected the request (${response.status}).`,

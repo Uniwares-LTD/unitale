@@ -8,6 +8,8 @@ import { Button } from "./ui/button";
 import { FieldLabel } from "./ui/field";
 import { Textarea } from "./ui/textarea";
 import { TransientNotice } from "./transient-notice";
+import { HelpTip } from "./runs/admin-editors";
+import { aiOperationsHelp } from "@/lib/admin-labels";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -63,7 +65,12 @@ export function AiResolution({
   }
   return (
     <div className="space-y-3">
-      <FieldLabel htmlFor={id}>Resolution explanation (optional)</FieldLabel>
+      <div className="flex items-center gap-1">
+        <FieldLabel htmlFor={id}>Resolution explanation (optional)</FieldLabel>
+        <HelpTip label="Resolution explanation">
+          {aiOperationsHelp.reason}
+        </HelpTip>
+      </div>
       <Textarea
         id={id}
         value={reason}
@@ -74,63 +81,73 @@ export function AiResolution({
       />
       <div className="flex flex-wrap gap-2">
         {canAccept && (
+          <span className="inline-flex items-center gap-0.5">
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button disabled={busy}>
+                  Accept saved result and settle its calculated charge
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    Accept this result and charge the user?
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    This settles the calculated charge from the user&apos;s
+                    reserved credits and closes the review. It is recorded in
+                    the audit log.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Keep reserved</AlertDialogCancel>
+                  <AlertDialogAction
+                    onClick={() => {
+                      void resolve("accept");
+                    }}
+                  >
+                    Accept and charge
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+            <HelpTip label="Accept saved result">
+              {aiOperationsHelp.accept}
+            </HelpTip>
+          </span>
+        )}
+        <span className="inline-flex items-center gap-0.5">
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button disabled={busy}>
-                Accept saved result and settle its calculated charge
+              <Button variant="outline" disabled={busy}>
+                Resolve attempt and release credits
               </Button>
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>
-                  Accept this result and charge the user?
-                </AlertDialogTitle>
+                <AlertDialogTitle>Release the user’s credits?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  This settles the calculated charge from the user&apos;s
-                  reserved credits and closes the review. It is recorded in the
-                  audit log.
+                  This records an audited credit waiver and allows a new
+                  attempt. It does not stop provider work that may still be
+                  running, so costs can still accrue and work may be duplicated.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Keep reserved</AlertDialogCancel>
                 <AlertDialogAction
                   onClick={() => {
-                    void resolve("accept");
+                    void resolve("release");
                   }}
                 >
-                  Accept and charge
+                  Release credits
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
-        )}
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button variant="outline" disabled={busy}>
-              Resolve attempt and release credits
-            </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Release the user’s credits?</AlertDialogTitle>
-              <AlertDialogDescription>
-                This records an audited credit waiver and allows a new attempt.
-                It does not stop provider work that may still be running, so
-                costs can still accrue and work may be duplicated.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Keep reserved</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={() => {
-                  void resolve("release");
-                }}
-              >
-                Release credits
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+          <HelpTip label="Resolve attempt and release credits">
+            {aiOperationsHelp.release}
+          </HelpTip>
+        </span>
       </div>
       {message && (
         <TransientNotice

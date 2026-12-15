@@ -3,6 +3,7 @@ import type { Db, Filter } from "mongodb";
 import { z } from "zod";
 import { AppError } from "../../auth-policy";
 import {
+  REPORT_PAGE_SIZE,
   reportFilterSchema,
   type ReportFilters,
 } from "../../contracts/reports";
@@ -83,12 +84,18 @@ export async function readReports(
   const filters = parsed.data;
   const before = cursorFilter(filters.cursor);
   const dates = range(filters, now);
+  const skip = ((filters.page ?? 1) - 1) * REPORT_PAGE_SIZE;
+  const paging = (total: number) => ({
+    total,
+    page: filters.cursor ? null : (filters.page ?? 1),
+    pageCount: Math.max(1, Math.ceil(total / REPORT_PAGE_SIZE)),
+  });
   return accessTransaction(
     db,
     admin.uid,
     async (session) => {
       if (filters.kind === "runtime") {
-        const query: Filter<StoredRuntimeRecord> = {
+        const matching: Filter<StoredRuntimeRecord> = {
           timestamp: dates,
           ...(filters.severity ? { severity: filters.severity } : {}),
           ...(filters.event
@@ -97,14 +104,23 @@ export async function readReports(
           ...(filters.requestId
             ? { requestId: filters.requestId.toLowerCase() }
             : {}),
-          ...before,
         };
-        const records = await db
-          .collection<StoredRuntimeRecord>("runtimeLogs")
-          .find(query, { session })
+        const logs = db.collection<StoredRuntimeRecord>("runtimeLogs");
+        const records = await logs
+          .find({ ...matching, ...before }, { session })
           .sort({ timestamp: -1, _id: -1 })
-          .limit(26)
+          .skip(skip)
+          .limit(REPORT_PAGE_SIZE + 1)
           .toArray();
+        // Totals use the same filters without the cursor. Do not parallelize
+        // operations inside a MongoDB transaction.
+        const total = await logs.countDocuments(matching, { session });
+        const count = async (severity: "error" | "warn") =>
+          filters.severity && filters.severity !== severity
+            ? 0
+            : logs.countDocuments({ ...matching, severity }, { session });
+        const errors = await count("error");
+        const warnings = await count("warn");
         return {
           kind: "runtime" as const,
           filters,
@@ -118,6 +134,9 @@ export async function readReports(
             requestId: item.requestId,
           })),
           nextCursor: records.length > 25 ? cursor(records[24]) : null,
+          ...paging(total),
+          errors,
+          warnings,
         };
       }
       const query: Filter<AuditEntry> = {
@@ -127,14 +146,15 @@ export async function readReports(
           : {}),
         ...(filters.actorUid ? { actorUid: filters.actorUid } : {}),
         ...(filters.targetUid ? { targetUid: filters.targetUid } : {}),
-        ...before,
       };
-      const records = await db
-        .collection<AuditEntry>("auditEvents")
-        .find(query, { session })
+      const audit = db.collection<AuditEntry>("auditEvents");
+      const records = await audit
+        .find({ ...query, ...before }, { session })
         .sort({ timestamp: -1, _id: -1 })
-        .limit(26)
+        .skip(skip)
+        .limit(REPORT_PAGE_SIZE + 1)
         .toArray();
+      const total = await audit.countDocuments(query, { session });
       return {
         kind: "audit" as const,
         filters,
@@ -149,6 +169,7 @@ export async function readReports(
           after: state(item.after),
         })),
         nextCursor: records.length > 25 ? cursor(records[24]) : null,
+        ...paging(total),
       };
     },
     admin.authTime,
