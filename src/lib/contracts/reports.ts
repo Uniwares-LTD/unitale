@@ -14,6 +14,8 @@ export const auditEvents = [
   "diagnostic-grant-failed",
   "diagnostic-grant-revoked",
 ] as const;
+export const REPORT_PAGE_SIZE = 25;
+export const REPORT_MAX_PAGE = 10000;
 export const reportFilterSchema = z
   .object({
     kind: z.enum(["runtime", "audit"]).default("runtime"),
@@ -25,6 +27,8 @@ export const reportFilterSchema = z
     from: z.iso.date().optional(),
     to: z.iso.date().optional(),
     cursor: z.string().max(512).optional(),
+    /** Numbered page of 25 records; MCP diagnostics and older links use `cursor`. */
+    page: z.coerce.number().int().min(1).max(REPORT_MAX_PAGE).optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -44,6 +48,12 @@ export const reportFilterSchema = z
         code: "custom",
         path: ["to"],
         message: "Invalid date range.",
+      });
+    if (value.page && value.cursor)
+      ctx.addIssue({
+        code: "custom",
+        path: ["page"],
+        message: "Use either a page number or a cursor.",
       });
     if (
       (value.kind === "runtime" && (value.actorUid || value.targetUid)) ||
