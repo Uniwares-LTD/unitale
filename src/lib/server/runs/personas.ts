@@ -130,13 +130,14 @@ export async function savePersona(input: unknown) {
       const prior = await records.findOne({ _id: change.id }, { session });
       if ((prior?.revision ?? 0) !== change.revision)
         throw new AppError("PERSONA_CONFLICT", "Persona changed. Reload.", 409);
+      const updatedAt = new Date();
       await records.updateOne(
         { _id: change.id },
         {
           $set: {
             ...change.fields,
             revision: change.revision + 1,
-            updatedAt: new Date(),
+            updatedAt,
           },
         },
         { session, upsert: true },
@@ -166,7 +167,13 @@ export async function savePersona(input: unknown) {
           },
           { session },
         );
-      return { id: change.id };
+      // The saved row, so the editor shows the server's normalised values.
+      return {
+        id: change.id,
+        ...change.fields,
+        revision: change.revision + 1,
+        updatedAt: updatedAt.toISOString(),
+      };
     },
     actor.auth_time,
   );

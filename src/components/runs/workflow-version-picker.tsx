@@ -11,6 +11,8 @@ import {
 } from "@/lib/contracts/workflow-versions";
 import { Button } from "@/components/ui/button";
 import { FieldLabel } from "@/components/ui/field";
+import { HelpTip } from "./admin-editors";
+import { orchestratorHelp } from "@/lib/admin-labels";
 import {
   Dialog,
   DialogContent,
@@ -135,7 +137,12 @@ export function WorkflowVersionPicker({
             {"Current registered version: " + currentWorkflowId}
           </p>
         )}
-        <FieldLabel htmlFor={id}>Workflow version</FieldLabel>
+        <div className="flex items-center gap-1">
+          <FieldLabel htmlFor={id}>Workflow version</FieldLabel>
+          <HelpTip label="Workflow version">
+            {orchestratorHelp.workflowVersion}
+          </HelpTip>
+        </div>
         <Select value={selected} onValueChange={setSelected} disabled={loading}>
           <SelectTrigger id={id} className="w-full min-w-0">
             <SelectValue placeholder="Select a version" />
