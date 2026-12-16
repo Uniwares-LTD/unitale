@@ -1032,20 +1032,25 @@ export function bookletRepositoryV2(
               "Work already dispatched, changed or unresolved.",
             );
           await activeManager(p, value.holderId, value.holderId, session);
-          const usage = await bookletWorkUsageV2(db, p, session);
-          const costs = await bookletNativeCostsV2(db, p, session);
-          const bounds = await bookletRunBoundsV2(db, p, session);
-          const limits = p.creativeConfigSnapshot.execution;
-          if (
-            (row.category === "paidLlm" &&
-              usage.paidLlm >= limits.maxTextCalls) ||
-            (row.category === "paidImage" &&
-              usage.paidImage >= limits.maxImageCalls) ||
-            (row.category !== "nonPaid" && (costs.overCeiling || bounds.overLimit))
-          )
-            throw bookletConflict(
-              "Production call or reported spending ceiling reached, or native execution bound exhausted.",
-            );
+          // Only paid work is bounded, so non-paid work reads none of the totals (#64).
+          // Inside an exchange the costs and bounds are read once per transaction (usage-v2).
+          if (row.category !== "nonPaid") {
+            const usage = await bookletWorkUsageV2(db, p, session);
+            const costs = await bookletNativeCostsV2(db, p, session);
+            const bounds = await bookletRunBoundsV2(db, p, session);
+            const limits = p.creativeConfigSnapshot.execution;
+            if (
+              (row.category === "paidLlm" &&
+                usage.paidLlm >= limits.maxTextCalls) ||
+              (row.category === "paidImage" &&
+                usage.paidImage >= limits.maxImageCalls) ||
+              costs.overCeiling ||
+              bounds.overLimit
+            )
+              throw bookletConflict(
+                "Production call or reported spending ceiling reached, or native execution bound exhausted.",
+              );
+          }
           if (
             p.lifecycleState === "in-progress" &&
             row.category !== "nonPaid" &&

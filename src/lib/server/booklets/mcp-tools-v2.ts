@@ -34,6 +34,7 @@ import {
   bookletNativeCostsV2,
   bookletWorkUsageV2,
   bookletRunBoundsV2,
+  bookletRunJobsV2,
 } from "./usage-v2";
 import {
   bookletContentV2Schema,
@@ -379,14 +380,35 @@ export function createBookletMcpToolsV2(
           s.phase(name, now - lapStarted);
           lapStarted = now;
         };
+        // The costs and the bounds count the same Runs, read once for both (#64).
+        let ownedJobs: ReturnType<typeof bookletRunJobsV2> | undefined;
+        const jobs = () => {
+          if (!ownedJobs) {
+            ownedJobs = bookletRunJobsV2(s.db, s.production);
+            // Each reader awaits it; a failed read fails the reader, not the process.
+            ownedJobs.catch(() => undefined);
+          }
+          return ownedJobs;
+        };
         // Started together for the exchange; awaited where the sequential reads were.
         const ahead = s.parallel
           ? {
               binding: readBookletSuiteV2(s.db, s.production, s.job),
               aiModes: readAiModes(s.db),
               usage: bookletWorkUsageV2(s.db, s.production),
-              costs: bookletNativeCostsV2(s.db, s.production),
-              bounds: bookletRunBoundsV2(s.db, s.production),
+              costs: bookletNativeCostsV2(
+                s.db,
+                s.production,
+                undefined,
+                jobs(),
+              ),
+              bounds: bookletRunBoundsV2(
+                s.db,
+                s.production,
+                undefined,
+                undefined,
+                jobs(),
+              ),
             }
           : null;
         for (const pending of Object.values(ahead ?? {}))
@@ -877,11 +899,15 @@ export function createBookletMcpToolsV2(
         s.note({ turn: workAttempts.managerTurns });
         lap("usage");
         const costs = await (ahead?.costs ??
-          bookletNativeCostsV2(s.db, s.production));
+          bookletNativeCostsV2(s.db, s.production, undefined, jobs()));
         lap("costs");
         const execution = await (ahead?.bounds ??
-          bookletRunBoundsV2(s.db, s.production, undefined, (ms) =>
-            s.phase("boundsEvents", ms),
+          bookletRunBoundsV2(
+            s.db,
+            s.production,
+            undefined,
+            (ms) => s.phase("boundsEvents", ms),
+            jobs(),
           ));
         lap("bounds");
         const textLimit =

@@ -539,8 +539,29 @@ test("booklet exchange", async (t) => {
             { _id: "ai-modes" as never },
             { $set: { text: "fake", image: "fake" } },
           );
+        // The usage folds this exchange sends (#64): the Runs read, the stage events
+        // and the usage reports, each keyed by collection.
+        const folds: string[] = [];
+        const counted = (event: CommandStartedEvent) => {
+          if (
+            (event.commandName === "find" &&
+              event.command.find === "aiJobs" &&
+              "run.target.version" in (event.command.filter ?? {}) &&
+              "run.logicalId" in (event.command.projection ?? {})) ||
+            (event.commandName === "aggregate" &&
+              ["aiUsage", "runEvents", "bookletWork"].includes(
+                event.command.aggregate,
+              ))
+          )
+            folds.push(
+              event.commandName +
+                " " +
+                (event.command.find ?? event.command.aggregate),
+            );
+        };
         try {
           const fence = (await production()).fenceCounter;
+          client.on("commandStarted", counted);
           const reply = await exchange({
             fence,
             decision: {
@@ -570,6 +591,7 @@ test("booklet exchange", async (t) => {
               ],
             },
           });
+          client.off("commandStarted", counted);
           t.diagnostic(
             JSON.stringify(
               reply.outcomes.map((o: any) => o.action + ":" + o.status),
@@ -586,6 +608,22 @@ test("booklet exchange", async (t) => {
               "chain:record_assessment",
               "chain:record_acceptance",
             ],
+          );
+          // Costs and bounds are read once before the transaction, once inside it for
+          // both paid dispatches, and once for the reply after it; each pass reads the
+          // Runs once. Work usage is read again at each paid dispatch, and the review
+          // counts its earlier attempts (#64).
+          const tally = (name: string) =>
+            folds.filter((fold) => fold === name).length;
+          assert.deepEqual(
+            {
+              runs: tally("find aiJobs"),
+              usage: tally("aggregate aiUsage"),
+              events: tally("aggregate runEvents"),
+              work: tally("aggregate bookletWork"),
+            },
+            { runs: 3, usage: 6, events: 3, work: 5 },
+            folds.join(", "),
           );
           const story = (await production()).subjects[0].artifacts[0];
           assert.ok(story.currentRevisionId);
@@ -614,6 +652,7 @@ test("booklet exchange", async (t) => {
           assert.ok(phases!.dbCommands > 10, String(phases!.dbCommands));
           assert.ok(phases!.dbMs > 0 && phases!.dbKiB > 0);
         } finally {
+          client.off("commandStarted", counted);
           await db
             .collection("bookletSettings")
             .updateOne(
