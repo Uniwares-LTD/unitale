@@ -806,7 +806,14 @@ async function completeSources(
   const sources = await Promise.all(
     shape.data.childRequest.sources.map(async (source, position) => {
       if (source.content !== undefined) return source;
-      const cited = bookletSourceV2Schema.parse(source);
+      const parsedSource = bookletSourceV2Schema.safeParse(source);
+      if (!parsedSource.success) {
+        const issue = parsedSource.error.issues[0];
+        throw bookletConflict(
+          `${["childRequest", "sources", position, ...(issue?.path ?? [])].join(".")}: ${issue?.message ?? "Invalid input"}. Copy the exact artifactId, revisionId and contentHash that save_revision or the index returned.`,
+        );
+      }
+      const cited = parsedSource.data;
       // A retyped revisionId used to surface as "Booklet record not found." with no
       // field (stage 2a, 2026-12-16).
       const revision = await readRevision(cited.revisionId).catch((error) => {

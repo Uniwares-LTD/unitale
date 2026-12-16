@@ -181,8 +181,9 @@ const chainSteps = 12;
 /**
  * How long one exchange goes on along a chain before it replies with what is done (#64 R1).
  * The MCP timeout (10 s on staging) answers Dify without stopping the work, so the chain
- * starts a step only when it should end by `ms`, judged by its longest step so far; the
- * Manager's next turn carries on.
+ * starts a step only when it should end by `ms`, judged by the longest leg between two
+ * chain starts so far (a Fake leg runs nested inside the one before it); the Manager's next
+ * turn carries on. A picture's Generate is never skipped: its Prepare is already consumed.
  */
 export const exchangeBudget = { ms: 7000 };
 /** D15: pictures discarded per booklet, after which it uses one check. */
@@ -830,8 +831,9 @@ export function bookletExchangeToolV2(deps: {
       };
       let steps = 0;
       const began = sizing.began ?? performance.now();
-      /** The longest chain step so far, as the estimate of the next one. */
+      /** The longest leg between two chain starts so far, as the estimate of the next one. */
       let longest = 0;
+      let lastStart: number | null = null;
       /** Past the budget, the chain starts no new step; what is done is replied. */
       const overBudget = () =>
         performance.now() - began + longest >= exchangeBudget.ms;
@@ -1627,12 +1629,25 @@ export function bookletExchangeToolV2(deps: {
         index: number,
       ) {
         if (refusal || reply.next !== decides) return;
-        if (overBudget()) {
-          // Saved versions wait for the Manager, which asks for their review next turn.
+        const now = performance.now();
+        if (lastStart !== null) longest = Math.max(longest, now - lastStart);
+        lastStart = now;
+        if (child.operation !== "generate" && overBudget()) {
+          // Saved versions wait for the Manager, which asks for their review next turn;
+          // the outcome names every version this review and its queue would have covered.
+          const queued =
+            isObj(extra.review) && Array.isArray(extra.review.queue)
+              ? extra.review.queue
+                  .filter(isObj)
+                  .map((next) => String(next.artifactId))
+              : [];
           outcomes.push({
             action: "chain:" + child.service,
             status: "skipped",
-            result: { reason: "exchange time budget", targetIds: targets },
+            result: {
+              reason: "exchange time budget",
+              targetIds: [...targets, ...queued],
+            },
           });
           return;
         }
@@ -1661,7 +1676,6 @@ export function bookletExchangeToolV2(deps: {
           reply = { next: "pause", reason: step.reason, code: step.code };
           return;
         }
-        const stepBegan = performance.now();
         await service(
           step,
           extra.final === true,
@@ -1669,7 +1683,6 @@ export function bookletExchangeToolV2(deps: {
           omit(extra, ["final"]),
           "chain:" + child.service,
         );
-        longest = Math.max(longest, performance.now() - stepBegan);
       }
 
       state = fitCheckpoint(p.checkpointVersion, fence, state);

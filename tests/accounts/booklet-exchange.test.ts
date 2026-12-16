@@ -688,6 +688,100 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
+      "a review skipped for time names every version its queue would have covered (Fake)",
+      async () => {
+        await db
+          .collection("bookletSettings")
+          .updateOne(
+            { _id: "ai-modes" as never },
+            { $set: { text: "fake", image: "fake" } },
+          );
+        const budget = exchangeBudget.ms;
+        exchangeBudget.ms = 0;
+        try {
+          const reply = await exchange({
+            fence: (await production()).fenceCounter,
+            decision: {
+              reason: "Cast the hero.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [
+                    {
+                      id: "budget-hero",
+                      kind: "character",
+                      label: "Hero",
+                      pageRole: null,
+                    },
+                  ],
+                  artifacts: [
+                    {
+                      artifactId: "budget-roster",
+                      subjectId: "book-subject",
+                      kind: "roster",
+                    },
+                    {
+                      artifactId: "budget-hero-text",
+                      subjectId: "budget-hero",
+                      kind: "description",
+                    },
+                  ],
+                },
+                {
+                  action: "service",
+                  final: true,
+                  contractVersion: 2,
+                  invocationId: "invocation-cast-budget",
+                  callId: "call-cast-budget",
+                  service: "story-planner",
+                  operation: "cast",
+                  intent: "create",
+                  items: [
+                    {
+                      itemId: "item-1",
+                      targetIds: ["budget-hero"],
+                      input: { instruction: "Cast the hero." },
+                    },
+                  ],
+                  sources: [],
+                  references: [],
+                  constraints: { maxCharacters: 4 },
+                  registration: {
+                    targets: ["budget-roster", "budget-hero-text"],
+                  },
+                },
+              ],
+            },
+          });
+          assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
+          assert.equal(reply.next, "decide");
+          const statuses = reply.outcomes.map(
+            (o: any) => o.action + ":" + o.status,
+          );
+          assert.deepEqual(statuses.slice(-1), [
+            "chain:quality-reviewer:skipped",
+          ]);
+          assert.equal(
+            statuses.filter((o: string) => o === "chain:save_revision:ok")
+              .length,
+            2,
+          );
+          assert.deepEqual([...reply.outcomes.at(-1).result.targetIds].sort(), [
+            "budget-hero-text",
+            "budget-roster",
+          ]);
+        } finally {
+          exchangeBudget.ms = budget;
+          await db
+            .collection("bookletSettings")
+            .updateOne(
+              { _id: "ai-modes" as never },
+              { $set: { text: "real", image: "real" } },
+            );
+        }
+      },
+    );
+    await t.test(
       "a real child result is saved, reviewed by a dispatched reviewer and accepted",
       async () => {
         // A fresh story: the Fake test above already wrote one for the same target.

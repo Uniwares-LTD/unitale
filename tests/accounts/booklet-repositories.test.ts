@@ -1103,6 +1103,17 @@ test("booklet repositories preserve embedded identities and transactional bounda
           }),
           /childRequest\.sources\.0\.revisionId "[^"]+" is not a revision of this production\. Copy the exact revisionId/,
         );
+        // An ID the format refuses (a space) names the same field.
+        await assert.rejects(
+          invoke(firstMutation, {
+            ...payload(retyped),
+            childRequest: {
+              ...retyped,
+              sources: [{ ...citation, revisionId: "not an id" }],
+            },
+          }),
+          /childRequest\.sources\.0\.revisionId: .+\. Copy the exact artifactId, revisionId and contentHash/,
+        );
         const escapedSubject = {
           ...request,
           items: [{ ...request.items[0], targetId: "character-v2" }],
