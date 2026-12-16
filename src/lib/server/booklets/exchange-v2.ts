@@ -799,10 +799,15 @@ export function bookletExchangeToolV2(deps: {
       ]);
       const inputHash = fingerprint(omit(request, ["inferredAnswer"]));
       const prior = await receipts.findOne({ _id: key });
-      const done = (result: Stored) => ({
-        stored: result,
-        production: exchangeProduction(bound).get(p._id) ?? s.production,
-      });
+      const done = (result: Stored) => {
+        // closeExchange writes the production its saves staged; none is left unwritten.
+        if (exchangeProduction(bound).staged())
+          throw new Error("A booklet exchange left its production unwritten.");
+        return {
+          stored: result,
+          production: exchangeProduction(bound).get(p._id) ?? s.production,
+        };
+      };
       if (prior) {
         if (prior.inputHash === inputHash) return done(prior.result);
         return done(
