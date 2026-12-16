@@ -144,9 +144,15 @@ export function createBookletMcpToolsV2(
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     const c = bookletContext(db, actor);
     return c
-      .transaction((session) =>
-        readScope(db, authorized, secret, context, session),
-      )
+      .transaction(async (session) => {
+        // The reads alone; "scope" minus "scopeRead" is the transaction's setup (#64).
+        const readStarted = performance.now();
+        try {
+          return await readScope(db, authorized, secret, context, session);
+        } finally {
+          context.phase?.("scopeRead", performance.now() - readStarted);
+        }
+      })
       .finally(() => context.phase?.("scope", performance.now() - started));
   }
   /** The Run, its production, entitlement and workflow, read on `session`. */
