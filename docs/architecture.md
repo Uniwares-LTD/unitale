@@ -157,6 +157,24 @@ stored data actually changes. Review existing-data compatibility and rollback
 before dropping indexes or rewriting records. `db:indexes` is idempotent index
 setup; never import the source project's destructive reset.
 
+Deployed MongoDB round trips cost tens of milliseconds each; locally they cost about
+one. Count each request's commands and apply the Handbook's
+[data access rules](https://github.com/Uniwares-LTD/handbook/blob/main/docs/guidance/engineering.md#data-access-and-request-cost).
+In this foundation:
+
+- **Wallet reads write.** `readWallet`, `readCreditAccount` and every `credits.ts`
+  mutation open a full wallet transaction: the wallet and access upserts, the lock
+  writes, settlement reads, the wallet replace and a majority commit, six to nine round
+  trips (nine with an actor). Use them when funds move
+  or a guard needs the current balance, not for a view or as a wrapper around read-only
+  work. Read once per request and pass the result on.
+- **Store modules take what callers already hold.** A service that has loaded a record,
+  an authorization or a policy passes it to the store function instead of the store
+  reading it again inside the same transaction.
+- **Immutable configuration** may be cached per process, keyed by its revision. Mutable
+  settings, access and wallets are never cached across requests.
+- **Project and target.** Read only the fields used, and update only the fields changed.
+
 `npm run db:migrate` applies forward-only data migrations from
 `src/lib/server/core-migrations.ts` and server extensions' `migrations`, in that
 order. IDs are `<owner>:<NNNN>-<name>`; the owner is `core` or the module that owns

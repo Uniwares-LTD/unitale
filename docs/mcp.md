@@ -115,6 +115,12 @@ limited to just under 32 KiB because the response includes structured content an
 a JSON text fallback. Execution defaults to a 10-second timeout. Administrators can change these durable limits in Application settings; see [foundation configuration](features/booklet-foundation/services.md#mcp-configuration-and-extensions). Handlers must honor
 the supplied AbortSignal: the timeout ends the response but cannot preempt
 synchronous CPU loops or undo side effects in an uncooperative handler.
+A handler's work therefore has to fit the timeout by itself. Keep a tool call to
+authorization, the reads it needs and the writes it owns, and leave long chains to a
+later call or a background job. Most of a tool's time is usually database round trips,
+so count them as well as timing them. A per-call command, time and reply-size meter at
+the handler is the recommended instrument: Unitale's per-call meter is the reference
+implementation and a candidate for this foundation.
 
 Configuration is private and validated at startup and by `check:env`. There is no
 anonymous tool catalog, arbitrary filesystem access, arbitrary URL fetch, or raw
