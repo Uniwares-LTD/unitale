@@ -65,8 +65,11 @@ import {
   afterLongPoll,
   afterRead,
   nextDelivery,
+  readEnded,
   spacingLeft,
+  wantRead,
   type Delivery,
+  type Reading,
 } from "./delivery";
 import {
   continuable,
@@ -157,7 +160,10 @@ export function BookConversation({
     turns: initial.turns.length,
     completed: initial.completed,
   });
-  const refreshing = useRef<Promise<BookletConversation | null> | null>(null);
+  const reading = useRef<{
+    state: Reading;
+    promise: Promise<BookletConversation | null> | null;
+  }>({ state: { inFlight: false, repeat: false }, promise: null });
   const timing = useRoundTiming(initial.productionId);
   useLeaveGuard({
     dirty: !!draft.trim() || Object.keys(reviewDrafts).length > 0,
@@ -281,60 +287,85 @@ export function BookConversation({
           current: stageShown,
         };
 
+  // Takes a conversation read or a woken long poll's copy into the page.
+  const accept = useCallback(
+    (next: BookletConversation, began: number) => {
+      setOffline(false);
+      stamp.current = next.stamp;
+      setData(next);
+      if (!posting.current && began > pressedAt.current)
+        setRestarting((at) =>
+          at !== null &&
+          (next.step || next.turns.length !== at || !next.working)
+            ? null
+            : at,
+        );
+      // A reply is acknowledged; wait until the Manager's next turn opens.
+      if (next.turns.some((turn) => turn.status === "open") || !next.working)
+        setAwaiting(false);
+      const pending = pendingReply.current;
+      const observed = requestedTurn(next, pending);
+      if (
+        pending &&
+        observed &&
+        ["answered", "stale", "expired"].includes(observed.status)
+      ) {
+        if (
+          observed.reply &&
+          encodeReply(observed.reply) === encodeReply(pending.reply)
+        )
+          clearSubmittedDraft(observed.reply);
+        pendingReply.current = null;
+        setUnconfirmed(false);
+        setRetryAvailable(false);
+      }
+      return next;
+    },
+    [clearSubmittedDraft],
+  );
+
+  // One read at a time; a newer stamp during it repeats the read (#64 R2 item 6).
   const refresh = useCallback(() => {
-    if (refreshing.current) return refreshing.current;
-    const began = performance.now();
-    const read = api(
-      `/api/booklets/${encodeURIComponent(initial.productionId)}?section=conversation`,
-      bookletConversationSchema,
-    )
-      .then(
-        (next) => {
-          setOffline(false);
-          stamp.current = next.stamp;
-          setData(next);
-          if (!posting.current && began > pressedAt.current)
-            setRestarting((at) =>
-              at !== null &&
-              (next.step || next.turns.length !== at || !next.working)
-                ? null
-                : at,
-            );
-          // A reply is acknowledged; wait until the Manager's next turn opens.
-          if (
-            next.turns.some((turn) => turn.status === "open") ||
-            !next.working
+    const wanted = wantRead(reading.current.state);
+    reading.current.state = wanted.state;
+    if (!wanted.start) return reading.current.promise!;
+    const run = (async () => {
+      for (;;) {
+        const began = performance.now();
+        const next = await api(
+          `/api/booklets/${encodeURIComponent(initial.productionId)}?section=conversation`,
+          bookletConversationSchema,
+        )
+          .then(
+            (value) => accept(value, began),
+            () => {
+              setOffline(true);
+              return null;
+            },
           )
-            setAwaiting(false);
-          const pending = pendingReply.current;
-          const observed = requestedTurn(next, pending);
-          if (
-            pending &&
-            observed &&
-            ["answered", "stale", "expired"].includes(observed.status)
-          ) {
-            if (
-              observed.reply &&
-              encodeReply(observed.reply) === encodeReply(pending.reply)
-            )
-              clearSubmittedDraft(observed.reply);
-            pendingReply.current = null;
-            setUnconfirmed(false);
-            setRetryAvailable(false);
-          }
-          return next;
-        },
-        () => {
-          setOffline(true);
-          return null;
-        },
-      )
-      .finally(() => {
-        refreshing.current = null;
-      });
-    refreshing.current = read;
-    return read;
-  }, [initial.productionId, clearSubmittedDraft]);
+          .catch((error) => {
+            reading.current.state = { inFlight: false, repeat: false };
+            throw error;
+          });
+        const ended = readEnded(reading.current.state);
+        reading.current.state = ended.state;
+        if (!ended.again) return next;
+      }
+    })();
+    reading.current.promise = run;
+    return run;
+  }, [initial.productionId, accept]);
+
+  // A woken long poll carries the conversation; a read in flight began before
+  // it, so it is repeated and its older result does not stand.
+  const deliver = useCallback(
+    (next: BookletConversation, began: number) => {
+      accept(next, began);
+      if (reading.current.state.inFlight)
+        reading.current.state = wantRead(reading.current.state).state;
+    },
+    [accept],
+  );
 
   // The change's text answers the first question of its revision Run, the
   // same authentic reply the person would send.
@@ -392,6 +423,7 @@ export function BookConversation({
         }
         const startedAt = Date.now();
         let outcome: "changed" | "unchanged" | "failed";
+        let carried = false;
         try {
           const result = await api(
             `/api/booklets/${encodeURIComponent(initial.productionId)}?section=changes&after=${encodeURIComponent(stamp.current)}`,
@@ -399,6 +431,11 @@ export function BookConversation({
             { signal: stop.signal, timeoutMs: 35000 },
           );
           outcome = result.stamp === null ? "unchanged" : "changed";
+          // The woken poll returns the conversation: no second request.
+          if (result.conversation) {
+            deliver(result.conversation, performance.now());
+            carried = true;
+          }
         } catch {
           if (stop.signal.aborted) return;
           outcome = "failed";
@@ -406,7 +443,7 @@ export function BookConversation({
         const next = afterLongPoll(delivery, outcome, startedAt, Date.now());
         delivery = next.state;
         // A change whose read failed moves to the 2 s poll, not a retry each second.
-        if (next.refresh)
+        if (next.refresh && !carried)
           delivery = afterRead(delivery, !!(await refresh()), Date.now());
         // Only what is left of the spacing: the read's own time counts toward it.
         await sleep(
@@ -416,7 +453,7 @@ export function BookConversation({
       }
     })();
     return () => stop.abort();
-  }, [listening, refresh, initial.productionId]);
+  }, [listening, refresh, deliver, initial.productionId]);
 
   // The sticky dock sits in flow at the page end, so the page bottom shows the
   // latest message fully above it.

@@ -968,6 +968,9 @@ test("booklet application facade", async (t) => {
           await signalBooklet(db, id);
           const woke = await waiting;
           assert.ok(woke.stamp && woke.stamp !== stamp);
+          // The woken poll returns the conversation itself (#64 R2 item 6).
+          assert.deepEqual(woke.conversation, await app.conversation(id));
+          assert.equal(woke.conversation?.stamp, woke.stamp);
           assert.ok(performance.now() - started < 3000);
           // The page's next read carries the new stamp, so it waits again.
           assert.equal((await app.conversation(id)).stamp, woke.stamp);

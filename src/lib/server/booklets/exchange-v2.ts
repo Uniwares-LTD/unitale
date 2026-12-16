@@ -8,6 +8,7 @@ import { refusalReason } from "../mcp/refusal";
 import { fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict } from "./context";
 import { bookletRepositoryV2 } from "./repository-v2";
+import { signalBooklet } from "./signals";
 import { exchangeProduction, sessionDb } from "./session-db";
 import { readBookletDocumentV2 } from "./read-v2";
 import { bookletMedia } from "./media";
@@ -329,6 +330,7 @@ export function bookletExchangeToolV2(deps: {
       "Run one Manager turn: check and apply the decision's ordered actions in one transaction, take a specialist's result or a creator's answer, and reply with what the workflow does next and the context for the next decision.",
     permission: "extension:booklets:write",
     write: true,
+    signalsAtCommit: true,
     runContext: true,
     input: deps.input,
     output: exchangeReply,
@@ -677,6 +679,8 @@ export function bookletExchangeToolV2(deps: {
             );
             // Records of the committed exchange, off the reply path (#64, checkpoint 7).
             for (const write of later) void write().catch(() => undefined);
+            // The book page wakes at the commit, not after the reply is built (#64 R2 item 6).
+            void signalBooklet(db, production._id as string);
             if (continued(stored) && depth < 2) {
               // Fake finished a picture at dispatch; store its original, then go on along the chain.
               const callId = stored.request;

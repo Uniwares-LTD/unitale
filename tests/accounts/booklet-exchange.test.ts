@@ -462,6 +462,86 @@ test("booklet exchange", async (t) => {
     );
 
     await t.test(
+      "the page signal fires once after the exchange commits, and not on a rolled-back one (#64 R2 item 6)",
+      async () => {
+        const decide = (id: string) => ({
+          reason: "Index.",
+          actions: [
+            {
+              action: "index",
+              subjects: [{ id, kind: "character", label: id, pageRole: null }],
+              artifacts: [],
+            },
+          ],
+        });
+        const stamp = async () =>
+          (
+            (await db
+              .collection("bookletSignals")
+              .findOne({ _id: "production" as never })) as any
+          )?.stamp ?? "";
+        const watch = async (work: () => Promise<unknown>) => {
+          const seen: string[] = [];
+          const started = (event: CommandStartedEvent) => {
+            const name = event.command[event.commandName];
+            if (event.commandName === "commitTransaction") seen.push("commit");
+            else if (name === "bookletSignals") seen.push("signal");
+          };
+          client.on("commandStarted", started);
+          try {
+            await work();
+            // The signal is not awaited by the exchange; let it land.
+            await new Promise((resolve) => setTimeout(resolve, 300));
+          } finally {
+            client.off("commandStarted", started);
+          }
+          return seen;
+        };
+        const before = await stamp();
+        const fence = await fenceNow();
+        const committed = await watch(async () => {
+          const reply = await exchange({
+            fence,
+            decision: decide("signalled"),
+          });
+          assert.equal(reply.refusal, null);
+        });
+        // One signal, after the transaction's commit, and the stamp moved.
+        assert.equal(committed.filter((x) => x === "signal").length, 1);
+        assert.ok(
+          committed.lastIndexOf("commit") < committed.indexOf("signal"),
+          committed.join(","),
+        );
+        const signalled = await stamp();
+        assert.notEqual(signalled, before);
+        const fence2 = await fenceNow();
+        const admin = client.db("admin");
+        await admin.command({
+          configureFailPoint: "failCommand",
+          mode: { times: 1 },
+          data: { failCommands: ["insert"], errorCode: 2, errorLabels: [] },
+        });
+        let aborted: string[] = [];
+        try {
+          aborted = await watch(async () => {
+            const reply = await exchange({
+              fence: fence2,
+              decision: decide("signal-aborted"),
+            });
+            assert.equal(reply.code, "app_error");
+          });
+        } finally {
+          await admin.command({
+            configureFailPoint: "failCommand",
+            mode: "off",
+          });
+        }
+        assert.equal(aborted.filter((x) => x === "signal").length, 0);
+        assert.equal(await stamp(), signalled);
+      },
+    );
+
+    await t.test(
       "a three-action exchange's round trips stay at most 34 (the plan's 20 missed) and its median under 0.3 s",
       async () => {
         const commands: string[] = [];
