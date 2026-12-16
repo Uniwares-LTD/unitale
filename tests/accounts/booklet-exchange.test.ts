@@ -632,10 +632,23 @@ test("booklet exchange", async (t) => {
             reads[name] = (reads[name] ?? 0) + 1;
           }
         };
+        // The usage read after the reply (D21) runs off the call; counted on its own.
+        const refreshed: string[] = [];
+        const refreshing = (event: CommandStartedEvent) => {
+          if (event.command.comment === bookletUsageRefresh.comment)
+            refreshed.push(
+              event.commandName +
+                " " +
+                (event.command.find ??
+                  event.command.aggregate ??
+                  event.command.update),
+            );
+        };
         try {
           const fence = (await production()).fenceCounter;
           await bookletUsageRefresh.settled();
           assert.ok((await production()).usage, "usage counters");
+          client.on("commandStarted", refreshing);
           client.on("commandStarted", counted);
           const reply = await exchange({
             fence,
@@ -667,12 +680,17 @@ test("booklet exchange", async (t) => {
             },
           });
           client.off("commandStarted", counted);
+          await bookletUsageRefresh.settled();
+          client.off("commandStarted", refreshing);
           t.diagnostic(
             JSON.stringify(
               reply.outcomes.map((o: any) => o.action + ":" + o.status),
             ),
           );
           t.diagnostic(JSON.stringify(counts));
+          t.diagnostic(
+            "refresh: " + refreshed.length + " " + refreshed.join(", "),
+          );
           t.diagnostic("reads: " + JSON.stringify(reads));
           assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
           assert.equal(reply.next, "decide");
@@ -753,7 +771,10 @@ test("booklet exchange", async (t) => {
           assert.equal(counts.productionWrites, 1, "production writes");
           assert.equal(counts.walletAndAccess, 0, "wallet and access commands");
           assert.ok(counts.workReads <= 9, "work reads: " + counts.workReads);
+          // The usage read after the reply: 7 measured. Raising it needs a stated reason.
+          assert.ok(refreshed.length <= 7, "refresh: " + refreshed.join(", "));
         } finally {
+          client.off("commandStarted", refreshing);
           client.off("commandStarted", counted);
           await db
             .collection("bookletSettings")
@@ -830,12 +851,78 @@ test("booklet exchange", async (t) => {
           assert.ok(folds.includes("aiUsage"), folds.join(", "));
           await bookletUsageRefresh.settled();
           assert.deepEqual(await counters(), await exact());
+          // The dispatch check reads the counters: a full text count refuses the call
+          // although the records hold fewer.
+          const limit = (await production()).creativeConfigSnapshot.execution
+            .maxTextCalls as number;
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: { "usage.textCalls": limit },
+              $push: {
+                "subjects.0.artifacts": {
+                  id: "capped-story",
+                  kind: "manuscript",
+                  currentRevisionId: null,
+                  acceptedRevisionId: null,
+                },
+              } as never,
+            },
+          );
+          assert.ok((await exact()).textCalls < limit);
+          const capped = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Write again.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  contractVersion: 2,
+                  invocationId: "invocation-capped",
+                  callId: "call-capped",
+                  service: "manuscript",
+                  operation: "write",
+                  intent: "create",
+                  items: [
+                    {
+                      itemId: "item-1",
+                      targetId: "book-subject",
+                      input: { instruction: "Write the story." },
+                    },
+                  ],
+                  sources: [],
+                  references: [],
+                  constraints: {},
+                  registration: { targets: ["capped-story"] },
+                },
+              ],
+            },
+          });
+          assert.equal(capped.refusal?.action, "service", brief(capped));
+          assert.match(capped.refusal!.reason, /ceiling reached/);
+          assert.equal(
+            await db
+              .collection("bookletWork")
+              .countDocuments({ callId: "call-capped", status: "dispatching" }),
+            0,
+          );
+          await bookletUsageRefresh.settled();
+          assert.deepEqual(await counters(), await exact());
         } finally {
           await db.collection("bookletProductions").updateOne(
             { _id: "production" as never },
             {
               $pull: {
                 subjects: { id: { $in: ["drift", "lazy"] } },
+              } as never,
+            },
+          );
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $pull: {
+                "subjects.0.artifacts": { id: "capped-story" },
               } as never,
             },
           );

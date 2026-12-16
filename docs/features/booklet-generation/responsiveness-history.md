@@ -262,7 +262,8 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
     the result.
 - **R2 3a / R3 3b and D21 (2026-12-16):** the exchange stopped doing account and wallet
   work on every call. A three-action exchange went from 30 to 16 commands and the story
-  write with a review chain from 72 to 48, with no wallet or `accountAccess` command.
+  write with a review chain from 72 to 48, with no wallet or `accountAccess` command. The
+  usage read after the reply adds 7 commands off the call.
   - 3a: a plain session transaction replaces the wallet transaction; expired holds are
     released at the next real settlement.
   - 3b (D23): a suspension or a Run cancellation sets `stopRequested` on the production in

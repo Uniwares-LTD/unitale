@@ -935,7 +935,10 @@ because the exchange's own writes change them.
 
 **No account or wallet work per exchange (#64 R2 3a, R3 3b and D21, local).** A plain
 exchange with three actions sends 16 commands instead of 30, and the story write with a
-review chain 48 instead of 72. The exchange:
+review chain 48 instead of 72, before its reply. After the reply, off the call, the usage
+read below sends 7 more (the production, the Run's jobs, four aggregates and the
+version-guarded write), so the database still does that work once per exchange; the
+Manager no longer waits for it. The exchange:
 
 - runs in a plain session transaction (`plainTransaction` in `session-db.ts`) with the
   wallet transaction's read and write concerns and retry. It sends no first-use upserts,
@@ -955,7 +958,10 @@ review chain 48 instead of 72. The exchange:
   records after the reply, in commands tagged `booklet-usage-refresh`. The context still
   reads the work counts in one aggregate, because it shows open work. Settlement reads the
   records as before; `booklet-loop.test.ts` compares its figures for the Fake walk with
-  those recorded before the counters.
+  those recorded before the counters. The read is not awaited by the call; a lost
+  version race or a failed read leaves the stored totals stale until the next exchange's
+  read succeeds. The app runs as a long-lived Node process, so the read is not cut off after
+  the response.
 
 **Budgets.** About 40 of those 425 commands are writes the work needs. An exchange reads
 each record at most once per transaction, and writes the production once at close unless
