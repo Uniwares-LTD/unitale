@@ -637,9 +637,10 @@ of the last saved one.
 `aiModeProtocol: 1`. Context then also returns `aiModes`. When a call must be simulated,
 dispatch saves and returns `{status:"succeeded",simulated:true,result}` instead of
 `dispatching`, and the caller must not run the specialist. A caller without the protocol
-is refused before anything is saved. Manager package 0.3.0 sends it; the Manager
-published in Dify does not until 0.3.0 is imported. Earlier app releases reject the field
-in both tools, so Manager 0.3.0 needs this app release or later.
+is refused before anything is saved. Manager package 0.3.0 (revision 29) sent it;
+package 0.4.0 (registered on staging as revision 31) calls `booklet_exchange_v2`,
+which sends it itself. Earlier Managers before revision 29 do not send it, and earlier
+app releases reject the field.
 `booklet_retain_original_v2` takes no `nativeFile` for a simulated output and draws a
 labelled placeholder. A simulated review uses
 `executionLocator:{simulatedCallId}`. Real calls keep their existing rules and responses.
