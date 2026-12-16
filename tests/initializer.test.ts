@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, writeFile, readdir } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  writeFile,
+  readdir,
+  realpath,
+} from "node:fs/promises";
 import path from "node:path";
 import { createProject } from "../scripts/project-initializer";
 import { project } from "../src/lib/project";
@@ -247,7 +254,15 @@ test("initializer copies the reviewed tree, isolates identity, excludes private 
     "Initialize fixture-alpha from template 2.4.1",
   );
   assert.equal(derived("status", "--porcelain"), "");
-  assert.equal(derived("remote", "get-url", "upstream"), source);
+  // The script records the real path; on Windows its drive letter's case can
+  // differ from the working directory's (C: against c:).
+  const same = (a: string, b: string) =>
+    process.platform === "win32"
+      ? a.toLowerCase() === b.toLowerCase()
+      : a === b;
+  assert.ok(
+    same(derived("remote", "get-url", "upstream"), await realpath(source)),
+  );
   assert.equal(derived("branch", "--show-current"), "main");
   // Excluded generated files are deleted in the initialization commit.
   assert.ok(

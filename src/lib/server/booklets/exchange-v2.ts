@@ -146,6 +146,11 @@ export const exchangeResultWait = {
   ) => Promise<unknown>,
 };
 
+/** Bytes of `value` as it travels: JSON inside the reply's `context` string. */
+function escapedBytes(value: unknown) {
+  return Buffer.byteLength(JSON.stringify(JSON.stringify(value)));
+}
+
 /** Bounds on the document facts a decision's context carries, in bytes of JSON. */
 export const documentBytes = { contents: 48 * 1024, latest: 32 * 1024 };
 
@@ -558,7 +563,12 @@ export function bookletExchangeToolV2(deps: {
     // (stage 2a, 2026-12-15). Its size is read here, before the save, so a question too
     // large to send still rolls back (question k, option chosen 2026-12-15).
     let askBytes: number | null = null;
+    // The escaped size of that context's `contents`, so the transaction can add what the
+    // decision's own saves change before it asks (#64 F3).
+    let askContents = 0;
     for (let attempt = 0; ; attempt++) {
+      // A retry after another write measures the question again, from the new state.
+      if (attempt > 0) askBytes = null;
       const continued = (stored: Stored) => stored.next === "continue";
       const actions = request.decision?.actions ?? [];
       // Only these actions' checks read facts beyond the production itself (commitment 5);
@@ -588,8 +598,15 @@ export function bookletExchangeToolV2(deps: {
       ) {
         const current = before ?? ((await readProduction()) as Obj | null);
         if (!current) throw bookletConflict("The booklet is unavailable.");
-        askBytes = Buffer.byteLength(
-          JSON.stringify(await decisionContext(current, outside)),
+        // The facts just read are of the same production; they are not read again (#64 F4).
+        const text = await decisionContext(
+          current,
+          outside,
+          before && facts ? facts : undefined,
+        );
+        askBytes = Buffer.byteLength(JSON.stringify(text));
+        askContents = escapedBytes(
+          (JSON.parse(text) as { contents?: unknown }).contents ?? {},
         );
       }
       if (request.decision && needsEarly && before)
@@ -634,7 +651,7 @@ export function bookletExchangeToolV2(deps: {
               secret,
               context,
               later,
-              { prior, setting, askBytes: askBytes ?? 0 },
+              { prior, setting, askBytes: askBytes ?? 0, askContents },
             );
             // Records of the committed exchange, off the reply path (#64, checkpoint 7).
             for (const write of later) void write().catch(() => undefined);
@@ -708,6 +725,7 @@ export function bookletExchangeToolV2(deps: {
       prior: Stored["outcomes"];
       setting: Promise<ManagerModel>;
       askBytes?: number;
+      askContents?: number;
     } = { prior: [], setting: Promise.resolve("fast") },
   ): Promise<{ stored: Stored; production: Obj }> {
     const db = deps.getDb();
@@ -1679,11 +1697,30 @@ export function bookletExchangeToolV2(deps: {
           // checkpoint gains with this save (the form is about its size), plus a margin.
           result.next === "ask"
             ? (sizing.askBytes ?? 0) +
+                (await savedContentsGrowth()) +
                 Buffer.byteLength(JSON.stringify(result.form)) +
                 1024
             : 0,
         );
         if (over) throw new ReplyTooLarge(over);
+      }
+      /** What this decision's own saves added to the question's `contents`, read in
+       * this transaction, which sees them. Only a question decided with other actions
+       * can have saved anything (#64 F3: `[save_revision, request_human]`). */
+      async function savedContentsGrowth() {
+        const others = (request.decision?.actions ?? []).some(
+          (item) => !["request_human", "pause"].includes(item.action),
+        );
+        if (!others) return 0;
+        const now = (await bound
+          .collection("bookletProductions")
+          .findOne({ _id: p._id as never, ownerId: p.ownerId })) as Obj | null;
+        if (!now) return 0;
+        const { contents } = boundContents(
+          now,
+          await currentRevisions(bound, now),
+        );
+        return Math.max(0, escapedBytes(contents) - (sizing.askContents ?? 0));
       }
       await receipts.insertOne({
         _id: key,
@@ -1703,12 +1740,14 @@ export function bookletExchangeToolV2(deps: {
   async function decisionContext(
     production: Obj,
     outside: (production: Obj) => Scope,
+    known?: Obj,
   ) {
     const [facts, documents] = await Promise.all([
-      deps.effects.context(
-        { aiModeProtocol: 1 },
-        outside(production),
-      ) as Promise<Obj>,
+      known ??
+        (deps.effects.context(
+          { aiModeProtocol: 1 },
+          outside(production),
+        ) as Promise<Obj>),
       documentFacts(outside(production).db, production),
     ]);
     return JSON.stringify({ ...facts, ...documents });
@@ -1852,15 +1891,59 @@ export function bookletExchangeToolV2(deps: {
    * (plan, checkpoint 3: "the context carries their facts"). At most four reads, outside the
    * transaction and in parallel, each only when it has something to find; contents past the bound are named, not sent.
    */
+  /** The production's artifacts that have a current revision. */
+  function currentArtifacts(production: Obj) {
+    return (Array.isArray(production.subjects) ? production.subjects : [])
+      .flatMap(
+        (subject: Obj) =>
+          (Array.isArray(subject.artifacts) ? subject.artifacts : []) as Obj[],
+      )
+      .filter((artifact) => typeof artifact.currentRevisionId === "string");
+  }
+  /** The current revisions' contents, by revision ID: one read, safe in a session. */
+  async function currentRevisions(db: Db, production: Obj) {
+    const current = currentArtifacts(production);
+    const rows = current.length
+      ? await db
+          .collection("bookletRevisions")
+          .find(
+            {
+              ownerId: production.ownerId,
+              productionId: production._id,
+              documentVersion: 2,
+              _id: { $in: current.map((a) => a.currentRevisionId) as never[] },
+            },
+            { projection: { _id: 1, content: 1 } },
+          )
+          .toArray()
+      : [];
+    return new Map(rows.map((row) => [String(row._id), row.content]));
+  }
+  /** Contents up to `documentBytes.contents`, in artifact order; the rest are named. */
+  function boundContents(production: Obj, byId: Map<string, unknown>) {
+    const contents: Obj = {};
+    const omitted: string[] = [];
+    let bytes = 0;
+    for (const artifact of currentArtifacts(production)) {
+      const content = byId.get(String(artifact.currentRevisionId));
+      if (content === undefined) continue;
+      const size = Buffer.byteLength(JSON.stringify(content));
+      if (bytes + size > documentBytes.contents)
+        omitted.push(String(artifact.id));
+      else {
+        bytes += size;
+        contents[String(artifact.id)] = content;
+      }
+    }
+    return { contents, omitted };
+  }
+
   async function documentFacts(db: Db, production: Obj) {
     const artifacts = (
       Array.isArray(production.subjects) ? production.subjects : []
     ).flatMap(
       (subject: Obj) =>
         (Array.isArray(subject.artifacts) ? subject.artifacts : []) as Obj[],
-    );
-    const current = artifacts.filter(
-      (artifact) => typeof artifact.currentRevisionId === "string",
     );
     const last =
       isObj(production.checkpoint) && isObj(production.checkpoint.lastResult)
@@ -1881,21 +1964,8 @@ export function bookletExchangeToolV2(deps: {
       typeof production.sourceProductionId === "string"
         ? production.sourceProductionId
         : null;
-    const [revisions, latest, source, picture] = await Promise.all([
-      current.length
-        ? db
-            .collection("bookletRevisions")
-            .find(
-              {
-                ...owner,
-                _id: {
-                  $in: current.map((a) => a.currentRevisionId) as never[],
-                },
-              },
-              { projection: { _id: 1, content: 1 } },
-            )
-            .toArray()
-        : [],
+    const [byId, latest, source, picture] = await Promise.all([
+      currentRevisions(db, production),
       work
         ? db.collection<WorkV2>("bookletWork").findOne(
             { ...owner, callId: work },
@@ -1934,23 +2004,7 @@ export function bookletExchangeToolV2(deps: {
             },
           ),
     ]);
-    const byId = new Map(
-      revisions.map((row) => [String(row._id), row.content]),
-    );
-    const contents: Obj = {};
-    const omitted: string[] = [];
-    let bytes = 0;
-    for (const artifact of current) {
-      const content = byId.get(String(artifact.currentRevisionId));
-      if (content === undefined) continue;
-      const size = Buffer.byteLength(JSON.stringify(content));
-      if (bytes + size > documentBytes.contents)
-        omitted.push(String(artifact.id));
-      else {
-        bytes += size;
-        contents[String(artifact.id)] = content;
-      }
-    }
+    const { contents, omitted } = boundContents(production, byId);
     const result =
       latest &&
       Buffer.byteLength(JSON.stringify(latest.resultPayload ?? null)) <=
