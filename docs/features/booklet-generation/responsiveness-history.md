@@ -272,3 +272,14 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   - The remaining repeats are the snapshot re-reads inside the transaction and the usage
     reads after the exchange's own writes. Ceilings in `booklet-exchange.test.ts` guard
     the result.
+- **R2 item 6 (2026-12-16):** delivery hops removed. `booklet_exchange_v2` signals the
+  booklet right after its transaction commits (not on an aborted one) and the MCP
+  handler no longer repeats it for that tool (`signalsAtCommit`); a rolled-back exchange
+  that pauses is still signalled by the worker's `changed` hook. A woken
+  `section=changes` poll returns `conversation` beside the stamp (an unchanged one
+  still returns `{ stamp: null }`). The page applies it and repeats a read already in
+  flight once (`wantRead`/`readEnded`). Tests: `booklet-exchange.test.ts` (signal after
+  commit, none on rollback), `booklet-application.test.ts` (woken poll carries the
+  conversation), `booklet-delivery.test.ts` (repeat on a newer stamp). Browser check: a
+  Manager reply shows without a `section=conversation` request following the woken
+  poll, and two quick changes leave the page on the later one.

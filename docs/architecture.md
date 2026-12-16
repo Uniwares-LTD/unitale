@@ -406,7 +406,10 @@ form tokens/intent, safe outputs and private bytes/references. Queries always us
 the verified session UID. Server pages read services directly; clients poll
 uncached owned HTTP snapshots. The booklet book page instead holds a long poll that
 returns when the booklet's `bookletSignals` stamp changes, and falls back to the
-2 s poll when it fails (#64).
+2 s poll when it fails (#64). The exchange signals at its transaction's commit, not
+after its reply is built; a woken poll returns the conversation with the stamp, so
+the page makes no second request, and a read in flight is repeated when a newer
+stamp arrives during it.
 
 Run detail keeps read failures separate from command failures. Successful manual
 refresh or polling clears a recovered read warning; it does not dismiss a failed

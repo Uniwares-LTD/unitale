@@ -30,6 +30,8 @@ export type RegisteredTool = {
   description: string;
   permission: string;
   write?: boolean;
+  /** The tool signals its booklet at its own commit; the handler does not repeat it (#64). */
+  signalsAtCommit?: boolean;
   runContext?: boolean;
   input: z.ZodObject;
   output: z.ZodObject;

@@ -284,7 +284,7 @@ export async function handleMcp(
           clearTimeout(timer);
           controller.abort();
           // The book page's long poll wakes after a booklet tool wrote (#64).
-          if (tool.write && noted.productionId)
+          if (tool.write && !tool.signalsAtCommit && noted.productionId)
             void signalBooklet(database(), noted.productionId);
           log({
             event: "mcp-tool",
