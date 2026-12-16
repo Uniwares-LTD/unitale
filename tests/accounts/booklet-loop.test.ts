@@ -21,7 +21,7 @@ import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
 import { createCreditIndexes, grantCredits } from "../../src/lib/server/store/credits";
 import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
-import { bookletWorkUsageV2 } from "../../src/lib/server/booklets/usage-v2";
+import { bookletWorkUsageV2, bookletNativeCostsV2, bookletRunBoundsV2, bookletUsageRefresh, bookletUsageTotalsV2 } from "../../src/lib/server/booklets/usage-v2";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
 import type { AiJob } from "../../src/lib/server/ai/jobs";
 import { runCode } from "../booklet-compat/guard-compare";
@@ -723,6 +723,49 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         await fake(false);
         await executionLimits({ maxTextCalls: p.creativeConfigSnapshot.execution.maxTextCalls });
       }
+    });
+
+    // R3's halt rule (#64): the same Fake journey settles as it did before the usage
+    // counters. The fixture was recorded at 00b5090, before them and before the stop
+    // flag; SETTLEMENT_RECORD rewrites it from this build.
+    await named("the Fake walk's settlement figures equal those recorded before the usage counters (#64 R3)", async () => {
+      const rows = (name: string, filter: object = {}) => db.collection(name).find(filter).toArray() as Promise<any[]>;
+      const byKey = (list: any[], key: (row: any) => string) => list.sort((a, b) => key(a).localeCompare(key(b)));
+      const prod = await production();
+      // Call IDs of app-made calls derive from random revision IDs, so rows are compared
+      // by their content and sorted by it.
+      const simulated = new Map((await rows("bookletCallOrigins", { productionId: "production" })).map((o) => [o.callId, o.simulated]));
+      const figures = {
+        work: byKey((await rows("bookletWork", { productionId: "production" })).map((w) => ({
+          service: w.service, operation: w.operation, category: w.category, status: w.status,
+          runId: w.runId, retryOrdinal: w.retryOrdinal, retryable: w.retryable, correction: !!w.correction,
+          result: w.resultPayload !== undefined, stop: !!w.stop, simulated: simulated.get(w.callId) ?? null })), (w) => JSON.stringify(w)),
+        origins: simulated.size,
+        jobs: byKey((await rows("aiJobs")).map((j) => ({ id: String(j._id), status: j.status,
+          cancelRequested: j.cancelRequested, failure: j.failure ?? null })), (j) => j.id),
+        ledger: (await db.collection("creditLedger").find({ uid: "owner" }).sort({ sequence: 1 }).toArray()).map((e: any) => ({
+          sequence: e.sequence, kind: e.kind, delta: e.delta, reservedDelta: e.reservedDelta,
+          balanceAfter: e.balanceAfter, debtAfter: e.debtAfter })),
+        wallets: (await rows("creditWallets")).map((w) => ({ id: String(w._id), balance: w.balance, reserved: w.reserved, debt: w.debt })),
+        holds: (await rows("creditReservations")).map((h) => ({ amount: h.amount, status: h.status })),
+        orders: (await rows("consumptionOrders")).map((o) => ({ state: o.value.state, charged: o.value.chargedCredits,
+          refunded: o.value.refundedCredits, activeWorkflow: o.activeWorkflow })),
+        workflows: (await rows("consumptionWorkflows")).map((f) => ({ id: String(f._id), state: f.state, jobId: f.jobId })),
+        usageRecords: await db.collection("aiUsage").countDocuments({}),
+        production: { lifecycleState: prod.lifecycleState, discardedImages: prod.discardedImages ?? 0,
+          fenceCounter: prod.fenceCounter, checkpointVersion: prod.checkpointVersion },
+        usage: await bookletWorkUsageV2(db, prod),
+        costs: await bookletNativeCostsV2(db, prod),
+        bounds: await bookletRunBoundsV2(db, prod),
+      };
+      const fixture = "tests/accounts/fixtures/booklet-settlement-fake-walk.json";
+      if (process.env.SETTLEMENT_RECORD) writeFileSync(fixture, JSON.stringify(figures, null, 1) + "\n");
+      assert.deepEqual(JSON.parse(JSON.stringify(figures)), JSON.parse(readFileSync(fixture, "utf8")));
+      // D21: the exchanges checked counters on the production; they equal the records.
+      await bookletUsageRefresh.settled();
+      const { readAt, ...counters } = (await production()).usage;
+      assert.ok(readAt);
+      assert.deepEqual(counters, await bookletUsageTotalsV2(db, productionV2Schema.parse(await production())));
     });
 
     await named("corpus variants: the brief and the early creative checkpoints (Fake)", async () => {

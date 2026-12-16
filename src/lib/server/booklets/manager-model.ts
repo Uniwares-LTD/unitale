@@ -5,6 +5,7 @@ import { fingerprint } from "../foundation/canonical";
 import { AppError } from "../../auth-policy";
 import { accessTransaction } from "../store/access";
 import { requireModule } from "../modules";
+import { exchangeRead } from "./session-db";
 
 /**
  * Which decide node the Manager's loop uses (commitment 6, D16). `fast` is the node
@@ -24,7 +25,10 @@ const rowSchema = z.strictObject({
 const rows = (db: Db) => db.collection<{ _id: string }>("bookletSettings");
 
 async function readStored(db: Db, session?: ClientSession) {
-  const raw = await rows(db).findOne({ _id: managerModelId }, { session });
+  // One read per exchange transaction (#64); only an admin transaction writes it.
+  const raw = await exchangeRead(db, "bookletSettings", managerModelId, () =>
+    rows(db).findOne({ _id: managerModelId }, { session }),
+  );
   const parsed = raw ? rowSchema.safeParse(raw) : null;
   const state = !parsed ? "missing" : parsed.success ? "valid" : "invalid";
   return {
@@ -36,7 +40,10 @@ async function readStored(db: Db, session?: ClientSession) {
 
 /** The model for the next decision. A missing or malformed row is the shipped default:
  * this choice never stops a booklet. A failed read throws. */
-export async function readManagerModel(db: Db, session?: ClientSession): Promise<ManagerModel> {
+export async function readManagerModel(
+  db: Db,
+  session?: ClientSession,
+): Promise<ManagerModel> {
   return (await readStored(db, session)).stored ?? shippedManagerModel;
 }
 
@@ -50,7 +57,10 @@ export async function managerModelAdminView(db: Db, session: ClientSession) {
   const { stored, state, version } = await readStored(db, session);
   const history = await db
     .collection("auditEvents")
-    .find({ event: "booklet-manager-model-updated" }, { session, sort: { timestamp: -1, _id: -1 }, limit: 20 })
+    .find(
+      { event: "booklet-manager-model-updated" },
+      { session, sort: { timestamp: -1, _id: -1 }, limit: 20 },
+    )
     .toArray();
   return {
     value: stored ?? shippedManagerModel,
@@ -67,12 +77,15 @@ export async function managerModelAdminView(db: Db, session: ClientSession) {
     })),
   };
 }
-export type ManagerModelAdminView = Awaited<ReturnType<typeof managerModelAdminView>>;
+export type ManagerModelAdminView = Awaited<
+  ReturnType<typeof managerModelAdminView>
+>;
 
 export async function updateManagerModel(db: Db, actor: Actor, raw: unknown) {
   requireModule("booklets");
   const parsed = managerModelUpdateSchema.safeParse(raw);
-  if (!parsed.success) throw new AppError("INVALID_INPUT", "Check the submitted values.", 400);
+  if (!parsed.success)
+    throw new AppError("INVALID_INPUT", "Check the submitted values.", 400);
   const { value, expectedVersion } = parsed.data;
   return accessTransaction(
     db,
@@ -80,11 +93,19 @@ export async function updateManagerModel(db: Db, actor: Actor, raw: unknown) {
     async (session) => {
       const { stored, version } = await readStored(db, session);
       if (version !== expectedVersion)
-        throw new AppError("CONFLICT", "The Manager model changed after you opened this page. Reload and try again.", 409);
+        throw new AppError(
+          "CONFLICT",
+          "The Manager model changed after you opened this page. Reload and try again.",
+          409,
+        );
       if (stored !== value) {
         const updatedAt = new Date();
         // Replacing repairs a malformed row too; unknown fields never survive.
-        await rows(db).replaceOne({ _id: managerModelId }, { value, updatedAt } as never, { session, upsert: true });
+        await rows(db).replaceOne(
+          { _id: managerModelId },
+          { value, updatedAt } as never,
+          { session, upsert: true },
+        );
         await db.collection("auditEvents").insertOne(
           {
             event: "booklet-manager-model-updated",

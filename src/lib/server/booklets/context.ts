@@ -5,7 +5,13 @@ import { readWallet } from "../store/credits";
 import type { CreditActor } from "../store/credit-types";
 import { productionV2Schema, type ProductionV2 } from "./documents-v2";
 import { fingerprint } from "../foundation/canonical";
-import { exchangeProduction, exchangeSession } from "./session-db";
+import {
+  exchangeProduction,
+  exchangeRead,
+  exchangeSession,
+  inExchangeCall,
+  plainTransaction,
+} from "./session-db";
 import {
   bookDocumentSchema,
   productionDocumentSchema,
@@ -74,9 +80,11 @@ export function bookletContext(
     effect: (session: ClientSession) => Promise<T>,
   ): Promise<T> {
     // Inside a booklet exchange the effect joins the exchange's one transaction,
-    // which has already written the access document and the wallet (#64).
+    // which is not a wallet transaction (#64 R2, item 3a).
     const outer = exchangeSession(db);
     if (outer) return effect(outer);
+    // Outside that transaction but for the same call: no account or credit work (D23).
+    if (inExchangeCall(db)) return plainTransaction(db, effect);
     let result!: T;
     await readWallet(db, actor.uid, {
       actor,
@@ -111,17 +119,23 @@ export function bookletContext(
     p: Pick<ProductionDocument, "_id" | "orderId" | "lifecycleState">,
     session: ClientSession,
   ) {
-    const order = await db
-      .collection<OrderDocument>("consumptionOrders")
-      .findOne(
-        {
-          _id: p.orderId,
-          "value.ownerId": actor.uid,
-          "value.targetId": p._id,
-          "value.state": "started",
-        },
-        { session },
-      );
+    const filter = {
+      _id: p.orderId,
+      "value.ownerId": actor.uid,
+      "value.targetId": p._id,
+      "value.state": "started",
+    };
+    // One read per exchange transaction (#64): nothing inside an exchange writes
+    // orders (see exchangeRead). The checks below still run on every call.
+    const order = await exchangeRead(
+      db,
+      "consumptionOrders",
+      JSON.stringify(filter),
+      () =>
+        db
+          .collection<OrderDocument>("consumptionOrders")
+          .findOne(filter, { session }),
+    );
     if (
       !order ||
       (order.value.expiresAt && new Date(order.value.expiresAt) <= now()) ||

@@ -247,7 +247,11 @@ function mcpPhases(value: unknown): { phases?: McpPhases } {
 // read) is part of "bounds".
 const mcpPhaseNames = [
   "authorize",
+  // Firebase lookups inside "authorize"; absent when the 5-minute cache answered (#64).
+  "accountCheck",
   "scope",
+  // The reads inside "scope"; the rest of "scope" is the transaction's setup (#64).
+  "scopeRead",
   "resultWait",
   "suiteRead",
   "suite",

@@ -1984,7 +1984,10 @@ export function bookletApplication(
         ...options.longPoll,
       });
       await repo.getProduction(productionId);
-      return { stamp };
+      // A woken poll returns the conversation itself, read after the wake so
+      // its own stamp is at least the one that woke it (#64 R2 item 6).
+      if (stamp === null) return { stamp };
+      return { stamp, conversation: await this.conversation(productionId) };
     },
 
     /**

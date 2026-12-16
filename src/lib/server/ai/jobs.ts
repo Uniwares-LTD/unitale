@@ -1,4 +1,5 @@
 import { enqueueNotification } from "../notifications";
+import { privateContextInputName } from "@/lib/contracts/runs";
 import type { Document } from "mongodb";
 import "server-only";
 
@@ -328,6 +329,16 @@ export async function createAiJob(
       updatedAt: now,
     };
     await aiJobs(db).insertOne(saved, { session });
+    // The same condition as the worker's (prepareRunInputs): private tools reached
+    // through the private context input.
+    if (
+      saved.run?.orchestrator.privateTools?.length &&
+      privateContextInputName(saved.run.orchestrator)
+    ) {
+      // The worker's start then finds the Run capability instead of creating it.
+      const { createCapabilityWithJob } = await import("../runs/capabilities");
+      await createCapabilityWithJob(db, saved, session);
+    }
   };
   if (request.credits)
     await reserveCredits(db, actor, `ai:${jobId}`, request.credits, {

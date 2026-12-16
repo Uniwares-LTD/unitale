@@ -239,3 +239,63 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   `node-tar` dependency notices. Reviews: two rounds of two read-only reviews; none found
   anything blocking, and their notes are fixed. Next: stage 2a on staging, the mode switch
   to Real, stage 2b and the go/no-go.
+- **R1 fix 1 and R2 instrumentation (2026-12-16):** stage 2a on R1 reached cast and page
+  composition, then stopped on refusals the Manager could not correct and on one 10 s
+  timeout. Two PRs followed: #170 (merged `5e50996`, promotion #171, release run 49741072376) and #172 (merged `2ea33a9`, promotion #173, release run 49748335885).
+  - #170 gave the chain a time budget and named the field in five refusals.
+  - #172 added the exchange step timers, the per-call database meter and the `late`
+    record.
+  - The first instrumented staging book (`r2-base-1`) showed about 60 ms per MongoDB
+    command and 105–166 commands per exchange with one chain step; it timed out again.
+  - A local profile counted 425 commands for one 5-page compose, 214 of them repeated
+    reads (F11).
+  - The owner made the database-call reduction R2's first work and asked for the rules
+    to be recorded in the Handbook, Unibase and this repository. See
+    [MCP: database cost](../../mcp.md#database-cost).
+- **F11 database-call reduction (2026-12-16):** three parallel agents and a second pass cut
+  the 5-page compose from 425 to 142 commands, and its reply bytes from 1.6 MB to 0.15 MB.
+  - Per-transaction read memo, by-id reads of insert-only revisions and assessments, a
+    process cache of checked policy suites, work-read caching, one production write at
+    close, and costs and bounds computed once.
+  - The remaining repeats are the snapshot re-reads inside the transaction and the usage
+    reads after the exchange's own writes. Ceilings in `booklet-exchange.test.ts` guard
+    the result.
+- **R2 item 6 (2026-12-16):** delivery hops removed. `booklet_exchange_v2` signals the
+  booklet right after its transaction commits (not on an aborted one) and the MCP
+  handler no longer repeats it for that tool (`signalsAtCommit`); a rolled-back exchange
+  that pauses is still signalled by the worker's `changed` hook. A woken
+  `section=changes` poll returns `conversation` beside the stamp (an unchanged one
+  still returns `{ stamp: null }`). The page applies it and repeats a read already in
+  flight once (`wantRead`/`readEnded`). Tests: `booklet-exchange.test.ts` (signal after
+  commit, none on rollback), `booklet-application.test.ts` (woken poll carries the
+  conversation), `booklet-delivery.test.ts` (repeat on a newer stamp). Browser check
+  `tests/integration/booklet-delivery-browser.js` (owned fixture, seed and scripted
+  Manager; passed twice on 2026-12-16): a woken poll's conversation shows without a
+  `section=conversation` request after it, and a woken poll's copy that arrives after a
+  later read is dropped, so the page never steps back to it.
+- **R2 items 5 and 13 (2026-12-16):** worker and app code only; the D23 parts of item 5
+  (reusing the account check, the fenced job update) came with 3b.
+  - Item 5: a run's first stage is written at once, later ones still batch for 250 ms.
+  - Item 5: a Run's capability is saved in the transaction that creates its job, and the
+    worker's start reads it; the fallback that creates one keeps its token and skips the
+    read-back.
+  - Item 5: the Run start reads the saved Dify credential through `cachedExecutionKey`,
+    once per process and again after 60 s (C5); acquiring a new app credential clears it.
+  - Item 13: a worker change stream that fails logs `job-wake-stream-failed` (error name
+    and code name only, at most once a minute) before the 2 s poll covers it.
+  - Item 13: the MCP `mcp-tool` record gains an `accountCheck` phase, the time of the
+    Firebase lookups inside `authorize`, absent when the 5-minute cache answered, and a
+    `scopeRead` phase, the reads inside `scope` apart from its transaction setup.
+- **R2 3a / R3 3b and D21 (2026-12-16):** the exchange stopped doing account and wallet
+  work on every call. A three-action exchange went from 30 to 16 commands and the story
+  write with a review chain from 72 to 48, with no wallet or `accountAccess` command. The
+  usage read after the reply adds 7 commands off the call. The profiled 5-page compose
+  went from 124 (142 before slice A's acceptance cut) to 101 commands and the plain exchange from 45 to 32.
+  - 3a: a plain session transaction replaces the wallet transaction; expired holds are
+    released at the next real settlement.
+  - 3b (D23): a suspension or a Run cancellation sets `stopRequested` on the production in
+    its own transaction; the exchange pauses on it with `stop_requested`, and start or
+    Continue clears it after its account check.
+  - D21: the production's `usage` counters replace the cost, bounds and usage aggregates
+    in the exchange's checks, refreshed exactly after each reply. The Fake walk's
+    settlement figures equal those recorded before the change.

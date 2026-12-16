@@ -8,14 +8,23 @@ import { refusalReason } from "../mcp/refusal";
 import { fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict } from "./context";
 import { bookletRepositoryV2 } from "./repository-v2";
-import { exchangeProduction, sessionDb } from "./session-db";
+import { signalBooklet } from "./signals";
+import {
+  exchangeCallDb,
+  exchangeProduction,
+  plainTransaction,
+  readImmutable,
+  sessionDb,
+} from "./session-db";
 import { readBookletDocumentV2 } from "./read-v2";
 import { bookletMedia } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
+import { refreshBookletUsageV2 } from "./usage-v2";
+import { dbMeter } from "../mongo";
 import { id } from "./documents";
-import type { WorkV2 } from "./documents-v2";
+import type { AssessmentV2, WorkV2 } from "./documents-v2";
 import {
   GuardInvalid,
   carriedDecision,
@@ -329,7 +338,9 @@ export function bookletExchangeToolV2(deps: {
       "Run one Manager turn: check and apply the decision's ordered actions in one transaction, take a specialist's result or a creator's answer, and reply with what the workflow does next and the context for the next decision.",
     permission: "extension:booklets:write",
     write: true,
+    signalsAtCommit: true,
     runContext: true,
+    stopFlag: true,
     input: deps.input,
     output: exchangeReply,
     images: (result) => images.get(result) ?? [],
@@ -375,6 +386,13 @@ export function bookletExchangeToolV2(deps: {
             : null,
         );
       }
+      // D21 (#64 R3): after the reply, read the usage totals again from the records and
+      // keep them on the production for the next exchange; off this call's meter.
+      const owned = context.ownedRun;
+      if (owned?.run?.target?.adapter === "booklet")
+        dbMeter.exit(() =>
+          refreshBookletUsageV2(deps.getDb(), owned.uid, owned.run!.target!.id),
+        );
       const sized = fit(reply, attached, context);
       if (sized !== reply) attached = [];
       images.set(sized, attached);
@@ -477,7 +495,8 @@ export function bookletExchangeToolV2(deps: {
           refusalReason(actions.error, raw) +
           "). Send the actions again as that list.";
     }
-    const db = deps.getDb();
+    // Marked, so work for this call outside its transaction skips the wallet (D23).
+    const db = exchangeCallDb(deps.getDb());
     // Read beside the rest; only the reply needs it.
     const setting = readManagerModel(db);
     setting.catch(() => undefined);
@@ -677,6 +696,8 @@ export function bookletExchangeToolV2(deps: {
             );
             // Records of the committed exchange, off the reply path (#64, checkpoint 7).
             for (const write of later) void write().catch(() => undefined);
+            // The book page wakes at the commit, not after the reply is built (#64 R2 item 6).
+            void signalBooklet(db, production._id as string);
             if (continued(stored) && depth < 2) {
               // Fake finished a picture at dispatch; store its original, then go on along the chain.
               const callId = stored.request;
@@ -757,7 +778,7 @@ export function bookletExchangeToolV2(deps: {
       began?: number;
     } = { prior: [], setting: Promise.resolve("fast") },
   ): Promise<{ stored: Stored; production: Obj }> {
-    const db = deps.getDb();
+    const db = exchangeCallDb(deps.getDb());
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     // Step timers (#64 R2): where an exchange's time goes on staging.
     const timed = async <T>(
@@ -771,9 +792,13 @@ export function bookletExchangeToolV2(deps: {
         context.phase?.(name, performance.now() - started);
       }
     };
-    return bookletContext(db, actor).transaction(async (session) => {
+    // The exchange's one transaction is not the wallet's: no exchange action moves
+    // credits (#64 R2, item 3a). The next real wallet operation still runs the
+    // first-use upserts, the expired hold and lot sweep and the wallet write-back.
+    return plainTransaction(db, async (session) => {
       context.phase?.("transactions", 1);
       later.length = 0;
+      // Built inside each attempt, so a retried attempt remembers nothing.
       const bound = sessionDb(db, session);
       const s = await deps.readScope(
         bound,
@@ -799,10 +824,32 @@ export function bookletExchangeToolV2(deps: {
       ]);
       const inputHash = fingerprint(omit(request, ["inferredAnswer"]));
       const prior = await receipts.findOne({ _id: key });
-      const done = (result: Stored) => ({
-        stored: result,
-        production: exchangeProduction(bound).get(p._id) ?? s.production,
-      });
+      const done = (result: Stored) => {
+        // closeExchange writes the production its saves staged; none is left unwritten.
+        if (exchangeProduction(bound).staged())
+          throw new Error("A booklet exchange left its production unwritten.");
+        return {
+          stored: result,
+          production: exchangeProduction(bound).get(p._id) ?? s.production,
+        };
+      };
+      // D23 (#64 R3): no turn checks the account. A suspension or a cancellation sets
+      // this flag on the production in its own transaction; one racing this exchange
+      // conflicts on the production write and the retry reads it here. Checked before
+      // a resend's stored reply, so a stopped Run takes no further step.
+      if (p.stopRequested)
+        return done(
+          stored(
+            pauseReply(
+              p.stopRequested.reason === "account"
+                ? "This account can't continue the booklet right now."
+                : "This booklet was stopped. Continue the booklet to carry on.",
+              "stop_requested",
+              p.version,
+              p.fenceCounter,
+            ),
+          ),
+        );
       if (prior) {
         if (prior.inputHash === inputHash) return done(prior.result);
         return done(
@@ -1607,12 +1654,12 @@ export function bookletExchangeToolV2(deps: {
             status: "ok",
             result: recorded as never,
           });
-          const assessment = await bound
-            .collection("bookletAssessments")
-            .findOne(
-              { _id: recorded.assessmentId as never },
-              { projection: { "assessment.disposition": 1, complete: 1 } },
-            );
+          const assessment = await readImmutable<AssessmentV2>(
+            bound,
+            "bookletAssessments",
+            actor.uid,
+            recorded.assessmentId as string,
+          );
           if (
             assessment?.assessment?.disposition !== "pass" ||
             assessment.complete !== true
@@ -1939,10 +1986,14 @@ export function bookletExchangeToolV2(deps: {
         child.references ?? [],
       );
       if (references.success && references.data.length) {
-        const media = bookletMedia(deps.getDb(), outside(production).actor, {
-          documentVersion: 2,
-          maxBytes: 8 * 1024 * 1024,
-        });
+        const media = bookletMedia(
+          exchangeCallDb(deps.getDb()),
+          outside(production).actor,
+          {
+            documentVersion: 2,
+            maxBytes: 8 * 1024 * 1024,
+          },
+        );
         for (const ref of references.data) {
           context.signal.throwIfAborted();
           const original = await media.read(

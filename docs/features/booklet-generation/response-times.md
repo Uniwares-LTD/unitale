@@ -175,8 +175,12 @@ Made by the product owner on 2026-12-11, after the review:
   set by worker count, Dify workers and provider rate limits.
 - **D21. A small overshoot of a booklet's cost limit is accepted for speed** (owner,
   2026-12-14). Limits are checked against counters kept on the production, not by
-  aggregating usage records inside each call. Step and picture-call counters change in
-  the same write as the work they count, so those limits stay exact. A call's cost is known only after its reply, so the cost limit may be passed by that booklet's calls in flight when it is read. Settlement and the purchase, credit and entitlement contracts are unchanged. An overshoot does not change what the creator pays.
+  aggregating usage records inside each call. Text and picture call counts change in
+  the same write as the dispatch they count, so those limits stay exact. A call's cost,
+  its step and its elapsed time are known from records the worker and Dify write, so
+  those totals are read again after each reply, and the cost, step and time limits may
+  be passed by that booklet's calls in flight when they are read (wording amended
+  2026-12-16 to match the implementation; owner instruction in the #64 session). Settlement and the purchase, credit and entitlement contracts are unchanged. An overshoot does not change what the creator pays.
 - **D22. The Manager alone decides what to ask, when and in which order** (owner,
   2026-12-14). The app holds no questioning policy: it neither collects answers ahead of
   the Manager (for example the audience on the start form) nor names the questions due.

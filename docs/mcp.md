@@ -327,10 +327,12 @@ exceptions are excluded. Tool failures can have HTTP 200 with MCP `isError`;
 inspect `mcp-tool` outcome as well as HTTP status. Logging failures remain advisory.
 
 An `mcp-tool` record also carries `phases`, in milliseconds: `authorize` (the Run
-capability and Firebase account check), `scope` (a booklet tool's ownership transaction),
+capability and Firebase account check), `accountCheck` (only the Firebase lookups inside
+`authorize`, summed; absent when the 5-minute cache answered), `scope` (a booklet tool's ownership transaction) and `scopeRead` (its reads alone, so
+`scope` minus `scopeRead` is the transaction's setup),
 the booklet context sections (each recorded when it ends: `suite`, `facts`, `preflight`,
 `corrections`, `review` for the focused revision, acceptance and whole-book reviews,
-`usage`, `costs` and `bounds`; `suiteRead` and `boundsEvents` time the stored-policy read inside `suite` and the Run-event count inside `bounds`; `resultWait` is a brief context waiting for a specialist result), and `run` (the whole tool call after authorization, so it includes `scope` and the context sections). Phases
+`usage`, `costs` and `bounds`; `suiteRead` and `boundsEvents` time the stored-policy read inside `suite` (with its check; about 0 ms when the exchange transaction has already read it) and the Run-event count inside `bounds`; `resultWait` is a brief context waiting for a specialist result), and `run` (the whole tool call after authorization, so it includes `scope` and the context sections). Phases
 overlap and need not add up to `durationMs`. `run` is recorded only when the tool
 returns. In a timed-out call the record keeps only the phases that had finished, so the
 first missing phase shows where the time went; with no `phases` at all, authorization
@@ -892,3 +894,92 @@ content counted twice at most about 13 MiB of `responseBytes`. The local suite's
 reply was 16 KB, with a 13 KB context; the default 31 KiB `toolResultBytes` is too small
 for a real booklet's context. The result wait (7 s at most) and the actions fit inside
 the 10 s `timeoutMs`. `npm run test:accounts` runs `tests/accounts/booklet-exchange.test.ts`.
+
+## Database cost
+
+On staging each MongoDB command costs about 60 ms (measured 2026-12-16 with the per-call
+meter, sometimes up to about 120 ms); locally it costs about 1 ms. An MCP call's time is
+therefore close to its command count × 60 ms, and a suite that passes locally in 100 ms
+can time out on staging. The shared rules are the Handbook's
+[data access rules](https://github.com/Uniwares-LTD/handbook/blob/main/docs/guidance/engineering.md#data-access-and-request-cost).
+
+**Measured (#64 R2, before the reduction).** One Fake page-composer compose of 5 pages with
+its review chain sent 425 commands in one transaction; 214 were reads that repeated an
+earlier query with the same result. The main sources were:
+
+- the Run and order entitlement checks, re-read by every action (67 commands);
+- the usage, cost and bounds aggregates on every paid dispatch (48);
+- call origins (32) and revisions (25), re-read by successive steps;
+- the booklet policy row, about 65 KB because it carries the Manager graph, read 18 times;
+- 28 whole-document rewrites of the production.
+
+On staging an exchange with one chain step sent 105–166 commands and took 8–10 s.
+
+**After the reduction (#64 R2, local, before 3a and D21).** The same compose sent 142
+commands and 0.15 MB of replies instead of 1.6 MB; a plain exchange sent 45. The exchange now:
+
+- remembers reads per transaction attempt (`exchangeRead` in `session-db.ts`): orders,
+  jobs, workflows, the active Manager, call origins, settings and the policy are read
+  once inside the transaction, and a write through the exchange drops what it
+  remembered for that collection;
+- reads revisions and assessments by id once (`readImmutable`), because neither changes
+  once inserted, and serves rows it has just inserted without reading them back;
+- keeps a process cache of checked policy suites, keyed by database and policy, so a
+  hit reads the policy without its Manager graph and compares id and fingerprint;
+- caches work-row reads until a write changes them, stages production saves and writes
+  the production once at close;
+- computes Run costs and bounds once per session-bound database.
+
+The remaining repeats are deliberate. The context read before the transaction and the
+facts after commit run outside it, so the transaction reads its records again under its
+own snapshot. The review's attempt count is read at each paid dispatch, because the
+exchange's own writes change it; work usage comes from the counters below.
+
+**No account or wallet work per exchange (#64 R2 3a, R3 3b and D21, local).** A plain
+exchange with three actions sends 16 commands instead of 30, and the story write with a
+review chain 48 instead of 72, before its reply. In the profile above, the 5-page compose
+sends 101 commands and the plain exchange 32. After the reply, off the call, the usage
+read below sends 7 more (the production, the Run's jobs, four aggregates and the
+version-guarded write, plus a second write when a later exchange moved the version), so the database still does that work once per exchange; the
+Manager no longer waits for it. The exchange:
+
+- runs in a plain session transaction (`plainTransaction` in `session-db.ts`) with the
+  wallet transaction's read and write concerns and retry. It sends no first-use upserts,
+  hold or lot sweep or wallet write-back; an expired hold is released at the next real
+  settlement. Booklet work outside the transaction in the same call also uses it.
+- does not read or bump `accountAccess` (D23). A suspension and a booklet Run's
+  cancellation set `stopRequested` on the account's or the Run's `in-progress`
+  productions in their own transaction, through the `accessRevoked` and `runCancelled`
+  server-extension hooks ([services](services.md)). The exchange declares `stopFlag`, so
+  the handler skips its account read; it reads the flag and ends the Run with a
+  `stop_requested` pause. Its production write is version-guarded, so a suspension that
+  commits during an exchange makes it retry and see the flag, or is seen by the next
+  exchange. The Run capability, its job and the cached account check still authenticate
+  Dify's call; start and Continue keep their account check and clear the flag.
+- checks its limits against the production's `usage` counters (D21): the text and image
+  call counts rise in the dispatch's own write, and every total is read exactly from the
+  records after the reply, in commands tagged `booklet-usage-refresh`. The context still
+  reads the work counts in one aggregate, because it shows open work. Settlement reads the
+  records as before; `booklet-loop.test.ts` compares its figures for the Fake walk with
+  those recorded before the counters. The read is not awaited by the call. When a later
+  exchange moved the version first, it still stores the totals no dispatch changes,
+  unless a newer read already did; a failed read leaves the totals stale until the next
+  exchange's read succeeds. The app runs as a long-lived Node process, so the read is not cut off after
+  the response.
+
+**Budgets.** About 40 of the original 425 commands were writes the work needs. An exchange
+reads each record at most once per transaction, and writes the production once at close
+unless a guard needs an intermediate write. The targets are about 15 commands for a
+review step and about 30 for a plain exchange; three plain actions now send 16.
+`tests/accounts/booklet-exchange.test.ts` asserts a ceiling on all of one exchange's
+commands (48 measured for its story write with a review chain, 16 for three plain
+actions), no wallet or `accountAccess` command, and ceilings for each collection; a change
+may tighten them, and raising one needs a stated reason.
+
+**Measuring.** Every `mcp-tool` runtime record carries `dbCommands`, `dbMs` and `dbKiB`
+(see [Operations](#operations-verification-and-troubleshooting)); `reports.search` returns
+them per call. To attribute commands to code locally, listen to the test client's
+`commandStarted` events. Record the command, collection, filter and a hash of the reply,
+and the first application frames of `new Error().stack`, after raising
+`Error.stackTraceLimit` to about 80 so async frames survive the driver's. Then group by
+frame and count queries whose filter and reply repeat.

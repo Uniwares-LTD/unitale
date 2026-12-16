@@ -17,6 +17,11 @@ import {
   exchangeBudget,
   exchangeResultWait,
 } from "../../src/lib/server/booklets/exchange-v2";
+import {
+  bookletUsageRefresh,
+  bookletUsageTotalsV2,
+  storeUsageTotalsV2,
+} from "../../src/lib/server/booklets/usage-v2";
 import { productionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { bookDocumentSchema } from "../../src/lib/server/booklets/documents";
@@ -25,8 +30,11 @@ import { bookletsServerExtension } from "../../src/project/booklets/server";
 import {
   createCreditIndexes,
   grantCredits,
+  readWallet,
+  reserveCredits,
 } from "../../src/lib/server/store/credits";
 import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
+import { changeAccess } from "../../src/lib/server/store/access";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
 import { checkBookletSteps } from "../../src/lib/server/booklets/step-limits";
 import { bootstrapSettings } from "../../src/lib/server/settings";
@@ -134,8 +142,28 @@ test("booklet exchange", async (t) => {
   };
   // Step 6: the largest reply, its context, and the JSON-string escaping the context adds.
   const sizes = { reply: 0, context: 0, escaped: 0 };
+  // The account and credit collections an exchange no longer touches (#64 R2, R3).
+  const walletAndAccess = [
+    "accountAccess",
+    "creditWallets",
+    "creditReservations",
+    "creditLots",
+  ];
+  // No exchange, pictures and their retention included, reads or writes the account
+  // or the credits (#64 R2 3a, R3 3b, D23).
+  const accountWork: string[] = [];
+  const watchAccount = (event: CommandStartedEvent) => {
+    const collection = event.command[event.commandName];
+    if (walletAndAccess.includes(collection))
+      accountWork.push(event.commandName + " " + collection);
+  };
   const exchange = async (request: unknown) => {
-    const result = await call("booklet_exchange_v2", request);
+    accountWork.length = 0;
+    client.on("commandStarted", watchAccount);
+    const result = await call("booklet_exchange_v2", request).finally(() =>
+      client.off("commandStarted", watchAccount),
+    );
+    assert.deepEqual(accountWork, [], "account or credit commands");
     assert.notEqual(result.isError, true, JSON.stringify(result));
     const context = Buffer.byteLength(result.structuredContent.context ?? "");
     sizes.reply = Math.max(
@@ -462,6 +490,86 @@ test("booklet exchange", async (t) => {
     );
 
     await t.test(
+      "the page signal fires once after the exchange commits, and not on a rolled-back one (#64 R2 item 6)",
+      async () => {
+        const decide = (id: string) => ({
+          reason: "Index.",
+          actions: [
+            {
+              action: "index",
+              subjects: [{ id, kind: "character", label: id, pageRole: null }],
+              artifacts: [],
+            },
+          ],
+        });
+        const stamp = async () =>
+          (
+            (await db
+              .collection("bookletSignals")
+              .findOne({ _id: "production" as never })) as any
+          )?.stamp ?? "";
+        const watch = async (work: () => Promise<unknown>) => {
+          const seen: string[] = [];
+          const started = (event: CommandStartedEvent) => {
+            const name = event.command[event.commandName];
+            if (event.commandName === "commitTransaction") seen.push("commit");
+            else if (name === "bookletSignals") seen.push("signal");
+          };
+          client.on("commandStarted", started);
+          try {
+            await work();
+            // The signal is not awaited by the exchange; let it land.
+            await new Promise((resolve) => setTimeout(resolve, 300));
+          } finally {
+            client.off("commandStarted", started);
+          }
+          return seen;
+        };
+        const before = await stamp();
+        const fence = await fenceNow();
+        const committed = await watch(async () => {
+          const reply = await exchange({
+            fence,
+            decision: decide("signalled"),
+          });
+          assert.equal(reply.refusal, null);
+        });
+        // One signal, after the transaction's commit, and the stamp moved.
+        assert.equal(committed.filter((x) => x === "signal").length, 1);
+        assert.ok(
+          committed.lastIndexOf("commit") < committed.indexOf("signal"),
+          committed.join(","),
+        );
+        const signalled = await stamp();
+        assert.notEqual(signalled, before);
+        const fence2 = await fenceNow();
+        const admin = client.db("admin");
+        await admin.command({
+          configureFailPoint: "failCommand",
+          mode: { times: 1 },
+          data: { failCommands: ["insert"], errorCode: 2, errorLabels: [] },
+        });
+        let aborted: string[] = [];
+        try {
+          aborted = await watch(async () => {
+            const reply = await exchange({
+              fence: fence2,
+              decision: decide("signal-aborted"),
+            });
+            assert.equal(reply.code, "app_error");
+          });
+        } finally {
+          await admin.command({
+            configureFailPoint: "failCommand",
+            mode: "off",
+          });
+        }
+        assert.equal(aborted.filter((x) => x === "signal").length, 0);
+        assert.equal(await stamp(), signalled);
+      },
+    );
+
+    await t.test(
       "a three-action exchange's round trips stay at most 34 (the plan's 20 missed) and its median under 0.3 s",
       async () => {
         const commands: string[] = [];
@@ -469,6 +577,8 @@ test("booklet exchange", async (t) => {
         const started = (event: CommandStartedEvent) => {
           // The page signal is written after the reply (2b); it is not part of the call.
           if (event.command.update === "bookletSignals") return;
+          // The usage refresh runs after the reply, off the call (D21).
+          if (event.command.comment === bookletUsageRefresh.comment) return;
           const collection = event.command[event.commandName];
           commands.push(
             event.commandName +
@@ -499,7 +609,10 @@ test("booklet exchange", async (t) => {
               { _id: "production" as never },
               { $set: { subjects: p.subjects } },
             );
-          if (i === 20) client.on("commandStarted", started);
+          if (i === 20) {
+            await bookletUsageRefresh.settled();
+            client.on("commandStarted", started);
+          }
           const begun = performance.now();
           const reply = await exchange({ decision, fence });
           times.push(performance.now() - begun);
@@ -517,17 +630,21 @@ test("booklet exchange", async (t) => {
           "commands: " + commands.length + "; median ms: " + median.toFixed(1),
         );
         t.diagnostic(commands.join(", "));
-        // The plan asks for at most 20. Its "If a figure misses" table: move reads before the
-        // transaction and drop those the actions do not need (done), and halt only above
-        // 0.8 s. What remains is the Run authorization (3), the wallet transaction that makes
-        // a racing suspension conflict (8), the scope reads (5), the receipt and record
-        // writes (6), the next decision's context (11) and the Manager-model setting (1,
-        // checkpoint 4). This ceiling keeps it from growing.
+        // 30 measured before #64 R2 3a / R3 3b, 16 after: the Run authorization (2: the
+        // capability and its job; no account read, D23), the scope reads (6), the
+        // production write, receipt and commit (3) and the next decision's context (5). No
+        // wallet or account command runs (3a, D23). Raising this needs a stated reason.
         assert.ok(
-          commands.length <= 34,
+          commands.length <= 16,
           commands.length + " commands: " + commands.join(", "),
         );
         assert.ok(median < 300, "median " + median);
+        assert.deepEqual(
+          commands.filter((command) =>
+            walletAndAccess.some((name) => command.endsWith(" " + name)),
+          ),
+          [],
+        );
       },
     );
     await t.test(
@@ -539,8 +656,81 @@ test("booklet exchange", async (t) => {
             { _id: "ai-modes" as never },
             { $set: { text: "fake", image: "fake" } },
           );
+        // The usage folds this exchange sends (#64): the Runs read, the stage events
+        // and the usage reports, each keyed by collection.
+        const folds: string[] = [];
+        // The chain's own writes and reads (#64): its saves write the production once,
+        // at close, and a work row is read again only after a write changes it.
+        const counts = {
+          commands: 0,
+          productionWrites: 0,
+          workReads: 0,
+          walletAndAccess: 0,
+        };
+        // Reads that cannot change inside the exchange happen once per transaction (#64).
+        const reads: Record<string, number> = {};
+        const counted = (event: CommandStartedEvent) => {
+          // The usage refresh runs after the reply, off the call (D21).
+          if (event.command.comment === bookletUsageRefresh.comment) return;
+          counts.commands++;
+          // No turn reads or writes the account or the credits (#64 R2 3a, R3 3b, D23).
+          if (walletAndAccess.includes(event.command[event.commandName]))
+            counts.walletAndAccess++;
+          if (
+            (event.commandName === "find" &&
+              event.command.find === "aiJobs" &&
+              "run.target.version" in (event.command.filter ?? {}) &&
+              "run.logicalId" in (event.command.projection ?? {})) ||
+            (event.commandName === "aggregate" &&
+              ["aiUsage", "runEvents", "bookletWork"].includes(
+                event.command.aggregate,
+              ))
+          )
+            folds.push(
+              event.commandName +
+                " " +
+                (event.command.find ?? event.command.aggregate),
+            );
+          if (
+            event.commandName === "update" &&
+            event.command.update === "bookletProductions"
+          )
+            counts.productionWrites++;
+          if (
+            event.commandName === "find" &&
+            event.command.find === "bookletWork"
+          )
+            counts.workReads++;
+          if (event.commandName === "find") {
+            const filter = event.command.filter ?? {};
+            // The Manager Run check's job read; other checks read the job differently.
+            const name =
+              event.command.find === "aiJobs"
+                ? "consumption.workflowId" in filter
+                  ? "aiJobs (Manager check)"
+                  : "aiJobs (other)"
+                : String(event.command.find);
+            reads[name] = (reads[name] ?? 0) + 1;
+          }
+        };
+        // The usage read after the reply (D21) runs off the call; counted on its own.
+        const refreshed: string[] = [];
+        const refreshing = (event: CommandStartedEvent) => {
+          if (event.command.comment === bookletUsageRefresh.comment)
+            refreshed.push(
+              event.commandName +
+                " " +
+                (event.command.find ??
+                  event.command.aggregate ??
+                  event.command.update),
+            );
+        };
         try {
           const fence = (await production()).fenceCounter;
+          await bookletUsageRefresh.settled();
+          assert.ok((await production()).usage, "usage counters");
+          client.on("commandStarted", refreshing);
+          client.on("commandStarted", counted);
           const reply = await exchange({
             fence,
             decision: {
@@ -570,13 +760,40 @@ test("booklet exchange", async (t) => {
               ],
             },
           });
+          client.off("commandStarted", counted);
+          await bookletUsageRefresh.settled();
+          client.off("commandStarted", refreshing);
           t.diagnostic(
             JSON.stringify(
               reply.outcomes.map((o: any) => o.action + ":" + o.status),
             ),
           );
+          t.diagnostic(JSON.stringify(counts));
+          t.diagnostic(
+            "refresh: " + refreshed.length + " " + refreshed.join(", "),
+          );
+          t.diagnostic("reads: " + JSON.stringify(reads));
           assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
           assert.equal(reply.next, "decide");
+          // One read inside the transaction; the scope check and the dispatch share the
+          // workflow read. The policy is also read by the context ahead of the
+          // transaction and after it. Revisions and assessments never change once
+          // inserted, so each is read by id once, and one just inserted not at all: the
+          // rest are the context reads before and after, the save's prior-ordinal and
+          // retry reads, and the acceptance's search for a passing review.
+          for (const [name, most] of Object.entries({
+            consumptionOrders: 1,
+            consumptionWorkflows: 1,
+            bookletRevisions: 6,
+            bookletAssessments: 3,
+            "aiJobs (Manager check)": 1,
+            bookletWorkflowPolicies: 3,
+            bookletCallOrigins: 1,
+          }))
+            assert.ok(
+              (reads[name] ?? 0) <= most,
+              name + ": " + JSON.stringify(reads),
+            );
           assert.deepEqual(
             reply.outcomes.map((o: any) => o.action),
             [
@@ -586,6 +803,22 @@ test("booklet exchange", async (t) => {
               "chain:record_assessment",
               "chain:record_acceptance",
             ],
+          );
+          // The exchange checks the production's usage counters (D21, #64 R3): no
+          // cost or bounds aggregate runs in the call. The work rows are read for the
+          // context's exact work counts, at the start and after the chain, and for the
+          // review's count of its earlier attempts.
+          const tally = (name: string) =>
+            folds.filter((fold) => fold === name).length;
+          assert.deepEqual(
+            {
+              runs: tally("find aiJobs"),
+              usage: tally("aggregate aiUsage"),
+              events: tally("aggregate runEvents"),
+              work: tally("aggregate bookletWork"),
+            },
+            { runs: 0, usage: 0, events: 0, work: 3 },
+            folds.join(", "),
           );
           const story = (await production()).subjects[0].artifacts[0];
           assert.ok(story.currentRevisionId);
@@ -613,13 +846,203 @@ test("booklet exchange", async (t) => {
           // The call's database work is metered: every exchange sends commands.
           assert.ok(phases!.dbCommands > 10, String(phases!.dbCommands));
           assert.ok(phases!.dbMs > 0 && phases!.dbKiB > 0);
+          // All commands for this exchange: 76 measured at #64 F11, 72 before R2 3a, 48
+          // after 3a, D23 and D21. Raising it needs a stated reason.
+          assert.ok(counts.commands <= 48, "commands: " + counts.commands);
+          assert.equal(counts.productionWrites, 1, "production writes");
+          assert.equal(counts.walletAndAccess, 0, "wallet and access commands");
+          assert.ok(counts.workReads <= 9, "work reads: " + counts.workReads);
+          // The usage read after the reply: 7 measured. Raising it needs a stated reason.
+          assert.ok(refreshed.length <= 7, "refresh: " + refreshed.join(", "));
         } finally {
+          client.off("commandStarted", refreshing);
+          client.off("commandStarted", counted);
           await db
             .collection("bookletSettings")
             .updateOne(
               { _id: "ai-modes" as never },
               { $set: { text: "real", image: "real" } },
             );
+        }
+      },
+    );
+    await t.test(
+      "the production's usage counters match the records, are filled when missing and corrected after an exchange (D21)",
+      async () => {
+        const exact = async () =>
+          bookletUsageTotalsV2(
+            db,
+            productionV2Schema.parse(await production()),
+          );
+        const counters = async () => {
+          const { readAt, ...rest } = (await production()).usage;
+          assert.ok(readAt instanceof Date);
+          return rest;
+        };
+        const index = (id: string) => ({
+          reason: "Index.",
+          actions: [
+            {
+              action: "index",
+              subjects: [{ id, kind: "character", label: id, pageRole: null }],
+              artifacts: [],
+            },
+          ],
+        });
+        try {
+          // After the story's dispatches, the counters equal the exact totals.
+          await bookletUsageRefresh.settled();
+          assert.deepEqual(await counters(), await exact());
+          assert.ok((await counters()).textCalls > 0);
+          // A counter that drifted is corrected by the read after the next exchange.
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $inc: { "usage.textCalls": 5, "usage.steps": 3 } },
+            );
+          await exchange({ fence: await fenceNow(), decision: index("drift") });
+          await bookletUsageRefresh.settled();
+          assert.deepEqual(await counters(), await exact());
+          // A refresh that lost the version race to a later exchange still stores the
+          // totals no dispatch changes, over an older read only; the call counts a
+          // dispatch keeps are left as they are.
+          {
+            const row = await production();
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $inc: { "usage.textCalls": 2, "usage.steps": 3 } },
+              );
+            const stale = { ...row, version: row.version - 1 };
+            const totals = await exact();
+            assert.equal(
+              await storeUsageTotalsV2(db, stale, totals, new Date()),
+              "records",
+            );
+            const stored = await counters();
+            assert.equal(stored.steps, totals.steps);
+            assert.equal(stored.textCalls, totals.textCalls + 2);
+            assert.equal(
+              await storeUsageTotalsV2(db, stale, totals, new Date(0)),
+              "none",
+            );
+            // Two refreshes can read one version; the older one does not win.
+            assert.equal(
+              await storeUsageTotalsV2(db, row, totals, new Date(0)),
+              "none",
+            );
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $inc: { "usage.textCalls": -2 } },
+              );
+          }
+          // A running production made before the counters has none: its first
+          // exchange aggregates as before and the read after it fills them.
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $unset: { usage: "" } },
+            );
+          const folds: string[] = [];
+          const aggregated = (event: CommandStartedEvent) => {
+            if (
+              event.commandName === "aggregate" &&
+              event.command.comment !== bookletUsageRefresh.comment
+            )
+              folds.push(event.command.aggregate);
+          };
+          client.on("commandStarted", aggregated);
+          try {
+            await exchange({
+              fence: await fenceNow(),
+              decision: index("lazy"),
+            });
+          } finally {
+            client.off("commandStarted", aggregated);
+          }
+          assert.ok(folds.includes("aiUsage"), folds.join(", "));
+          await bookletUsageRefresh.settled();
+          assert.deepEqual(await counters(), await exact());
+          // The dispatch check reads the counters: a full text count refuses the call
+          // although the records hold fewer.
+          const limit = (await production()).creativeConfigSnapshot.execution
+            .maxTextCalls as number;
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: { "usage.textCalls": limit },
+              $push: {
+                "subjects.0.artifacts": {
+                  id: "capped-story",
+                  kind: "manuscript",
+                  currentRevisionId: null,
+                  acceptedRevisionId: null,
+                },
+              } as never,
+            },
+          );
+          assert.ok((await exact()).textCalls < limit);
+          const capped = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Write again.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  contractVersion: 2,
+                  invocationId: "invocation-capped",
+                  callId: "call-capped",
+                  service: "manuscript",
+                  operation: "write",
+                  intent: "create",
+                  items: [
+                    {
+                      itemId: "item-1",
+                      targetId: "book-subject",
+                      input: { instruction: "Write the story." },
+                    },
+                  ],
+                  sources: [],
+                  references: [],
+                  constraints: {},
+                  registration: { targets: ["capped-story"] },
+                },
+              ],
+            },
+          });
+          assert.equal(capped.refusal?.action, "service", brief(capped));
+          assert.match(capped.refusal!.reason, /ceiling reached/);
+          assert.equal(
+            await db
+              .collection("bookletWork")
+              .countDocuments({ callId: "call-capped", status: "dispatching" }),
+            0,
+          );
+          await bookletUsageRefresh.settled();
+          assert.deepEqual(await counters(), await exact());
+        } finally {
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $pull: {
+                subjects: { id: { $in: ["drift", "lazy"] } },
+              } as never,
+            },
+          );
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $pull: {
+                "subjects.0.artifacts": { id: "capped-story" },
+              } as never,
+            },
+          );
         }
       },
     );
@@ -915,10 +1338,12 @@ test("booklet exchange", async (t) => {
         const counted = (event: CommandStartedEvent) => {
           if (
             event.commandName === "find" &&
-            event.command.find === "bookletProductions"
+            event.command.find === "bookletProductions" &&
+            event.command.comment !== bookletUsageRefresh.comment
           )
             reads.push(event.requestId.toString());
         };
+        await bookletUsageRefresh.settled();
         client.on("commandStarted", counted);
         const reviewing = await exchange({
           fence: sent.fence,
@@ -4093,22 +4518,27 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
-      "a suspension racing an exchange conflicts, and the exchange writes nothing",
+      "an exchange leaves an expired hold alone; the next wallet operation releases it (#64 R2 3a)",
       async () => {
-        const fence = await fenceNow();
-        const session = client.startSession();
-        let pending: Promise<any> | undefined;
+        // A hold made a day ago has expired; no exchange action moves credits.
+        const { reservationId } = await reserveCredits(
+          db,
+          { uid: "owner", authTime: 1 },
+          "expired-hold",
+          5,
+          { now: new Date(Date.now() - 86400000) },
+        );
+        const hold = () =>
+          db
+            .collection("creditReservations")
+            .findOne({ _id: reservationId as never });
+        const wallet = () =>
+          db.collection("creditWallets").findOne({ _id: "owner" as never });
+        const before = await wallet();
+        assert.equal(before!.reserved, 5);
         try {
-          session.startTransaction();
-          await db
-            .collection("accountAccess")
-            .updateOne(
-              { _id: "owner" as never },
-              { $set: { status: "suspended" } },
-              { session },
-            );
-          pending = call("booklet_exchange_v2", {
-            fence,
+          const reply = await exchange({
+            fence: await fenceNow(),
             decision: {
               reason: "Index.",
               actions: [
@@ -4116,9 +4546,9 @@ test("booklet exchange", async (t) => {
                   action: "index",
                   subjects: [
                     {
-                      id: "raced",
+                      id: "hold-check",
                       kind: "character",
-                      label: "Raced",
+                      label: "Hold check",
                       pageRole: null,
                     },
                   ],
@@ -4127,17 +4557,72 @@ test("booklet exchange", async (t) => {
               ],
             },
           });
+          assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
+          // The exchange neither swept the hold nor wrote the wallet.
+          assert.equal((await hold())!.status, "active");
+          assert.deepEqual(await wallet(), before);
+          // The next real settlement still releases it.
+          const after = await readWallet(db, "owner");
+          assert.equal((await hold())!.status, "expired");
+          assert.equal(after.reserved, 0);
+        } finally {
+          await db
+            .collection("bookletProductions")
+            .updateOne({ _id: "production" as never }, {
+              $pull: { subjects: { id: "hold-check" } },
+            } as never);
+        }
+      },
+    );
+    const raced = {
+      reason: "Index.",
+      actions: [
+        {
+          action: "index",
+          subjects: [
+            { id: "raced", kind: "character", label: "Raced", pageRole: null },
+          ],
+          artifacts: [],
+        },
+      ],
+    };
+    const unflag = () =>
+      db
+        .collection("bookletProductions")
+        .updateOne(
+          { _id: "production" as never },
+          { $unset: { stopRequested: "" } },
+        );
+    await t.test(
+      "a suspension racing an exchange is caught by its retry, and the exchange writes nothing (D23)",
+      async () => {
+        const fence = await fenceNow();
+        const session = client.startSession();
+        let pending: Promise<any> | undefined;
+        try {
+          // What changeAccess does: the access change and the flag in one transaction.
+          session.startTransaction();
+          await db
+            .collection("accountAccess")
+            .updateOne(
+              { _id: "owner" as never },
+              { $set: { status: "suspended" } },
+              { session },
+            );
+          await bookletsServerExtension.accessRevoked!(db, "owner", session);
+          pending = call("booklet_exchange_v2", { fence, decision: raced });
           await new Promise((resolve) => setTimeout(resolve, 300));
           await session.commitTransaction();
           const result = await pending;
-          // The retried exchange sees the suspension: no valid Run, no write.
-          // Commitment 1: no MCP error once the Run is authorized; the access check refuses on retry.
+          // Commitment 1: no MCP error once the Run is authorized. The exchange
+          // conflicted on the production write; its retry read the flag and paused.
           assert.notEqual(result.isError, true, JSON.stringify(result));
           assert.equal(result.structuredContent.next, "pause");
-          assert.equal(result.structuredContent.code, "app_error");
+          assert.equal(result.structuredContent.code, "stop_requested");
           assert.equal(result.structuredContent.fence, fence);
           const after = await production();
           assert.equal(after.fenceCounter, fence);
+          assert.equal(after.stopRequested.reason, "account");
           assert.ok(
             !after.subjects.some((subject: any) => subject.id === "raced"),
           );
@@ -4150,6 +4635,88 @@ test("booklet exchange", async (t) => {
               { _id: "owner" as never },
               { $set: { status: "active" } },
             );
+          await unflag();
+        }
+      },
+    );
+    await t.test(
+      "a suspension and a Run cancellation flag the production; its next exchange pauses (D23)",
+      async () => {
+        const access = await db
+          .collection("accountAccess")
+          .findOne({ _id: "owner" as never });
+        await db.collection("accountAccess").insertOne({
+          _id: "admin" as never,
+          role: "admin",
+          status: "active",
+          notBefore: 0,
+          revision: 0,
+          updatedAt: new Date(),
+        });
+        try {
+          const before = await production();
+          await changeAccess(
+            db,
+            "admin",
+            "owner",
+            { role: "member", status: "suspended" },
+            "Fixture suspension.",
+          );
+          const flagged = await production();
+          assert.equal(flagged.stopRequested.reason, "account");
+          assert.equal(flagged.version, before.version + 1);
+          const paused = await exchange({
+            fence: flagged.fenceCounter,
+            decision: raced,
+          });
+          assert.equal(paused.next, "pause");
+          assert.equal(paused.code, "stop_requested");
+          assert.match(paused.reason, /account/);
+          // Reactivating the account does not clear the flag; Continue does.
+          await changeAccess(
+            db,
+            "admin",
+            "owner",
+            { role: "member", status: "active" },
+            "Fixture reactivation.",
+          );
+          assert.equal(
+            (await exchange({ fence: flagged.fenceCounter, decision: raced }))
+              .code,
+            "stop_requested",
+          );
+          await unflag();
+          // A cancelled Run flags its own production, in the cancel's transaction.
+          const job = (await db
+            .collection<AiJob>("aiJobs")
+            .findOne({ _id: "run" as never }))!;
+          const session = client.startSession();
+          try {
+            await session.withTransaction(() =>
+              bookletsServerExtension.runCancelled!(db, job, session),
+            );
+          } finally {
+            await session.endSession();
+          }
+          assert.equal((await production()).stopRequested.reason, "run");
+          const stopped = await exchange({
+            fence: (await production()).fenceCounter,
+            decision: raced,
+          });
+          assert.equal(stopped.code, "stop_requested");
+          assert.ok(
+            !(await production()).subjects.some(
+              (subject: any) => subject.id === "raced",
+            ),
+          );
+        } finally {
+          await unflag();
+          await db
+            .collection("accountAccess")
+            .replaceOne({ _id: "owner" as never }, access!);
+          await db
+            .collection("accountAccess")
+            .deleteOne({ _id: "admin" as never });
         }
       },
     );
