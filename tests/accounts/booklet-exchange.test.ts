@@ -20,6 +20,7 @@ import {
 import {
   bookletUsageRefresh,
   bookletUsageTotalsV2,
+  storeUsageTotalsV2,
 } from "../../src/lib/server/booklets/usage-v2";
 import { productionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
@@ -903,6 +904,37 @@ test("booklet exchange", async (t) => {
           await exchange({ fence: await fenceNow(), decision: index("drift") });
           await bookletUsageRefresh.settled();
           assert.deepEqual(await counters(), await exact());
+          // A refresh that lost the version race to a later exchange still stores the
+          // totals no dispatch changes, over an older read only; the call counts a
+          // dispatch keeps are left as they are.
+          {
+            const row = await production();
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $inc: { "usage.textCalls": 2, "usage.steps": 3 } },
+              );
+            const stale = { ...row, version: row.version - 1 };
+            const totals = await exact();
+            assert.equal(
+              await storeUsageTotalsV2(db, stale, totals, new Date()),
+              "records",
+            );
+            const stored = await counters();
+            assert.equal(stored.steps, totals.steps);
+            assert.equal(stored.textCalls, totals.textCalls + 2);
+            assert.equal(
+              await storeUsageTotalsV2(db, stale, totals, new Date(0)),
+              "none",
+            );
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $inc: { "usage.textCalls": -2 } },
+              );
+          }
           // A running production made before the counters has none: its first
           // exchange aggregates as before and the read after it fills them.
           await db

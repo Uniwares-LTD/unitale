@@ -343,8 +343,9 @@ See [payments](payments.md) for configuration, tests and external acceptance.
 The separate `ai-worker` service handles generation and recovery using the same
 image and runtime settings. It follows up to `runs.workerConcurrency` jobs at once
 (1 to 3), wakes for new or released jobs from a MongoDB change stream on `aiJobs`
-with a 2 s poll as the fallback (a failing stream logs `job-wake-stream-failed`, at most once a minute) (a due time a job sets up to 5 minutes ahead wakes an
-idle slot when it comes, not on the next poll), and on SIGTERM aborts its open provider streams and
+with a 2 s poll as the fallback (a failing stream logs `job-wake-stream-failed`, at
+most once a minute; a due time a job sets up to 5 minutes ahead wakes an idle slot when
+it comes, not on the next poll), and on SIGTERM aborts its open provider streams and
 releases their leases, so the next worker continues at once; recovery never re-posts.
 A shutdown that lands while a Run is being started, before Dify names the Run, leaves
 that job for operator review with its credits held, as any lost start reply does. Live Stripe activation and all actual Play billing remain unverified.

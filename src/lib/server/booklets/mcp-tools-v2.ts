@@ -169,10 +169,10 @@ export function createBookletMcpToolsV2(
     const c = bookletContext(db, actor);
     // Re-read the native parent and prepaid binding with the owned production. The
     // exchange checks the job the handler has just read instead (#64 R2, item 3a): a
-    // cancellation sets the production's stop flag, which the exchange reads (D23).
+    // cancellation sets the production's stop flag, which the exchange reads (D23), and
+    // a job that ends otherwise is caught by the dispatch check's own job read.
     const job = exchangeSession(db)
-      ? authorized.uid === actor.uid &&
-        !authorized.cancelRequested &&
+      ? !authorized.cancelRequested &&
         (liveManagerStatuses as readonly string[]).includes(
           authorized.status,
         ) &&
@@ -1401,7 +1401,9 @@ export function createBookletMcpToolsV2(
               { projection: { _id: 1 }, sort: { createdAt: -1, _id: -1 } },
             );
           // A review this exchange just recorded answers the search without a command
-          // (#64): it meets every condition above, and nothing older sorts before it.
+          // (#64): it meets every condition above, and nothing older sorts before it,
+          // because createdAt does not decrease (one clock; an earlier row was stored
+          // by an earlier transaction).
           const recent = newestPassing(
             exchangeInserted<AssessmentV2>(s.db, "bookletAssessments"),
             {
@@ -1412,16 +1414,6 @@ export function createBookletMcpToolsV2(
               targetIds: given.targetIds,
             },
           );
-          if (recent && process.env.BOOKLET_MEMO_SHADOW === "1") {
-            const searched = await search();
-            if (searched?._id !== recent._id)
-              throw new Error(
-                "Acceptance search shortcut differs: " +
-                  recent._id +
-                  " != " +
-                  searched?._id,
-              );
-          }
           const passed = recent ?? (await search());
           evidence = passed ? [passed._id] : [];
         }

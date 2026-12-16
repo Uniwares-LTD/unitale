@@ -343,6 +343,8 @@ export async function acquireAppCredential(
       },
       actor.auth_time,
     );
+    // Other processes pick the new key up within the cache's minute (C5); this one at once.
+    forgetExecutionKeys();
     return { credentialId: id, source };
   } finally {
     await operations.updateOne(

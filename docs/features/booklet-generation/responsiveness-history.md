@@ -239,18 +239,6 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   `node-tar` dependency notices. Reviews: two rounds of two read-only reviews; none found
   anything blocking, and their notes are fixed. Next: stage 2a on staging, the mode switch
   to Real, stage 2b and the go/no-go.
-- **R2 items 5 and 13 (2026-12-16):** worker and app code only; the D23 parts of item 5
-  (reusing the account check, the fenced job update) belong to another slice. Item 5: a
-  run's first stage is written at once, later ones still batch for 250 ms; a Run's
-  capability is saved in the transaction that creates its job, and the worker's start
-  reads it (the fallback that creates one keeps its token and skips the read-back); the
-  Run start reads the saved Dify credential through `cachedExecutionKey`, once per process
-  and again after 60 s (C5). Item 13: a worker change stream that fails logs
-  `job-wake-stream-failed` (error name and code name only, at most once a minute) before
-  the 2 s poll covers it; the MCP `mcp-tool` record gains an `accountCheck` phase, the
-  time of the Firebase lookups inside `authorize`, absent when the 5-minute cache
-  answered. The `scope` timer already existed. Not explained: why `scope` varies; its
-  transaction and reads need a finer timer inside `mcp-tools-v2.ts`.
 - **R1 fix 1 and R2 instrumentation (2026-12-16):** stage 2a on R1 reached cast and page
   composition, then stopped on refusals the Manager could not correct and on one 10 s
   timeout. Two PRs followed: #170 (merged `5e50996`, promotion #171, release run 49741072376) and #172 (merged `2ea33a9`, promotion #173, release run 49748335885).
@@ -283,10 +271,24 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   conversation), `booklet-delivery.test.ts` (repeat on a newer stamp). Browser check: a
   Manager reply shows without a `section=conversation` request following the woken
   poll, and two quick changes leave the page on the later one.
+- **R2 items 5 and 13 (2026-12-16):** worker and app code only; the D23 parts of item 5
+  (reusing the account check, the fenced job update) came with 3b.
+  - Item 5: a run's first stage is written at once, later ones still batch for 250 ms.
+  - Item 5: a Run's capability is saved in the transaction that creates its job, and the
+    worker's start reads it; the fallback that creates one keeps its token and skips the
+    read-back.
+  - Item 5: the Run start reads the saved Dify credential through `cachedExecutionKey`,
+    once per process and again after 60 s (C5); acquiring a new app credential clears it.
+  - Item 13: a worker change stream that fails logs `job-wake-stream-failed` (error name
+    and code name only, at most once a minute) before the 2 s poll covers it.
+  - Item 13: the MCP `mcp-tool` record gains an `accountCheck` phase, the time of the
+    Firebase lookups inside `authorize`, absent when the 5-minute cache answered, and a
+    `scopeRead` phase, the reads inside `scope` apart from its transaction setup.
 - **R2 3a / R3 3b and D21 (2026-12-16):** the exchange stopped doing account and wallet
   work on every call. A three-action exchange went from 30 to 16 commands and the story
   write with a review chain from 72 to 48, with no wallet or `accountAccess` command. The
-  usage read after the reply adds 7 commands off the call.
+  usage read after the reply adds 7 commands off the call. The profiled 5-page compose
+  went from 124 to 101 commands and the plain exchange from 45 to 32.
   - 3a: a plain session transaction replaces the wallet transaction; expired holds are
     released at the next real settlement.
   - 3b (D23): a suspension or a Run cancellation sets `stopRequested` on the production in

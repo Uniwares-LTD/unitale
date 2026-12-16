@@ -34,15 +34,18 @@ export function rememberInserted(reads: WorkReads, row: Document) {
   if (at && _id !== undefined) reads.rows.set(at, copy({ _id, ...rest }));
 }
 
-/** A copy with the driver's own types (ObjectId, Binary, Date). */
-function copy<T extends Document | Document[] | null>(value: T): T {
-  if (value === null) return value;
-  if (Array.isArray(value)) return value.map((row) => copy(row)) as T;
-  // The driver stores undefined as null (ignoreUndefined false); copy it the same way.
-  return BSON.deserialize(
-    BSON.serialize(value, { ignoreUndefined: false }),
-  ) as T;
+/**
+ * A copy of what the database holds or returned, for the exchange's memos (#64). A
+ * BSON round trip keeps ObjectIds, Dates and the other BSON values, which
+ * structuredClone would turn into plain objects, and stores undefined as null, as
+ * the driver does (ignoreUndefined false).
+ */
+export function copyStored<T>(value: T): T {
+  if (value === undefined) return value;
+  return BSON.deserialize(BSON.serialize({ value }, { ignoreUndefined: false }))
+    .value as T;
 }
+const copy = copyStored;
 
 /** The read's options other than its session, which every read of the exchange shares. */
 function withoutSession(options: Document | undefined): Document {

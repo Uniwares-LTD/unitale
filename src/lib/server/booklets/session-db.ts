@@ -1,6 +1,5 @@
 import "server-only";
 import {
-  BSON,
   type ClientSession,
   type Collection,
   type Db,
@@ -8,6 +7,7 @@ import {
 } from "mongodb";
 import {
   clearWorkReads,
+  copyStored,
   readWorkCursor,
   readWorkOnce,
   rememberInserted,
@@ -344,9 +344,9 @@ export function exchangeProduction(db: Db) {
  *
  * Measured on a Fake compose with its review chain, the exchange transaction writes
  * only productions, work, call origins, revisions, assessments, acceptances and its
- * receipt (plus the wallet and access documents before the exchange binds). It never
- * writes orders, jobs, workflows, policies or settings, so those reads hold for the
- * whole transaction; a write through this exchange would drop them anyway.
+ * receipt. It never writes orders, jobs, workflows, policies or settings, so those
+ * reads hold for the whole transaction; a write through this exchange would drop them
+ * anyway.
  */
 export async function exchangeRead<T>(
   db: Db,
@@ -375,14 +375,7 @@ export async function exchangeRead<T>(
   return copy(await pending);
 }
 
-// A BSON round trip keeps ObjectIds, Dates and the other BSON values a row may hold;
-// structuredClone would turn an ObjectId into a plain object.
-function copy<T>(value: T): T {
-  if (value === undefined) return value;
-  // The driver stores undefined as null (ignoreUndefined false); copy it the same way.
-  return BSON.deserialize(BSON.serialize({ value }, { ignoreUndefined: false }))
-    .value as T;
-}
+const copy = copyStored;
 
 /** Remember a row this exchange has just written, after the write dropped its group. */
 export function rememberExchangeRead(
@@ -421,11 +414,9 @@ export function readImmutable<T extends Immutable>(
     null,
     immutableKey(collection, ownerId, id),
     () =>
-      db
-        .collection<T>(collection)
-        .findOne({ _id: id, ownerId } as never, {
-          session,
-        }) as Promise<T | null>,
+      db.collection<T>(collection).findOne({ _id: id, ownerId } as never, {
+        session,
+      }) as Promise<T | null>,
     (found) => found !== null,
   );
 }

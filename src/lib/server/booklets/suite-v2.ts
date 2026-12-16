@@ -111,10 +111,6 @@ export function validateBookletSuiteV2(
  */
 const checkedSuites = new Map<string, { rowId: string; suite: string }>();
 const checkedSuiteLimit = 64;
-/** Forget every checked suite. For tests. */
-export function clearCheckedBookletSuites() {
-  checkedSuites.clear();
-}
 const suiteFingerprint = (value: unknown) => {
   try {
     return fingerprint(value);

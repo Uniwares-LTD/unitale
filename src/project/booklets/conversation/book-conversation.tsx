@@ -116,6 +116,9 @@ export function BookConversation({
   // While Continue is sent, and for a read begun before the press, the line holds.
   const posting = useRef(false);
   const pressedAt = useRef(0);
+  // When the request behind the conversation shown was sent: an answer to an older
+  // request never replaces it (#64 R2 item 6).
+  const shownSentAt = useRef(0);
   const [awaiting, setAwaiting] = useState(false);
   const [offline, setOffline] = useState(false);
   const [reconnected, setReconnected] = useState(false);
@@ -287,9 +290,13 @@ export function BookConversation({
           current: stageShown,
         };
 
-  // Takes a conversation read or a woken long poll's copy into the page.
+  // Takes a conversation read or a woken long poll's copy into the page. `began` is
+  // when its request was sent; an answer to an older request than the one shown is
+  // dropped (null), so the page never steps back.
   const accept = useCallback(
     (next: BookletConversation, began: number) => {
+      if (began < shownSentAt.current) return null;
+      shownSentAt.current = began;
       setOffline(false);
       stamp.current = next.stamp;
       setData(next);
@@ -337,7 +344,10 @@ export function BookConversation({
           bookletConversationSchema,
         )
           .then(
-            (value) => accept(value, began),
+            // A newer stamp arrived during this read: its result is stale, and the
+            // repeat below reads again.
+            (value) =>
+              reading.current.state.repeat ? null : accept(value, began),
             () => {
               setOffline(true);
               return null;
@@ -356,15 +366,16 @@ export function BookConversation({
     return run;
   }, [initial.productionId, accept]);
 
-  // A woken long poll carries the conversation; a read in flight began before
-  // it, so it is repeated and its older result does not stand.
+  // A woken long poll carries the conversation. `sentAt` is when the poll was sent,
+  // which is before the server read it. While a read is in flight, or after a read
+  // sent later than the poll was shown, the poll's copy cannot be placed in order:
+  // the page reads again instead.
   const deliver = useCallback(
-    (next: BookletConversation, began: number) => {
-      accept(next, began);
-      if (reading.current.state.inFlight)
-        reading.current.state = wantRead(reading.current.state).state;
+    (next: BookletConversation, sentAt: number) => {
+      if (reading.current.state.inFlight || !accept(next, sentAt))
+        void refresh();
     },
-    [accept],
+    [accept, refresh],
   );
 
   // The change's text answers the first question of its revision Run, the
@@ -422,6 +433,7 @@ export function BookConversation({
           continue;
         }
         const startedAt = Date.now();
+        const sentAt = performance.now();
         let outcome: "changed" | "unchanged" | "failed";
         let carried = false;
         try {
@@ -433,7 +445,7 @@ export function BookConversation({
           outcome = result.stamp === null ? "unchanged" : "changed";
           // The woken poll returns the conversation: no second request.
           if (result.conversation) {
-            deliver(result.conversation, performance.now());
+            deliver(result.conversation, sentAt);
             carried = true;
           }
         } catch {

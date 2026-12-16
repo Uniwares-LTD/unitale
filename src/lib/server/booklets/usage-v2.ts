@@ -627,11 +627,50 @@ function commented(db: Db): Db {
   });
 }
 
+type UsageTotals = Omit<NonNullable<ProductionV2["usage"]>, "readAt">;
+
+/**
+ * Stores totals read at `readAt` from the records (D21): all of them if `production`'s
+ * version is still current; otherwise only those no dispatch changes, and only over an
+ * older read. Returns which write applied.
+ */
+export async function storeUsageTotalsV2(
+  db: Db,
+  production: Pick<ProductionV2, "_id" | "ownerId" | "version">,
+  totals: UsageTotals,
+  readAt: Date,
+): Promise<"all" | "records" | "none"> {
+  const productions = db.collection<ProductionV2>("bookletProductions");
+  const key = { _id: production._id, ownerId: production.ownerId };
+  const exact = await productions.updateOne(
+    { ...key, version: production.version },
+    { $set: { usage: { ...totals, readAt } } },
+  );
+  if (exact.matchedCount) return "all";
+  const records = await productions.updateOne(
+    { ...key, "usage.readAt": { $lt: readAt } },
+    {
+      $set: {
+        "usage.unresolved": totals.unresolved,
+        "usage.active": totals.active,
+        "usage.steps": totals.steps,
+        "usage.elapsedMs": totals.elapsedMs,
+        "usage.cost": totals.cost,
+        "usage.readAt": readAt,
+      },
+    },
+  );
+  return records.matchedCount ? "records" : "none";
+}
+
 /**
  * Reads the production's usage totals exactly from the records and stores them on it,
- * after an exchange has replied (D21). It writes only if the production's version is
- * still the one read, so a dispatch's count is never lost, and it leaves the version as
- * it is. A failure is ignored: the counters stay as they were until the next exchange.
+ * after an exchange has replied (D21). It writes all of them only if the production's
+ * version is still the one read, so a dispatch's count is never lost; it leaves the
+ * version as it is. When a later exchange moved the version first, it still writes the
+ * totals no dispatch changes (open work, steps, elapsed time, cost), unless a newer
+ * read already did (`readAt`), so quick exchanges cannot keep them stale. A failure is
+ * logged and otherwise ignored: the counters stay until the next refresh.
  */
 export function refreshBookletUsageV2(
   source: Db,
@@ -648,12 +687,16 @@ export function refreshBookletUsageV2(
     });
     if (!row) return;
     const production = productionV2Schema.parse(row);
+    const readAt = new Date();
     const totals = await bookletUsageTotalsV2(db, production);
-    await productions.updateOne(
-      { _id: productionId, ownerId, version: production.version },
-      { $set: { usage: { ...totals, readAt: new Date() } } },
-    );
-  })().catch(() => undefined);
+    await storeUsageTotalsV2(db, production, totals, readAt);
+  })().catch((error: unknown) => {
+    // Only the error class and code: messages can hold stored values.
+    console.error("booklet usage refresh failed", {
+      name: error instanceof Error ? error.name : typeof error,
+      code: (error as { code?: unknown } | null)?.code ?? null,
+    });
+  });
   refreshes.add(work);
   void work.finally(() => refreshes.delete(work));
 }

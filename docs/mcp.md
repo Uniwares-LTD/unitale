@@ -915,8 +915,8 @@ earlier query with the same result. The main sources were:
 
 On staging an exchange with one chain step sent 105–166 commands and took 8–10 s.
 
-**After the reduction (#64 R2, local).** The same compose sends 142 commands and 0.15 MB
-of replies instead of 1.6 MB; a plain exchange sends 45. The exchange now:
+**After the reduction (#64 R2, local, before 3a and D21).** The same compose sent 142
+commands and 0.15 MB of replies instead of 1.6 MB; a plain exchange sent 45. The exchange now:
 
 - remembers reads per transaction attempt (`exchangeRead` in `session-db.ts`): orders,
   jobs, workflows, the active Manager, call origins, settings and the policy are read
@@ -932,12 +932,13 @@ of replies instead of 1.6 MB; a plain exchange sends 45. The exchange now:
 
 The remaining repeats are deliberate. The context read before the transaction and the
 facts after commit run outside it, so the transaction reads its records again under its
-own snapshot. Work usage and the review's attempt count are read at each paid dispatch,
-because the exchange's own writes change them.
+own snapshot. The review's attempt count is read at each paid dispatch, because the
+exchange's own writes change it; work usage comes from the counters below.
 
 **No account or wallet work per exchange (#64 R2 3a, R3 3b and D21, local).** A plain
 exchange with three actions sends 16 commands instead of 30, and the story write with a
-review chain 48 instead of 72, before its reply. After the reply, off the call, the usage
+review chain 48 instead of 72, before its reply. In the profile above, the 5-page compose
+sends 101 commands and the plain exchange 32. After the reply, off the call, the usage
 read below sends 7 more (the production, the Run's jobs, four aggregates and the
 version-guarded write), so the database still does that work once per exchange; the
 Manager no longer waits for it. The exchange:
@@ -965,10 +966,10 @@ Manager no longer waits for it. The exchange:
   read succeeds. The app runs as a long-lived Node process, so the read is not cut off after
   the response.
 
-**Budgets.** About 40 of those 425 commands are writes the work needs. An exchange reads
-each record at most once per transaction, and writes the production once at close unless
-a guard needs an intermediate write. The targets are about 15 commands for a review
-step and about 30 for a plain exchange, which sends 45 today.
+**Budgets.** About 40 of the original 425 commands were writes the work needs. An exchange
+reads each record at most once per transaction, and writes the production once at close
+unless a guard needs an intermediate write. The targets are about 15 commands for a
+review step and about 30 for a plain exchange; three plain actions now send 16.
 `tests/accounts/booklet-exchange.test.ts` asserts a ceiling on all of one exchange's
 commands (48 measured for its story write with a review chain, 16 for three plain
 actions), no wallet or `accountAccess` command, and ceilings for each collection; a change
