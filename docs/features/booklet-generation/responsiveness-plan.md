@@ -97,6 +97,15 @@ from item 9's text; D21's wording was amended to match on 2026-12-16:
   by the calls in flight;
 - the open-work counts in the context are still read exactly, once per exchange.
 
+**R4 app part (built, gated).** The exchange tool takes `contextContract: "0.5.0"`. A call
+that declares it gets C1's context (excerpts in `contents`, no `latest.result` once its
+proposal is saved as a revision, a 24 KiB cap) and C7's audience `Not stated`; a call
+without it gets today's context and marker, so revision 31 re-registers as a rollback.
+Over the cap, the app trims in this order: each excerpt to 256 bytes, then the excerpts,
+then an unsaved `latest.result` (named as omitted); the guard's facts are never trimmed,
+and a note `contextTrimmed` lists what was. The package side (0.5.0 prompts, Dify cuts,
+C2, C3) is not built. No model or schema change.
+
 See the [history](responsiveness-history.md).
 
 **Measured after the release (`r2-after-1`, 2026-12-16).** Staging, Fake specialists.
