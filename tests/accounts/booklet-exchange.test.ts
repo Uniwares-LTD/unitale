@@ -542,6 +542,9 @@ test("booklet exchange", async (t) => {
         // The usage folds this exchange sends (#64): the Runs read, the stage events
         // and the usage reports, each keyed by collection.
         const folds: string[] = [];
+        // The chain's own writes and reads (#64): its saves write the production once,
+        // at close, and a work row is read again only after a write changes it.
+        const counts = { productionWrites: 0, workReads: 0 };
         const counted = (event: CommandStartedEvent) => {
           if (
             (event.commandName === "find" &&
@@ -558,6 +561,16 @@ test("booklet exchange", async (t) => {
                 " " +
                 (event.command.find ?? event.command.aggregate),
             );
+          if (
+            event.commandName === "update" &&
+            event.command.update === "bookletProductions"
+          )
+            counts.productionWrites++;
+          if (
+            event.commandName === "find" &&
+            event.command.find === "bookletWork"
+          )
+            counts.workReads++;
         };
         try {
           const fence = (await production()).fenceCounter;
@@ -597,6 +610,7 @@ test("booklet exchange", async (t) => {
               reply.outcomes.map((o: any) => o.action + ":" + o.status),
             ),
           );
+          t.diagnostic(JSON.stringify(counts));
           assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
           assert.equal(reply.next, "decide");
           assert.deepEqual(
@@ -651,6 +665,8 @@ test("booklet exchange", async (t) => {
           // The call's database work is metered: every exchange sends commands.
           assert.ok(phases!.dbCommands > 10, String(phases!.dbCommands));
           assert.ok(phases!.dbMs > 0 && phases!.dbKiB > 0);
+          assert.equal(counts.productionWrites, 1, "production writes");
+          assert.ok(counts.workReads <= 11, "work reads: " + counts.workReads);
         } finally {
           client.off("commandStarted", counted);
           await db

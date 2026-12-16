@@ -507,16 +507,15 @@ export function bookletRepositoryV2(
     )
       throw bookletConflict("Production mutation lease expired or changed.");
   }
-  async function save(
-    p: ProductionV2,
-    previousVersion: number,
-    session: ClientSession,
-  ) {
+  /** The next version of `p`, checked as `save` writes it. */
+  function advance(p: ProductionV2, previousVersion: number) {
     p.version = previousVersion + 1;
     p.updatedAt = now();
     productionV2Schema.parse(p);
     if (BSON.calculateObjectSize(p) > 1024 * 1024)
       throw bookletConflict("Production exceeds its storage limit.");
+  }
+  async function write(p: ProductionV2, previousVersion: number, session: ClientSession) {
     const result = await productions.replaceOne(
       { _id: p._id, ownerId: actor.uid, version: previousVersion },
       p,
@@ -524,6 +523,14 @@ export function bookletRepositoryV2(
     );
     if (result.modifiedCount !== 1)
       throw bookletConflict("Production changed.");
+  }
+  async function save(
+    p: ProductionV2,
+    previousVersion: number,
+    session: ClientSession,
+  ) {
+    advance(p, previousVersion);
+    await write(p, previousVersion, session);
   }
   async function mutate(
     productionId: string,
@@ -542,12 +549,18 @@ export function bookletRepositoryV2(
       if (exchangeSession(db)) {
         // A booklet exchange (#64) holds one receipt and checks and advances the
         // fence once for all of its actions; each action still sees the record as
-        // the previous one left it, and saves it under the version check.
+        // the previous one left it. Its saves stay in the exchange's copy, each one
+        // checked and versioned; the record is written once, under the version check
+        // of the version the database holds, when the exchange closes or before any
+        // other operation on the production in its transaction.
         mutable(p, p.version, terminalMetadata);
         const before = p.version;
         const details = await effect(p, session);
-        await save(p, before, session);
-        exchangeProduction(db).set(p);
+        advance(p, before);
+        exchangeProduction(db).stage(p, before, (staged, base) =>
+          write(staged as ProductionV2, base, session),
+        );
+        if (method === "checkpoint") await exchangeProduction(db).flush();
         const result = {
           ...details,
           id: p._id,
