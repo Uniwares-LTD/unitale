@@ -106,6 +106,16 @@ result application. Register orchestrators against allowlisted adapters. Browser
 and provider output cannot select handlers or owners. Preserve registered versions
 for accepted attempts; the artifact adapter reads legacy records.
 
+A server extension may also register `accessRevoked(db, uid, session)` and
+`runCancelled(db, job, session)`. `changeAccess` calls the first inside the transaction
+that suspends an account, and a Run's `cancel` command calls the second inside the
+transaction that sets `cancelRequested`. Each records, with the supplied session, what
+the module's running work must stop on, and performs no external I/O. Booklets use them
+to set the production's `stopRequested` flag (D23, #64 R3), which the booklet exchange
+reads instead of checking the account on every call. An MCP tool that reads such a flag
+declares `stopFlag: true`; the MCP handler then skips its per-call account access read,
+while the Run capability, the job and the account check still apply.
+
 An optional adapter `prepare` hook may stage private, idempotent data before the
 publish transaction. It must not publish references, charge credits or bypass the
 current ownership/target checks in `apply`. Artifact preparation copies ready Run

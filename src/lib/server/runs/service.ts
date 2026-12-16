@@ -859,6 +859,11 @@ export async function runCommand(id: string, input: unknown) {
             "Attempt cannot be cancelled.",
             409,
           );
+        // D23: a module whose Run no longer rereads the job on every step flags
+        // its own records in this transaction (#64 R3).
+        const { serverExtensions } = await import("../../../project/server");
+        for (const extension of serverExtensions)
+          await extension.runCancelled?.(database(), job, session);
       },
     });
     return { id };

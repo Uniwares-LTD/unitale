@@ -55,3 +55,24 @@ export function afterLongPoll(
 export function afterRead(state: Delivery, ok: boolean, now: number): Delivery {
   return ok ? state : { fallbackUntil: now + FALLBACK_MS };
 }
+
+/**
+ * One conversation read at a time (#64 R2 item 6). A newer stamp that arrives
+ * while a read is in flight marks it stale: the read is repeated when it ends,
+ * so a change is never missed, and only one repeat is queued however many arrive.
+ */
+export type Reading = { inFlight: boolean; repeat: boolean };
+
+/** A read is wanted: start one, or mark the one in flight to repeat. */
+export function wantRead(state: Reading): { start: boolean; state: Reading } {
+  return state.inFlight
+    ? { start: false, state: { inFlight: true, repeat: true } }
+    : { start: true, state: { inFlight: true, repeat: false } };
+}
+
+/** A read ended: read again if a newer stamp arrived during it. */
+export function readEnded(state: Reading): { again: boolean; state: Reading } {
+  return state.repeat
+    ? { again: true, state: { inFlight: true, repeat: false } }
+    : { again: false, state: { inFlight: false, repeat: false } };
+}

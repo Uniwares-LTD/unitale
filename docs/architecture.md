@@ -343,8 +343,9 @@ See [payments](payments.md) for configuration, tests and external acceptance.
 The separate `ai-worker` service handles generation and recovery using the same
 image and runtime settings. It follows up to `runs.workerConcurrency` jobs at once
 (1 to 3), wakes for new or released jobs from a MongoDB change stream on `aiJobs`
-with a 2 s poll as the fallback (a due time a job sets up to 5 minutes ahead wakes an
-idle slot when it comes, not on the next poll), and on SIGTERM aborts its open provider streams and
+with a 2 s poll as the fallback (a failing stream logs `job-wake-stream-failed`, at
+most once a minute; a due time a job sets up to 5 minutes ahead wakes an idle slot when
+it comes, not on the next poll), and on SIGTERM aborts its open provider streams and
 releases their leases, so the next worker continues at once; recovery never re-posts.
 A shutdown that lands while a Run is being started, before Dify names the Run, leaves
 that job for operator review with its credits held, as any lost start reply does. Live Stripe activation and all actual Play billing remain unverified.
@@ -406,7 +407,10 @@ form tokens/intent, safe outputs and private bytes/references. Queries always us
 the verified session UID. Server pages read services directly; clients poll
 uncached owned HTTP snapshots. The booklet book page instead holds a long poll that
 returns when the booklet's `bookletSignals` stamp changes, and falls back to the
-2 s poll when it fails (#64).
+2 s poll when it fails (#64). The exchange signals at its transaction's commit, not
+after its reply is built; a woken poll returns the conversation with the stamp, so
+the page makes no second request, and a read in flight is repeated when a newer
+stamp arrives during it.
 
 Run detail keeps read failures separate from command failures. Successful manual
 refresh or polling clears a recovered read warning; it does not dismiss a failed
@@ -613,7 +617,7 @@ existing administrative usage report.
 Private MCP tools consume `context` only through direct Start-to-tool
 argument bindings checked during registration. `runCapabilities` stores a token
 hash plus AES-GCM encrypted recovery, attempt/owner/client/operation scope and the
-accepted review deadline. Services verify account access and mutate under the
+accepted review deadline; a Run's capability is saved with its job. Services verify account access and mutate under the
 wallet/access transaction boundary. Dify's execution input/tool logs are private;
 capabilities never enter LLM prompts or browser DTOs. `productOperations` journals
 payload-hashed idempotent writes; approval binds a persisted decision to an exact

@@ -5,6 +5,7 @@ import { fingerprint } from "../foundation/canonical";
 import { AppError } from "../../auth-policy";
 import { accessTransaction } from "../store/access";
 import { requireModule } from "../modules";
+import { exchangeRead } from "./session-db";
 import { bookletConflict } from "./context";
 
 export const aiModesId = "ai-modes";
@@ -53,7 +54,10 @@ export function resolveAiModes(
 }
 
 async function readStored(db: Db, session?: ClientSession) {
-  const raw = await modesRows(db).findOne({ _id: aiModesId }, { session });
+  // One read per exchange transaction (#64); only an admin transaction writes it.
+  const raw = await exchangeRead(db, "bookletSettings", aiModesId, () =>
+    modesRows(db).findOne({ _id: aiModesId }, { session }),
+  );
   const parsed = raw ? modesRowSchema.safeParse(raw) : null;
   const stored: Stored = !parsed
     ? { kind: "missing" }

@@ -263,6 +263,14 @@ export async function changeAccess(
         upsert: true,
         session,
       });
+      // D23: running work that no longer checks the account on every step learns
+      // of the suspension in this same transaction (#64 R3). Imported here, not at
+      // the top, because the project registry imports this module.
+      if (patch.status === "suspended") {
+        const { serverExtensions } = await import("../../../project/server");
+        for (const extension of serverExtensions)
+          await extension.accessRevoked?.(db, targetUid, session);
+      }
       await db.collection<AuditEntry>("auditEvents").insertOne(
         {
           _id: randomUUID(),

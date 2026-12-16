@@ -9,7 +9,7 @@ import { fingerprint, type AiJob, aiJobs } from "../ai/jobs";
 import type { WorkflowProvider, ProviderExecution } from "../ai/types";
 import { database } from "../mongo";
 import type { OrchestratorDefinition } from "@/lib/contracts/runs";
-import { executionKey } from "./credentials";
+import { cachedExecutionKey } from "./credentials";
 import { difyJson } from "./dify-console-client";
 import type { ProviderEvent } from "../ai/types";
 import { domains, jobTarget } from "../domains";
@@ -98,7 +98,7 @@ export async function executionBinding(
   const mode = process.env.DIFY_MODE;
   if (mode !== "live" && mode !== "fake")
     throw new AppError("AI_DISABLED", "AI execution is disabled.", 503);
-  const key = mode === "fake" ? "fake" : await executionKey(d, db);
+  const key = mode === "fake" ? "fake" : await cachedExecutionKey(d, db);
   if (!key || (mode === "live" && !d.workflowId))
     throw new AppError(
       "AI_CONFIGURATION",

@@ -1580,8 +1580,10 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           { productionId: production._id },
           { turn: 0 },
         ]);
-        // suiteRead and boundsEvents are parts of suite and bounds, recorded first.
+        // scopeRead, suiteRead and boundsEvents are parts of scope, suite and bounds,
+        // recorded first.
         assert.deepEqual(phaseNames, [
+          "scopeRead",
           "scope",
           "suiteRead",
           "suite",
@@ -4642,7 +4644,11 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
                 "waited for the result before answering",
               );
               assert.equal(readbacks, 1);
-              assert.deepEqual(briefPhases, ["scope", "resultWait"]);
+              assert.deepEqual(briefPhases, [
+                "scopeRead",
+                "scope",
+                "resultWait",
+              ]);
               assert.deepEqual(Object.keys(brief).sort(), [
                 "brief",
                 "checkpoint",

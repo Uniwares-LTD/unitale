@@ -131,6 +131,8 @@ export function bookletLifecycleV2(
                   now().getTime() +
                     order.value.terms.entitlementDays * 86400000,
                 );
+          // D23: this paying transaction checked the account; a new Run starts unflagged.
+          delete live.stopRequested;
           await c.save(live, live.version, session);
         },
       );
@@ -161,6 +163,8 @@ export function bookletLifecycleV2(
           // Saved with the flow, so a resume after a refused start keeps it.
           if (lateReply) live.pendingLateReply = { flowId, ...lateReply };
           else delete live.pendingLateReply;
+          // D23: this paying transaction checked the account; a new Run starts unflagged.
+          delete live.stopRequested;
           await c.save(live, live.version, session);
         },
       );
@@ -218,6 +222,8 @@ export function bookletLifecycleV2(
             request.requestId,
           ]);
           live.lifecycleState = "in-progress";
+          // D23: this paying transaction checked the account; a new Run starts unflagged.
+          delete live.stopRequested;
           await c.save(live, live.version, session);
         },
       );
