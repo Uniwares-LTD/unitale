@@ -32,14 +32,14 @@ Only the Manager is involved; the six specialists stay byte-for-byte the same. U
 approved D1 = C, the Manager keeps its real `decide` call. When an admin sets Text or Image
 to Fake, the app finishes the specialist or image step itself, so no child workflow runs.
 
-Package 0.3.0 added Manager nodes for this; package 0.4.0 replaced them before 0.3.0
-was imported. In 0.4.0 the Manager no longer sends `aiModeProtocol`:
-`booklet_exchange_v2` sends `aiModeProtocol: 1` itself, and a simulated step finishes
-inside the same exchange call. `tests/accounts/booklet-exchange.test.ts` covers that
-path in Fake mode. Staging now runs Manager 0.4.0 as revision 31; the earlier revision
-29 cannot run a book in a Fake mode.
+Package 0.3.0 (registered on staging as revision 29) added Manager nodes to send
+`aiModeProtocol: 1` (`tests/accounts/booklet-ai-modes.test.ts`). Package 0.4.0
+(registered on staging as revision 31) removed those nodes: `booklet_exchange_v2`
+sends `aiModeProtocol: 1` itself, and a simulated step finishes inside the same exchange
+call (`tests/accounts/booklet-exchange.test.ts`). Managers earlier than revision 29
+cannot run a book in a Fake mode.
 
-## Manager package 0.4.0 (#64, checkpoint 4, unpublished)
+## Manager package 0.4.0 (#64, checkpoint 4; staging revision 31)
 
 `packageVersion` is `0.4.0`: only the Manager changes, and it needs the app release
 that adds `booklet_exchange_v2`. Revision 29 stays registered until the owner switches;
