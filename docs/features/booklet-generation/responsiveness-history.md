@@ -268,9 +268,11 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   still returns `{ stamp: null }`). The page applies it and repeats a read already in
   flight once (`wantRead`/`readEnded`). Tests: `booklet-exchange.test.ts` (signal after
   commit, none on rollback), `booklet-application.test.ts` (woken poll carries the
-  conversation), `booklet-delivery.test.ts` (repeat on a newer stamp). Browser check, not run
-  yet and owed before the staging book: a Manager reply shows without a `section=conversation` request following the woken
-  poll, and two quick changes leave the page on the later one.
+  conversation), `booklet-delivery.test.ts` (repeat on a newer stamp). Browser check
+  `tests/integration/booklet-delivery-browser.js` (owned fixture, seed and scripted
+  Manager; passed twice on 2026-12-16): a woken poll's conversation shows without a
+  `section=conversation` request after it, and a woken poll's copy that arrives after a
+  later read is dropped, so the page never steps back to it.
 - **R2 items 5 and 13 (2026-12-16):** worker and app code only; the D23 parts of item 5
   (reusing the account check, the fenced job update) came with 3b.
   - Item 5: a run's first stage is written at once, later ones still batch for 250 ms.
