@@ -260,3 +260,14 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   - The remaining repeats are the snapshot re-reads inside the transaction and the usage
     reads after the exchange's own writes. Ceilings in `booklet-exchange.test.ts` guard
     the result.
+- **R2 3a / R3 3b and D21 (2026-12-16):** the exchange stopped doing account and wallet
+  work on every call. A three-action exchange went from 30 to 16 commands and the story
+  write with a review chain from 72 to 48, with no wallet or `accountAccess` command.
+  - 3a: a plain session transaction replaces the wallet transaction; expired holds are
+    released at the next real settlement.
+  - 3b (D23): a suspension or a Run cancellation sets `stopRequested` on the production in
+    its own transaction; the exchange pauses on it with `stop_requested`, and start or
+    Continue clears it after its account check.
+  - D21: the production's `usage` counters replace the cost, bounds and usage aggregates
+    in the exchange's checks, refreshed exactly after each reply. The Fake walk's
+    settlement figures equal those recorded before the change.

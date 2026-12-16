@@ -933,13 +933,38 @@ facts after commit run outside it, so the transaction reads its records again un
 own snapshot. Work usage and the review's attempt count are read at each paid dispatch,
 because the exchange's own writes change them.
 
+**No account or wallet work per exchange (#64 R2 3a, R3 3b and D21, local).** A plain
+exchange with three actions sends 16 commands instead of 30, and the story write with a
+review chain 48 instead of 72. The exchange:
+
+- runs in a plain session transaction (`plainTransaction` in `session-db.ts`) with the
+  wallet transaction's read and write concerns and retry. It sends no first-use upserts,
+  hold or lot sweep or wallet write-back; an expired hold is released at the next real
+  settlement. Booklet work outside the transaction in the same call also uses it.
+- does not read or bump `accountAccess` (D23). A suspension and a booklet Run's
+  cancellation set `stopRequested` on the account's or the Run's `in-progress`
+  productions in their own transaction, through the `accessRevoked` and `runCancelled`
+  server-extension hooks ([services](services.md)). The exchange declares `stopFlag`, so
+  the handler skips its account read; it reads the flag and ends the Run with a
+  `stop_requested` pause. Its production write is version-guarded, so a suspension that
+  commits during an exchange makes it retry and see the flag, or is seen by the next
+  exchange. The Run capability, its job and the cached account check still authenticate
+  Dify's call; start and Continue keep their account check and clear the flag.
+- checks its limits against the production's `usage` counters (D21): the text and image
+  call counts rise in the dispatch's own write, and every total is read exactly from the
+  records after the reply, in commands tagged `booklet-usage-refresh`. The context still
+  reads the work counts in one aggregate, because it shows open work. Settlement reads the
+  records as before; `booklet-loop.test.ts` compares its figures for the Fake walk with
+  those recorded before the counters.
+
 **Budgets.** About 40 of those 425 commands are writes the work needs. An exchange reads
 each record at most once per transaction, and writes the production once at close unless
 a guard needs an intermediate write. The targets are about 15 commands for a review
 step and about 30 for a plain exchange, which sends 45 today.
 `tests/accounts/booklet-exchange.test.ts` asserts a ceiling on all of one exchange's
-commands (76 measured for its story write with a review chain) and ceilings for each
-collection; a change may tighten them, and raising one needs a stated reason.
+commands (48 measured for its story write with a review chain, 16 for three plain
+actions), no wallet or `accountAccess` command, and ceilings for each collection; a change
+may tighten them, and raising one needs a stated reason.
 
 **Measuring.** Every `mcp-tool` runtime record carries `dbCommands`, `dbMs` and `dbKiB`
 (see [Operations](#operations-verification-and-troubleshooting)); `reports.search` returns

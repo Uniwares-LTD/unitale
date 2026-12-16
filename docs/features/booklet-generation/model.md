@@ -60,6 +60,27 @@ default, so a stopped picture is not retried unless an administrator raises it f
 booklets) and its stop count is under `runs.stoppedStepRetries`. The JSON example notes
 these fields and the complete diagram includes them; see [stopped steps](../../runs.md#stopped-steps).
 
+Issue #64 R3 adds two optional v2 production fields; neither needs a migration or an index.
+`stopRequested {at, reason: "account" | "run"}` (D23) is set by a suspension or a booklet
+Run's cancellation on the account's (or the Run's) `in-progress` productions, in that
+change's own transaction, which also moves `version`. The next exchange reads it and ends
+the Run with a `stop_requested` pause; start, Continue and a page edit remove it in the
+paying transaction that checks the account. Missing means not flagged. `usage` (D21)
+holds the totals an exchange checks its limits against: `textCalls`, `imageCalls`,
+`nonPaidCalls`, `managerTurns`, `unresolved`, `active`, `steps`, `elapsedMs` (or
+null), `cost {subtotal, unknownRecords, otherCurrencyRecords}` (an exact decimal string
+in the snapshot's currency) and `readAt`. A dispatch adds its call to the call counts in the
+same production write; after each exchange's reply every total is read again exactly from
+`bookletWork`, `aiUsage`, `runEvents` and `aiJobs` and stored, without moving
+`version` and only if `version` is unchanged. A running production without `usage` is
+aggregated as before until that first read fills it. The dispatch check uses the exact
+text and image call counts and the stored cost, step and elapsed totals, which can lag by
+the calls whose records arrive after the last read, so a cost limit may be passed by that
+booklet's calls in flight (D21). The context an exchange returns still reads its work
+counts, including open work, from `bookletWork` in one aggregate. A release without these fields
+rejects a production that carries them. The JSON example notes both fields, and both
+diagrams include them.
+
 The native `retry-wait` uses existing opaque checkpoint intent
 `{pending:{action:"wait",callId}}` and existing application-owned `runDecisions`.
 `booklet@2.resumePaused` checks registered work and the exact call-bound presentation,
