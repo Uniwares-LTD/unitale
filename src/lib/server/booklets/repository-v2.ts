@@ -49,7 +49,7 @@ import {
 import { bookletMedia, type BookletAsset } from "./media";
 import type { AiJob } from "../ai/jobs";
 import { isLiveManagerJob, liveManagerStatuses } from "./live-run";
-import { bookletWorkUsageV2, bookletNativeCostsV2, bookletRunBoundsV2 } from "./usage-v2";
+import { bookletWorkUsageV2, bookletNativeCostsV2, bookletRunBoundsV2, bookletUsageFromCountersV2, countDispatchV2 } from "./usage-v2";
 import { requireCorrectionFindingV2 } from "./guards";
 import { readAiModes } from "./ai-modes";
 import {
@@ -58,7 +58,7 @@ import {
   simulatedEvidenceId,
 } from "./call-origins";
 import { fakeResult } from "./fake-results";
-import { exchangeProduction, exchangeRead, exchangeSession, readImmutable, rememberImmutable } from "./session-db";
+import { exchangeProduction, exchangeRead, exchangeSession, inExchangeCall, readImmutable, rememberImmutable } from "./session-db";
 
 type CreateInput = Parameters<
   ReturnType<typeof bookletRepository>["createProduction"]
@@ -1048,10 +1048,12 @@ export function bookletRepositoryV2(
           await activeManager(p, value.holderId, value.holderId, session);
           // Only paid work is bounded, so non-paid work reads none of the totals (#64).
           // Inside an exchange the costs and bounds are read once per transaction (usage-v2).
+          // D21 (#64 R3): an exchange checks the production's counters instead.
           if (row.category !== "nonPaid") {
-            const usage = await bookletWorkUsageV2(db, p, session);
-            const costs = await bookletNativeCostsV2(db, p, session);
-            const bounds = await bookletRunBoundsV2(db, p, session);
+            const counted = inExchangeCall(db) ? bookletUsageFromCountersV2(p) : null;
+            const usage = counted?.workAttempts ?? await bookletWorkUsageV2(db, p, session);
+            const costs = counted?.costs ?? await bookletNativeCostsV2(db, p, session);
+            const bounds = counted?.execution ?? await bookletRunBoundsV2(db, p, session);
             const limits = p.creativeConfigSnapshot.execution;
             if (
               (row.category === "paidLlm" &&
@@ -1178,6 +1180,8 @@ export function bookletRepositoryV2(
             throw bookletConflict(
               "Work already dispatched, changed or unresolved.",
             );
+          // Counted in this dispatch's production write, so the call limits stay exact (D21).
+          countDispatchV2(p, row);
         },
       );
     },

@@ -2,7 +2,7 @@ import "server-only";
 import type { Db, ClientSession, Decimal128 } from "mongodb";
 import { z } from "zod";
 import type { AiJob, AiUsage } from "../ai/jobs";
-import type { ProductionV2 } from "./documents-v2";
+import { productionV2Schema, type ProductionV2 } from "./documents-v2";
 import { bookletConflict } from "./context";
 import { exchangeSession } from "./session-db";
 
@@ -84,6 +84,12 @@ export async function bookletNativeCostsV2(
   const { subtotal, unknownNativeRecords, otherCurrencyRecords } = await remember(
     db, session, "costs\0" + production.ownerId + "\0" + production._id + "\0" + currency,
     () => nativeSubtotal(db, production, currency, session, ownedJobs));
+  return costsView(production, subtotal, unknownNativeRecords, otherCurrencyRecords);
+}
+
+function costsView(production: ProductionV2, subtotal: bigint, unknownNativeRecords: number, otherCurrencyRecords: number) {
+  const currency =
+    production.creativeConfigSnapshot.execution.spendingCeiling.currency;
   const digits = new Intl.NumberFormat("en", {
     style: "currency",
     currency,
@@ -255,6 +261,10 @@ export async function bookletRunBoundsV2(
   const { steps, reportedElapsedMs } = await remember(
     db, session, "bounds\0" + production.ownerId + "\0" + production._id,
     () => reportedBounds(db, production, session, timed, ownedJobs));
+  return boundsView(production, steps, reportedElapsedMs);
+}
+
+function boundsView(production: ProductionV2, steps: number, reportedElapsedMs: number | null) {
   const limits = production.creativeConfigSnapshot.execution;
   return {
     steps,
@@ -332,4 +342,137 @@ async function reportedBounds(
     if (value.nodes !== null || value.summary !== null)
       reportedElapsedMs = (reportedElapsedMs ?? 0) + Math.max(value.nodes ?? 0, value.summary ?? 0);
   return { steps, reportedElapsedMs };
+}
+
+// D21 (#64 R3): the totals kept on the production, so an exchange checks its limits
+// without aggregating the usage records. See `ProductionV2["usage"]`.
+type UsageCounters = NonNullable<ProductionV2["usage"]>;
+
+/** Every usage total, read exactly from the records. */
+export async function bookletUsageTotalsV2(
+  db: Db,
+  production: ProductionV2,
+  session?: ClientSession,
+): Promise<Omit<UsageCounters, "readAt">> {
+  const jobs = bookletRunJobsV2(db, production, session);
+  jobs.catch(() => undefined);
+  // Sequential: a transaction session must not run operations in parallel.
+  const work = await bookletWorkUsageV2(db, production, session);
+  const costs = await bookletNativeCostsV2(db, production, session, jobs);
+  const bounds = await bookletRunBoundsV2(db, production, session, undefined, jobs);
+  return {
+    textCalls: work.paidLlm,
+    imageCalls: work.paidImage,
+    nonPaidCalls: work.nonPaid,
+    managerTurns: work.managerTurns,
+    unresolved: work.unresolved,
+    active: work.active,
+    steps: bounds.steps,
+    elapsedMs: bounds.reportedElapsedMs,
+    cost: {
+      subtotal: costs.reportedSubtotal,
+      unknownRecords: costs.unknownNativeRecords,
+      otherCurrencyRecords: costs.otherCurrencyRecords,
+    },
+  };
+}
+
+/**
+ * The work attempts, costs and bounds as the aggregates above return them, from the
+ * production's counters; null when it has none yet (D21).
+ */
+export function bookletUsageFromCountersV2(production: ProductionV2) {
+  const usage = production.usage;
+  if (!usage) return null;
+  const [whole, fraction = ""] = usage.cost.subtotal.split(".");
+  const subtotal = BigInt(whole) * scale + BigInt(fraction.padEnd(18, "0"));
+  return {
+    workAttempts: {
+      paidLlm: usage.textCalls,
+      paidImage: usage.imageCalls,
+      nonPaid: usage.nonPaidCalls,
+      managerTurns: usage.managerTurns,
+      unresolved: usage.unresolved,
+      active: usage.active,
+    },
+    costs: costsView(production, subtotal, usage.cost.unknownRecords, usage.cost.otherCurrencyRecords),
+    execution: boundsView(production, usage.steps, usage.elapsedMs),
+  };
+}
+
+/**
+ * Counts one dispatched work row in the production's counters, in the dispatch's
+ * write. Open work (`active`, `unresolved`) moves as the worker and the chain record
+ * outcomes, so the read after the exchange keeps it, not this count.
+ */
+export function countDispatchV2(
+  production: ProductionV2,
+  row: { service: string; operation: string; category: string },
+) {
+  const usage = production.usage;
+  if (!usage) return;
+  if (row.service === "manager" && row.operation === "reason") usage.managerTurns++;
+  else if (row.category === "paidLlm") usage.textCalls++;
+  else if (row.category === "paidImage") usage.imageCalls++;
+  else usage.nonPaidCalls++;
+}
+
+const refreshComment = "booklet-usage-refresh";
+const refreshes = new Set<Promise<void>>();
+/** Commands of the refresh below carry `comment`; `settled` waits for those started. */
+export const bookletUsageRefresh = {
+  comment: refreshComment,
+  async settled() {
+    while (refreshes.size) await Promise.all([...refreshes]);
+  },
+};
+
+// Adds the refresh's comment to the options of the reads and the write it sends.
+const optionIndex: Record<string, number> = { find: 1, findOne: 1, aggregate: 1, updateOne: 2 };
+function commented(db: Db): Db {
+  return new Proxy(db, {
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver);
+      if (property !== "collection") return typeof value === "function" ? value.bind(target) : value;
+      return (name: string) => {
+        const collection = target.collection(name);
+        return new Proxy(collection, {
+          get(inner, key, innerReceiver) {
+            const method = Reflect.get(inner, key, innerReceiver);
+            if (typeof method !== "function") return method;
+            const at = optionIndex[String(key)];
+            if (at === undefined) return method.bind(inner);
+            return (...args: unknown[]) => {
+              const options = (args[at] ?? {}) as object;
+              args[at] = { ...options, comment: refreshComment };
+              return method.apply(inner, args);
+            };
+          },
+        });
+      };
+    },
+  });
+}
+
+/**
+ * Reads the production's usage totals exactly from the records and stores them on it,
+ * after an exchange has replied (D21). It writes only if the production's version is
+ * still the one read, so a dispatch's count is never lost, and it leaves the version as
+ * it is. A failure is ignored: the counters stay as they were until the next exchange.
+ */
+export function refreshBookletUsageV2(source: Db, ownerId: string, productionId: string) {
+  const db = commented(source);
+  const productions = db.collection<ProductionV2>("bookletProductions");
+  const work = (async () => {
+    const row = await productions.findOne({ _id: productionId, ownerId, documentVersion: 2 });
+    if (!row) return;
+    const production = productionV2Schema.parse(row);
+    const totals = await bookletUsageTotalsV2(db, production);
+    await productions.updateOne(
+      { _id: productionId, ownerId, version: production.version },
+      { $set: { usage: { ...totals, readAt: new Date() } } },
+    );
+  })().catch(() => undefined);
+  refreshes.add(work);
+  void work.finally(() => refreshes.delete(work));
 }

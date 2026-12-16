@@ -35,6 +35,7 @@ import {
   bookletWorkUsageV2,
   bookletRunBoundsV2,
   bookletRunJobsV2,
+  bookletUsageFromCountersV2,
 } from "./usage-v2";
 import {
   bookletContentV2Schema,
@@ -52,6 +53,7 @@ import {
   exchangeInserted,
   exchangeRead,
   exchangeSession,
+  inExchangeCall,
   readImmutable,
 } from "./session-db";
 import {
@@ -412,25 +414,36 @@ export function createBookletMcpToolsV2(
           }
           return ownedJobs;
         };
+        // D21 (#64 R3): an exchange reads its costs and bounds from the production's
+        // counters, not from the usage records; a production without them aggregates as
+        // before. The work counts stay one exact read, because the reply shows open work
+        // that the worker and the chain finish outside the production's write.
+        const counted = inExchangeCall(s.db)
+          ? bookletUsageFromCountersV2(s.production)
+          : null;
         // Started together for the exchange; awaited where the sequential reads were.
         const ahead = s.parallel
           ? {
               binding: readBookletSuiteV2(s.db, s.production, s.job),
               aiModes: readAiModes(s.db),
               usage: bookletWorkUsageV2(s.db, s.production),
-              costs: bookletNativeCostsV2(
-                s.db,
-                s.production,
-                undefined,
-                jobs(),
-              ),
-              bounds: bookletRunBoundsV2(
-                s.db,
-                s.production,
-                undefined,
-                undefined,
-                jobs(),
-              ),
+              ...(counted
+                ? {}
+                : {
+                    costs: bookletNativeCostsV2(
+                      s.db,
+                      s.production,
+                      undefined,
+                      jobs(),
+                    ),
+                    bounds: bookletRunBoundsV2(
+                      s.db,
+                      s.production,
+                      undefined,
+                      undefined,
+                      jobs(),
+                    ),
+                  }),
             }
           : null;
         for (const pending of Object.values(ahead ?? {}))
@@ -923,17 +936,21 @@ export function createBookletMcpToolsV2(
         // The Manager turns recorded when this context was read (#64).
         s.note({ turn: workAttempts.managerTurns });
         lap("usage");
-        const costs = await (ahead?.costs ??
-          bookletNativeCostsV2(s.db, s.production, undefined, jobs()));
+        const costs =
+          counted?.costs ??
+          (await (ahead?.costs ??
+            bookletNativeCostsV2(s.db, s.production, undefined, jobs())));
         lap("costs");
-        const execution = await (ahead?.bounds ??
-          bookletRunBoundsV2(
-            s.db,
-            s.production,
-            undefined,
-            (ms) => s.phase("boundsEvents", ms),
-            jobs(),
-          ));
+        const execution =
+          counted?.execution ??
+          (await (ahead?.bounds ??
+            bookletRunBoundsV2(
+              s.db,
+              s.production,
+              undefined,
+              (ms) => s.phase("boundsEvents", ms),
+              jobs(),
+            )));
         lap("bounds");
         const textLimit =
           s.production.creativeConfigSnapshot.execution.maxTextCalls;

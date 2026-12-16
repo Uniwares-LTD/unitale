@@ -17,6 +17,10 @@ import {
   exchangeBudget,
   exchangeResultWait,
 } from "../../src/lib/server/booklets/exchange-v2";
+import {
+  bookletUsageRefresh,
+  bookletUsageTotalsV2,
+} from "../../src/lib/server/booklets/usage-v2";
 import { productionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { bookDocumentSchema } from "../../src/lib/server/booklets/documents";
@@ -492,6 +496,8 @@ test("booklet exchange", async (t) => {
         const started = (event: CommandStartedEvent) => {
           // The page signal is written after the reply (2b); it is not part of the call.
           if (event.command.update === "bookletSignals") return;
+          // The usage refresh runs after the reply, off the call (D21).
+          if (event.command.comment === bookletUsageRefresh.comment) return;
           const collection = event.command[event.commandName];
           commands.push(
             event.commandName +
@@ -522,7 +528,10 @@ test("booklet exchange", async (t) => {
               { _id: "production" as never },
               { $set: { subjects: p.subjects } },
             );
-          if (i === 20) client.on("commandStarted", started);
+          if (i === 20) {
+            await bookletUsageRefresh.settled();
+            client.on("commandStarted", started);
+          }
           const begun = performance.now();
           const reply = await exchange({ decision, fence });
           times.push(performance.now() - begun);
@@ -540,14 +549,12 @@ test("booklet exchange", async (t) => {
           "commands: " + commands.length + "; median ms: " + median.toFixed(1),
         );
         t.diagnostic(commands.join(", "));
-        // The plan asks for at most 20. Its "If a figure misses" table: move reads before the
-        // transaction and drop those the actions do not need (done), and halt only above
-        // 0.8 s. What remains is the Run authorization (3), the wallet transaction that makes
-        // a racing suspension conflict (8), the scope reads (5), the receipt and record
-        // writes (6), the next decision's context (11) and the Manager-model setting (1,
-        // checkpoint 4). This ceiling keeps it from growing.
+        // 30 measured before #64 R2 3a / R3 3b, 16 after: the Run authorization (2: the
+        // capability and its job; no account read, D23), the scope reads (6), the
+        // production write, receipt and commit (3) and the next decision's context (5). No
+        // wallet or account command runs (3a, D23). Raising this needs a stated reason.
         assert.ok(
-          commands.length <= 34,
+          commands.length <= 16,
           commands.length + " commands: " + commands.join(", "),
         );
         assert.ok(median < 300, "median " + median);
@@ -582,6 +589,8 @@ test("booklet exchange", async (t) => {
         // Reads that cannot change inside the exchange happen once per transaction (#64).
         const reads: Record<string, number> = {};
         const counted = (event: CommandStartedEvent) => {
+          // The usage refresh runs after the reply, off the call (D21).
+          if (event.command.comment === bookletUsageRefresh.comment) return;
           counts.commands++;
           // No turn reads or writes the account or the credits (#64 R2 3a, R3 3b, D23).
           if (walletAndAccess.includes(event.command[event.commandName]))
@@ -625,6 +634,8 @@ test("booklet exchange", async (t) => {
         };
         try {
           const fence = (await production()).fenceCounter;
+          await bookletUsageRefresh.settled();
+          assert.ok((await production()).usage, "usage counters");
           client.on("commandStarted", counted);
           const reply = await exchange({
             fence,
@@ -694,10 +705,10 @@ test("booklet exchange", async (t) => {
               "chain:record_acceptance",
             ],
           );
-          // Costs and bounds are read once before the transaction, once inside it for
-          // both paid dispatches, and once for the reply after it; each pass reads the
-          // Runs once. Work usage is read again at each paid dispatch, and the review
-          // counts its earlier attempts (#64).
+          // The exchange checks the production's usage counters (D21, #64 R3): no
+          // cost or bounds aggregate runs in the call. The work rows are read for the
+          // context's exact work counts, at the start and after the chain, and for the
+          // review's count of its earlier attempts.
           const tally = (name: string) =>
             folds.filter((fold) => fold === name).length;
           assert.deepEqual(
@@ -707,7 +718,7 @@ test("booklet exchange", async (t) => {
               events: tally("aggregate runEvents"),
               work: tally("aggregate bookletWork"),
             },
-            { runs: 3, usage: 6, events: 3, work: 5 },
+            { runs: 0, usage: 0, events: 0, work: 3 },
             folds.join(", "),
           );
           const story = (await production()).subjects[0].artifacts[0];
@@ -736,11 +747,12 @@ test("booklet exchange", async (t) => {
           // The call's database work is metered: every exchange sends commands.
           assert.ok(phases!.dbCommands > 10, String(phases!.dbCommands));
           assert.ok(phases!.dbMs > 0 && phases!.dbKiB > 0);
-          // All commands for this exchange: 76 measured (#64 F11). Raising it needs a reason.
-          assert.ok(counts.commands <= 80, "commands: " + counts.commands);
+          // All commands for this exchange: 76 measured at #64 F11, 72 before R2 3a, 48
+          // after 3a, D23 and D21. Raising it needs a stated reason.
+          assert.ok(counts.commands <= 48, "commands: " + counts.commands);
           assert.equal(counts.productionWrites, 1, "production writes");
           assert.equal(counts.walletAndAccess, 0, "wallet and access commands");
-          assert.ok(counts.workReads <= 11, "work reads: " + counts.workReads);
+          assert.ok(counts.workReads <= 9, "work reads: " + counts.workReads);
         } finally {
           client.off("commandStarted", counted);
           await db
@@ -749,6 +761,84 @@ test("booklet exchange", async (t) => {
               { _id: "ai-modes" as never },
               { $set: { text: "real", image: "real" } },
             );
+        }
+      },
+    );
+    await t.test(
+      "the production's usage counters match the records, are filled when missing and corrected after an exchange (D21)",
+      async () => {
+        const exact = async () =>
+          bookletUsageTotalsV2(
+            db,
+            productionV2Schema.parse(await production()),
+          );
+        const counters = async () => {
+          const { readAt, ...rest } = (await production()).usage;
+          assert.ok(readAt instanceof Date);
+          return rest;
+        };
+        const index = (id: string) => ({
+          reason: "Index.",
+          actions: [
+            {
+              action: "index",
+              subjects: [{ id, kind: "character", label: id, pageRole: null }],
+              artifacts: [],
+            },
+          ],
+        });
+        try {
+          // After the story's dispatches, the counters equal the exact totals.
+          await bookletUsageRefresh.settled();
+          assert.deepEqual(await counters(), await exact());
+          assert.ok((await counters()).textCalls > 0);
+          // A counter that drifted is corrected by the read after the next exchange.
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $inc: { "usage.textCalls": 5, "usage.steps": 3 } },
+            );
+          await exchange({ fence: await fenceNow(), decision: index("drift") });
+          await bookletUsageRefresh.settled();
+          assert.deepEqual(await counters(), await exact());
+          // A running production made before the counters has none: its first
+          // exchange aggregates as before and the read after it fills them.
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $unset: { usage: "" } },
+            );
+          const folds: string[] = [];
+          const aggregated = (event: CommandStartedEvent) => {
+            if (
+              event.commandName === "aggregate" &&
+              event.command.comment !== bookletUsageRefresh.comment
+            )
+              folds.push(event.command.aggregate);
+          };
+          client.on("commandStarted", aggregated);
+          try {
+            await exchange({
+              fence: await fenceNow(),
+              decision: index("lazy"),
+            });
+          } finally {
+            client.off("commandStarted", aggregated);
+          }
+          assert.ok(folds.includes("aiUsage"), folds.join(", "));
+          await bookletUsageRefresh.settled();
+          assert.deepEqual(await counters(), await exact());
+        } finally {
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $pull: {
+                subjects: { id: { $in: ["drift", "lazy"] } },
+              } as never,
+            },
+          );
         }
       },
     );
@@ -1044,10 +1134,12 @@ test("booklet exchange", async (t) => {
         const counted = (event: CommandStartedEvent) => {
           if (
             event.commandName === "find" &&
-            event.command.find === "bookletProductions"
+            event.command.find === "bookletProductions" &&
+            event.command.comment !== bookletUsageRefresh.comment
           )
             reads.push(event.requestId.toString());
         };
+        await bookletUsageRefresh.settled();
         client.on("commandStarted", counted);
         const reviewing = await exchange({
           fence: sent.fence,
@@ -4272,10 +4364,9 @@ test("booklet exchange", async (t) => {
         } finally {
           await db
             .collection("bookletProductions")
-            .updateOne(
-              { _id: "production" as never },
-              { $set: { subjects: p.subjects } },
-            );
+            .updateOne({ _id: "production" as never }, {
+              $pull: { subjects: { id: "hold-check" } },
+            } as never);
         }
       },
     );

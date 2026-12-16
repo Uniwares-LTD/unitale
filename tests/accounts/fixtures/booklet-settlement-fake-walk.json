@@ -1,0 +1,444 @@
+{
+ "work": [
+  {
+   "service": "art-director",
+   "operation": "sample_spec",
+   "category": "paidLlm",
+   "status": "succeeded",
+   "runId": "run-29",
+   "retryOrdinal": 0,
+   "retryable": false,
+   "correction": false,
+   "result": true,
+   "stop": false,
+   "simulated": true
+  },
+  {
+   "service": "art-director",
+   "operation": "style",
+   "category": "paidLlm",
+   "status": "succeeded",
+   "runId": "run-16",
+   "retryOrdinal": 0,
+   "retryable": false,
+   "correction": false,
+   "result": true,
+   "stop": false,
+   "simulated": true
+  },
+  {
+   "service": "image-executor",
+   "operation": "generate",
+   "category": "paidImage",
+   "status": "succeeded",
+   "runId": "run-31",
+   "retryOrdinal": 0,
+   "retryable": false,
+   "correction": false,
+   "result": true,
+   "stop": false,
+   "simulated": true
+  },
+  {
+   "service": "image-executor",
+   "operation": "prepare",
+   "category": "nonPaid",
+   "status": "succeeded",
+   "runId": "run-31",
+   "retryOrdinal": 0,
+   "retryable": false,
+   "correction": false,
+   "result": true,
+   "stop": false,
+   "simulated": false
+  },
+  {
+   "service": "manuscript",
+   "operation": "write",
+   "category": "paidLlm",
+   "status": "succeeded",
+   "runId": "run-16",
+   "retryOrdinal": 0,
+   "retryable": false,
+   "correction": false,
+   "result": true,
+   "stop": false,
+   "simulated": true
+  },
+  {
+   "service": "quality-reviewer",
+   "operation": "image",
+   "category": "paidLlm",
+   "status": "succeeded",
+   "runId": "run-31",
+   "retryOrdinal": 0,
+   "retryable": false,
+   "correction": false,
+   "result": true,
+   "stop": false,
+   "simulated": true
+  },
+  {
+   "service": "quality-reviewer",
+   "operation": "specification",
+   "category": "paidLlm",
+   "status": "succeeded",
+   "runId": "run-16",
+   "retryOrdinal": 0,
+   "retryable": false,
+   "correction": false,
+   "result": true,
+   "stop": false,
+   "simulated": true
+  },
+  {
+   "service": "quality-reviewer",
+   "operation": "specification",
+   "category": "paidLlm",
+   "status": "succeeded",
+   "runId": "run-29",
+   "retryOrdinal": 0,
+   "retryable": false,
+   "correction": false,
+   "result": true,
+   "stop": false,
+   "simulated": true
+  },
+  {
+   "service": "quality-reviewer",
+   "operation": "text",
+   "category": "paidLlm",
+   "status": "succeeded",
+   "runId": "run-16",
+   "retryOrdinal": 0,
+   "retryable": false,
+   "correction": false,
+   "result": true,
+   "stop": false,
+   "simulated": true
+  },
+  {
+   "service": "quality-reviewer",
+   "operation": "text",
+   "category": "paidLlm",
+   "status": "succeeded",
+   "runId": "run-16",
+   "retryOrdinal": 0,
+   "retryable": false,
+   "correction": false,
+   "result": true,
+   "stop": false,
+   "simulated": true
+  },
+  {
+   "service": "quality-reviewer",
+   "operation": "text",
+   "category": "paidLlm",
+   "status": "succeeded",
+   "runId": "run-16",
+   "retryOrdinal": 0,
+   "retryable": false,
+   "correction": false,
+   "result": true,
+   "stop": false,
+   "simulated": true
+  },
+  {
+   "service": "story-planner",
+   "operation": "concept",
+   "category": "paidLlm",
+   "status": "succeeded",
+   "runId": "run-16",
+   "retryOrdinal": 0,
+   "retryable": false,
+   "correction": false,
+   "result": true,
+   "stop": false,
+   "simulated": true
+  },
+  {
+   "service": "story-planner",
+   "operation": "outline",
+   "category": "paidLlm",
+   "status": "succeeded",
+   "runId": "run-16",
+   "retryOrdinal": 0,
+   "retryable": false,
+   "correction": false,
+   "result": true,
+   "stop": false,
+   "simulated": true
+  }
+ ],
+ "origins": 31,
+ "jobs": [
+  {
+   "id": "run",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-1",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-10",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-11",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-12",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-13",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-14",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-15",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-16",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-17",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-18",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-19",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-2",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-20",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-21",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-22",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-23",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-24",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-25",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-26",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-27",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-28",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-29",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-3",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-30",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-31",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-32",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-33",
+   "status": "running",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-4",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-5",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-6",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-7",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-8",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  },
+  {
+   "id": "run-9",
+   "status": "succeeded",
+   "cancelRequested": false,
+   "failure": null
+  }
+ ],
+ "ledger": [
+  {
+   "sequence": 1,
+   "kind": "grant",
+   "delta": 100,
+   "reservedDelta": 0,
+   "balanceAfter": 100,
+   "debtAfter": 0
+  }
+ ],
+ "wallets": [
+  {
+   "id": "owner",
+   "balance": 100,
+   "reserved": 0,
+   "debt": 0
+  }
+ ],
+ "holds": [],
+ "orders": [
+  {
+   "state": "started",
+   "charged": 50,
+   "refunded": 0,
+   "activeWorkflow": "flow"
+  }
+ ],
+ "workflows": [
+  {
+   "id": "flow",
+   "state": "active",
+   "jobId": "run-33"
+  }
+ ],
+ "usageRecords": 0,
+ "production": {
+  "lifecycleState": "in-progress",
+  "discardedImages": 0,
+  "fenceCounter": 54,
+  "checkpointVersion": 54
+ },
+ "usage": {
+  "paidLlm": 11,
+  "paidImage": 1,
+  "nonPaid": 1,
+  "managerTurns": 0,
+  "unresolved": 0,
+  "active": 0
+ },
+ "costs": {
+  "currency": "USD",
+  "reportedSubtotal": "0",
+  "unknownNativeRecords": 0,
+  "otherCurrencyRecords": 0,
+  "overCeiling": false,
+  "coverage": "native-run-reports",
+  "complete": false
+ },
+ "bounds": {
+  "steps": 0,
+  "reportedElapsedMs": null,
+  "overLimit": false,
+  "complete": false
+ }
+}

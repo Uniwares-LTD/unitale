@@ -20,6 +20,8 @@ import { bookletMedia } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
+import { refreshBookletUsageV2 } from "./usage-v2";
+import { dbMeter } from "../mongo";
 import { id } from "./documents";
 import type { AssessmentV2, WorkV2 } from "./documents-v2";
 import {
@@ -382,6 +384,13 @@ export function bookletExchangeToolV2(deps: {
             : null,
         );
       }
+      // D21 (#64 R3): after the reply, read the usage totals again from the records and
+      // keep them on the production for the next exchange; off this call's meter.
+      const owned = context.ownedRun;
+      if (owned?.run?.target?.adapter === "booklet")
+        dbMeter.exit(() =>
+          refreshBookletUsageV2(deps.getDb(), owned.uid, owned.run!.target!.id),
+        );
       const sized = fit(reply, attached, context);
       if (sized !== reply) attached = [];
       images.set(sized, attached);
