@@ -892,3 +892,38 @@ content counted twice at most about 13 MiB of `responseBytes`. The local suite's
 reply was 16 KB, with a 13 KB context; the default 31 KiB `toolResultBytes` is too small
 for a real booklet's context. The result wait (7 s at most) and the actions fit inside
 the 10 s `timeoutMs`. `npm run test:accounts` runs `tests/accounts/booklet-exchange.test.ts`.
+
+## Database cost
+
+On staging each MongoDB command costs about 60 ms (measured 2026-12-16 with the per-call
+meter, sometimes up to about 120 ms); locally it costs about 1 ms. An MCP call's time is
+therefore close to its command count × 60 ms, and a suite that passes locally in 100 ms
+can time out on staging. The shared rules are the Handbook's
+[data access rules](https://github.com/Uniwares-LTD/handbook/blob/main/docs/guidance/engineering.md#data-access-and-request-cost).
+
+**Measured (#64 R2, before the reduction).** One Fake page-composer compose of 5 pages with
+its review chain sent 425 commands in one transaction; 214 were reads that repeated an
+earlier query with the same result. The main sources were:
+
+- the Run and order entitlement checks, re-read by every action (67 commands);
+- the usage, cost and bounds aggregates on every paid dispatch (48);
+- call origins (32) and revisions (25), re-read by successive steps;
+- the booklet policy row, about 65 KB because it carries the Manager graph, read 18 times;
+- 28 whole-document rewrites of the production.
+
+On staging an exchange with one chain step sent 105–166 commands and took 8–10 s.
+
+**Budgets.** About 40 of those 425 commands are writes the work needs. An exchange reads
+each record at most once per transaction, and writes the production once at close unless
+a guard needs an intermediate write. A review step aims at about 15 commands, and a
+plain exchange at about 30. `tests/accounts/booklet-exchange.test.ts` asserts command
+ceilings for each collection; a change may tighten them, and raising one needs a stated
+reason.
+
+**Measuring.** Every `mcp-tool` runtime record carries `dbCommands`, `dbMs` and `dbKiB`
+(see [Operations](#operations-verification-and-troubleshooting)); `reports.search` returns
+them per call. To attribute commands to code locally, listen to the test client's
+`commandStarted` events. Record the command, collection, filter and a hash of the reply,
+and the first application frames of `new Error().stack`, after raising
+`Error.stackTraceLimit` to about 80 so async frames survive the driver's. Then group by
+frame and count queries whose filter and reply repeat.

@@ -95,6 +95,15 @@ mutate this repository's index, refs or history. After relevant edits run
 `npm run check:docs`, `npm run check:i18n` and `npm run check:skills`.
 Refresh generated inventories/assets and skill hashes only for reviewed changes.
 
+Server data access follows the Handbook's
+[data access rules](https://github.com/Uniwares-LTD/handbook/blob/main/docs/guidance/engineering.md#data-access-and-request-cost);
+this repository's budgets and measurement method are in
+[MCP: database cost](../docs/mcp.md#database-cost). A change to an MCP tool, the booklet
+exchange, the booklet repository or a store module it calls reports the affected flow's
+command count before and after. It keeps or tightens the command ceilings in
+`tests/accounts/booklet-exchange.test.ts`, and adds no repeated read within one
+transaction.
+
 Use a separate read-only review of the final diff against the task contract.
 Fix actionable in-scope defects and report stale/missing evidence honestly.
 Source-aware sync installs the managed shared `reviewer` in `.claude/agents`;
