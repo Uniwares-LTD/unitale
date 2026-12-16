@@ -221,3 +221,21 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   code-node join) is accepted, and its settled details above are amended to match.
   Checkpoint 7 gets one extra review round of the commits after round 3. Next: the owner
   merges #125 and #130 to #137 in order, then approves stage 1.
+- **Stage 1 to stage 2a (2026-12-15):** stage 1 completed on revision 29. The owner
+  sitting registered Manager 0.4.0 as revision 31. The stage 2a rerun after PR #162
+  finished 0 of 5 Fake books: the Fake planner's fixed lantern story contradicted each
+  brief, and the real Manager could not correct it without review findings. Evidence:
+  `output/stage2/stage2a-rerun-summary.md`.
+- **Remaining work planned (2026-12-16):** the plan's
+  [Remaining work](responsiveness-plan.md#remaining-work-the-unattended-run-from-2026-12-16)
+  section. The owner approved defaults C1 to C8, inputs O1 to O4 and approvals N1 to N9,
+  and set staging's MCP limits (O1).
+- **R1 (2026-12-16):** branch `task/64-responsiveness`, PR #168, head `c97724a`, merged
+  as `645f09c`; promotion #169 as `259ab22`, release run 49723751446. Covers F1 and F3 to
+  F7, plus the committed journey script `scripts/staging/journey.mjs`. Checks at
+  `c97724a`: every app suite passed, including accounts, compat, repositories,
+  lifecycle-media, application (121 s, exits cleanly), mcp and initializer, plus lint and
+  format. check:shell needs Docker, which is unavailable; audit:quality reports advisory
+  `node-tar` dependency notices. Reviews: two rounds of two read-only reviews; none found
+  anything blocking, and their notes are fixed. Next: stage 2a on staging, the mode switch
+  to Real, stage 2b and the go/no-go.

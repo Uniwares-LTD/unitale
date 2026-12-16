@@ -178,6 +178,14 @@ class ActionRefused extends Error {
 const chained = -1;
 /** Bound on the steps one exchange runs along a chain (review, picture). */
 const chainSteps = 12;
+/**
+ * How long one exchange goes on along a chain before it replies with what is done (#64 R1).
+ * The MCP timeout (10 s on staging) answers Dify without stopping the work, so the chain
+ * starts a step only when it should end by `ms`, judged by the longest leg between two
+ * chain starts so far (a Fake leg runs nested inside the one before it); the Manager's next
+ * turn carries on. A picture's Generate is never skipped: its Prepare is already consumed.
+ */
+export const exchangeBudget = { ms: 7000 };
 /** D15: pictures discarded per booklet, after which it uses one check. */
 export const discardCap = 2;
 /** The item of a two-check review that checks the picture's request, or null (D5). */
@@ -399,6 +407,7 @@ export function bookletExchangeToolV2(deps: {
     context: ToolContext,
     depth = 0,
     prior: Stored["outcomes"] = [],
+    began = performance.now(),
   ): Promise<{
     reply: ExchangeReply;
     images: { data: Uint8Array; mimeType: string }[];
@@ -651,7 +660,13 @@ export function bookletExchangeToolV2(deps: {
               secret,
               context,
               later,
-              { prior, setting, askBytes: askBytes ?? 0, askContents },
+              {
+                prior,
+                setting,
+                askBytes: askBytes ?? 0,
+                askContents,
+                began,
+              },
             );
             // Records of the committed exchange, off the reply path (#64, checkpoint 7).
             for (const write of later) void write().catch(() => undefined);
@@ -673,6 +688,7 @@ export function bookletExchangeToolV2(deps: {
                 context,
                 depth + 1,
                 [...prior, ...stored.outcomes],
+                began,
               );
               // The reply lists both steps' outcomes; a resend replays both receipts.
               return {
@@ -726,6 +742,8 @@ export function bookletExchangeToolV2(deps: {
       setting: Promise<ManagerModel>;
       askBytes?: number;
       askContents?: number;
+      /** When the exchange began, for the chain's time budget. */
+      began?: number;
     } = { prior: [], setting: Promise.resolve("fast") },
   ): Promise<{ stored: Stored; production: Obj }> {
     const db = deps.getDb();
@@ -812,6 +830,13 @@ export function bookletExchangeToolV2(deps: {
         }
       };
       let steps = 0;
+      const began = sizing.began ?? performance.now();
+      /** The longest leg between two chain starts so far, as the estimate of the next one. */
+      let longest = 0;
+      let lastStart: number | null = null;
+      /** Past the budget, the chain starts no new step; what is done is replied. */
+      const overBudget = () =>
+        performance.now() - began + longest >= exchangeBudget.ms;
       /** Pictures this exchange discarded (D15), counted in its closing write. */
       let discarded = 0;
 
@@ -1604,6 +1629,28 @@ export function bookletExchangeToolV2(deps: {
         index: number,
       ) {
         if (refusal || reply.next !== decides) return;
+        const now = performance.now();
+        if (lastStart !== null) longest = Math.max(longest, now - lastStart);
+        lastStart = now;
+        if (child.operation !== "generate" && overBudget()) {
+          // Saved versions wait for the Manager, which asks for their review next turn;
+          // the outcome names every version this review and its queue would have covered.
+          const queued =
+            isObj(extra.review) && Array.isArray(extra.review.queue)
+              ? extra.review.queue
+                  .filter(isObj)
+                  .map((next) => String(next.artifactId))
+              : [];
+          outcomes.push({
+            action: "chain:" + child.service,
+            status: "skipped",
+            result: {
+              reason: "exchange time budget",
+              targetIds: [...targets, ...queued],
+            },
+          });
+          return;
+        }
         c.checkpoint = state;
         const step = guardMain(c, {
           action: String(child.service),
@@ -1964,12 +2011,23 @@ export function bookletExchangeToolV2(deps: {
       typeof production.sourceProductionId === "string"
         ? production.sourceProductionId
         : null;
+    // A refusal replaces the checkpoint's last result, which held the work the Manager
+    // was saving. The newest finished work stands in, so the Manager can correct the
+    // refused step and save it (stage 2a, 2026-12-16: a cast proposal was lost this way).
+    const afterRefusal = !work && last.refused === true;
     const [byId, latest, source, picture] = await Promise.all([
       currentRevisions(db, production),
-      work
+      work || afterRefusal
         ? db.collection<WorkV2>("bookletWork").findOne(
-            { ...owner, callId: work },
+            work
+              ? { ...owner, callId: work }
+              : {
+                  ...owner,
+                  status: "succeeded",
+                  resultPayload: { $exists: true },
+                },
             {
+              ...(work ? {} : { sort: { createdAt: -1 } }),
               projection: {
                 callId: 1,
                 service: 1,
