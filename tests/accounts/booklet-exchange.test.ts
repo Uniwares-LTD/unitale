@@ -928,6 +928,11 @@ test("booklet exchange", async (t) => {
               await storeUsageTotalsV2(db, stale, totals, new Date(0)),
               "none",
             );
+            // Two refreshes can read one version; the older one does not win.
+            assert.equal(
+              await storeUsageTotalsV2(db, row, totals, new Date(0)),
+              "none",
+            );
             await db
               .collection("bookletProductions")
               .updateOne(

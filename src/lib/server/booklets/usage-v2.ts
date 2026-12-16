@@ -631,8 +631,8 @@ type UsageTotals = Omit<NonNullable<ProductionV2["usage"]>, "readAt">;
 
 /**
  * Stores totals read at `readAt` from the records (D21): all of them if `production`'s
- * version is still current; otherwise only those no dispatch changes, and only over an
- * older read. Returns which write applied.
+ * version is still current; otherwise only those no dispatch changes. Either write
+ * applies only over an older read. Returns which write applied.
  */
 export async function storeUsageTotalsV2(
   db: Db,
@@ -642,8 +642,12 @@ export async function storeUsageTotalsV2(
 ): Promise<"all" | "records" | "none"> {
   const productions = db.collection<ProductionV2>("bookletProductions");
   const key = { _id: production._id, ownerId: production.ownerId };
+  // Neither write replaces totals from a newer read: two refreshes can see one version.
+  const older = {
+    $or: [{ usage: { $exists: false } }, { "usage.readAt": { $lt: readAt } }],
+  };
   const exact = await productions.updateOne(
-    { ...key, version: production.version },
+    { ...key, version: production.version, ...older },
     { $set: { usage: { ...totals, readAt } } },
   );
   if (exact.matchedCount) return "all";

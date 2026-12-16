@@ -940,7 +940,7 @@ exchange with three actions sends 16 commands instead of 30, and the story write
 review chain 48 instead of 72, before its reply. In the profile above, the 5-page compose
 sends 101 commands and the plain exchange 32. After the reply, off the call, the usage
 read below sends 7 more (the production, the Run's jobs, four aggregates and the
-version-guarded write), so the database still does that work once per exchange; the
+version-guarded write, plus a second write when a later exchange moved the version), so the database still does that work once per exchange; the
 Manager no longer waits for it. The exchange:
 
 - runs in a plain session transaction (`plainTransaction` in `session-db.ts`) with the
@@ -961,9 +961,10 @@ Manager no longer waits for it. The exchange:
   records after the reply, in commands tagged `booklet-usage-refresh`. The context still
   reads the work counts in one aggregate, because it shows open work. Settlement reads the
   records as before; `booklet-loop.test.ts` compares its figures for the Fake walk with
-  those recorded before the counters. The read is not awaited by the call; a lost
-  version race or a failed read leaves the stored totals stale until the next exchange's
-  read succeeds. The app runs as a long-lived Node process, so the read is not cut off after
+  those recorded before the counters. The read is not awaited by the call. When a later
+  exchange moved the version first, it still stores the totals no dispatch changes,
+  unless a newer read already did; a failed read leaves the totals stale until the next
+  exchange's read succeeds. The app runs as a long-lived Node process, so the read is not cut off after
   the response.
 
 **Budgets.** About 40 of the original 425 commands were writes the work needs. An exchange

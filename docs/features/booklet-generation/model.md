@@ -71,8 +71,9 @@ holds the totals an exchange checks its limits against: `textCalls`, `imageCalls
 null), `cost {subtotal, unknownRecords, otherCurrencyRecords}` (an exact decimal string
 in the snapshot's currency) and `readAt`. A dispatch adds its call to the call counts in the
 same production write; after each exchange's reply every total is read again exactly from
-`bookletWork`, `aiUsage`, `runEvents` and `aiJobs` and stored, without moving
-`version` and only if `version` is unchanged. A running production without `usage` is
+`bookletWork`, `aiUsage`, `runEvents` and `aiJobs` and stored over an older `readAt`,
+without moving `version`: all of them if `version` is unchanged, otherwise all but the
+call counts. A running production without `usage` is
 aggregated as before until that first read fills it. The dispatch check uses the exact
 text and image call counts and the stored cost, step and elapsed totals, which can lag by
 the calls whose records arrive after the last read, so a cost limit may be passed by that
