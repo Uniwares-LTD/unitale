@@ -46,6 +46,10 @@ export const productionV2Schema = productionDocumentSchema
     imageChecks: z.union([z.literal(1), z.literal(2)]).optional(),
     // D15: pictures discarded by a failed request check; missing means none.
     discardedImages: z.number().int().nonnegative().safe().optional(),
+    // Written by the next release (#64: D23 stop flag, D21 usage counters). Accepted
+    // and kept, never read here, so a rollback to this release can still read them.
+    stopRequested: z.unknown().optional(),
+    usage: z.unknown().optional(),
     checkpointVersion: z.number().int().nonnegative().safe(),
     checkpoint: z.json().nullable(),
   })
