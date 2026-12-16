@@ -539,8 +539,23 @@ test("booklet exchange", async (t) => {
             { _id: "ai-modes" as never },
             { $set: { text: "fake", image: "fake" } },
           );
+        // Reads that cannot change inside the exchange happen once per transaction (#64).
+        const reads: Record<string, number> = {};
+        const counted = (event: CommandStartedEvent) => {
+          if (event.commandName !== "find") return;
+          const filter = event.command.filter ?? {};
+          // The Manager Run check's job read; other checks read the job differently.
+          const name =
+            event.command.find === "aiJobs"
+              ? "consumption.workflowId" in filter
+                ? "aiJobs (Manager check)"
+                : "aiJobs (other)"
+              : String(event.command.find);
+          reads[name] = (reads[name] ?? 0) + 1;
+        };
         try {
           const fence = (await production()).fenceCounter;
+          client.on("commandStarted", counted);
           const reply = await exchange({
             fence,
             decision: {
@@ -570,13 +585,28 @@ test("booklet exchange", async (t) => {
               ],
             },
           });
+          client.off("commandStarted", counted);
           t.diagnostic(
             JSON.stringify(
               reply.outcomes.map((o: any) => o.action + ":" + o.status),
             ),
           );
+          t.diagnostic("reads: " + JSON.stringify(reads));
           assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
           assert.equal(reply.next, "decide");
+          // One read inside the transaction. The workflow is also read by the scope check,
+          // and the policy by the context read ahead of the transaction and after it.
+          for (const [name, most] of Object.entries({
+            consumptionOrders: 1,
+            consumptionWorkflows: 2,
+            "aiJobs (Manager check)": 1,
+            bookletWorkflowPolicies: 3,
+            bookletCallOrigins: 1,
+          }))
+            assert.ok(
+              (reads[name] ?? 0) <= most,
+              name + ": " + JSON.stringify(reads),
+            );
           assert.deepEqual(
             reply.outcomes.map((o: any) => o.action),
             [
@@ -614,6 +644,7 @@ test("booklet exchange", async (t) => {
           assert.ok(phases!.dbCommands > 10, String(phases!.dbCommands));
           assert.ok(phases!.dbMs > 0 && phases!.dbKiB > 0);
         } finally {
+          client.off("commandStarted", counted);
           await db
             .collection("bookletSettings")
             .updateOne(
