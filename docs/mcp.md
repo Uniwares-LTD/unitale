@@ -115,6 +115,12 @@ limited to just under 32 KiB because the response includes structured content an
 a JSON text fallback. Execution defaults to a 10-second timeout. Administrators can change these durable limits in Application settings; see [foundation configuration](features/booklet-foundation/services.md#mcp-configuration-and-extensions). Handlers must honor
 the supplied AbortSignal: the timeout ends the response but cannot preempt
 synchronous CPU loops or undo side effects in an uncooperative handler.
+A handler's work therefore has to fit the timeout by itself. Keep a tool call to
+authorization, the reads it needs and the writes it owns, and leave long chains to a
+later call or a background job. Most of a tool's time is usually database round trips,
+so count them as well as timing them. A per-call command, time and reply-size meter at
+the handler is the recommended instrument: Unitale's per-call meter is the reference
+implementation and a candidate for this foundation.
 
 Configuration is private and validated at startup and by `check:env`. There is no
 anonymous tool catalog, arbitrary filesystem access, arbitrary URL fetch, or raw
@@ -631,9 +637,10 @@ of the last saved one.
 `aiModeProtocol: 1`. Context then also returns `aiModes`. When a call must be simulated,
 dispatch saves and returns `{status:"succeeded",simulated:true,result}` instead of
 `dispatching`, and the caller must not run the specialist. A caller without the protocol
-is refused before anything is saved. Manager package 0.3.0 sends it; the Manager
-published in Dify does not until 0.3.0 is imported. Earlier app releases reject the field
-in both tools, so Manager 0.3.0 needs this app release or later.
+is refused before anything is saved. Manager package 0.3.0 (revision 29) sent it;
+package 0.4.0 (registered on staging as revision 31) calls `booklet_exchange_v2`,
+which sends it itself. Earlier Managers before revision 29 do not send it, and earlier
+app releases reject the field.
 `booklet_retain_original_v2` takes no `nativeFile` for a simulated output and draws a
 labelled placeholder. A simulated review uses
 `executionLocator:{simulatedCallId}`. Real calls keep their existing rules and responses.

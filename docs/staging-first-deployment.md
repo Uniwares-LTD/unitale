@@ -293,8 +293,82 @@ are not rehearsed:
    steps 3-4 of **Activating `execution_ready`** under Troubleshooting.
 3. Run Rollback, then check one Real/Real book.
 
+## Investigate staging with the Diagnostics API
+
+Start every staging investigation here, before asking for host access (#91). The
+[Diagnostics API](diagnostics-api.md) is read-only, needs no shell on srv1 and records
+each request. Ask the owner for a host session only for what it can't answer, and say
+which question is still open.
+
+**Access.** An administrator creates a [grant](diagnostics-api.md#grants) in
+**Administration → Application settings → Diagnostic access**, clicks the copy icon and
+saves the string to the access file. Don't paste it into an agent chat or commit it:
+
+```bash
+# macOS
+mkdir -p ~/.config/unitale/staging && (umask 077; pbpaste > ~/.config/unitale/staging/diagnostic-access.txt) && pbcopy < /dev/null
+```
+
+```powershell
+# Windows PowerShell
+$d = "$env:USERPROFILE\.config\unitale\staging"; New-Item -ItemType Directory -Force $d | Out-Null; Get-Clipboard | Set-Content "$d\diagnostic-access.txt"
+```
+
+The grant is permanent and reads everything, so revoke it in the same card when the
+work no longer needs it. An agent that finds the file missing, or gets a 401, asks the
+owner to save a new grant. It never asks for the credential itself.
+
+**Requests.** Run the [helper](diagnostics-api.md#requests) from the repository root; it
+reads the access file by itself:
+
+```bash
+npm run diagnostics -- reports.search '{"kind":"runtime","event":"mcp-tool"}'
+```
+
+| Question                                                       | Capability and payload                                                                                                                     |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Which inputs does each capability take?                        | `capabilities.list`                                                                                                                        |
+| Is the web process deployed and can it reach its dependencies? | `runtime.status`                                                                                                                           |
+| Are the workers alive, and which kinds are missing?            | `workers.status`                                                                                                                           |
+| What happened to this Run and its attempts?                    | `run.diagnose` or `run.get` with `{"id":"RUN_ID"}`                                                                                         |
+| How long did each stage of a Run take?                         | `run.events` with `{"id":"RUN_ID","type":"stage"}`                                                                                         |
+| How fast were booklet rounds over a period?                    | `responsiveness.report` with `{"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}` (at most 31 days)                                                   |
+| How long did MCP tool calls take on a day?                     | `reports.search` with `{"kind":"runtime","event":"mcp-tool","from":"YYYY-MM-DD","to":"YYYY-MM-DD"}`                                        |
+| Which errors did the app log on a day? (`"warn"` for warnings) | `reports.search` with `{"kind":"runtime","severity":"error","from":"YYYY-MM-DD","to":"YYYY-MM-DD"}`                                        |
+| Which app record belongs to a failed or timed-out call?        | `reports.search` with `{"kind":"runtime","requestId":"REQUEST_ID"}`                                                                        |
+| Which app records and Run belong to a Dify run ID?             | `reports.search` with `{"kind":"runtime","runId":"DIFY_RUN_ID"}`, then `run.diagnose` with the `ai-stream-attempt` record's `stream.jobId` |
+| Which records belong to one Run attempt or booklet?            | `reports.search` with `{"kind":"runtime","attemptId":"ATTEMPT_ID"}` or `"productionId"`                                                    |
+
+`REQUEST_ID` is the value Dify shows as "Request ID: …" only when a tool call fails or
+times out; successful calls (including slow calls that finish before the timeout) do not
+include it. The MCP handler stores that ID on the call's `mcp-tool` record. For a slow
+call that succeeded, search `reports.search` by `{"kind":"runtime","event":"mcp-tool"}`
+with a `from`/`to` time window or `runId`. That record also returns `toolName`,
+`outcome`, `durationMs`, `phases` (including `accountCheck`, `scopeRead` and exchange
+step timers), `dbCommands`, `dbMs` and `dbKiB`, with a follow-up `late` record if a
+timed-out call finishes later; read
+[how to interpret the phases](mcp.md#operations-verification-and-troubleshooting) to see
+where a slow or timed-out call spent its time. The surrounding `mcp-request` record has
+its own ID; find it by event and day. Runtime records are kept for 30 days. Search pages
+hold 25 records; pass the returned cursor to read the next page.
+
+`run.diagnose` and `run.get` show the attempt's status, failure and `failureDetail.reason`
+when a worker attempt failed (#64), its Dify IDs and dispatch state
+(`dispatch.providerRunId` is the Dify run ID), and, when the Run uses private context,
+the recorded reason beside today's web and worker checks. `run.search` has no Dify run ID
+filter, so go from the Dify ID through `reports.search`. Each `ai-stream-attempt` record
+times one Dify stream: `firstEventMs`, `maxNodeLagMs`, `durationMs` and `observeMs`.
+
+The API can't show the Dify side: no Manager logs or workflow runs. It also has no
+timings for external calls other than `accountCheck` and `ai-stream-attempt`, no
+database query plans, and no failure category field (#91); older failed Runs before
+`failureDetail.reason` also have no recorded reason. Those questions may still need the
+owner.
+
 ## Troubleshooting
 
+- **Any unexplained staging failure or slow call:** first
+  [investigate with the Diagnostics API](#investigate-staging-with-the-diagnostics-api).
 - **First release stops at the data-operation report:** the controller must include
   [infrastructure#19](https://github.com/Uniwares-LTD/infrastructure/pull/19), which
   allows a project's first deployment without a current release. The owner installs
