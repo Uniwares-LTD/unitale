@@ -99,6 +99,44 @@ from item 9's text; D21's wording was amended to match on 2026-12-16:
 
 See the [history](responsiveness-history.md).
 
+**Measured after the release (`r2-after-1`, 2026-12-16).** Staging, Fake specialists.
+
+- **Exchanges:** 14, median 0.85 s and at most 2.1 s, against `r2-base-1`'s median 8.0 s
+  and 10.6 s. Median 37.5 database commands instead of 105. None timed out.
+- **A turn now:** the Manager's decision takes about 4.4 s and the exchange tool node
+  about 2.0 s, of which the app is 0.85 s; about 1.5 s more is Dify's own loop time.
+- **How the book ended:** it got further than `r2-base-1` (concept to the sample
+  specification), then paused because the Manager's sample-image `prepare` was refused
+  three times:
+  - it gave the style source an invented revision ID;
+  - its copy of the style content no longer matched the source.
+
+  The five stage 2a journeys also paused on Manager copy or correction errors. The page
+  showed the general failure message instead of the pause reason.
+
+### Next steps (proposed 2026-12-16, after `r2-after-1`)
+
+The app is now about 11 % of a turn. The remaining time is the Manager's decisions and
+Dify's overhead per tool node, and the books stop on what the Manager copies. The order
+below follows that.
+
+| Step           | Work                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Gate and measurement                                                                                                                |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Fix 1 (R3 fix) | **The app derives what the Manager cannot copy.** In `prepare`, the specification and style contents come from the cited source revisions; the Manager's copy is no longer required, and a copy that differs is replaced. A source whose `revisionId` is wrong is resolved by its `artifactId` and `contentHash`, which bind the content exactly. **A stop after three refusals** shows its reason on the page as a pause, not as the general failure. Tests in `booklet-exchange.test.ts` replay `r2-after-1`'s two refused requests. | 1 Fake journey (`r3-fix1-1`). It is expected to reach the sample image.                                                             |
+| R4 app part    | C1 excerpts and the C7 neutral audience, gated on a declared 0.5.0 context contract (being built on `task/64-r4-app`). A 0.4.0 call gets today's context. C1 needs Fix 1, because a Manager that sees excerpts cannot copy full contents.                                                                                                                                                                                                                                                                                              | Ships with Fix 1 or right after it. It has no effect until 0.5.0 is registered.                                                     |
+| R4 package     | Probes first: C2 (Start input over 4,000 characters) and C3 (an HTTP node instead of the exchange node, kept only if it saves at least 0.5 s). Then 0.5.0: read the full text only when judging content, item 7's node cuts, C7, and whichever of C2 and C3 passed. Prompt changes get a read-only review (N9).                                                                                                                                                                                                                        | Sync, publish and register on staging. 5 Fake journeys, the owner's mode switch, 1 real journey. Rollback: re-register revision 31. |
+| R3 rest        | Items 10 (read model) and 8's first part (F9). Deferred: about 0.3–0.5 s a turn against about 7.5 s. They are built only if, after R4, the app is still over 1 s median per exchange or a context still passes 24 KiB.                                                                                                                                                                                                                                                                                                                 | Decided from R4's measurement. If built, 1 real journey.                                                                            |
+| R5             | Acceptance as planned: up to 3 real journeys, the final integrated review and the report with C4.                                                                                                                                                                                                                                                                                                                                                                                                                                      | Final acceptance by the owner.                                                                                                      |
+
+Follow-ups outside the steps:
+
+- **The proposed `aiJobs` index:** needs approval.
+- **After a rollback:** a suspension made while the previous release is live sets no
+  `stopRequested`, so before rolling forward the agent re-applies the flag to in-progress
+  productions of suspended accounts. This is needed only if a rollback happens.
+- **A redundant read:** a woken copy dropped because a read started after its poll causes
+  one more read. This is bounded and left as is.
+
 A fault found on staging is fixed on the same branch as a fix PR, reviewed like a
 checkpoint, merged and released. At most two fixes per checkpoint; a third is a halt.
 **Mode switches.** No administrator sign-in file exists (O2), so the owner switches the AI

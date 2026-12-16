@@ -299,3 +299,14 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   - D21: the production's `usage` counters replace the cost, bounds and usage aggregates
     in the exchange's checks, refreshed exactly after each reply. The Fake walk's
     settlement figures equal those recorded before the change.
+- **R2 and R3 part released (2026-12-16):**
+  - **Releases:** PR #174 (main reads the new production fields, for rollback) went out
+    as `787bb5e`, run 49817644262. PR #176 merged as `d4ea84b`, promotion #177 as
+    `288c9e5`, run 49828722027.
+  - **`r2-after-1` (Fake):**
+    - 14 exchanges, median 0.85 s and at most 2.1 s (was 8.0 s and 10.6 s); median 37.5
+      database commands (was 105); no timeout.
+    - The book paused after the sample specification, when the Manager's image
+      `prepare` was refused three times: an invented style `revisionId`, then a style copy
+      that no longer matched its source.
+    - Next steps are in the [plan](responsiveness-plan.md#next-steps-proposed-2026-12-16-after-r2-after-1).
