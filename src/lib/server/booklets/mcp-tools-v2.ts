@@ -48,7 +48,7 @@ import {
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
-import { exchangeRead, exchangeSession } from "./session-db";
+import { exchangeRead, exchangeSession, readImmutable } from "./session-db";
 import {
   asksTwoChecks,
   bookletExchangeToolV2,
@@ -170,15 +170,20 @@ export function createBookletMcpToolsV2(
       throw bookletMissing();
     const production = await c.owned(job.run.target.id, session, 2);
     const order = await c.entitled(production, session);
-    const flow = await db.collection("consumptionWorkflows").findOne(
-      {
-        _id: order.activeWorkflow as never,
-        uid: actor.uid,
-        orderId: production.orderId,
-        state: "active",
-        jobId: job._id,
-      },
-      { session },
+    const flowFilter = {
+      _id: order.activeWorkflow as never,
+      uid: actor.uid,
+      orderId: production.orderId,
+      state: "active",
+      jobId: job._id,
+    };
+    // Same key as the dispatch check (repository-v2), so the exchange reads it once.
+    const flow = await exchangeRead(
+      db,
+      "consumptionWorkflows",
+      JSON.stringify(flowFilter),
+      () =>
+        db.collection("consumptionWorkflows").findOne(flowFilter, { session }),
     );
     if (
       !flow ||
@@ -1228,16 +1233,14 @@ export function createBookletMcpToolsV2(
           assessment: request.assessment,
           evidenceIds: work.evidenceIds,
         });
-        const recorded = await s.db
-          .collection<AssessmentV2>("bookletAssessments")
-          .findOne(
-            {
-              _id: receipt.assessmentId!,
-              ownerId: s.actor.uid,
-              productionId: s.production._id,
-            },
-            { projection: { complete: 1 } },
-          );
+        const found = await readImmutable<AssessmentV2>(
+          s.db,
+          "bookletAssessments",
+          s.actor.uid,
+          receipt.assessmentId!,
+        );
+        const recorded =
+          found?.productionId === s.production._id ? found : null;
         if (!recorded) throw bookletMissing();
         return {
           assessmentId: receipt.assessmentId,

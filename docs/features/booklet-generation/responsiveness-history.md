@@ -252,3 +252,11 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   - The owner made the database-call reduction R2's first work and asked for the rules
     to be recorded in the Handbook, Unibase and this repository. See
     [MCP: database cost](../../mcp.md#database-cost).
+- **F11 database-call reduction (2026-12-16):** three parallel agents and a second pass cut
+  the 5-page compose from 425 to 142 commands, and its reply bytes from 1.6 MB to 0.15 MB.
+  - Per-transaction read memo, by-id reads of insert-only revisions and assessments, a
+    process cache of checked policy suites, work-read caching, one production write at
+    close, and costs and bounds computed once.
+  - The remaining repeats are the snapshot re-reads inside the transaction and the usage
+    reads after the exchange's own writes. Ceilings in `booklet-exchange.test.ts` guard
+    the result.

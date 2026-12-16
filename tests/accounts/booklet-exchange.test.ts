@@ -627,11 +627,17 @@ test("booklet exchange", async (t) => {
           t.diagnostic("reads: " + JSON.stringify(reads));
           assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
           assert.equal(reply.next, "decide");
-          // One read inside the transaction. The workflow is also read by the scope check,
-          // and the policy by the context read ahead of the transaction and after it.
+          // One read inside the transaction; the scope check and the dispatch share the
+          // workflow read. The policy is also read by the context ahead of the
+          // transaction and after it. Revisions and assessments never change once
+          // inserted, so each is read by id once, and one just inserted not at all: the
+          // rest are the context reads before and after, the save's prior-ordinal and
+          // retry reads, and the acceptance's search for a passing review.
           for (const [name, most] of Object.entries({
             consumptionOrders: 1,
-            consumptionWorkflows: 2,
+            consumptionWorkflows: 1,
+            bookletRevisions: 6,
+            bookletAssessments: 3,
             "aiJobs (Manager check)": 1,
             bookletWorkflowPolicies: 3,
             bookletCallOrigins: 1,

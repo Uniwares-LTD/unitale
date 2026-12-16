@@ -8,14 +8,14 @@ import { refusalReason } from "../mcp/refusal";
 import { fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict } from "./context";
 import { bookletRepositoryV2 } from "./repository-v2";
-import { exchangeProduction, sessionDb } from "./session-db";
+import { exchangeProduction, readImmutable, sessionDb } from "./session-db";
 import { readBookletDocumentV2 } from "./read-v2";
 import { bookletMedia } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
 import { id } from "./documents";
-import type { WorkV2 } from "./documents-v2";
+import type { AssessmentV2, WorkV2 } from "./documents-v2";
 import {
   GuardInvalid,
   carriedDecision,
@@ -1612,12 +1612,12 @@ export function bookletExchangeToolV2(deps: {
             status: "ok",
             result: recorded as never,
           });
-          const assessment = await bound
-            .collection("bookletAssessments")
-            .findOne(
-              { _id: recorded.assessmentId as never },
-              { projection: { "assessment.disposition": 1, complete: 1 } },
-            );
+          const assessment = await readImmutable<AssessmentV2>(
+            bound,
+            "bookletAssessments",
+            actor.uid,
+            recorded.assessmentId as string,
+          );
           if (
             assessment?.assessment?.disposition !== "pass" ||
             assessment.complete !== true

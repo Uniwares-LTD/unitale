@@ -270,3 +270,35 @@ export function rememberExchangeRead(db: Db, group: string | null, key: string, 
   reads.set(group, entries);
   entries.set(key, Promise.resolve(copy(value)));
 }
+
+type Immutable = { _id: string; ownerId: string };
+const immutableKey = (collection: string, ownerId: string, id: string) =>
+  collection + " id " + JSON.stringify([ownerId, id]);
+
+/**
+ * Read one owned revision or assessment by id. Both collections are insert-only, so a
+ * found row holds for the whole exchange transaction attempt (#64): later reads by id,
+ * whatever their other filter fields, are served from the attempt's memo. Callers check
+ * production, hash and other fields on the row. A miss is read again: the exchange may
+ * insert the row later, and `rememberImmutable` records it when it does.
+ */
+export function readImmutable<T extends Immutable>(
+  db: Db,
+  collection: "bookletRevisions" | "bookletAssessments",
+  ownerId: string,
+  id: string,
+  session?: ClientSession,
+): Promise<T | null> {
+  return exchangeRead(db, null, immutableKey(collection, ownerId, id),
+    () => db.collection<T>(collection).findOne({ _id: id, ownerId } as never, { session }) as Promise<T | null>,
+    (found) => found !== null);
+}
+
+/** Record a revision or assessment this exchange has just inserted. */
+export function rememberImmutable(
+  db: Db,
+  collection: "bookletRevisions" | "bookletAssessments",
+  row: Immutable,
+) {
+  rememberExchangeRead(db, null, immutableKey(collection, row.ownerId, row._id), row);
+}

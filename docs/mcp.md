@@ -913,6 +913,25 @@ earlier query with the same result. The main sources were:
 
 On staging an exchange with one chain step sent 105–166 commands and took 8–10 s.
 
+**After the reduction (#64 R2, local).** The same compose sends 142 commands and 0.15 MB
+of replies instead of 1.6 MB; a plain exchange sends 45. The exchange now:
+
+- remembers reads per transaction attempt (`exchangeRead` in `session-db.ts`): orders,
+  jobs, workflows, the active Manager, call origins, settings and the policy are read
+  once, and a write through the exchange drops what it remembered for that collection;
+- reads revisions and assessments by id once (`readImmutable`), because neither changes
+  once inserted, and serves rows it has just inserted without reading them back;
+- keeps a process cache of checked policy suites, keyed by database and policy, so a
+  hit reads the policy without its Manager graph and compares id and fingerprint;
+- caches work-row reads until a write changes them, stages production saves and writes
+  the production once at close;
+- computes Run costs and bounds once per session-bound database.
+
+The remaining repeats are deliberate. The context read before the transaction and the
+facts after commit run outside it, so the transaction reads its records again under its
+own snapshot. Work usage and the review's attempt count are read at each paid dispatch,
+because the exchange's own writes change them.
+
 **Budgets.** About 40 of those 425 commands are writes the work needs. An exchange reads
 each record at most once per transaction, and writes the production once at close unless
 a guard needs an intermediate write. A review step aims at about 15 commands, and a

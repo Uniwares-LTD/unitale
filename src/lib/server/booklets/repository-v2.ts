@@ -58,7 +58,7 @@ import {
   simulatedEvidenceId,
 } from "./call-origins";
 import { fakeResult } from "./fake-results";
-import { exchangeProduction, exchangeRead, exchangeSession } from "./session-db";
+import { exchangeProduction, exchangeRead, exchangeSession, readImmutable, rememberImmutable } from "./session-db";
 
 type CreateInput = Parameters<
   ReturnType<typeof bookletRepository>["createProduction"]
@@ -171,9 +171,9 @@ export function bookletRepositoryV2(
     for (const evidenceId of evidenceIds) {
       const observed = await work.findOne({ ownerId: actor.uid, productionId: p._id,
         evidenceIds: evidenceId }, { session, projection: { _id: 1 } });
-      const assessment = observed ? null : await assessments.findOne({ _id: evidenceId,
-        ownerId: actor.uid, productionId: p._id }, { session, projection: { _id: 1 } });
-      if (!observed && !assessment)
+      const assessment = observed ? null :
+        await readImmutable<AssessmentV2>(db, "bookletAssessments", actor.uid, evidenceId, session);
+      if (!observed && assessment?.productionId !== p._id)
         throw bookletConflict("Evidence does not belong to this production.");
     }
   }
@@ -882,17 +882,14 @@ export function bookletRepositoryV2(
           if (value.targetIds.some((target) => !targets.has(target)))
             throw bookletConflict("Work target is not registered.");
           for (const source of value.sources) {
-            const row = await revisions.findOne(
-              {
-                ownerId: actor.uid,
-                productionId: p._id,
-                _id: source.revisionId,
-                artifactId: source.artifactId,
-                contentHash: source.contentHash,
-              },
-              { session },
-            );
-            if (!row) throw bookletConflict("Work source identity mismatch.");
+            const row = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, source.revisionId, session);
+            if (
+              !row ||
+              row.productionId !== p._id ||
+              row.artifactId !== source.artifactId ||
+              row.contentHash !== source.contentHash
+            )
+              throw bookletConflict("Work source identity mismatch.");
           }
           const previousRaw = await work
             .find(
@@ -1436,6 +1433,7 @@ export function bookletRepositoryV2(
           });
           boundState(row);
           await assessments.insertOne(row, { session });
+          rememberImmutable(db, "bookletAssessments", row);
           return { assessmentId: row._id };
         },
       );
@@ -1517,15 +1515,9 @@ export function bookletRepositoryV2(
         "recordAcceptance",
         value,
         async (p, session) => {
-          const revision = await revisions.findOne(
-            {
-              ownerId: actor.uid,
-              productionId: p._id,
-              _id: value.revisionId,
-              contentHash: value.contentHash,
-            },
-            { session },
-          );
+          const found = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, value.revisionId, session);
+          const revision =
+            found?.productionId === p._id && found.contentHash === value.contentHash ? found : null;
           const subject = p.subjects.find((s) => s.id === revision?.subjectId);
           const artifact = subject?.artifacts.find(
             (a) => a.id === revision?.artifactId,
@@ -2071,16 +2063,10 @@ export function bookletRepositoryV2(
           )
             throw bookletConflict("Duplicate source or asset identity.");
           for (const source of sources) {
-            const row = await revisions.findOne(
-              {
-                _id: source.revisionId,
-                ownerId: actor.uid,
-                productionId: p._id,
-              },
-              { session },
-            );
+            const row = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, source.revisionId, session);
             if (
               !row ||
+              row.productionId !== p._id ||
               row.artifactId !== source.artifactId ||
               row.contentHash !== source.contentHash
             )
@@ -2159,6 +2145,7 @@ export function bookletRepositoryV2(
           if (BSON.calculateObjectSize(row) > 4 * 1024 * 1024)
             throw bookletConflict("Revision exceeds its storage limit.");
           await revisions.insertOne(row, { session });
+          rememberImmutable(db, "bookletRevisions", row);
           for (const asset of value.assets)
             await db
               .collection<BookletAsset>("bookletAssets")
