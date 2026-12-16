@@ -259,6 +259,8 @@ export async function authorizedRun(
   operation: string,
   session?: ClientSession,
   authorize = authorizeWorkerAccount,
+  /** False for a tool that reads its own stop flag instead (D23, booklet exchange). */
+  checkAccess = true,
 ) {
   const capability = /^[A-Za-z0-9_-]{43}$/.test(token)
     ? await db.collection<Capability>("runCapabilities").findOne(
@@ -289,10 +291,11 @@ export async function authorizedRun(
     !(await authorize(job.uid, job.authTime, {
       maxAgeMs: accountCheckTtlMs,
     })) ||
-    !accessPermitsSession(
-      await accountAccess(db, job.uid, session),
-      job.authTime,
-    )
+    (checkAccess &&
+      !accessPermitsSession(
+        await accountAccess(db, job.uid, session),
+        job.authTime,
+      ))
   )
     throw new AppError(
       "RUN_ACCESS_DENIED",

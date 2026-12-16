@@ -3,13 +3,18 @@ import { z, ZodError } from "zod";
 import type { ClientSession, Db } from "mongodb";
 import { AppError } from "../../auth-policy";
 import type { AiJob } from "../ai/jobs";
-import { accessPermitsSession, type AccountAccess } from "../store/access";
 import type { RegisteredTool, ToolContext } from "../mcp/tools";
 import { refusalReason } from "../mcp/refusal";
 import { fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict } from "./context";
 import { bookletRepositoryV2 } from "./repository-v2";
-import { exchangeProduction, readImmutable, sessionDb } from "./session-db";
+import {
+  exchangeCallDb,
+  exchangeProduction,
+  plainTransaction,
+  readImmutable,
+  sessionDb,
+} from "./session-db";
 import { readBookletDocumentV2 } from "./read-v2";
 import { bookletMedia } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
@@ -331,6 +336,7 @@ export function bookletExchangeToolV2(deps: {
     permission: "extension:booklets:write",
     write: true,
     runContext: true,
+    stopFlag: true,
     input: deps.input,
     output: exchangeReply,
     images: (result) => images.get(result) ?? [],
@@ -478,7 +484,8 @@ export function bookletExchangeToolV2(deps: {
           refusalReason(actions.error, raw) +
           "). Send the actions again as that list.";
     }
-    const db = deps.getDb();
+    // Marked, so work for this call outside its transaction skips the wallet (D23).
+    const db = exchangeCallDb(deps.getDb());
     // Read beside the rest; only the reply needs it.
     const setting = readManagerModel(db);
     setting.catch(() => undefined);
@@ -758,7 +765,7 @@ export function bookletExchangeToolV2(deps: {
       began?: number;
     } = { prior: [], setting: Promise.resolve("fast") },
   ): Promise<{ stored: Stored; production: Obj }> {
-    const db = deps.getDb();
+    const db = exchangeCallDb(deps.getDb());
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     // Step timers (#64 R2): where an exchange's time goes on staging.
     const timed = async <T>(
@@ -772,23 +779,14 @@ export function bookletExchangeToolV2(deps: {
         context.phase?.(name, performance.now() - started);
       }
     };
-    return exchangeTransaction(db, async (session) => {
+    // The exchange's one transaction is not the wallet's: no exchange action moves
+    // credits (#64 R2, item 3a). The next real wallet operation still runs the
+    // first-use upserts, the expired hold and lot sweep and the wallet write-back.
+    return plainTransaction(db, async (session) => {
       context.phase?.("transactions", 1);
       later.length = 0;
       // Built inside each attempt, so a retried attempt remembers nothing.
       const bound = sessionDb(db, session);
-      // A suspension racing this exchange conflicts on the access document and retries
-      // with fresh authorization, as the wallet transaction this replaced did.
-      const access = await bound
-        .collection<AccountAccess>("accountAccess")
-        .findOneAndUpdate(
-          { _id: actor.uid },
-          { $inc: { revision: 1 } },
-          { returnDocument: "after" },
-        );
-      // No access document means the default, active access (store/access.ts).
-      if (access && !accessPermitsSession(access, actor.authTime))
-        throw new AppError("FORBIDDEN", "This wallet is not accessible.", 403);
       const s = await deps.readScope(
         bound,
         authorized,
@@ -822,6 +820,23 @@ export function bookletExchangeToolV2(deps: {
           production: exchangeProduction(bound).get(p._id) ?? s.production,
         };
       };
+      // D23 (#64 R3): no turn checks the account. A suspension or a cancellation sets
+      // this flag on the production in its own transaction; one racing this exchange
+      // conflicts on the production write and the retry reads it here. Checked before
+      // a resend's stored reply, so a stopped Run takes no further step.
+      if (p.stopRequested)
+        return done(
+          stored(
+            pauseReply(
+              p.stopRequested.reason === "account"
+                ? "This account can't continue the booklet right now."
+                : "This booklet was stopped. Continue the booklet to carry on.",
+              "stop_requested",
+              p.version,
+              p.fenceCounter,
+            ),
+          ),
+        );
       if (prior) {
         if (prior.inputHash === inputHash) return done(prior.result);
         return done(
@@ -1847,31 +1862,6 @@ export function bookletExchangeToolV2(deps: {
     });
   }
 
-  /**
-   * The exchange's one transaction (#64 R2, item 3a). No exchange action moves credits,
-   * so it no longer runs inside the wallet transaction: the wallet and access upserts,
-   * the expired hold and lot sweep and the wallet write-back are left to the next real
-   * wallet operation, which still runs them. Same options as that transaction.
-   */
-  async function exchangeTransaction<T>(
-    db: Db,
-    effect: (session: ClientSession) => Promise<T>,
-  ): Promise<T> {
-    const session = db.client.startSession();
-    try {
-      let result!: T;
-      await session.withTransaction(
-        async () => {
-          result = await effect(session);
-        },
-        { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } },
-      );
-      return result;
-    } finally {
-      await session.endSession();
-    }
-  }
-
   /** The context a decision reads: the shared facts and the production's documents. */
   async function decisionContext(
     production: Obj,
@@ -1983,10 +1973,14 @@ export function bookletExchangeToolV2(deps: {
         child.references ?? [],
       );
       if (references.success && references.data.length) {
-        const media = bookletMedia(deps.getDb(), outside(production).actor, {
-          documentVersion: 2,
-          maxBytes: 8 * 1024 * 1024,
-        });
+        const media = bookletMedia(
+          exchangeCallDb(deps.getDb()),
+          outside(production).actor,
+          {
+            documentVersion: 2,
+            maxBytes: 8 * 1024 * 1024,
+          },
+        );
         for (const ref of references.data) {
           context.signal.throwIfAborted();
           const original = await media.read(

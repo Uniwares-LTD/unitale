@@ -172,6 +172,9 @@ export async function handleMcp(
                   String(parsed.runContext),
                   client.id,
                   tool.name,
+                  undefined,
+                  undefined,
+                  !tool.stopFlag,
                 ).finally(() => {
                   // Recorded when refused too; absent only while still running.
                   phases.authorize = performance.now() - authorizeStarted;

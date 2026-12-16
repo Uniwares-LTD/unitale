@@ -12,6 +12,7 @@ import {
 const bound = Symbol("booklet exchange session");
 const cached = Symbol("booklet exchange production");
 const memo = Symbol("booklet exchange reads");
+const call = Symbol("booklet exchange call");
 const writes = new Set(["insertOne", "insertMany", "updateOne", "updateMany", "replaceOne", "deleteOne",
   "deleteMany", "findOneAndUpdate", "findOneAndReplace", "findOneAndDelete", "bulkWrite"]);
 
@@ -182,6 +183,50 @@ export function sessionDb(db: Db, session: ClientSession): Db {
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
+}
+
+/**
+ * A view of `db` that marks work done for a booklet exchange call outside its one
+ * transaction: the picture retention before it, the early checks and the reply after
+ * it (#64 R3, D23). `bookletContext().transaction` runs those in a plain transaction
+ * instead of the wallet's: no turn reads or writes the account or the credits.
+ */
+export function exchangeCallDb(db: Db): Db {
+  return new Proxy(db, {
+    get(target, property, receiver) {
+      if (property === call) return true;
+      const value = Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+/** Whether `db` belongs to a booklet exchange call. */
+export function inExchangeCall(db: Db) {
+  return (db as Db & { [call]?: boolean })[call] === true;
+}
+
+/**
+ * A transaction with the wallet transaction's options (snapshot reads, majority
+ * writes, `withTransaction` retries) and none of its wallet work (#64 R2, item 3a).
+ */
+export async function plainTransaction<T>(
+  db: Db,
+  effect: (session: ClientSession) => Promise<T>,
+): Promise<T> {
+  const session = db.client.startSession();
+  try {
+    let result!: T;
+    await session.withTransaction(
+      async () => {
+        result = await effect(session);
+      },
+      { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } },
+    );
+    return result;
+  } finally {
+    await session.endSession();
+  }
 }
 
 /** The exchange session `db` is bound to, if any. */

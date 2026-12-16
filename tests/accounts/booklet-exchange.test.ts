@@ -25,8 +25,11 @@ import { bookletsServerExtension } from "../../src/project/booklets/server";
 import {
   createCreditIndexes,
   grantCredits,
+  readWallet,
+  reserveCredits,
 } from "../../src/lib/server/store/credits";
 import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
+import { changeAccess } from "../../src/lib/server/store/access";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
 import { checkBookletSteps } from "../../src/lib/server/booklets/step-limits";
 import { bootstrapSettings } from "../../src/lib/server/settings";
@@ -134,8 +137,28 @@ test("booklet exchange", async (t) => {
   };
   // Step 6: the largest reply, its context, and the JSON-string escaping the context adds.
   const sizes = { reply: 0, context: 0, escaped: 0 };
+  // The account and credit collections an exchange no longer touches (#64 R2, R3).
+  const walletAndAccess = [
+    "accountAccess",
+    "creditWallets",
+    "creditReservations",
+    "creditLots",
+  ];
+  // No exchange, pictures and their retention included, reads or writes the account
+  // or the credits (#64 R2 3a, R3 3b, D23).
+  const accountWork: string[] = [];
+  const watchAccount = (event: CommandStartedEvent) => {
+    const collection = event.command[event.commandName];
+    if (walletAndAccess.includes(collection))
+      accountWork.push(event.commandName + " " + collection);
+  };
   const exchange = async (request: unknown) => {
-    const result = await call("booklet_exchange_v2", request);
+    accountWork.length = 0;
+    client.on("commandStarted", watchAccount);
+    const result = await call("booklet_exchange_v2", request).finally(() =>
+      client.off("commandStarted", watchAccount),
+    );
+    assert.deepEqual(accountWork, [], "account or credit commands");
     assert.notEqual(result.isError, true, JSON.stringify(result));
     const context = Buffer.byteLength(result.structuredContent.context ?? "");
     sizes.reply = Math.max(
@@ -528,6 +551,12 @@ test("booklet exchange", async (t) => {
           commands.length + " commands: " + commands.join(", "),
         );
         assert.ok(median < 300, "median " + median);
+        assert.deepEqual(
+          commands.filter((command) =>
+            walletAndAccess.some((name) => command.endsWith(" " + name)),
+          ),
+          [],
+        );
       },
     );
     await t.test(
@@ -544,11 +573,19 @@ test("booklet exchange", async (t) => {
         const folds: string[] = [];
         // The chain's own writes and reads (#64): its saves write the production once,
         // at close, and a work row is read again only after a write changes it.
-        const counts = { commands: 0, productionWrites: 0, workReads: 0 };
+        const counts = {
+          commands: 0,
+          productionWrites: 0,
+          workReads: 0,
+          walletAndAccess: 0,
+        };
         // Reads that cannot change inside the exchange happen once per transaction (#64).
         const reads: Record<string, number> = {};
         const counted = (event: CommandStartedEvent) => {
           counts.commands++;
+          // No turn reads or writes the account or the credits (#64 R2 3a, R3 3b, D23).
+          if (walletAndAccess.includes(event.command[event.commandName]))
+            counts.walletAndAccess++;
           if (
             (event.commandName === "find" &&
               event.command.find === "aiJobs" &&
@@ -702,6 +739,7 @@ test("booklet exchange", async (t) => {
           // All commands for this exchange: 76 measured (#64 F11). Raising it needs a reason.
           assert.ok(counts.commands <= 80, "commands: " + counts.commands);
           assert.equal(counts.productionWrites, 1, "production writes");
+          assert.equal(counts.walletAndAccess, 0, "wallet and access commands");
           assert.ok(counts.workReads <= 11, "work reads: " + counts.workReads);
         } finally {
           client.off("commandStarted", counted);
@@ -4184,22 +4222,27 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
-      "a suspension racing an exchange conflicts, and the exchange writes nothing",
+      "an exchange leaves an expired hold alone; the next wallet operation releases it (#64 R2 3a)",
       async () => {
-        const fence = await fenceNow();
-        const session = client.startSession();
-        let pending: Promise<any> | undefined;
+        // A hold made a day ago has expired; no exchange action moves credits.
+        const { reservationId } = await reserveCredits(
+          db,
+          { uid: "owner", authTime: 1 },
+          "expired-hold",
+          5,
+          { now: new Date(Date.now() - 86400000) },
+        );
+        const hold = () =>
+          db
+            .collection("creditReservations")
+            .findOne({ _id: reservationId as never });
+        const wallet = () =>
+          db.collection("creditWallets").findOne({ _id: "owner" as never });
+        const before = await wallet();
+        assert.equal(before!.reserved, 5);
         try {
-          session.startTransaction();
-          await db
-            .collection("accountAccess")
-            .updateOne(
-              { _id: "owner" as never },
-              { $set: { status: "suspended" } },
-              { session },
-            );
-          pending = call("booklet_exchange_v2", {
-            fence,
+          const reply = await exchange({
+            fence: await fenceNow(),
             decision: {
               reason: "Index.",
               actions: [
@@ -4207,9 +4250,9 @@ test("booklet exchange", async (t) => {
                   action: "index",
                   subjects: [
                     {
-                      id: "raced",
+                      id: "hold-check",
                       kind: "character",
-                      label: "Raced",
+                      label: "Hold check",
                       pageRole: null,
                     },
                   ],
@@ -4218,17 +4261,73 @@ test("booklet exchange", async (t) => {
               ],
             },
           });
+          assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
+          // The exchange neither swept the hold nor wrote the wallet.
+          assert.equal((await hold())!.status, "active");
+          assert.deepEqual(await wallet(), before);
+          // The next real settlement still releases it.
+          const after = await readWallet(db, "owner");
+          assert.equal((await hold())!.status, "expired");
+          assert.equal(after.reserved, 0);
+        } finally {
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { subjects: p.subjects } },
+            );
+        }
+      },
+    );
+    const raced = {
+      reason: "Index.",
+      actions: [
+        {
+          action: "index",
+          subjects: [
+            { id: "raced", kind: "character", label: "Raced", pageRole: null },
+          ],
+          artifacts: [],
+        },
+      ],
+    };
+    const unflag = () =>
+      db
+        .collection("bookletProductions")
+        .updateOne(
+          { _id: "production" as never },
+          { $unset: { stopRequested: "" } },
+        );
+    await t.test(
+      "a suspension racing an exchange is caught by its retry, and the exchange writes nothing (D23)",
+      async () => {
+        const fence = await fenceNow();
+        const session = client.startSession();
+        let pending: Promise<any> | undefined;
+        try {
+          // What changeAccess does: the access change and the flag in one transaction.
+          session.startTransaction();
+          await db
+            .collection("accountAccess")
+            .updateOne(
+              { _id: "owner" as never },
+              { $set: { status: "suspended" } },
+              { session },
+            );
+          await bookletsServerExtension.accessRevoked!(db, "owner", session);
+          pending = call("booklet_exchange_v2", { fence, decision: raced });
           await new Promise((resolve) => setTimeout(resolve, 300));
           await session.commitTransaction();
           const result = await pending;
-          // The retried exchange sees the suspension: no valid Run, no write.
-          // Commitment 1: no MCP error once the Run is authorized; the access check refuses on retry.
+          // Commitment 1: no MCP error once the Run is authorized. The exchange
+          // conflicted on the production write; its retry read the flag and paused.
           assert.notEqual(result.isError, true, JSON.stringify(result));
           assert.equal(result.structuredContent.next, "pause");
-          assert.equal(result.structuredContent.code, "app_error");
+          assert.equal(result.structuredContent.code, "stop_requested");
           assert.equal(result.structuredContent.fence, fence);
           const after = await production();
           assert.equal(after.fenceCounter, fence);
+          assert.equal(after.stopRequested.reason, "account");
           assert.ok(
             !after.subjects.some((subject: any) => subject.id === "raced"),
           );
@@ -4241,6 +4340,88 @@ test("booklet exchange", async (t) => {
               { _id: "owner" as never },
               { $set: { status: "active" } },
             );
+          await unflag();
+        }
+      },
+    );
+    await t.test(
+      "a suspension and a Run cancellation flag the production; its next exchange pauses (D23)",
+      async () => {
+        const access = await db
+          .collection("accountAccess")
+          .findOne({ _id: "owner" as never });
+        await db.collection("accountAccess").insertOne({
+          _id: "admin" as never,
+          role: "admin",
+          status: "active",
+          notBefore: 0,
+          revision: 0,
+          updatedAt: new Date(),
+        });
+        try {
+          const before = await production();
+          await changeAccess(
+            db,
+            "admin",
+            "owner",
+            { role: "member", status: "suspended" },
+            "Fixture suspension.",
+          );
+          const flagged = await production();
+          assert.equal(flagged.stopRequested.reason, "account");
+          assert.equal(flagged.version, before.version + 1);
+          const paused = await exchange({
+            fence: flagged.fenceCounter,
+            decision: raced,
+          });
+          assert.equal(paused.next, "pause");
+          assert.equal(paused.code, "stop_requested");
+          assert.match(paused.reason, /account/);
+          // Reactivating the account does not clear the flag; Continue does.
+          await changeAccess(
+            db,
+            "admin",
+            "owner",
+            { role: "member", status: "active" },
+            "Fixture reactivation.",
+          );
+          assert.equal(
+            (await exchange({ fence: flagged.fenceCounter, decision: raced }))
+              .code,
+            "stop_requested",
+          );
+          await unflag();
+          // A cancelled Run flags its own production, in the cancel's transaction.
+          const job = (await db
+            .collection<AiJob>("aiJobs")
+            .findOne({ _id: "run" as never }))!;
+          const session = client.startSession();
+          try {
+            await session.withTransaction(() =>
+              bookletsServerExtension.runCancelled!(db, job, session),
+            );
+          } finally {
+            await session.endSession();
+          }
+          assert.equal((await production()).stopRequested.reason, "run");
+          const stopped = await exchange({
+            fence: (await production()).fenceCounter,
+            decision: raced,
+          });
+          assert.equal(stopped.code, "stop_requested");
+          assert.ok(
+            !(await production()).subjects.some(
+              (subject: any) => subject.id === "raced",
+            ),
+          );
+        } finally {
+          await unflag();
+          await db
+            .collection("accountAccess")
+            .replaceOne({ _id: "owner" as never }, access!);
+          await db
+            .collection("accountAccess")
+            .deleteOne({ _id: "admin" as never });
         }
       },
     );

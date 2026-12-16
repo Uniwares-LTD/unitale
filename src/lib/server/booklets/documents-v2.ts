@@ -46,6 +46,12 @@ export const productionV2Schema = productionDocumentSchema
     imageChecks: z.union([z.literal(1), z.literal(2)]).optional(),
     // D15: pictures discarded by a failed request check; missing means none.
     discardedImages: z.number().int().nonnegative().safe().optional(),
+    // D23: set by a suspension or a Run cancellation, in that change's own transaction.
+    // The next exchange reads it and ends the Run with a pause; start, Continue and a
+    // page edit clear it after their own account check. Missing means not flagged.
+    stopRequested: z
+      .strictObject({ at: z.date(), reason: z.enum(["account", "run"]) })
+      .optional(),
     checkpointVersion: z.number().int().nonnegative().safe(),
     checkpoint: z.json().nullable(),
   })

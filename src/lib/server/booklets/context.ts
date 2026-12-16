@@ -9,6 +9,8 @@ import {
   exchangeProduction,
   exchangeRead,
   exchangeSession,
+  inExchangeCall,
+  plainTransaction,
 } from "./session-db";
 import {
   bookDocumentSchema,
@@ -81,6 +83,8 @@ export function bookletContext(
     // which is not a wallet transaction (#64 R2, item 3a).
     const outer = exchangeSession(db);
     if (outer) return effect(outer);
+    // Outside that transaction but for the same call: no account or credit work (D23).
+    if (inExchangeCall(db)) return plainTransaction(db, effect);
     let result!: T;
     await readWallet(db, actor.uid, {
       actor,
