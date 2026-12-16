@@ -13,7 +13,10 @@ import { handleMcp } from "../../src/lib/server/mcp/handler";
 import { parseMcpConfig } from "../../src/lib/config/mcp";
 import { mcpLimitsSchema } from "../../src/lib/contracts/mcp-limits";
 import { bookletMcpToolsV2 } from "../../src/lib/server/booklets/mcp-tools-v2";
-import { exchangeResultWait } from "../../src/lib/server/booklets/exchange-v2";
+import {
+  exchangeBudget,
+  exchangeResultWait,
+} from "../../src/lib/server/booklets/exchange-v2";
 import { productionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { bookDocumentSchema } from "../../src/lib/server/booklets/documents";
@@ -593,6 +596,192 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
+      "past its time budget, the chain saves the result and leaves the review to the Manager (Fake)",
+      async () => {
+        await db
+          .collection("bookletSettings")
+          .updateOne(
+            { _id: "ai-modes" as never },
+            { $set: { text: "fake", image: "fake" } },
+          );
+        const budget = exchangeBudget.ms;
+        exchangeBudget.ms = 0;
+        try {
+          const fence = (await production()).fenceCounter;
+          const reply = await exchange({
+            fence,
+            decision: {
+              reason: "Write the story again.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [],
+                  artifacts: [
+                    {
+                      artifactId: "budget-story",
+                      subjectId: "book-subject",
+                      kind: "outline",
+                    },
+                  ],
+                },
+                {
+                  action: "service",
+                  final: true,
+                  contractVersion: 2,
+                  invocationId: "invocation-story-budget",
+                  callId: "call-story-budget",
+                  service: "story-planner",
+                  operation: "outline",
+                  intent: "create",
+                  items: [
+                    {
+                      itemId: "item-1",
+                      targetId: "book-subject",
+                      input: { instruction: "Write the story again." },
+                    },
+                  ],
+                  sources: [],
+                  references: [],
+                  constraints: {},
+                  registration: { targets: ["budget-story"] },
+                },
+              ],
+            },
+          });
+          assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
+          assert.equal(reply.next, "decide");
+          assert.deepEqual(
+            reply.outcomes.map((o: any) => o.action + ":" + o.status),
+            [
+              "index:ok",
+              "service:ok",
+              "chain:save_revision:ok",
+              "chain:quality-reviewer:skipped",
+            ],
+          );
+          assert.deepEqual(reply.outcomes[3].result, {
+            reason: "exchange time budget",
+            targetIds: ["budget-story"],
+          });
+          const story = (await production()).subjects
+            .flatMap((subject: any) => subject.artifacts)
+            .find((artifact: any) => artifact.id === "budget-story");
+          assert.ok(story.currentRevisionId);
+          assert.notEqual(story.acceptedRevisionId, story.currentRevisionId);
+          assert.equal(
+            await db.collection("bookletWork").countDocuments({
+              service: "quality-reviewer",
+              "reviewScope.targetIds": "budget-story",
+              "sources.revisionId": story.currentRevisionId,
+            }),
+            0,
+          );
+        } finally {
+          exchangeBudget.ms = budget;
+          await db
+            .collection("bookletSettings")
+            .updateOne(
+              { _id: "ai-modes" as never },
+              { $set: { text: "real", image: "real" } },
+            );
+        }
+      },
+    );
+    await t.test(
+      "a review skipped for time names every version its queue would have covered (Fake)",
+      async () => {
+        await db
+          .collection("bookletSettings")
+          .updateOne(
+            { _id: "ai-modes" as never },
+            { $set: { text: "fake", image: "fake" } },
+          );
+        const budget = exchangeBudget.ms;
+        exchangeBudget.ms = 0;
+        try {
+          const reply = await exchange({
+            fence: (await production()).fenceCounter,
+            decision: {
+              reason: "Cast the hero.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [
+                    {
+                      id: "budget-hero",
+                      kind: "character",
+                      label: "Hero",
+                      pageRole: null,
+                    },
+                  ],
+                  artifacts: [
+                    {
+                      artifactId: "budget-roster",
+                      subjectId: "book-subject",
+                      kind: "roster",
+                    },
+                    {
+                      artifactId: "budget-hero-text",
+                      subjectId: "budget-hero",
+                      kind: "description",
+                    },
+                  ],
+                },
+                {
+                  action: "service",
+                  final: true,
+                  contractVersion: 2,
+                  invocationId: "invocation-cast-budget",
+                  callId: "call-cast-budget",
+                  service: "story-planner",
+                  operation: "cast",
+                  intent: "create",
+                  items: [
+                    {
+                      itemId: "item-1",
+                      targetIds: ["budget-hero"],
+                      input: { instruction: "Cast the hero." },
+                    },
+                  ],
+                  sources: [],
+                  references: [],
+                  constraints: { maxCharacters: 4 },
+                  registration: {
+                    targets: ["budget-roster", "budget-hero-text"],
+                  },
+                },
+              ],
+            },
+          });
+          assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
+          assert.equal(reply.next, "decide");
+          const statuses = reply.outcomes.map(
+            (o: any) => o.action + ":" + o.status,
+          );
+          assert.deepEqual(statuses.slice(-1), [
+            "chain:quality-reviewer:skipped",
+          ]);
+          assert.equal(
+            statuses.filter((o: string) => o === "chain:save_revision:ok")
+              .length,
+            2,
+          );
+          assert.deepEqual([...reply.outcomes.at(-1).result.targetIds].sort(), [
+            "budget-hero-text",
+            "budget-roster",
+          ]);
+        } finally {
+          exchangeBudget.ms = budget;
+          await db
+            .collection("bookletSettings")
+            .updateOne(
+              { _id: "ai-modes" as never },
+              { $set: { text: "real", image: "real" } },
+            );
+        }
+      },
+    );
+    await t.test(
       "a real child result is saved, reviewed by a dispatched reviewer and accepted",
       async () => {
         // A fresh story: the Fake test above already wrote one for the same target.
@@ -945,12 +1134,8 @@ test("booklet exchange", async (t) => {
               {
                 action: "index",
                 subjects: [
-                  {
-                    id: "ordered-a",
-                    kind: "character",
-                    label: "Ordered A",
-                    pageRole: null,
-                  },
+                  // No pageRole: only a page has one (stage 2a, 2026-12-16).
+                  { id: "ordered-a", kind: "character", label: "Ordered A" },
                 ],
                 artifacts: [],
               },
@@ -983,6 +1168,11 @@ test("booklet exchange", async (t) => {
           brief(reply),
         );
         assert.equal(reply.refusal.action, "record_acceptance");
+        // The refusal replaced the checkpoint's last result; the newest finished work
+        // still reaches the Manager, so it can correct the step (stage 2a, 2026-12-16).
+        const latest = JSON.parse(reply.context).latest;
+        assert.equal(latest?.status, "succeeded", brief(reply));
+        assert.ok(latest.result, "the work's result is in the context");
         // A refused decision goes to the strong model once (commitment 6).
         assert.equal(reply.next, "decide-strong");
         assert.equal(reply.model, "strong");
