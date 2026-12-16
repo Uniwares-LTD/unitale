@@ -268,8 +268,8 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   still returns `{ stamp: null }`). The page applies it and repeats a read already in
   flight once (`wantRead`/`readEnded`). Tests: `booklet-exchange.test.ts` (signal after
   commit, none on rollback), `booklet-application.test.ts` (woken poll carries the
-  conversation), `booklet-delivery.test.ts` (repeat on a newer stamp). Browser check: a
-  Manager reply shows without a `section=conversation` request following the woken
+  conversation), `booklet-delivery.test.ts` (repeat on a newer stamp). Browser check, not run
+  yet and owed before the staging book: a Manager reply shows without a `section=conversation` request following the woken
   poll, and two quick changes leave the page on the later one.
 - **R2 items 5 and 13 (2026-12-16):** worker and app code only; the D23 parts of item 5
   (reusing the account check, the fenced job update) came with 3b.
