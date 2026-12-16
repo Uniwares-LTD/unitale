@@ -1,7 +1,7 @@
 import "server-only";
 import { mcpLimitsSchema, type McpLimits } from "../../contracts/mcp-limits";
 import { authorizedRun } from "../runs/capabilities";
-import { database } from "../mongo";
+import { database, dbMeter, type DbMeter } from "../mongo";
 import { signalBooklet } from "../booklets/signals";
 import { moduleEnabled, project } from "../../project";
 import { limitRequest, RateLimitError } from "../rate-limit";
@@ -138,52 +138,80 @@ export async function handleMcp(
         // The Run, production and turn this call served, for responsiveness rounds (#64).
         const noted: { runId?: string; productionId?: string; turn?: number } =
           {};
+        // The call's database work (#64 R2): round trips, their time and reply size.
+        const db: DbMeter = { commands: 0, ms: 0, bytes: 0 };
+        const withDb = (timings: Record<string, number>) => ({
+          ...timings,
+          dbCommands: db.commands,
+          dbMs: db.ms,
+          dbKiB: db.bytes / 1024,
+        });
+        const late = () =>
+          log({
+            event: "mcp-tool",
+            started: callStarted,
+            status: 504,
+            requestId: callId,
+            clientId: client.id,
+            toolName: tool.name,
+            outcome: "late",
+            phases: withDb(phases),
+            ...noted,
+          });
         try {
           if (!client.permissions.includes(tool.permission)) throw new Error();
+          const work = Promise.resolve().then(async () => {
+            // Scoped to this callback and what it awaits, not the rest of the request.
+            dbMeter.enterWith(db);
+            signal.throwIfAborted();
+            const parsed = tool.input.parse(input);
+            const authorizeStarted = performance.now();
+            const ownedRun = tool.runContext
+              ? await authorizedRun(
+                  database(),
+                  String(parsed.runContext),
+                  client.id,
+                  tool.name,
+                ).finally(() => {
+                  // Recorded when refused too; absent only while still running.
+                  phases.authorize = performance.now() - authorizeStarted;
+                })
+              : undefined;
+            if (ownedRun?.runId) noted.runId = ownedRun.runId;
+            signal.throwIfAborted();
+            const runStarted = performance.now();
+            const output = await tool.run(parsed, {
+              ownedRun,
+              limits,
+              clientId: client.id,
+              appName: options.appName,
+              requestId: callId,
+              signal,
+              phase: (name, ms) => {
+                phases[name] = (phases[name] ?? 0) + ms;
+              },
+              note: (fields) => {
+                if (fields.productionId)
+                  noted.productionId = fields.productionId;
+                if (fields.turn !== undefined) noted.turn = fields.turn;
+              },
+            });
+            phases.run = performance.now() - runStarted;
+            return output;
+          });
           const result = await Promise.race([
-            Promise.resolve().then(async () => {
-              signal.throwIfAborted();
-              const parsed = tool.input.parse(input);
-              const authorizeStarted = performance.now();
-              const ownedRun = tool.runContext
-                ? await authorizedRun(
-                    database(),
-                    String(parsed.runContext),
-                    client.id,
-                    tool.name,
-                  ).finally(() => {
-                    // Recorded when refused too; absent only while still running.
-                    phases.authorize = performance.now() - authorizeStarted;
-                  })
-                : undefined;
-              if (ownedRun?.runId) noted.runId = ownedRun.runId;
-              signal.throwIfAborted();
-              const runStarted = performance.now();
-              const output = await tool.run(parsed, {
-                ownedRun,
-                limits,
-                clientId: client.id,
-                appName: options.appName,
-                requestId: callId,
-                signal,
-                phase: (name, ms) => {
-                  phases[name] = (phases[name] ?? 0) + ms;
-                },
-                note: (fields) => {
-                  if (fields.productionId)
-                    noted.productionId = fields.productionId;
-                  if (fields.turn !== undefined) noted.turn = fields.turn;
-                },
-              });
-              phases.run = performance.now() - runStarted;
-              return output;
-            }),
+            work,
             new Promise<never>((_resolve, reject) => {
               timer = setTimeout(() => {
                 outcome = "timeout";
                 // Record what had finished when time ran out, not what aborting let finish.
-                phasesAtTimeout = { ...phases };
+                phasesAtTimeout = withDb(phases);
                 controller.abort();
+                // The work goes on past the answer: its full timings follow as "late" (#64 R2).
+                void work.then(
+                  () => late(),
+                  () => late(),
+                );
                 reject(new Error());
               }, options.timeoutMs ?? limits.timeoutMs);
             }),
@@ -256,7 +284,7 @@ export async function handleMcp(
             clientId: client.id,
             toolName: tool.name,
             outcome,
-            phases: phasesAtTimeout ?? phases,
+            phases: phasesAtTimeout ?? withDb(phases),
             ...noted,
           });
         }

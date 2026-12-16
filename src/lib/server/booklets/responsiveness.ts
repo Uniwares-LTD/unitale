@@ -218,6 +218,8 @@ export async function buildRoundSummary(
         {
           productionId: round.productionId,
           event: "mcp-tool",
+          // A timed-out call's "late" record repeats it with its full timings (#64 R2).
+          outcome: { $ne: "late" },
           timestamp: window,
         },
         {
