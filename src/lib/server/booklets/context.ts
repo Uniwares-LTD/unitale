@@ -78,7 +78,7 @@ export function bookletContext(
     effect: (session: ClientSession) => Promise<T>,
   ): Promise<T> {
     // Inside a booklet exchange the effect joins the exchange's one transaction,
-    // which has already written the access document and the wallet (#64).
+    // which is not a wallet transaction (#64 R2, item 3a).
     const outer = exchangeSession(db);
     if (outer) return effect(outer);
     let result!: T;

@@ -159,18 +159,30 @@ export function createBookletMcpToolsV2(
   ): Promise<Scope> {
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     const c = bookletContext(db, actor);
-    // Re-read the native parent and prepaid binding with the owned production.
-    const job = await db.collection<AiJob>("aiJobs").findOne(
-      {
-        _id: authorized._id,
-        uid: actor.uid,
-        cancelRequested: false,
-        status: { $in: [...liveManagerStatuses] },
-        "run.target.adapter": "booklet",
-        "run.target.version": "2",
-      },
-      { session },
-    );
+    // Re-read the native parent and prepaid binding with the owned production. The
+    // exchange checks the job the handler has just read instead (#64 R2, item 3a): a
+    // cancellation sets the production's stop flag, which the exchange reads (D23).
+    const job = exchangeSession(db)
+      ? authorized.uid === actor.uid &&
+        !authorized.cancelRequested &&
+        (liveManagerStatuses as readonly string[]).includes(
+          authorized.status,
+        ) &&
+        authorized.run?.target?.adapter === "booklet" &&
+        authorized.run.target.version === "2"
+        ? authorized
+        : null
+      : await db.collection<AiJob>("aiJobs").findOne(
+          {
+            _id: authorized._id,
+            uid: actor.uid,
+            cancelRequested: false,
+            status: { $in: [...liveManagerStatuses] },
+            "run.target.adapter": "booklet",
+            "run.target.version": "2",
+          },
+          { session },
+        );
     if (!job || !isLiveManagerJob(job) || !job.run?.target || job.run.answerer)
       throw bookletMissing();
     const production = await c.owned(job.run.target.id, session, 2);
@@ -436,17 +448,20 @@ export function createBookletMcpToolsV2(
           ),
         );
         const [revisions, work, assessments] = await Promise.all([
-          s.db
-            .collection("bookletRevisions")
-            .find(
-              { ...owned, _id: { $in: currentIds as never[] } },
-              {
-                projection: { _id: 1, artifactId: 1, contentHash: 1 },
-              },
-            )
-            .sort({ _id: 1 })
-            .limit(17)
-            .toArray(),
+          // No artifact has a revision yet: nothing to read (#64 R2, item 3a).
+          currentIds.length === 0
+            ? []
+            : s.db
+                .collection("bookletRevisions")
+                .find(
+                  { ...owned, _id: { $in: currentIds as never[] } },
+                  {
+                    projection: { _id: 1, artifactId: 1, contentHash: 1 },
+                  },
+                )
+                .sort({ _id: 1 })
+                .limit(17)
+                .toArray(),
           s.db
             .collection<WorkV2 & { resultAvailable: boolean }>("bookletWork")
             // The Manager's own reasoning rows would crowd specialist work out of

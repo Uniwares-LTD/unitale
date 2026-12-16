@@ -3,6 +3,7 @@ import { z, ZodError } from "zod";
 import type { ClientSession, Db } from "mongodb";
 import { AppError } from "../../auth-policy";
 import type { AiJob } from "../ai/jobs";
+import { accessPermitsSession, type AccountAccess } from "../store/access";
 import type { RegisteredTool, ToolContext } from "../mcp/tools";
 import { refusalReason } from "../mcp/refusal";
 import { fingerprint } from "../foundation/canonical";
@@ -771,10 +772,23 @@ export function bookletExchangeToolV2(deps: {
         context.phase?.(name, performance.now() - started);
       }
     };
-    return bookletContext(db, actor).transaction(async (session) => {
+    return exchangeTransaction(db, async (session) => {
       context.phase?.("transactions", 1);
       later.length = 0;
+      // Built inside each attempt, so a retried attempt remembers nothing.
       const bound = sessionDb(db, session);
+      // A suspension racing this exchange conflicts on the access document and retries
+      // with fresh authorization, as the wallet transaction this replaced did.
+      const access = await bound
+        .collection<AccountAccess>("accountAccess")
+        .findOneAndUpdate(
+          { _id: actor.uid },
+          { $inc: { revision: 1 } },
+          { returnDocument: "after" },
+        );
+      // No access document means the default, active access (store/access.ts).
+      if (access && !accessPermitsSession(access, actor.authTime))
+        throw new AppError("FORBIDDEN", "This wallet is not accessible.", 403);
       const s = await deps.readScope(
         bound,
         authorized,
@@ -1831,6 +1845,31 @@ export function bookletExchangeToolV2(deps: {
       } as never);
       return done(result);
     });
+  }
+
+  /**
+   * The exchange's one transaction (#64 R2, item 3a). No exchange action moves credits,
+   * so it no longer runs inside the wallet transaction: the wallet and access upserts,
+   * the expired hold and lot sweep and the wallet write-back are left to the next real
+   * wallet operation, which still runs them. Same options as that transaction.
+   */
+  async function exchangeTransaction<T>(
+    db: Db,
+    effect: (session: ClientSession) => Promise<T>,
+  ): Promise<T> {
+    const session = db.client.startSession();
+    try {
+      let result!: T;
+      await session.withTransaction(
+        async () => {
+          result = await effect(session);
+        },
+        { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } },
+      );
+      return result;
+    } finally {
+      await session.endSession();
+    }
   }
 
   /** The context a decision reads: the shared facts and the production's documents. */
