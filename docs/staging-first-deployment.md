@@ -335,29 +335,35 @@ npm run diagnostics -- reports.search '{"kind":"runtime","event":"mcp-tool"}'
 | How fast were booklet rounds over a period?                    | `responsiveness.report` with `{"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}` (at most 31 days)                                                   |
 | How long did MCP tool calls take on a day?                     | `reports.search` with `{"kind":"runtime","event":"mcp-tool","from":"YYYY-MM-DD","to":"YYYY-MM-DD"}`                                        |
 | Which errors did the app log on a day? (`"warn"` for warnings) | `reports.search` with `{"kind":"runtime","severity":"error","from":"YYYY-MM-DD","to":"YYYY-MM-DD"}`                                        |
-| Which app record belongs to one tool call?                     | `reports.search` with `{"kind":"runtime","requestId":"REQUEST_ID"}`                                                                        |
+| Which app record belongs to a failed or timed-out call?        | `reports.search` with `{"kind":"runtime","requestId":"REQUEST_ID"}`                                                                        |
 | Which app records and Run belong to a Dify run ID?             | `reports.search` with `{"kind":"runtime","runId":"DIFY_RUN_ID"}`, then `run.diagnose` with the `ai-stream-attempt` record's `stream.jobId` |
 | Which records belong to one Run attempt or booklet?            | `reports.search` with `{"kind":"runtime","attemptId":"ATTEMPT_ID"}` or `"productionId"`                                                    |
 
-`REQUEST_ID` is the value Dify shows in a tool's text as "Request ID: …". The MCP handler
-stores the same ID on that call's `mcp-tool` record. That record also returns `toolName`,
-`outcome`, `durationMs` and `phases`; read
+`REQUEST_ID` is the value Dify shows as "Request ID: …" only when a tool call fails or
+times out; successful calls (including slow calls that finish before the timeout) do not
+include it. The MCP handler stores that ID on the call's `mcp-tool` record. For a slow
+call that succeeded, search `reports.search` by `{"kind":"runtime","event":"mcp-tool"}`
+with a `from`/`to` time window or `runId`. That record also returns `toolName`,
+`outcome`, `durationMs`, `phases` (including `accountCheck`, `scopeRead` and exchange
+step timers), `dbCommands`, `dbMs` and `dbKiB`, with a follow-up `late` record if a
+timed-out call finishes later; read
 [how to interpret the phases](mcp.md#operations-verification-and-troubleshooting) to see
 where a slow or timed-out call spent its time. The surrounding `mcp-request` record has
 its own ID; find it by event and day. Runtime records are kept for 30 days. Search pages
 hold 25 records; pass the returned cursor to read the next page.
 
-`run.diagnose` shows the attempt's status and failure, its Dify IDs and dispatch state
+`run.diagnose` and `run.get` show the attempt's status, failure and `failureDetail.reason`
+when a worker attempt failed (#64), its Dify IDs and dispatch state
 (`dispatch.providerRunId` is the Dify run ID), and, when the Run uses private context,
 the recorded reason beside today's web and worker checks. `run.search` has no Dify run ID
 filter, so go from the Dify ID through `reports.search`. Each `ai-stream-attempt` record
 times one Dify stream: `firstEventMs`, `maxNodeLagMs`, `durationMs` and `observeMs`.
 
 The API can't show the Dify side: no Manager logs or workflow runs. It also has no
-timings for other external calls and no database query plans. Failure reasons are
-often empty: on 16 December 2026, 24 of the latest 25 failed Runs on staging had no
-recorded reason, and there is no failure category field (#91). Those questions may
-still need the owner.
+timings for external calls other than `accountCheck` and `ai-stream-attempt`, no
+database query plans, and no failure category field (#91); older failed Runs before
+`failureDetail.reason` also have no recorded reason. Those questions may still need the
+owner.
 
 ## Troubleshooting
 

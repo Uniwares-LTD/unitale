@@ -163,8 +163,9 @@ choices, not permanent product or application schema restrictions.
 
 When a staging Manager or tool call fails or is slow, read the app's side through the
 [Diagnostics API](../../../staging-first-deployment.md#investigate-staging-with-the-diagnostics-api)
-before asking for host access (#91). The tool's "Request ID" links the Dify node to the
-app's record.
+before asking for host access (#91). On failed or timed-out calls, the tool's "Request ID"
+links the Dify node to the app's record; for slow calls that succeeded, search by `runId`
+or `mcp-tool` event and time window.
 
 Staging acceptance (#21, #64) found defects that the local checks didn't catch. Apply
 these rules to any change to the Manager, a specialist or the booklet tools:
