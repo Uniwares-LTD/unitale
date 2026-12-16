@@ -945,12 +945,8 @@ test("booklet exchange", async (t) => {
               {
                 action: "index",
                 subjects: [
-                  {
-                    id: "ordered-a",
-                    kind: "character",
-                    label: "Ordered A",
-                    pageRole: null,
-                  },
+                  // No pageRole: only a page has one (stage 2a, 2026-12-16).
+                  { id: "ordered-a", kind: "character", label: "Ordered A" },
                 ],
                 artifacts: [],
               },
@@ -983,6 +979,11 @@ test("booklet exchange", async (t) => {
           brief(reply),
         );
         assert.equal(reply.refusal.action, "record_acceptance");
+        // The refusal replaced the checkpoint's last result; the newest finished work
+        // still reaches the Manager, so it can correct the step (stage 2a, 2026-12-16).
+        const latest = JSON.parse(reply.context).latest;
+        assert.equal(latest?.status, "succeeded", brief(reply));
+        assert.ok(latest.result, "the work's result is in the context");
         // A refused decision goes to the strong model once (commitment 6).
         assert.equal(reply.next, "decide-strong");
         assert.equal(reply.model, "strong");

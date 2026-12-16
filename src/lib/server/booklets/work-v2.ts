@@ -181,19 +181,24 @@ export async function registerBookletWorkV2(
   const supported = (
     review ? {} : operations[request.service as keyof typeof operations]
   ) as Record<string, Readonly<Record<string, readonly string[]>>>;
+  const reviewModes = [
+    "text",
+    "specification",
+    "image_request",
+    "image",
+    "whole_book",
+    "correction",
+  ];
   if (
     review
-      ? ![
-          "text",
-          "specification",
-          "image_request",
-          "image",
-          "whole_book",
-          "correction",
-        ].includes(request.operation)
+      ? !reviewModes.includes(request.operation)
       : !Object.hasOwn(supported, request.operation)
   )
-    throw bookletConflict("Unsupported child operation.");
+    // Naming the choices lets the Manager correct the request (stage 2a, 2026-12-16:
+    // a review sent as "create" was refused twice without them).
+    throw bookletConflict(
+      `Unsupported child operation ${JSON.stringify(String(request.operation)).slice(0, 80)} for ${JSON.stringify(String(request.service)).slice(0, 80)}. Use one of: ${(review ? reviewModes : Object.keys(supported ?? {})).join(", ") || "none"}.`,
+    );
   const responsibilities = supported[request.operation];
   if (prepare) {
     if (request.items.length !== 1 || value.targets.length !== 1)

@@ -1964,21 +1964,34 @@ export function bookletExchangeToolV2(deps: {
       typeof production.sourceProductionId === "string"
         ? production.sourceProductionId
         : null;
+    // A refusal replaces the checkpoint's last result, which held the work the Manager
+    // was saving. The newest finished work stands in, so the Manager can correct the
+    // refused step and save it (stage 2a, 2026-12-16: a cast proposal was lost this way).
+    const afterRefusal = !work && last.refused === true;
     const [byId, latest, source, picture] = await Promise.all([
       currentRevisions(db, production),
-      work
-        ? db.collection<WorkV2>("bookletWork").findOne(
-            { ...owner, callId: work },
-            {
-              projection: {
-                callId: 1,
-                service: 1,
-                operation: 1,
-                status: 1,
-                resultPayload: 1,
+      work || afterRefusal
+        ? db
+            .collection<WorkV2>("bookletWork")
+            .findOne(
+              work
+                ? { ...owner, callId: work }
+                : {
+                    ...owner,
+                    status: "succeeded",
+                    resultPayload: { $exists: true },
+                  },
+              {
+                ...(work ? {} : { sort: { createdAt: -1 } }),
+                projection: {
+                  callId: 1,
+                  service: 1,
+                  operation: 1,
+                  status: 1,
+                  resultPayload: 1,
+                },
               },
-            },
-          )
+            )
         : null,
       // A new paid version reuses its predecessor's revisions by their IDs.
       sourceId

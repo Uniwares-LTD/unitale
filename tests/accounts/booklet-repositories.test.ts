@@ -1058,7 +1058,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         const inheritedOperation = { ...request, operation: "constructor" };
         await assert.rejects(
           invoke(firstMutation, payload(inheritedOperation)),
-          /Unsupported child operation/,
+          /Unsupported child operation "constructor" for "[a-z-]+"\. Use one of: \w/,
         );
         const escapedSubject = {
           ...request,
