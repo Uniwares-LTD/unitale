@@ -855,6 +855,11 @@ imported.
   A Fake specialist's result exists at dispatch, so the chain continues in the same
   call. A picture's original is stored before the transaction that saves it, so a
   Fake picture takes two steps in one call, and the reply lists both.
+- **Time budget:** the chain starts a step only when, judged by its longest step so far,
+  the exchange should still answer within 7 s of its start. Otherwise it replies `decide`
+  with a `skipped` outcome naming the targets, and the saved versions wait for the
+  Manager's next turn. The MCP timeout answers Dify but does not stop the app's work, so
+  stage 2a's five-page chain (about 4.6 s a page in Fake) ran 30 s after a 10 s timeout.
 - **Result wait:** for `childResult`, the exchange polls the work row every 200 ms,
   starts the provider readback at 300 ms and again at 3.5 s, and stops at 7 s. It then
   replies `decide` with the row as it is.

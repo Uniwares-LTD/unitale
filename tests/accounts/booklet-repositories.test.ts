@@ -1060,6 +1060,49 @@ test("booklet repositories preserve embedded identities and transactional bounda
           invoke(firstMutation, payload(inheritedOperation)),
           /Unsupported child operation "constructor" for "[a-z-]+"\. Use one of: \w/,
         );
+        // Stage 2a (2026-12-16): artifact IDs in prepare input were refused without a path.
+        const idsAsContent = {
+          ...request,
+          service: "image-executor",
+          operation: "prepare",
+          items: [
+            {
+              itemId: "item-1",
+              targetId: "book-subject",
+              input: {
+                specification: "style-sample-spec",
+                style: "book-style",
+                imageKind: "style-sample",
+              },
+            },
+          ],
+        };
+        await assert.rejects(
+          invoke(firstMutation, payload(idsAsContent as never)),
+          (error: Error) =>
+            /childRequest\.items\.0\.input\.specification must be the full content object/.test(
+              error.message,
+            ) && !error.message.includes("style-sample-spec"),
+        );
+        // A retyped source revisionId was refused as a bare "record not found".
+        const retyped = structuredClone(request);
+        const { content: _content, ...citation } = retyped.sources[0];
+        void _content;
+        await assert.rejects(
+          invoke(firstMutation, {
+            ...payload(retyped),
+            childRequest: {
+              ...retyped,
+              sources: [
+                {
+                  ...citation,
+                  revisionId: f.source.revisionId.slice(0, -1) + "x",
+                },
+              ],
+            },
+          }),
+          /childRequest\.sources\.0\.revisionId "[^"]+" is not a revision of this production\. Copy the exact revisionId/,
+        );
         const escapedSubject = {
           ...request,
           items: [{ ...request.items[0], targetId: "character-v2" }],

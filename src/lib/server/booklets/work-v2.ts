@@ -14,6 +14,7 @@ import {
   type WorkV2,
   type RevisionV2,
 } from "./documents-v2";
+import { AppError } from "../../auth-policy";
 import { bookletConflict } from "./context";
 import { id, mutationSchema, type Mutation } from "./documents";
 import { requireCorrectionFindingV2 } from "./guards";
@@ -204,8 +205,21 @@ export async function registerBookletWorkV2(
     if (request.items.length !== 1 || value.targets.length !== 1)
       throw bookletConflict("Prepare requires one image target.");
     const data = request.items[0].input;
-    const specification = bookletContentV2Schema.parse(data.specification);
-    const style = bookletContentV2Schema.parse(data.style);
+    // A bare parse loses the field path: stage 2a (2026-12-16) sent artifact IDs here and
+    // the Manager only saw "expected object, received string".
+    const inputContent = (field: "specification" | "style") => {
+      const parsed = bookletContentV2Schema.safeParse(data[field]);
+      if (parsed.success) return parsed.data;
+      const where = `childRequest.items.0.input.${field}`;
+      const issue = parsed.error.issues[0];
+      throw bookletConflict(
+        typeof data[field] === "object" && data[field] !== null
+          ? `${[where, ...(issue?.path ?? [])].join(".")}: ${issue?.message ?? "Invalid input"}. Copy the full content of the selected ${field} source.`
+          : `${where} must be the full content object of the selected ${field} source (copy its content from the source), not an artifact ID or other text.`,
+      );
+    };
+    const specification = inputContent("specification");
+    const style = inputContent("style");
     if (
       style.kind !== "style" ||
       (specification.kind !== "image-spec" &&
@@ -790,10 +804,18 @@ async function completeSources(
     .safeParse(raw);
   if (!shape.success || !shape.data.childRequest.sources) return raw;
   const sources = await Promise.all(
-    shape.data.childRequest.sources.map(async (source) => {
+    shape.data.childRequest.sources.map(async (source, position) => {
       if (source.content !== undefined) return source;
       const cited = bookletSourceV2Schema.parse(source);
-      const revision = await readRevision(cited.revisionId);
+      // A retyped revisionId used to surface as "Booklet record not found." with no
+      // field (stage 2a, 2026-12-16).
+      const revision = await readRevision(cited.revisionId).catch((error) => {
+        if (error instanceof AppError && error.code === "BOOKLET_NOT_FOUND")
+          throw bookletConflict(
+            `childRequest.sources.${position}.revisionId ${JSON.stringify(String(cited.revisionId)).slice(0, 80)} is not a revision of this production. Copy the exact revisionId that save_revision or the index returned for artifact ${JSON.stringify(String(cited.artifactId)).slice(0, 80)}.`,
+          );
+        throw error;
+      });
       if (
         revision.artifactId !== cited.artifactId ||
         revision.contentHash !== cited.contentHash
