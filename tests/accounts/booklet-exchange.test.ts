@@ -619,8 +619,56 @@ test("booklet exchange", async (t) => {
             { _id: "ai-modes" as never },
             { $set: { text: "fake", image: "fake" } },
           );
+        // The usage folds this exchange sends (#64): the Runs read, the stage events
+        // and the usage reports, each keyed by collection.
+        const folds: string[] = [];
+        // The chain's own writes and reads (#64): its saves write the production once,
+        // at close, and a work row is read again only after a write changes it.
+        const counts = { commands: 0, productionWrites: 0, workReads: 0 };
+        // Reads that cannot change inside the exchange happen once per transaction (#64).
+        const reads: Record<string, number> = {};
+        const counted = (event: CommandStartedEvent) => {
+          counts.commands++;
+          if (
+            (event.commandName === "find" &&
+              event.command.find === "aiJobs" &&
+              "run.target.version" in (event.command.filter ?? {}) &&
+              "run.logicalId" in (event.command.projection ?? {})) ||
+            (event.commandName === "aggregate" &&
+              ["aiUsage", "runEvents", "bookletWork"].includes(
+                event.command.aggregate,
+              ))
+          )
+            folds.push(
+              event.commandName +
+                " " +
+                (event.command.find ?? event.command.aggregate),
+            );
+          if (
+            event.commandName === "update" &&
+            event.command.update === "bookletProductions"
+          )
+            counts.productionWrites++;
+          if (
+            event.commandName === "find" &&
+            event.command.find === "bookletWork"
+          )
+            counts.workReads++;
+          if (event.commandName === "find") {
+            const filter = event.command.filter ?? {};
+            // The Manager Run check's job read; other checks read the job differently.
+            const name =
+              event.command.find === "aiJobs"
+                ? "consumption.workflowId" in filter
+                  ? "aiJobs (Manager check)"
+                  : "aiJobs (other)"
+                : String(event.command.find);
+            reads[name] = (reads[name] ?? 0) + 1;
+          }
+        };
         try {
           const fence = (await production()).fenceCounter;
+          client.on("commandStarted", counted);
           const reply = await exchange({
             fence,
             decision: {
@@ -650,13 +698,35 @@ test("booklet exchange", async (t) => {
               ],
             },
           });
+          client.off("commandStarted", counted);
           t.diagnostic(
             JSON.stringify(
               reply.outcomes.map((o: any) => o.action + ":" + o.status),
             ),
           );
+          t.diagnostic(JSON.stringify(counts));
+          t.diagnostic("reads: " + JSON.stringify(reads));
           assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
           assert.equal(reply.next, "decide");
+          // One read inside the transaction; the scope check and the dispatch share the
+          // workflow read. The policy is also read by the context ahead of the
+          // transaction and after it. Revisions and assessments never change once
+          // inserted, so each is read by id once, and one just inserted not at all: the
+          // rest are the context reads before and after, the save's prior-ordinal and
+          // retry reads, and the acceptance's search for a passing review.
+          for (const [name, most] of Object.entries({
+            consumptionOrders: 1,
+            consumptionWorkflows: 1,
+            bookletRevisions: 6,
+            bookletAssessments: 3,
+            "aiJobs (Manager check)": 1,
+            bookletWorkflowPolicies: 3,
+            bookletCallOrigins: 1,
+          }))
+            assert.ok(
+              (reads[name] ?? 0) <= most,
+              name + ": " + JSON.stringify(reads),
+            );
           assert.deepEqual(
             reply.outcomes.map((o: any) => o.action),
             [
@@ -666,6 +736,22 @@ test("booklet exchange", async (t) => {
               "chain:record_assessment",
               "chain:record_acceptance",
             ],
+          );
+          // Costs and bounds are read once before the transaction, once inside it for
+          // both paid dispatches, and once for the reply after it; each pass reads the
+          // Runs once. Work usage is read again at each paid dispatch, and the review
+          // counts its earlier attempts (#64).
+          const tally = (name: string) =>
+            folds.filter((fold) => fold === name).length;
+          assert.deepEqual(
+            {
+              runs: tally("find aiJobs"),
+              usage: tally("aggregate aiUsage"),
+              events: tally("aggregate runEvents"),
+              work: tally("aggregate bookletWork"),
+            },
+            { runs: 3, usage: 6, events: 3, work: 5 },
+            folds.join(", "),
           );
           const story = (await production()).subjects[0].artifacts[0];
           assert.ok(story.currentRevisionId);
@@ -693,7 +779,12 @@ test("booklet exchange", async (t) => {
           // The call's database work is metered: every exchange sends commands.
           assert.ok(phases!.dbCommands > 10, String(phases!.dbCommands));
           assert.ok(phases!.dbMs > 0 && phases!.dbKiB > 0);
+          // All commands for this exchange: 76 measured (#64 F11). Raising it needs a reason.
+          assert.ok(counts.commands <= 80, "commands: " + counts.commands);
+          assert.equal(counts.productionWrites, 1, "production writes");
+          assert.ok(counts.workReads <= 11, "work reads: " + counts.workReads);
         } finally {
+          client.off("commandStarted", counted);
           await db
             .collection("bookletSettings")
             .updateOne(

@@ -239,6 +239,27 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   `node-tar` dependency notices. Reviews: two rounds of two read-only reviews; none found
   anything blocking, and their notes are fixed. Next: stage 2a on staging, the mode switch
   to Real, stage 2b and the go/no-go.
+- **R1 fix 1 and R2 instrumentation (2026-12-16):** stage 2a on R1 reached cast and page
+  composition, then stopped on refusals the Manager could not correct and on one 10 s
+  timeout. Two PRs followed: #170 (merged `5e50996`, promotion #171, release run 49741072376) and #172 (merged `2ea33a9`, promotion #173, release run 49748335885).
+  - #170 gave the chain a time budget and named the field in five refusals.
+  - #172 added the exchange step timers, the per-call database meter and the `late`
+    record.
+  - The first instrumented staging book (`r2-base-1`) showed about 60 ms per MongoDB
+    command and 105–166 commands per exchange with one chain step; it timed out again.
+  - A local profile counted 425 commands for one 5-page compose, 214 of them repeated
+    reads (F11).
+  - The owner made the database-call reduction R2's first work and asked for the rules
+    to be recorded in the Handbook, Unibase and this repository. See
+    [MCP: database cost](../../mcp.md#database-cost).
+- **F11 database-call reduction (2026-12-16):** three parallel agents and a second pass cut
+  the 5-page compose from 425 to 142 commands, and its reply bytes from 1.6 MB to 0.15 MB.
+  - Per-transaction read memo, by-id reads of insert-only revisions and assessments, a
+    process cache of checked policy suites, work-read caching, one production write at
+    close, and costs and bounds computed once.
+  - The remaining repeats are the snapshot re-reads inside the transaction and the usage
+    reads after the exchange's own writes. Ceilings in `booklet-exchange.test.ts` guard
+    the result.
 - **R2 item 6 (2026-12-16):** delivery hops removed. `booklet_exchange_v2` signals the
   booklet right after its transaction commits (not on an aborted one) and the MCP
   handler no longer repeats it for that tool (`signalsAtCommit`); a rolled-back exchange

@@ -9,14 +9,14 @@ import { fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict } from "./context";
 import { bookletRepositoryV2 } from "./repository-v2";
 import { signalBooklet } from "./signals";
-import { exchangeProduction, sessionDb } from "./session-db";
+import { exchangeProduction, readImmutable, sessionDb } from "./session-db";
 import { readBookletDocumentV2 } from "./read-v2";
 import { bookletMedia } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
 import { id } from "./documents";
-import type { WorkV2 } from "./documents-v2";
+import type { AssessmentV2, WorkV2 } from "./documents-v2";
 import {
   GuardInvalid,
   carriedDecision,
@@ -803,10 +803,15 @@ export function bookletExchangeToolV2(deps: {
       ]);
       const inputHash = fingerprint(omit(request, ["inferredAnswer"]));
       const prior = await receipts.findOne({ _id: key });
-      const done = (result: Stored) => ({
-        stored: result,
-        production: exchangeProduction(bound).get(p._id) ?? s.production,
-      });
+      const done = (result: Stored) => {
+        // closeExchange writes the production its saves staged; none is left unwritten.
+        if (exchangeProduction(bound).staged())
+          throw new Error("A booklet exchange left its production unwritten.");
+        return {
+          stored: result,
+          production: exchangeProduction(bound).get(p._id) ?? s.production,
+        };
+      };
       if (prior) {
         if (prior.inputHash === inputHash) return done(prior.result);
         return done(
@@ -1611,12 +1616,12 @@ export function bookletExchangeToolV2(deps: {
             status: "ok",
             result: recorded as never,
           });
-          const assessment = await bound
-            .collection("bookletAssessments")
-            .findOne(
-              { _id: recorded.assessmentId as never },
-              { projection: { "assessment.disposition": 1, complete: 1 } },
-            );
+          const assessment = await readImmutable<AssessmentV2>(
+            bound,
+            "bookletAssessments",
+            actor.uid,
+            recorded.assessmentId as string,
+          );
           if (
             assessment?.assessment?.disposition !== "pass" ||
             assessment.complete !== true
