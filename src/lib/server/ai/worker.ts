@@ -82,7 +82,7 @@ export type AiWorkerDependencies = {
   ) => Promise<"succeeded" | "failed">;
 };
 
-/** Stage events wait this long to be written together with later ones (#64). */
+/** Stage events after the first wait this long to be written together (#64). */
 const STAGE_BATCH_MS = 250;
 const STAGE_BATCH_SIZE = 50;
 /**
@@ -145,6 +145,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
   let stages: { event: Extract<ProviderEvent, { type: "stage" }>; at: Date }[] =
     [];
   let lastStageAt = 0;
+  let firstStageWritten = false;
   let stageTimer: ReturnType<typeof setTimeout> | undefined;
   let stageWrite: Promise<void> = Promise.resolve();
   let stageFailure: unknown;
@@ -363,7 +364,12 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       lastStageAt = Math.max(now().getTime(), lastStageAt + 1);
       stages.push({ event, at: new Date(lastStageAt) });
       if (stages.length >= STAGE_BATCH_SIZE) await flushStages();
-      else stageTimer ??= setTimeout(() => void writeStages(), STAGE_BATCH_MS);
+      else if (!firstStageWritten) {
+        // The run's first stage shows at once; later ones batch (#64, item 5).
+        firstStageWritten = true;
+        void writeStages();
+      } else
+        stageTimer ??= setTimeout(() => void writeStages(), STAGE_BATCH_MS);
       return;
     }
     if (
@@ -642,6 +648,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
         deps.materialize
           ? (session) => deps.materialize!(job!, execution, session)
           : undefined,
+        { clearFailure: true },
       );
       if (complete) {
         // The page learns of the end now, not after the trace pass.
@@ -683,6 +690,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
         deps.materialize
           ? (session) => deps.materialize!(job!, execution, session)
           : undefined,
+        { clearFailure: true },
       );
     } else
       await settleAiJob(

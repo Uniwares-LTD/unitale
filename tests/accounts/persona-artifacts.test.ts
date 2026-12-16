@@ -1016,6 +1016,65 @@ test("Personas, private callbacks and product assets use durable owned boundarie
       },
     );
     await t.test(
+      "a Run's capability is saved with its job and the worker reads it back unchanged (#64 item 5)",
+      async () => {
+        const key = randomUUID();
+        const id = fingerprint([actor.uid, key]);
+        const job = await createAiJob(db, actor, key, {
+          capability: "orchestrator",
+          capabilityVersion: "1",
+          inputs: { prompt: "decision" },
+          binding: {
+            name: definition.id,
+            revision: "1",
+            kind: "workflow",
+            mode: "fake",
+            fingerprint: "fixture",
+          },
+          source: null,
+          credits: 0,
+          run: {
+            ...settings.runs,
+            logicalId: id,
+            attempt: 1,
+            predecessorId: null,
+            orchestrator: {
+              ...definition,
+              responseMode: "raw-v1" as const,
+              contextInput: true,
+              privateTools: ["read_artifact_v1"],
+            },
+            configurationRevision: 1,
+            settingsRevision: 0,
+          },
+        });
+        const stored = await db
+          .collection("runCapabilities")
+          .find({ jobId: job._id })
+          .toArray();
+        assert.equal(stored.length, 1);
+        assert.deepEqual(stored[0].expiresAt, job.reviewAfter);
+        // The worker's start reads that record; it creates no second one.
+        const token = await capabilityForRun(db, job);
+        assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+        assert.equal(
+          createHash("sha256").update(token).digest("hex"),
+          stored[0]._id,
+        );
+        assert.equal(
+          await db
+            .collection("runCapabilities")
+            .countDocuments({ jobId: job._id }),
+          1,
+        );
+        // Later tests claim the oldest queued job.
+        await aiJobs(db).updateOne(
+          { _id: job._id },
+          { $set: { status: "cancelled" } },
+        );
+      },
+    );
+    await t.test(
       "private capability has encrypted recovery, scope, expiry, revocation, idempotent saves and approval evidence",
       async () => {
         const artifactId = randomUUID();

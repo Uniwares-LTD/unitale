@@ -40,6 +40,7 @@ import { libraryStatus } from "../../src/project/booklets/application-contract";
 import { signalBooklet } from "../../src/lib/server/booklets/signals";
 import { stopBookletSignalWatch } from "../../src/lib/server/booklets/signal-watch";
 import { setTimeout as delay } from "node:timers/promises";
+import { stopReplSet } from "./booklet-test-helpers";
 
 const admin = { uid: "admin", auth_time: 1 };
 const owner = { uid: "owner", authTime: 1 };
@@ -891,7 +892,9 @@ test("booklet application facade", async (t) => {
         const read = async () =>
           (await db.collection<AiJob>("aiJobs").findOne({ _id: job._id }))!;
         const set = (fields: object) =>
-          db.collection<AiJob>("aiJobs").updateOne({ _id: job._id }, { $set: fields });
+          db
+            .collection<AiJob>("aiJobs")
+            .updateOne({ _id: job._id }, { $set: fields });
         await set({
           status: "needs-review",
           failure: "settlement-failed",
@@ -900,8 +903,14 @@ test("booklet application facade", async (t) => {
         });
         assert.equal((await app.conversation(id)).charge, "failed");
         const before = [await jobs(db), await charges(db)];
-        const continued = await app.command(id, { action: "continue", key: randomUUID() });
-        assert.deepEqual(continued, { productionId: id, runId: job.run!.logicalId });
+        const continued = await app.command(id, {
+          action: "continue",
+          key: randomUUID(),
+        });
+        assert.deepEqual(continued, {
+          productionId: id,
+          runId: job.run!.logicalId,
+        });
         // The parked job goes back to the worker once, keeping its execution and hold.
         const retried = await read();
         assert.equal(retried.status, "unknown");
@@ -959,6 +968,9 @@ test("booklet application facade", async (t) => {
           await signalBooklet(db, id);
           const woke = await waiting;
           assert.ok(woke.stamp && woke.stamp !== stamp);
+          // The woken poll returns the conversation itself (#64 R2 item 6).
+          assert.deepEqual(woke.conversation, await app.conversation(id));
+          assert.equal(woke.conversation?.stamp, woke.stamp);
           assert.ok(performance.now() - started < 3000);
           // The page's next read carries the new stamp, so it waits again.
           assert.equal((await app.conversation(id)).stamp, woke.stamp);
@@ -2449,6 +2461,57 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
+      "a stop flag stays until a Continue that passes its account check clears it (D23)",
+      async () => {
+        const { db, catalog, app } = await fixture();
+        const { productionId, runId } = await app.start(start(catalog));
+        const lifecycle = bookletLifecycleV2(db, owner);
+        const raw = () =>
+          db
+            .collection("bookletProductions")
+            .findOne({ _id: productionId as never });
+        await settle(db, runId, "failed");
+        const access = (status: "active" | "suspended") =>
+          db.collection("accountAccess").updateOne(
+            { _id: owner.uid as never },
+            {
+              $set: {
+                status,
+                role: "member",
+                notBefore: 0,
+                updatedAt: new Date(),
+              },
+              $inc: { revision: 1 },
+            },
+            { upsert: true },
+          );
+        // A suspension flags the in-progress book in its own transaction.
+        const session = db.client.startSession();
+        try {
+          await session.withTransaction(async () => {
+            await access("suspended");
+            await bookletsServerExtension.accessRevoked!(
+              db,
+              owner.uid,
+              session,
+            );
+          });
+        } finally {
+          await session.endSession();
+        }
+        assert.equal((await raw())!.stopRequested.reason, "account");
+        // Continue checks the account first: while suspended it is refused and the
+        // flag stays.
+        await assert.rejects(lifecycle.continue(productionId, randomUUID()));
+        assert.equal((await raw())!.stopRequested.reason, "account");
+        // Reactivated, the paying transaction that checks the account clears it.
+        await access("active");
+        await lifecycle.continue(productionId, randomUUID());
+        assert.equal("stopRequested" in (await raw())!, false);
+      },
+    );
+
+    await t.test(
       "resume finds a Run admitted under any key and never duplicates it",
       async () => {
         const { db, catalog, app } = await fixture();
@@ -2880,7 +2943,7 @@ test("booklet application facade", async (t) => {
     );
   } finally {
     await client.close();
-    await mongo.stop({ doCleanup: true, force: true });
+    await stopReplSet(mongo);
     if (previous.mode === undefined) delete process.env.DIFY_MODE;
     else process.env.DIFY_MODE = previous.mode;
     if (previous.key === undefined) delete process.env.DIFY_KEY_FIXTURE;

@@ -299,6 +299,96 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
       },
     );
 
+    await t.test(
+      "the first stage is written at once; the next ones wait to be batched (#64 item 5)",
+      async () => {
+        const db = await fixture();
+        const saved = await createAiJob(db, actor, "first", runRequest, start);
+        const runId = uuidOf(saved._id);
+        const seen: number[] = [];
+        const provider: WorkflowProvider = {
+          async start(_input, observe) {
+            await observe({ type: "identity", runId, taskId });
+            await observe(stage("draft", "running"));
+            // A second stage arrives while the first is being written.
+            await observe(stage("draft", "succeeded"));
+            // Well inside the 250 ms batch window.
+            for (let i = 0; i < 40 && !seen.length; i++) {
+              const count = await db
+                .collection("runEvents")
+                .countDocuments({ jobId: saved._id, "event.type": "stage" });
+              if (count) seen.push(count);
+              else await delay(5);
+            }
+            return { kind: "ok", value: execution(runId, "succeeded") };
+          },
+          retrieve: async () => {
+            throw new Error("Unexpected retrieve");
+          },
+          stop: async () => ({ kind: "ok", value: undefined }),
+        };
+        const started = performance.now();
+        await processOneAiJob(db, {
+          ...base,
+          provider: () => provider,
+          terminalOutput: async () => "succeeded",
+        });
+        assert.ok(performance.now() - started < 5000);
+        // The first stage was alone when it appeared, so it was not held in a batch.
+        assert.deepEqual(seen, [1]);
+        assert.equal(
+          await db
+            .collection("runEvents")
+            .countDocuments({ jobId: saved._id, "event.type": "stage" }),
+          2,
+        );
+      },
+    );
+
+    await t.test(
+      "a failing change stream is logged once with no error message, and the poll still wakes",
+      async () => {
+        const logged: Record<string, unknown>[] = [];
+        const broken = {
+          collection: () => ({
+            watch: () => {
+              throw Object.assign(new Error("mongodb://user:secret@host"), {
+                name: "MongoServerError",
+                codeName: "CommandNotSupported",
+              });
+            },
+          }),
+        } as unknown as Db;
+        const stop = new AbortController();
+        const wake = createJobWake(broken, stop.signal, 20, (record) =>
+          logged.push(record),
+        );
+        try {
+          const started = performance.now();
+          await wake.wait();
+          assert.ok(performance.now() - started >= 15);
+          // Several retries pass; the log stays at one record.
+          await delay(150);
+        } finally {
+          stop.abort();
+          await wake.close();
+        }
+        assert.equal(logged.length, 1);
+        assert.deepEqual(
+          { ...logged[0], failures: undefined },
+          {
+            event: "job-wake-stream-failed",
+            severity: "warn",
+            error: "MongoServerError",
+            codeName: "CommandNotSupported",
+            failures: undefined,
+            fallback: "poll-20ms",
+          },
+        );
+        assert.ok(!JSON.stringify(logged).includes("secret"));
+      },
+    );
+
     /** A provider whose one stream reports `end` after a stage and an observation. */
     const ending = (
       runId: string,
@@ -402,6 +492,40 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
         assert.equal(job.failure, "settlement-failed");
         assert.match(job.failureDetail!.reason, /^Error BOOKLET_CONFLICT/);
         assert.ok(!job.failureDetail!.reason.includes("private"));
+      },
+    );
+
+    await t.test(
+      "a later successful attempt clears the earlier attempt's failure",
+      async () => {
+        // Staging Run 5 (2026-12-15) settled but kept its old failure (#64 F5).
+        const db = await fixture();
+        const saved = await createAiJob(db, actor, "heal", runRequest, start);
+        const runId = uuidOf(saved._id);
+        let fail = true;
+        const deps = {
+          ...base,
+          provider: () => ending(runId, "finished"),
+          observeNode: async () => true,
+          terminalOutput: async () => {
+            if (fail) throw new AppError("BOOKLET_CONFLICT", "not yet");
+            return "succeeded" as const;
+          },
+        };
+        await processOneAiJob(db, deps);
+        const deferred = (await aiJobs(db).findOne({ _id: saved._id }))!;
+        assert.equal(deferred.failure, "settlement-failed");
+        assert.ok(deferred.failureDetail);
+        await aiJobs(db).updateOne(
+          { _id: saved._id },
+          { $set: { nextAttemptAt: new Date(0) } },
+        );
+        fail = false;
+        await processOneAiJob(db, deps);
+        const job = (await aiJobs(db).findOne({ _id: saved._id }))!;
+        assert.equal(job.status, "succeeded");
+        assert.equal("failure" in job, false);
+        assert.equal("failureDetail" in job, false);
       },
     );
 

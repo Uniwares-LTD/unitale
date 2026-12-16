@@ -1,5 +1,5 @@
 import "server-only";
-import type { Db } from "mongodb";
+import type { ClientSession, Db } from "mongodb";
 import type { ModuleId } from "../project";
 import type { DomainAdapter } from "./domains";
 import type { RegisteredTool } from "./mcp/tools";
@@ -21,6 +21,19 @@ export type ServerExtension = {
   indexes?: (db: Db) => Promise<void>;
   // Forward-only migrations run by db:migrate; IDs start with `<module>:`.
   migrations?: readonly Migration[];
+  // Called inside the transaction that suspends an account, and inside the one that
+  // requests a Run's cancellation. Record what the module's running work must stop
+  // on; never call a provider here.
+  accessRevoked?: (
+    db: Db,
+    uid: string,
+    session: ClientSession,
+  ) => Promise<void>;
+  runCancelled?: (
+    db: Db,
+    job: import("./ai/jobs").AiJob,
+    session: ClientSession,
+  ) => Promise<void>;
 };
 
 export function defineServerExtension(extension: ServerExtension) {

@@ -1058,7 +1058,61 @@ test("booklet repositories preserve embedded identities and transactional bounda
         const inheritedOperation = { ...request, operation: "constructor" };
         await assert.rejects(
           invoke(firstMutation, payload(inheritedOperation)),
-          /Unsupported child operation/,
+          /Unsupported child operation "constructor" for "[a-z-]+"\. Use one of: \w/,
+        );
+        // Stage 2a (2026-12-16): artifact IDs in prepare input were refused without a path.
+        const idsAsContent = {
+          ...request,
+          service: "image-executor",
+          operation: "prepare",
+          items: [
+            {
+              itemId: "item-1",
+              targetId: "book-subject",
+              input: {
+                specification: "style-sample-spec",
+                style: "book-style",
+                imageKind: "style-sample",
+              },
+            },
+          ],
+        };
+        await assert.rejects(
+          invoke(firstMutation, payload(idsAsContent as never)),
+          (error: Error) =>
+            /childRequest\.items\.0\.input\.specification must be the full content object/.test(
+              error.message,
+            ) && !error.message.includes("style-sample-spec"),
+        );
+        // A retyped source revisionId was refused as a bare "record not found".
+        const retyped = structuredClone(request);
+        const { content: _content, ...citation } = retyped.sources[0];
+        void _content;
+        await assert.rejects(
+          invoke(firstMutation, {
+            ...payload(retyped),
+            childRequest: {
+              ...retyped,
+              sources: [
+                {
+                  ...citation,
+                  revisionId: f.source.revisionId.slice(0, -1) + "x",
+                },
+              ],
+            },
+          }),
+          /childRequest\.sources\.0\.revisionId "[^"]+" is not a revision of this production\. Copy the exact revisionId/,
+        );
+        // An ID the format refuses (a space) names the same field.
+        await assert.rejects(
+          invoke(firstMutation, {
+            ...payload(retyped),
+            childRequest: {
+              ...retyped,
+              sources: [{ ...citation, revisionId: "not an id" }],
+            },
+          }),
+          /childRequest\.sources\.0\.revisionId: .+\. Copy the exact artifactId, revisionId and contentHash/,
         );
         const escapedSubject = {
           ...request,
@@ -6286,6 +6340,32 @@ test("canonical document example matches persistence schemas and embedded refere
     updatedAt: new Date(v2Example.updatedAt),
   });
   assert.equal(v2Parsed.documentVersion, 2);
+  // A rollback from the #64 release reads productions that carry its fields.
+  const next = {
+    stopRequested: { at: new Date(0), reason: "account" },
+    usage: {
+      textCalls: 1,
+      imageCalls: 0,
+      nonPaidCalls: 0,
+      managerTurns: 1,
+      unresolved: 0,
+      active: 0,
+      steps: 1,
+      elapsedMs: null,
+      cost: { subtotal: "0", unknownRecords: 0, otherCurrencyRecords: 0 },
+      readAt: new Date(0),
+    },
+  };
+  const v2Next = productionV2Schema.parse({
+    ...v2Example,
+    ...next,
+    createdAt: new Date(v2Example.createdAt),
+    updatedAt: new Date(v2Example.updatedAt),
+  });
+  assert.deepEqual(
+    { stopRequested: v2Next.stopRequested, usage: v2Next.usage },
+    next,
+  );
   const v2Revision = revisionV2Schema.parse({
     ...example.v2StorageExamples.revision,
     createdAt: new Date(example.v2StorageExamples.revision.createdAt),

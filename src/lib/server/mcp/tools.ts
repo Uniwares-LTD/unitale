@@ -19,7 +19,7 @@ export type ToolContext = {
   limits?: import("../../contracts/mcp-limits").McpLimits;
   /** Adds milliseconds to a named phase of this call's runtime record. */
   phase?: (
-    name: Exclude<McpPhaseName, "authorize" | "run">,
+    name: Exclude<McpPhaseName, "authorize" | "accountCheck" | "run">,
     ms: number,
   ) => void;
   /** Names the booklet production and Manager turn of this call's runtime record. */
@@ -30,7 +30,15 @@ export type RegisteredTool = {
   description: string;
   permission: string;
   write?: boolean;
+  /** The tool signals its booklet at its own commit; the handler does not repeat it (#64). */
+  signalsAtCommit?: boolean;
   runContext?: boolean;
+  /**
+   * The tool reads a stop flag its module sets on suspension and cancellation (D23),
+   * so the handler skips the per-call account access read. The Run capability, the
+   * job and the account check still run.
+   */
+  stopFlag?: true;
   input: z.ZodObject;
   output: z.ZodObject;
   // Pure projection of already-authorized bytes; output must exclude binary carriers.

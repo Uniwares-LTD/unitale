@@ -4,6 +4,7 @@ import { fingerprint } from "../foundation/canonical";
 import { bookletConflict } from "./context";
 import { id } from "./documents";
 import type { Db } from "mongodb";
+import { exchangeRead } from "./session-db";
 import type { AiJob } from "../ai/jobs";
 import type { ProductionV2 } from "./documents-v2";
 
@@ -99,28 +100,85 @@ export function validateBookletSuiteV2(
   return suite;
 }
 
+/**
+ * Suites this process has already checked against their Manager graph (#64). A policy
+ * row's `suite`, `reviewer` and `managerGraph` are inserted once under the unique policy
+ * key and never updated: provisioning only inserts, and administration edits only
+ * `retryDefaults` and `imageChecks`. The check needs the 65 KB graph, so a known row is
+ * read without it. Each read still compares the row's id and suite with what was
+ * checked, and checks again with the graph on any difference, so a removed or replaced
+ * row is never trusted. The reviewer is parsed from the row on every read.
+ */
+const checkedSuites = new Map<string, { rowId: string; suite: string }>();
+const checkedSuiteLimit = 64;
+const suiteFingerprint = (value: unknown) => {
+  try {
+    return fingerprint(value);
+  } catch {
+    return null;
+  }
+};
+
 export async function readBookletSuiteV2(
   db: Db,
   production: ProductionV2,
   job: AiJob,
   // Reports the policy read alone, so its share of the suite time is measurable (#64).
+  // A repeat inside one exchange transaction reads nothing and reports about 0 ms.
   timed?: (ms: number) => void,
 ) {
   const run = job.run!;
-  const started = performance.now();
-  const row = await db.collection("bookletWorkflowPolicies").findOne({
+  const filter = {
     profileId: production.creativeConfigSnapshot.executionProfileId,
     profileRevision: production.creativeConfigSnapshot.executionProfileRevision,
     orchestratorId: run.orchestrator.id,
     configurationRevision: run.configurationRevision,
-  });
-  timed?.(performance.now() - started);
-  if (!row || !run.orchestrator.workflowId)
+  };
+  // The Manager workflow is part of the check, so it is part of the key; so is the
+  // database, as the process cache outlives any one of them.
+  const key = JSON.stringify([
+    db.databaseName,
+    filter,
+    run.orchestrator.workflowId ?? null,
+  ]);
+  // Policy rows are never written inside an exchange, so one read per transaction.
+  const started = performance.now();
+  try {
+    return await exchangeRead(db, "bookletWorkflowPolicies", key, () =>
+      readSuite(db, filter, key, run.orchestrator.workflowId),
+    );
+  } finally {
+    timed?.(performance.now() - started);
+  }
+}
+
+async function readSuite(
+  db: Db,
+  filter: Record<string, unknown>,
+  key: string,
+  managerWorkflowId: string | undefined,
+) {
+  const policies = db.collection("bookletWorkflowPolicies");
+  const known = checkedSuites.get(key);
+  let row = await policies.findOne(
+    filter,
+    known ? { projection: { managerGraph: 0 } } : {},
+  );
+  const checked =
+    !!row &&
+    !!known &&
+    known.rowId === String(row._id) &&
+    known.suite === suiteFingerprint(row.suite);
+  if (row && known && !checked) row = await policies.findOne(filter);
+  if (!row || !managerWorkflowId)
     throw bookletConflict("Configured booklet suite is unavailable.");
-  const suite = validateBookletSuiteV2(row.suite, {
-    workflowId: run.orchestrator.workflowId,
-    graph: row.managerGraph,
-  });
+  // The same suite already passed against this row's graph, which never changes.
+  const suite = checked
+    ? schema.parse(row.suite)
+    : validateBookletSuiteV2(row.suite, {
+        workflowId: managerWorkflowId,
+        graph: row.managerGraph,
+      });
   const reviewer = z
     .strictObject({
       id,
@@ -132,6 +190,14 @@ export async function readBookletSuiteV2(
     throw bookletConflict(
       "Reviewer policy differs from its suite publication.",
     );
+  if (!checked) {
+    const fingerprinted = suiteFingerprint(row.suite);
+    checkedSuites.delete(key);
+    if (checkedSuites.size >= checkedSuiteLimit)
+      checkedSuites.delete(checkedSuites.keys().next().value!);
+    if (fingerprinted)
+      checkedSuites.set(key, { rowId: String(row._id), suite: fingerprinted });
+  }
   return {
     suite,
     policyBinding: fingerprint(reviewer),

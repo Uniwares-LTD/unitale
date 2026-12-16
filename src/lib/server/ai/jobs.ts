@@ -1,4 +1,5 @@
 import { enqueueNotification } from "../notifications";
+import { privateContextInputName } from "@/lib/contracts/runs";
 import type { Document } from "mongodb";
 import "server-only";
 
@@ -328,6 +329,16 @@ export async function createAiJob(
       updatedAt: now,
     };
     await aiJobs(db).insertOne(saved, { session });
+    // The same condition as the worker's (prepareRunInputs): private tools reached
+    // through the private context input.
+    if (
+      saved.run?.orchestrator.privateTools?.length &&
+      privateContextInputName(saved.run.orchestrator)
+    ) {
+      // The worker's start then finds the Run capability instead of creating it.
+      const { createCapabilityWithJob } = await import("../runs/capabilities");
+      await createCapabilityWithJob(db, saved, session);
+    }
   };
   if (request.credits)
     await reserveCredits(db, actor, `ai:${jobId}`, request.credits, {
@@ -405,10 +416,16 @@ export async function patchAiJob(
   >,
   now = new Date(),
   session?: ClientSession,
+  unset: readonly ("failure" | "failureDetail")[] = [],
 ) {
   const result = await aiJobs(db).findOneAndUpdate(
     fence(job, now),
-    { $set: { ...patch, updatedAt: now } },
+    {
+      $set: { ...patch, updatedAt: now },
+      ...(unset.length
+        ? { $unset: Object.fromEntries(unset.map((key) => [key, ""])) }
+        : {}),
+    },
     { returnDocument: "after", session },
   );
   if (!result) throw conflict();
@@ -792,6 +809,9 @@ export async function settleAiJob(
   status: "succeeded" | "failed" | "cancelled",
   now = new Date(),
   onSettle?: (session: ClientSession) => Promise<void>,
+  // The worker's own success clears the failure an earlier attempt left; an
+  // administrator's accept keeps it, because its audit records why (#64 F5).
+  options: { clearFailure?: boolean } = {},
 ) {
   const saved = await aiJobs(db).findOne({ _id: job._id, uid: job.uid });
   if (!saved) throw conflict();
@@ -951,6 +971,9 @@ export async function settleAiJob(
       },
       now,
       session,
+      status === "succeeded" && options.clearFailure
+        ? ["failure", "failureDetail"]
+        : [],
     );
   };
   if (job.reservationId) {

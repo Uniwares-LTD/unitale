@@ -8,14 +8,23 @@ import { refusalReason } from "../mcp/refusal";
 import { fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict } from "./context";
 import { bookletRepositoryV2 } from "./repository-v2";
-import { exchangeProduction, sessionDb } from "./session-db";
+import { signalBooklet } from "./signals";
+import {
+  exchangeCallDb,
+  exchangeProduction,
+  plainTransaction,
+  readImmutable,
+  sessionDb,
+} from "./session-db";
 import { readBookletDocumentV2 } from "./read-v2";
 import { bookletMedia } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
+import { refreshBookletUsageV2 } from "./usage-v2";
+import { dbMeter } from "../mongo";
 import { id } from "./documents";
-import type { WorkV2 } from "./documents-v2";
+import type { AssessmentV2, WorkV2 } from "./documents-v2";
 import {
   GuardInvalid,
   carriedDecision,
@@ -146,6 +155,11 @@ export const exchangeResultWait = {
   ) => Promise<unknown>,
 };
 
+/** Bytes of `value` as it travels: JSON inside the reply's `context` string. */
+function escapedBytes(value: unknown) {
+  return Buffer.byteLength(JSON.stringify(JSON.stringify(value)));
+}
+
 /** Bounds on the document facts a decision's context carries, in bytes of JSON. */
 export const documentBytes = { contents: 48 * 1024, latest: 32 * 1024 };
 
@@ -173,6 +187,14 @@ class ActionRefused extends Error {
 const chained = -1;
 /** Bound on the steps one exchange runs along a chain (review, picture). */
 const chainSteps = 12;
+/**
+ * How long one exchange goes on along a chain before it replies with what is done (#64 R1).
+ * The MCP timeout (10 s on staging) answers Dify without stopping the work, so the chain
+ * starts a step only when it should end by `ms`, judged by the longest leg between two
+ * chain starts so far (a Fake leg runs nested inside the one before it); the Manager's next
+ * turn carries on. A picture's Generate is never skipped: its Prepare is already consumed.
+ */
+export const exchangeBudget = { ms: 7000 };
 /** D15: pictures discarded per booklet, after which it uses one check. */
 export const discardCap = 2;
 /** The item of a two-check review that checks the picture's request, or null (D5). */
@@ -316,7 +338,9 @@ export function bookletExchangeToolV2(deps: {
       "Run one Manager turn: check and apply the decision's ordered actions in one transaction, take a specialist's result or a creator's answer, and reply with what the workflow does next and the context for the next decision.",
     permission: "extension:booklets:write",
     write: true,
+    signalsAtCommit: true,
     runContext: true,
+    stopFlag: true,
     input: deps.input,
     output: exchangeReply,
     images: (result) => images.get(result) ?? [],
@@ -362,6 +386,13 @@ export function bookletExchangeToolV2(deps: {
             : null,
         );
       }
+      // D21 (#64 R3): after the reply, read the usage totals again from the records and
+      // keep them on the production for the next exchange; off this call's meter.
+      const owned = context.ownedRun;
+      if (owned?.run?.target?.adapter === "booklet")
+        dbMeter.exit(() =>
+          refreshBookletUsageV2(deps.getDb(), owned.uid, owned.run!.target!.id),
+        );
       const sized = fit(reply, attached, context);
       if (sized !== reply) attached = [];
       images.set(sized, attached);
@@ -394,6 +425,7 @@ export function bookletExchangeToolV2(deps: {
     context: ToolContext,
     depth = 0,
     prior: Stored["outcomes"] = [],
+    began = performance.now(),
   ): Promise<{
     reply: ExchangeReply;
     images: { data: Uint8Array; mimeType: string }[];
@@ -463,7 +495,8 @@ export function bookletExchangeToolV2(deps: {
           refusalReason(actions.error, raw) +
           "). Send the actions again as that list.";
     }
-    const db = deps.getDb();
+    // Marked, so work for this call outside its transaction skips the wallet (D23).
+    const db = exchangeCallDb(deps.getDb());
     // Read beside the rest; only the reply needs it.
     const setting = readManagerModel(db);
     setting.catch(() => undefined);
@@ -558,7 +591,12 @@ export function bookletExchangeToolV2(deps: {
     // (stage 2a, 2026-12-15). Its size is read here, before the save, so a question too
     // large to send still rolls back (question k, option chosen 2026-12-15).
     let askBytes: number | null = null;
+    // The escaped size of that context's `contents`, so the transaction can add what the
+    // decision's own saves change before it asks (#64 F3).
+    let askContents = 0;
     for (let attempt = 0; ; attempt++) {
+      // A retry after another write measures the question again, from the new state.
+      if (attempt > 0) askBytes = null;
       const continued = (stored: Stored) => stored.next === "continue";
       const actions = request.decision?.actions ?? [];
       // Only these actions' checks read facts beyond the production itself (commitment 5);
@@ -588,8 +626,15 @@ export function bookletExchangeToolV2(deps: {
       ) {
         const current = before ?? ((await readProduction()) as Obj | null);
         if (!current) throw bookletConflict("The booklet is unavailable.");
-        askBytes = Buffer.byteLength(
-          JSON.stringify(await decisionContext(current, outside)),
+        // The facts just read are of the same production; they are not read again (#64 F4).
+        const text = await decisionContext(
+          current,
+          outside,
+          before && facts ? facts : undefined,
+        );
+        askBytes = Buffer.byteLength(JSON.stringify(text));
+        askContents = escapedBytes(
+          (JSON.parse(text) as { contents?: unknown }).contents ?? {},
         );
       }
       if (request.decision && needsEarly && before)
@@ -623,6 +668,7 @@ export function bookletExchangeToolV2(deps: {
         for (;;) {
           try {
             const later: (() => Promise<void>)[] = [];
+            const transactionStarted = performance.now();
             const { stored, production } = await transaction(
               request,
               facts,
@@ -634,10 +680,24 @@ export function bookletExchangeToolV2(deps: {
               secret,
               context,
               later,
-              { prior, setting, askBytes: askBytes ?? 0 },
+              {
+                prior,
+                setting,
+                askBytes: askBytes ?? 0,
+                askContents,
+                began,
+              },
+              // A refused or moved attempt is timed too.
+            ).finally(() =>
+              context.phase?.(
+                "transaction",
+                performance.now() - transactionStarted,
+              ),
             );
             // Records of the committed exchange, off the reply path (#64, checkpoint 7).
             for (const write of later) void write().catch(() => undefined);
+            // The book page wakes at the commit, not after the reply is built (#64 R2 item 6).
+            void signalBooklet(db, production._id as string);
             if (continued(stored) && depth < 2) {
               // Fake finished a picture at dispatch; store its original, then go on along the chain.
               const callId = stored.request;
@@ -656,6 +716,7 @@ export function bookletExchangeToolV2(deps: {
                 context,
                 depth + 1,
                 [...prior, ...stored.outcomes],
+                began,
               );
               // The reply lists both steps' outcomes; a resend replays both receipts.
               return {
@@ -666,6 +727,8 @@ export function bookletExchangeToolV2(deps: {
                 },
               };
             }
+            // "finish" includes the context sections it reads (suite, facts, ...).
+            const finishing = performance.now();
             return await finish(
               continued(stored)
                 ? { ...stored, next: decides, request: "" }
@@ -675,6 +738,8 @@ export function bookletExchangeToolV2(deps: {
               context,
               await setting,
               value.executionReady,
+            ).finally(() =>
+              context.phase?.("finish", performance.now() - finishing),
             );
           } catch (error) {
             if (!(error instanceof ActionRefused) || refusedAt) throw error;
@@ -708,12 +773,32 @@ export function bookletExchangeToolV2(deps: {
       prior: Stored["outcomes"];
       setting: Promise<ManagerModel>;
       askBytes?: number;
+      askContents?: number;
+      /** When the exchange began, for the chain's time budget. */
+      began?: number;
     } = { prior: [], setting: Promise.resolve("fast") },
   ): Promise<{ stored: Stored; production: Obj }> {
-    const db = deps.getDb();
+    const db = exchangeCallDb(deps.getDb());
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
-    return bookletContext(db, actor).transaction(async (session) => {
+    // Step timers (#64 R2): where an exchange's time goes on staging.
+    const timed = async <T>(
+      name: Parameters<NonNullable<ToolContext["phase"]>>[0],
+      work: () => Promise<T>,
+    ) => {
+      const started = performance.now();
+      try {
+        return await work();
+      } finally {
+        context.phase?.(name, performance.now() - started);
+      }
+    };
+    // The exchange's one transaction is not the wallet's: no exchange action moves
+    // credits (#64 R2, item 3a). The next real wallet operation still runs the
+    // first-use upserts, the expired hold and lot sweep and the wallet write-back.
+    return plainTransaction(db, async (session) => {
+      context.phase?.("transactions", 1);
       later.length = 0;
+      // Built inside each attempt, so a retried attempt remembers nothing.
       const bound = sessionDb(db, session);
       const s = await deps.readScope(
         bound,
@@ -739,10 +824,32 @@ export function bookletExchangeToolV2(deps: {
       ]);
       const inputHash = fingerprint(omit(request, ["inferredAnswer"]));
       const prior = await receipts.findOne({ _id: key });
-      const done = (result: Stored) => ({
-        stored: result,
-        production: exchangeProduction(bound).get(p._id) ?? s.production,
-      });
+      const done = (result: Stored) => {
+        // closeExchange writes the production its saves staged; none is left unwritten.
+        if (exchangeProduction(bound).staged())
+          throw new Error("A booklet exchange left its production unwritten.");
+        return {
+          stored: result,
+          production: exchangeProduction(bound).get(p._id) ?? s.production,
+        };
+      };
+      // D23 (#64 R3): no turn checks the account. A suspension or a cancellation sets
+      // this flag on the production in its own transaction; one racing this exchange
+      // conflicts on the production write and the retry reads it here. Checked before
+      // a resend's stored reply, so a stopped Run takes no further step.
+      if (p.stopRequested)
+        return done(
+          stored(
+            pauseReply(
+              p.stopRequested.reason === "account"
+                ? "This account can't continue the booklet right now."
+                : "This booklet was stopped. Continue the booklet to carry on.",
+              "stop_requested",
+              p.version,
+              p.fenceCounter,
+            ),
+          ),
+        );
       if (prior) {
         if (prior.inputHash === inputHash) return done(prior.result);
         return done(
@@ -777,16 +884,34 @@ export function bookletExchangeToolV2(deps: {
       const outcomes: Stored["outcomes"] = [];
       let refusal: Stored["refusal"] = null;
       let reply: Partial<Stored> = { next: decides };
-      const refresh = async () => {
-        s.production = await bookletContext(bound, actor).owned(
-          p._id,
-          session,
-          2,
-        );
+      const refresh = () =>
+        timed("refresh", async () => {
+          s.production = await bookletContext(bound, actor).owned(
+            p._id,
+            session,
+            2,
+          );
+        });
+      const effectPhases: Record<
+        string,
+        Parameters<NonNullable<ToolContext["phase"]>>[0]
+      > = {
+        save_revision: "save",
+        record_assessment: "assess",
+        record_acceptance: "accept",
+        request_human: "ask",
       };
       const run = async (name: string, args: Obj, index: number) => {
+        const phase =
+          name === "begin_work"
+            ? args.action === "dispatch"
+              ? "dispatch"
+              : "begin"
+            : (effectPhases[name] ?? "effects");
         try {
-          return (await effects[name]({ ...args, fence }, s)) as Obj;
+          return (await timed(phase, () =>
+            effects[name]({ ...args, fence }, s),
+          )) as Obj;
         } catch (error) {
           if (isRefusal(error))
             throw new ActionRefused(index, refusalReason(error, args), name);
@@ -794,6 +919,13 @@ export function bookletExchangeToolV2(deps: {
         }
       };
       let steps = 0;
+      const began = sizing.began ?? performance.now();
+      /** The longest leg between two chain starts so far, as the estimate of the next one. */
+      let longest = 0;
+      let lastStart: number | null = null;
+      /** Past the budget, the chain starts no new step; what is done is replied. */
+      const overBudget = () =>
+        performance.now() - began + longest >= exchangeBudget.ms;
       /** Pictures this exchange discarded (D15), counted in its closing write. */
       let discarded = 0;
 
@@ -1522,12 +1654,12 @@ export function bookletExchangeToolV2(deps: {
             status: "ok",
             result: recorded as never,
           });
-          const assessment = await bound
-            .collection("bookletAssessments")
-            .findOne(
-              { _id: recorded.assessmentId as never },
-              { projection: { "assessment.disposition": 1, complete: 1 } },
-            );
+          const assessment = await readImmutable<AssessmentV2>(
+            bound,
+            "bookletAssessments",
+            actor.uid,
+            recorded.assessmentId as string,
+          );
           if (
             assessment?.assessment?.disposition !== "pass" ||
             assessment.complete !== true
@@ -1586,6 +1718,29 @@ export function bookletExchangeToolV2(deps: {
         index: number,
       ) {
         if (refusal || reply.next !== decides) return;
+        const now = performance.now();
+        context.phase?.("chainSteps", 1);
+        if (lastStart !== null) longest = Math.max(longest, now - lastStart);
+        lastStart = now;
+        if (child.operation !== "generate" && overBudget()) {
+          // Saved versions wait for the Manager, which asks for their review next turn;
+          // the outcome names every version this review and its queue would have covered.
+          const queued =
+            isObj(extra.review) && Array.isArray(extra.review.queue)
+              ? extra.review.queue
+                  .filter(isObj)
+                  .map((next) => String(next.artifactId))
+              : [];
+          outcomes.push({
+            action: "chain:" + child.service,
+            status: "skipped",
+            result: {
+              reason: "exchange time budget",
+              targetIds: [...targets, ...queued],
+            },
+          });
+          return;
+        }
         c.checkpoint = state;
         const step = guardMain(c, {
           action: String(child.service),
@@ -1621,14 +1776,16 @@ export function bookletExchangeToolV2(deps: {
       }
 
       state = fitCheckpoint(p.checkpointVersion, fence, state);
-      const closed = await bookletRepositoryV2(bound, actor, undefined, {
-        atomicMutations: true,
-      }).closeExchange(p._id, {
-        fence,
-        expectedCheckpointVersion: s.production.checkpointVersion,
-        state,
-        ...(discarded ? { discarded } : {}),
-      });
+      const closed = await timed("close", () =>
+        bookletRepositoryV2(bound, actor, undefined, {
+          atomicMutations: true,
+        }).closeExchange(p._id, {
+          fence,
+          expectedCheckpointVersion: s.production.checkpointVersion,
+          state,
+          ...(discarded ? { discarded } : {}),
+        }),
+      );
       const result: Stored = {
         next: reply.next ?? decides,
         version: closed.version,
@@ -1679,11 +1836,30 @@ export function bookletExchangeToolV2(deps: {
           // checkpoint gains with this save (the form is about its size), plus a margin.
           result.next === "ask"
             ? (sizing.askBytes ?? 0) +
+                (await savedContentsGrowth()) +
                 Buffer.byteLength(JSON.stringify(result.form)) +
                 1024
             : 0,
         );
         if (over) throw new ReplyTooLarge(over);
+      }
+      /** What this decision's own saves added to the question's `contents`, read in
+       * this transaction, which sees them. Only a question decided with other actions
+       * can have saved anything (#64 F3: `[save_revision, request_human]`). */
+      async function savedContentsGrowth() {
+        const others = (request.decision?.actions ?? []).some(
+          (item) => !["request_human", "pause"].includes(item.action),
+        );
+        if (!others) return 0;
+        const now = (await bound
+          .collection("bookletProductions")
+          .findOne({ _id: p._id as never, ownerId: p.ownerId })) as Obj | null;
+        if (!now) return 0;
+        const { contents } = boundContents(
+          now,
+          await currentRevisions(bound, now),
+        );
+        return Math.max(0, escapedBytes(contents) - (sizing.askContents ?? 0));
       }
       await receipts.insertOne({
         _id: key,
@@ -1703,12 +1879,14 @@ export function bookletExchangeToolV2(deps: {
   async function decisionContext(
     production: Obj,
     outside: (production: Obj) => Scope,
+    known?: Obj,
   ) {
     const [facts, documents] = await Promise.all([
-      deps.effects.context(
-        { aiModeProtocol: 1 },
-        outside(production),
-      ) as Promise<Obj>,
+      known ??
+        (deps.effects.context(
+          { aiModeProtocol: 1 },
+          outside(production),
+        ) as Promise<Obj>),
       documentFacts(outside(production).db, production),
     ]);
     return JSON.stringify({ ...facts, ...documents });
@@ -1808,10 +1986,14 @@ export function bookletExchangeToolV2(deps: {
         child.references ?? [],
       );
       if (references.success && references.data.length) {
-        const media = bookletMedia(deps.getDb(), outside(production).actor, {
-          documentVersion: 2,
-          maxBytes: 8 * 1024 * 1024,
-        });
+        const media = bookletMedia(
+          exchangeCallDb(deps.getDb()),
+          outside(production).actor,
+          {
+            documentVersion: 2,
+            maxBytes: 8 * 1024 * 1024,
+          },
+        );
         for (const ref of references.data) {
           context.signal.throwIfAborted();
           const original = await media.read(
@@ -1852,15 +2034,59 @@ export function bookletExchangeToolV2(deps: {
    * (plan, checkpoint 3: "the context carries their facts"). At most four reads, outside the
    * transaction and in parallel, each only when it has something to find; contents past the bound are named, not sent.
    */
+  /** The production's artifacts that have a current revision. */
+  function currentArtifacts(production: Obj) {
+    return (Array.isArray(production.subjects) ? production.subjects : [])
+      .flatMap(
+        (subject: Obj) =>
+          (Array.isArray(subject.artifacts) ? subject.artifacts : []) as Obj[],
+      )
+      .filter((artifact) => typeof artifact.currentRevisionId === "string");
+  }
+  /** The current revisions' contents, by revision ID: one read, safe in a session. */
+  async function currentRevisions(db: Db, production: Obj) {
+    const current = currentArtifacts(production);
+    const rows = current.length
+      ? await db
+          .collection("bookletRevisions")
+          .find(
+            {
+              ownerId: production.ownerId,
+              productionId: production._id,
+              documentVersion: 2,
+              _id: { $in: current.map((a) => a.currentRevisionId) as never[] },
+            },
+            { projection: { _id: 1, content: 1 } },
+          )
+          .toArray()
+      : [];
+    return new Map(rows.map((row) => [String(row._id), row.content]));
+  }
+  /** Contents up to `documentBytes.contents`, in artifact order; the rest are named. */
+  function boundContents(production: Obj, byId: Map<string, unknown>) {
+    const contents: Obj = {};
+    const omitted: string[] = [];
+    let bytes = 0;
+    for (const artifact of currentArtifacts(production)) {
+      const content = byId.get(String(artifact.currentRevisionId));
+      if (content === undefined) continue;
+      const size = Buffer.byteLength(JSON.stringify(content));
+      if (bytes + size > documentBytes.contents)
+        omitted.push(String(artifact.id));
+      else {
+        bytes += size;
+        contents[String(artifact.id)] = content;
+      }
+    }
+    return { contents, omitted };
+  }
+
   async function documentFacts(db: Db, production: Obj) {
     const artifacts = (
       Array.isArray(production.subjects) ? production.subjects : []
     ).flatMap(
       (subject: Obj) =>
         (Array.isArray(subject.artifacts) ? subject.artifacts : []) as Obj[],
-    );
-    const current = artifacts.filter(
-      (artifact) => typeof artifact.currentRevisionId === "string",
     );
     const last =
       isObj(production.checkpoint) && isObj(production.checkpoint.lastResult)
@@ -1881,25 +2107,23 @@ export function bookletExchangeToolV2(deps: {
       typeof production.sourceProductionId === "string"
         ? production.sourceProductionId
         : null;
-    const [revisions, latest, source, picture] = await Promise.all([
-      current.length
-        ? db
-            .collection("bookletRevisions")
-            .find(
-              {
-                ...owner,
-                _id: {
-                  $in: current.map((a) => a.currentRevisionId) as never[],
-                },
-              },
-              { projection: { _id: 1, content: 1 } },
-            )
-            .toArray()
-        : [],
-      work
+    // A refusal replaces the checkpoint's last result, which held the work the Manager
+    // was saving. The newest finished work stands in, so the Manager can correct the
+    // refused step and save it (stage 2a, 2026-12-16: a cast proposal was lost this way).
+    const afterRefusal = !work && last.refused === true;
+    const [byId, latest, source, picture] = await Promise.all([
+      currentRevisions(db, production),
+      work || afterRefusal
         ? db.collection<WorkV2>("bookletWork").findOne(
-            { ...owner, callId: work },
+            work
+              ? { ...owner, callId: work }
+              : {
+                  ...owner,
+                  status: "succeeded",
+                  resultPayload: { $exists: true },
+                },
             {
+              ...(work ? {} : { sort: { createdAt: -1 } }),
               projection: {
                 callId: 1,
                 service: 1,
@@ -1934,23 +2158,7 @@ export function bookletExchangeToolV2(deps: {
             },
           ),
     ]);
-    const byId = new Map(
-      revisions.map((row) => [String(row._id), row.content]),
-    );
-    const contents: Obj = {};
-    const omitted: string[] = [];
-    let bytes = 0;
-    for (const artifact of current) {
-      const content = byId.get(String(artifact.currentRevisionId));
-      if (content === undefined) continue;
-      const size = Buffer.byteLength(JSON.stringify(content));
-      if (bytes + size > documentBytes.contents)
-        omitted.push(String(artifact.id));
-      else {
-        bytes += size;
-        contents[String(artifact.id)] = content;
-      }
-    }
+    const { contents, omitted } = boundContents(production, byId);
     const result =
       latest &&
       Buffer.byteLength(JSON.stringify(latest.resultPayload ?? null)) <=

@@ -29,7 +29,10 @@ import {
   simulatedEvidenceId,
 } from "../../src/lib/server/booklets/call-origins";
 import { fakeResult } from "../../src/lib/server/booklets/fake-results";
-import { readManagerModel, updateManagerModel } from "../../src/lib/server/booklets/manager-model";
+import {
+  readManagerModel,
+  updateManagerModel,
+} from "../../src/lib/server/booklets/manager-model";
 import { renderPlaceholder } from "../../src/lib/server/booklets/placeholder";
 import { createBookletMcpToolsV2 } from "../../src/lib/server/booklets/mcp-tools-v2";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
@@ -63,7 +66,9 @@ function runNativeCode(
   const graph = parseYaml(
     readFileSync(
       // Revision 29's code nodes run from the frozen fixture; 0.4.0 removes them (#64).
-      role === "manager" ? "tests/booklet-compat/fixtures/manager-rev29.yaml" : `docs/features/booklet-generation/workflow-package/${role}/workflow.yaml`,
+      role === "manager"
+        ? "tests/booklet-compat/fixtures/manager-rev29.yaml"
+        : `docs/features/booklet-generation/workflow-package/${role}/workflow.yaml`,
       "utf8",
     ),
   ).workflow.graph;
@@ -636,6 +641,95 @@ test("every simulated text result passes the published specialist's own checks",
       /one selected manuscript is required/,
     );
   }
+});
+
+test("simulated text follows the request's idea, audience and title", () => {
+  // Stage 2a (2026-12-15): fixed text contradicted the book, the real Manager
+  // refused to build on it, and a Fake review gave it no findings to correct.
+  const production = fixtureProduction("en");
+  const work = (
+    service: string,
+    operation: string,
+    artifactId: string,
+    input: Record<string, unknown>,
+    sources: unknown[] = [],
+  ) =>
+    ({
+      callId: "call-" + operation,
+      targetIds: [artifactId],
+      requestPayload: {
+        contractVersion: 2,
+        invocationId: "i-" + operation,
+        callId: "call-" + operation,
+        service,
+        operation,
+        intent: "create",
+        items: [{ itemId: "item", targetId: "book", input }],
+        sources,
+        references: [],
+        constraints: {},
+      },
+    }) as unknown as WorkV2;
+  const content = (result: ReturnType<typeof fakeResult>) =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the test reads several content kinds
+    (result.items[0] as unknown as { proposals: { content: any }[] })
+      .proposals[0].content;
+  const idea = "Two snails racing to the garden party";
+  const concept = content(
+    fakeResult(
+      work("story-planner", "concept", "a-concept", {
+        idea,
+        audience: "Children aged four to six",
+      }),
+      production,
+    ),
+  );
+  assert.match(concept.title, /Two snails racing/);
+  assert.match(concept.premise, /Two snails racing to the garden party/);
+  assert.equal(concept.audience, "Children aged four to six");
+  const source = {
+    artifactId: "a-concept",
+    revisionId: "r-concept",
+    contentHash: fingerprint(concept),
+    content: concept,
+  };
+  const outline = content(
+    fakeResult(
+      work("story-planner", "outline", "a-outline", {}, [source]),
+      production,
+    ),
+  );
+  assert.match(outline.summary, /Two snails racing/);
+  // The concept's own marker is not repeated inside the new text.
+  assert.equal(outline.summary.match(/TEST SAMPLE/g)?.length, 1);
+  assert.doesNotMatch(outline.summary, /short illustrated story/);
+  const manuscript = content(
+    fakeResult(
+      work("manuscript", "write", "a-manuscript", {}, [source]),
+      production,
+    ),
+  );
+  const texts = manuscript.units.flatMap(
+    (unit: { texts: { kind: string; text: string }[] }) => unit.texts,
+  );
+  assert.equal(
+    texts.find((text: { kind: string }) => text.kind === "title").text,
+    concept.title,
+  );
+  assert.match(texts[1].text, /Two snails racing/);
+  assert.doesNotMatch(
+    JSON.stringify([concept, outline, manuscript]),
+    /lantern/i,
+  );
+  // Without a request or a concept, the brief names the story.
+  const fallback = content(
+    fakeResult(work("story-planner", "concept", "a-concept", {}), production),
+  );
+  assert.match(
+    fallback.premise,
+    new RegExp(production.brief.idea.slice(0, 20)),
+  );
+  assert.equal(fallback.audience, production.brief.audience);
 });
 
 test("the same journey works in all four modes through the real tools", async (t) => {
@@ -2075,36 +2169,88 @@ test("the same journey works in all four modes through the real tools", async (t
     await t.test(
       "only admins change the Manager model; changes are audited, conflicts stop and a bad row reads as Strong",
       async () => {
-        const view = async () => (await bookletAdminView(db, admin)).managerModel;
-        const audits = () => db.collection("auditEvents").countDocuments({ event: "booklet-manager-model-updated" });
+        const view = async () =>
+          (await bookletAdminView(db, admin)).managerModel;
+        const audits = () =>
+          db
+            .collection("auditEvents")
+            .countDocuments({ event: "booklet-manager-model-updated" });
         const opened = await view();
-        assert.deepEqual([opened.value, opened.stored, opened.shipped], ["strong", null, "strong"]);
+        assert.deepEqual(
+          [opened.value, opened.stored, opened.shipped],
+          ["strong", null, "strong"],
+        );
         assert.equal(await readManagerModel(db), "strong");
         const change = { value: "fast", expectedVersion: opened.version };
-        await assert.rejects(updateManagerModel(db, { uid: owner, auth_time: 1 }, change), /Administrator access is required/);
-        for (const bad of [{ ...change, value: "quick" }, { ...change, extra: 1 }, { value: "fast" }])
-          await assert.rejects(updateManagerModel(db, admin, bad), /Check the submitted values/);
+        await assert.rejects(
+          updateManagerModel(db, { uid: owner, auth_time: 1 }, change),
+          /Administrator access is required/,
+        );
+        for (const bad of [
+          { ...change, value: "quick" },
+          { ...change, extra: 1 },
+          { value: "fast" },
+        ])
+          await assert.rejects(
+            updateManagerModel(db, admin, bad),
+            /Check the submitted values/,
+          );
         assert.equal(await audits(), 0);
         const saved = await updateManagerModel(db, admin, change);
-        assert.deepEqual([saved.value, saved.history[0].actorUid, saved.history[0].previous, saved.history[0].next],
-          ["fast", admin.uid, null, "fast"]);
+        assert.deepEqual(
+          [
+            saved.value,
+            saved.history[0].actorUid,
+            saved.history[0].previous,
+            saved.history[0].next,
+          ],
+          ["fast", admin.uid, null, "fast"],
+        );
         assert.equal(await readManagerModel(db), "fast");
-        await assert.rejects(updateManagerModel(db, admin, change), /changed after you opened/);
-        await updateManagerModel(db, admin, { ...change, expectedVersion: saved.version }); // No change, no audit.
+        await assert.rejects(
+          updateManagerModel(db, admin, change),
+          /changed after you opened/,
+        );
+        await updateManagerModel(db, admin, {
+          ...change,
+          expectedVersion: saved.version,
+        }); // No change, no audit.
         assert.equal(await audits(), 1);
         // The setting and its audit row are saved together or not at all.
-        await db.command({ collMod: "auditEvents", validator: { blocked: true }, validationLevel: "strict" });
-        await assert.rejects(updateManagerModel(db, admin, { value: "strong", expectedVersion: saved.version }));
+        await db.command({
+          collMod: "auditEvents",
+          validator: { blocked: true },
+          validationLevel: "strict",
+        });
+        await assert.rejects(
+          updateManagerModel(db, admin, {
+            value: "strong",
+            expectedVersion: saved.version,
+          }),
+        );
         await db.command({ collMod: "auditEvents", validator: {} });
         assert.equal(await readManagerModel(db), "fast");
         // A malformed row reads as the shipped model and is repaired by the next save.
-        await db.collection("bookletSettings").updateOne({ _id: "manager-model" as never }, { $set: { value: 7 } });
+        await db
+          .collection("bookletSettings")
+          .updateOne({ _id: "manager-model" as never }, { $set: { value: 7 } });
         const broken = await view();
-        assert.deepEqual([broken.value, broken.storedState], ["strong", "invalid"]);
+        assert.deepEqual(
+          [broken.value, broken.storedState],
+          ["strong", "invalid"],
+        );
         assert.equal(await readManagerModel(db), "strong");
-        const repaired = await updateManagerModel(db, admin, { value: "strong", expectedVersion: broken.version });
-        assert.deepEqual([repaired.value, repaired.storedState], ["strong", "valid"]);
-        await db.collection("bookletSettings").deleteOne({ _id: "manager-model" as never });
+        const repaired = await updateManagerModel(db, admin, {
+          value: "strong",
+          expectedVersion: broken.version,
+        });
+        assert.deepEqual(
+          [repaired.value, repaired.storedState],
+          ["strong", "valid"],
+        );
+        await db
+          .collection("bookletSettings")
+          .deleteOne({ _id: "manager-model" as never });
       },
     );
   } finally {

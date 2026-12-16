@@ -127,7 +127,7 @@ and the adapter; the table does not require unrelated suites for every task.
   `read-v2.ts` owns v2 production/checkpoint/revision/work/assessment/acceptance/execution DTOs, authenticated human-response correlation, bounded typed sections and owned artifact/action/acceptance/human/execution/production history metadata;
   direct owned v2 predecessor reads and exact revalidation copy use the same readers/repository, with verified original attachments and separately selected current candidates;
   `suite-v2.ts` validates server-owned Manager/child-tool mappings and resolves the configured Reviewer policy;
-  `usage-v2.ts` reads owned work-attempt totals, native Run costs and execution bounds for context and dispatch guards without adding an accounting ledger;
+  `usage-v2.ts` reads owned work-attempt totals, native Run costs and execution bounds for context and dispatch guards without adding an accounting ledger, and keeps the production's `usage` counters (`countDispatchV2` in the dispatch write; `refreshBookletUsageV2` and `storeUsageTotalsV2` after the reply, D21);
   `reconcile-v2.ts` supplies one leased, non-paid accepted-work readback per existing AI-worker cycle, including after a parent Run terminates; it retains results/logs without dispatch or successor creation;
   `retry-v2.ts` implements the v2 domain's existing-worker `resumePaused` hook for the call-bound native `retry-wait`; it uses journaled application decisions and cannot answer creator questions or dispatch work;
   `mcp-transfers.ts` owns bounded staging. `npm run test:booklet-mcp` verifies the
@@ -159,6 +159,12 @@ and the adapter; the table does not require unrelated suites for every task.
   `manager-model.ts`, with its admin card `src/project/booklets/manager-model-card.tsx`;
   that card and `ai-modes-card.tsx` share the radio-card class and recorded-time format
   in `src/project/booklets/admin-choice.ts`.
+  The exchange's database work (#64) is in `session-db.ts` (the per-transaction read
+  memo `exchangeRead`, `readImmutable` and `plainTransaction`) and `session-work.ts`
+  (its `bookletWork` reads, answered from earlier ones until it writes that collection). `stop-requests.ts` sets the D23
+  `stopRequested` flag from the `accessRevoked` and `runCancelled` hooks. The book page's
+  long poll and its fallback timing are `src/project/booklets/conversation/delivery.ts`,
+  tested by `tests/booklet-delivery.test.ts`.
   Stopped steps (#64, checkpoint 7) are `step-limits.ts` (limits, stop, late results,
   breaker, records), `step-retries.ts` (the capped retry) and `abandoned-calls.ts` (the
   console lookup), tested by `tests/accounts/booklet-step-limits.test.ts`. The account suites share
@@ -172,6 +178,9 @@ and the adapter; the table does not require unrelated suites for every task.
   decide corpus (`tests/booklet-compat/fixtures/decide-corpus.json`). The staging Dify
   scripts, including the corpus replay `decide-score.mjs` and the standing loop transport
   diagnostic `loop-probe.mjs`, are in `scripts/dify`.
+  The staging booklet journey that the #64 measurements run, `scripts/staging/journey.mjs`,
+  signs in as the staging test account and answers the Manager like a creator; its evidence
+  goes to `output/journeys/`.
   Regenerate the simple/complete Mermaid versions with `npm run docs:booklet-model` whenever model relationships change.
   The [offline Dify harness](features/booklet-generation/dify-compatibility.md) owns
   candidate graph/adapter compatibility evidence and `test:booklet-compat`;

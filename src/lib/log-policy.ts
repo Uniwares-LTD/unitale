@@ -205,7 +205,7 @@ function safeMcpFields(fields: Record<string, unknown>) {
     ...(identifier(fields.toolName)
       ? { toolName: identifier(fields.toolName) }
       : {}),
-    ...(["succeeded", "rejected", "failed", "timeout"].includes(
+    ...(["succeeded", "rejected", "failed", "timeout", "late"].includes(
       String(fields.outcome),
     )
       ? { outcome: String(fields.outcome) }
@@ -247,7 +247,11 @@ function mcpPhases(value: unknown): { phases?: McpPhases } {
 // read) is part of "bounds".
 const mcpPhaseNames = [
   "authorize",
+  // Firebase lookups inside "authorize"; absent when the 5-minute cache answered (#64).
+  "accountCheck",
   "scope",
+  // The reads inside "scope"; the rest of "scope" is the transaction's setup (#64).
+  "scopeRead",
   "resultWait",
   "suiteRead",
   "suite",
@@ -260,6 +264,27 @@ const mcpPhaseNames = [
   "boundsEvents",
   "bounds",
   "run",
+  // Exchange step timers (#64 R2), in ms: "transaction" spans all attempts and the commit;
+  // "begin", "dispatch", "save", "assess", "accept", "ask" and "effects" are the repository
+  // actions inside it, "refresh" the production rereads and "close" the closing write.
+  // "finish" is the reply's context after the commit. Counts: "transactions", "chainSteps".
+  "transaction",
+  "begin",
+  "dispatch",
+  "save",
+  "assess",
+  "accept",
+  "ask",
+  "effects",
+  "refresh",
+  "close",
+  "finish",
+  "transactions",
+  "chainSteps",
+  // The call's database work: commands sent, their summed time (ms) and reply size (KiB).
+  "dbCommands",
+  "dbMs",
+  "dbKiB",
 ] as const;
 export type McpPhaseName = (typeof mcpPhaseNames)[number];
 export type McpPhases = Partial<Record<McpPhaseName, number>>;

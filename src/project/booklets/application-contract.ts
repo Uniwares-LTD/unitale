@@ -461,4 +461,8 @@ export const bookletReplyResultSchema = z.object({
 });
 export type BookletReplyResult = z.infer<typeof bookletReplyResultSchema>;
 // The book page's long poll (#64): the new stamp, or null after 25 s unchanged.
-export const bookletChangesSchema = z.object({ stamp: z.string().nullable() });
+// A woken poll also carries the conversation, so the page makes no second request.
+export const bookletChangesSchema = z.object({
+  stamp: z.string().nullable(),
+  conversation: bookletConversationSchema.optional(),
+});

@@ -7,6 +7,8 @@ import { aiJobs } from "./jobs";
 /** A due time further ahead than this is left to the poll. */
 const DUE_WAKE_MAX_MS = 5 * 60_000;
 const DUE_WAKE_SLACK_MS = 10;
+/** A failing change stream is logged at most this often. */
+const FAILURE_LOG_EVERY_MS = 60_000;
 
 type JobChange = {
   fullDocument?: { nextAttemptAt?: unknown };
@@ -28,7 +30,13 @@ function dueOf(change: JobChange) {
  * other jobs that become due by time and while the change stream is down; the
  * stream reopens after an error.
  */
-export function createJobWake(db: Db, stop: AbortSignal, pollMs = 2000) {
+export function createJobWake(
+  db: Db,
+  stop: AbortSignal,
+  pollMs = 2000,
+  warn: (record: Record<string, unknown>) => void = (record) =>
+    console.warn(JSON.stringify(record)),
+) {
   const waiters = new Set<() => void>();
   // Counts wakes, so a wake that came while a slot looked for work is not missed.
   let generation = 0;
@@ -52,6 +60,28 @@ export function createJobWake(db: Db, stop: AbortSignal, pollMs = 2000) {
     timer.unref?.();
     due.set(at, timer);
   };
+  // A stream that keeps failing is logged when it first fails and then once a minute,
+  // never with the error's message, which can carry connection details.
+  let lastFailureLogAt = -Infinity;
+  let failures = 0;
+  function reportFailure(error: unknown) {
+    failures++;
+    const at = Date.now();
+    if (at - lastFailureLogAt < FAILURE_LOG_EVERY_MS) return;
+    lastFailureLogAt = at;
+    const fields = error as { name?: unknown; codeName?: unknown };
+    warn({
+      event: "job-wake-stream-failed",
+      severity: "warn",
+      error: typeof fields?.name === "string" ? fields.name : "Error",
+      ...(typeof fields?.codeName === "string"
+        ? { codeName: fields.codeName }
+        : {}),
+      failures,
+      fallback: `poll-${pollMs}ms`,
+    });
+    failures = 0;
+  }
   async function follow() {
     while (!closed && !stop.aborted) {
       try {
@@ -90,8 +120,9 @@ export function createJobWake(db: Db, stop: AbortSignal, pollMs = 2000) {
           notify();
           wakeAt(dueOf(change as JobChange));
         }
-      } catch {
-        // The poll covers the gap until the stream is open again.
+      } catch (error) {
+        // The poll covers the gap until the stream is open again (#64, item 13).
+        if (!closed && !stop.aborted) reportFailure(error);
       }
       await stream?.close().catch(() => undefined);
       if (!closed)
