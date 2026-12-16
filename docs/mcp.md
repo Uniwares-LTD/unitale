@@ -338,7 +338,8 @@ itself had not finished (#64). The exchange adds step timers (#64 R2): `transact
 (all attempts and the commit), `transactions` (a count), `begin`, `dispatch`, `save`,
 `assess`, `accept`, `ask` and `effects` (its repository actions), `refresh` (production
 rereads), `close` (the closing write), `finish` (the reply's context after the commit)
-and `chainSteps` (a count). Every call also carries `dbCommands`, `dbMs` and `dbKiB`:
+and `chainSteps` (a count); `transaction` contains the action timers and `refresh` and
+`close`. Every call also carries `dbCommands`, `dbMs` and `dbKiB`:
 the database commands it sent, their summed time and their reply size. A timed-out call
 is followed by a second record with outcome `late` and the full timings once its work
 ends, because the MCP timeout answers without stopping it. Diagnostics `reports.search` and

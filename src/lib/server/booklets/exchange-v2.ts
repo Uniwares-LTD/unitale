@@ -668,10 +668,12 @@ export function bookletExchangeToolV2(deps: {
                 askContents,
                 began,
               },
-            );
-            context.phase?.(
-              "transaction",
-              performance.now() - transactionStarted,
+              // A refused or moved attempt is timed too.
+            ).finally(() =>
+              context.phase?.(
+                "transaction",
+                performance.now() - transactionStarted,
+              ),
             );
             // Records of the committed exchange, off the reply path (#64, checkpoint 7).
             for (const write of later) void write().catch(() => undefined);

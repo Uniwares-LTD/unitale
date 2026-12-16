@@ -7,7 +7,7 @@ import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { MongoClient, type CommandStartedEvent } from "mongodb";
 import { parse as parseYaml } from "yaml";
 import sharp from "sharp";
-import { database, meterCommands } from "../../src/lib/server/mongo";
+import { database, dbMeter, meterCommands } from "../../src/lib/server/mongo";
 import { adminAuth } from "../../src/lib/server/firebase";
 import { handleMcp } from "../../src/lib/server/mcp/handler";
 import { parseMcpConfig } from "../../src/lib/config/mcp";
@@ -621,6 +621,30 @@ test("booklet exchange", async (t) => {
               { $set: { text: "real", image: "real" } },
             );
         }
+      },
+    );
+    await t.test(
+      "the database meter counts each call's own commands, concurrently (#64 R2)",
+      async () => {
+        const collection = database().collection("bookletSettings");
+        const meters = [
+          { commands: 0, ms: 0, bytes: 0 },
+          { commands: 0, ms: 0, bytes: 0 },
+        ];
+        await Promise.all(
+          meters.map((meter, position) =>
+            dbMeter.run(meter, async () => {
+              for (let i = 0; i < 3 + position * 4; i++)
+                await collection.findOne({ _id: "ai-modes" as never });
+            }),
+          ),
+        );
+        assert.deepEqual(
+          meters.map((meter) => meter.commands),
+          [3, 7],
+        );
+        assert.ok(meters.every((meter) => meter.ms >= 0 && meter.bytes > 0));
+        assert.equal(dbMeter.getStore(), undefined);
       },
     );
     await t.test(

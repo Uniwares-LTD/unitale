@@ -527,13 +527,22 @@ test("MCP official client: real HTTP, discovery, calls and concurrent permission
           e.phases?.run === undefined,
       ),
     );
-    // The work a timeout answered for goes on; its full timings follow as "late" (#64 R2).
+    // The work a timeout answered for goes on; its full timings follow as "late" (#64 R2),
+    // exactly once per timed-out call and never for a call that did not time out.
+    const byId = (outcome: string) =>
+      (events as { event: string; outcome?: string; requestId?: string }[])
+        .filter((e) => e.event === "mcp-tool" && e.outcome === outcome)
+        .map((e) => e.requestId)
+        .sort();
+    assert.ok(byId("timeout").length >= 1);
+    assert.deepEqual(byId("late"), byId("timeout"));
     assert(
-      tools.some(
+      tools.every(
         (e) =>
-          e.event === "mcp-tool" &&
-          e.outcome === "late" &&
-          typeof e.phases?.run === "number",
+          e.outcome !== "late" ||
+          (typeof e.phases?.run === "number" &&
+            typeof (e.phases as Record<string, number>).dbCommands ===
+              "number"),
       ),
     );
   } finally {
