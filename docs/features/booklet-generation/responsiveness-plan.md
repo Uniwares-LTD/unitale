@@ -89,8 +89,8 @@ staging measurement:
 - R2: F11, items 5, 6 and 13, and 3a;
 - R3: 3b (C6) and item 9 (D21).
 
-Items 10 and 8's first part wait for the next checkpoint. Two parts of D21 differ from
-item 9's text:
+Items 10 and 8's first part wait for the next checkpoint. Two parts of the build differ
+from item 9's text; D21's wording was amended to match on 2026-12-16:
 
 - cost, steps and elapsed time come from a usage refresh after each reply, because the
   worker and Dify write those records outside the exchange; a cost limit can be passed

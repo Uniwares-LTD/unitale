@@ -288,7 +288,7 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   work on every call. A three-action exchange went from 30 to 16 commands and the story
   write with a review chain from 72 to 48, with no wallet or `accountAccess` command. The
   usage read after the reply adds 7 commands off the call. The profiled 5-page compose
-  went from 124 to 101 commands and the plain exchange from 45 to 32.
+  went from 124 (142 before slice A's acceptance cut) to 101 commands and the plain exchange from 45 to 32.
   - 3a: a plain session transaction replaces the wallet transaction; expired holds are
     released at the next real settlement.
   - 3b (D23): a suspension or a Run cancellation sets `stopRequested` on the production in

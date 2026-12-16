@@ -69,8 +69,8 @@ paying transaction that checks the account. Missing means not flagged. `usage` (
 holds the totals an exchange checks its limits against: `textCalls`, `imageCalls`,
 `nonPaidCalls`, `managerTurns`, `unresolved`, `active`, `steps`, `elapsedMs` (or
 null), `cost {subtotal, unknownRecords, otherCurrencyRecords}` (an exact decimal string
-in the snapshot's currency) and `readAt`. A dispatch adds its call to the call counts in the
-same production write; after each exchange's reply every total is read again exactly from
+in the snapshot's currency) and `readAt`. A dispatch adds its call to `textCalls`, `imageCalls`, `nonPaidCalls` or
+`managerTurns` in the same production write; after each exchange's reply every total is read again exactly from
 `bookletWork`, `aiUsage`, `runEvents` and `aiJobs` and stored over an older `readAt`,
 without moving `version`: all of them if `version` is unchanged, otherwise all but the
 call counts. A running production without `usage` is
