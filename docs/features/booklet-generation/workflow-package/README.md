@@ -217,8 +217,10 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   an earlier Run. Staging run `8c494dd2` failed because registration needed a
   `requestHash`. Let the workflow and app derive anything mechanical, as registration now
   does ([handoff](integration-handoff.md#minimum-managerapplication-interface)). Before adding a field the model must send, ask whether code
-  could derive it from IDs the model already has. Prepare `input.specification`/`style`
-  and revise `baseline` still need copied text.
+  could derive it from IDs the model already has. Since `r2-after-1` (2026-12-16) prepare
+  takes `input.specification` and `style` from its one cited source of each kind, and a
+  cited `revisionId` the model mistyped is resolved by its `artifactId` and `contentHash`
+  when exactly one revision matches. Revise `baseline` still needs copied text.
 - **The prompt is the model's only contract** (#64). The model cannot read this
   repository, so a prompt that points to `integration-handoff.md` or only names fields
   makes it guess. State every argument shape, allowed enum value and ID rule the app

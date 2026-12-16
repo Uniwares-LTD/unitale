@@ -155,20 +155,34 @@ export async function registerBookletWorkV2(
   });
   const p = await repo.getProduction(productionId);
   const value = registration.parse(
-    await completeSources(
-      await completeRequest(raw, p, (assetId, sha256) =>
-        db.collection<{ _id: string; bytes?: number }>("bookletAssets").findOne(
-          {
-            _id: assetId,
-            ownerId: actor.uid,
-            state: "ready",
-            originalAssetId: null,
-            sha256,
-          } as never,
-          { projection: { bytes: 1 } },
+    derivePrepareInputs(
+      await completeSources(
+        await completeRequest(raw, p, (assetId, sha256) =>
+          db
+            .collection<{ _id: string; bytes?: number }>("bookletAssets")
+            .findOne(
+              {
+                _id: assetId,
+                ownerId: actor.uid,
+                state: "ready",
+                originalAssetId: null,
+                sha256,
+              } as never,
+              { projection: { bytes: 1 } },
+            ),
         ),
+        (revisionId) => repo.getRevision(productionId, revisionId),
+        async (artifactId, contentHash) =>
+          (
+            await db
+              .collection<RevisionV2>("bookletRevisions")
+              .find(
+                { ownerId: actor.uid, productionId, artifactId, contentHash },
+                { projection: { _id: 1 }, limit: 2 },
+              )
+              .toArray()
+          ).map((row) => row._id),
       ),
-      (revisionId) => repo.getRevision(productionId, revisionId),
     ),
   );
   const request = value.childRequest;
@@ -788,11 +802,58 @@ async function completeRequest(
   };
 }
 
+/** An image `prepare` takes its specification and style from the one cited source of
+ * each kind, so the Manager does not copy them: a copy that differs from its source
+ * is replaced (r2-after-1, 2026-12-16). Other requests pass unchanged. */
+function derivePrepareInputs(raw: unknown) {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const child = (raw as { childRequest?: unknown }).childRequest;
+  if (
+    typeof child !== "object" ||
+    child === null ||
+    (child as { service?: unknown }).service !== "image-executor" ||
+    (child as { operation?: unknown }).operation !== "prepare"
+  )
+    return raw;
+  const { items, sources } = child as { items?: unknown; sources?: unknown };
+  if (!Array.isArray(items) || items.length !== 1 || !Array.isArray(sources))
+    return raw;
+  const contents = sources
+    .map((source) => (source as { content?: unknown }).content)
+    .filter(
+      (content): content is { kind: string } =>
+        typeof content === "object" &&
+        content !== null &&
+        typeof (content as { kind?: unknown }).kind === "string",
+    );
+  const one = (kinds: string[]) => {
+    const found = contents.filter((content) => kinds.includes(content.kind));
+    return found.length === 1 ? found[0] : undefined;
+  };
+  const specification = one(["image-spec", "page-spec"]);
+  const style = one(["style"]);
+  if (!specification || !style) return raw;
+  const item = items[0] as { input?: unknown };
+  const input =
+    typeof item.input === "object" && item.input !== null ? item.input : {};
+  return {
+    ...raw,
+    childRequest: {
+      ...child,
+      items: [{ ...item, input: { ...input, specification, style } }],
+    },
+  };
+}
+
 /** Fill each cited source without content from its stored immutable revision, so the
  * Manager never copies source text. Supplied content is still checked against its hash. */
 async function completeSources(
   raw: unknown,
   readRevision: (revisionId: string) => Promise<RevisionV2>,
+  revisionsWithHash: (
+    artifactId: string,
+    contentHash: string,
+  ) => Promise<string[]>,
 ) {
   const shape = z
     .object({
@@ -816,13 +877,24 @@ async function completeSources(
       const cited = parsedSource.data;
       // A retyped revisionId used to surface as "Booklet record not found." with no
       // field (stage 2a, 2026-12-16).
-      const revision = await readRevision(cited.revisionId).catch((error) => {
-        if (error instanceof AppError && error.code === "BOOKLET_NOT_FOUND")
+      const revision = await readRevision(cited.revisionId).catch(
+        async (error) => {
+          if (!(
+            error instanceof AppError && error.code === "BOOKLET_NOT_FOUND"
+          ))
+            throw error;
+          // A mistyped revisionId (r2-after-1, 2026-12-16): the artifact and content
+          // hash still name exactly one revision of this production, so use it.
+          const matches = await revisionsWithHash(
+            cited.artifactId,
+            cited.contentHash,
+          );
+          if (matches.length === 1) return readRevision(matches[0]);
           throw bookletConflict(
             `childRequest.sources.${position}.revisionId ${JSON.stringify(String(cited.revisionId)).slice(0, 80)} is not a revision of this production. Copy the exact revisionId that save_revision or the index returned for artifact ${JSON.stringify(String(cited.artifactId)).slice(0, 80)}.`,
           );
-        throw error;
-      });
+        },
+      );
       if (
         revision.artifactId !== cited.artifactId ||
         revision.contentHash !== cited.contentHash
@@ -830,7 +902,7 @@ async function completeSources(
         throw bookletConflict(
           "Cited source does not match its stored revision.",
         );
-      return { ...source, content: revision.content };
+      return { ...source, revisionId: revision._id, content: revision.content };
     }),
   );
   return {

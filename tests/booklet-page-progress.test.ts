@@ -73,6 +73,9 @@ test("every finish value, status, usage reason and pause code maps to a message"
     "charge-failed",
   );
   assert.equal(pauseMessageFor({ code: "loop_guard" }), "general");
+  // The guard's stops are recorded failed too (r2-after-1); they are pauses, not errors.
+  for (const code of ["app_refused", "loop_guard"])
+    assert.equal(pauseMessageFor({ status: "failed", code }), "general");
   // A turn-budget stop is recorded failed but reads as a pause to continue.
   assert.equal(
     pauseMessageFor({ status: "failed", code: "step_budget" }),

@@ -2321,7 +2321,12 @@ test("booklet exchange", async (t) => {
                       input: {
                         imageKind: "style-sample",
                         specification: contents[0],
-                        style: contents[1],
+                        // r2-after-1 (2026-12-16): the Manager's copy of the style
+                        // differed from its source; the app uses the source's content.
+                        style: {
+                          ...contents[1],
+                          letteringDirection: "none, with high contrast",
+                        },
                         settings: {
                           mode: "generate",
                           model: "gpt-image-2.5-sunburst",
@@ -2334,7 +2339,15 @@ test("booklet exchange", async (t) => {
                       },
                     },
                   ],
-                  sources: sources.map(({ source }) => source),
+                  // Cited without content, as the Manager does, and the style source
+                  // with a mistyped revisionId but its exact artifact and hash.
+                  sources: sources.map(({ source }, i) => ({
+                    artifactId: source.artifactId,
+                    revisionId: i
+                      ? "picture-source-1-garbled"
+                      : source.revisionId,
+                    contentHash: source.contentHash,
+                  })),
                   references: [],
                   constraints: {},
                   registration: { targets: ["sample-output"] },
@@ -2344,6 +2357,12 @@ test("booklet exchange", async (t) => {
           });
           // Prepare is unpaid native work: Dify runs it in every AI mode.
           assert.equal(reply.next, "child:image-executor", brief(reply));
+          const sent = JSON.parse(reply.request);
+          assert.deepEqual(
+            sent.sources.map((source: any) => source.revisionId),
+            ["picture-source-0", "picture-source-1"],
+          );
+          assert.deepEqual(sent.items[0].input.style, contents[1]);
           const graph = parseYaml(
             readFileSync(
               "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
