@@ -545,6 +545,8 @@ test("booklet exchange", async (t) => {
         // The chain's own writes and reads (#64): its saves write the production once,
         // at close, and a work row is read again only after a write changes it.
         const counts = { productionWrites: 0, workReads: 0 };
+        // Reads that cannot change inside the exchange happen once per transaction (#64).
+        const reads: Record<string, number> = {};
         const counted = (event: CommandStartedEvent) => {
           if (
             (event.commandName === "find" &&
@@ -571,6 +573,17 @@ test("booklet exchange", async (t) => {
             event.command.find === "bookletWork"
           )
             counts.workReads++;
+          if (event.commandName === "find") {
+            const filter = event.command.filter ?? {};
+            // The Manager Run check's job read; other checks read the job differently.
+            const name =
+              event.command.find === "aiJobs"
+                ? "consumption.workflowId" in filter
+                  ? "aiJobs (Manager check)"
+                  : "aiJobs (other)"
+                : String(event.command.find);
+            reads[name] = (reads[name] ?? 0) + 1;
+          }
         };
         try {
           const fence = (await production()).fenceCounter;
@@ -611,8 +624,22 @@ test("booklet exchange", async (t) => {
             ),
           );
           t.diagnostic(JSON.stringify(counts));
+          t.diagnostic("reads: " + JSON.stringify(reads));
           assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
           assert.equal(reply.next, "decide");
+          // One read inside the transaction. The workflow is also read by the scope check,
+          // and the policy by the context read ahead of the transaction and after it.
+          for (const [name, most] of Object.entries({
+            consumptionOrders: 1,
+            consumptionWorkflows: 2,
+            "aiJobs (Manager check)": 1,
+            bookletWorkflowPolicies: 3,
+            bookletCallOrigins: 1,
+          }))
+            assert.ok(
+              (reads[name] ?? 0) <= most,
+              name + ": " + JSON.stringify(reads),
+            );
           assert.deepEqual(
             reply.outcomes.map((o: any) => o.action),
             [

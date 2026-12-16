@@ -58,7 +58,7 @@ import {
   simulatedEvidenceId,
 } from "./call-origins";
 import { fakeResult } from "./fake-results";
-import { exchangeProduction, exchangeSession } from "./session-db";
+import { exchangeProduction, exchangeRead, exchangeSession } from "./session-db";
 
 type CreateInput = Parameters<
   ReturnType<typeof bookletRepository>["createProduction"]
@@ -296,29 +296,31 @@ export function bookletRepositoryV2(
   ) {
     if (p.lifecycleState === "in-progress") {
       const order = await context.entitled(p, session);
-      const job = await db.collection<AiJob>("aiJobs").findOne(
-        {
-          _id: runId,
-          uid: actor.uid,
-          status: { $in: [...liveManagerStatuses] },
-          cancelRequested: false,
-          "run.target.adapter": "booklet",
-          "run.target.version": "2",
-          "run.target.id": p._id,
-          "consumption.orderId": p.orderId,
-          "consumption.workflowId": order.activeWorkflow,
-        },
-        { session },
+      const jobFilter = {
+        _id: runId,
+        uid: actor.uid,
+        status: { $in: [...liveManagerStatuses] },
+        cancelRequested: false,
+        "run.target.adapter": "booklet",
+        "run.target.version": "2",
+        "run.target.id": p._id,
+        "consumption.orderId": p.orderId,
+        "consumption.workflowId": order.activeWorkflow,
+      };
+      const flowFilter = {
+        _id: order.activeWorkflow as never,
+        uid: actor.uid,
+        orderId: p.orderId,
+        state: "active",
+        jobId: runId,
+      };
+      // Each read once per exchange transaction (#64): nothing inside an exchange
+      // writes jobs or workflows (see exchangeRead). The checks below run every time.
+      const job = await exchangeRead(db, "aiJobs", JSON.stringify(jobFilter), () =>
+        db.collection<AiJob>("aiJobs").findOne(jobFilter, { session }),
       );
-      const flow = await db.collection("consumptionWorkflows").findOne(
-        {
-          _id: order.activeWorkflow as never,
-          uid: actor.uid,
-          orderId: p.orderId,
-          state: "active",
-          jobId: runId,
-        },
-        { session },
+      const flow = await exchangeRead(db, "consumptionWorkflows", JSON.stringify(flowFilter), () =>
+        db.collection("consumptionWorkflows").findOne(flowFilter, { session }),
       );
       if (
         !job ||
@@ -473,8 +475,12 @@ export function bookletRepositoryV2(
     return context.owned(id.parse(productionId), session, 2);
   }
   async function readRevision(p: ProductionV2, revisionId: string, session: ClientSession) {
-    const row = await revisions.findOne({ _id: id.parse(revisionId), ownerId: actor.uid,
-      productionId: { $in: [p._id, ...(p.sourceProductionId ? [p.sourceProductionId] : [])] } }, { session });
+    const filter = { _id: id.parse(revisionId), ownerId: actor.uid,
+      productionId: { $in: [p._id, ...(p.sourceProductionId ? [p.sourceProductionId] : [])] } };
+    // Revisions never change once inserted, so a found row is read once per exchange
+    // transaction (#64). A miss is read again: the exchange may insert it later.
+    const row = await exchangeRead(db, null, "bookletRevisions " + JSON.stringify(filter),
+      () => revisions.findOne(filter, { session }), (found) => found !== null);
     if (!row) throw bookletMissing();
     const source = row.productionId === p._id ? p : await owned(row.productionId, session);
     const artifact = source.subjects.find((s) => s.id === row.subjectId)?.artifacts.find((a) => a.id === row.artifactId && a.kind === row.kind);

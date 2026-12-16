@@ -48,7 +48,7 @@ import {
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
-import { exchangeSession } from "./session-db";
+import { exchangeRead, exchangeSession } from "./session-db";
 import {
   asksTwoChecks,
   bookletExchangeToolV2,
@@ -1199,14 +1199,21 @@ export function createBookletMcpToolsV2(
           throw bookletConflict(
             "The review locator differs from its recorded source.",
           );
-        const parent = await s.db.collection<AiJob>("aiJobs").findOne({
+        const parentFilter = {
           _id: work.runId,
           uid: s.actor.uid,
           ...("simulatedCallId" in locator ? {} : { runId: locator.runId }),
           "run.target.adapter": "booklet",
           "run.target.version": "2",
           "run.target.id": s.production._id,
-        });
+        };
+        // Once per exchange transaction (#64): nothing inside an exchange writes jobs.
+        const parent = await exchangeRead(
+          s.db,
+          "aiJobs",
+          JSON.stringify(parentFilter),
+          () => s.db.collection<AiJob>("aiJobs").findOne(parentFilter),
+        );
         if (!parent) throw bookletMissing();
         // Retain the originating Run's immutable configured policy across continuation.
         const binding = await readBookletSuiteV2(s.db, s.production, parent);
