@@ -53,6 +53,8 @@ type ExchangeState = {
   work: WorkReads;
   /** Reads remembered for this attempt (`exchangeRead`). */
   reads: Reads;
+  /** Revisions and assessments this attempt inserted, oldest first. */
+  inserted: Map<string, Document[]>;
 };
 // Operations that return a cursor: a staged production cannot be written before them.
 const cursors = new Set(["find", "aggregate"]);
@@ -119,6 +121,12 @@ function boundCollection<T extends Document>(
                 clearWorkReads(state.work);
                 // The driver gave the inserted row its _id: it is the row as stored.
                 if (name === "insertOne") rememberInserted(state.work, args[0] as Document);
+                // A whole row an update returned, as stored after it (#64): no read back.
+                if (name === "findOneAndUpdate" && result && typeof result === "object") {
+                  const opts = args[2] as { projection?: unknown; returnDocument?: string; includeResultMetadata?: boolean };
+                  if (opts.returnDocument === "after" && !opts.projection && !opts.includeResultMetadata)
+                    rememberInserted(state.work, result as Document);
+                }
                 return result;
               } catch (error) {
                 clearWorkReads(state.work);
@@ -162,7 +170,7 @@ function boundCollection<T extends Document>(
  */
 export function sessionDb(db: Db, session: ClientSession): Db {
   // Built inside each transaction attempt, so a retried attempt starts with nothing remembered.
-  const state: ExchangeState = { work: workReads(), reads: new Map() };
+  const state: ExchangeState = { work: workReads(), reads: new Map(), inserted: new Map() };
   return new Proxy(db, {
     get(target, property, receiver) {
       if (property === bound) return session;
@@ -310,4 +318,22 @@ export function rememberImmutable(
   row: Immutable,
 ) {
   rememberExchangeRead(db, null, immutableKey(collection, row.ownerId, row._id), row);
+  const inserted = (db as Db & { [memo]?: ExchangeState })[memo]?.inserted;
+  if (!inserted) return;
+  const rows = inserted.get(collection) ?? [];
+  inserted.set(collection, rows);
+  rows.push(copy(row));
+}
+
+/**
+ * Copies of the rows of `collection` this exchange attempt inserted, oldest first; empty
+ * outside an exchange. A caller may answer a query from them only when it applies every
+ * condition of the query and the newest match is necessarily the query's first result.
+ */
+export function exchangeInserted<T>(
+  db: Db,
+  collection: "bookletRevisions" | "bookletAssessments",
+): T[] {
+  const rows = (db as Db & { [memo]?: ExchangeState })[memo]?.inserted.get(collection) ?? [];
+  return rows.map((row) => copy(row) as T);
 }

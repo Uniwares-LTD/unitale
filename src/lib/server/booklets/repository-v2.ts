@@ -1150,7 +1150,10 @@ export function bookletRepositoryV2(
                 evidenceIds: [simulatedEvidenceId(row)],
               }
             : null;
-          const result = await work.updateOne(
+          // The filter requires "registered" and the update always changes the status,
+          // so a returned row means exactly one modified. It is kept as stored, and
+          // begin_work's read of it is answered without a command (#64).
+          const dispatched = await work.findOneAndUpdate(
             {
               ownerId: actor.uid,
               productionId: p._id,
@@ -1169,9 +1172,9 @@ export function bookletRepositoryV2(
                 updatedAt: now(),
               },
             },
-            { session },
+            { session, returnDocument: "after" },
           );
-          if (result.modifiedCount !== 1)
+          if (!dispatched)
             throw bookletConflict(
               "Work already dispatched, changed or unresolved.",
             );

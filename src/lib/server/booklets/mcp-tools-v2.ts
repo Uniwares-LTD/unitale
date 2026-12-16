@@ -48,7 +48,12 @@ import {
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
-import { exchangeRead, exchangeSession, readImmutable } from "./session-db";
+import {
+  exchangeInserted,
+  exchangeRead,
+  exchangeSession,
+  readImmutable,
+} from "./session-db";
 import {
   asksTwoChecks,
   bookletExchangeToolV2,
@@ -1336,9 +1341,8 @@ export function createBookletMcpToolsV2(
           // Only a review of this exact revision under the current policy counts,
           // as for context.acceptanceReview; a review that merely cited it does not.
           const binding = await readBookletSuiteV2(s.db, s.production, s.job);
-          const passed = await s.db
-            .collection<AssessmentV2>("bookletAssessments")
-            .findOne(
+          const search = () =>
+            s.db.collection<AssessmentV2>("bookletAssessments").findOne(
               {
                 ownerId: s.actor.uid,
                 productionId: s.production._id,
@@ -1358,6 +1362,29 @@ export function createBookletMcpToolsV2(
               },
               { projection: { _id: 1 }, sort: { createdAt: -1, _id: -1 } },
             );
+          // A review this exchange just recorded answers the search without a command
+          // (#64): it meets every condition above, and nothing older sorts before it.
+          const recent = newestPassing(
+            exchangeInserted<AssessmentV2>(s.db, "bookletAssessments"),
+            {
+              ownerId: s.actor.uid,
+              productionId: s.production._id,
+              ...binding,
+              revision,
+              targetIds: given.targetIds,
+            },
+          );
+          if (recent && process.env.BOOKLET_MEMO_SHADOW === "1") {
+            const searched = await search();
+            if (searched?._id !== recent._id)
+              throw new Error(
+                "Acceptance search shortcut differs: " +
+                  recent._id +
+                  " != " +
+                  searched?._id,
+              );
+          }
+          const passed = recent ?? (await search());
           evidence = passed ? [passed._id] : [];
         }
         const request = { ...given, sources: revision.sources, evidence };
@@ -2226,3 +2253,46 @@ export const briefResultWait = {
 };
 
 export const bookletMcpToolsV2 = createBookletMcpToolsV2();
+
+/**
+ * The newest passing, complete review of `revision` under the given bindings among
+ * `rows`, by the acceptance search's own conditions and order (#64).
+ */
+export function newestPassing(
+  rows: AssessmentV2[],
+  want: {
+    ownerId: string;
+    productionId: string;
+    policyBinding: string;
+    reviewerBinding: string;
+    revision: { _id: string; artifactId: string; contentHash: string };
+    targetIds: string[];
+  },
+): AssessmentV2 | undefined {
+  const { revision } = want;
+  return rows
+    .filter(
+      (row) =>
+        row.ownerId === want.ownerId &&
+        row.productionId === want.productionId &&
+        row.complete === true &&
+        row.policyBinding === want.policyBinding &&
+        row.reviewerBinding === want.reviewerBinding &&
+        row.assessment.disposition === "pass" &&
+        row.assessment.targetHash === revision.contentHash &&
+        row.assessment.coverage.targetIds.some((id) =>
+          want.targetIds.includes(id),
+        ) &&
+        row.assessment.sources.some(
+          (source) =>
+            source.artifactId === revision.artifactId &&
+            source.revisionId === revision._id &&
+            source.contentHash === revision.contentHash,
+        ),
+    )
+    .sort(
+      (a, b) =>
+        b.createdAt.getTime() - a.createdAt.getTime() ||
+        (a._id < b._id ? 1 : a._id > b._id ? -1 : 0),
+    )[0];
+}
