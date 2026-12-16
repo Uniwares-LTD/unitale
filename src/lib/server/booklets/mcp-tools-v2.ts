@@ -34,6 +34,7 @@ import {
   bookletNativeCostsV2,
   bookletWorkUsageV2,
   bookletRunBoundsV2,
+  bookletRunJobsV2,
 } from "./usage-v2";
 import {
   bookletContentV2Schema,
@@ -47,7 +48,12 @@ import {
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
-import { exchangeSession } from "./session-db";
+import {
+  exchangeInserted,
+  exchangeRead,
+  exchangeSession,
+  readImmutable,
+} from "./session-db";
 import {
   asksTwoChecks,
   bookletExchangeToolV2,
@@ -169,15 +175,20 @@ export function createBookletMcpToolsV2(
       throw bookletMissing();
     const production = await c.owned(job.run.target.id, session, 2);
     const order = await c.entitled(production, session);
-    const flow = await db.collection("consumptionWorkflows").findOne(
-      {
-        _id: order.activeWorkflow as never,
-        uid: actor.uid,
-        orderId: production.orderId,
-        state: "active",
-        jobId: job._id,
-      },
-      { session },
+    const flowFilter = {
+      _id: order.activeWorkflow as never,
+      uid: actor.uid,
+      orderId: production.orderId,
+      state: "active",
+      jobId: job._id,
+    };
+    // Same key as the dispatch check (repository-v2), so the exchange reads it once.
+    const flow = await exchangeRead(
+      db,
+      "consumptionWorkflows",
+      JSON.stringify(flowFilter),
+      () =>
+        db.collection("consumptionWorkflows").findOne(flowFilter, { session }),
     );
     if (
       !flow ||
@@ -379,14 +390,35 @@ export function createBookletMcpToolsV2(
           s.phase(name, now - lapStarted);
           lapStarted = now;
         };
+        // The costs and the bounds count the same Runs, read once for both (#64).
+        let ownedJobs: ReturnType<typeof bookletRunJobsV2> | undefined;
+        const jobs = () => {
+          if (!ownedJobs) {
+            ownedJobs = bookletRunJobsV2(s.db, s.production);
+            // Each reader awaits it; a failed read fails the reader, not the process.
+            ownedJobs.catch(() => undefined);
+          }
+          return ownedJobs;
+        };
         // Started together for the exchange; awaited where the sequential reads were.
         const ahead = s.parallel
           ? {
               binding: readBookletSuiteV2(s.db, s.production, s.job),
               aiModes: readAiModes(s.db),
               usage: bookletWorkUsageV2(s.db, s.production),
-              costs: bookletNativeCostsV2(s.db, s.production),
-              bounds: bookletRunBoundsV2(s.db, s.production),
+              costs: bookletNativeCostsV2(
+                s.db,
+                s.production,
+                undefined,
+                jobs(),
+              ),
+              bounds: bookletRunBoundsV2(
+                s.db,
+                s.production,
+                undefined,
+                undefined,
+                jobs(),
+              ),
             }
           : null;
         for (const pending of Object.values(ahead ?? {}))
@@ -877,11 +909,15 @@ export function createBookletMcpToolsV2(
         s.note({ turn: workAttempts.managerTurns });
         lap("usage");
         const costs = await (ahead?.costs ??
-          bookletNativeCostsV2(s.db, s.production));
+          bookletNativeCostsV2(s.db, s.production, undefined, jobs()));
         lap("costs");
         const execution = await (ahead?.bounds ??
-          bookletRunBoundsV2(s.db, s.production, undefined, (ms) =>
-            s.phase("boundsEvents", ms),
+          bookletRunBoundsV2(
+            s.db,
+            s.production,
+            undefined,
+            (ms) => s.phase("boundsEvents", ms),
+            jobs(),
           ));
         lap("bounds");
         const textLimit =
@@ -1173,14 +1209,21 @@ export function createBookletMcpToolsV2(
           throw bookletConflict(
             "The review locator differs from its recorded source.",
           );
-        const parent = await s.db.collection<AiJob>("aiJobs").findOne({
+        const parentFilter = {
           _id: work.runId,
           uid: s.actor.uid,
           ...("simulatedCallId" in locator ? {} : { runId: locator.runId }),
           "run.target.adapter": "booklet",
           "run.target.version": "2",
           "run.target.id": s.production._id,
-        });
+        };
+        // Once per exchange transaction (#64): nothing inside an exchange writes jobs.
+        const parent = await exchangeRead(
+          s.db,
+          "aiJobs",
+          JSON.stringify(parentFilter),
+          () => s.db.collection<AiJob>("aiJobs").findOne(parentFilter),
+        );
         if (!parent) throw bookletMissing();
         // Retain the originating Run's immutable configured policy across continuation.
         const binding = await readBookletSuiteV2(s.db, s.production, parent);
@@ -1195,16 +1238,14 @@ export function createBookletMcpToolsV2(
           assessment: request.assessment,
           evidenceIds: work.evidenceIds,
         });
-        const recorded = await s.db
-          .collection<AssessmentV2>("bookletAssessments")
-          .findOne(
-            {
-              _id: receipt.assessmentId!,
-              ownerId: s.actor.uid,
-              productionId: s.production._id,
-            },
-            { projection: { complete: 1 } },
-          );
+        const found = await readImmutable<AssessmentV2>(
+          s.db,
+          "bookletAssessments",
+          s.actor.uid,
+          receipt.assessmentId!,
+        );
+        const recorded =
+          found?.productionId === s.production._id ? found : null;
         if (!recorded) throw bookletMissing();
         return {
           assessmentId: receipt.assessmentId,
@@ -1300,9 +1341,8 @@ export function createBookletMcpToolsV2(
           // Only a review of this exact revision under the current policy counts,
           // as for context.acceptanceReview; a review that merely cited it does not.
           const binding = await readBookletSuiteV2(s.db, s.production, s.job);
-          const passed = await s.db
-            .collection<AssessmentV2>("bookletAssessments")
-            .findOne(
+          const search = () =>
+            s.db.collection<AssessmentV2>("bookletAssessments").findOne(
               {
                 ownerId: s.actor.uid,
                 productionId: s.production._id,
@@ -1322,6 +1362,29 @@ export function createBookletMcpToolsV2(
               },
               { projection: { _id: 1 }, sort: { createdAt: -1, _id: -1 } },
             );
+          // A review this exchange just recorded answers the search without a command
+          // (#64): it meets every condition above, and nothing older sorts before it.
+          const recent = newestPassing(
+            exchangeInserted<AssessmentV2>(s.db, "bookletAssessments"),
+            {
+              ownerId: s.actor.uid,
+              productionId: s.production._id,
+              ...binding,
+              revision,
+              targetIds: given.targetIds,
+            },
+          );
+          if (recent && process.env.BOOKLET_MEMO_SHADOW === "1") {
+            const searched = await search();
+            if (searched?._id !== recent._id)
+              throw new Error(
+                "Acceptance search shortcut differs: " +
+                  recent._id +
+                  " != " +
+                  searched?._id,
+              );
+          }
+          const passed = recent ?? (await search());
           evidence = passed ? [passed._id] : [];
         }
         const request = { ...given, sources: revision.sources, evidence };
@@ -2190,3 +2253,46 @@ export const briefResultWait = {
 };
 
 export const bookletMcpToolsV2 = createBookletMcpToolsV2();
+
+/**
+ * The newest passing, complete review of `revision` under the given bindings among
+ * `rows`, by the acceptance search's own conditions and order (#64).
+ */
+export function newestPassing(
+  rows: AssessmentV2[],
+  want: {
+    ownerId: string;
+    productionId: string;
+    policyBinding: string;
+    reviewerBinding: string;
+    revision: { _id: string; artifactId: string; contentHash: string };
+    targetIds: string[];
+  },
+): AssessmentV2 | undefined {
+  const { revision } = want;
+  return rows
+    .filter(
+      (row) =>
+        row.ownerId === want.ownerId &&
+        row.productionId === want.productionId &&
+        row.complete === true &&
+        row.policyBinding === want.policyBinding &&
+        row.reviewerBinding === want.reviewerBinding &&
+        row.assessment.disposition === "pass" &&
+        row.assessment.targetHash === revision.contentHash &&
+        row.assessment.coverage.targetIds.some((id) =>
+          want.targetIds.includes(id),
+        ) &&
+        row.assessment.sources.some(
+          (source) =>
+            source.artifactId === revision.artifactId &&
+            source.revisionId === revision._id &&
+            source.contentHash === revision.contentHash,
+        ),
+    )
+    .sort(
+      (a, b) =>
+        b.createdAt.getTime() - a.createdAt.getTime() ||
+        (a._id < b._id ? 1 : a._id > b._id ? -1 : 0),
+    )[0];
+}

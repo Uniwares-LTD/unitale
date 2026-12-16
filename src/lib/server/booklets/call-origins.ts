@@ -8,6 +8,7 @@ import { bookletConflict } from "./context";
 import { id } from "./documents";
 import type { AssessmentV2, RevisionV2, WorkV2 } from "./documents-v2";
 import type { BookletAsset } from "./media";
+import { exchangeRead, rememberExchangeRead } from "./session-db";
 
 /** One unchangeable record per dispatched call. Content, request hashes and
  * provider observations stay as they are; every label follows links to this. */
@@ -35,7 +36,8 @@ export const callOriginSchema = z.strictObject({
 });
 export type CallOrigin = z.infer<typeof callOriginSchema>;
 type CallIdentity = Pick<WorkV2, "ownerId" | "productionId" | "callId">;
-const origins = (db: Db) => db.collection<CallOrigin>("bookletCallOrigins");
+const originGroup = "bookletCallOrigins";
+const origins = (db: Db) => db.collection<CallOrigin>(originGroup);
 const originId = (call: CallIdentity) =>
   fingerprint([call.ownerId, call.productionId, call.callId, "origin"]);
 /** Evidence that the app made this result itself. Never a native trace. */
@@ -68,7 +70,12 @@ export async function readCallOrigin(
   call: CallIdentity,
   session?: ClientSession,
 ) {
-  const row = await origins(db).findOne({ _id: originId(call) }, { session });
+  // One read per exchange transaction (#64), a miss included: recordCallOrigin is the
+  // only writer, and its insert replaces what the exchange remembered.
+  const key = originId(call);
+  const row = await exchangeRead(db, originGroup, key, () =>
+    origins(db).findOne({ _id: key }, { session }),
+  );
   if (!row) return null;
   const origin = callOriginSchema.parse(row);
   if (
@@ -184,6 +191,7 @@ export async function recordCallOrigin(
     createdAt: new Date(),
   });
   await origins(db).insertOne(origin, { session });
+  rememberExchangeRead(db, originGroup, origin._id, origin);
   return origin;
 }
 

@@ -58,7 +58,7 @@ import {
   simulatedEvidenceId,
 } from "./call-origins";
 import { fakeResult } from "./fake-results";
-import { exchangeProduction, exchangeSession } from "./session-db";
+import { exchangeProduction, exchangeRead, exchangeSession, readImmutable, rememberImmutable } from "./session-db";
 
 type CreateInput = Parameters<
   ReturnType<typeof bookletRepository>["createProduction"]
@@ -171,9 +171,9 @@ export function bookletRepositoryV2(
     for (const evidenceId of evidenceIds) {
       const observed = await work.findOne({ ownerId: actor.uid, productionId: p._id,
         evidenceIds: evidenceId }, { session, projection: { _id: 1 } });
-      const assessment = observed ? null : await assessments.findOne({ _id: evidenceId,
-        ownerId: actor.uid, productionId: p._id }, { session, projection: { _id: 1 } });
-      if (!observed && !assessment)
+      const assessment = observed ? null :
+        await readImmutable<AssessmentV2>(db, "bookletAssessments", actor.uid, evidenceId, session);
+      if (!observed && assessment?.productionId !== p._id)
         throw bookletConflict("Evidence does not belong to this production.");
     }
   }
@@ -296,29 +296,31 @@ export function bookletRepositoryV2(
   ) {
     if (p.lifecycleState === "in-progress") {
       const order = await context.entitled(p, session);
-      const job = await db.collection<AiJob>("aiJobs").findOne(
-        {
-          _id: runId,
-          uid: actor.uid,
-          status: { $in: [...liveManagerStatuses] },
-          cancelRequested: false,
-          "run.target.adapter": "booklet",
-          "run.target.version": "2",
-          "run.target.id": p._id,
-          "consumption.orderId": p.orderId,
-          "consumption.workflowId": order.activeWorkflow,
-        },
-        { session },
+      const jobFilter = {
+        _id: runId,
+        uid: actor.uid,
+        status: { $in: [...liveManagerStatuses] },
+        cancelRequested: false,
+        "run.target.adapter": "booklet",
+        "run.target.version": "2",
+        "run.target.id": p._id,
+        "consumption.orderId": p.orderId,
+        "consumption.workflowId": order.activeWorkflow,
+      };
+      const flowFilter = {
+        _id: order.activeWorkflow as never,
+        uid: actor.uid,
+        orderId: p.orderId,
+        state: "active",
+        jobId: runId,
+      };
+      // Each read once per exchange transaction (#64): nothing inside an exchange
+      // writes jobs or workflows (see exchangeRead). The checks below run every time.
+      const job = await exchangeRead(db, "aiJobs", JSON.stringify(jobFilter), () =>
+        db.collection<AiJob>("aiJobs").findOne(jobFilter, { session }),
       );
-      const flow = await db.collection("consumptionWorkflows").findOne(
-        {
-          _id: order.activeWorkflow as never,
-          uid: actor.uid,
-          orderId: p.orderId,
-          state: "active",
-          jobId: runId,
-        },
-        { session },
+      const flow = await exchangeRead(db, "consumptionWorkflows", JSON.stringify(flowFilter), () =>
+        db.collection("consumptionWorkflows").findOne(flowFilter, { session }),
       );
       if (
         !job ||
@@ -473,8 +475,10 @@ export function bookletRepositoryV2(
     return context.owned(id.parse(productionId), session, 2);
   }
   async function readRevision(p: ProductionV2, revisionId: string, session: ClientSession) {
-    const row = await revisions.findOne({ _id: id.parse(revisionId), ownerId: actor.uid,
-      productionId: { $in: [p._id, ...(p.sourceProductionId ? [p.sourceProductionId] : [])] } }, { session });
+    // Revisions never change once inserted, so a row is read by id once per exchange
+    // transaction attempt, and one this exchange inserted is not read at all (#64).
+    const found = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, id.parse(revisionId), session);
+    const row = found && (found.productionId === p._id || found.productionId === p.sourceProductionId) ? found : null;
     if (!row) throw bookletMissing();
     const source = row.productionId === p._id ? p : await owned(row.productionId, session);
     const artifact = source.subjects.find((s) => s.id === row.subjectId)?.artifacts.find((a) => a.id === row.artifactId && a.kind === row.kind);
@@ -507,16 +511,15 @@ export function bookletRepositoryV2(
     )
       throw bookletConflict("Production mutation lease expired or changed.");
   }
-  async function save(
-    p: ProductionV2,
-    previousVersion: number,
-    session: ClientSession,
-  ) {
+  /** The next version of `p`, checked as `save` writes it. */
+  function advance(p: ProductionV2, previousVersion: number) {
     p.version = previousVersion + 1;
     p.updatedAt = now();
     productionV2Schema.parse(p);
     if (BSON.calculateObjectSize(p) > 1024 * 1024)
       throw bookletConflict("Production exceeds its storage limit.");
+  }
+  async function write(p: ProductionV2, previousVersion: number, session: ClientSession) {
     const result = await productions.replaceOne(
       { _id: p._id, ownerId: actor.uid, version: previousVersion },
       p,
@@ -524,6 +527,14 @@ export function bookletRepositoryV2(
     );
     if (result.modifiedCount !== 1)
       throw bookletConflict("Production changed.");
+  }
+  async function save(
+    p: ProductionV2,
+    previousVersion: number,
+    session: ClientSession,
+  ) {
+    advance(p, previousVersion);
+    await write(p, previousVersion, session);
   }
   async function mutate(
     productionId: string,
@@ -542,12 +553,18 @@ export function bookletRepositoryV2(
       if (exchangeSession(db)) {
         // A booklet exchange (#64) holds one receipt and checks and advances the
         // fence once for all of its actions; each action still sees the record as
-        // the previous one left it, and saves it under the version check.
+        // the previous one left it. Its saves stay in the exchange's copy, each one
+        // checked and versioned; the record is written once, under the version check
+        // of the version the database holds, when the exchange closes or before any
+        // other operation on the production in its transaction.
         mutable(p, p.version, terminalMetadata);
         const before = p.version;
         const details = await effect(p, session);
-        await save(p, before, session);
-        exchangeProduction(db).set(p);
+        advance(p, before);
+        exchangeProduction(db).stage(p, before, (staged, base) =>
+          write(staged as ProductionV2, base, session),
+        );
+        if (method === "checkpoint") await exchangeProduction(db).flush();
         const result = {
           ...details,
           id: p._id,
@@ -863,17 +880,14 @@ export function bookletRepositoryV2(
           if (value.targetIds.some((target) => !targets.has(target)))
             throw bookletConflict("Work target is not registered.");
           for (const source of value.sources) {
-            const row = await revisions.findOne(
-              {
-                ownerId: actor.uid,
-                productionId: p._id,
-                _id: source.revisionId,
-                artifactId: source.artifactId,
-                contentHash: source.contentHash,
-              },
-              { session },
-            );
-            if (!row) throw bookletConflict("Work source identity mismatch.");
+            const row = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, source.revisionId, session);
+            if (
+              !row ||
+              row.productionId !== p._id ||
+              row.artifactId !== source.artifactId ||
+              row.contentHash !== source.contentHash
+            )
+              throw bookletConflict("Work source identity mismatch.");
           }
           const previousRaw = await work
             .find(
@@ -1032,20 +1046,25 @@ export function bookletRepositoryV2(
               "Work already dispatched, changed or unresolved.",
             );
           await activeManager(p, value.holderId, value.holderId, session);
-          const usage = await bookletWorkUsageV2(db, p, session);
-          const costs = await bookletNativeCostsV2(db, p, session);
-          const bounds = await bookletRunBoundsV2(db, p, session);
-          const limits = p.creativeConfigSnapshot.execution;
-          if (
-            (row.category === "paidLlm" &&
-              usage.paidLlm >= limits.maxTextCalls) ||
-            (row.category === "paidImage" &&
-              usage.paidImage >= limits.maxImageCalls) ||
-            (row.category !== "nonPaid" && (costs.overCeiling || bounds.overLimit))
-          )
-            throw bookletConflict(
-              "Production call or reported spending ceiling reached, or native execution bound exhausted.",
-            );
+          // Only paid work is bounded, so non-paid work reads none of the totals (#64).
+          // Inside an exchange the costs and bounds are read once per transaction (usage-v2).
+          if (row.category !== "nonPaid") {
+            const usage = await bookletWorkUsageV2(db, p, session);
+            const costs = await bookletNativeCostsV2(db, p, session);
+            const bounds = await bookletRunBoundsV2(db, p, session);
+            const limits = p.creativeConfigSnapshot.execution;
+            if (
+              (row.category === "paidLlm" &&
+                usage.paidLlm >= limits.maxTextCalls) ||
+              (row.category === "paidImage" &&
+                usage.paidImage >= limits.maxImageCalls) ||
+              costs.overCeiling ||
+              bounds.overLimit
+            )
+              throw bookletConflict(
+                "Production call or reported spending ceiling reached, or native execution bound exhausted.",
+              );
+          }
           if (
             p.lifecycleState === "in-progress" &&
             row.category !== "nonPaid" &&
@@ -1131,7 +1150,10 @@ export function bookletRepositoryV2(
                 evidenceIds: [simulatedEvidenceId(row)],
               }
             : null;
-          const result = await work.updateOne(
+          // The filter requires "registered" and the update always changes the status,
+          // so a returned row means exactly one modified. It is kept as stored, and
+          // begin_work's read of it is answered without a command (#64).
+          const dispatched = await work.findOneAndUpdate(
             {
               ownerId: actor.uid,
               productionId: p._id,
@@ -1150,9 +1172,9 @@ export function bookletRepositoryV2(
                 updatedAt: now(),
               },
             },
-            { session },
+            { session, returnDocument: "after" },
           );
-          if (result.modifiedCount !== 1)
+          if (!dispatched)
             throw bookletConflict(
               "Work already dispatched, changed or unresolved.",
             );
@@ -1412,6 +1434,7 @@ export function bookletRepositoryV2(
           });
           boundState(row);
           await assessments.insertOne(row, { session });
+          rememberImmutable(db, "bookletAssessments", row);
           return { assessmentId: row._id };
         },
       );
@@ -1493,15 +1516,9 @@ export function bookletRepositoryV2(
         "recordAcceptance",
         value,
         async (p, session) => {
-          const revision = await revisions.findOne(
-            {
-              ownerId: actor.uid,
-              productionId: p._id,
-              _id: value.revisionId,
-              contentHash: value.contentHash,
-            },
-            { session },
-          );
+          const found = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, value.revisionId, session);
+          const revision =
+            found?.productionId === p._id && found.contentHash === value.contentHash ? found : null;
           const subject = p.subjects.find((s) => s.id === revision?.subjectId);
           const artifact = subject?.artifacts.find(
             (a) => a.id === revision?.artifactId,
@@ -2047,16 +2064,10 @@ export function bookletRepositoryV2(
           )
             throw bookletConflict("Duplicate source or asset identity.");
           for (const source of sources) {
-            const row = await revisions.findOne(
-              {
-                _id: source.revisionId,
-                ownerId: actor.uid,
-                productionId: p._id,
-              },
-              { session },
-            );
+            const row = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, source.revisionId, session);
             if (
               !row ||
+              row.productionId !== p._id ||
               row.artifactId !== source.artifactId ||
               row.contentHash !== source.contentHash
             )
@@ -2135,6 +2146,7 @@ export function bookletRepositoryV2(
           if (BSON.calculateObjectSize(row) > 4 * 1024 * 1024)
             throw bookletConflict("Revision exceeds its storage limit.");
           await revisions.insertOne(row, { session });
+          rememberImmutable(db, "bookletRevisions", row);
           for (const asset of value.assets)
             await db
               .collection<BookletAsset>("bookletAssets")

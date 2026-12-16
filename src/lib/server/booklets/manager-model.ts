@@ -5,6 +5,7 @@ import { fingerprint } from "../foundation/canonical";
 import { AppError } from "../../auth-policy";
 import { accessTransaction } from "../store/access";
 import { requireModule } from "../modules";
+import { exchangeRead } from "./session-db";
 
 /**
  * Which decide node the Manager's loop uses (commitment 6, D16). `fast` is the node
@@ -24,7 +25,10 @@ const rowSchema = z.strictObject({
 const rows = (db: Db) => db.collection<{ _id: string }>("bookletSettings");
 
 async function readStored(db: Db, session?: ClientSession) {
-  const raw = await rows(db).findOne({ _id: managerModelId }, { session });
+  // One read per exchange transaction (#64); only an admin transaction writes it.
+  const raw = await exchangeRead(db, "bookletSettings", managerModelId, () =>
+    rows(db).findOne({ _id: managerModelId }, { session }),
+  );
   const parsed = raw ? rowSchema.safeParse(raw) : null;
   const state = !parsed ? "missing" : parsed.success ? "valid" : "invalid";
   return {
