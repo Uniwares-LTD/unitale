@@ -1,6 +1,7 @@
 // Helpers shared by the account suites (not a test file: the *.test.ts glob skips it).
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import type { MongoMemoryReplSet } from "mongodb-memory-server";
 import { parse as parseYaml } from "yaml";
 import { runCode } from "../booklet-compat/guard-compare";
 
@@ -74,4 +75,24 @@ export function suiteFixture(managerWorkflowId: string = randomUUID()) {
     graph,
     workflowId: managerWorkflowId,
   };
+}
+
+/** Stops an in-memory replica set within `limitMs`. Its mongod processes can
+ * ignore the stop signal on Windows, and a slow disk then holds the suite open
+ * long after its tests passed (#64 F7). After the limit they are killed. */
+export async function stopReplSet(mongo: MongoMemoryReplSet, limitMs = 20_000) {
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), limitMs);
+    timer.unref();
+  });
+  const stopped = mongo.stop({ doCleanup: true, force: true });
+  const outcome = await Promise.race([stopped.then(() => "stopped"), timedOut]);
+  clearTimeout(timer);
+  if (outcome === "timeout") {
+    for (const server of mongo.servers)
+      server.instanceInfo?.instance.mongodProcess?.kill("SIGKILL");
+    console.warn(`mongod did not stop within ${limitMs} ms; killed it.`);
+  }
+  stopped.catch(() => undefined);
 }

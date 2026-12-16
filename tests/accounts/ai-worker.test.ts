@@ -406,6 +406,40 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
     );
 
     await t.test(
+      "a later successful attempt clears the earlier attempt's failure",
+      async () => {
+        // Staging Run 5 (2026-12-15) settled but kept its old failure (#64 F5).
+        const db = await fixture();
+        const saved = await createAiJob(db, actor, "heal", runRequest, start);
+        const runId = uuidOf(saved._id);
+        let fail = true;
+        const deps = {
+          ...base,
+          provider: () => ending(runId, "finished"),
+          observeNode: async () => true,
+          terminalOutput: async () => {
+            if (fail) throw new AppError("BOOKLET_CONFLICT", "not yet");
+            return "succeeded" as const;
+          },
+        };
+        await processOneAiJob(db, deps);
+        const deferred = (await aiJobs(db).findOne({ _id: saved._id }))!;
+        assert.equal(deferred.failure, "settlement-failed");
+        assert.ok(deferred.failureDetail);
+        await aiJobs(db).updateOne(
+          { _id: saved._id },
+          { $set: { nextAttemptAt: new Date(0) } },
+        );
+        fail = false;
+        await processOneAiJob(db, deps);
+        const job = (await aiJobs(db).findOne({ _id: saved._id }))!;
+        assert.equal(job.status, "succeeded");
+        assert.equal("failure" in job, false);
+        assert.equal("failureDetail" in job, false);
+      },
+    );
+
+    await t.test(
       "a trace that fails after an early settlement leaves the Run as settled",
       async () => {
         const db = await fixture();

@@ -1345,6 +1345,131 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
+      "a question decided with a save is sized with that save's content",
+      async () => {
+        // A large completed result, then a small one that becomes the current revision.
+        let at = await fenceNow();
+        const works = db.collection("bookletWork");
+        const earlier = await works
+          .find({ productionId: "production", service: "manuscript" })
+          .toArray();
+        let big: any = null;
+        for (const [callId, text] of [
+          ["call-big", "A long chapter of the story. ".repeat(250)],
+          ["call-small", "A short story."],
+        ]) {
+          await works.deleteMany({
+            productionId: "production",
+            service: "manuscript",
+          });
+          const sent = await exchange({
+            fence: at,
+            decision: { reason: "Write it.", actions: [write(callId, true)] },
+          });
+          assert.equal(sent.next, "child:manuscript", brief(sent));
+          await observe(
+            "child-manuscript",
+            callId + "-execution",
+            story(sent.request, text),
+          );
+          const reviewing = await exchange({
+            fence: sent.fence,
+            childResult: { callId },
+          });
+          assert.equal(
+            reviewing.next,
+            "child:quality-reviewer",
+            brief(reviewing),
+          );
+          await observe(
+            "child-quality-reviewer",
+            callId + "-review-execution",
+            verdict(reviewing.request, "inconclusive"),
+          );
+          const back = await exchange({
+            fence: reviewing.fence,
+            childResult: { callId: JSON.parse(reviewing.request).callId },
+          });
+          assert.equal(back.next, "decide", brief(back));
+          at = back.fence;
+          if (callId === "call-big") big = await works.findOne({ callId });
+        }
+        await works.deleteMany({
+          productionId: "production",
+          service: "manuscript",
+        });
+        await works.insertOne(big!);
+        // The chain saved it already, and a save is idempotent by call id: drop that
+        // revision so the decision's save creates one.
+        await db
+          .collection("bookletRevisions")
+          .deleteMany({ "provenance.operationId": "call-big" });
+        const current = async () => {
+          const artifact = (await production()).subjects[0].artifacts[0];
+          return artifact.currentRevisionId as string;
+        };
+        const fence = await fenceNow();
+        assert.equal(fence, at);
+        const before = (await production()).checkpoint;
+        const small = await current();
+        const decision = {
+          reason: "Save the chapter, then ask.",
+          actions: [
+            {
+              action: "save_revision",
+              artifactId: "story",
+              content: { callId: "call-big" },
+            },
+            {
+              action: "request_human",
+              question: "Is the story right?",
+              targets: [],
+              responseContract: { mode: "raw-v1" },
+              presentation: { version: 1, cards: [] },
+              turn: {
+                version: 1,
+                parts: [
+                  {
+                    type: "question",
+                    kind: "text",
+                    prompt: "Is the story right?",
+                    options: [],
+                    freeText: true,
+                  },
+                ],
+              },
+            },
+          ],
+        };
+        // Without the save the reply fits from 23488 bytes, with it from 24960.
+        const bytes = 24192;
+
+        const limit = mcpLimitsSchema.parse({
+          ...limits,
+          toolResultBytes: bytes,
+        });
+        const paused = (
+          await call(
+            "booklet_exchange_v2",
+            { fence, decision },
+            runToken,
+            limit,
+          )
+        ).structuredContent;
+        assert.equal(paused.next, "pause", brief(paused));
+        assert.equal(paused.code, "reply_too_large");
+        assert.equal(await fenceNow(), fence);
+        assert.deepEqual((await production()).checkpoint, before);
+        assert.equal(await current(), small);
+        // Later subtests start from the work they found.
+        await works.deleteMany({
+          productionId: "production",
+          service: "manuscript",
+        });
+        if (earlier.length) await works.insertMany(earlier);
+      },
+    );
+    await t.test(
       "wait needs a registered retry and returns its form; pause pauses",
       async () => {
         const refused = await exchange({

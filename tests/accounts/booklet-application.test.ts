@@ -40,6 +40,7 @@ import { libraryStatus } from "../../src/project/booklets/application-contract";
 import { signalBooklet } from "../../src/lib/server/booklets/signals";
 import { stopBookletSignalWatch } from "../../src/lib/server/booklets/signal-watch";
 import { setTimeout as delay } from "node:timers/promises";
+import { stopReplSet } from "./booklet-test-helpers";
 
 const admin = { uid: "admin", auth_time: 1 };
 const owner = { uid: "owner", authTime: 1 };
@@ -891,7 +892,9 @@ test("booklet application facade", async (t) => {
         const read = async () =>
           (await db.collection<AiJob>("aiJobs").findOne({ _id: job._id }))!;
         const set = (fields: object) =>
-          db.collection<AiJob>("aiJobs").updateOne({ _id: job._id }, { $set: fields });
+          db
+            .collection<AiJob>("aiJobs")
+            .updateOne({ _id: job._id }, { $set: fields });
         await set({
           status: "needs-review",
           failure: "settlement-failed",
@@ -900,8 +903,14 @@ test("booklet application facade", async (t) => {
         });
         assert.equal((await app.conversation(id)).charge, "failed");
         const before = [await jobs(db), await charges(db)];
-        const continued = await app.command(id, { action: "continue", key: randomUUID() });
-        assert.deepEqual(continued, { productionId: id, runId: job.run!.logicalId });
+        const continued = await app.command(id, {
+          action: "continue",
+          key: randomUUID(),
+        });
+        assert.deepEqual(continued, {
+          productionId: id,
+          runId: job.run!.logicalId,
+        });
         // The parked job goes back to the worker once, keeping its execution and hold.
         const retried = await read();
         assert.equal(retried.status, "unknown");
@@ -2880,7 +2889,7 @@ test("booklet application facade", async (t) => {
     );
   } finally {
     await client.close();
-    await mongo.stop({ doCleanup: true, force: true });
+    await stopReplSet(mongo);
     if (previous.mode === undefined) delete process.env.DIFY_MODE;
     else process.env.DIFY_MODE = previous.mode;
     if (previous.key === undefined) delete process.env.DIFY_KEY_FIXTURE;
