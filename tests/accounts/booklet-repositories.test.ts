@@ -6340,6 +6340,32 @@ test("canonical document example matches persistence schemas and embedded refere
     updatedAt: new Date(v2Example.updatedAt),
   });
   assert.equal(v2Parsed.documentVersion, 2);
+  // A rollback from the #64 release reads productions that carry its fields.
+  const next = {
+    stopRequested: { at: new Date(0), reason: "account" },
+    usage: {
+      textCalls: 1,
+      imageCalls: 0,
+      nonPaidCalls: 0,
+      managerTurns: 1,
+      unresolved: 0,
+      active: 0,
+      steps: 1,
+      elapsedMs: null,
+      cost: { subtotal: "0", unknownRecords: 0, otherCurrencyRecords: 0 },
+      readAt: new Date(0),
+    },
+  };
+  const v2Next = productionV2Schema.parse({
+    ...v2Example,
+    ...next,
+    createdAt: new Date(v2Example.createdAt),
+    updatedAt: new Date(v2Example.updatedAt),
+  });
+  assert.deepEqual(
+    { stopRequested: v2Next.stopRequested, usage: v2Next.usage },
+    next,
+  );
   const v2Revision = revisionV2Schema.parse({
     ...example.v2StorageExamples.revision,
     createdAt: new Date(example.v2StorageExamples.revision.createdAt),
