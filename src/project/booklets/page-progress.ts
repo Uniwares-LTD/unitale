@@ -1,0 +1,282 @@
+// What the book page says while a booklet works or after it stops (#64,
+// checkpoint 7: S7, S8, S9, D19). Pure, so the mapping is tested without a page.
+
+// ─── Progress lines ──────────────────────────────────────────────────────────
+
+/** A drafted progress line for the step that runs now (Creator wording, S9). */
+export const stepLines = [
+  "concept",
+  "outline",
+  "manuscript",
+  "style",
+  "plan-pictures",
+  "picture",
+  "check-concept",
+  "check-outline",
+  "check-manuscript",
+  "check-style",
+  "check-picture",
+] as const;
+export type StepLine = (typeof stepLines)[number];
+/** The book's stages, in the order the Manager runs them. */
+export const bookStages = ["story", "art", "layout", "images"] as const;
+export type BookStage = (typeof bookStages)[number];
+
+type Subject = {
+  id: string;
+  kind: string;
+  artifacts: { id: string; kind: string }[];
+};
+/** Picture subjects, grouped by the stage whose pictures they are. */
+const pictureGroups: Record<string, string[]> = {
+  "style-sample": ["style-sample"],
+  character: ["character", "location"],
+  location: ["character", "location"],
+  page: ["page"],
+};
+/** Where each artifact kind is made; a review shows inside its artifact's stage. */
+const stageOfKind: Record<string, BookStage> = {
+  concept: "story",
+  outline: "story",
+  description: "story",
+  roster: "story",
+  manuscript: "story",
+  style: "art",
+  "image-spec": "art",
+  "book-layout": "layout",
+  "page-spec": "layout",
+  reference: "images",
+  "page-image": "images",
+};
+const stageOfService: Record<string, BookStage> = {
+  "story-planner": "story",
+  manuscript: "story",
+  "art-director": "art",
+  "page-composer": "layout",
+  "image-executor": "images",
+};
+const checkedText: Record<string, StepLine> = {
+  concept: "check-concept",
+  outline: "check-outline",
+  manuscript: "check-manuscript",
+  style: "check-style",
+};
+const pictureKinds = ["image-spec", "reference", "page-image"];
+
+export type BookletStep = {
+  stage: BookStage | null;
+  line: StepLine | null;
+  // For pictures: this picture's place among the current stage's pictures.
+  index: number | null;
+  total: number | null;
+};
+
+/**
+ * The step a dispatched work row stands for: its stage, its drafted line, and
+ * for pictures "N of M". An operation without a drafted line keeps the stage text.
+ */
+export function stepOf(
+  work: { service: string; operation: string; targetIds: string[] },
+  subjects: readonly Subject[],
+): BookletStep {
+  const target = work.targetIds[0];
+  const subject = subjects.find((s) =>
+    s.artifacts.some((a) => a.id === target),
+  );
+  const artifact = subject?.artifacts.find((a) => a.id === target);
+  const picture = () => {
+    const group = subject ? pictureGroups[subject.kind] : undefined;
+    if (!subject || !group) return { index: null, total: null };
+    const members = subjects.filter((s) => group.includes(s.kind));
+    return {
+      index: members.findIndex((s) => s.id === subject.id) + 1,
+      total: members.length,
+    };
+  };
+  if (work.service === "quality-reviewer") {
+    const stage = artifact ? (stageOfKind[artifact.kind] ?? null) : null;
+    if (artifact && pictureKinds.includes(artifact.kind)) {
+      const place = picture();
+      return {
+        stage,
+        line: place.index ? "check-picture" : null,
+        ...place,
+      };
+    }
+    return {
+      stage,
+      line: artifact ? (checkedText[artifact.kind] ?? null) : null,
+      index: null,
+      total: null,
+    };
+  }
+  const stage = stageOfService[work.service] ?? null;
+  if (work.service === "image-executor") {
+    const place = picture();
+    return { stage, line: place.index ? "picture" : null, ...place };
+  }
+  const line: StepLine | null =
+    work.service === "story-planner" && work.operation === "concept"
+      ? "concept"
+      : work.service === "story-planner" && work.operation === "outline"
+        ? "outline"
+        : work.service === "manuscript" && work.operation === "write"
+          ? "manuscript"
+          : work.service === "art-director" && work.operation === "style"
+            ? "style"
+            : (work.service === "art-director" &&
+                  work.operation.endsWith("_spec")) ||
+                (work.service === "page-composer" &&
+                  work.operation === "compose")
+              ? "plan-pictures"
+              : null;
+  return { stage, line, index: null, total: null };
+}
+
+/** The stage indicator never moves back within a Run (S7). */
+export function forwardStage(
+  previous: { runId: string | null; stage: number } | null,
+  runId: string | null,
+  stage: number,
+) {
+  if (stage < 0) return previous?.runId === runId ? previous.stage : stage;
+  return previous?.runId === runId ? Math.max(previous.stage, stage) : stage;
+}
+
+/** After this long without a visible change the page says the step takes longer. */
+export const LONG_WAIT_MS = 20_000;
+
+// ─── Pause and failure messages ──────────────────────────────────────────────
+
+/**
+ * The drafted pause and failure messages (S8). Each says what stopped, that the
+ * work so far is saved, whether anything was charged, and one next action.
+ */
+export const pauseMessages = [
+  "step-too-long",
+  "step-cannot-retry",
+  "retries-on-hold",
+  "book-limit",
+  "provider-error",
+  "charge-failed",
+  "general",
+] as const;
+export type PauseMessage = (typeof pauseMessages)[number];
+
+/** Job `failure` values the AI worker sets (`src/lib/server/ai/worker.ts`). */
+export const workerFailures = [
+  "acceptance-unknown",
+  "decision-outcome-unconfirmed",
+  "invalid-output",
+  "partial-success",
+  "persona-completion-unavailable",
+  "private-context-unavailable",
+  "reconciliation-deadline",
+  "reference-unavailable",
+  "reference-upload-quota",
+  "reference-upload-rejected",
+  "reference-upload-uncertain",
+  "reservation-closed",
+  "responder-usage-unavailable",
+  "settlement-failed",
+  "usage-unavailable",
+] as const;
+/** Provider failures (`ProviderFailure` in `src/lib/server/ai/types.ts`). */
+export const providerFailures = [
+  "authentication",
+  "invalid-request",
+  "rate-limit",
+  "unavailable",
+  "invalid-response",
+  "timeout",
+  "transport",
+] as const;
+/** Job statuses. */
+export const jobStatuses = [
+  "queued",
+  "dispatching",
+  "running",
+  "paused",
+  "unknown",
+  "needs-review",
+  "settlement-blocked",
+  "succeeded",
+  "failed",
+  "cancelled",
+] as const;
+/** The booklet context's usage reasons behind a `usage_gate` pause. */
+export const usageReasons = [
+  "ai_modes_unavailable",
+  "manager_turn_bound_reached",
+  "production_usage_bound_reached",
+] as const;
+/** Pause codes of the exchange, its checks and the Manager's finish. */
+export const pauseCodes = [
+  "paused",
+  "loop_guard",
+  "usage_gate",
+  "app_refused",
+  "invalid_request",
+  "stale_fence",
+  "changed_exchange",
+  "reply_too_large",
+  "image_request",
+  "app_error",
+  "human_response",
+  "step_budget",
+  "child_failed",
+  "uncertain",
+  "stopped_step_retries_on_hold",
+  // D23: a suspension or a cancellation stopped the Run at its next exchange.
+  "stop_requested",
+] as const;
+/** Job failures that mean the charge for a finished step could not be made. */
+const chargeFailures: readonly string[] = [
+  "decision-outcome-unconfirmed",
+  "reconciliation-deadline",
+  "usage-unavailable",
+  "reservation-closed",
+  "settlement-blocked",
+  "settlement-failed",
+];
+const providerErrors: readonly string[] = [
+  ...providerFailures,
+  ...workerFailures.filter((value) => !chargeFailures.includes(value)),
+];
+
+/** The message for a stopped book: from its last Run's finish and the exchange's reason. */
+export function pauseMessageFor(input: {
+  status?: string | null;
+  failure?: string | null;
+  code?: string | null;
+  usageReason?: string | null;
+  // A step the worker stopped at its limit: whether it can be tried again.
+  stopped?: "retryable" | "final" | null;
+}): PauseMessage {
+  if (input.stopped === "retryable") return "step-too-long";
+  if (input.stopped === "final") return "step-cannot-retry";
+  if (chargeFailures.includes(input.failure ?? "")) return "charge-failed";
+  if (input.status === "settlement-blocked") return "charge-failed";
+  if (input.code === "stopped_step_retries_on_hold") return "retries-on-hold";
+  if (
+    input.code === "usage_gate" &&
+    (input.usageReason === "production_usage_bound_reached" ||
+      input.usageReason === "manager_turn_bound_reached")
+  )
+    return "book-limit";
+  // The Manager's own stop at its turn budget is a pause to continue, though the
+  // worker records its partial outcome as failed (#64, owner decision 2026-12-15).
+  if (input.code === "step_budget") return "general";
+  // A pause the Manager chose itself, with its reason (owner decision 2026-12-15).
+  if (input.code === "paused") return "general";
+  if (input.code === "child_failed") return "provider-error";
+  if (input.status === "failed" || providerErrors.includes(input.failure ?? ""))
+    return "provider-error";
+  return "general";
+}
+
+/** The usage reason a `usage_gate` pause names in its text, if any. */
+export function usageReasonOf(text: unknown) {
+  if (typeof text !== "string") return null;
+  return usageReasons.find((reason) => text.includes(reason)) ?? null;
+}

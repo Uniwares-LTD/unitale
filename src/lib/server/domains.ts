@@ -42,7 +42,24 @@ export interface DomainAdapter {
     job: AiJob,
     node: import("./ai/types").ProviderNodeObservation,
     session: ClientSession,
-  ): Promise<void>;
+    // True when the node's outcome is recorded, so a later trace may skip it.
+  ): Promise<boolean | void>;
+  // Whether observeNode can record anything for this node. A node it cannot is
+  // skipped without a transaction, live and in the closing trace (#64). Absent: all.
+  observesNode?(node: import("./ai/types").ProviderNodeObservation): boolean;
+  // After the worker recorded a question's decision row and stored its form:
+  // submits a reply the owner sent before the row existed (#64). Never throws.
+  formStored?(db: Db, job: AiJob, decisionId: string): Promise<void>;
+  // While the worker follows a job (#64, checkpoint 7): stops a step that passed
+  // its limit, recording it before the worker stops the run. True when it did.
+  checkSteps?(
+    db: Db,
+    job: AiJob,
+    limits: import("../contracts/settings").StepLimits,
+  ): Promise<boolean>;
+  // After a committed write that changes what the target's page shows (#64).
+  // Never throws and never runs inside a transaction.
+  changed?(db: Db, job: AiJob): Promise<void>;
 }
 // Only trusted server code constructs registries. No persisted or browser-supplied executable names.
 export function domainRegistry(adapters: readonly DomainAdapter[]) {
@@ -158,6 +175,19 @@ function composition() {
 export const domains = {
   get: (id: string, version: string) => composition().registry.get(id, version),
 };
+/**
+ * Tells the job's target that what its page shows changed (#64). Call after the
+ * write commits. Never throws: the page's fallback poll still finds the change.
+ */
+export async function targetChanged(db: Db, job: AiJob) {
+  try {
+    const target = jobTarget(job);
+    if (target)
+      await domains.get(target.adapter, target.version).changed?.(db, job);
+  } catch {
+    // A missing adapter or a failed signal leaves the page on its fallback poll.
+  }
+}
 export function jobTarget(job: AiJob): OwnedTarget | undefined {
   return (
     job.run?.target ??

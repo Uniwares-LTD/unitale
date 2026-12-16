@@ -11,6 +11,7 @@ export const diagnosticCapabilities = {
   "reports.get": "metadata",
   "run.search": "metadata",
   "run.get": "metadata",
+  "run.events": "metadata",
   "run.diagnose": "metadata",
   "run.content": "content",
   "account.search": "metadata",
@@ -33,6 +34,8 @@ export const diagnosticCapabilities = {
   "persona.search": "metadata",
   "persona.get": "metadata",
   "settings.get": "metadata",
+  "responsiveness.report": "metadata",
+  "booklets.inspect": "metadata",
 } as const satisfies Record<string, "metadata" | "content">;
 export type DiagnosticCapability = keyof typeof diagnosticCapabilities;
 export const diagnosticCapabilityNames = Object.keys(

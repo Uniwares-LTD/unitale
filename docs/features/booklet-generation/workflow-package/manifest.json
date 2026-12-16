@@ -1,5 +1,5 @@
 {
-  "packageVersion": "0.3.0",
+  "packageVersion": "0.4.0",
   "contractVersion": 2,
   "status": "locally-validated-candidate",
   "implementationBase": "713da2d2c3730686504627f3ba76724d07a57768",
@@ -28,8 +28,8 @@
     {
       "service": "manager",
       "path": "manager/workflow.yaml",
-      "sha256": "29bc76797f56e11225221911bbdefb33ef085243666607d6bd71bf1f56e041d2",
-      "bytes": 163417,
+      "sha256": "535809e21162463aba0058296d9145efc3db9e4c0f09a522c50db652d6130a1c",
+      "bytes": 74616,
       "publicationId": null,
       "workflowToolId": null
     },
@@ -76,8 +76,8 @@
     {
       "service": "quality-reviewer",
       "path": "quality-reviewer/workflow.yaml",
-      "sha256": "9e45f209bf51c184adac8e9fb25e3f1e32ea0ad033b4fbda86aa0be300522159",
-      "bytes": 28518,
+      "sha256": "b3b56a6df2d11c19a1b2fc9bf2b138c5fa82db97e47097580e224c3868dbea1a",
+      "bytes": 79331,
       "publicationId": null,
       "workflowToolId": null
     }
@@ -104,26 +104,13 @@
       "sha256": "6ba39f5e8928a00b6396ff8a91144123175fd201e1065c996eadf9d4cb363523"
     }
   ],
-  "pendingEvidence": [
-    "E1",
-    "E2",
-    "E3",
-    "E4",
-    "E5"
-  ],
+  "pendingEvidence": ["E1", "E2", "E3", "E4", "E5"],
   "activationBlockers": [
     "Shared-provider import/configuration/export readback passed for all seven disabled candidates; revised-binding execution and full application acceptance remain pending.",
     "Local Unitale MCP/retention, authenticated responses, durable continuation and trusted observations pass fixtures; actual application-connected Dify Manager execution and deployed image conversion remain unverified."
   ],
   "stagingEvidence": "README.md#historical-no-money-staging-evidence",
-  "localCheckpointCompletion": [
-    1,
-    2,
-    3,
-    4,
-    5,
-    6
-  ],
+  "localCheckpointCompletion": [1, 2, 3, 4, 5, 6],
   "review": {
     "mode": "10C.3 scoped local review; earlier whole-package reviews cover the 09 baseline",
     "implementationSha256": "b10028f3205c200e78bae889767cfdfafebc03ad1b51cb540e0cb0268a9cae70",

@@ -14,8 +14,67 @@ import { fingerprint } from "../foundation/canonical";
 import { retainEvidence } from "../execution/measurements";
 import { bootstrapSettings } from "../settings";
 import { baseSettingsSchema } from "../../contracts/settings";
-import { observeBookletNodeV2 } from "./observations-v2";
+import {
+  failedOutcome,
+  managerDecideNodes,
+  observeBookletNodeV2,
+  workEvidenceOperation,
+} from "./observations-v2";
 import { bookletConflict, bookletMissing } from "./context";
+
+const endedExecutions = ["succeeded", "failed", "stopped", "partial-succeeded"];
+const notStarted = "child_not_started";
+const notStartedReason =
+  "The step never started: its Run ended before the specialist ran.";
+
+/** Records a dispatch its ended Run never started as failed, under the same retry
+ * rule as a failed step, so the Manager can send it again after Continue. */
+async function releaseUnstarted(
+  db: Db,
+  job: AiJob,
+  row: WorkV2,
+  leaseId: string | undefined,
+  signal: AbortSignal,
+) {
+  const records = db.collection<WorkV2>("bookletWork");
+  const session = db.client.startSession();
+  try {
+    await session.withTransaction(async () => {
+      signal.throwIfAborted();
+      const current = await records.findOne(
+        {
+          _id: row._id,
+          ownerId: row.ownerId,
+          productionId: row.productionId,
+          status: "dispatching",
+          nodeStartedAt: { $exists: false },
+          resultPayload: { $exists: false },
+          ...(leaseId
+            ? {
+                "reconciliation.leaseId": leaseId,
+                "reconciliation.leaseUntil": { $gt: new Date() },
+              }
+            : {}),
+        },
+        { session },
+      );
+      if (!current) return;
+      const fresh = workV2Schema.parse(current);
+      await records.replaceOne(
+        { _id: fresh._id, ownerId: fresh.ownerId, status: "dispatching" },
+        workV2Schema.parse({
+          ...fresh,
+          status: "failed",
+          ...(await failedOutcome(db, job, fresh, notStartedReason, session)),
+          updatedAt: new Date(),
+        }),
+        { session },
+      );
+    });
+  } finally {
+    await session.endSession();
+  }
+}
 
 /** Read existing native execution only. The caller cannot select a provider/app,
  * start work, replace an execution identity, or turn absence into safe retry. */
@@ -48,7 +107,13 @@ export async function reconcileBookletWorkV2(
   const before = await readWork();
   const reasoning =
     before.service === "manager" && before.operation === "reason";
-  const nodeId = reasoning ? "decide" : `child-${before.service}`;
+  // A reason row names the decide node that ran: `decide` or `decide-strong`.
+  const observed = before.resultObservation?.nodeId;
+  const nodeId = reasoning
+    ? observed && managerDecideNodes.includes(observed)
+      ? observed
+      : "decide"
+    : `child-${before.service}`;
   const summary = (
     row: typeof before,
     reason?: string,
@@ -133,6 +198,54 @@ export async function reconcileBookletWorkV2(
             (before.resultObservation?.retryIndex ?? 0))) &&
       (!locator?.executionId || event.node.id === locator.executionId),
   );
+  // A dispatch whose Run ended without starting it (#64, question l): the exchange
+  // committed the dispatch, then its reply step failed or paused, so the Manager never
+  // ran the child. The Run's own readback has ended, the row never started, and every
+  // node of this service in the trace is another row's. The trace must show a node,
+  // so it has loaded. Released as failed on the second such readback in a row, so a
+  // trace that lags its execution is read again.
+  if (
+    !reasoning &&
+    events.some((event) => event.type === "node-observation") &&
+    before.status === "dispatching" &&
+    !before.nodeStartedAt &&
+    before.resultPayload === undefined &&
+    endedExecutions.includes(execution.value.status)
+  ) {
+    const ids = nodes.flatMap((event) =>
+      event.type === "node-observation" ? [event.node.id] : [],
+    );
+    const claimed = ids.length
+      ? await db
+          .collection<WorkV2>("bookletWork")
+          .find(
+            {
+              ownerId: actor.uid,
+              productionId,
+              runId: before.runId,
+              _id: { $ne: before._id },
+              $or: [
+                { nodeExecutionId: { $in: ids } },
+                { "resultObservation.executionId": { $in: ids } },
+              ],
+            },
+            { projection: { nodeExecutionId: 1, resultObservation: 1 } },
+          )
+          .toArray()
+      : [];
+    const others = new Set(
+      claimed.flatMap((row) => [
+        row.nodeExecutionId,
+        row.resultObservation?.executionId,
+      ]),
+    );
+    if (ids.every((id) => others.has(id))) {
+      if (before.reconciliation?.reason !== notStarted)
+        return summary(before, notStarted);
+      await releaseUnstarted(db, parent, before, readback.leaseId, signal);
+      return summary(await readWork(), notStarted);
+    }
+  }
   if (!nodes.length) return summary(before, "child_result_pending");
   const session = db.client.startSession();
   try {
@@ -239,22 +352,18 @@ export async function reconcileOneBookletWorkV2(
   );
   if (!claimed) return false;
   const row = workV2Schema.parse(claimed);
-  const job = await db
-    .collection<AiJob>("aiJobs")
-    .findOne({
-      _id: row.runId,
-      uid: row.ownerId,
-      "run.target.adapter": "booklet",
-      "run.target.version": "2",
-      "run.target.id": row.productionId,
-    });
-  const stored = await db
-    .collection("bookletProductions")
-    .findOne({
-      _id: row.productionId as never,
-      ownerId: row.ownerId,
-      documentVersion: 2,
-    });
+  const job = await db.collection<AiJob>("aiJobs").findOne({
+    _id: row.runId,
+    uid: row.ownerId,
+    "run.target.adapter": "booklet",
+    "run.target.version": "2",
+    "run.target.id": row.productionId,
+  });
+  const stored = await db.collection("bookletProductions").findOne({
+    _id: row.productionId as never,
+    ownerId: row.ownerId,
+    documentVersion: 2,
+  });
   const production = stored ? productionV2Schema.parse(stored) : null;
   const deadline =
     job?.reviewAfter ??
@@ -370,7 +479,7 @@ export async function reconcileOneBookletWorkV2(
         {
           id: fingerprint([row._id, "reconcile", leaseId]),
           runId: row.runId,
-          operationId: row.callId,
+          operationId: workEvidenceOperation(row, row.runId),
           kind: "trace",
           retentionDays: baseSettingsSchema.parse(
             settings?.settings ?? bootstrapSettings(),

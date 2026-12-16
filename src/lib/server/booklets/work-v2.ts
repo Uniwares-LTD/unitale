@@ -14,6 +14,7 @@ import {
   type WorkV2,
   type RevisionV2,
 } from "./documents-v2";
+import { AppError } from "../../auth-policy";
 import { bookletConflict } from "./context";
 import { id, mutationSchema, type Mutation } from "./documents";
 import { requireCorrectionFindingV2 } from "./guards";
@@ -59,14 +60,25 @@ const ids = z
   .refine((values) => new Set(values).size === values.length);
 // Actual child/source-tool boundary. Bound the whole native-image transfer, not
 // product size; Manager must repartition requests that exceed this carrier.
-export const bookletReferencesV2Schema = z.array(z.strictObject({
-  assetId: id,
-  sha256: hash,
-  bytes: z.number().int().positive().max(8 * 1024 * 1024),
-  nativeFileId: id.optional(),
-  url: z.string().max(4096).optional(),
-})).max(16).refine((refs) => refs.reduce((sum, ref) => sum + ref.bytes, 0) <= 8 * 1024 * 1024,
-  "Original transfer exceeds 8 MiB; repartition without resizing.");
+export const bookletReferencesV2Schema = z
+  .array(
+    z.strictObject({
+      assetId: id,
+      sha256: hash,
+      bytes: z
+        .number()
+        .int()
+        .positive()
+        .max(8 * 1024 * 1024),
+      nativeFileId: id.optional(),
+      url: z.string().max(4096).optional(),
+    }),
+  )
+  .max(16)
+  .refine(
+    (refs) => refs.reduce((sum, ref) => sum + ref.bytes, 0) <= 8 * 1024 * 1024,
+    "Original transfer exceeds 8 MiB; repartition without resizing.",
+  );
 const childRequest = z.strictObject({
   contractVersion: z.literal(2),
   invocationId: id,
@@ -146,7 +158,13 @@ export async function registerBookletWorkV2(
     await completeSources(
       await completeRequest(raw, p, (assetId, sha256) =>
         db.collection<{ _id: string; bytes?: number }>("bookletAssets").findOne(
-          { _id: assetId, ownerId: actor.uid, state: "ready", originalAssetId: null, sha256 } as never,
+          {
+            _id: assetId,
+            ownerId: actor.uid,
+            state: "ready",
+            originalAssetId: null,
+            sha256,
+          } as never,
           { projection: { bytes: 1 } },
         ),
       ),
@@ -157,36 +175,64 @@ export async function registerBookletWorkV2(
   if (Buffer.byteLength(JSON.stringify(request)) > 256 * 1024)
     throw bookletConflict("Child request exceeds its accepted capacity.");
   const review = request.service === "quality-reviewer";
-  const prepare = request.service === "image-executor" && request.operation === "prepare";
-  const generate = request.service === "image-executor" && request.operation === "generate";
+  const prepare =
+    request.service === "image-executor" && request.operation === "prepare";
+  const generate =
+    request.service === "image-executor" && request.operation === "generate";
   const supported = (
     review ? {} : operations[request.service as keyof typeof operations]
   ) as Record<string, Readonly<Record<string, readonly string[]>>>;
+  const reviewModes = [
+    "text",
+    "specification",
+    "image_request",
+    "image",
+    "whole_book",
+    "correction",
+  ];
   if (
     review
-      ? ![
-          "text",
-          "specification",
-          "image_request",
-          "image",
-          "whole_book",
-          "correction",
-        ].includes(request.operation)
+      ? !reviewModes.includes(request.operation)
       : !Object.hasOwn(supported, request.operation)
   )
-    throw bookletConflict("Unsupported child operation.");
+    // Naming the choices lets the Manager correct the request (stage 2a, 2026-12-16:
+    // a review sent as "create" was refused twice without them).
+    throw bookletConflict(
+      `Unsupported child operation ${JSON.stringify(String(request.operation)).slice(0, 80)} for ${JSON.stringify(String(request.service)).slice(0, 80)}. Use one of: ${(review ? reviewModes : Object.keys(supported ?? {})).join(", ") || "none"}.`,
+    );
   const responsibilities = supported[request.operation];
   if (prepare) {
     if (request.items.length !== 1 || value.targets.length !== 1)
       throw bookletConflict("Prepare requires one image target.");
     const data = request.items[0].input;
-    const specification = bookletContentV2Schema.parse(data.specification);
-    const style = bookletContentV2Schema.parse(data.style);
-    if (style.kind !== "style" ||
-      (specification.kind !== "image-spec" && specification.kind !== "page-spec") ||
-      ![specification, style].every((content) => request.sources.some((source) =>
-        source.contentHash === fingerprint(content))))
-      throw bookletConflict("Prepare requires exact selected image specification and style sources.");
+    // A bare parse loses the field path: stage 2a (2026-12-16) sent artifact IDs here and
+    // the Manager only saw "expected object, received string".
+    const inputContent = (field: "specification" | "style") => {
+      const parsed = bookletContentV2Schema.safeParse(data[field]);
+      if (parsed.success) return parsed.data;
+      const where = `childRequest.items.0.input.${field}`;
+      const issue = parsed.error.issues[0];
+      throw bookletConflict(
+        typeof data[field] === "object" && data[field] !== null
+          ? `${[where, ...(issue?.path ?? [])].join(".")}: ${issue?.message ?? "Invalid input"}. Copy the full content of the selected ${field} source.`
+          : `${where} must be the full content object of the selected ${field} source (copy its content from the source), not an artifact ID or other text.`,
+      );
+    };
+    const specification = inputContent("specification");
+    const style = inputContent("style");
+    if (
+      style.kind !== "style" ||
+      (specification.kind !== "image-spec" &&
+        specification.kind !== "page-spec") ||
+      ![specification, style].every((content) =>
+        request.sources.some(
+          (source) => source.contentHash === fingerprint(content),
+        ),
+      )
+    )
+      throw bookletConflict(
+        "Prepare requires exact selected image specification and style sources.",
+      );
   }
   if (
     new Set(request.items.map((item) => item.itemId)).size !==
@@ -233,29 +279,56 @@ export async function registerBookletWorkV2(
   if (p.lifecycleState !== "in-progress")
     throw bookletConflict("Child work requires an admitted production.");
   async function requirePreparation(raw: unknown, targets: string[]) {
-    const prepared = z.object({ callId: id, requestHash: hash }).catchall(z.json()).parse(raw);
+    const prepared = z
+      .object({ callId: id, requestHash: hash })
+      .catchall(z.json())
+      .parse(raw);
     const { requestHash, ...body } = prepared;
     const preparation = await db.collection<WorkV2>("bookletWork").findOne({
-      ownerId: actor.uid, productionId: p._id, callId: prepared.callId,
-      service: "image-executor", operation: "prepare", category: "nonPaid", status: "succeeded",
+      ownerId: actor.uid,
+      productionId: p._id,
+      callId: prepared.callId,
+      service: "image-executor",
+      operation: "prepare",
+      category: "nonPaid",
+      status: "succeeded",
     });
-    const retained = z.object({ items: z.array(z.object({ prepared: z.json() })).length(1) })
+    const retained = z
+      .object({ items: z.array(z.object({ prepared: z.json() })).length(1) })
       .safeParse(preparation?.resultPayload);
-    if (fingerprint(body) !== requestHash || !preparation?.resultObservation || !retained.success ||
+    if (
+      fingerprint(body) !== requestHash ||
+      !preparation?.resultObservation ||
+      !retained.success ||
       fingerprint(retained.data.items[0].prepared) !== fingerprint(prepared) ||
-      fingerprint([...preparation.targetIds].sort()) !== fingerprint([...targets].sort()) ||
-      fingerprint(prepared.sources) !== fingerprint(request.sources.map(({ artifactId, revisionId, contentHash }) =>
-        ({ artifactId, revisionId, contentHash }))) ||
-      fingerprint(prepared.references) !== fingerprint(meaningful.references))
-      throw bookletConflict("Use the exact retained preparation, target, sources and ordered originals.");
+      fingerprint([...preparation.targetIds].sort()) !==
+        fingerprint([...targets].sort()) ||
+      fingerprint(prepared.sources) !==
+        fingerprint(
+          request.sources.map(({ artifactId, revisionId, contentHash }) => ({
+            artifactId,
+            revisionId,
+            contentHash,
+          })),
+        ) ||
+      fingerprint(prepared.references) !== fingerprint(meaningful.references)
+    )
+      throw bookletConflict(
+        "Use the exact retained preparation, target, sources and ordered originals.",
+      );
     return prepared;
   }
   if (generate) {
     if (request.items.length !== 1 || value.targets.length !== 1)
       throw bookletConflict("Generate requires one image target.");
-    const prepared = await requirePreparation(request.items[0].input.prepared, value.targets);
+    const prepared = await requirePreparation(
+      request.items[0].input.prepared,
+      value.targets,
+    );
     if (prepared.callId === request.callId)
-      throw bookletConflict("Generate requires a distinct call identity from Prepare.");
+      throw bookletConflict(
+        "Generate requires a distinct call identity from Prepare.",
+      );
   }
   const targetSubjects = new Set<string>();
   let allowLocalSubjects = false;
@@ -271,13 +344,18 @@ export async function registerBookletWorkV2(
       sha256: ref.sha256,
       bytes: ref.bytes,
     });
-    if (!original || (original.productionId !== p._id && !await db.collection<RevisionV2>("bookletRevisions").findOne({
-      ownerId: actor.uid, productionId: p._id, documentVersion: 2, _id: { $in: original.attachments as string[] },
-      assets: { $elemMatch: { assetId: ref.assetId, sha256: ref.sha256 } },
-    })))
-      throw bookletConflict(
-        "Original identity differs from owned bytes.",
-      );
+    if (
+      !original ||
+      (original.productionId !== p._id &&
+        !(await db.collection<RevisionV2>("bookletRevisions").findOne({
+          ownerId: actor.uid,
+          productionId: p._id,
+          documentVersion: 2,
+          _id: { $in: original.attachments as string[] },
+          assets: { $elemMatch: { assetId: ref.assetId, sha256: ref.sha256 } },
+        })))
+    )
+      throw bookletConflict("Original identity differs from owned bytes.");
   }
   if (review) {
     const requested = [
@@ -302,15 +380,22 @@ export async function registerBookletWorkV2(
           "Actual original pixels are required for this review.",
         );
       if (request.operation === "image_request") {
-        const prepared = await requirePreparation(scope.prepared, scope.targetIds);
+        const prepared = await requirePreparation(
+          scope.prepared,
+          scope.targetIds,
+        );
         if (prepared.requestHash !== scope.targetHash)
           throw bookletConflict("Review requires the exact prepared request.");
       } else if (request.operation === "whole_book") {
         const selectedManifest = request.sources.find(
-          (source) => source.content.kind === "book-manifest" && source.contentHash === scope.targetHash,
+          (source) =>
+            source.content.kind === "book-manifest" &&
+            source.contentHash === scope.targetHash,
         );
         if (!selectedManifest)
-          throw bookletConflict("Whole-book review requires its selected immutable manifest source.");
+          throw bookletConflict(
+            "Whole-book review requires its selected immutable manifest source.",
+          );
         const manifest = await db.collection("bookletRevisions").findOne({
           _id: selectedManifest.revisionId as never,
           ownerId: actor.uid,
@@ -330,11 +415,23 @@ export async function registerBookletWorkV2(
           ) ||
           scope.pageIds.some((pageId) => {
             const page = pages.find((page) => page.pageId === pageId);
-            const original = request.references.find((ref) => ref.assetId === page?.assetId);
-            const subject = p.subjects.find((subject) => subject.id === pageId && subject.kind === "page");
-            return !request.sources.some((source) => source.content.kind === "page-image" &&
-              source.content.asset.assetId === page?.assetId && source.content.asset.sha256 === original?.sha256 &&
-              subject?.artifacts.some((artifact) => artifact.id === source.artifactId && artifact.kind === "page-image"));
+            const original = request.references.find(
+              (ref) => ref.assetId === page?.assetId,
+            );
+            const subject = p.subjects.find(
+              (subject) => subject.id === pageId && subject.kind === "page",
+            );
+            return !request.sources.some(
+              (source) =>
+                source.content.kind === "page-image" &&
+                source.content.asset.assetId === page?.assetId &&
+                source.content.asset.sha256 === original?.sha256 &&
+                subject?.artifacts.some(
+                  (artifact) =>
+                    artifact.id === source.artifactId &&
+                    artifact.kind === "page-image",
+                ),
+            );
           }) ||
           scope.pageIds.some(
             (pageId) =>
@@ -408,6 +505,45 @@ export async function registerBookletWorkV2(
           })
         )
           throw bookletConflict("Review omitted its target original.");
+        // D5: an image review's request check carries the exact retained preparation the
+        // picture was drawn from, for the same targets.
+        if (request.operation === "image" && scope.prepared !== undefined) {
+          const prepared = z
+            .object({ callId: id, requestHash: hash })
+            .catchall(z.json())
+            .safeParse(scope.prepared);
+          const { requestHash: claimed, ...body } = prepared.success
+            ? prepared.data
+            : { requestHash: "" };
+          const preparation = prepared.success
+            ? await db.collection<WorkV2>("bookletWork").findOne({
+                ownerId: actor.uid,
+                productionId: p._id,
+                callId: prepared.data.callId,
+                service: "image-executor",
+                operation: "prepare",
+                category: "nonPaid",
+                status: "succeeded",
+              })
+            : null;
+          const retained = z
+            .object({
+              items: z.array(z.object({ prepared: z.json() })).length(1),
+            })
+            .safeParse(preparation?.resultPayload);
+          if (
+            !prepared.success ||
+            fingerprint(body) !== claimed ||
+            !retained.success ||
+            fingerprint(retained.data.items[0].prepared) !==
+              fingerprint(prepared.data) ||
+            fingerprint([...preparation!.targetIds].sort()) !==
+              fingerprint([...scope.targetIds].sort())
+          )
+            throw bookletConflict(
+              "A request check needs the exact retained preparation of its picture.",
+            );
+        }
         if (
           request.operation === "correction" &&
           (!scope.before ||
@@ -425,13 +561,27 @@ export async function registerBookletWorkV2(
             "Correction review needs exact before/after sources and original findings.",
           );
         if (request.operation === "correction") {
-          const before = request.sources.filter((source) => source.contentHash === fingerprint(scope.before));
-          for (const finding of bookletAssessmentV2Schema.shape.findings.parse(scope.findings)) {
-            const original = await requireCorrectionFindingV2(db, p, finding.id, scope.targetIds, before.map(
-              ({ artifactId, revisionId, contentHash }) => ({ artifactId, revisionId, contentHash }),
-            ));
+          const before = request.sources.filter(
+            (source) => source.contentHash === fingerprint(scope.before),
+          );
+          for (const finding of bookletAssessmentV2Schema.shape.findings.parse(
+            scope.findings,
+          )) {
+            const original = await requireCorrectionFindingV2(
+              db,
+              p,
+              finding.id,
+              scope.targetIds,
+              before.map(({ artifactId, revisionId, contentHash }) => ({
+                artifactId,
+                revisionId,
+                contentHash,
+              })),
+            );
             if (fingerprint(finding) !== fingerprint(original.finding))
-              throw bookletConflict("Correction review changed its original confirmed finding.");
+              throw bookletConflict(
+                "Correction review changed its original confirmed finding.",
+              );
           }
         }
       }
@@ -444,16 +594,20 @@ export async function registerBookletWorkV2(
     const artifact = subject?.artifacts.find(
       (artifact) => artifact.id === target,
     );
-    if (
-      !subject ||
-      !artifact ||
-      !responsibilities[subject.kind]?.includes(artifact.kind)
-    )
+    // Staging Run 6b: the Manager sent outline work for an artifact it never indexed, and
+    // the generic refusal didn't tell it what to correct (it repeated the request).
+    if (!subject || !artifact)
+      throw bookletConflict(
+        "A registration target is not in the production index. Index that artifact first, then send the work.",
+      );
+    if (!responsibilities[subject.kind]?.includes(artifact.kind))
       throw bookletConflict(
         "Creative target must identify an artifact responsibility for the selected operation.",
       );
     if (prepare && request.items[0].input.imageKind !== subject.kind)
-      throw bookletConflict("Prepared image kind differs from its registered target.");
+      throw bookletConflict(
+        "Prepared image kind differs from its registered target.",
+      );
     targetSubjects.add(subject.id);
     if (request.intent === "create" && artifact.kind === "roster")
       allowLocalSubjects = true;
@@ -487,16 +641,20 @@ export async function registerBookletWorkV2(
     "art-director:location_spec": "descriptionRevisionId",
   };
   const needed = requiredInput[request.service + ":" + request.operation];
-  if (needed && request.items.some((item) => {
-    const supplied = item.input[needed];
-    return needed === "pageIds"
-      ? !Array.isArray(supplied) || !supplied.length
-      : typeof supplied !== "string" || !supplied;
-  }))
+  if (
+    needed &&
+    request.items.some((item) => {
+      const supplied = item.input[needed];
+      return needed === "pageIds"
+        ? !Array.isArray(supplied) || !supplied.length
+        : typeof supplied !== "string" || !supplied;
+    })
+  )
     throw bookletConflict(
       needed === "pageIds"
         ? "compose needs items[].input.pageIds: the page subject IDs to compose."
-        : request.operation + " needs items[].input.descriptionRevisionId: the revisionId of the description source it cites.",
+        : request.operation +
+            " needs items[].input.descriptionRevisionId: the revisionId of the description source it cites.",
     );
   const actionKey = fingerprint({
     productionId,
@@ -556,8 +714,13 @@ export async function registerBookletWorkV2(
  * Supplied values are kept and still checked. The completed request is hashed. */
 async function completeRequest(
   raw: unknown,
-  p: Awaited<ReturnType<ReturnType<typeof bookletRepositoryV2>["getProduction"]>>,
-  readAsset: (assetId: string, sha256: string) => Promise<{ bytes?: number } | null>,
+  p: Awaited<
+    ReturnType<ReturnType<typeof bookletRepositoryV2>["getProduction"]>
+  >,
+  readAsset: (
+    assetId: string,
+    sha256: string,
+  ) => Promise<{ bytes?: number } | null>,
 ) {
   const record = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === "object" && !Array.isArray(value);
@@ -588,19 +751,41 @@ async function completeRequest(
   if (!complete && Array.isArray(child.references))
     child.references = await Promise.all(
       child.references.map(async (ref: unknown) => {
-        if (!record(ref) || ref.bytes !== undefined ||
-          typeof ref.assetId !== "string" || typeof ref.sha256 !== "string")
+        if (
+          !record(ref) ||
+          ref.bytes !== undefined ||
+          typeof ref.assetId !== "string" ||
+          typeof ref.sha256 !== "string"
+        )
           return ref;
         const asset = await readAsset(ref.assetId, ref.sha256);
-        return typeof asset?.bytes === "number" ? { ...ref, bytes: asset.bytes } : ref;
+        return typeof asset?.bytes === "number"
+          ? { ...ref, bytes: asset.bytes }
+          : ref;
       }),
     );
   let targets = raw.targets;
-  if (targets === undefined && child.service === "quality-reviewer" && Array.isArray(child.items))
-    targets = [...new Set(child.items.flatMap((item: unknown) =>
-      record(item) && record(item.input) && Array.isArray(item.input.targetIds)
-        ? item.input.targetIds : []))];
-  return { ...raw, childRequest: child, ...(targets === undefined ? {} : { targets }) };
+  if (
+    targets === undefined &&
+    child.service === "quality-reviewer" &&
+    Array.isArray(child.items)
+  )
+    targets = [
+      ...new Set(
+        child.items.flatMap((item: unknown) =>
+          record(item) &&
+          record(item.input) &&
+          Array.isArray(item.input.targetIds)
+            ? item.input.targetIds
+            : [],
+        ),
+      ),
+    ];
+  return {
+    ...raw,
+    childRequest: child,
+    ...(targets === undefined ? {} : { targets }),
+  };
 }
 
 /** Fill each cited source without content from its stored immutable revision, so the
@@ -619,10 +804,25 @@ async function completeSources(
     .safeParse(raw);
   if (!shape.success || !shape.data.childRequest.sources) return raw;
   const sources = await Promise.all(
-    shape.data.childRequest.sources.map(async (source) => {
+    shape.data.childRequest.sources.map(async (source, position) => {
       if (source.content !== undefined) return source;
-      const cited = bookletSourceV2Schema.parse(source);
-      const revision = await readRevision(cited.revisionId);
+      const parsedSource = bookletSourceV2Schema.safeParse(source);
+      if (!parsedSource.success) {
+        const issue = parsedSource.error.issues[0];
+        throw bookletConflict(
+          `${["childRequest", "sources", position, ...(issue?.path ?? [])].join(".")}: ${issue?.message ?? "Invalid input"}. Copy the exact artifactId, revisionId and contentHash that save_revision or the index returned.`,
+        );
+      }
+      const cited = parsedSource.data;
+      // A retyped revisionId used to surface as "Booklet record not found." with no
+      // field (stage 2a, 2026-12-16).
+      const revision = await readRevision(cited.revisionId).catch((error) => {
+        if (error instanceof AppError && error.code === "BOOKLET_NOT_FOUND")
+          throw bookletConflict(
+            `childRequest.sources.${position}.revisionId ${JSON.stringify(String(cited.revisionId)).slice(0, 80)} is not a revision of this production. Copy the exact revisionId that save_revision or the index returned for artifact ${JSON.stringify(String(cited.artifactId)).slice(0, 80)}.`,
+          );
+        throw error;
+      });
       if (
         revision.artifactId !== cited.artifactId ||
         revision.contentHash !== cited.contentHash

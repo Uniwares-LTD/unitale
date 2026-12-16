@@ -35,6 +35,7 @@ const subjectV2 = subjectInputSchema.safeExtend({
     artifactEntrySchema.extend({ kind: artifactKindV2Schema }),
   ),
 });
+const count = z.number().int().nonnegative().safe();
 // New productions opt in. Existing v1 readers intentionally keep rejecting v2.
 export const productionV2Schema = productionDocumentSchema
   .extend({
@@ -42,6 +43,40 @@ export const productionV2Schema = productionDocumentSchema
     subjects: z.array(subjectV2),
     creationHash: z.string().regex(/^[a-f0-9]{64}$/),
     retryPolicy: bookletRetryPolicySchema,
+    // D5, snapshotted from the policy at creation; missing means one check.
+    imageChecks: z.union([z.literal(1), z.literal(2)]).optional(),
+    // D15: pictures discarded by a failed request check; missing means none.
+    discardedImages: z.number().int().nonnegative().safe().optional(),
+    // D23: set by a suspension or a Run cancellation, in that change's own transaction.
+    // The next exchange reads it and ends the Run with a pause; start, Continue and a
+    // page edit clear it after their own account check. Missing means not flagged.
+    stopRequested: z
+      .strictObject({ at: z.date(), reason: z.enum(["account", "run"]) })
+      .optional(),
+    // D21 (#64 R3): the usage totals an exchange checks its limits against, instead of
+    // aggregating the usage records on every call. Text, image and non-paid call
+    // counts rise in the same write as their dispatch. All of them are read again
+    // exactly from the records after each exchange (readAt), which corrects a total
+    // the worker's records moved: Manager turns, open work, steps, elapsed time and
+    // cost. Missing until that first read; an exchange then aggregates as before.
+    usage: z
+      .strictObject({
+        textCalls: count,
+        imageCalls: count,
+        nonPaidCalls: count,
+        managerTurns: count,
+        unresolved: count,
+        active: count,
+        steps: count,
+        elapsedMs: z.number().nonnegative().nullable(),
+        cost: z.strictObject({
+          subtotal: z.string().regex(/^(0|[1-9]\d*)(\.\d{1,18})?$/),
+          unknownRecords: count,
+          otherCurrencyRecords: count,
+        }),
+        readAt: z.date(),
+      })
+      .optional(),
     checkpointVersion: z.number().int().nonnegative().safe(),
     checkpoint: z.json().nullable(),
   })
@@ -191,23 +226,57 @@ export const workV2Schema = workRegistrationV2Schema.extend({
   retryable: z.boolean(),
   retryNotBefore: z.date().optional(),
   // Why confirmed failed work produced no result: a bounded, redacted line the
-  // Manager can read. Set only by the native observer.
+  // Manager can read. Set by the native observer, or by worker readback for a
+  // dispatch its ended Run never started.
   failureReason: z.string().max(300).optional(),
   evidenceIds: ids,
   updatedAt: z.date(),
-  retryAuthorization: z.strictObject({
-    key: id,
-    authorizedAt: z.date(),
-    consumedByCallId: id.nullable(),
-  }).optional(),
+  retryAuthorization: z
+    .strictObject({
+      key: id,
+      authorizedAt: z.date(),
+      consumedByCallId: id.nullable(),
+    })
+    .optional(),
+  // Step limits (#64, checkpoint 7): set where the row turns dispatching, and from
+  // the specialist node's start, so the worker can time the step.
+  dispatchedAt: z.date().optional(),
+  nodeExecutionId: id.optional(),
+  nodeStartedAt: z.date().optional(),
+  // The worker stopped this step at its limit; `end` is how the abandoned call ended.
+  stop: z
+    .strictObject({
+      reason: z.literal("step-limit"),
+      stoppedAt: z.date(),
+      limitSeconds: z.number().int().positive().safe(),
+      end: z
+        .strictObject({
+          at: z.date(),
+          outcome: z.enum([
+            "succeeded",
+            "failed",
+            "stopped",
+            "running",
+            "not-found",
+          ]),
+          childRunId: z.string().uuid().nullable(),
+          durationMs: z.number().int().nonnegative().safe().nullable(),
+          tokens: z.number().int().nonnegative().safe().nullable(),
+          endedAfterRetry: z.boolean().nullable(),
+        })
+        .optional(),
+    })
+    .optional(),
   // Worker-only readback scheduling; never authorizes another provider attempt.
-  reconciliation: z.strictObject({
-    nextAt: z.date().nullable(),
-    failedReads: z.number().int().nonnegative().safe(),
-    leaseId: z.string().uuid().nullable(),
-    leaseUntil: z.date(),
-    reason: z.string().max(100).nullable(),
-  }).optional(),
+  reconciliation: z
+    .strictObject({
+      nextAt: z.date().nullable(),
+      failedReads: z.number().int().nonnegative().safe(),
+      leaseId: z.string().uuid().nullable(),
+      leaseUntil: z.date(),
+      reason: z.string().max(100).nullable(),
+    })
+    .optional(),
 });
 export const assessmentDocumentV2Schema = z.strictObject({
   ...scope,
@@ -238,11 +307,15 @@ export const humanRequestInputV2Schema = z.strictObject({
   question: z.string().trim().min(1).max(4000),
   targets: z.array(bookletSourceV2Schema).max(100),
   responseContract: z.strictObject({ mode: z.literal("raw-v1") }),
-  presentation: z.strictObject({ version: z.literal(1), cards: uiPayloadSchema.shape.cards.max(19) }),
+  presentation: z.strictObject({
+    version: z.literal(1),
+    cards: uiPayloadSchema.shape.cards.max(19),
+  }),
   turn: bookletTurnSchema.optional(),
 });
 export const humanRequestV2Schema = z.strictObject({
-  requestId: z.string().uuid(), runId: id,
+  requestId: z.string().uuid(),
+  runId: id,
   targets: z.array(bookletSourceV2Schema).max(100),
   responseContract: z.strictObject({ mode: z.literal("raw-v1") }),
   turn: bookletTurnSchema.nullable().default(null),

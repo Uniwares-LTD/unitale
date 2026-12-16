@@ -2,21 +2,34 @@ import "server-only";
 
 import type { ClientSession, Db } from "mongodb";
 import { AppError } from "@/lib/auth-policy";
+import { errorDetail } from "./error-detail";
 import { calculateAiCharge } from "@/lib/ai-pricing";
 import { readWallet } from "../store/credits";
 import type { Reservation } from "../store/credit-types";
+import { runtimeRecord } from "@/lib/log-policy";
+import { writeRuntimeRecord } from "../store/runtime";
 import {
   aiJobs,
+  aiUsage,
   claimAiJob,
+  decisionId,
   patchAiJob,
   persistAiEvent,
+  persistSettledStages,
+  persistStageEvents,
   settleAiJob,
+  stageEventId,
+  usageRecordId,
   type AiJob,
 } from "./jobs";
 import { providerUser } from "./dify";
 import type {
+  ProviderEvent,
   ProviderExecution,
+  ProviderNodeObservation,
   ProviderOutcome,
+  StreamAttempt,
+  UsageObservation,
   WorkflowProvider,
 } from "./types";
 
@@ -37,10 +50,29 @@ export type AiWorkerDependencies = {
   ) => Promise<void>;
   observeNode?: (
     job: AiJob,
-    node: import("./types").ProviderNodeObservation,
+    node: ProviderNodeObservation,
     session: ClientSession,
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
+  // False for a node observeNode cannot record anything for: the worker skips it
+  // without a transaction (#64, checkpoint 9 item 1). Absent: every node is observed.
+  observesNode?: (job: AiJob, node: ProviderNodeObservation) => boolean;
+  // Stores a decision's form as soon as its question arrives (#64). A failure is
+  // ignored: submitting a reply fetches the form instead.
+  storeForm?: (job: AiJob, decisionId: string, form: unknown) => Promise<void>;
+  // Runs after a question's decision row is written and its form stored, also
+  // when storing failed: submits a reply the owner already sent (#64).
+  formStored?: (job: AiJob, decisionId: string) => Promise<void>;
+  // Called after a committed write the job's page shows: an event, a form, and
+  // the job's own status at the end of each attempt. Never inside a transaction.
+  changed?: (job: AiJob) => Promise<void>;
+  // Aborted when the worker shuts down: open provider calls end, and the job's
+  // lease is released for the next worker at once.
+  signal?: AbortSignal;
   resumePaused?: (job: AiJob) => Promise<Date | void>;
+  // Checked once a second while a stream is followed (#64, checkpoint 7): true
+  // when a step passed its limit and was recorded as stopped. The worker then
+  // ends the stream and asks the provider to stop the run.
+  checkSteps?: (job: AiJob) => Promise<boolean>;
   now?: () => Date;
   trace?: (job: AiJob) => Promise<import("./types").ProviderEvent[]>;
   terminalOutput?: (
@@ -50,15 +82,411 @@ export type AiWorkerDependencies = {
   ) => Promise<"succeeded" | "failed">;
 };
 
-// Lease exceeds the provider's bounded 120s stream attempt. An expired worker can
+/** Stage events after the first wait this long to be written together (#64). */
+const STAGE_BATCH_MS = 250;
+const STAGE_BATCH_SIZE = 50;
+/**
+ * A stream that followed a running run and ended reconnects at once, at most once a
+ * second. One that ended within `QUICK_END_MS` waits that long instead, so a run
+ * Dify never resumes is polled every 2 s, not every second.
+ */
+const RECONNECT_FLOOR_MS = 1000;
+const QUICK_END_MS = 2000;
+
+/**
+ * A stream has no total deadline (#64, checkpoint 9 item 1), so the job's lease is
+ * renewed this often while one is held. A renewal that fails means another worker may
+ * own the job: the stream ends at once.
+ */
+export const leaseTiming = { renewMs: 30_000, checkMs: 2000 };
+const LEASE_MS = 180_000;
+
+/** The usage fields a record keeps; a replayed observation that adds none is skipped. */
+const usageFields = [
+  "inputTokens",
+  "outputTokens",
+  "totalTokens",
+  "cost",
+  "elapsedMs",
+] as const;
+function usageCovered(
+  stored: Partial<Record<(typeof usageFields)[number], unknown>>,
+  usage: UsageObservation,
+) {
+  return usageFields.every(
+    (field) =>
+      usage[field] === null ||
+      JSON.stringify(stored[field] ?? null) === JSON.stringify(usage[field]),
+  );
+}
+
+/** How often a followed job's open steps are checked against their limits. */
+export const STEP_CHECK_MS = 1000;
+
+type AiUsageFields = Partial<Record<(typeof usageFields)[number], unknown>> & {
+  _id: string;
+};
+
+const nodeKey = (node: ProviderNodeObservation) =>
+  `${node.id}:${node.retryIndex ?? 0}`;
+
+// The lease is renewed while a stream is held (`leaseTiming.renewMs`). An expired worker can
 // neither publish a result nor charge credits. Recovery reads; it never replays POST.
 export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
   const now = deps.now ?? (() => new Date());
   let job = await claimAiJob(db, now());
   if (!job) return false;
-  const observe = (event: import("./types").ProviderEvent) =>
-    persistAiEvent(db, job!, event, now(), deps.observeNode);
-  async function defer(failure: string, review = false, delay?: number) {
+  const claimedAt = Date.now();
+  // Node executions whose outcome this attempt recorded; the trace pass skips them.
+  const recorded = new Set<string>();
+  // Stage events are written in batches; anything else first writes the batch, so
+  // events keep their order.
+  // Each keeps its arrival time, strictly increasing, so history keeps their order.
+  let stages: { event: Extract<ProviderEvent, { type: "stage" }>; at: Date }[] =
+    [];
+  let lastStageAt = 0;
+  let firstStageWritten = false;
+  let stageTimer: ReturnType<typeof setTimeout> | undefined;
+  let stageWrite: Promise<void> = Promise.resolve();
+  let stageFailure: unknown;
+  function writeStages() {
+    clearTimeout(stageTimer);
+    stageTimer = undefined;
+    const batch = stages;
+    stages = [];
+    stageWrite = stageWrite.then(async () => {
+      if (!batch.length || stageFailure) return;
+      try {
+        await persistStageEvents(db, job!, batch, now());
+      } catch (error) {
+        stageFailure = error;
+      }
+    });
+    return stageWrite;
+  }
+  async function flushStages() {
+    await writeStages();
+    if (stageFailure) throw stageFailure;
+  }
+  let provider: WorkflowProvider | undefined;
+  // A step stopped at its limit ends this job's stream, not the worker (#64).
+  const stepAbort = new AbortController();
+  // The job's lease changed hands: another worker owns the job now.
+  const leaseAbort = new AbortController();
+  // A cancellation or the review deadline seen while a stream was held.
+  const heldAbort = new AbortController();
+  const signal = AbortSignal.any([
+    ...(deps.signal ? [deps.signal] : []),
+    stepAbort.signal,
+    leaseAbort.signal,
+    heldAbort.signal,
+  ]);
+  // What earlier attempts already recorded, read once when a run is followed again:
+  // its snapshot replays them, and they are skipped without a write (#64).
+  let known: { stages: Set<string>; usage: Map<string, AiUsageFields> } | null =
+    null;
+  let skipped = 0;
+  let observeMs = 0;
+  let recordWrites: Promise<unknown> = Promise.resolve();
+  // This attempt's last stream report (each stream reports once; the last wins):
+  // decides whether the job settles before the closing trace pass (#64).
+  let lastStream: StreamAttempt | null = null;
+  /** One `ai-stream-attempt` record per provider stream; never blocks the stream. */
+  function report(attempt: StreamAttempt) {
+    lastStream = attempt;
+    const record = runtimeRecord("ai-stream-attempt", {
+      status: 200,
+      requestId: crypto.randomUUID(),
+      stream: {
+        jobId: job!._id,
+        ...(job!.runId ? { runId: job!.runId } : {}),
+        attempt: job!.attempts,
+        ...attempt,
+        skipped,
+        observeMs: Math.round(observeMs),
+      },
+    });
+    skipped = 0;
+    observeMs = 0;
+    recordWrites = recordWrites
+      .then(() => writeRuntimeRecord(db, record, 2000))
+      .then(() => console.log(JSON.stringify(record)))
+      .catch(() => undefined);
+  }
+  async function timedObserve(event: ProviderEvent) {
+    const started = performance.now();
+    try {
+      await observe(event);
+    } finally {
+      observeMs += performance.now() - started;
+    }
+  }
+  let stepStop: Promise<void> | undefined;
+  /**
+   * Runs `hold` with the step timer: once a second while the stream is held, and
+   * once when it ends sooner than that with the run not finished, so a short
+   * stream is checked too.
+   */
+  async function timed<T>(hold: () => Promise<T>): Promise<T> {
+    // A held stream has no deadline, so the job is watched while it is held: a
+    // cancellation (also a takeover's, set on its responders) or the review
+    // deadline ends the stream, and the next attempt acts on it at once.
+    let watching: Promise<void> | undefined;
+    let renewedAt = Date.now();
+    const watch = setInterval(() => {
+      watching ??= (async () => {
+        try {
+          const current = now();
+          if (Date.now() - renewedAt >= leaseTiming.renewMs) {
+            try {
+              job = await patchAiJob(
+                db,
+                job!,
+                { leaseUntil: new Date(current.getTime() + LEASE_MS) },
+                current,
+              );
+              renewedAt = Date.now();
+            } catch {
+              // Only a lease that changed hands ends the stream; a failed write
+              // is tried again at the next check, well inside the lease.
+              const saved = await aiJobs(db)
+                .findOne({ _id: job!._id }, { projection: { lease: 1 } })
+                .catch(() => null);
+              if (saved && saved.lease !== job!.lease) leaseAbort.abort();
+              return;
+            }
+          } else {
+            const saved = await aiJobs(db).findOne(
+              { _id: job!._id },
+              {
+                projection: {
+                  cancelRequested: 1,
+                  lease: 1,
+                  runId: 1,
+                  taskId: 1,
+                },
+              },
+            );
+            if (!saved || saved.lease !== job!.lease) {
+              leaseAbort.abort();
+              return;
+            }
+            job = {
+              ...job!,
+              cancelRequested: saved.cancelRequested,
+              runId: saved.runId,
+              taskId: saved.taskId,
+            };
+          }
+          // Only a known run can be stopped: before its identity arrives, the new
+          // run's stream keeps reading it, so the next attempt can stop it.
+          if (
+            job!.runId &&
+            (job!.cancelRequested || current >= job!.reviewAfter)
+          )
+            heldAbort.abort();
+        } catch {
+          // A failed check is tried again at the next one.
+        } finally {
+          watching = undefined;
+        }
+      })();
+    }, leaseTiming.checkMs);
+    try {
+      return await checked(hold);
+    } finally {
+      clearInterval(watch);
+      await watching;
+    }
+  }
+  async function checked<T>(hold: () => Promise<T>): Promise<T> {
+    if (!deps.checkSteps) return hold();
+    let checking: Promise<void> | undefined;
+    const check = () => {
+      if (checking || stepStop) return checking;
+      checking = deps.checkSteps!(job!)
+        .then((stopped) => {
+          if (!stopped || stepStop) return;
+          stepAbort.abort();
+          stepStop = (async () => {
+            // The work row is already failed; now stop the run itself.
+            const current = await aiJobs(db).findOne({ _id: job!._id });
+            if (current?.taskId)
+              await provider
+                ?.stop(current.taskId, providerUser(job!.uid))
+                .catch(() => undefined);
+          })();
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          checking = undefined;
+        });
+      return checking;
+    };
+    const started = Date.now();
+    const timer = setInterval(() => void check(), STEP_CHECK_MS);
+    let outcome: T | undefined;
+    let held = false;
+    try {
+      outcome = await hold();
+      held = true;
+      return outcome;
+    } finally {
+      clearInterval(timer);
+      // A run that ended is settled as it ended: no stop after its finish. A
+      // stream that threw leaves the error to the caller, unchecked.
+      const ended = outcome as { kind?: string; value?: { status?: string } };
+      const finished =
+        ended?.kind === "ok" &&
+        !["running", "paused"].includes(ended.value?.status ?? "");
+      if (held && !finished && Date.now() - started < STEP_CHECK_MS)
+        await check();
+      else await checking;
+      await stepStop;
+    }
+  }
+  /** An event an earlier attempt already recorded in full. */
+  function replayed(event: ProviderEvent) {
+    if (!known) return false;
+    if (event.type === "stage")
+      return known.stages.has(stageEventId(job!._id, event));
+    if (event.type !== "usage") return false;
+    const stored = known.usage.get(usageRecordId(job!._id, event.usage));
+    return !!stored && usageCovered(stored, event.usage);
+  }
+  async function observe(event: ProviderEvent) {
+    if (stageFailure) throw stageFailure;
+    if (replayed(event)) {
+      skipped++;
+      return;
+    }
+    if (event.type === "stage") {
+      lastStageAt = Math.max(now().getTime(), lastStageAt + 1);
+      stages.push({ event, at: new Date(lastStageAt) });
+      if (stages.length >= STAGE_BATCH_SIZE) await flushStages();
+      else if (!firstStageWritten) {
+        // The run's first stage shows at once; later ones batch (#64, item 5).
+        firstStageWritten = true;
+        void writeStages();
+      } else
+        stageTimer ??= setTimeout(() => void writeStages(), STAGE_BATCH_MS);
+      return;
+    }
+    if (
+      event.type === "node-observation" &&
+      deps.observesNode &&
+      !deps.observesNode(job!, event.node)
+    ) {
+      // Nothing to record: no transaction, live or in the closing trace.
+      recorded.add(nodeKey(event.node));
+      return;
+    }
+    await flushStages();
+    // Every event takes a later time than the one before it, also right after a
+    // batch of stages, so history keeps the order the events arrived in.
+    const at = new Date(
+      (lastStageAt = Math.max(now().getTime(), lastStageAt + 1)),
+    );
+    if (
+      (await persistAiEvent(db, job!, event, at, deps.observeNode)) &&
+      event.type === "node-observation"
+    )
+      recorded.add(nodeKey(event.node));
+    const id =
+      event.type === "decision"
+        ? decisionId(job!._id, event.nodeId, event.token)
+        : undefined;
+    if (id && event.type === "decision" && deps.storeForm && provider?.form)
+      try {
+        // Internal waits the app answers itself need no form.
+        if (
+          await db.collection<{ _id: string }>("runDecisions").findOne(
+            {
+              _id: id,
+              applicationWait: { $ne: true },
+              form: { $exists: false },
+            },
+            { projection: { _id: 1 } },
+          )
+        )
+          await deps.storeForm(
+            job!,
+            id,
+            await provider.form(event.token, deps.signal),
+          );
+      } catch {
+        // A reply's submission fetches the form instead.
+      }
+    if (id) await deps.formStored?.(job!, id);
+    await deps.changed?.(job!);
+  }
+  // Forms Dify accepted an answer for: a reconnect's snapshot repeats them. An
+  // uncertain submission (`unknown`, `submitting`) is not one, so a pause still
+  // waiting for it ends the stream as a pause instead of reconnecting every second.
+  const answered = async (token: string) =>
+    !!(await db.collection("runDecisions").findOne(
+      {
+        jobId: job!._id,
+        token,
+        status: "submitted",
+      },
+      { projection: { _id: 1 } },
+    ));
+  let streamed = false;
+  /** One read of what earlier attempts recorded (indexed by job and by Run). */
+  async function loadKnown() {
+    const [usage, stages] = await Promise.all([
+      aiUsage(db)
+        .find(
+          { jobId: job!._id },
+          {
+            projection: Object.fromEntries(
+              usageFields.map((field) => [field, 1]),
+            ),
+          },
+        )
+        .toArray(),
+      job!.run
+        ? db
+            .collection<{ _id: string }>("runEvents")
+            .find(
+              {
+                uid: job!.uid,
+                logicalId: job!.run.logicalId,
+                jobId: job!._id,
+                "event.type": "stage",
+              },
+              { projection: { _id: 1 } },
+            )
+            .toArray()
+        : [],
+    ]);
+    known = {
+      stages: new Set(stages.map((row) => row._id)),
+      usage: new Map(usage.map((row) => [row._id, row])),
+    };
+  }
+  async function follow(runId: string) {
+    streamed = true;
+    await loadKnown();
+    try {
+      return await timed(() =>
+        provider!.stream!(runId, providerUser(job!.uid), timedObserve, signal, {
+          answered,
+          report,
+        }),
+      );
+    } finally {
+      await flushStages();
+    }
+  }
+  async function defer(
+    failure: string,
+    review = false,
+    delay?: number,
+    // Why the attempt failed, when an error caused it (see errorDetail).
+    detail?: string,
+  ) {
     const current = now();
     const needsReview = review || current >= job!.reviewAfter;
     await patchAiJob(
@@ -71,6 +499,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
             ? "paused"
             : "unknown",
         failure,
+        ...(detail ? { failureDetail: { reason: detail, at: current } } : {}),
         lease: null,
         leaseUntil: new Date(0),
         nextAttemptAt: new Date(
@@ -88,6 +517,33 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       },
       current,
     );
+  }
+  /**
+   * The closing trace after an early settlement: only stage rows no attempt wrote.
+   * Node outcomes and usage came with the stream and were settled; a failure here
+   * loses at most a timeline row, never the Run's outcome.
+   */
+  async function settledTrace() {
+    try {
+      const stagesOnly = ((await deps.trace?.(job!)) ?? []).filter(
+        (event): event is Extract<ProviderEvent, { type: "stage" }> =>
+          event.type === "stage",
+      );
+      if (!stagesOnly.length) return;
+      await loadKnown();
+      const late = stagesOnly
+        .filter((event) => !replayed(event))
+        .map((event) => ({
+          event,
+          at: new Date(
+            (lastStageAt = Math.max(now().getTime(), lastStageAt + 1)),
+          ),
+        }));
+      if (await persistSettledStages(db, job!, late))
+        await deps.changed?.(job!);
+    } catch {
+      // Advisory: the Run already ended as recorded.
+    }
   }
   async function finish(execution: ProviderExecution) {
     if (["running", "paused"].includes(execution.status)) {
@@ -112,6 +568,14 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
         eligibleAt = await deps.resumePaused?.(job);
       if (eligibleAt && !Number.isFinite(eligibleAt.getTime()))
         throw new Error("Invalid application wait eligibility");
+      // A stream that ended while the run still runs reconnects at once (#64).
+      const followed = Date.now() - claimedAt;
+      const wait =
+        execution.status === "running" && streamed
+          ? followed < QUICK_END_MS
+            ? QUICK_END_MS
+            : Math.max(0, RECONNECT_FLOOR_MS - followed)
+          : (job.run?.pollSeconds ?? 5) * 1000;
       await patchAiJob(
         db,
         job,
@@ -121,10 +585,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
           nextAttemptAt: new Date(
             Math.min(
               job.applicationWait ? job.reviewAfter.getTime() : Infinity,
-              Math.max(
-                now().getTime() + (job.run?.pollSeconds ?? 5) * 1000,
-                eligibleAt?.getTime() ?? 0,
-              ),
+              Math.max(now().getTime() + wait, eligibleAt?.getTime() ?? 0),
             ),
           ),
         },
@@ -133,9 +594,29 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       return;
     }
     if (job!.run && deps.terminalOutput) {
+      // A stream that reached the run's end, and either started the run or joined
+      // it while it still ran (its replay then holds every earlier node), carried
+      // every node and decision. The job settles at once and the trace only adds the
+      // stage rows streams never carry, such as a loop's (#64, checkpoint 9 item 1).
+      // Any other end, including a reconnect that may have received only a terminal
+      // snapshot, keeps the trace first: it may hold outcomes the stream missed.
+      const complete =
+        lastStream?.end === "finished" &&
+        (!lastStream.reconnect || lastStream.sawRunning);
       // Trace transport failure cannot invalidate already verified termination.
-      const trace = (await deps.trace?.(job!).catch(() => [])) ?? [];
-      for (const event of trace) await observe(event);
+      const trace = complete
+        ? []
+        : ((await deps.trace?.(job!).catch(() => [])) ?? []);
+      // Stages any attempt already recorded are skipped without a write (#64).
+      if (trace.some((event) => event.type === "stage")) await loadKnown();
+      // Skips only node executions whose outcome this attempt recorded.
+      for (const event of trace)
+        if (
+          event.type !== "node-observation" ||
+          !recorded.has(nodeKey(event.node))
+        )
+          await observe(event);
+      await flushStages();
       if (
         execution.status !== "stopped" &&
         (await db.collection("runDecisions").findOne({
@@ -167,7 +648,13 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
         deps.materialize
           ? (session) => deps.materialize!(job!, execution, session)
           : undefined,
+        { clearFailure: true },
       );
+      if (complete) {
+        // The page learns of the end now, not after the trace pass.
+        await deps.changed?.(job!).catch(() => undefined);
+        await settledTrace();
+      }
       return;
     }
     if (execution.status === "partial-succeeded") {
@@ -203,6 +690,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
         deps.materialize
           ? (session) => deps.materialize!(job!, execution, session)
           : undefined,
+        { clearFailure: true },
       );
     } else
       await settleAiJob(
@@ -233,9 +721,8 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
           status: { $in: ["unknown", "submitting"] },
         }))
       ) {
-        const provider = await deps.provider(job);
-        if (provider.stream)
-          await provider.stream(job.runId, providerUser(job.uid), observe);
+        provider = await deps.provider(job);
+        if (provider.stream) await follow(job.runId);
       }
       await finish(job.execution);
       return true;
@@ -248,7 +735,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       await settleAiJob(db, job, "cancelled", now());
       return true;
     }
-    const provider = await deps.provider(job);
+    provider = await deps.provider(job);
     let outcome: ProviderOutcome<ProviderExecution>;
     const starting = job.status === "queued";
     if (job.responder && starting) {
@@ -363,14 +850,18 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
           );
         },
       });
-      outcome = await provider.start(
-        { user: providerUser(job.uid), inputs },
-        observe,
-      );
+      try {
+        const user = providerUser(job.uid);
+        outcome = await timed(() =>
+          provider!.start({ user, inputs }, timedObserve, signal, report),
+        );
+      } finally {
+        await flushStages();
+      }
     } else if (job.runId) {
       if (job.cancelRequested && job.taskId)
         await provider.stop(job.taskId, providerUser(job.uid));
-      const state = await provider.retrieve(job.runId);
+      const state = await provider.retrieve(job.runId, deps.signal);
       const terminal =
         state.kind === "ok" &&
         !["running", "paused"].includes(state.value.status);
@@ -390,7 +881,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
         state.kind === "ok" &&
         !job.cancelRequested &&
         needsReplay
-          ? await provider.stream(job.runId, providerUser(job.uid), observe)
+          ? await follow(job.runId)
           : state;
       // Historical replay snapshots cannot replace confirmed termination.
       if (terminal) outcome = state;
@@ -400,6 +891,10 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
     }
     // Event writes may have supplied identity, outputs and new cancellation state.
     job = (await aiJobs(db).findOne({ _id: job._id, lease: job.lease })) ?? job;
+    // A step stopped at its limit: read the run's state at once instead of
+    // waiting for the next attempt (#64, checkpoint 7).
+    if (stepStop && job.runId && outcome.kind !== "ok")
+      outcome = await provider.retrieve(job.runId, deps.signal);
     if (outcome.kind === "ok") {
       await persistAiEvent(
         db,
@@ -426,9 +921,18 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
           { type: "execution", execution: outcome.evidence },
           now(),
         );
-      await defer(outcome.failure, !job.runId, outcome.retryAfterMs);
+      // A shutdown releases the job for the next worker at once.
+      await defer(
+        outcome.failure,
+        !job.runId,
+        deps.signal?.aborted || stepStop || heldAbort.signal.aborted
+          ? 0
+          : outcome.retryAfterMs,
+      );
     }
   } catch (error) {
+    // Kept on the job for diagnostics: settlement failures otherwise say nothing.
+    const detail = errorDetail(error);
     if (
       error instanceof AppError &&
       job.status === "queued" &&
@@ -499,24 +1003,37 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       error instanceof AppError &&
       error.code === "RESULT_MEDIA_UNAVAILABLE"
     )
-      await defer("settlement-failed", true);
+      await defer("settlement-failed", true, undefined, detail);
     else if (now() >= job.reviewAfter) {
       // Saved successful provider evidence can still fail product materialization.
       // Escalate that failure as well; otherwise the early recovery branch above
       // would retry a permanently stale source forever, keeping its credits held.
-      await defer("settlement-failed", true);
+      await defer("settlement-failed", true, undefined, detail);
     } else if (
       job.execution &&
       !["running", "paused"].includes(job.execution.status)
     ) {
       // Preserve terminal evidence and the hold, but show reconciliation rather
       // than leaving a completed provider execution labelled Running for hours.
-      await defer("settlement-failed");
+      await defer("settlement-failed", false, undefined, detail);
     } else {
       // Keep the original lease on DB failures. The next worker must recover from
       // persisted dispatch intent; a caught exception never authorizes re-dispatch.
+      // The reason is still recorded when the job can be written (#64).
+      await patchAiJob(
+        db,
+        job,
+        { failureDetail: { reason: detail, at: now() } },
+        now(),
+      ).catch(() => undefined);
       throw error;
     }
+  } finally {
+    // The job's status writes of this attempt (finish, defer, settlement) are
+    // committed; the page is told once.
+    // Never masks the attempt's own error.
+    await deps.changed?.(job).catch(() => undefined);
+    await recordWrites;
   }
   return true;
 }

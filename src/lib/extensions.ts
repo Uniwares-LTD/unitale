@@ -24,10 +24,21 @@ export type ExtensionRoute = {
   icon: IconName;
 };
 // Administration is English-only: copy lives in source, not catalogs.
+// Administrator menu groups, in display order. Sections without a group are
+// listed under "More".
+export const adminGroups = [
+  "Commerce",
+  "People",
+  "AI",
+  "System",
+  "More",
+] as const;
+export type AdminGroup = (typeof adminGroups)[number];
 export type ExtensionAdminSection = {
   href: `/admin/${string}`;
   label: string;
   description: string;
+  group?: AdminGroup;
 };
 export type ProjectExtension<Id extends string = string> = {
   id: Id;
@@ -159,4 +170,21 @@ export function extensionAdminSections<Id extends string>(
   return extensions
     .filter((extension) => enabled(extension.id))
     .flatMap((extension) => extension.adminSections ?? []);
+}
+
+/** Orders sections by group; an absent or unknown group falls back to More. */
+export function groupAdminSections<T extends { group?: string }>(
+  sections: T[],
+) {
+  return adminGroups
+    .map((group) => ({
+      group,
+      sections: sections.filter(
+        (section) =>
+          (adminGroups.includes(section.group as AdminGroup)
+            ? section.group
+            : "More") === group,
+      ),
+    }))
+    .filter(({ sections }) => sections.length > 0);
 }

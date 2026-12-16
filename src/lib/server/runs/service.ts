@@ -1,4 +1,4 @@
-import { domains, jobTarget, resolveTarget } from "../domains";
+import { domains, jobTarget, resolveTarget, targetChanged } from "../domains";
 import type { Db, Document } from "mongodb";
 import "server-only";
 import { requireModule } from "../modules";
@@ -859,6 +859,11 @@ export async function runCommand(id: string, input: unknown) {
             "Attempt cannot be cancelled.",
             409,
           );
+        // D23: a module whose Run no longer rereads the job on every step flags
+        // its own records in this transaction (#64 R3).
+        const { serverExtensions } = await import("../../../project/server");
+        for (const extension of serverExtensions)
+          await extension.runCancelled?.(database(), job, session);
       },
     });
     return { id };
@@ -938,6 +943,21 @@ export async function submitDecision(
   });
 }
 export async function submitAuthorizedDecision(
+  db: Db,
+  actor: { uid: string; auth_time: number },
+  job: AiJob,
+  decision: Decision,
+  input: unknown,
+  source: NonNullable<Decision["answerSource"]>,
+) {
+  try {
+    return await submitOnce(db, actor, job, decision, input, source);
+  } finally {
+    // Every caller's page sees the answer, or its failure, at once (#64).
+    await targetChanged(db, job);
+  }
+}
+async function submitOnce(
   db: Db,
   actor: { uid: string; auth_time: number },
   job: AiJob,

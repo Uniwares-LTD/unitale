@@ -6,6 +6,13 @@ import type { CreditActor } from "../store/credit-types";
 import { productionV2Schema, type ProductionV2 } from "./documents-v2";
 import { fingerprint } from "../foundation/canonical";
 import {
+  exchangeProduction,
+  exchangeRead,
+  exchangeSession,
+  inExchangeCall,
+  plainTransaction,
+} from "./session-db";
+import {
   bookDocumentSchema,
   productionDocumentSchema,
   revisionDocumentSchema,
@@ -46,6 +53,9 @@ export function bookletContext(
     session?: ClientSession,
     version: 1 | 2 = 1,
   ) {
+    const copy =
+      version === 2 ? exchangeProduction(db).get(productionId) : undefined;
+    if (copy) return productionV2Schema.parse(copy);
     const row = await productions.findOne(
       { _id: productionId, ownerId: actor.uid },
       { session },
@@ -61,13 +71,20 @@ export function bookletContext(
     );
     if (!book) throw bookletMissing();
     bookDocumentSchema.parse(book);
-    return version === 2
-      ? productionV2Schema.parse(row)
-      : productionDocumentSchema.parse(row);
+    if (version !== 2) return productionDocumentSchema.parse(row);
+    const production = productionV2Schema.parse(row);
+    exchangeProduction(db).set(production);
+    return production;
   }
   async function transaction<T>(
     effect: (session: ClientSession) => Promise<T>,
   ): Promise<T> {
+    // Inside a booklet exchange the effect joins the exchange's one transaction,
+    // which is not a wallet transaction (#64 R2, item 3a).
+    const outer = exchangeSession(db);
+    if (outer) return effect(outer);
+    // Outside that transaction but for the same call: no account or credit work (D23).
+    if (inExchangeCall(db)) return plainTransaction(db, effect);
     let result!: T;
     await readWallet(db, actor.uid, {
       actor,
@@ -102,17 +119,23 @@ export function bookletContext(
     p: Pick<ProductionDocument, "_id" | "orderId" | "lifecycleState">,
     session: ClientSession,
   ) {
-    const order = await db
-      .collection<OrderDocument>("consumptionOrders")
-      .findOne(
-        {
-          _id: p.orderId,
-          "value.ownerId": actor.uid,
-          "value.targetId": p._id,
-          "value.state": "started",
-        },
-        { session },
-      );
+    const filter = {
+      _id: p.orderId,
+      "value.ownerId": actor.uid,
+      "value.targetId": p._id,
+      "value.state": "started",
+    };
+    // One read per exchange transaction (#64): nothing inside an exchange writes
+    // orders (see exchangeRead). The checks below still run on every call.
+    const order = await exchangeRead(
+      db,
+      "consumptionOrders",
+      JSON.stringify(filter),
+      () =>
+        db
+          .collection<OrderDocument>("consumptionOrders")
+          .findOne(filter, { session }),
+    );
     if (
       !order ||
       (order.value.expiresAt && new Date(order.value.expiresAt) <= now()) ||

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { bookStages, pauseMessages, stepLines } from "./page-progress";
 import { bookletIdSchema, briefSchema } from "./contracts";
 import { bookletReplySchema, bookletTurnSchema } from "./turn-contract";
 
@@ -132,6 +133,8 @@ export const bookletPackageSummarySchema = z.object({
 });
 export const bookletEntrySchema = z.object({
   package: bookletPackageSummarySchema.nullable(),
+  // #126: every available package on sale, by story pages then price.
+  packages: z.array(bookletPackageSummarySchema),
   availableCredits: z.number(),
 });
 export type BookletEntry = z.infer<typeof bookletEntrySchema>;
@@ -319,9 +322,9 @@ export const bookletEditableErrors: readonly string[] = [
 // Conversation (checkpoint 10-chat-version). Turns come from the Manager's
 // validated human requests; replies from the authentic Run decisions.
 export const bookletTurnStatuses = [
-  "preparing", // Requested; the native question is not open yet.
-  "open", // Awaiting the owner's reply.
-  "confirming", // A sent or uncertain reply awaits the native acknowledgement.
+  "open", // Awaiting the owner's reply; shown as soon as the Manager asks (#64).
+  "sent", // The owner's reply is held or being submitted.
+  "confirming", // An uncertain submission awaits the native acknowledgement.
   "answered",
   "stale", // A shown revision changed before a reply.
   "expired",
@@ -339,7 +342,6 @@ export const bookletConversationSchema = z.object({
   activity: z
     .enum([
       "queued",
-      "preparing-question",
       "story",
       "art",
       "layout",
@@ -350,8 +352,34 @@ export const bookletConversationSchema = z.object({
       "confirming",
     ])
     .nullable(),
+  // The step that runs now and its drafted line (#64, checkpoint 7, S9); null
+  // when nothing is dispatched or the operation has no drafted line.
+  step: z
+    .object({
+      stage: z.enum(bookStages).nullable(),
+      line: z.enum(stepLines).nullable(),
+      index: z.number().int().positive().nullable(),
+      total: z.number().int().positive().nullable(),
+    })
+    .nullable()
+    .default(null),
+  // Why a stopped book stopped, as one of the drafted messages (S8).
+  pause: z.enum(pauseMessages).nullable().default(null),
+  // The Manager's own words when it paused on purpose: model text, shown as data.
+  // The server caps it at the same length (pauseReasonMax in page-state.ts).
+  pauseReason: z.string().max(500).nullable().default(null),
+  // The book's picture size, so a picture's place is kept before it loads (row 8).
+  canvas: z
+    .object({ width: positive, height: positive })
+    .nullable()
+    .default(null),
   runId: z.string().nullable(),
   completed: z.boolean(),
+  // The latest Run finished; its charge is being settled, is settled, or could
+  // not be made (#64). Null while it runs, or when no Run has finished.
+  charge: z.enum(["confirming", "settled", "failed"]).nullable(),
+  // Opaque; the page's long poll waits for it to change (#64).
+  stamp: z.string(),
   // Any part of this version was made without real AI (staging/local tests).
   simulated: z.boolean(),
   // The simulated revisions and pictures that the turns below show.
@@ -390,7 +418,12 @@ export type BookletConversation = z.infer<typeof bookletConversationSchema>;
  * The person cannot move this unfinished book on from its page: its last
  * question expired, or nothing is running, asking or being confirmed.
  */
-export function conversationPaused(c: BookletConversation) {
+/** What `conversationPaused` and `libraryStatus` read. */
+export type BookletProgress = Pick<
+  BookletConversation,
+  "completed" | "turns" | "working" | "activity" | "charge"
+>;
+export function conversationPaused(c: BookletProgress) {
   if (c.completed) return false;
   const last = c.turns.at(-1);
   if (last?.status === "expired") return true;
@@ -398,7 +431,8 @@ export function conversationPaused(c: BookletConversation) {
   return (
     !c.working &&
     c.activity === null &&
-    !c.turns.some((t) => t.status === "open" || t.status === "preparing")
+    c.charge !== "confirming" &&
+    !c.turns.some((t) => t.status === "open" || t.status === "sent")
   );
 }
 /**
@@ -408,19 +442,27 @@ export function conversationPaused(c: BookletConversation) {
  */
 export type BookletLibraryStatus =
   "needs-answer" | "working" | "ready" | "paused" | "in-progress";
-export function libraryStatus(c: BookletConversation): BookletLibraryStatus {
+export function libraryStatus(c: BookletProgress): BookletLibraryStatus {
   if (c.turns.some((t) => t.status === "open")) return "needs-answer";
   // An expired question pauses the book even while its job still runs.
   if (conversationPaused(c)) return "paused";
   if (
     c.working ||
     c.activity !== null ||
-    c.turns.some((t) => t.status === "preparing" || t.status === "confirming")
+    c.charge === "confirming" ||
+    c.turns.some((t) => t.status === "sent" || t.status === "confirming")
   )
     return "working";
   return c.completed ? "ready" : "in-progress";
 }
 export const bookletReplyResultSchema = z.object({
-  status: z.enum(["submitting", "submitted"]),
+  // "held": kept until the native question exists, then submitted (#64).
+  status: z.enum(["held", "submitting", "submitted"]),
 });
 export type BookletReplyResult = z.infer<typeof bookletReplyResultSchema>;
+// The book page's long poll (#64): the new stamp, or null after 25 s unchanged.
+// A woken poll also carries the conversation, so the page makes no second request.
+export const bookletChangesSchema = z.object({
+  stamp: z.string().nullable(),
+  conversation: bookletConversationSchema.optional(),
+});

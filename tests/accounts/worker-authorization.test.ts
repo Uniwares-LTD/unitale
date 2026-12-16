@@ -102,3 +102,29 @@ test("Run account checks cache Firebase per account, fail closed when slow, and 
     /timed out/,
   );
 });
+
+test("Run account checks report the time of each Firebase lookup, and none for a cached answer (#64)", async (t) => {
+  const oldEnv = { ...process.env };
+  Object.assign(process.env, { APP_ENV: "local", AUTH_MODE: "emulator" });
+  t.after(() => {
+    process.env = oldEnv;
+    clearWorkerAccountCache();
+  });
+  const getUser = t.mock.method(adminAuth(), "getUser", async () => ({
+    disabled: false,
+    emailVerified: true,
+    tokensValidAfterTime: new Date(1000_000).toUTCString(),
+  }));
+  clearWorkerAccountCache();
+  const looked: number[] = [];
+  const options = {
+    now: 5_000_000,
+    maxAgeMs: accountCheckTtlMs,
+    onLookup: (ms: number) => looked.push(ms),
+  };
+  assert.equal(await authorizeWorkerAccount("u-timed", 2000, options), true);
+  assert.equal(await authorizeWorkerAccount("u-timed", 2000, options), true);
+  assert.equal(getUser.mock.callCount(), 1);
+  assert.equal(looked.length, 1);
+  assert.ok(looked[0] >= 0 && Number.isFinite(looked[0]));
+});

@@ -11,6 +11,14 @@ import { Notice, SubmitButton } from "@/components/page-patterns";
 import { useLeaveGuard } from "@/components/leave-guard";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Field,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+  FieldTitle,
+} from "@/components/ui/field";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Composer } from "@/project/components/conversation/composer";
 import { InspirationList } from "@/project/components/conversation/inspiration-list";
@@ -41,8 +49,51 @@ function writeDraft(value: string | null) {
   }
 }
 
-type Problem =
+export type BookEntryProblem =
   "failed" | "pending" | "busy" | "price" | "credits" | "unavailable";
+
+export function resolveBookEntryChoice(input: {
+  entry: BookletEntry | null;
+  chosen: string | null;
+  problem: BookEntryProblem | null;
+  hasPendingStart: boolean;
+}) {
+  const sizes = input.entry?.packages ?? [];
+  // #126: the picked size, else the admin default, else (only when there is a
+  // choice) the first on sale. One size without a default stays unavailable.
+  const pack =
+    sizes.find((p) => p.catalogId === input.chosen) ??
+    input.entry?.package ??
+    (sizes.length > 1 ? sizes[0] : null);
+  const available = input.entry?.availableCredits ?? 0;
+  const missing = pack ? pack.credits - available : 0;
+  const short = !!pack && missing > 0;
+  const recovering =
+    input.hasPendingStart && (!input.entry || input.problem !== null);
+  // Same condition under which the card shows "Start my book".
+  const canStart = !!pack && missing <= 0 && !recovering;
+  // Clear a prior credit refusal once a refreshed balance covers the size.
+  const visibleProblem =
+    input.problem === "credits" && missing <= 0 ? null : input.problem;
+  // When a start was refused for credits, the error Notice already states the
+  // shortfall; omit the muted shortfall line so it is not repeated twice.
+  const showCoverageLine =
+    !!pack &&
+    sizes.length > 1 &&
+    pack.credits > 0 &&
+    !(missing > 0 && visibleProblem === "credits");
+  return {
+    sizes,
+    pack,
+    available,
+    missing,
+    short,
+    recovering,
+    canStart,
+    visibleProblem,
+    showCoverageLine,
+  };
+}
 
 function readPendingStart(storageKey: string | null) {
   if (!storageKey) return null;
@@ -67,10 +118,12 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
   const [idea, setIdea] = useState("");
   const [consent, setConsent] = useState(false);
   const [entry, setEntry] = useState<BookletEntry | null>(null);
+  // #126: the size the person picked (null: the admin default).
+  const [chosen, setChosen] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [problem, setProblem] = useState<BookEntryProblem | null>(null);
   const [pendingStart, setPendingStart] =
     useState<BookletIdeaStartCommand | null>(null);
   // Only an unsent idea can be lost; a held one waits in this tab.
@@ -107,9 +160,23 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
   useEffect(() => {
     if (consent && !entry && !pendingStart) loadEntry();
   }, [consent, entry, pendingStart]);
+  const {
+    sizes,
+    pack,
+    available,
+    missing,
+    short,
+    recovering,
+    canStart,
+    visibleProblem,
+    showCoverageLine,
+  } = resolveBookEntryChoice({
+    entry,
+    chosen,
+    problem,
+    hasPendingStart: !!pendingStart,
+  });
   // Back from buying credits in the other tab: show the new balance.
-  const short =
-    !!entry?.package && entry.package.credits > entry.availableCredits;
   useEffect(() => {
     if (!consent || !short) return;
     const onVisible = () => {
@@ -158,7 +225,6 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
 
   async function start() {
     if (!storageKey || submitting.current) return;
-    const pack = entry?.package;
     let request = pendingStart;
     if (!request) {
       if (!pack) return;
@@ -229,11 +295,6 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
     }
   }
 
-  const pack = entry?.package ?? null;
-  const missing = pack ? pack.credits - (entry?.availableCredits ?? 0) : 0;
-  const recovering = pendingStart && (!entry || problem !== null);
-  // Same condition under which the card shows "Start my book".
-  const canStart = !!pack && missing <= 0 && !recovering;
   return (
     <div
       data-slot="book-entry"
@@ -327,124 +388,27 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
         </Notice>
       )}
       {consent && !recovering && (
-        // Accepted exception (2026-11-23): an inline consent card that states
-        // pages, price and balance instead of an AlertDialog.
-        <Card
-          aria-labelledby="book-consent-title"
-          size="sm"
-          // Raised like the idea box so the next step stands out.
-          className="gap-2 rounded-(--x-unitale-radius-dialog) bg-card shadow-(--x-unitale-shadow-raised) ring-0 motion-safe:animate-in motion-safe:fade-in"
-        >
-          <CardHeader>
-            <CardTitle
-              id="book-consent-title"
-              className="font-heading text-card-title font-(number:--text-card-title--font-weight)"
-            >
-              {t("mee15ab57a7fb")}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {!entry && !loadFailed && (
-              <div className="space-y-2" aria-label={t("mba3bbbe10d8b")}>
-                <Skeleton className="h-4 w-2/3" />
-                <Skeleton className="h-4 w-1/2" />
-              </div>
-            )}
-            {loadFailed && (
-              <>
-                <Notice tone="error" title={t("mb99fbb363d5b")} />
-                <SubmitButton
-                  variant="outline"
-                  pending={retrying}
-                  onClick={() => {
-                    setRetrying(true);
-                    loadEntry();
-                  }}
-                >
-                  {t("md8b8392e2c54")}
-                </SubmitButton>
-              </>
-            )}
-            {entry && !pack && (
-              <Notice tone="warning" title={t("m391e8b97689b")} />
-            )}
-            {pack && (
-              <>
-                <div>
-                  <p className="text-body">
-                    {pack.includeCover
-                      ? t("m2625981f6078", { pages: pack.storyPages })
-                      : t("me047ec3372f2", { pages: pack.storyPages })}
-                  </p>
-                  <p className="text-supporting text-muted-foreground">
-                    {t("mcc1d89950812", {
-                      credits: pack.credits,
-                      available: entry!.availableCredits,
-                    })}
-                  </p>
-                </div>
-                {problem && (
-                  <Notice
-                    tone={
-                      problem === "pending" || problem === "busy"
-                        ? "warning"
-                        : "error"
-                    }
-                    title={
-                      problem === "busy"
-                        ? t("ma43eb39b6d6a")
-                        : problem === "pending"
-                          ? t("me079e4adcff9")
-                          : problem === "price"
-                            ? t("m589bd2ada19a")
-                            : problem === "credits"
-                              ? t("m06db853045c4", {
-                                  missing: Math.max(1, missing),
-                                })
-                              : problem === "unavailable"
-                                ? t("m391e8b97689b")
-                                : t("m3d3a090b7c87")
-                    }
-                  />
-                )}
-                <div className="flex flex-col">
-                  {missing > 0 ? (
-                    <>
-                      <Button
-                        asChild
-                        className="min-h-(--control-touch-sm) w-full"
-                      >
-                        {/* Credits has no return link, so it opens beside this
-                            tab: the held idea stays here, and the balance is
-                            read again when the person comes back. */}
-                        <a href="/credits" target="_blank" rel="noopener">
-                          {t("m040985b8ff7e")}
-                          <ExternalLink aria-hidden="true" />
-                        </a>
-                      </Button>
-                      <p className="mt-2 text-center text-supporting text-muted-foreground">
-                        {t("m693036881436")}
-                      </p>
-                    </>
-                  ) : (
-                    // Pending keeps the label; the request key makes a retry safe.
-                    <SubmitButton
-                      pending={starting}
-                      onClick={start}
-                      className="min-h-(--control-touch-sm) w-full"
-                    >
-                      {problem === "pending" ||
-                      problem === "busy" ||
-                      problem === "failed"
-                        ? t("md8b8392e2c54")
-                        : t("m6d9b2dbc225a")}
-                    </SubmitButton>
-                  )}
-                </div>
-              </>
-            )}
-          </CardContent>
-        </Card>
+        <BookEntryConsentCard
+          entry={entry}
+          sizes={sizes}
+          pack={pack}
+          available={available}
+          missing={missing}
+          showCoverageLine={showCoverageLine}
+          loadFailed={loadFailed}
+          retrying={retrying}
+          starting={starting}
+          visibleProblem={visibleProblem}
+          onRetryLoad={() => {
+            setRetrying(true);
+            loadEntry();
+          }}
+          onChoose={(value) => {
+            setChosen(value);
+            setProblem(null);
+          }}
+          onStart={start}
+        />
       )}
 
       {!consent && (
@@ -460,5 +424,190 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
         />
       )}
     </div>
+  );
+}
+
+export function BookEntryConsentCard({
+  entry,
+  sizes,
+  pack,
+  available,
+  missing,
+  showCoverageLine,
+  loadFailed,
+  retrying,
+  starting,
+  visibleProblem,
+  onRetryLoad,
+  onChoose,
+  onStart,
+}: {
+  entry: BookletEntry | null;
+  sizes: BookletEntry["packages"];
+  pack: BookletEntry["package"];
+  available: number;
+  missing: number;
+  showCoverageLine: boolean;
+  loadFailed: boolean;
+  retrying: boolean;
+  starting: boolean;
+  visibleProblem: BookEntryProblem | null;
+  onRetryLoad: () => void;
+  onChoose: (catalogId: string) => void;
+  onStart: () => void;
+}) {
+  const t = useTranslations("ui");
+  // Accepted exception (2026-11-23): an inline consent card that states
+  // pages, price and balance instead of an AlertDialog.
+  return (
+    <Card
+      aria-labelledby="book-consent-title"
+      size="sm"
+      // Raised like the idea box so the next step stands out.
+      className="gap-2 rounded-(--x-unitale-radius-dialog) bg-card shadow-(--x-unitale-shadow-raised) ring-0 motion-safe:animate-in motion-safe:fade-in"
+    >
+      <CardHeader>
+        <CardTitle
+          id="book-consent-title"
+          className="font-heading text-card-title font-(number:--text-card-title--font-weight)"
+        >
+          {t("mee15ab57a7fb")}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {!entry && !loadFailed && (
+          <div className="space-y-2" aria-label={t("mba3bbbe10d8b")}>
+            <Skeleton className="h-4 w-2/3" />
+            <Skeleton className="h-4 w-1/2" />
+          </div>
+        )}
+        {loadFailed && (
+          <>
+            <Notice tone="error" title={t("mb99fbb363d5b")} />
+            <SubmitButton
+              variant="outline"
+              pending={retrying}
+              onClick={onRetryLoad}
+            >
+              {t("md8b8392e2c54")}
+            </SubmitButton>
+          </>
+        )}
+        {entry && !pack && <Notice tone="warning" title={t("m391e8b97689b")} />}
+        {pack && sizes.length > 1 && (
+          // #126: one option per size on sale; with one size, no choice.
+          <FieldSet>
+            <FieldLegend variant="label">{t("m89e433e3bc8c")}</FieldLegend>
+            <RadioGroup
+              value={pack.catalogId}
+              onValueChange={onChoose}
+              disabled={starting}
+            >
+              {sizes.map((size) => (
+                <FieldLabel
+                  key={size.catalogId}
+                  htmlFor={`book-size-${size.catalogId}`}
+                >
+                  <Field orientation="horizontal">
+                    <FieldTitle>
+                      {t("m84301879d7e1", { pages: size.storyPages })}
+                    </FieldTitle>
+                    <span className="text-supporting text-muted-foreground">
+                      {t("me2eaabf3783d", { credits: size.credits })}
+                    </span>
+                    <RadioGroupItem
+                      id={`book-size-${size.catalogId}`}
+                      value={size.catalogId}
+                    />
+                  </Field>
+                </FieldLabel>
+              ))}
+            </RadioGroup>
+          </FieldSet>
+        )}
+        {pack && (
+          <>
+            <div>
+              <p className="text-body">
+                {pack.includeCover
+                  ? t("m2625981f6078", { pages: pack.storyPages })
+                  : t("me047ec3372f2", { pages: pack.storyPages })}
+              </p>
+              <p className="text-supporting text-muted-foreground">
+                {t("mcc1d89950812", {
+                  credits: pack.credits,
+                  available,
+                })}
+              </p>
+              {showCoverageLine && (
+                // #126: what the balance buys at the picked size.
+                <p className="text-supporting text-muted-foreground">
+                  {missing > 0
+                    ? t("ma6bb74d189be", { missing })
+                    : t("m8dafde97ea4c", {
+                        count: Math.floor(available / pack.credits),
+                      })}
+                </p>
+              )}
+            </div>
+            {visibleProblem && (
+              <Notice
+                tone={
+                  visibleProblem === "pending" || visibleProblem === "busy"
+                    ? "warning"
+                    : "error"
+                }
+                title={
+                  visibleProblem === "busy"
+                    ? t("ma43eb39b6d6a")
+                    : visibleProblem === "pending"
+                      ? t("me079e4adcff9")
+                      : visibleProblem === "price"
+                        ? t("m589bd2ada19a")
+                        : visibleProblem === "credits"
+                          ? t("m06db853045c4", {
+                              missing: Math.max(1, missing),
+                            })
+                          : visibleProblem === "unavailable"
+                            ? t("m391e8b97689b")
+                            : t("m3d3a090b7c87")
+                }
+              />
+            )}
+            <div className="flex flex-col">
+              {missing > 0 ? (
+                <>
+                  <Button asChild className="min-h-(--control-touch-sm) w-full">
+                    {/* Credits has no return link, so it opens beside this
+                        tab: the held idea stays here, and the balance is
+                        read again when the person comes back. */}
+                    <a href="/credits" target="_blank" rel="noopener">
+                      {t("m040985b8ff7e")}
+                      <ExternalLink aria-hidden="true" />
+                    </a>
+                  </Button>
+                  <p className="mt-2 text-center text-supporting text-muted-foreground">
+                    {t("m693036881436")}
+                  </p>
+                </>
+              ) : (
+                // Pending keeps the label; the request key makes a retry safe.
+                <SubmitButton
+                  pending={starting}
+                  onClick={onStart}
+                  className="min-h-(--control-touch-sm) w-full"
+                >
+                  {visibleProblem === "pending" ||
+                  visibleProblem === "busy" ||
+                  visibleProblem === "failed"
+                    ? t("md8b8392e2c54")
+                    : t("m6d9b2dbc225a")}
+                </SubmitButton>
+              )}
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }

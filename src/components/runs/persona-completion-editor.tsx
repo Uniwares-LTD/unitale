@@ -16,6 +16,8 @@ import { useLeaveGuard } from "@/components/leave-guard";
 import type { SaveResult } from "@/lib/design-helpers";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { HelpTip } from "./admin-editors";
+import { personaHelp } from "@/lib/admin-labels";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -86,11 +88,8 @@ export function CompletionEditor({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Persona completion</CardTitle>
-        <p className="text-sm text-muted-foreground">
-          Configure the model and shared instructions used by every persona.
-        </p>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <CardTitle>Persona completion</CardTitle>
           <Badge variant={ready ? "default" : "secondary"}>
             {ready ? "Ready" : "Not ready"}
           </Badge>
@@ -98,13 +97,20 @@ export function CompletionEditor({
             <Badge variant="outline">Connection configured</Badge>
           )}
         </div>
+        <p className="text-sm text-muted-foreground">
+          The model and shared instructions for every persona.
+        </p>
       </CardHeader>
       <CardContent>
         {!initial.connectionReady && (
-          <p className="mb-4 text-sm text-muted-foreground">
-            Set the server completion environment variables to enable a
-            connection.
-          </p>
+          <div className="mb-4 flex items-center gap-1">
+            <p className="text-sm text-muted-foreground">
+              Needs the completion variables on the server.
+            </p>
+            <HelpTip label="completion variables">
+              {personaHelp.connection}
+            </HelpTip>
+          </div>
         )}
         <form
           ref={formRef}
@@ -124,9 +130,13 @@ export function CompletionEditor({
                 }
               />
               <FieldLabel htmlFor={`${prefix}-enabled`}>Enabled</FieldLabel>
+              <HelpTip label="Enabled">{personaHelp.completionEnabled}</HelpTip>
             </div>
             <Field className="space-y-2">
-              <FieldLabel htmlFor={`${prefix}-model`}>Model ID</FieldLabel>
+              <div className="flex items-center gap-1">
+                <FieldLabel htmlFor={`${prefix}-model`}>Model ID</FieldLabel>
+                <HelpTip label="Model ID">{personaHelp.model}</HelpTip>
+              </div>
               <Input
                 id={`${prefix}-model`}
                 value={settings.model}
@@ -139,9 +149,14 @@ export function CompletionEditor({
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field className="space-y-2">
-                <FieldLabel htmlFor={`${prefix}-temperature`}>
-                  Temperature (optional)
-                </FieldLabel>
+                <div className="flex items-center gap-1">
+                  <FieldLabel htmlFor={`${prefix}-temperature`}>
+                    Temperature (optional)
+                  </FieldLabel>
+                  <HelpTip label="Temperature">
+                    {personaHelp.temperature}
+                  </HelpTip>
+                </div>
                 <Input
                   id={`${prefix}-temperature`}
                   type="number"
@@ -159,9 +174,14 @@ export function CompletionEditor({
                 />
               </Field>
               <Field className="space-y-2">
-                <FieldLabel htmlFor={`${prefix}-tokens`}>
-                  Maximum output tokens
-                </FieldLabel>
+                <div className="flex items-center gap-1">
+                  <FieldLabel htmlFor={`${prefix}-tokens`}>
+                    Maximum output tokens
+                  </FieldLabel>
+                  <HelpTip label="Maximum output tokens">
+                    {personaHelp.maxOutputTokens}
+                  </HelpTip>
+                </div>
                 <Input
                   id={`${prefix}-tokens`}
                   required
@@ -179,9 +199,14 @@ export function CompletionEditor({
               </Field>
             </div>
             <Field className="space-y-2">
-              <FieldLabel htmlFor={`${prefix}-parameter`}>
-                Token limit parameter
-              </FieldLabel>
+              <div className="flex items-center gap-1">
+                <FieldLabel htmlFor={`${prefix}-parameter`}>
+                  Token limit parameter
+                </FieldLabel>
+                <HelpTip label="Token limit parameter">
+                  {personaHelp.tokenParameter}
+                </HelpTip>
+              </div>
               <Select
                 value={settings.tokenParameter}
                 onValueChange={(v) =>
@@ -204,9 +229,14 @@ export function CompletionEditor({
               </Select>
             </Field>
             <Field className="space-y-2">
-              <FieldLabel htmlFor={`${prefix}-instructions`}>
-                Shared instructions
-              </FieldLabel>
+              <div className="flex items-center gap-1">
+                <FieldLabel htmlFor={`${prefix}-instructions`}>
+                  Shared instructions
+                </FieldLabel>
+                <HelpTip label="Shared instructions">
+                  {personaHelp.sharedInstructions}
+                </HelpTip>
+              </div>
               <Textarea
                 id={`${prefix}-instructions`}
                 required
@@ -220,6 +250,8 @@ export function CompletionEditor({
               <Button
                 type="button"
                 variant="outline"
+                size="sm"
+                className="w-fit!"
                 onClick={() =>
                   setSettings({
                     ...settings,
@@ -231,13 +263,15 @@ export function CompletionEditor({
               </Button>
             </Field>
             <p className="text-sm text-muted-foreground">
-              Shared settings apply to future Runs. Each persona supplies its
-              own role instructions.
+              Applies to future Runs.
             </p>
             <Field className="space-y-2">
-              <FieldLabel htmlFor={`${prefix}-reason`}>
-                Change reason (optional)
-              </FieldLabel>
+              <div className="flex items-center gap-1">
+                <FieldLabel htmlFor={`${prefix}-reason`}>
+                  Change reason (optional)
+                </FieldLabel>
+                <HelpTip label="Change reason">{personaHelp.reason}</HelpTip>
+              </div>
               <Input
                 id={`${prefix}-reason`}
                 maxLength={500}

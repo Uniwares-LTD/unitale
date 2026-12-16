@@ -103,4 +103,12 @@ two read-only reviews, before/after shots (1440 and 393 px, light and dark), and
 - 2026-12-09: third review. Regrouped into 3 Unibase PRs and 1 Unitale PR; dropped
   the scrollbar gutter and the Commerce empty-state change; phones keep the narrow
   table edge; re-register also offers a newer Dify publication (34ee5d0).
-- Resume: approval to push CP1 and CP2, then the open decisions, then CP3.
+- 2026-12-09: CP1 and CP2 pushed as Unibase #91, #92, #93 and Unitale #103.
+- 2026-12-09: CP3 part 1 on `feature/52-typed-provisioning` (stacked on
+  `feature/52-admin-suite-ux`): typed provisioning form in `provision-form.ts` with the
+  request body unchanged; Manager picker with reasons from the shared
+  `managerIneligibility`, which provisioning now refuses with; earlier policy rows folded,
+  retry editor only on current rows; Re-provision fills the form from a stale row; runbook
+  steps updated. Not in this part: R13 registration-time checks and carry-forward inside
+  re-register (both wait on decision 3), and the default package select.
+- Resume: Sina's decisions, then the rest of CP3.

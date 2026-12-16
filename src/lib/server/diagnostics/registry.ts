@@ -14,6 +14,7 @@ import {
   runContent,
   runDiagnose,
   runGet,
+  runEvents,
   runSearch,
 } from "./capabilities/runs";
 import {
@@ -46,6 +47,10 @@ import {
 } from "./capabilities/administration";
 
 import { dataOperationsStatus } from "./capabilities/data-operations";
+import {
+  bookletsInspect,
+  responsivenessReportCapability,
+} from "./capabilities/booklets";
 
 const capabilitiesList = define({
   description:
@@ -76,6 +81,7 @@ export const registry: Record<DiagnosticCapability, CapabilityDefinition> = {
   "reports.get": reportsGet,
   "run.search": runSearch,
   "run.get": runGet,
+  "run.events": runEvents,
   "run.diagnose": runDiagnose,
   "run.content": runContent,
   "account.search": accountSearch,
@@ -98,4 +104,6 @@ export const registry: Record<DiagnosticCapability, CapabilityDefinition> = {
   "persona.search": personaSearch,
   "persona.get": personaGet,
   "settings.get": settingsGet,
+  "responsiveness.report": responsivenessReportCapability,
+  "booklets.inspect": bookletsInspect,
 };

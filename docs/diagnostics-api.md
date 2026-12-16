@@ -147,7 +147,7 @@ Call `capabilities.list` for the inputs each capability accepts.
 | Deployment data   | `data-operations.status`                                                                   |
 | Configuration     | `configuration.check`                                                                      |
 | Reports           | `reports.search`, `reports.get` (runtime, audit, diagnostic-access)                        |
-| Runs              | `run.search`, `run.get`, `run.diagnose`, `run.content`*                                    |
+| Runs              | `run.search`, `run.get`, `run.events`, `run.diagnose`, `run.content`*                      |
 | Accounts          | `account.search`, `account.get`                                                            |
 | Credits           | `credits.get`, `credits.ledger`, `credits.holds`                                           |
 | Payments          | `payments.search`, `payments.get`                                                          |
@@ -155,6 +155,7 @@ Call `capabilities.list` for the inputs each capability accepts.
 | Artifacts         | `artifact.search`, `artifact.get`, `artifact.revisions`, `artifact.content`*               |
 | Notifications     | `notifications.search`, `notifications.get`                                                |
 | AI administration | `orchestrator.search`, `orchestrator.get`, `persona.search`, `persona.get`, `settings.get` |
+| Booklets          | `responsiveness.report`, `booklets.inspect`                                                |
 
 \* Content capability: requires an exact ID.
 
@@ -164,6 +165,82 @@ These bounded projections exclude image bytes, object-store locations and lease
 tokens. `resultMetadataTruncated` reports incomplete asset/application metadata;
 individual product reference lists also report truncation. This distinguishes a
 completed workflow from a completed save that did not attach the expected images.
+
+`run.get` lists a Run's newest 100 transitions. `transitionsTruncated` says when there
+are more. `run.events {id}` pages through all of them, 25 at a time, newest first, or
+oldest first with `order: "oldest"`. It filters by:
+
+- `attemptId`;
+- `type`: `stage`, `decision`, `decision-filled` or `decision-expired`;
+- `nodeId`;
+- stage `status`;
+- `from` and `to`, each a day or an exact ISO time, both inclusive.
+
+The rows have the same metadata-only shape as `run.get`'s transitions.
+
+`reports.search` also takes `from` and `to` as exact ISO times. For runtime records it
+filters by:
+
+- `runId`, a Dify run UUID, from MCP tool and stream attempt records;
+- `attemptId`, a Run attempt ID, from stream attempt and step records;
+- `productionId`, a booklet production ID.
+
+Runtime rows include their allowlisted bodies: `runId`, `productionId`, `turn`, and the
+`step`, `stream` and `daily` objects.
+
+`responsiveness.report {from, to}` (dates, at most 31 days) reads the booklet
+round timings of [issue 64](features/booklet-generation/response-times.md). By row it
+gives the rounds, the median and worst time (the 95th percentile; the maximum below
+20 rounds), the target, the rounds over the typical target and the IDs of rounds over
+the worst time (at most 100 IDs; `overWorstCount` is complete). Rounds that answer
+inside an active Run have no worst target, so `target.worstMs`, `overWorstCount` and
+`overWorst` are `null` for them; their measured worst time is still given. Rounds that start a
+Run, cold rounds (the first of any account after a release change or 10 idle minutes)
+and rounds that ended in a stop (no target) form their own groups. It also gives how
+often a booklet context waited for a child's result and the longest wait, the rounds
+not yet built or that failed to build, and up to 500 rounds with their segments,
+decisions, exchanges, turns and node executions. Figures cover at most 5,000 rounds;
+`capped` says when there were more. The worker writes each UTC day's summary, once all
+its rounds are built, as a `responsiveness-daily` runtime record readable through
+`reports.search`. With `runs.responsivenessRecording` off, no round is recorded or
+built and no daily record is written.
+
+The report's `stops` and the daily record's `stops` count [stopped steps](runs.md#stopped-steps):
+steps stopped at their limit by service and reason (`step-limit`, `creator-cancel`,
+`dify-limit`), retries after a stop, abandoned calls by how they ended (`succeeded`,
+`failed`, `stopped`, `running`, `not-found`) with their tokens, and the action keys of
+booklets with a step stopped twice (at most 100). A day with stops but no rounds still
+gets a daily record. The runtime records behind them carry a `step` object and are
+`booklet-step-stopped`, `booklet-step-retried`, `booklet-abandoned-call`,
+`booklet-late-result-refused` and `booklet-step-untimed` (a start that could not be
+timed), plus `booklet-stopped-steps-high` (warning, once an hour while the day's stops
+reach `runs.stoppedStepsWarn`) and `booklet-stop-breaker` (warning, when the retry
+breaker opens or closes). `run.get` gives a Run's `stopReason`.
+
+Each worker stream attempt writes an `ai-stream-attempt` runtime record with a
+`stream` object (#64, [Runs](runs.md)):
+
+- the job and Run IDs and the attempt number;
+- whether it was a reconnect;
+- why it ended: `finished`, `paused`, `run-ended`, `silent`, `closed`, `aborted`, `error` or `identity-timeout`;
+- its duration, its events and when the first event arrived;
+- how many events an earlier attempt had already recorded (`skipped`);
+- the time spent recording events (`observeMs`);
+- the largest and last delay between Dify finishing a node and the event arriving (`maxNodeLagMs`, `lastNodeLagMs`);
+- whether a detail read during the stream showed the run still running or paused (`sawRunning`; absent on records before 2026-12-15).
+
+A long `observeMs` close to the silence points to a recording backlog. A short
+`observeMs` with a large node delay points to transport.
+
+`booklets.inspect {productionId?}` reads booklet configuration without content: each
+booklet Manager's workflow revision, the retry defaults and image checks (1 or 2, a
+missing value read as 1, anything else as `invalid`) of its policies, and the text and
+image AI modes. With a production ID it adds the production's lifecycle state, retry
+policy, image checks and discarded pictures (`discardedImages`, 0 when missing); its work rows counted by status and failure reason, and the newest 200
+listed with whether each has a usage record and how many references went as stored
+files or as URLs; its usage record and ledger entry counts; and its settlement state
+(the order, charges, consumption workflows and Run statuses, the newest 1,000 Runs,
+flagged by `runsTruncated`).
 
 Readers live in `src/lib/server/diagnostics` and use dedicated projections. They do
 not call helpers that write as a side effect: `readSettings` seeds defaults, credit
@@ -181,6 +258,22 @@ Responses never include:
 - environment dumps.
 
 A key-name deny-list in `shape.ts` backs up the explicit projections.
+
+## Worker errors
+
+When an error ends a worker attempt, the job keeps a bounded description of it in
+`failureDetail.reason` (#64). `run.get` and `run.diagnose` return it. This covers
+`settlement-failed`, and an error that leaves the job leased for the next worker.
+
+The description holds at most 300 characters:
+
+- the error's class;
+- its application or database code;
+- the paths and codes of schema issues (keys that look like data show as `(key)`);
+- the first frame in the application's source, as `src/…:line`.
+
+It never holds an error message or a value. A later attempt that fails overwrites it,
+and its `at` says when it was recorded.
 
 ## Private-context failures
 

@@ -74,7 +74,13 @@ async function lookup(
 export async function authorizeWorkerAccount(
   uid: string,
   authTime: number,
-  options: { now?: number; timeoutMs?: number; maxAgeMs?: number } = {},
+  options: {
+    now?: number;
+    timeoutMs?: number;
+    maxAgeMs?: number;
+    /** Called with the milliseconds of each Firebase lookup actually made (#64). */
+    onLookup?: (ms: number) => void;
+  } = {},
 ) {
   const now = options.now ?? Date.now();
   const entries = cache();
@@ -87,7 +93,11 @@ export async function authorizeWorkerAccount(
     now < cached.fetchedAt ||
     now - cached.fetchedAt >= maxAgeMs
   ) {
-    const state = await lookup(uid, options.timeoutMs ?? accountCheckTimeoutMs);
+    const looked = performance.now();
+    const state = await lookup(
+      uid,
+      options.timeoutMs ?? accountCheckTimeoutMs,
+    ).finally(() => options.onLookup?.(performance.now() - looked));
     // A missing account is not cached: it stays refused until it exists.
     if (!state) {
       entries.delete(uid);

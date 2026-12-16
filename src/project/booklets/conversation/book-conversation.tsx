@@ -34,6 +34,7 @@ import {
   WaitRow,
 } from "@/project/components/conversation/messages";
 import {
+  bookletChangesSchema,
   bookletConversationSchema,
   bookletReplyResultSchema,
   bookletRunReferenceSchema,
@@ -47,6 +48,8 @@ import {
   type BookletReply,
   type BookletTurn,
   type ReplyProblem,
+  answerProblem,
+  turnQuestions,
 } from "../turn-contract";
 import {
   ReplyText,
@@ -57,6 +60,24 @@ import {
 import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
 import { BookChangeDock } from "./change-dock";
+import { useRoundTiming } from "./round-timing";
+import {
+  afterLongPoll,
+  afterRead,
+  nextDelivery,
+  readEnded,
+  spacingLeft,
+  wantRead,
+  type Delivery,
+  type Reading,
+} from "./delivery";
+import {
+  continuable,
+  useLongWait,
+  usePauseText,
+  useStepText,
+} from "./page-messages";
+import { bookStages, forwardStage } from "../page-progress";
 import Link from "next/link";
 import { Library } from "lucide-react";
 
@@ -87,6 +108,17 @@ export function BookConversation({
   const t = useTranslations("ui");
   const [data, setData] = useState(initial);
   const [sending, setSending] = useState(false);
+  const [continuing, setContinuing] = useState(false);
+  // From a Continue press until the new Run's step line or a new question:
+  // the page says at once that the book starts again (#64, question d). Holds
+  // the number of turns at the press.
+  const [restarting, setRestarting] = useState<number | null>(null);
+  // While Continue is sent, and for a read begun before the press, the line holds.
+  const posting = useRef(false);
+  const pressedAt = useRef(0);
+  // When the request behind the conversation shown was sent: an answer to an older
+  // request never replaces it (#64 R2 item 6).
+  const shownSentAt = useRef(0);
   const [awaiting, setAwaiting] = useState(false);
   const [offline, setOffline] = useState(false);
   const [reconnected, setReconnected] = useState(false);
@@ -112,6 +144,13 @@ export function BookConversation({
   const [draft, setDraft] = useState("");
   const [reviewDrafts, setReviewDrafts] = useState<ReviewDrafts>({});
   const pendingReply = useRef<PendingReply | null>(null);
+  // The owner's message shows in the transcript as soon as Send is pressed (row 1).
+  const [shown, setShown] = useState<{
+    requestId: string;
+    reply: BookletReply;
+  } | null>(null);
+  // The stamp of the conversation on screen; the long poll waits for a newer one.
+  const stamp = useRef(initial.stamp);
   // Re-edit prototype: the confirmed change waits for the Manager's first new
   // question; the reader opens again once the new version is delivered.
   const heldChange = useRef<{ text: string; known: Set<string> } | null>(null);
@@ -124,7 +163,11 @@ export function BookConversation({
     turns: initial.turns.length,
     completed: initial.completed,
   });
-  const refreshing = useRef<Promise<BookletConversation | null> | null>(null);
+  const reading = useRef<{
+    state: Reading;
+    promise: Promise<BookletConversation | null> | null;
+  }>({ state: { inFlight: false, repeat: false }, promise: null });
+  const timing = useRoundTiming(initial.productionId);
   useLeaveGuard({
     dirty: !!draft.trim() || Object.keys(reviewDrafts).length > 0,
   });
@@ -133,6 +176,10 @@ export function BookConversation({
   const clearSubmittedDraft = useCallback((reply: BookletReply) => {
     if (reply.kind === "answer" && reply.text) {
       setDraft((current) => (current.trim() === reply.text ? "" : current));
+    } else if (reply.kind === "answers") {
+      // The last question's text is the draft still in the box.
+      const text = reply.items.at(-1)?.reply.text;
+      if (text) setDraft((current) => (current.trim() === text ? "" : current));
     } else if (reply.kind === "changes") {
       setReviewDrafts((current) => {
         const id = reply.target.revisionId;
@@ -147,19 +194,23 @@ export function BookConversation({
   const refocusReply = useRef(false);
   const open = data.turns.findLast((turn) => turn.status === "open") ?? null;
   const last = data.turns.at(-1) ?? null;
-  const preparing = data.turns.some((turn) => turn.status === "preparing");
   // A saved manifest stays readable while a paid/included revision is active.
-  const working = data.working || preparing || awaiting;
+  const working = data.working || awaiting || restarting !== null;
   const confirming = data.activity === "confirming";
+  // The Run finished; its charge is settling, or could not be made (#64).
+  const chargeConfirming = data.charge === "confirming";
+  const chargeFailed = data.charge === "failed";
   const expired = last?.status === "expired";
   // Nothing the person can do here moves the book on (expired or stopped).
-  const paused = conversationPaused(data) && !awaiting && !sending;
-  const reader = data.reader;
+  const paused =
+    conversationPaused(data) && !awaiting && !sending && restarting === null;
+  // A charge that could not be made replaces the result (S8).
+  const reader = chargeFailed ? null : data.reader;
   const cover = Number(reader?.pages[0].cover ?? false);
   const revealTurn =
     data.turns.length > initial.turns.length &&
     last &&
-    (last.status === "open" || last.status === "preparing")
+    (last.status === "open" || last.status === "sent")
       ? last
       : null;
   const prose =
@@ -184,7 +235,6 @@ export function BookConversation({
   const waiting = working && !revealing && !confirming && !expired;
   const waitCopy = {
     queued: t("mab589cc2e969"),
-    "preparing-question": t("mb45ce3c3ef0b"),
     story: t("md4ae3e4a2dc0"),
     art: t("ma37eb951b34b"),
     layout: t("m8f9f10387377"),
@@ -194,69 +244,139 @@ export function BookConversation({
     working: t("ma5f833424699"),
     confirming: t("m08d20ade842d"),
   };
-  // The book's real stages, in the order the Manager runs them.
-  const stageOrder = ["story", "art", "layout", "images", "review"] as const;
-  const bookSteps = (activity: (typeof data)["activity"]) => {
-    const current = stageOrder.indexOf(activity as (typeof stageOrder)[number]);
-    if (current < 0) return undefined;
-    return {
-      label: t("m585ee1d48321"),
-      labels: [
-        t("me9e509dcd358"),
-        t("m75df3579c730"),
-        t("ma511909161e1"),
-        t("m1e6245009d67"),
-        t("maff0766a5290"),
-      ],
-      current,
-    };
-  };
+  // The step's drafted line (S9), else the stage's text.
+  const stepText = useStepText();
+  const pauseText = usePauseText();
+  const waitText =
+    restarting !== null
+      ? t("m8b6aa6284222")
+      : (stepText(data.step) ?? waitCopy[data.activity ?? "working"]);
+  // After 20 s without a visible change the line says so (D19).
+  const longWait = useLongWait(
+    `${data.runId}|${waitText}|${data.turns.length}`,
+    waiting,
+  );
+  const longWaitText = t("m5b45d9f952b8");
+  // The book's real stages, in the order the Manager runs them. A review shows
+  // inside its artifact's stage, and the indicator never moves back in a Run (S7).
+  const shownStage = useRef<{ runId: string | null; stage: number } | null>(
+    null,
+  );
+  const activityStage =
+    data.activity === "story" ||
+    data.activity === "art" ||
+    data.activity === "layout" ||
+    data.activity === "images"
+      ? data.activity
+      : null;
+  const stageNow = bookStages.indexOf(
+    (data.step?.stage ?? activityStage) as (typeof bookStages)[number],
+  );
+  const stageShown = forwardStage(shownStage.current, data.runId, stageNow);
+  useEffect(() => {
+    shownStage.current = { runId: data.runId, stage: stageShown };
+  }, [data.runId, stageShown]);
+  const bookSteps =
+    stageShown < 0
+      ? undefined
+      : {
+          label: t("m585ee1d48321"),
+          labels: [
+            t("me9e509dcd358"),
+            t("m75df3579c730"),
+            t("ma511909161e1"),
+            t("m1e6245009d67"),
+          ],
+          current: stageShown,
+        };
 
+  // Takes a conversation read or a woken long poll's copy into the page. `began` is
+  // when its request was sent; an answer to an older request than the one shown is
+  // dropped (null), so the page never steps back.
+  const accept = useCallback(
+    (next: BookletConversation, began: number) => {
+      if (began < shownSentAt.current) return null;
+      shownSentAt.current = began;
+      setOffline(false);
+      stamp.current = next.stamp;
+      setData(next);
+      if (!posting.current && began > pressedAt.current)
+        setRestarting((at) =>
+          at !== null &&
+          (next.step || next.turns.length !== at || !next.working)
+            ? null
+            : at,
+        );
+      // A reply is acknowledged; wait until the Manager's next turn opens.
+      if (next.turns.some((turn) => turn.status === "open") || !next.working)
+        setAwaiting(false);
+      const pending = pendingReply.current;
+      const observed = requestedTurn(next, pending);
+      if (
+        pending &&
+        observed &&
+        ["answered", "stale", "expired"].includes(observed.status)
+      ) {
+        if (
+          observed.reply &&
+          encodeReply(observed.reply) === encodeReply(pending.reply)
+        )
+          clearSubmittedDraft(observed.reply);
+        pendingReply.current = null;
+        setUnconfirmed(false);
+        setRetryAvailable(false);
+      }
+      return next;
+    },
+    [clearSubmittedDraft],
+  );
+
+  // One read at a time; a newer stamp during it repeats the read (#64 R2 item 6).
   const refresh = useCallback(() => {
-    if (refreshing.current) return refreshing.current;
-    const read = api(
-      `/api/booklets/${encodeURIComponent(initial.productionId)}?section=conversation`,
-      bookletConversationSchema,
-    )
-      .then(
-        (next) => {
-          setOffline(false);
-          setData(next);
-          // A reply is acknowledged; wait until the Manager's next turn opens.
-          if (
-            next.turns.some((turn) => turn.status === "open") ||
-            !next.working
+    const wanted = wantRead(reading.current.state);
+    reading.current.state = wanted.state;
+    if (!wanted.start) return reading.current.promise!;
+    const run = (async () => {
+      for (;;) {
+        const began = performance.now();
+        const next = await api(
+          `/api/booklets/${encodeURIComponent(initial.productionId)}?section=conversation`,
+          bookletConversationSchema,
+        )
+          .then(
+            // A newer stamp arrived during this read: its result is stale, and the
+            // repeat below reads again.
+            (value) =>
+              reading.current.state.repeat ? null : accept(value, began),
+            () => {
+              setOffline(true);
+              return null;
+            },
           )
-            setAwaiting(false);
-          const pending = pendingReply.current;
-          const observed = requestedTurn(next, pending);
-          if (
-            pending &&
-            observed &&
-            ["answered", "stale", "expired"].includes(observed.status)
-          ) {
-            if (
-              observed.reply &&
-              encodeReply(observed.reply) === encodeReply(pending.reply)
-            )
-              clearSubmittedDraft(observed.reply);
-            pendingReply.current = null;
-            setUnconfirmed(false);
-            setRetryAvailable(false);
-          }
-          return next;
-        },
-        () => {
-          setOffline(true);
-          return null;
-        },
-      )
-      .finally(() => {
-        refreshing.current = null;
-      });
-    refreshing.current = read;
-    return read;
-  }, [initial.productionId, clearSubmittedDraft]);
+          .catch((error) => {
+            reading.current.state = { inFlight: false, repeat: false };
+            throw error;
+          });
+        const ended = readEnded(reading.current.state);
+        reading.current.state = ended.state;
+        if (!ended.again) return next;
+      }
+    })();
+    reading.current.promise = run;
+    return run;
+  }, [initial.productionId, accept]);
+
+  // A woken long poll carries the conversation. `sentAt` is when the poll was sent,
+  // which is before the server read it. While a read is in flight, or after a read
+  // sent later than the poll was shown, the poll's copy cannot be placed in order:
+  // the page reads again instead.
+  const deliver = useCallback(
+    (next: BookletConversation, sentAt: number) => {
+      if (reading.current.state.inFlight || !accept(next, sentAt))
+        void refresh();
+    },
+    [accept, refresh],
+  );
 
   // The change's text answers the first question of its revision Run, the
   // same authentic reply the person would send.
@@ -285,22 +405,67 @@ export function BookConversation({
     }
   }, [change, data.state, data.working, open]);
 
-  const openId = open?.requestId;
+  const listening =
+    working ||
+    confirming ||
+    unconfirmed ||
+    chargeConfirming ||
+    data.turns.some((turn) => turn.status === "open" || turn.status === "sent");
+  // Changes arrive through a long poll (#64): the page reads the conversation
+  // as soon as its stamp changes. After a failure it polls every 2 s for a
+  // minute, then tries the long poll again.
   useEffect(() => {
-    if (!working && !confirming && !unconfirmed && !openId) return;
-    // A hidden tab skips the reads; coming back catches up at once.
-    const timer = setInterval(() => {
-      if (!document.hidden) void refresh();
-    }, 2000);
-    const onVisible = () => {
-      if (!document.hidden) void refresh();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [working, confirming, unconfirmed, openId, refresh]);
+    if (!listening) return;
+    const stop = new AbortController();
+    let delivery: Delivery = { fallbackUntil: 0 };
+    void (async () => {
+      while (!stop.signal.aborted) {
+        // A hidden tab waits; coming back catches up at once.
+        if (document.hidden) {
+          await visible(stop.signal);
+          if (!stop.signal.aborted) await refresh();
+          continue;
+        }
+        const step = nextDelivery(delivery, Date.now());
+        if (step.kind === "poll") {
+          await sleep(step.delayMs, stop.signal);
+          if (!stop.signal.aborted && !document.hidden) await refresh();
+          continue;
+        }
+        const startedAt = Date.now();
+        const sentAt = performance.now();
+        let outcome: "changed" | "unchanged" | "failed";
+        let carried = false;
+        try {
+          const result = await api(
+            `/api/booklets/${encodeURIComponent(initial.productionId)}?section=changes&after=${encodeURIComponent(stamp.current)}`,
+            bookletChangesSchema,
+            { signal: stop.signal, timeoutMs: 35000 },
+          );
+          outcome = result.stamp === null ? "unchanged" : "changed";
+          // The woken poll returns the conversation: no second request.
+          if (result.conversation) {
+            deliver(result.conversation, sentAt);
+            carried = true;
+          }
+        } catch {
+          if (stop.signal.aborted) return;
+          outcome = "failed";
+        }
+        const next = afterLongPoll(delivery, outcome, startedAt, Date.now());
+        delivery = next.state;
+        // A change whose read failed moves to the 2 s poll, not a retry each second.
+        if (next.refresh && !carried)
+          delivery = afterRead(delivery, !!(await refresh()), Date.now());
+        // Only what is left of the spacing: the read's own time counts toward it.
+        await sleep(
+          next.refresh ? spacingLeft(startedAt, Date.now()) : next.delayMs,
+          stop.signal,
+        );
+      }
+    })();
+    return () => stop.abort();
+  }, [listening, refresh, deliver, initial.productionId]);
 
   // The sticky dock sits in flow at the page end, so the page bottom shows the
   // latest message fully above it.
@@ -357,6 +522,14 @@ export function BookConversation({
         if (completed) setCompletionReady(true);
       });
   }, [data.turns.length, working, count, data.completed, revealing]);
+  // Background round timing (#64): reports once the round's result is on the page.
+  useLayoutEffect(() => {
+    timing.observe({
+      turns: data.turns.length,
+      completed: data.completed,
+      stopped: paused,
+    });
+  }, [timing, data.turns.length, data.completed, paused]);
 
   // A reply sent while offline goes by itself once the connection returns;
   // its per-turn key makes a resend safe if the first one did arrive.
@@ -379,6 +552,8 @@ export function BookConversation({
   }, [offline]);
 
   async function sendReply(turn: Turn, reply: BookletReply) {
+    timing.start("reply", turn.requestId, data.turns.length);
+    setShown({ requestId: turn.requestId, reply });
     setSending(true);
     try {
       const result = await api(
@@ -413,6 +588,8 @@ export function BookConversation({
     } catch (error) {
       const code = error instanceof ApiError ? error.code : "";
       if (code === "BOOKLET_CONFLICT" || code === "DECISION_UNAVAILABLE") {
+        timing.cancel();
+        setShown(null);
         await refresh();
         return "changed" as const;
       }
@@ -424,8 +601,11 @@ export function BookConversation({
           "BOOKLET_REPLY_INVALID",
           "RATE_LIMITED",
         ].includes(code)
-      )
+      ) {
+        timing.cancel();
+        setShown(null);
         return "failed" as const;
+      }
       pendingReply.current = { turn, reply };
       setUnconfirmed(true);
       setRetryAvailable(false);
@@ -438,6 +618,7 @@ export function BookConversation({
   // After expiry the typed text restarts the agent, which reads it as the
   // answer (one key per expired question, reused on retry).
   async function sendLate(turn: Turn, text: string) {
+    timing.start("continue", `${turn.requestId}:late`, data.turns.length);
     setSending(true);
     try {
       await api(
@@ -459,12 +640,53 @@ export function BookConversation({
       await refresh();
       return null;
     } catch (error) {
+      timing.cancel();
       await refresh();
       return error instanceof ApiError && error.code === "BOOKLET_CONFLICT"
         ? ("changed" as const)
         : ("failed" as const);
     } finally {
       setSending(false);
+    }
+  }
+  // Continue after a pause, with a new key per press as Book details does: a
+  // Run that follows a Continue can keep its logical ID, so a key per Run could
+  // replay the earlier Continue. The button is disabled while one is in flight.
+  // Book details shows why a refused Continue cannot go on.
+  async function continueBook() {
+    // On a finished book Continue only retries the charge (#64, question a):
+    // no step starts, so no round is timed and nothing starts again.
+    const chargeOnly = data.state === "completed";
+    if (!chargeOnly) {
+      timing.start("continue", `${data.runId}:continue`, data.turns.length);
+      setRestarting(data.turns.length);
+    }
+    setContinuing(true);
+    posting.current = true;
+    pressedAt.current = performance.now();
+    try {
+      await api(
+        `/api/booklets/${encodeURIComponent(data.productionId)}`,
+        bookletRunReferenceSchema,
+        {
+          method: "POST",
+          timeoutMs: 60000,
+          body: { action: "continue", key: crypto.randomUUID() },
+        },
+      );
+      if (!chargeOnly) {
+        pinned.current = true;
+        setAwaiting(true);
+      }
+    } catch {
+      if (!chargeOnly) timing.cancel();
+      setRestarting(null);
+      setDetailsFocus(null);
+      setDetailsOpen(true);
+    } finally {
+      posting.current = false;
+      await refresh();
+      setContinuing(false);
     }
   }
   async function checkPending() {
@@ -528,6 +750,7 @@ export function BookConversation({
             >
               <TurnParts
                 productionId={data.productionId}
+                canvas={data.canvas}
                 turn={turn.turn}
                 lang={data.language}
                 simulatedParts={data.simulatedParts}
@@ -538,11 +761,22 @@ export function BookConversation({
                 }
               />
             </AgentMessage>
-            {turn.reply && (
-              <UserMessage author={t("m08b041935798")}>
-                <ReplyText turn={turn.turn} reply={turn.reply} />
-              </UserMessage>
-            )}
+            {(() => {
+              // The owner's own message shows at once, before the server has it.
+              const reply =
+                turn.reply ??
+                (shown?.requestId === turn.requestId &&
+                ["open", "sent", "confirming"].includes(turn.status)
+                  ? shown.reply
+                  : null);
+              return (
+                reply && (
+                  <UserMessage author={t("m08b041935798")}>
+                    <ReplyText turn={turn.turn} reply={reply} />
+                  </UserMessage>
+                )
+              );
+            })()}
           </li>
         ))}
         {waiting && (
@@ -553,7 +787,7 @@ export function BookConversation({
           <li>
             <AgentMessage name={agentName} working>
               <WaitRow
-                steps={bookSteps(data.activity)}
+                steps={bookSteps}
                 artwork={
                   data.activity === "art" ||
                   data.activity === "layout" ||
@@ -562,7 +796,12 @@ export function BookConversation({
                     : undefined
                 }
               >
-                {waitCopy[data.activity ?? "working"]}
+                {waitText}
+                {longWait && (
+                  <span className="mt-1 block text-caption font-normal text-muted-foreground">
+                    {longWaitText}
+                  </span>
+                )}
               </WaitRow>
             </AgentMessage>
           </li>
@@ -630,7 +869,9 @@ export function BookConversation({
       </ol>
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {waiting
-          ? waitCopy[data.activity ?? "working"]
+          ? longWait
+            ? `${waitText} ${longWaitText}`
+            : waitText
           : revealTurn && !revealing
             ? spoken
             : ""}
@@ -638,6 +879,8 @@ export function BookConversation({
 
       {(offline ||
         reconnected ||
+        chargeFailed ||
+        chargeConfirming ||
         confirming ||
         last?.status === "stale" ||
         paused) && (
@@ -649,6 +892,34 @@ export function BookConversation({
             />
           ) : reconnected && !paused ? (
             <Notice tone="success" title={t("m47bfa636e9a3")} />
+          ) : chargeFailed ? (
+            <Notice tone="error" title={t("m73a6872c7f5e")}>
+              {(data.state === "in-progress" || data.state === "completed") && (
+                // The message says to press Continue (S8); on a finished
+                // book it retries the charge only.
+                <Button
+                  type="button"
+                  className="me-2 mt-2 min-h-11"
+                  disabled={continuing}
+                  aria-busy={continuing}
+                  onClick={() => void continueBook()}
+                >
+                  {t("m31fbef162594")}
+                </Button>
+              )}
+              <Button
+                asChild
+                variant="outline"
+                className="mt-2 min-h-11 text-foreground! no-underline!"
+              >
+                <Link href="/books" onNavigate={guarded("/books")}>
+                  <Library aria-hidden="true" />
+                  {t("m1ad84286274b")}
+                </Link>
+              </Button>
+            </Notice>
+          ) : chargeConfirming ? (
+            <Notice tone="info" title={t("m04909618e7e3")} />
           ) : confirming ? (
             <Notice tone="warning" title={t("m08d20ade842d")}>
               {t("m8d854a95e855")}
@@ -667,13 +938,40 @@ export function BookConversation({
             // Expired or stopped: say so plainly and offer the way out.
             <Notice
               tone={expired ? "warning" : "info"}
-              title={expired ? t("m28220663726d") : t("md49bc7868bc1")}
+              title={
+                expired
+                  ? t("m28220663726d")
+                  : data.state === "in-progress"
+                    ? pauseText(data.pause ?? "general")
+                    : t("md49bc7868bc1")
+              }
             >
               {expired && (
                 // The alert balances short text on phones, which breaks this
                 // one sentence oddly; wrap it like the wider layouts do.
                 <p className="text-pretty">{t("m1a313d9b59e5")}</p>
               )}
+              {!expired && data.state === "in-progress" && data.pauseReason && (
+                // The Manager's own words when it paused on purpose: model
+                // text in the book's language, shown as data.
+                <p className="text-pretty" dir="auto">
+                  {data.pauseReason}
+                </p>
+              )}
+              {!expired &&
+                data.state === "in-progress" &&
+                continuable.includes(data.pause ?? "general") && (
+                  // The message's one next action (S8).
+                  <Button
+                    type="button"
+                    className="me-2 mt-2 min-h-11"
+                    disabled={continuing}
+                    aria-busy={continuing}
+                    onClick={() => void continueBook()}
+                  >
+                    {t("m31fbef162594")}
+                  </Button>
+                )}
               <Button
                 asChild
                 variant="outline"
@@ -728,24 +1026,31 @@ export function BookConversation({
             />
           </div>
         )}
-        {data.completed && !open && !working && !confirming && (
-          <BookChangeDock
-            productionId={data.productionId}
-            draft={draft}
-            setDraft={setDraft}
-            onStarted={(text) => {
-              heldChange.current = {
-                text,
-                known: new Set(data.turns.map((turn) => turn.requestId)),
-              };
-              setReopenReader(false);
-              setChange("started");
-              pinned.current = true;
-              setAwaiting(true);
-              void refresh();
-            }}
-          />
-        )}
+        {/* A charge that could not be made replaces the result (S8): no change
+            starts from it. */}
+        {data.completed &&
+          !open &&
+          !working &&
+          !confirming &&
+          !chargeConfirming &&
+          !chargeFailed && (
+            <BookChangeDock
+              productionId={data.productionId}
+              draft={draft}
+              setDraft={setDraft}
+              onStarted={(text) => {
+                heldChange.current = {
+                  text,
+                  known: new Set(data.turns.map((turn) => turn.requestId)),
+                };
+                setReopenReader(false);
+                setChange("started");
+                pinned.current = true;
+                setAwaiting(true);
+                void refresh();
+              }}
+            />
+          )}
         {(!data.completed || open || working || confirming) &&
           (!paused || expired) && (
             <ReplyDock
@@ -753,8 +1058,9 @@ export function BookConversation({
               productionId={data.productionId}
               simulatedParts={data.simulatedParts}
               language={data.language}
-              turn={revealing ? null : open}
-              working={working || revealing || confirming}
+              // The reply box stays usable while the new turn's text is revealed.
+              turn={open}
+              working={working || confirming}
               sending={sending}
               unconfirmed={unconfirmed}
               draft={draft}
@@ -772,6 +1078,33 @@ export function BookConversation({
   );
 }
 
+function sleep(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
+/** Resolves when the tab is visible again, or on abort. */
+function visible(signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      if (document.hidden && !signal.aborted) return;
+      document.removeEventListener("visibilitychange", done);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    document.addEventListener("visibilitychange", done);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
 function requestedTurn(
   data: BookletConversation,
   pending: PendingReply | null,
@@ -780,6 +1113,9 @@ function requestedTurn(
     ? data.turns.find((turn) => turn.requestId === pending.turn.requestId)
     : undefined;
 }
+
+/** The dock's controls a keyboard user can land on. */
+const dockControls = "button:not(:disabled), textarea:not(:disabled)";
 
 // One key per turn reply, reused on retry so a lost response never duplicates.
 const replyKeys = new Map<string, string>();
@@ -833,7 +1169,29 @@ function ReplyDock({
   );
   const [attempt, setAttempt] = useState<BookletReply | null>(null);
   const [focused, setFocused] = useState(false);
-  const interaction = turn ? interactionOf(turn.turn) : null;
+  // Questions asked together show one after another; the answers stay here,
+  // with Back, until the last one is sent as one reply. Leaving sends nothing,
+  // so it asks first while any answer is unsent (#64, question f); the typed
+  // text has the page's own guard.
+  const asks = turn ? turnQuestions(turn.turn) : [];
+  const batched = asks.length > 1;
+  const [step, setStep] = useState(0);
+  const [answered, setAnswered] = useState<
+    { choices: string[]; text: string }[]
+  >([]);
+  useLeaveGuard({
+    dirty:
+      batched &&
+      !working &&
+      !sending &&
+      (choices.length > 0 ||
+        answered.some((a) => a.choices.length > 0 || !!a.text.trim())),
+  });
+  const interaction = turn
+    ? batched
+      ? asks[step]
+      : interactionOf(turn.turn)
+    : null;
   const approval = interaction?.type === "approval" ? interaction : null;
   const multiple =
     interaction?.type === "question" && interaction.kind === "multiple";
@@ -860,11 +1218,25 @@ function ReplyDock({
     if (active && active !== document.body) return;
     field.current
       ?.closest("[data-slot=conversation-dock]")
-      ?.querySelector<HTMLElement>(
-        "button:not(:disabled), textarea:not(:disabled)",
-      )
+      ?.querySelector<HTMLElement>(dockControls)
       ?.focus();
   }, [answerable, refocusRef]);
+  // A step of questions asked together: Back leaves on the first one and Send
+  // turns off, so focus moves to the new question's first control (#64).
+  const stepped = useRef(false);
+  useEffect(() => {
+    if (!stepped.current) return;
+    stepped.current = false;
+    const controls = [
+      ...(field.current
+        ?.closest("[data-slot=conversation-dock]")
+        ?.querySelectorAll<HTMLElement>(dockControls) ?? []),
+    ];
+    (
+      controls.find((control) => !control.closest("[data-stepper]")) ??
+      controls[0]
+    )?.focus();
+  }, [step]);
 
   async function submit(reply: BookletReply) {
     if (!turn || !answerable) return;
@@ -909,8 +1281,48 @@ function ReplyDock({
         });
       return;
     }
-    if (text || choices.length)
-      void submit({ version: 1, kind: "answer", choices, text });
+    if (!text && !choices.length) return;
+    if (batched) {
+      const current = { choices, text };
+      const unfit = answerProblem(asks[step], {
+        version: 1,
+        kind: "answer",
+        ...current,
+      });
+      if (unfit) return setProblem(unfit);
+      setProblem(null);
+      const kept = [
+        ...answered.slice(0, step),
+        current,
+        ...answered.slice(step + 1),
+      ];
+      if (step < asks.length - 1) return goTo(step + 1, kept);
+      setAnswered(kept);
+      void submit({
+        version: 1,
+        kind: "answers",
+        items: asks.map((ask, i) => ({
+          partId: ask.id!,
+          reply: { version: 1, kind: "answer", ...kept[i] },
+        })),
+      });
+      return;
+    }
+    void submit({ version: 1, kind: "answer", choices, text });
+  }
+  function goTo(next: number, kept: { choices: string[]; text: string }[]) {
+    stepped.current = true;
+    setAnswered(kept);
+    setStep(next);
+    setChoices(kept[next]?.choices ?? []);
+    setDraft(kept[next]?.text ?? "");
+    setProblem(null);
+  }
+  function back() {
+    if (step === 0) return;
+    const kept = [...answered];
+    kept[step] = { choices, text: draftText.trim() };
+    goTo(step - 1, kept);
   }
   function updateDraft(value: string) {
     if (!approval) return setDraft(value);
@@ -933,6 +1345,9 @@ function ReplyDock({
     "type-answer": t("ma9c0a994cdc4"),
     "choose-one": t("m336bcb612c43"),
     "choose-some": t("m9e271cb8532b"),
+    // Each question shows on its own, so this reads as the same request.
+    "answer-each": t("mb6d8d9d82129"),
+    "too-long": t("m89296734ec0c"),
     failed: t("m256c277e5562"),
     changed: t("mad9d3e727b8e"),
     unknown: t("m92ef50192b46"),
@@ -945,6 +1360,37 @@ function ReplyDock({
 
   return (
     <ConversationDock>
+      {batched && (
+        <div
+          data-stepper=""
+          className="flex min-h-(--control-touch-sm) items-center justify-between gap-2"
+        >
+          <p className="text-caption text-muted-foreground">
+            {t("mc2ac24c71401", {
+              current: String(step + 1),
+              total: String(asks.length),
+            })}
+          </p>
+          {/* Screen readers hear the place and the question it moved to. */}
+          <p className="sr-only" aria-live="polite" aria-atomic="true">
+            {`${t("mc2ac24c71401", {
+              current: String(step + 1),
+              total: String(asks.length),
+            })} ${interaction && "prompt" in interaction ? interaction.prompt : ""}`}
+          </p>
+          {step > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={!answerable}
+              onClick={back}
+            >
+              {t("m76900f1bfd16")}
+            </Button>
+          )}
+        </div>
+      )}
       {interaction && interaction.type !== "approval" && (
         <ChoiceGroup
           legendId="book-question"

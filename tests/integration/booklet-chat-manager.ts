@@ -20,7 +20,13 @@ import {
 import { renderPlaceholder } from "../../src/lib/server/booklets/placeholder";
 import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
 import { bookletRepositoryV2 } from "../../src/lib/server/booklets/repository-v2";
-import { persistAiEvent, type AiJob } from "../../src/lib/server/ai/jobs";
+import {
+  decisionId,
+  persistAiEvent,
+  type AiJob,
+} from "../../src/lib/server/ai/jobs";
+import { signalBooklet } from "../../src/lib/server/booklets/signals";
+import { submitHeldReply } from "../../src/lib/server/booklets/held-replies";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import type {
   ProductionV2,
@@ -45,6 +51,8 @@ const illustratedDemo = process.env.UNITALE_DEMO_STORYBOOK === "1";
 // UNITALE_FAKE_REPLY=short|long: trim replies to one sentence or add a paragraph.
 const pace = Math.max(0, Number(process.env.UNITALE_FAKE_PACE_MS) || 0);
 const replyLength = process.env.UNITALE_FAKE_REPLY;
+// Asks audience, age and themes in one turn, answered with the stepper (#64).
+const batched = process.env.UNITALE_CHAT_BATCHED === "1";
 const stages = [
   "story-planner",
   "art-director",
@@ -81,6 +89,14 @@ async function main() {
   if (names.length !== 1) throw new Error("Expected one fixture database.");
   const db = client.db(names[0]);
   console.log("Scripted local Manager watching " + names[0]);
+  // The in-process worker wakes on a new job at once (#64, 2a) and the fake
+  // provider ends it within milliseconds, so wake on each insert too and take
+  // the attempt over before it does.
+  let wake = () => {};
+  db.collection("aiJobs")
+    .watch([{ $match: { operationType: "insert" } }])
+    .on("change", () => wake())
+    .on("error", (error) => console.error(error));
   for (;;) {
     try {
       if (illustratedDemo) {
@@ -99,7 +115,10 @@ async function main() {
     } catch (error) {
       console.error(error);
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await new Promise<void>((resolve) => {
+      wake = resolve;
+      setTimeout(resolve, 250);
+    });
   }
 }
 
@@ -234,6 +253,7 @@ async function tick(db: Db, selected?: AiJob) {
           },
         },
       );
+      await signalBooklet(db, productionId);
       console.log(`Question expired; ended ${productionId.slice(0, 12)}`);
       return;
     }
@@ -265,6 +285,8 @@ async function tick(db: Db, selected?: AiJob) {
   const write = async <T extends { version: number }>(effect: Promise<T>) => {
     const result = await effect;
     p = await repo.getProduction(productionId);
+    // As the booklet MCP tools do, so the page's long poll wakes (#64).
+    await signalBooklet(db, productionId);
     return result;
   };
   const answer = (r: BookletReply | null, labels: Record<string, string>) =>
@@ -302,6 +324,15 @@ async function tick(db: Db, selected?: AiJob) {
     curious: copy("Curiosity", "الفضول"),
     friends: copy("Friendship", "الصداقة"),
   };
+  // The batched turn's answers: audience and age now, themes as today's reply.
+  if (state.step === "audience" && reply?.kind === "answers") {
+    const [a, g, t] = reply.items.map((item) => item.reply);
+    state.answers.audience = answer(a, audience);
+    state.answers.age = answer(g, ages);
+    state.step = "themes";
+    next = state.step;
+    reply = t;
+  }
   if (state.step === "revision" && reply?.kind === "answer" && reply.text) {
     // R06 page edit: the owner's note applies only to the pages this
     // revision paid for, under the locked story, style and references (no
@@ -353,7 +384,7 @@ async function tick(db: Db, selected?: AiJob) {
         },
       ],
     };
-  } else if (state.step === "audience" && !reply) {
+  } else if (state.step === "audience" && !batched && !reply) {
     turn = {
       version: 1,
       parts: [
@@ -372,6 +403,49 @@ async function tick(db: Db, selected?: AiJob) {
             id,
             label,
           })),
+        },
+      ],
+    };
+  } else if (state.step === "audience" && batched && !reply) {
+    turn = {
+      version: 1,
+      parts: [
+        {
+          type: "prose",
+          text: copy(
+            "What a lovely idea! Three quick questions first.",
+            "فكرة جميلة! ثلاثة أسئلة سريعة أولاً.",
+          ),
+        },
+        {
+          type: "question",
+          id: "audience",
+          kind: "single",
+          prompt: copy("Who is this book for?", "لمن هذا الكتاب؟"),
+          freeText: true,
+          options: Object.entries(audience).map(([id, label]) => ({
+            id,
+            label,
+          })),
+        },
+        {
+          type: "question",
+          id: "age",
+          kind: "single",
+          prompt: copy("How old are they?", "كم عمر الطفل؟"),
+          freeText: true,
+          options: Object.entries(ages).map(([id, label]) => ({ id, label })),
+        },
+        {
+          type: "question",
+          id: "themes",
+          kind: "multiple",
+          prompt: copy(
+            "What should the story celebrate?",
+            "ما القيم التي تحتفي بها القصة؟",
+          ),
+          freeText: true,
+          options: Object.entries(themes).map(([id, label]) => ({ id, label })),
         },
       ],
     };
@@ -552,6 +626,9 @@ async function tick(db: Db, selected?: AiJob) {
           status: "dispatching",
           updatedAt: now,
         },
+        // The fields the book page's step line reads from a real work row
+        // (#64, checkpoint 7); without them the conversation read fails.
+        $setOnInsert: { operation: "generate", targetIds: [] },
       },
       { upsert: true },
     );
@@ -562,6 +639,8 @@ async function tick(db: Db, selected?: AiJob) {
       { _id: productionId },
       { $set: { step: "production", requestId: null, producingSince: now } },
     );
+    // As the worker does after a work row changes (#64).
+    await signalBooklet(db, productionId);
     return;
   } else if (
     state.step === "production" ||
@@ -581,6 +660,7 @@ async function tick(db: Db, selected?: AiJob) {
           $set: { service: stages[Math.floor(elapsed / pace)], updatedAt: now },
         },
       );
+      await signalBooklet(db, productionId);
       return;
     }
     if (pace === 0 && elapsed < 4000) return;
@@ -661,6 +741,7 @@ async function tick(db: Db, selected?: AiJob) {
   } else {
     await deliverLocalBook(db, p, current);
     await states.updateOne({ _id: productionId }, { $set: { step: "done" } });
+    await signalBooklet(db, productionId);
     return;
   }
 
@@ -727,6 +808,13 @@ async function tick(db: Db, selected?: AiJob) {
       },
     },
   );
+  // As the worker does after storing a form: a reply sent before the row
+  // existed is submitted now (#64).
+  const asking = (await db.collection<AiJob>("aiJobs").findOne({
+    _id: current._id,
+  }))!;
+  await submitHeldReply(db, asking, decisionId(asking._id, "human", token));
+  await signalBooklet(db, productionId);
   await states.updateOne(
     { _id: productionId },
     {
@@ -826,7 +914,8 @@ async function localAsset(
   alternate = false,
 ): Promise<LocalAsset> {
   const pageNumber = Number(key.match(/local-page-(\d+)/)?.[1] ?? 0);
-  const filename = pageNumber ? `page-${Math.min(pageNumber, 4)}` : "cover";
+  // The demo has four page pictures; larger books (#126) cycle through them.
+  const filename = pageNumber ? `page-${((pageNumber - 1) % 4) + 1}` : "cover";
   const width = illustratedDemo ? 1024 : p.creativeConfigSnapshot.canvas.width;
   const height = illustratedDemo
     ? 1536

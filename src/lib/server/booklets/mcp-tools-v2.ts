@@ -30,16 +30,38 @@ import { parseDifyConfig } from "../../config/dify";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readBookletSuiteV2 } from "./suite-v2";
 import { retainEvidence } from "../execution/measurements";
-import { bookletNativeCostsV2, bookletWorkUsageV2, bookletRunBoundsV2 } from "./usage-v2";
+import {
+  bookletNativeCostsV2,
+  bookletWorkUsageV2,
+  bookletRunBoundsV2,
+  bookletRunJobsV2,
+  bookletUsageFromCountersV2,
+} from "./usage-v2";
 import {
   bookletContentV2Schema,
   bookletSourceV2Schema,
   bookletAssessmentV2Schema,
 } from "../../../project/booklets/contracts-v2";
-import { assetIdentitySchema, defaultMaxManagerTurns } from "../../../project/booklets/contracts";
+import {
+  assetIdentitySchema,
+  defaultMaxManagerTurns,
+} from "../../../project/booklets/contracts";
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
+import {
+  exchangeInserted,
+  exchangeRead,
+  exchangeSession,
+  inExchangeCall,
+  readImmutable,
+} from "./session-db";
+import {
+  asksTwoChecks,
+  bookletExchangeToolV2,
+  twoChecksRefusal,
+  type BookletEffectsV2,
+} from "./exchange-v2";
 
 const count = z.number().int().nonnegative().safe();
 const input = z.strictObject({
@@ -47,7 +69,7 @@ const input = z.strictObject({
   request: z.string().max(1024 * 1024),
 });
 const output = z.strictObject({ result: z.json() });
-type Scope = {
+export type Scope = {
   db: Db;
   job: AiJob;
   production: ProductionV2;
@@ -55,19 +77,27 @@ type Scope = {
   signal: AbortSignal;
   secret: string;
   phase: NonNullable<ToolContext["phase"]>;
+  note: NonNullable<ToolContext["note"]>;
+  /** The exchange reads the facts' independent sections in parallel (#64, commitment 5). */
+  parallel?: boolean;
+  /** Before an exchange's transaction: store the original, leaving the fence to the exchange. */
+  retainOnly?: boolean;
 };
 
 /** Argument paths and fixed messages of a refused shape, never values. */
 function issuePaths(error: z.ZodError) {
   return error.issues
     .slice(0, 4)
-    .map((issue) => (issue.path.length ? issue.path.join(".") + ": " : "") + issue.message)
+    .map(
+      (issue) =>
+        (issue.path.length ? issue.path.join(".") + ": " : "") + issue.message,
+    )
     .join("; ")
     .slice(0, 240);
 }
 
 /** One context work row. A failed row carries the bounded reason it produced no result. */
-function workFact(row: WorkV2 & { resultAvailable: boolean }) {
+export function workFact(row: WorkV2 & { resultAvailable: boolean }) {
   return {
     callId: row.callId,
     requestHash: row.requestHash,
@@ -86,8 +116,12 @@ function workFact(row: WorkV2 & { resultAvailable: boolean }) {
     ...(row.failureReason ? { failureReason: row.failureReason } : {}),
     document: { kind: "work", id: row.callId },
     preflight: null as null | {
-      mode: string; targetHash: string; disposition: string; complete: boolean;
-      policyBinding: string; reviewerBinding: string;
+      mode: string;
+      targetHash: string;
+      disposition: string;
+      complete: boolean;
+      policyBinding: string;
+      reviewerBinding: string;
     },
   };
 }
@@ -107,51 +141,93 @@ export function createBookletMcpToolsV2(
     // repeated its Firebase account check on every call (#64). The job and account
     // access are still re-read inside the transaction below.
     const authorized =
-      context.ownedRun ?? (await authorizedRun(db, secret, context.clientId, name));
+      context.ownedRun ??
+      (await authorizedRun(db, secret, context.clientId, name));
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     const c = bookletContext(db, actor);
-    return c.transaction(async (session) => {
-      // Re-read the native parent and prepaid binding with the owned production.
-      const job = await db.collection<AiJob>("aiJobs").findOne(
-        {
-          _id: authorized._id,
-          uid: actor.uid,
-          cancelRequested: false,
-          status: { $in: [...liveManagerStatuses] },
-          "run.target.adapter": "booklet",
-          "run.target.version": "2",
-        },
-        { session },
-      );
-      if (
-        !job ||
-        !isLiveManagerJob(job) ||
-        !job.run?.target ||
-        job.run.answerer
-      )
-        throw bookletMissing();
-      const production = await c.owned(job.run.target.id, session, 2);
-      const order = await c.entitled(production, session);
-      const flow = await db.collection("consumptionWorkflows").findOne(
-        {
-          _id: order.activeWorkflow as never,
-          uid: actor.uid,
-          orderId: production.orderId,
-          state: "active",
-          jobId: job._id,
-        },
-        { session },
-      );
-      if (
-        !flow ||
-        job.consumption?.orderId !== production.orderId ||
-        job.consumption.workflowId !== order.activeWorkflow
-      )
-        throw bookletMissing();
-      context.signal.throwIfAborted();
-      return { db, job, production, actor, signal: context.signal, secret,
-        phase: context.phase ?? (() => undefined) };
-    }).finally(() => context.phase?.("scope", performance.now() - started));
+    return c
+      .transaction(async (session) => {
+        // The reads alone; "scope" minus "scopeRead" is the transaction's setup (#64).
+        const readStarted = performance.now();
+        try {
+          return await readScope(db, authorized, secret, context, session);
+        } finally {
+          context.phase?.("scopeRead", performance.now() - readStarted);
+        }
+      })
+      .finally(() => context.phase?.("scope", performance.now() - started));
+  }
+  /** The Run, its production, entitlement and workflow, read on `session`. */
+  async function readScope(
+    db: Db,
+    authorized: AiJob,
+    secret: string,
+    context: ToolContext,
+    session: import("mongodb").ClientSession,
+  ): Promise<Scope> {
+    const actor = { uid: authorized.uid, authTime: authorized.authTime };
+    const c = bookletContext(db, actor);
+    // Re-read the native parent and prepaid binding with the owned production. The
+    // exchange checks the job the handler has just read instead (#64 R2, item 3a): a
+    // cancellation sets the production's stop flag, which the exchange reads (D23), and
+    // a job that ends otherwise is caught by the dispatch check's own job read.
+    const job = exchangeSession(db)
+      ? !authorized.cancelRequested &&
+        (liveManagerStatuses as readonly string[]).includes(
+          authorized.status,
+        ) &&
+        authorized.run?.target?.adapter === "booklet" &&
+        authorized.run.target.version === "2"
+        ? authorized
+        : null
+      : await db.collection<AiJob>("aiJobs").findOne(
+          {
+            _id: authorized._id,
+            uid: actor.uid,
+            cancelRequested: false,
+            status: { $in: [...liveManagerStatuses] },
+            "run.target.adapter": "booklet",
+            "run.target.version": "2",
+          },
+          { session },
+        );
+    if (!job || !isLiveManagerJob(job) || !job.run?.target || job.run.answerer)
+      throw bookletMissing();
+    const production = await c.owned(job.run.target.id, session, 2);
+    const order = await c.entitled(production, session);
+    const flowFilter = {
+      _id: order.activeWorkflow as never,
+      uid: actor.uid,
+      orderId: production.orderId,
+      state: "active",
+      jobId: job._id,
+    };
+    // Same key as the dispatch check (repository-v2), so the exchange reads it once.
+    const flow = await exchangeRead(
+      db,
+      "consumptionWorkflows",
+      JSON.stringify(flowFilter),
+      () =>
+        db.collection("consumptionWorkflows").findOne(flowFilter, { session }),
+    );
+    if (
+      !flow ||
+      job.consumption?.orderId !== production.orderId ||
+      job.consumption.workflowId !== order.activeWorkflow
+    )
+      throw bookletMissing();
+    context.signal.throwIfAborted();
+    context.note?.({ productionId: production._id });
+    return {
+      db,
+      job,
+      production,
+      actor,
+      signal: context.signal,
+      secret,
+      phase: context.phase ?? (() => undefined),
+      note: context.note ?? (() => undefined),
+    };
   }
   async function mutation(
     s: Scope,
@@ -160,6 +236,14 @@ export function createBookletMcpToolsV2(
     fence: number,
   ) {
     const key = fingerprint([s.job._id, operation, request]);
+    // In an exchange the exchange's own receipt and fence cover every action (#64).
+    if (exchangeSession(s.db))
+      return {
+        key,
+        holderId: s.job._id,
+        fence: s.production.fenceCounter,
+        expectedVersion: s.production.version,
+      };
     const prior = await s.db
       .collection<{
         _id: string;
@@ -183,6 +267,7 @@ export function createBookletMcpToolsV2(
         : s.production.version,
     };
   }
+  const effects: BookletEffectsV2 = {};
   function tool(
     name: string,
     description: string,
@@ -190,6 +275,7 @@ export function createBookletMcpToolsV2(
     write = true,
   ): RegisteredTool {
     const fullName = `booklet_${name}_v2`;
+    effects[name] = effect;
     return {
       name: fullName,
       description,
@@ -231,7 +317,9 @@ export function createBookletMcpToolsV2(
           .parse(raw);
         if (brief) {
           const pendingCall = z
-            .object({ pending: z.object({ callId: id, action: z.string().optional() }) })
+            .object({
+              pending: z.object({ callId: id, action: z.string().optional() }),
+            })
             .safeParse(s.production.checkpoint);
           const read = () =>
             pendingCall.success
@@ -305,7 +393,12 @@ export function createBookletMcpToolsV2(
             fence: s.production.fenceCounter,
             brief: true,
             work: row
-              ? [workFact({ ...row, resultAvailable: row.resultPayload !== undefined })]
+              ? [
+                  workFact({
+                    ...row,
+                    resultAvailable: row.resultPayload !== undefined,
+                  }),
+                ]
               : [],
           };
         }
@@ -317,9 +410,55 @@ export function createBookletMcpToolsV2(
           s.phase(name, now - lapStarted);
           lapStarted = now;
         };
-        const binding = await readBookletSuiteV2(s.db, s.production, s.job, (ms) =>
-          s.phase("suiteRead", ms));
-        const aiModes = await readAiModes(s.db);
+        // The costs and the bounds count the same Runs, read once for both (#64).
+        let ownedJobs: ReturnType<typeof bookletRunJobsV2> | undefined;
+        const jobs = () => {
+          if (!ownedJobs) {
+            ownedJobs = bookletRunJobsV2(s.db, s.production);
+            // Each reader awaits it; a failed read fails the reader, not the process.
+            ownedJobs.catch(() => undefined);
+          }
+          return ownedJobs;
+        };
+        // D21 (#64 R3): an exchange reads its costs and bounds from the production's
+        // counters, not from the usage records; a production without them aggregates as
+        // before. The work counts stay one exact read, because the reply shows open work
+        // that the worker and the chain finish outside the production's write.
+        const counted = inExchangeCall(s.db)
+          ? bookletUsageFromCountersV2(s.production)
+          : null;
+        // Started together for the exchange; awaited where the sequential reads were.
+        const ahead = s.parallel
+          ? {
+              binding: readBookletSuiteV2(s.db, s.production, s.job),
+              aiModes: readAiModes(s.db),
+              usage: bookletWorkUsageV2(s.db, s.production),
+              ...(counted
+                ? {}
+                : {
+                    costs: bookletNativeCostsV2(
+                      s.db,
+                      s.production,
+                      undefined,
+                      jobs(),
+                    ),
+                    bounds: bookletRunBoundsV2(
+                      s.db,
+                      s.production,
+                      undefined,
+                      undefined,
+                      jobs(),
+                    ),
+                  }),
+            }
+          : null;
+        for (const pending of Object.values(ahead ?? {}))
+          (pending as Promise<unknown>).catch(() => undefined);
+        const binding = await (ahead?.binding ??
+          readBookletSuiteV2(s.db, s.production, s.job, (ms) =>
+            s.phase("suiteRead", ms),
+          ));
+        const aiModes = await (ahead?.aiModes ?? readAiModes(s.db));
         lap("suite");
         const owned = { ownerId: s.actor.uid, productionId: s.production._id };
         const currentIds = s.production.subjects.flatMap((subject) =>
@@ -328,43 +467,49 @@ export function createBookletMcpToolsV2(
           ),
         );
         const [revisions, work, assessments] = await Promise.all([
-          s.db
-            .collection("bookletRevisions")
-            .find(
-              { ...owned, _id: { $in: currentIds as never[] } },
-              {
-                projection: { _id: 1, artifactId: 1, contentHash: 1 },
-              },
-            )
-            .sort({ _id: 1 })
-            .limit(17)
-            .toArray(),
+          // No artifact has a revision yet: nothing to read (#64 R2, item 3a).
+          currentIds.length === 0
+            ? []
+            : s.db
+                .collection("bookletRevisions")
+                .find(
+                  { ...owned, _id: { $in: currentIds as never[] } },
+                  {
+                    projection: { _id: 1, artifactId: 1, contentHash: 1 },
+                  },
+                )
+                .sort({ _id: 1 })
+                .limit(17)
+                .toArray(),
           s.db
             .collection<WorkV2 & { resultAvailable: boolean }>("bookletWork")
             // The Manager's own reasoning rows would crowd specialist work out of
             // these bounded facts (#64: staging run 68a9db9e showed only them).
-            .find({ ...owned, service: { $ne: "manager" } }, {
-              projection: {
-                _id: 0,
-                callId: 1,
-                requestHash: 1,
-                service: 1,
-                operation: 1,
-                status: 1,
-                category: 1,
-                retryable: 1,
-                retryOrdinal: 1,
-                retryNotBefore: 1,
-                retryAuthorization: 1,
-                correction: 1,
-                correctionRootId: 1,
-                failureReason: 1,
-                resultObservation: 1,
-                resultAvailable: {
-                  $ne: [{ $type: "$resultPayload" }, "missing"],
+            .find(
+              { ...owned, service: { $ne: "manager" } },
+              {
+                projection: {
+                  _id: 0,
+                  callId: 1,
+                  requestHash: 1,
+                  service: 1,
+                  operation: 1,
+                  status: 1,
+                  category: 1,
+                  retryable: 1,
+                  retryOrdinal: 1,
+                  retryNotBefore: 1,
+                  retryAuthorization: 1,
+                  correction: 1,
+                  correctionRootId: 1,
+                  failureReason: 1,
+                  resultObservation: 1,
+                  resultAvailable: {
+                    $ne: [{ $type: "$resultPayload" }, "missing"],
+                  },
                 },
               },
-            })
+            )
             .sort({ createdAt: -1, _id: -1 })
             .limit(17)
             .toArray(),
@@ -474,27 +619,67 @@ export function createBookletMcpToolsV2(
         // The recent assessment preview is navigation, not all prior evidence.
         // Resolve the exact preflight needed by each registered Generate action.
         for (const fact of workFacts) {
-          if (fact.status !== "registered" || fact.service !== "image-executor" || fact.operation !== "generate") continue;
-          const selected = await s.db.collection<WorkV2>("bookletWork").findOne({ ...owned, callId: fact.callId });
-          const prepared = z.object({ items: z.array(z.object({ input: z.object({
-            prepared: z.object({ requestHash: z.string() }),
-          }) })).length(1) }).safeParse(selected?.requestPayload);
+          if (
+            fact.status !== "registered" ||
+            fact.service !== "image-executor" ||
+            fact.operation !== "generate"
+          )
+            continue;
+          const selected = await s.db
+            .collection<WorkV2>("bookletWork")
+            .findOne({ ...owned, callId: fact.callId });
+          const prepared = z
+            .object({
+              items: z
+                .array(
+                  z.object({
+                    input: z.object({
+                      prepared: z.object({ requestHash: z.string() }),
+                    }),
+                  }),
+                )
+                .length(1),
+            })
+            .safeParse(selected?.requestPayload);
           if (!prepared.success) continue;
-          const match = await s.db.collection<AssessmentV2>("bookletAssessments").findOne({
-            ...owned, "assessment.mode": "image_request",
-            "assessment.targetHash": prepared.data.items[0].input.prepared.requestHash,
-            "assessment.coverage.targetIds": selected!.targetIds,
-            "assessment.disposition": "pass", complete: true,
-            policyBinding: binding.policyBinding, reviewerBinding: binding.reviewerBinding,
-          }, { projection: { assessment: 1, complete: 1, policyBinding: 1, reviewerBinding: 1 } });
-          if (match) fact.preflight = {
-            mode: match.assessment.mode, targetHash: match.assessment.targetHash,
-            disposition: match.assessment.disposition, complete: match.complete,
-            policyBinding: match.policyBinding, reviewerBinding: match.reviewerBinding,
-          };
+          const match = await s.db
+            .collection<AssessmentV2>("bookletAssessments")
+            .findOne(
+              {
+                ...owned,
+                "assessment.mode": "image_request",
+                "assessment.targetHash":
+                  prepared.data.items[0].input.prepared.requestHash,
+                "assessment.coverage.targetIds": selected!.targetIds,
+                "assessment.disposition": "pass",
+                complete: true,
+                policyBinding: binding.policyBinding,
+                reviewerBinding: binding.reviewerBinding,
+              },
+              {
+                projection: {
+                  assessment: 1,
+                  complete: 1,
+                  policyBinding: 1,
+                  reviewerBinding: 1,
+                },
+              },
+            );
+          if (match)
+            fact.preflight = {
+              mode: match.assessment.mode,
+              targetHash: match.assessment.targetHash,
+              disposition: match.assessment.disposition,
+              complete: match.complete,
+              policyBinding: match.policyBinding,
+              reviewerBinding: match.reviewerBinding,
+            };
         }
         while (Buffer.byteLength(JSON.stringify(workFacts)) > 8192) {
-          if (workFacts.length === 1) throw bookletConflict("Pending work summary exceeds context capacity; read its document.");
+          if (workFacts.length === 1)
+            throw bookletConflict(
+              "Pending work summary exceeds context capacity; read its document.",
+            );
           workFacts.pop();
         }
         lap("preflight");
@@ -516,113 +701,292 @@ export function createBookletMcpToolsV2(
         );
         lap("corrections");
         // Whole-book evidence is an exact immutable selection, not the recent preview.
-        const manifestEntry = s.production.subjects.find((subject) => subject.kind === "book")?.artifacts
-          .find((artifact) => artifact.kind === "book-manifest");
-        const state = z.object({ lastResult: z.object({ kind: z.string().optional(), id: id.optional(),
-          revisionId: id.optional(), assessmentId: id.optional() }).optional() }).safeParse(s.production.checkpoint);
+        const manifestEntry = s.production.subjects
+          .find((subject) => subject.kind === "book")
+          ?.artifacts.find((artifact) => artifact.kind === "book-manifest");
+        const state = z
+          .object({
+            lastResult: z
+              .object({
+                kind: z.string().optional(),
+                id: id.optional(),
+                revisionId: id.optional(),
+                assessmentId: id.optional(),
+              })
+              .optional(),
+          })
+          .safeParse(s.production.checkpoint);
         const last = state.success ? state.data.lastResult : undefined;
-        let focused = reviewOf ?? last?.revisionId ?? (last?.kind === "revision" ? last.id : undefined);
-        const assessmentId = last?.assessmentId ?? (last?.kind === "assessment" ? last.id : undefined);
+        let focused =
+          reviewOf ??
+          last?.revisionId ??
+          (last?.kind === "revision" ? last.id : undefined);
+        const assessmentId =
+          last?.assessmentId ??
+          (last?.kind === "assessment" ? last.id : undefined);
         if (!focused && assessmentId) {
-          const row = await s.db.collection<AssessmentV2>("bookletAssessments").findOne({ ...owned, _id: assessmentId });
-          const exact = row?.assessment.sources.filter((source) => source.contentHash === row.assessment.targetHash);
-          focused = row?.assessment.sources.find((source) => source.artifactId === manifestEntry?.id)?.revisionId ??
+          const row = await s.db
+            .collection<AssessmentV2>("bookletAssessments")
+            .findOne({ ...owned, _id: assessmentId });
+          const exact = row?.assessment.sources.filter(
+            (source) => source.contentHash === row.assessment.targetHash,
+          );
+          focused =
+            row?.assessment.sources.find(
+              (source) => source.artifactId === manifestEntry?.id,
+            )?.revisionId ??
             (exact?.length === 1 ? exact[0].revisionId : undefined);
         }
-        const selectedRevision = focused ? await s.db.collection<RevisionV2>("bookletRevisions").findOne({ ...owned, _id: focused }) : null;
+        const selectedRevision = focused
+          ? await s.db
+              .collection<RevisionV2>("bookletRevisions")
+              .findOne({ ...owned, _id: focused })
+          : null;
         let acceptanceReview = null;
         if (selectedRevision && selectedRevision.kind !== "book-manifest") {
-          const subject = s.production.subjects.find((subject) => subject.id === selectedRevision.subjectId &&
-            subject.artifacts.some((artifact) => artifact.id === selectedRevision.artifactId && artifact.kind === selectedRevision.kind));
-          const image = ["reference", "page-image"].includes(selectedRevision.kind);
-          const modes = image ? ["image", "correction"] : ["text", "specification", "correction"];
+          const subject = s.production.subjects.find(
+            (subject) =>
+              subject.id === selectedRevision.subjectId &&
+              subject.artifacts.some(
+                (artifact) =>
+                  artifact.id === selectedRevision.artifactId &&
+                  artifact.kind === selectedRevision.kind,
+              ),
+          );
+          const image = ["reference", "page-image"].includes(
+            selectedRevision.kind,
+          );
+          const modes = image
+            ? ["image", "correction"]
+            : ["text", "specification", "correction"];
           const visited = new Set<string>();
           let candidate: RevisionV2 | null = subject ? selectedRevision : null;
-          while (candidate && !visited.has(candidate._id) && !acceptanceReview) {
+          while (
+            candidate &&
+            !visited.has(candidate._id) &&
+            !acceptanceReview
+          ) {
             visited.add(candidate._id);
-            const source = { artifactId: candidate.artifactId, revisionId: candidate._id, contentHash: candidate.contentHash };
-            for await (const row of s.db.collection<AssessmentV2>("bookletAssessments").find({
-              ...owned, productionId: candidate.productionId, complete: true, policyBinding: binding.policyBinding, reviewerBinding: binding.reviewerBinding,
-              "assessment.disposition": "pass", "assessment.mode": { $in: modes as AssessmentV2["assessment"]["mode"][] },
-              "assessment.sources": { $elemMatch: source },
-            }).batchSize(20)) {
+            const source = {
+              artifactId: candidate.artifactId,
+              revisionId: candidate._id,
+              contentHash: candidate.contentHash,
+            };
+            for await (const row of s.db
+              .collection<AssessmentV2>("bookletAssessments")
+              .find({
+                ...owned,
+                productionId: candidate.productionId,
+                complete: true,
+                policyBinding: binding.policyBinding,
+                reviewerBinding: binding.reviewerBinding,
+                "assessment.disposition": "pass",
+                "assessment.mode": {
+                  $in: modes as AssessmentV2["assessment"]["mode"][],
+                },
+                "assessment.sources": { $elemMatch: source },
+              })
+              .batchSize(20)) {
               const assessment = row.assessment;
               const aliases = [candidate.artifactId, candidate.subjectId];
-              const targets = assessment.sources.filter((source) => assessment.coverage.targetIds.includes(source.artifactId) ||
-                s.production.subjects.some((subject) => assessment.coverage.targetIds.includes(subject.id) &&
-                  subject.artifacts.some((artifact) => artifact.id === source.artifactId)));
-              if (!aliases.some((alias) => assessment.coverage.targetIds.includes(alias)) ||
-                (assessment.targetHash !== candidate.contentHash && assessment.targetHash !== fingerprint(targets)) ||
-                (image && candidate.assets.some((asset) => !(assessment.coverage.assetIds ?? []).includes(asset.assetId)))) continue;
-              acceptanceReview = { revisionId: selectedRevision._id, contentHash: selectedRevision.contentHash,
-                reviewedRevisionId: candidate._id, assessmentId: row._id, targetIds: aliases,
-                assetIds: selectedRevision.assets.map((asset) => asset.assetId), mode: assessment.mode,
-                disposition: assessment.disposition, complete: row.complete,
-                policyBinding: row.policyBinding, reviewerBinding: row.reviewerBinding };
+              const targets = assessment.sources.filter(
+                (source) =>
+                  assessment.coverage.targetIds.includes(source.artifactId) ||
+                  s.production.subjects.some(
+                    (subject) =>
+                      assessment.coverage.targetIds.includes(subject.id) &&
+                      subject.artifacts.some(
+                        (artifact) => artifact.id === source.artifactId,
+                      ),
+                  ),
+              );
+              if (
+                !aliases.some((alias) =>
+                  assessment.coverage.targetIds.includes(alias),
+                ) ||
+                (assessment.targetHash !== candidate.contentHash &&
+                  assessment.targetHash !== fingerprint(targets)) ||
+                (image &&
+                  candidate.assets.some(
+                    (asset) =>
+                      !(assessment.coverage.assetIds ?? []).includes(
+                        asset.assetId,
+                      ),
+                  ))
+              )
+                continue;
+              acceptanceReview = {
+                revisionId: selectedRevision._id,
+                contentHash: selectedRevision.contentHash,
+                reviewedRevisionId: candidate._id,
+                assessmentId: row._id,
+                targetIds: aliases,
+                assetIds: selectedRevision.assets.map((asset) => asset.assetId),
+                mode: assessment.mode,
+                disposition: assessment.disposition,
+                complete: row.complete,
+                policyBinding: row.policyBinding,
+                reviewerBinding: row.reviewerBinding,
+              };
               break;
             }
             if (acceptanceReview || !candidate.revalidatedFrom) break;
-            candidate = await repo.getRevision(s.production._id, candidate.revalidatedFrom).catch((error) => {
-              if (error instanceof AppError && ["BOOKLET_NOT_FOUND", "BOOKLET_CONFLICT"].includes(error.code)) return null;
-              throw error;
-            });
-            if (candidate && (candidate.artifactId !== selectedRevision.artifactId || candidate.kind !== selectedRevision.kind ||
-              candidate.contentHash !== selectedRevision.contentHash ||
-              fingerprint(candidate.assets) !== fingerprint(selectedRevision.assets))) candidate = null;
+            candidate = await repo
+              .getRevision(s.production._id, candidate.revalidatedFrom)
+              .catch((error) => {
+                if (
+                  error instanceof AppError &&
+                  ["BOOKLET_NOT_FOUND", "BOOKLET_CONFLICT"].includes(error.code)
+                )
+                  return null;
+                throw error;
+              });
+            if (
+              candidate &&
+              (candidate.artifactId !== selectedRevision.artifactId ||
+                candidate.kind !== selectedRevision.kind ||
+                candidate.contentHash !== selectedRevision.contentHash ||
+                fingerprint(candidate.assets) !==
+                  fingerprint(selectedRevision.assets))
+            )
+              candidate = null;
           }
         }
-        const manifestFilter = { ...owned, artifactId: manifestEntry?.id, kind: "book-manifest" as const };
-        let selectedManifest = selectedRevision?.kind === "book-manifest" && selectedRevision.artifactId === manifestEntry?.id ? selectedRevision : null;
-        const defaultManifest = manifestEntry?.acceptedRevisionId ?? manifestEntry?.currentRevisionId;
+        const manifestFilter = {
+          ...owned,
+          artifactId: manifestEntry?.id,
+          kind: "book-manifest" as const,
+        };
+        let selectedManifest =
+          selectedRevision?.kind === "book-manifest" &&
+          selectedRevision.artifactId === manifestEntry?.id
+            ? selectedRevision
+            : null;
+        const defaultManifest =
+          manifestEntry?.acceptedRevisionId ?? manifestEntry?.currentRevisionId;
         if (!selectedManifest && defaultManifest)
-          selectedManifest = await s.db.collection<RevisionV2>("bookletRevisions").findOne({ ...manifestFilter, _id: defaultManifest });
+          selectedManifest = await s.db
+            .collection<RevisionV2>("bookletRevisions")
+            .findOne({ ...manifestFilter, _id: defaultManifest });
         let manifestReview = null;
         if (selectedManifest?.content.kind === "book-manifest") {
           const required = {
-            pages: new Set(selectedManifest.content.pages.map((page) => page.pageId)),
-            originals: new Set(selectedManifest.content.pages.map((page) => page.assetId)),
-            comparisons: new Set(selectedManifest.content.continuityPairs.map((pair) => fingerprint(pair))),
+            pages: new Set(
+              selectedManifest.content.pages.map((page) => page.pageId),
+            ),
+            originals: new Set(
+              selectedManifest.content.pages.map((page) => page.assetId),
+            ),
+            comparisons: new Set(
+              selectedManifest.content.continuityPairs.map((pair) =>
+                fingerprint(pair),
+              ),
+            ),
           };
-          const covered = { pages: new Set<string>(), originals: new Set<string>(), comparisons: new Set<string>() };
-          for await (const row of s.db.collection<AssessmentV2>("bookletAssessments").find({
-            ...owned, complete: true, policyBinding: binding.policyBinding, reviewerBinding: binding.reviewerBinding,
-            "assessment.mode": "whole_book", "assessment.disposition": "pass", "assessment.targetHash": selectedManifest.contentHash,
-            "assessment.sources": { $elemMatch: { artifactId: selectedManifest.artifactId,
-              revisionId: selectedManifest._id, contentHash: selectedManifest.contentHash } },
-          }, { projection: { "assessment.coverage": 1 } }).batchSize(20)) {
-            for (const page of row.assessment.coverage.targetIds) if (required.pages.has(page)) covered.pages.add(page);
-            for (const asset of row.assessment.coverage.assetIds ?? []) if (required.originals.has(asset)) covered.originals.add(asset);
+          const covered = {
+            pages: new Set<string>(),
+            originals: new Set<string>(),
+            comparisons: new Set<string>(),
+          };
+          for await (const row of s.db
+            .collection<AssessmentV2>("bookletAssessments")
+            .find(
+              {
+                ...owned,
+                complete: true,
+                policyBinding: binding.policyBinding,
+                reviewerBinding: binding.reviewerBinding,
+                "assessment.mode": "whole_book",
+                "assessment.disposition": "pass",
+                "assessment.targetHash": selectedManifest.contentHash,
+                "assessment.sources": {
+                  $elemMatch: {
+                    artifactId: selectedManifest.artifactId,
+                    revisionId: selectedManifest._id,
+                    contentHash: selectedManifest.contentHash,
+                  },
+                },
+              },
+              { projection: { "assessment.coverage": 1 } },
+            )
+            .batchSize(20)) {
+            for (const page of row.assessment.coverage.targetIds)
+              if (required.pages.has(page)) covered.pages.add(page);
+            for (const asset of row.assessment.coverage.assetIds ?? [])
+              if (required.originals.has(asset)) covered.originals.add(asset);
             for (const pair of row.assessment.coverage.continuityPairs ?? []) {
               const hash = fingerprint(pair);
               if (required.comparisons.has(hash)) covered.comparisons.add(hash);
             }
           }
-          manifestReview = { manifestRevisionId: selectedManifest._id, manifestHash: selectedManifest.contentHash,
-            policyBinding: binding.policyBinding, reviewerBinding: binding.reviewerBinding,
-            required: { pages: required.pages.size, originals: required.originals.size, comparisons: required.comparisons.size },
-            covered: { pages: covered.pages.size, originals: covered.originals.size, comparisons: covered.comparisons.size } };
+          manifestReview = {
+            manifestRevisionId: selectedManifest._id,
+            manifestHash: selectedManifest.contentHash,
+            policyBinding: binding.policyBinding,
+            reviewerBinding: binding.reviewerBinding,
+            required: {
+              pages: required.pages.size,
+              originals: required.originals.size,
+              comparisons: required.comparisons.size,
+            },
+            covered: {
+              pages: covered.pages.size,
+              originals: covered.originals.size,
+              comparisons: covered.comparisons.size,
+            },
+          };
         }
         lap("review");
-        const workAttempts = await bookletWorkUsageV2(s.db, s.production);
+        const workAttempts = await (ahead?.usage ??
+          bookletWorkUsageV2(s.db, s.production));
+        // The Manager turns recorded when this context was read (#64).
+        s.note({ turn: workAttempts.managerTurns });
         lap("usage");
-        const costs = await bookletNativeCostsV2(s.db, s.production);
+        const costs =
+          counted?.costs ??
+          (await (ahead?.costs ??
+            bookletNativeCostsV2(s.db, s.production, undefined, jobs())));
         lap("costs");
-        const execution = await bookletRunBoundsV2(s.db, s.production, undefined, (ms) =>
-          s.phase("boundsEvents", ms));
+        const execution =
+          counted?.execution ??
+          (await (ahead?.bounds ??
+            bookletRunBoundsV2(
+              s.db,
+              s.production,
+              undefined,
+              (ms) => s.phase("boundsEvents", ms),
+              jobs(),
+            )));
         lap("bounds");
-        const textLimit = s.production.creativeConfigSnapshot.execution.maxTextCalls;
+        const textLimit =
+          s.production.creativeConfigSnapshot.execution.maxTextCalls;
         // The next AI step would be refused, so pause instead of reasoning about it.
         const modes = aiModes.modes;
         const blocked = (mode: "text" | "image") =>
           !modes || (modes[mode] === "fake" && aiModeProtocol !== 1);
-        const managerTurnLimit = s.production.creativeConfigSnapshot.execution.maxManagerTurns ?? defaultMaxManagerTurns;
-        const withinBounds = s.production.lifecycleState === "in-progress" && workAttempts.paidLlm < textLimit && !costs.overCeiling && !execution.overLimit;
+        const managerTurnLimit =
+          s.production.creativeConfigSnapshot.execution.maxManagerTurns ??
+          defaultMaxManagerTurns;
+        const withinBounds =
+          s.production.lifecycleState === "in-progress" &&
+          workAttempts.paidLlm < textLimit &&
+          !costs.overCeiling &&
+          !execution.overLimit;
         const canDispatch = withinBounds && !blocked("text");
         // Manager turns have their own bound; the workflow reasons only while this holds.
-        const canReason = s.production.lifecycleState === "in-progress" && workAttempts.managerTurns < managerTurnLimit &&
-          !costs.overCeiling && !execution.overLimit && !blocked("text");
-        const canDispatchImage = !blocked("image") && s.production.lifecycleState === "in-progress" && workAttempts.paidImage < s.production.creativeConfigSnapshot.execution.maxImageCalls &&
-          !costs.overCeiling && !execution.overLimit;
+        const canReason =
+          s.production.lifecycleState === "in-progress" &&
+          workAttempts.managerTurns < managerTurnLimit &&
+          !costs.overCeiling &&
+          !execution.overLimit &&
+          !blocked("text");
+        const canDispatchImage =
+          !blocked("image") &&
+          s.production.lifecycleState === "in-progress" &&
+          workAttempts.paidImage <
+            s.production.creativeConfigSnapshot.execution.maxImageCalls &&
+          !costs.overCeiling &&
+          !execution.overLimit;
         const facts = {
           productionId: s.production._id,
           version: s.production.version,
@@ -636,10 +1000,19 @@ export function createBookletMcpToolsV2(
             kind: "assessment_history",
             id: s.production._id,
           },
-          acceptanceHistoryDocument: { kind: "acceptance_history", id: s.production._id },
+          acceptanceHistoryDocument: {
+            kind: "acceptance_history",
+            id: s.production._id,
+          },
           humanHistoryDocument: { kind: "human_history", id: s.production._id },
-          executionHistoryDocument: { kind: "execution_history", id: s.production._id },
-          productionHistoryDocument: { kind: "production_history", id: s.production.bookletId },
+          executionHistoryDocument: {
+            kind: "execution_history",
+            id: s.production._id,
+          },
+          productionHistoryDocument: {
+            kind: "production_history",
+            id: s.production.bookletId,
+          },
           fence: s.production.fenceCounter,
           leaseHeld:
             !!s.production.mutationLease &&
@@ -661,7 +1034,9 @@ export function createBookletMcpToolsV2(
           manifestReview,
           acceptanceReview,
           // Each dispatch rechecks the modes; this read never decides a source.
-          ...(aiModeProtocol ? { aiModes: { protocol: aiModeProtocol, modes } } : {}),
+          ...(aiModeProtocol
+            ? { aiModes: { protocol: aiModeProtocol, modes } }
+            : {}),
           corrections: correctionFacts,
           correctionsComplete:
             workFacts.length === work.length &&
@@ -671,8 +1046,14 @@ export function createBookletMcpToolsV2(
             canDispatchImage,
             canReason,
             managerTurnLimit,
-            reason: canDispatch && canReason ? null : blocked("text") ? "ai_modes_unavailable"
-              : !canReason && workAttempts.managerTurns >= managerTurnLimit ? "manager_turn_bound_reached" : "production_usage_bound_reached",
+            reason:
+              canDispatch && canReason
+                ? null
+                : blocked("text")
+                  ? "ai_modes_unavailable"
+                  : !canReason && workAttempts.managerTurns >= managerTurnLimit
+                    ? "manager_turn_bound_reached"
+                    : "production_usage_bound_reached",
             workAttempts,
             costs,
             execution,
@@ -716,10 +1097,19 @@ export function createBookletMcpToolsV2(
         const runId = s.job.run!.logicalId;
         // Exact retries return the same receipt; a different body under one key conflicts.
         return retainEvidence(s.db, s.actor.uid, {
-          id: fingerprint(["booklet-evidence-v2", s.production._id, runId, request.key]),
+          id: fingerprint([
+            "booklet-evidence-v2",
+            s.production._id,
+            runId,
+            request.key,
+          ]),
           runId,
           // One operation per production and logical Run: an operation binds to a single Run.
-          operationId: fingerprint(["booklet-diagnostics-v2", s.production._id, runId]),
+          operationId: fingerprint([
+            "booklet-diagnostics-v2",
+            s.production._id,
+            runId,
+          ]),
           kind: "trace",
           payload: request.content,
           secrets: [s.secret],
@@ -750,37 +1140,70 @@ export function createBookletMcpToolsV2(
           .safeParse(raw);
         let request: z.infer<typeof full>;
         if (byCall.success) {
-          const reviewed = await s.db.collection<WorkV2>("bookletWork").findOne({
-            ownerId: s.actor.uid, productionId: s.production._id, callId: byCall.data.callId,
-            service: "quality-reviewer", status: { $in: ["succeeded", "partial"] },
-          });
+          const reviewed = await s.db
+            .collection<WorkV2>("bookletWork")
+            .findOne({
+              ownerId: s.actor.uid,
+              productionId: s.production._id,
+              callId: byCall.data.callId,
+              service: "quality-reviewer",
+              status: { $in: ["succeeded", "partial"] },
+            });
           const retained = z
-            .object({ items: z.array(z.object({ itemId: id, status: z.string(),
-              proposals: z.array(z.object({ content: z.json() })).default([]) })) })
+            .object({
+              items: z.array(
+                z.object({
+                  itemId: id,
+                  status: z.string(),
+                  proposals: z
+                    .array(z.object({ content: z.json() }))
+                    .default([]),
+                }),
+              ),
+            })
             .safeParse(reviewed?.resultPayload);
           if (!reviewed || !retained.success)
-            throw bookletConflict("Retained successful Reviewer work is unavailable for callId.");
+            throw bookletConflict(
+              "Retained successful Reviewer work is unavailable for callId.",
+            );
           const proposals = retained.data.items
-            .filter((item) => item.status === "succeeded" &&
-              (byCall.data.itemId === undefined || item.itemId === byCall.data.itemId))
+            .filter(
+              (item) =>
+                item.status === "succeeded" &&
+                (byCall.data.itemId === undefined ||
+                  item.itemId === byCall.data.itemId),
+            )
             .flatMap((item) => item.proposals);
           if (proposals.length !== 1)
-            throw bookletConflict(proposals.length
-              ? "This Reviewer work holds several assessments; add itemId."
-              : "This Reviewer work holds no assessment for that item.");
-          const assessment = bookletAssessmentV2Schema.safeParse(proposals[0].content);
+            throw bookletConflict(
+              proposals.length
+                ? "This Reviewer work holds several assessments; add itemId."
+                : "This Reviewer work holds no assessment for that item.",
+            );
+          const assessment = bookletAssessmentV2Schema.safeParse(
+            proposals[0].content,
+          );
           if (!assessment.success)
-            throw bookletConflict("The retained assessment is not valid and cannot be recorded: " +
-              issuePaths(assessment.error));
-          const origin = (await readCallOrigin(s.db, reviewed))?.simulated ?? false;
+            throw bookletConflict(
+              "The retained assessment is not valid and cannot be recorded: " +
+                issuePaths(assessment.error),
+            );
+          const origin =
+            (await readCallOrigin(s.db, reviewed))?.simulated ?? false;
           const observation = reviewed.resultObservation;
           if (!origin && !observation)
-            throw bookletConflict("An unambiguous retained Reviewer execution is required.");
+            throw bookletConflict(
+              "An unambiguous retained Reviewer execution is required.",
+            );
           request = {
             assessment: assessment.data,
             executionLocator: origin
               ? { simulatedCallId: reviewed.callId }
-              : { runId: observation!.runId, nodeId: "child-quality-reviewer", executionId: observation!.executionId },
+              : {
+                  runId: observation!.runId,
+                  nodeId: "child-quality-reviewer",
+                  executionId: observation!.executionId,
+                },
             fence: byCall.data.fence,
           };
         } else {
@@ -793,161 +1216,380 @@ export function createBookletMcpToolsV2(
           request = parsed.data;
         }
         const locator = request.executionLocator;
-        const candidates = await s.db.collection<WorkV2>("bookletWork").find({
-          ownerId: s.actor.uid, productionId: s.production._id,
-          service: "quality-reviewer", status: { $in: ["succeeded", "partial"] },
-          ...("simulatedCallId" in locator ? { callId: locator.simulatedCallId } : {
-            "resultObservation.runId": locator.runId,
-            "resultObservation.nodeId": locator.nodeId,
-            "resultObservation.executionId": locator.executionId,
-          }),
-        }).limit(2).toArray();
-        if (candidates.length !== 1 || candidates[0].requestPayload === undefined)
-          throw bookletConflict("An unambiguous retained Reviewer execution is required.");
+        const candidates = await s.db
+          .collection<WorkV2>("bookletWork")
+          .find({
+            ownerId: s.actor.uid,
+            productionId: s.production._id,
+            service: "quality-reviewer",
+            status: { $in: ["succeeded", "partial"] },
+            ...("simulatedCallId" in locator
+              ? { callId: locator.simulatedCallId }
+              : {
+                  "resultObservation.runId": locator.runId,
+                  "resultObservation.nodeId": locator.nodeId,
+                  "resultObservation.executionId": locator.executionId,
+                }),
+          })
+          .limit(2)
+          .toArray();
+        if (
+          candidates.length !== 1 ||
+          candidates[0].requestPayload === undefined
+        )
+          throw bookletConflict(
+            "An unambiguous retained Reviewer execution is required.",
+          );
         const work = candidates[0];
-        const simulated = (await readCallOrigin(s.db, work))?.simulated ?? false;
+        const simulated =
+          (await readCallOrigin(s.db, work))?.simulated ?? false;
         if (simulated !== "simulatedCallId" in locator)
-          throw bookletConflict("The review locator differs from its recorded source.");
-        const parent = await s.db.collection<AiJob>("aiJobs").findOne({
-          _id: work.runId, uid: s.actor.uid, ...("simulatedCallId" in locator ? {} : { runId: locator.runId }),
-          "run.target.adapter": "booklet", "run.target.version": "2", "run.target.id": s.production._id,
-        });
+          throw bookletConflict(
+            "The review locator differs from its recorded source.",
+          );
+        const parentFilter = {
+          _id: work.runId,
+          uid: s.actor.uid,
+          ...("simulatedCallId" in locator ? {} : { runId: locator.runId }),
+          "run.target.adapter": "booklet",
+          "run.target.version": "2",
+          "run.target.id": s.production._id,
+        };
+        // Once per exchange transaction (#64): nothing inside an exchange writes jobs.
+        const parent = await exchangeRead(
+          s.db,
+          "aiJobs",
+          JSON.stringify(parentFilter),
+          () => s.db.collection<AiJob>("aiJobs").findOne(parentFilter),
+        );
         if (!parent) throw bookletMissing();
         // Retain the originating Run's immutable configured policy across continuation.
         const binding = await readBookletSuiteV2(s.db, s.production, parent);
         const m = await mutation(s, "recordAssessment", request, request.fence);
-        const receipt = await bookletRepositoryV2(s.db, s.actor, undefined, { atomicMutations: true })
-          .recordAssessment(s.production._id, {
-            ...m, callId: work.callId,
-            policyBinding: binding.policyBinding, reviewerBinding: binding.reviewerBinding,
-            assessment: request.assessment, evidenceIds: work.evidenceIds,
-          });
-        const recorded = await s.db.collection<AssessmentV2>("bookletAssessments").findOne({
-          _id: receipt.assessmentId!, ownerId: s.actor.uid, productionId: s.production._id,
-        }, { projection: { complete: 1 } });
+        const receipt = await bookletRepositoryV2(s.db, s.actor, undefined, {
+          atomicMutations: true,
+        }).recordAssessment(s.production._id, {
+          ...m,
+          callId: work.callId,
+          policyBinding: binding.policyBinding,
+          reviewerBinding: binding.reviewerBinding,
+          assessment: request.assessment,
+          evidenceIds: work.evidenceIds,
+        });
+        const found = await readImmutable<AssessmentV2>(
+          s.db,
+          "bookletAssessments",
+          s.actor.uid,
+          receipt.assessmentId!,
+        );
+        const recorded =
+          found?.productionId === s.production._id ? found : null;
         if (!recorded) throw bookletMissing();
-        return { assessmentId: receipt.assessmentId, complete: recorded.complete, fence: receipt.fence };
+        return {
+          assessmentId: receipt.assessmentId,
+          complete: recorded.complete,
+          fence: receipt.fence,
+        };
       },
     ),
     tool(
       "complete",
       "Complete the explicitly selected immutable manifest after owned structural/product/original checks. Manager owns quality and human policy; this does not terminate or replay its native Run.",
       async (raw, s) => {
-        const request = z.strictObject({ manifestRevisionId: id, fence: count }).parse(raw);
+        const request = z
+          .strictObject({ manifestRevisionId: id, fence: count })
+          .parse(raw);
         const m = await mutation(s, "complete", request, request.fence);
-        const receipt = await bookletRepositoryV2(s.db, s.actor, undefined, { atomicMutations: true })
-          .complete(s.production._id, { ...m, runId: s.job._id, manifestRevisionId: request.manifestRevisionId });
-        return { status: "complete", manifestRevisionId: receipt.revisionId, version: receipt.version, fence: receipt.fence };
+        const receipt = await bookletRepositoryV2(s.db, s.actor, undefined, {
+          atomicMutations: true,
+        }).complete(s.production._id, {
+          ...m,
+          runId: s.job._id,
+          manifestRevisionId: request.manifestRevisionId,
+        });
+        return {
+          status: "complete",
+          manifestRevisionId: receipt.revisionId,
+          version: receipt.version,
+          fence: receipt.fence,
+        };
       },
     ),
     tool(
       "request_human",
       "Retain an exact current-target presentation for the existing native Human Input. Read human_response by requestId for authenticated replies; this never creates an answer or acceptance.",
       async (raw, s) => {
-        const request = humanRequestInputV2Schema.extend({ fence: count }).parse(raw);
+        const request = humanRequestInputV2Schema
+          .extend({ fence: count })
+          .parse(raw);
         if (s.job.run?.orchestrator.responseMode !== "raw-v1")
-          throw bookletConflict("Booklet Human Input requires the accepted raw-v1 response mode.");
+          throw bookletConflict(
+            "Booklet Human Input requires the accepted raw-v1 response mode.",
+          );
         const m = await mutation(s, "requestHuman", request, request.fence);
-        const receipt = await bookletRepositoryV2(s.db, s.actor, undefined, { atomicMutations: true })
-          .requestHuman(s.production._id, { ...m, ...request, runId: s.job._id });
+        const receipt = await bookletRepositoryV2(s.db, s.actor, undefined, {
+          atomicMutations: true,
+        }).requestHuman(s.production._id, {
+          ...m,
+          ...request,
+          runId: s.job._id,
+        });
         const human = receipt.humanRequest!;
-        return { requestId: human.requestId, presentationHash: human.presentationHash,
-          formContent: human.formContent, fence: receipt.fence };
+        return {
+          requestId: human.requestId,
+          presentationHash: human.presentationHash,
+          formContent: human.formContent,
+          fence: receipt.fence,
+        };
       },
     ),
     tool(
       "record_acceptance",
       "Record the current Manager's selection of an exact owned revision, sources and originals. This is distinct from a Reviewer assessment or authenticated human response.",
       async (raw, s) => {
-        const given = z.strictObject({
-          revisionId: id, contentHash: z.string().regex(/^[a-f0-9]{64}$/),
-          targetIds: z.array(id).min(1), assetIds: z.array(id),
-          // Both are derivable: sources only repeat the revision's own, and the
-          // evidence of an acceptance is the passing review of that revision (#64).
-          sources: z.array(bookletSourceV2Schema).optional(), evidence: z.array(id).optional(), fence: count,
-        }).parse(raw);
-        const repo = bookletRepositoryV2(s.db, s.actor, undefined, { atomicMutations: true });
-        const revision = await repo.getRevision(s.production._id, given.revisionId);
-        if (given.sources && fingerprint(revision.sources) !== fingerprint(given.sources))
-          throw bookletConflict("Acceptance sources differ from the selected immutable revision.");
+        const given = z
+          .strictObject({
+            revisionId: id,
+            contentHash: z.string().regex(/^[a-f0-9]{64}$/),
+            targetIds: z.array(id).min(1),
+            assetIds: z.array(id),
+            // Both are derivable: sources only repeat the revision's own, and the
+            // evidence of an acceptance is the passing review of that revision (#64).
+            sources: z.array(bookletSourceV2Schema).optional(),
+            evidence: z.array(id).optional(),
+            fence: count,
+          })
+          .parse(raw);
+        const repo = bookletRepositoryV2(s.db, s.actor, undefined, {
+          atomicMutations: true,
+        });
+        const revision = await repo.getRevision(
+          s.production._id,
+          given.revisionId,
+        );
+        if (
+          given.sources &&
+          fingerprint(revision.sources) !== fingerprint(given.sources)
+        )
+          throw bookletConflict(
+            "Acceptance sources differ from the selected immutable revision.",
+          );
         let evidence = given.evidence;
         if (!evidence) {
           // Only a review of this exact revision under the current policy counts,
           // as for context.acceptanceReview; a review that merely cited it does not.
           const binding = await readBookletSuiteV2(s.db, s.production, s.job);
-          const passed = await s.db.collection<AssessmentV2>("bookletAssessments").findOne({
-            ownerId: s.actor.uid, productionId: s.production._id, complete: true,
-            policyBinding: binding.policyBinding, reviewerBinding: binding.reviewerBinding,
-            "assessment.disposition": "pass", "assessment.targetHash": revision.contentHash,
-            "assessment.coverage.targetIds": { $in: given.targetIds },
-            "assessment.sources": { $elemMatch: { artifactId: revision.artifactId,
-              revisionId: revision._id, contentHash: revision.contentHash } },
-          }, { projection: { _id: 1 }, sort: { createdAt: -1, _id: -1 } });
+          const search = () =>
+            s.db.collection<AssessmentV2>("bookletAssessments").findOne(
+              {
+                ownerId: s.actor.uid,
+                productionId: s.production._id,
+                complete: true,
+                policyBinding: binding.policyBinding,
+                reviewerBinding: binding.reviewerBinding,
+                "assessment.disposition": "pass",
+                "assessment.targetHash": revision.contentHash,
+                "assessment.coverage.targetIds": { $in: given.targetIds },
+                "assessment.sources": {
+                  $elemMatch: {
+                    artifactId: revision.artifactId,
+                    revisionId: revision._id,
+                    contentHash: revision.contentHash,
+                  },
+                },
+              },
+              { projection: { _id: 1 }, sort: { createdAt: -1, _id: -1 } },
+            );
+          // A review this exchange just recorded answers the search without a command
+          // (#64): it meets every condition above, and nothing older sorts before it,
+          // because createdAt does not decrease (one clock; an earlier row was stored
+          // by an earlier transaction).
+          const recent = newestPassing(
+            exchangeInserted<AssessmentV2>(s.db, "bookletAssessments"),
+            {
+              ownerId: s.actor.uid,
+              productionId: s.production._id,
+              ...binding,
+              revision,
+              targetIds: given.targetIds,
+            },
+          );
+          const passed = recent ?? (await search());
           evidence = passed ? [passed._id] : [];
         }
         const request = { ...given, sources: revision.sources, evidence };
         const m = await mutation(s, "recordAcceptance", request, request.fence);
         const receipt = await repo.recordAcceptance(s.production._id, {
-          ...m, runId: s.job._id, revisionId: request.revisionId,
-          contentHash: request.contentHash, targetIds: request.targetIds,
-          assetIds: request.assetIds, evidenceIds: request.evidence,
+          ...m,
+          runId: s.job._id,
+          revisionId: request.revisionId,
+          contentHash: request.contentHash,
+          targetIds: request.targetIds,
+          assetIds: request.assetIds,
+          evidenceIds: request.evidence,
         });
-        return { acceptanceId: receipt.acceptanceId, version: receipt.version, fence: receipt.fence };
+        return {
+          acceptanceId: receipt.acceptanceId,
+          version: receipt.version,
+          fence: receipt.fence,
+        };
       },
     ),
     tool(
       "retain_original",
       "Retain one exact observed native image output using the restricted Dify downloader and existing original-byte store, or draw one simulated output's labelled placeholder. Storage retries never regenerate.",
       async (raw, s) => {
-        const request = z.strictObject({ callId: id, outputKey: id, nativeFile: z.json().optional(), fence: count }).parse(raw);
-        const repo = bookletRepositoryV2(s.db, s.actor, undefined, { atomicMutations: true });
+        const request = z
+          .strictObject({
+            callId: id,
+            outputKey: id,
+            nativeFile: z.json().optional(),
+            fence: count,
+          })
+          .parse(raw);
+        const repo = bookletRepositoryV2(s.db, s.actor, undefined, {
+          atomicMutations: true,
+        });
         const work = await repo.getWork(s.production._id, request.callId);
-        const result = z.object({ items: z.array(z.object({ outputs: z.array(z.object({
-          outputKey: id, nativeFile: z.json().optional(),
-          placeholder: z.strictObject({ version: z.literal(1), output: count }).optional(),
-        })) })).length(1) }).safeParse(work.resultPayload);
-        const simulated = (await readCallOrigin(s.db, work))?.simulated ?? false;
-        const selected = result.success ? result.data.items[0].outputs.filter((output) => output.outputKey === request.outputKey) : [];
-        if (work.service !== "image-executor" || work.operation !== "generate" || work.category !== "paidImage" ||
-          !["succeeded", "partial"].includes(work.status) || !await hasTrustedResult(s.db, work) || selected.length !== 1 ||
+        const result = z
+          .object({
+            items: z
+              .array(
+                z.object({
+                  outputs: z.array(
+                    z.object({
+                      outputKey: id,
+                      nativeFile: z.json().optional(),
+                      placeholder: z
+                        .strictObject({ version: z.literal(1), output: count })
+                        .optional(),
+                    }),
+                  ),
+                }),
+              )
+              .length(1),
+          })
+          .safeParse(work.resultPayload);
+        const simulated =
+          (await readCallOrigin(s.db, work))?.simulated ?? false;
+        const selected = result.success
+          ? result.data.items[0].outputs.filter(
+              (output) => output.outputKey === request.outputKey,
+            )
+          : [];
+        if (
+          work.service !== "image-executor" ||
+          work.operation !== "generate" ||
+          work.category !== "paidImage" ||
+          !["succeeded", "partial"].includes(work.status) ||
+          !(await hasTrustedResult(s.db, work)) ||
+          selected.length !== 1 ||
           (simulated
             ? request.nativeFile !== undefined || !selected[0].placeholder
-            // The stored observed file is used; a supplied copy must still equal it (#64:
-            // the Manager need not copy a signed link).
-            : selected[0].nativeFile === undefined || (request.nativeFile !== undefined &&
-              fingerprint(selected[0].nativeFile) !== fingerprint(request.nativeFile))))
-          throw bookletConflict("Retain only the exact observed native image output.");
-        const m = await mutation(s, "refreshFence", request, request.fence);
-        const receipt = await repo.refreshFence(s.production._id, m);
-        const media = bookletMedia(s.db, s.actor, { documentVersion: 2, maxBytes: 8 * 1024 * 1024 });
-        const assetId = fingerprint([s.actor.uid, s.production._id, request.callId, request.outputKey, null]);
-        const prior = await s.db.collection("bookletAssets").findOne({
-          _id: assetId as never, ownerId: s.actor.uid, productionId: s.production._id, state: "ready", originalAssetId: null,
+            : // The stored observed file is used; a supplied copy must still equal it (#64:
+              // the Manager need not copy a signed link).
+              selected[0].nativeFile === undefined ||
+              (request.nativeFile !== undefined &&
+                fingerprint(selected[0].nativeFile) !==
+                  fingerprint(request.nativeFile)))
+        )
+          throw bookletConflict(
+            "Retain only the exact observed native image output.",
+          );
+        const receipt = s.retainOnly
+          ? { fence: request.fence }
+          : await repo.refreshFence(
+              s.production._id,
+              await mutation(s, "refreshFence", request, request.fence),
+            );
+        const media = bookletMedia(s.db, s.actor, {
+          documentVersion: 2,
+          maxBytes: 8 * 1024 * 1024,
         });
-        if (prior) return { asset: (await media.read(s.production._id, assetId)).asset, fence: receipt.fence };
-        const payload = z.object({ items: z.array(z.object({ input: z.object({ prepared: z.object({
-          settings: z.object({ format: z.enum(["png", "jpeg", "webp"]),
-            canvas: z.object({ width: z.number().int().positive(), height: z.number().int().positive() }).optional(),
-          }),
-        }) }) })).length(1) }).parse(work.requestPayload);
+        const assetId = fingerprint([
+          s.actor.uid,
+          s.production._id,
+          request.callId,
+          request.outputKey,
+          null,
+        ]);
+        const prior = await s.db.collection("bookletAssets").findOne({
+          _id: assetId as never,
+          ownerId: s.actor.uid,
+          productionId: s.production._id,
+          state: "ready",
+          originalAssetId: null,
+        });
+        if (prior)
+          return {
+            asset: (await media.read(s.production._id, assetId)).asset,
+            fence: receipt.fence,
+          };
+        const payload = z
+          .object({
+            items: z
+              .array(
+                z.object({
+                  input: z.object({
+                    prepared: z.object({
+                      settings: z.object({
+                        format: z.enum(["png", "jpeg", "webp"]),
+                        canvas: z
+                          .object({
+                            width: z.number().int().positive(),
+                            height: z.number().int().positive(),
+                          })
+                          .optional(),
+                      }),
+                    }),
+                  }),
+                }),
+              )
+              .length(1),
+          })
+          .parse(work.requestPayload);
         const { format, canvas } = payload.items[0].input.prepared.settings;
         let bytes: Buffer;
         if (simulated) {
-          if (!canvas) throw bookletConflict("The prepared picture size is unavailable.");
-          bytes = await renderPlaceholder({ callId: work.callId, output: selected[0].placeholder!.output, ...canvas, format });
+          if (!canvas)
+            throw bookletConflict("The prepared picture size is unavailable.");
+          bytes = await renderPlaceholder({
+            callId: work.callId,
+            output: selected[0].placeholder!.output,
+            ...canvas,
+            format,
+          });
         } else {
-          const file = z.object({ type: z.literal("image"), transfer_method: z.literal("tool_file"),
-            related_id: z.string().uuid(), url: z.string().max(2048),
-          }).parse(selected[0].nativeFile);
+          const file = z
+            .object({
+              type: z.literal("image"),
+              transfer_method: z.literal("tool_file"),
+              related_id: z.string().uuid(),
+              url: z.string().max(2048),
+            })
+            .parse(selected[0].nativeFile);
           const config = parseDifyConfig(process.env);
-          if (config.mode !== "live") throw bookletConflict("Native original download configuration is unavailable.");
-          bytes = await downloadProviderImage(file, config.baseUrl, 8 * 1024 * 1024);
+          if (config.mode !== "live")
+            throw bookletConflict(
+              "Native original download configuration is unavailable.",
+            );
+          bytes = await downloadProviderImage(
+            file,
+            config.baseUrl,
+            8 * 1024 * 1024,
+          );
         }
         s.signal.throwIfAborted();
-        const asset = await media.retainOriginal(s.production._id, { operationId: work.callId,
-          outputKey: request.outputKey, mime: `image/${format}`,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-        }, bytes);
+        const asset = await media.retainOriginal(
+          s.production._id,
+          {
+            operationId: work.callId,
+            outputKey: request.outputKey,
+            mime: `image/${format}`,
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+          },
+          bytes,
+        );
         return { asset, fence: receipt.fence };
       },
     ),
@@ -958,11 +1600,17 @@ export function createBookletMcpToolsV2(
         const shape = z
           .strictObject({
             artifactId: id,
-            content: z.union([
-              bookletContentV2Schema,
-              z.strictObject({ transferId: id }),
-              z.strictObject({ callId: id, itemId: id.optional(), proposalIndex: count.optional() }),
-            ]).optional(),
+            content: z
+              .union([
+                bookletContentV2Schema,
+                z.strictObject({ transferId: id }),
+                z.strictObject({
+                  callId: id,
+                  itemId: id.optional(),
+                  proposalIndex: count.optional(),
+                }),
+              ])
+              .optional(),
             revalidatedFrom: id.optional(),
             sources: z.array(bookletSourceV2Schema).optional(),
             assets: z.array(assetIdentitySchema).optional(),
@@ -980,7 +1628,9 @@ export function createBookletMcpToolsV2(
         // A work reference lets the app take sources and evidence from the retained
         // work, so the Manager never copies them across paged reads (#64).
         const cited =
-          given.content && !("kind" in given.content) && "callId" in given.content
+          given.content &&
+          !("kind" in given.content) &&
+          "callId" in given.content
             ? given.content
             : null;
         const citedWork = cited
@@ -997,7 +1647,10 @@ export function createBookletMcpToolsV2(
           );
         if (
           !citedWork &&
-          (!given.sources || !given.assets || !given.evidence || !given.mutationKey)
+          (!given.sources ||
+            !given.assets ||
+            !given.evidence ||
+            !given.mutationKey)
         )
           throw bookletConflict(
             "sources, assets, evidence and mutationKey are required unless content is {callId} of retained specialist work.",
@@ -1017,34 +1670,73 @@ export function createBookletMcpToolsV2(
               cited!.proposalIndex ?? null,
             ]),
         };
-        const previous = request.revalidatedFrom ? await bookletRepositoryV2(s.db, s.actor)
-          .getRevision(s.production._id, request.revalidatedFrom) : null;
-        const origin = previous?.productionId === s.production._id && !request.evidence.length && previous.provenance.operationId.startsWith("reuse:")
-          ? await bookletRepositoryV2(s.db, s.actor).getRevision(s.production._id, previous.provenance.operationId.slice(6)) : null;
-        const reuse = previous && (previous.productionId !== s.production._id || origin && origin.productionId !== s.production._id &&
-          origin.contentHash === previous.contentHash && fingerprint(origin.assets) === fingerprint(previous.assets));
+        const previous = request.revalidatedFrom
+          ? await bookletRepositoryV2(s.db, s.actor).getRevision(
+              s.production._id,
+              request.revalidatedFrom,
+            )
+          : null;
+        const origin =
+          previous?.productionId === s.production._id &&
+          !request.evidence.length &&
+          previous.provenance.operationId.startsWith("reuse:")
+            ? await bookletRepositoryV2(s.db, s.actor).getRevision(
+                s.production._id,
+                previous.provenance.operationId.slice(6),
+              )
+            : null;
+        const reuse =
+          previous &&
+          (previous.productionId !== s.production._id ||
+            (origin &&
+              origin.productionId !== s.production._id &&
+              origin.contentHash === previous.contentHash &&
+              fingerprint(origin.assets) === fingerprint(previous.assets)));
         let resolved = request.content;
         if (resolved === undefined) {
-          if (!request.revalidatedFrom) throw bookletConflict("Content or a revalidatedFrom revision is required.");
+          if (!request.revalidatedFrom)
+            throw bookletConflict(
+              "Content or a revalidatedFrom revision is required.",
+            );
           resolved = previous!.content;
         } else if (!("kind" in resolved) && "transferId" in resolved) {
-          resolved = bookletContentV2Schema.parse(JSON.parse((await bookletTransfers(s.db, s.actor, s.production._id, 2)
-            .read(resolved.transferId, "revision", s.signal)).toString("utf8")));
+          resolved = bookletContentV2Schema.parse(
+            JSON.parse(
+              (
+                await bookletTransfers(s.db, s.actor, s.production._id, 2).read(
+                  resolved.transferId,
+                  "revision",
+                  s.signal,
+                )
+              ).toString("utf8"),
+            ),
+          );
         }
-        const manifest = "kind" in resolved && resolved.kind === "book-manifest";
-        if (reuse && !("kind" in resolved)) throw bookletConflict("Predecessor reuse requires its exact content body.");
-        if (reuse && request.evidence.length) throw bookletConflict("Predecessor reuse does not claim current producer evidence.");
-        if (!reuse && !manifest && !request.evidence.length) throw bookletConflict("Retained producer evidence is required.");
-        const producers = manifest || reuse ? [] : await s.db
-          .collection<WorkV2>("bookletWork")
-          .find({
-            ownerId: s.actor.uid,
-            productionId: s.production._id,
-            status: { $in: ["succeeded", "partial"] },
-            evidenceIds: { $all: request.evidence },
-          })
-          .limit(2)
-          .toArray();
+        const manifest =
+          "kind" in resolved && resolved.kind === "book-manifest";
+        if (reuse && !("kind" in resolved))
+          throw bookletConflict(
+            "Predecessor reuse requires its exact content body.",
+          );
+        if (reuse && request.evidence.length)
+          throw bookletConflict(
+            "Predecessor reuse does not claim current producer evidence.",
+          );
+        if (!reuse && !manifest && !request.evidence.length)
+          throw bookletConflict("Retained producer evidence is required.");
+        const producers =
+          manifest || reuse
+            ? []
+            : await s.db
+                .collection<WorkV2>("bookletWork")
+                .find({
+                  ownerId: s.actor.uid,
+                  productionId: s.production._id,
+                  status: { $in: ["succeeded", "partial"] },
+                  evidenceIds: { $all: request.evidence },
+                })
+                .limit(2)
+                .toArray();
         if (!manifest && !reuse && producers.length !== 1)
           throw bookletConflict(
             "An unambiguous retained producer is required.",
@@ -1079,7 +1771,8 @@ export function createBookletMcpToolsV2(
           const items = result.items.filter(
             (item) =>
               item.status === "succeeded" &&
-              (reference.itemId === undefined || item.itemId === reference.itemId),
+              (reference.itemId === undefined ||
+                item.itemId === reference.itemId),
           );
           let candidates = items.flatMap((item) => item.proposals);
           if (reference.proposalIndex !== undefined) {
@@ -1094,14 +1787,17 @@ export function createBookletMcpToolsV2(
           } else {
             // Without an index, the artifact's own subject and kind select the proposal.
             const subject = s.production.subjects.find((subject) =>
-              subject.artifacts.some((artifact) => artifact.id === request.artifactId),
+              subject.artifacts.some(
+                (artifact) => artifact.id === request.artifactId,
+              ),
             );
             const artifact = subject?.artifacts.find(
               (artifact) => artifact.id === request.artifactId,
             );
             candidates = candidates.filter(
               (proposal) =>
-                proposal.subjectId === subject?.id && proposal.kind === artifact?.kind,
+                proposal.subjectId === subject?.id &&
+                proposal.kind === artifact?.kind,
             );
           }
           if (candidates.length > 1)
@@ -1112,10 +1808,14 @@ export function createBookletMcpToolsV2(
             throw bookletConflict(
               "No retained proposal of this work matches the artifact's subject and kind; check artifactId, or add content.itemId and content.proposalIndex.",
             );
-          const selected = bookletContentV2Schema.safeParse(candidates[0].content);
+          const selected = bookletContentV2Schema.safeParse(
+            candidates[0].content,
+          );
           if (!selected.success)
             throw bookletConflict(
-              "The retained proposal is not valid " + String(candidates[0].kind) + " content and cannot be saved: " +
+              "The retained proposal is not valid " +
+                String(candidates[0].kind) +
+                " content and cannot be saved: " +
                 issuePaths(selected.error),
             );
           content = selected.data;
@@ -1130,10 +1830,22 @@ export function createBookletMcpToolsV2(
           content,
           sources: request.sources,
           assets: request.assets,
-          ...(request.revalidatedFrom ? { revalidatedFrom: request.revalidatedFrom } : {}),
+          ...(request.revalidatedFrom
+            ? { revalidatedFrom: request.revalidatedFrom }
+            : {}),
           provenance: {
             runId: s.job._id,
-            operationId: reuse ? "reuse:" + (origin?._id ?? previous!._id) : manifest ? "manifest:" + fingerprint([request.artifactId, content, request.sources, request.assets]) : producers[0].callId,
+            operationId: reuse
+              ? "reuse:" + (origin?._id ?? previous!._id)
+              : manifest
+                ? "manifest:" +
+                  fingerprint([
+                    request.artifactId,
+                    content,
+                    request.sources,
+                    request.assets,
+                  ])
+                : producers[0].callId,
             evidenceIds: request.evidence,
           },
         });
@@ -1210,7 +1922,17 @@ export function createBookletMcpToolsV2(
       async (raw, s) => {
         const request = z
           .strictObject({
-            subjects: z.array(subjectInputSchema),
+            // Only a page has a role; a missing one is no role (stage 2a, 2026-12-16:
+            // a character indexed without it was refused).
+            subjects: z.array(
+              z.preprocess(
+                (value) =>
+                  value && typeof value === "object" && !("pageRole" in value)
+                    ? { ...value, pageRole: null }
+                    : value,
+                subjectInputSchema,
+              ),
+            ),
             artifacts: z.array(
               z.strictObject({
                 subjectId: id,
@@ -1272,85 +1994,167 @@ export function createBookletMcpToolsV2(
     ),
     {
       name: "booklet_sources_v2",
-      description: "Verify owned immutable sources and return exact original pixels in requested order. Never return derivatives or resize originals.",
+      description:
+        "Verify owned immutable sources and return exact original pixels in requested order. Never return derivatives or resize originals.",
       permission: "extension:booklets:read",
       write: false,
       runContext: true,
       input,
       // Strip the internal binary carrier before JSON output. The existing MCP
       // handler projects it separately as ordered image content blocks.
-      output: z.object({ result: z.object({ references: bookletReferencesV2Schema }) }),
-      images: (result) => z.array(z.object({ data: z.instanceof(Uint8Array), mimeType: z.string() })).parse(result.images),
+      output: z.object({
+        result: z.object({ references: bookletReferencesV2Schema }),
+      }),
+      images: (result) =>
+        z
+          .array(
+            z.object({ data: z.instanceof(Uint8Array), mimeType: z.string() }),
+          )
+          .parse(result.images),
       async run(raw, context) {
         const value = input.parse(raw);
         const s = await scope(value.runContext, "booklet_sources_v2", context);
         const payload: unknown = JSON.parse(value.request);
-        if (JSON.stringify(payload).includes(s.secret)) throw bookletConflict("Private Run context cannot enter source requests.");
-        const request = z.strictObject({
-          sources: z.array(bookletSourceV2Schema),
-          references: bookletReferencesV2Schema,
-        }).parse(payload);
-        const records = await s.db.collection<RevisionV2>("bookletRevisions").find({
-          ownerId: s.actor.uid,
-          productionId: s.production._id,
-          documentVersion: 2,
-          _id: { $in: request.sources.map((source) => source.revisionId) },
-        }, { projection: { _id: 1, artifactId: 1, contentHash: 1 } }).toArray();
+        if (JSON.stringify(payload).includes(s.secret))
+          throw bookletConflict(
+            "Private Run context cannot enter source requests.",
+          );
+        const request = z
+          .strictObject({
+            sources: z.array(bookletSourceV2Schema),
+            references: bookletReferencesV2Schema,
+          })
+          .parse(payload);
+        const records = await s.db
+          .collection<RevisionV2>("bookletRevisions")
+          .find(
+            {
+              ownerId: s.actor.uid,
+              productionId: s.production._id,
+              documentVersion: 2,
+              _id: { $in: request.sources.map((source) => source.revisionId) },
+            },
+            { projection: { _id: 1, artifactId: 1, contentHash: 1 } },
+          )
+          .toArray();
         for (const source of request.sources)
-          if (!records.some((row) => row._id === source.revisionId && row.artifactId === source.artifactId && row.contentHash === source.contentHash))
-            throw bookletConflict("Source identity differs from its owned immutable revision.");
-        const media = bookletMedia(s.db, s.actor, { documentVersion: 2, maxBytes: 8 * 1024 * 1024 });
+          if (
+            !records.some(
+              (row) =>
+                row._id === source.revisionId &&
+                row.artifactId === source.artifactId &&
+                row.contentHash === source.contentHash,
+            )
+          )
+            throw bookletConflict(
+              "Source identity differs from its owned immutable revision.",
+            );
+        const media = bookletMedia(s.db, s.actor, {
+          documentVersion: 2,
+          maxBytes: 8 * 1024 * 1024,
+        });
         const images: { data: Uint8Array; mimeType: string }[] = [];
-        const references: { assetId: string; sha256: string; bytes: number }[] = [];
+        const references: { assetId: string; sha256: string; bytes: number }[] =
+          [];
         for (const ref of request.references) {
           s.signal.throwIfAborted();
-          if (!await s.db.collection("bookletAssets").findOne({
-            _id: ref.assetId as never, ownerId: s.actor.uid, originalAssetId: null, state: "ready",
-            sha256: ref.sha256, bytes: ref.bytes,
-          }, { projection: { _id: 1 } }))
-            throw bookletConflict("Source must match its exact retained original identity.");
+          if (
+            !(await s.db.collection("bookletAssets").findOne(
+              {
+                _id: ref.assetId as never,
+                ownerId: s.actor.uid,
+                originalAssetId: null,
+                state: "ready",
+                sha256: ref.sha256,
+                bytes: ref.bytes,
+              },
+              { projection: { _id: 1 } },
+            ))
+          )
+            throw bookletConflict(
+              "Source must match its exact retained original identity.",
+            );
           const original = await media.read(s.production._id, ref.assetId);
-          if (original.asset.originalAssetId || original.asset.sha256 !== ref.sha256 || original.asset.bytes !== ref.bytes)
-            throw bookletConflict("Source must match its exact retained original identity.");
-          references.push({ assetId: ref.assetId, sha256: ref.sha256, bytes: ref.bytes });
+          if (
+            original.asset.originalAssetId ||
+            original.asset.sha256 !== ref.sha256 ||
+            original.asset.bytes !== ref.bytes
+          )
+            throw bookletConflict(
+              "Source must match its exact retained original identity.",
+            );
+          references.push({
+            assetId: ref.assetId,
+            sha256: ref.sha256,
+            bytes: ref.bytes,
+          });
           images.push({ data: original.bytes, mimeType: original.asset.mime });
         }
         s.signal.throwIfAborted();
-        if (JSON.stringify(references).includes(s.secret)) throw bookletConflict("Private Run context cannot be returned.");
+        if (JSON.stringify(references).includes(s.secret))
+          throw bookletConflict("Private Run context cannot be returned.");
         return { result: { references }, images };
       },
     },
+    bookletExchangeToolV2({
+      getDb,
+      effects,
+      readScope,
+      workFact,
+      input: input.extend({
+        // Package 0.4.0: the decide node's actions_json and reason, and its execution_ready variable.
+        decision: z
+          .string()
+          .max(256 * 1024)
+          .optional(),
+        reason: z.string().max(4000).optional(),
+        executionReady: z.string().max(16).optional(),
+      }),
+    }),
     tool(
       "begin_work",
       "Register child intent or atomically authorize configured text/image work or unpaid preparation, checking ownership, funding, locks and usage.",
       async (raw, s) => {
         const request = z
-          .discriminatedUnion("action", [z.strictObject({
-            action: z.literal("register"),
-            childRequest: z.json(),
-            // Optional: the app completes cited sources and derives the hash itself.
-            requestHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-            // Optional for a review only: its targets are the IDs in items[].input.targetIds.
-            targets: z.array(id).min(1).optional(),
-            retryOf: id.nullable().optional(),
-            correction: workRegistrationV2Schema.shape.correction,
-            fence: count,
-          }), z.strictObject({
-            action: z.literal("dispatch"), callId: id,
-            requestHash: z.string().regex(/^[a-f0-9]{64}$/), fence: count,
-            // Only a Manager that skips the provider for a simulated step sends this.
-            aiModeProtocol: z.literal(1).optional(),
-          }), z.strictObject({
-            // Read-only: return registered work's stored, app-completed request, so a
-            // Manager that lost it between Runs dispatches it without copying sources.
-            action: z.literal("recall"), callId: id, fence: count,
-          })])
+          .discriminatedUnion("action", [
+            z.strictObject({
+              action: z.literal("register"),
+              childRequest: z.json(),
+              // Optional: the app completes cited sources and derives the hash itself.
+              requestHash: z
+                .string()
+                .regex(/^[a-f0-9]{64}$/)
+                .optional(),
+              // Optional for a review only: its targets are the IDs in items[].input.targetIds.
+              targets: z.array(id).min(1).optional(),
+              retryOf: id.nullable().optional(),
+              correction: workRegistrationV2Schema.shape.correction,
+              fence: count,
+            }),
+            z.strictObject({
+              action: z.literal("dispatch"),
+              callId: id,
+              requestHash: z.string().regex(/^[a-f0-9]{64}$/),
+              fence: count,
+              // Only a Manager that skips the provider for a simulated step sends this.
+              aiModeProtocol: z.literal(1).optional(),
+            }),
+            z.strictObject({
+              // Read-only: return registered work's stored, app-completed request, so a
+              // Manager that lost it between Runs dispatches it without copying sources.
+              action: z.literal("recall"),
+              callId: id,
+              fence: count,
+            }),
+          ])
           .parse(raw);
         if (request.action === "recall") {
           const repo = bookletRepositoryV2(s.db, s.actor);
           const work = await repo.getWork(s.production._id, request.callId);
           if (work.status !== "registered" || work.requestPayload === undefined)
-            throw bookletConflict("Only registered, undispatched work can be recalled.");
+            throw bookletConflict(
+              "Only registered, undispatched work can be recalled.",
+            );
           return {
             callId: work.callId,
             requestHash: work.requestHash,
@@ -1361,27 +2165,68 @@ export function createBookletMcpToolsV2(
         }
         if (request.action === "dispatch") {
           await readBookletSuiteV2(s.db, s.production, s.job);
-          const repo = bookletRepositoryV2(s.db, s.actor, undefined, { atomicMutations: true });
+          const repo = bookletRepositoryV2(s.db, s.actor, undefined, {
+            atomicMutations: true,
+          });
           const work = await repo.getWork(s.production._id, request.callId);
-          const payload = z.object({ references: bookletReferencesV2Schema }).safeParse(work.requestPayload);
-          const prepare = work.service === "image-executor" && work.operation === "prepare" && work.category === "nonPaid";
-          const generate = work.service === "image-executor" && work.operation === "generate" && work.category === "paidImage";
-          if ((!prepare && !generate && work.category !== "paidLlm") || work.service === "manager" || (work.service === "image-executor" && !prepare && !generate) ||
-            (work.service === "quality-reviewer" && !["text", "specification", "image_request", "image", "whole_book", "correction"].includes(work.operation)) || !payload.success)
-            throw bookletConflict("Only registered specialist work with bounded original references is available for dispatch.");
+          const payload = z
+            .object({ references: bookletReferencesV2Schema })
+            .safeParse(work.requestPayload);
+          const prepare =
+            work.service === "image-executor" &&
+            work.operation === "prepare" &&
+            work.category === "nonPaid";
+          const generate =
+            work.service === "image-executor" &&
+            work.operation === "generate" &&
+            work.category === "paidImage";
+          if (
+            (!prepare && !generate && work.category !== "paidLlm") ||
+            work.service === "manager" ||
+            (work.service === "image-executor" && !prepare && !generate) ||
+            (work.service === "quality-reviewer" &&
+              ![
+                "text",
+                "specification",
+                "image_request",
+                "image",
+                "whole_book",
+                "correction",
+              ].includes(work.operation)) ||
+            !payload.success
+          )
+            throw bookletConflict(
+              "Only registered specialist work with bounded original references is available for dispatch.",
+            );
           const m = await mutation(s, "dispatchWork", request, request.fence);
           const receipt = await repo.dispatchWork(s.production._id, {
-            ...m, callId: request.callId, requestHash: request.requestHash,
-            ...(request.aiModeProtocol ? { aiModeProtocol: request.aiModeProtocol } : {}),
+            ...m,
+            callId: request.callId,
+            requestHash: request.requestHash,
+            ...(request.aiModeProtocol
+              ? { aiModeProtocol: request.aiModeProtocol }
+              : {}),
           });
           // Read what dispatch saved, so a repeat after a switch answers the same.
           if ((await readCallOrigin(s.db, work))?.simulated) {
             const saved = await repo.getWork(s.production._id, request.callId);
-            if (!await hasTrustedResult(s.db, saved)) throw bookletConflict("The simulated result is unavailable.");
-            return { callId: request.callId, requestHash: request.requestHash, status: saved.status,
-              simulated: true, result: saved.resultPayload, fence: receipt.fence };
+            if (!(await hasTrustedResult(s.db, saved)))
+              throw bookletConflict("The simulated result is unavailable.");
+            return {
+              callId: request.callId,
+              requestHash: request.requestHash,
+              status: saved.status,
+              simulated: true,
+              result: saved.resultPayload,
+              fence: receipt.fence,
+            };
           }
-          return { callId: request.callId, requestHash: request.requestHash, status: "dispatching", fence: receipt.fence };
+          return {
+            callId: request.callId,
+            requestHash: request.requestHash,
+            status: "dispatching",
+            fence: receipt.fence,
+          };
         }
         const {
           fence,
@@ -1398,6 +2243,9 @@ export function createBookletMcpToolsV2(
           retryOf,
           correction,
         };
+        // D15: only an exchange asks for two image checks, so each discard is one it counted.
+        if (!exchangeSession(s.db) && asksTwoChecks(childRequest))
+          throw bookletConflict(twoChecksRefusal);
         const m = await mutation(s, "registerWork", request, fence);
         const receipt = await registerBookletWorkV2(
           s.db,
@@ -1435,3 +2283,46 @@ export const briefResultWait = {
 };
 
 export const bookletMcpToolsV2 = createBookletMcpToolsV2();
+
+/**
+ * The newest passing, complete review of `revision` under the given bindings among
+ * `rows`, by the acceptance search's own conditions and order (#64).
+ */
+export function newestPassing(
+  rows: AssessmentV2[],
+  want: {
+    ownerId: string;
+    productionId: string;
+    policyBinding: string;
+    reviewerBinding: string;
+    revision: { _id: string; artifactId: string; contentHash: string };
+    targetIds: string[];
+  },
+): AssessmentV2 | undefined {
+  const { revision } = want;
+  return rows
+    .filter(
+      (row) =>
+        row.ownerId === want.ownerId &&
+        row.productionId === want.productionId &&
+        row.complete === true &&
+        row.policyBinding === want.policyBinding &&
+        row.reviewerBinding === want.reviewerBinding &&
+        row.assessment.disposition === "pass" &&
+        row.assessment.targetHash === revision.contentHash &&
+        row.assessment.coverage.targetIds.some((id) =>
+          want.targetIds.includes(id),
+        ) &&
+        row.assessment.sources.some(
+          (source) =>
+            source.artifactId === revision.artifactId &&
+            source.revisionId === revision._id &&
+            source.contentHash === revision.contentHash,
+        ),
+    )
+    .sort(
+      (a, b) =>
+        b.createdAt.getTime() - a.createdAt.getTime() ||
+        (a._id < b._id ? 1 : a._id > b._id ? -1 : 0),
+    )[0];
+}

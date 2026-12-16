@@ -1,0 +1,261 @@
+// A booklet journey on staging, used by the #64 measurements (stage 2 and the remaining
+// checkpoints). It signs in as the staging test account, read from
+// ~/.config/unitale/staging/test-account.json and never printed, starts a booklet (or
+// presses Continue on one), and answers the Manager the way a hurried creator would: the
+// first option of a choice, a short text for an open question, Approve for a version.
+// It stops at a pause, a finished book or 15 minutes without a change.
+//
+// Usage: node scripts/staging/journey.mjs <label> [idea | resume:<productionId>]
+// Evidence goes to output/journeys/<label>/ (git-ignored): log.jsonl, production.txt and
+// screenshots. Playwright is not a dependency of the app: run
+// `npx --yes --package @playwright/cli playwright-cli --version` once so the npx cache
+// holds it, or point PLAYWRIGHT_MODULE at a folder whose node_modules has playwright.
+import { createRequire } from "node:module";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const ORIGIN = "https://unitale-staging.uniwares.co.uk";
+const label = process.argv[2];
+const idea =
+  process.argv[3] ??
+  "A small fox who learns to share her blanket on a cold night";
+if (!label || !/^[\w.-]+$/.test(label)) {
+  console.error(
+    "Usage: node scripts/staging/journey.mjs <label> [idea | resume:<productionId>]",
+  );
+  process.exit(2);
+}
+
+function playwright() {
+  const roots = process.env.PLAYWRIGHT_MODULE
+    ? [process.env.PLAYWRIGHT_MODULE]
+    : readdirSync(join(process.env.LOCALAPPDATA ?? "", "npm-cache/_npx"), {
+        withFileTypes: true,
+      })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) =>
+          join(process.env.LOCALAPPDATA, "npm-cache/_npx", entry.name),
+        );
+  for (const root of roots)
+    if (existsSync(join(root, "node_modules/playwright")))
+      return createRequire(join(root, "node_modules/"))("playwright");
+  throw new Error(
+    "Playwright not found: run `npx --yes --package @playwright/cli playwright-cli --version` or set PLAYWRIGHT_MODULE.",
+  );
+}
+
+const dir = join("output/journeys", label);
+mkdirSync(dir, { recursive: true });
+const t0 = Date.now();
+const log = (event) => {
+  const line = JSON.stringify({
+    s: Math.round((Date.now() - t0) / 1000),
+    at: new Date().toISOString(),
+    ...event,
+  });
+  appendFileSync(join(dir, "log.jsonl"), line + "\n");
+  console.log(line);
+};
+let shots = 0;
+const shot = (page, name) =>
+  page
+    .screenshot({
+      path: join(dir, `${String(++shots).padStart(2, "0")}-${name}.png`),
+    })
+    .catch(() => {});
+
+/** Opens a page, once more if the first load times out (stage 2a book 2). */
+async function open(page, url) {
+  try {
+    await page.goto(url, { timeout: 45000 });
+  } catch {
+    log({ event: "retry-load", url });
+    await page.goto(url, { timeout: 45000 });
+  }
+}
+
+const account = JSON.parse(
+  readFileSync(
+    join(homedir(), ".config/unitale/staging/test-account.json"),
+    "utf8",
+  ),
+);
+const { chromium } = playwright();
+const browser = await chromium.launch({ channel: "chrome" });
+const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+const errors = [];
+page.on("pageerror", (e) => errors.push(String(e).slice(0, 300)));
+try {
+  await open(page, ORIGIN + "/account");
+  await page.locator('input[type="email"]').first().fill(account.email);
+  await page.locator('input[type="password"]').first().fill(account.password);
+  await page.locator('input[type="password"]').first().press("Enter");
+  await page.waitForFunction(
+    () => !document.querySelector('input[type="password"]'),
+    null,
+    { timeout: 30000 },
+  );
+  log({ event: "signed-in" });
+
+  let productionId;
+  if (idea.startsWith("resume:")) {
+    productionId = idea.slice(7);
+    await open(page, ORIGIN + "/books/" + productionId);
+    const cont = page.getByRole("button", { name: "Continue", exact: true });
+    await cont.waitFor({ timeout: 30000 });
+    await shot(page, "before-continue");
+    await cont.click();
+    log({ event: "continued", productionId });
+  } else {
+    await open(page, ORIGIN + "/books/new");
+    await page.getByLabel("Your story idea").fill(idea);
+    await page.getByRole("button", { name: "Send" }).click();
+    const start = page.getByRole("button", { name: "Start my book" });
+    await start.waitFor({ timeout: 30000 });
+    await shot(page, "consent");
+    await start.click();
+    await page.waitForURL(/\/books\/[0-9a-f]{64}$/, { timeout: 90000 });
+    productionId = page.url().split("/").pop();
+    log({ event: "started", productionId });
+  }
+  writeFileSync(join(dir, "production.txt"), productionId);
+
+  let lastAction = Date.now();
+  // A question is answered once. It shows again only as a new question, after the book
+  // has worked on the answer (stage 2a book 1 typed into a busy composer).
+  const answered = new Set();
+  let notTaken = 0;
+  const deadline = t0 + 60 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(3000);
+    const approve = page.getByRole("button", { name: "Approve this version" });
+    const legend = page.locator("#book-question");
+    const reply = page.locator("#book-reply");
+    const send = page.getByRole("button", { name: "Send" });
+    if (
+      (await approve.isVisible().catch(() => false)) &&
+      (await approve.isEnabled().catch(() => false))
+    ) {
+      const subject = await page
+        .locator("#book-change-target")
+        .innerText()
+        .catch(() => "");
+      await shot(page, "approval");
+      await approve.click();
+      log({ event: "approved", subject: subject.slice(0, 120) });
+      answered.clear();
+      lastAction = Date.now();
+      continue;
+    }
+    if (await legend.isVisible().catch(() => false)) {
+      const prompt = (await legend.innerText().catch(() => "")).slice(0, 160);
+      if (answered.has(prompt)) continue;
+      const group = page
+        .locator(
+          '[aria-labelledby="book-question"], fieldset:has(#book-question)',
+        )
+        .first();
+      const options = group.locator(
+        'button:enabled, [role="checkbox"]:enabled, [role="radio"]:enabled, input:enabled',
+      );
+      const count = await options.count().catch(() => 0);
+      if (count > 0) {
+        const first = options.first();
+        const text = (await first.innerText().catch(() => "")).slice(0, 60);
+        await first.click();
+        await page.waitForTimeout(400);
+        if (await send.isEnabled().catch(() => false)) await send.click();
+        // Answered only once the page took it: the question changed or its options closed.
+        const taken = await page
+          .waitForFunction(
+            (before) => {
+              const legend = document.querySelector("#book-question");
+              return (
+                !legend ||
+                legend.textContent?.slice(0, 160) !== before ||
+                !legend
+                  .closest("fieldset, [aria-labelledby='book-question']")
+                  ?.querySelector("button:enabled, input:enabled")
+              );
+            },
+            prompt,
+            { timeout: 10000 },
+          )
+          .then(() => true)
+          .catch(() => false);
+        if (!taken) {
+          log({ event: "choice-not-taken", prompt });
+          // Clicking again could toggle a multi-select off; three misses end the journey.
+          if (++notTaken >= 3) {
+            await shot(page, "stuck");
+            break;
+          }
+          continue;
+        }
+        notTaken = 0;
+        log({ event: "chose", prompt, option: text, options: count });
+      } else if (await reply.isEnabled().catch(() => false)) {
+        await reply.fill("Whatever you think is best, please go ahead.");
+        await page.waitForTimeout(300);
+        // The composer is ready only when Send is; a busy book keeps it disabled.
+        if (!(await send.isEnabled().catch(() => false))) {
+          await reply.fill("");
+          continue;
+        }
+        await send.click();
+        log({ event: "typed", prompt });
+      } else continue;
+      await shot(page, "answered");
+      answered.add(prompt);
+      lastAction = Date.now();
+      continue;
+    }
+    const body = await page
+      .locator("main")
+      .innerText()
+      .catch(() => "");
+    if (
+      /your book is ready|read your book|download/i.test(body) &&
+      Date.now() - lastAction > 30000
+    ) {
+      log({ event: "finished-text" });
+      break;
+    }
+    if (
+      Date.now() - lastAction > 20000 &&
+      /Continue/.test(body) &&
+      (await page
+        .getByRole("button", { name: "Continue", exact: true })
+        .isVisible()
+        .catch(() => false))
+    ) {
+      await shot(page, "paused");
+      log({ event: "paused", tail: body.slice(-400) });
+      break;
+    }
+    if (Date.now() - lastAction > 15 * 60 * 1000) {
+      log({ event: "idle-15min", tail: body.slice(-300) });
+      break;
+    }
+  }
+  await shot(page, "end");
+  log({ event: "end", url: page.url(), errors: errors.slice(0, 5) });
+} catch (error) {
+  await shot(page, "error");
+  log({
+    event: "error",
+    message: String(error).slice(0, 400),
+    url: page.url(),
+  });
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}

@@ -18,12 +18,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  FieldDescription,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "@/components/ui/field";
+import { FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { HelpTip } from "@/components/runs/admin-editors";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Table,
@@ -33,6 +29,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { radioCard, recordedTime } from "./admin-choice";
 
 type Modes = NonNullable<AiModesAdminView["modes"]>;
 type Mode = Modes["text"];
@@ -67,7 +64,6 @@ const pair = (value: Modes | null) =>
     : "Not set or invalid";
 const usesFake = (value: Modes | null) =>
   value?.text === "fake" || value?.image === "fake";
-const time = (at: string | null) => at?.replace("T", " ").slice(0, 16) ?? "—";
 
 const choices: { key: keyof Modes; legend: string; help: string }[] = [
   {
@@ -186,13 +182,20 @@ export function AiModesCard({
   return (
     <Card className="shadow-none">
       <CardHeader>
-        <CardTitle role="heading" aria-level={2}>
+        <CardTitle
+          role="heading"
+          aria-level={2}
+          className="flex items-center gap-1"
+        >
           AI test modes
+          <HelpTip label="AI test modes">
+            Calls already sent finish as they started. Customer credits and
+            package limits are the same in every mode.
+          </HelpTip>
         </CardTitle>
         <CardDescription>
           Changes apply from the next step, including in books already under
-          way. Calls already sent finish as they started. Customer credits and
-          package limits are the same in every mode.
+          way.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -245,12 +248,12 @@ export function AiModesCard({
           <div className="grid gap-6 sm:grid-cols-2">
             {choices.map(({ key, legend, help }) => (
               <FieldSet key={key} className="gap-3">
-                <FieldLegend className="text-sm font-medium">
+                <FieldLegend className="flex items-center gap-1 text-sm font-medium">
                   {legend}
+                  <HelpTip label={legend}>{help}</HelpTip>
                 </FieldLegend>
                 <RadioGroup
                   aria-label={legend}
-                  aria-describedby={`ai-mode-${key}-help`}
                   value={values[key]}
                   disabled={pending}
                   onValueChange={(value) =>
@@ -262,7 +265,7 @@ export function AiModesCard({
                     <FieldLabel
                       key={mode}
                       htmlFor={`ai-mode-${key}-${mode}`}
-                      className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border bg-card p-3 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[[data-state=checked]]:border-primary"
+                      className={radioCard}
                     >
                       <RadioGroupItem
                         id={`ai-mode-${key}-${mode}`}
@@ -273,9 +276,6 @@ export function AiModesCard({
                     </FieldLabel>
                   ))}
                 </RadioGroup>
-                <FieldDescription id={`ai-mode-${key}-help`}>
-                  {help}
-                </FieldDescription>
               </FieldSet>
             ))}
           </div>
@@ -299,10 +299,12 @@ export function AiModesCard({
           </p>
           {simulated.books.length > 0 && (
             <>
-              <p className="text-sm text-muted-foreground">
-                These book versions can’t be used as quality evidence. Neither
-                can any version started from them or reusing their parts. Up to
-                20 are shown, newest first.
+              <p className="flex items-center gap-1 text-sm text-muted-foreground">
+                These book versions can’t be used as quality evidence.
+                <HelpTip label="simulated book versions">
+                  Neither can any version started from them or reusing their
+                  parts. Up to 20 are shown, newest first.
+                </HelpTip>
               </p>
               <Table>
                 <TableHeader>
@@ -353,7 +355,7 @@ export function AiModesCard({
               <TableBody>
                 {view.history.map((row) => (
                   <TableRow key={row.id}>
-                    <TableCell>{time(row.at)}</TableCell>
+                    <TableCell>{recordedTime(row.at)}</TableCell>
                     <TableCell dir="ltr" className="font-mono text-xs">
                       {row.actorUid}
                     </TableCell>

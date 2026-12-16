@@ -95,6 +95,15 @@ mutate this repository's index, refs or history. After relevant edits run
 `npm run check:docs`, `npm run check:i18n` and `npm run check:skills`.
 Refresh generated inventories/assets and skill hashes only for reviewed changes.
 
+Server data access follows the Handbook's
+[data access rules](https://github.com/Uniwares-LTD/handbook/blob/main/docs/guidance/engineering.md#data-access-and-request-cost);
+this repository's budgets and measurement method are in
+[MCP: database cost](../docs/mcp.md#database-cost). A change to an MCP tool, the booklet
+exchange, the booklet repository or a store module it calls reports the affected flow's
+command count before and after. It keeps or tightens the command ceilings in
+`tests/accounts/booklet-exchange.test.ts`, and adds no repeated read within one
+transaction.
+
 Use a separate read-only review of the final diff against the task contract.
 Fix actionable in-scope defects and report stale/missing evidence honestly.
 Source-aware sync installs the managed shared `reviewer` in `.claude/agents`;
@@ -111,6 +120,13 @@ call, read the package's
 they record each failure seen on staging and the rule that prevents it.
 Preserve proportional checks, no arbitrary retry limit and advisory quality policy
 when applying imported workflows.
+Handbook's [session and token economy](https://github.com/Uniwares-LTD/handbook/blob/main/docs/guidance/communication.md#session-and-token-economy)
+rules apply; `.claude/settings.json` uses the shared `sonnet` subagent model and
+`400000` compaction window without local overrides. Commands here that can pass its
+four-minute limit and run in the background are `build`, `validate`,
+`validate:changed`, `test`, `test:accounts`, `test:booklet-compat`, `test:integration`,
+`test:ai`, `test:payments`, `test:deployment`, `test:initialized-projects` and a first
+local `mongod` start.
 
 ## Reusable runtime contracts
 

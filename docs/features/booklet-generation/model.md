@@ -34,8 +34,9 @@ missing request bodies remain ineligible. Work DTOs expose the timestamp/consumi
 without the authorization key. The JSON example notes this optional field and the
 complete Mermaid includes it; the regenerated core Mermaid's abbreviated fields are unchanged.
 
-Failed work may carry `failureReason`: at most 300 characters, redacted, set only by the
-native observer when a specialist step ended without a result (#64). Context and
+Failed work may carry `failureReason`: at most 300 characters, redacted, set by the
+native observer when a specialist step ended without a result, or by worker readback when
+the dispatch's Run ended without starting it (#64). Context and
 `reconcile_work` return it so the Manager can retry within the retry policy or pause.
 
 Work may also carry `retryNotBefore` (a database Date). A trusted confirmed retriable
@@ -45,6 +46,41 @@ time; new Run identities cannot shorten it. Dispatch checks it before changing w
 state. Context exposes `dispatchReady` and ISO timing; owned reads return the ISO time.
 The JSON example notes this optional field and the complete diagram includes it;
 the regenerated core diagram remains abbreviated and unchanged.
+
+Issue #64's step limits (checkpoint 7) add optional work fields: `dispatchedAt` (set
+where a row turns `dispatching`), `nodeExecutionId` and `nodeStartedAt` (from the
+specialist node's start, so a worker restart keeps the timer), and
+`stop {reason: "step-limit", stoppedAt, limitSeconds, end?}`, written with the row's
+failure when the worker stops a step at its limit. `end {at, outcome, childRunId?,
+durationMs?, tokens?, endedAfterRetry?}` is the abandoned-call lookup's result. A step's
+stop count is the number of rows with its `actionKey` that carry `stop`. The Run's
+`aiJobs` row gains optional `stopReason: "step-limit"`. A stopped step is retried only
+while its `retryPolicy` allowance lasts (for a picture, `retryDefaults.paidImage`, 0 by
+default, so a stopped picture is not retried unless an administrator raises it for new
+booklets) and its stop count is under `runs.stoppedStepRetries`. The JSON example notes
+these fields and the complete diagram includes them; see [stopped steps](../../runs.md#stopped-steps).
+
+Issue #64 R3 adds two optional v2 production fields; neither needs a migration or an index.
+`stopRequested {at, reason: "account" | "run"}` (D23) is set by a suspension or a booklet
+Run's cancellation on the account's (or the Run's) `in-progress` productions, in that
+change's own transaction, which also moves `version`. The next exchange reads it and ends
+the Run with a `stop_requested` pause; start, Continue and a page edit remove it in the
+paying transaction that checks the account. Missing means not flagged. `usage` (D21)
+holds the totals an exchange checks its limits against: `textCalls`, `imageCalls`,
+`nonPaidCalls`, `managerTurns`, `unresolved`, `active`, `steps`, `elapsedMs` (or
+null), `cost {subtotal, unknownRecords, otherCurrencyRecords}` (an exact decimal string
+in the snapshot's currency) and `readAt`. A dispatch adds its call to `textCalls`, `imageCalls`, `nonPaidCalls` or
+`managerTurns` in the same production write; after each exchange's reply every total is read again exactly from
+`bookletWork`, `aiUsage`, `runEvents` and `aiJobs` and stored over an older `readAt`,
+without moving `version`: all of them if `version` is unchanged, otherwise all but the
+call counts. A running production without `usage` is
+aggregated as before until that first read fills it. The dispatch check uses the exact
+text and image call counts and the stored cost, step and elapsed totals, which can lag by
+the calls whose records arrive after the last read, so a cost limit may be passed by that
+booklet's calls in flight (D21). The context an exchange returns still reads its work
+counts, including open work, from `bookletWork` in one aggregate. A release without these fields
+rejects a production that carries them. The JSON example notes both fields, and both
+diagrams include them.
 
 The native `retry-wait` uses existing opaque checkpoint intent
 `{pending:{action:"wait",callId}}` and existing application-owned `runDecisions`.
@@ -134,7 +170,11 @@ Generate, including retention after cancellation; it does not authorize redispat
 revision publication. The asset format stays at version 1: operationId is the v2 work
 callId and sourceRevisions.sha256 stores each source contentHash. No collection, index or
 field is added. The JSON example records this interpretation and both diagrams show
-the v2 work relationship. The MCP retention gateway matches the exact observed native
+the v2 work relationship. Trace evidence the worker and reconcile keep for a work row names the
+evidence operation `fingerprint(["booklet-work-evidence", work._id, runId])`, not the
+call ID. Evidence operations are keyed by account, but a call ID is unique only within
+its production, so two books could otherwise conflict (#64, staging Run 5). This changes
+no booklet document, field or diagram. The MCP retention gateway matches the exact observed native
 file and uses the existing restricted downloader; fixture HTTP responses are synthetic.
 MCP source delivery now returns ordered verified original pixels separately from JSON
 identity metadata; the local fixture binds synthetic native handles to the actual
@@ -280,6 +320,37 @@ evidence, so it can never look like an observed provider result. Existing work,
 assessment, revision and asset shapes are unchanged. The example and both diagrams
 include the new row.
 
+Issue 64 checkpoint 1 adds `responsivenessRounds` and the index-only migration
+`booklets:0007-responsiveness`. The book page times each conversation round on its
+own clock and reports it in the background: a random round ID, row 2, the action
+(`reply` or `continue`), the outcome (`turn`, `finish` or `stopped`), the duration and
+its own delay in sending. The route stores `endedAt`, the report's arrival less that
+delay, so the round sits on the server's clock.
+The rounds route keeps it only for the production's owner and while
+`runs.responsivenessRecording` is on. The AI worker later adds `builtAt` and a
+`summary` built from the round's window of existing records: whether a booklet Run
+was created in it, run events (`nodes`), booklet `mcp-tool` runtime records
+(`exchanges`, `turns`, the app time and the child-result fallback) and Manager
+`reason` work rows (`decisions`). A round that cannot be built keeps
+`summary: null`. Rows hold identifiers, counts and durations only, expire after 30
+days, and are never run stage events or usage records. The same migration adds a
+partial `runtimeLogs` index on `productionId` and `timestamp`; booklet `mcp-tool`
+runtime records now carry optional `runId`, `productionId` and `turn`. The JSON
+example and the complete diagram include the round; the core diagram does not.
+
+Issue 64 checkpoint 2b adds `bookletSignals`, one document per booklet:
+`{_id: productionId, stamp, updatedAt}`. After a committed write the book page shows
+(a worker event, form or job status of a booklet Run, its settlement, an answer
+submitted to it, a booklet MCP tool write, or a creator command), the writer upserts it
+with a new random stamp; a failed upsert is logged and ignored. The web process watches the collection with one change stream
+and holds the page's long poll until the stamp changes, for at most 25 s. The stamp is
+opaque and carries no content. The collection has no TTL and no index beyond `_id`.
+The same checkpoint adds an optional top-level `reply` to a `requestHuman` receipt in
+`bookletRepositoryWrites`: `{key, hash, response, authTime, at}`, the owner's reply
+held until its native question exists. It sits beside `result`, never inside it, so
+a replayed receipt returns `result` unchanged. The JSON example and the complete
+diagram include both; the core diagram does not.
+
 ## Outcome
 
 The accepted model uses a **production document with an embedded content index**.
@@ -420,14 +491,26 @@ live in `bookletRepositoryWrites`; identical retries return the original result
 after current access/ownership checks. Different input conflicts. Receipts are
 operational history, not generation operations or customer charges.
 
+A booklet exchange (`booklet_exchange_v2`, #64) writes one receipt for all of its
+actions, with the same fields: `scope` is `exchange-v2:<productionId>`, `key` is the
+sent fence (or `first`) and the Run ID, and `result` is the stored reply. Its actions
+write no receipts of their own, except `request_human`, which keeps the
+`production-v2` receipt the question is found by. The exchange keeps the Manager's
+counters in the opaque checkpoint as revision 29's `consume` node does, and adds
+`final` and `review` to `pending` for the review chain. These are existing fields
+with new values, so the JSON example and both diagrams are unchanged.
+
 V2 `requestHuman` receipts additionally retain `result.humanRequest`: request ID,
 original Manager Run, immutable target tuples, `{mode:"raw-v1"}` response contract,
 exact native form body and presentation hash. The question card's metadata
 ID identifies the request without displaying technical IDs. The form reserves the
 existing native response placeholder; its hash includes that placeholder exactly
-once. This reuses the receipt rather than adding another request collection. Actual
-answers remain in `runDecisions`; owned reads match the original Run, native `human`
-node and exact presentation. Only a submitted authenticated user intent is returned
+once. This reuses the receipt rather than adding another request collection. A reply
+sent before the native question exists is held on the receipt (`reply`, issue 64) and
+submitted when the question's decision row is written; submitted answers remain in
+`runDecisions`, and only those count as answers. Owned reads match the original Run,
+the native `human` node, the question ID on the form's first card and the exact
+presentation. Only a submitted authenticated user intent is returned
 as an answer. Unknown submissions remain pending, and changed targets are stale.
 Manager acceptance remains separate. The JSON example and complete diagram include
 this optional receipt result.
@@ -664,6 +747,15 @@ also shows these internal collections:
   row, stops new AI calls. Any active admin can change it; stale edits fail, and each change is
   saved with a `booklet-ai-modes-updated` audit event. Like the default package row, it
   holds no creative, order or billing state, so it stays outside the diagrams and example.
+  Issue 64 (checkpoint 4, local only) adds a third row,
+  `{_id: "manager-model", value, updatedAt}`, with `fast` or `strong`.
+  `src/lib/server/booklets/manager-model.ts` reads it in each `booklet_exchange_v2`
+  call: `fast` names Manager package 0.4.0's `decide` node, `strong` its
+  `decide-strong` node, and a refusal always names `decide-strong`. A missing or
+  invalid row means the shipped `strong`. Any active admin can change it; stale edits
+  fail, and each change is saved with a `booklet-manager-model-updated` audit event. It
+  holds no creative, order or billing state either, so it stays outside the diagrams and
+  example.
 - `bookletWorkflowPolicies`: a unique execution profile/revision and orchestrator/
   configuration-revision binding to `reviewer {id, revision, publicationId}`.
   Trusted T19/T20 integration owns publication verification and immutable provisioning;
@@ -683,6 +775,27 @@ also shows these internal collections:
   repaired). Row `_id` may be an ObjectId or a string. Each edit writes a
   `booklet-retry-defaults-updated` audit event; capacity, suite, provider and reviewer
   fields are never changed there.
+  Issue #64 (checkpoint 6, D5 and D15) adds an optional `imageChecks` (1 or 2) beside
+  `retryDefaults`: provisioned with the policy, editable on the same card under the same
+  version rule, with a `booklet-image-checks-updated` audit event. A row without it runs
+  one check; an invalid value makes the package unavailable, as for `retryDefaults`. New
+  productions snapshot it as an optional `imageChecks` that is not part of
+  `creationHash`, so a repeated creation request for a booklet made before the field
+  existed does not conflict; a production without it uses one check. With two, the
+  exchange's review of a new picture is one Quality Reviewer call with two image items:
+  the picture (`review`) and its exact prepared request (`request`, whose input carries
+  `prepared`, so its assessment carries the request's `requestHash`), and
+  `constraints.checks: 2`. A request check that asks for repair discards the picture:
+  the production's optional `discardedImages` (0 when missing) rises by one in the same
+  write as the exchange's checkpoint, only that assessment is recorded, so the discarded
+  version never shows a passing review, and the replacement's Generate is a first attempt
+  (dispatch does not ask it for correction metadata). After two discards the booklet uses
+  one check. The discarded Generate stays an ordinary `paidImage` work row. Two checks
+  pass only together: when either fails or is inconclusive, neither passing check can be
+  recorded, by the exchange or through `record_assessment`. Only the exchange asks for
+  the request check: a Manager review carrying `constraints.checks` is refused, and only
+  a repair from a review with `checks: 2` lets the next Generate skip correction
+  metadata (revision 29's image reviews carry `prepared` and `requestHash` too).
 - Policy provisioning (issue #21) is that trusted writer:
   **Administration → Booklets → Provision workflow policy**
   (`src/lib/server/booklets/provisioning.ts`).

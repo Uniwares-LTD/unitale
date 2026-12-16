@@ -137,7 +137,9 @@ export async function commerceAdminView(
         .sort({ _id: 1 })
         .limit(51)
         .toArray();
-      return {
+      // JSON Schema objects carry non-plain members; the page needs plain data.
+      const plain = <T>(value: T) => JSON.parse(JSON.stringify(value)) as T;
+      return plain({
         section,
         rows: rows
           .slice(0, 50)
@@ -156,7 +158,7 @@ export async function commerceAdminView(
           schemaVersion: type.schemaVersion,
           fields: z.toJSONSchema(type.fields, { unrepresentable: "any" }),
         })),
-      };
+      });
     },
     actor.auth_time,
   );

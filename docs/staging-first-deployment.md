@@ -204,8 +204,10 @@ Target hostname: `unitale-staging.uniwares.co.uk`.
      this environment and register the copy in Administration → Orchestrators. The copy
      gets `app:unitale-staging`, `feature:booklet`, `contract:v2` and `role:manager`. The
      app issues the execution key
-   - in Administration → Booklets, **Provision workflow policy** for orchestrator
-     `dify-<Manager copy app ID>` (preview, then Provision). Then publish the booklet package in Commerce and select it as the
+   - in Administration → Booklets, **Provision workflow policy**: choose the Manager copy
+     in the **Manager** list, fill in the typed fields from
+     [Staging booklet policy settings](#staging-booklet-policy-settings), then Preview and
+     Provision. Then publish the booklet package in Commerce and select it as the
      default package
    - read back identities, tool bindings and permissions, including both image nodes'
      `credential_id` in the published Image Executor version that the suite records
@@ -371,15 +373,16 @@ still need the owner.
 - **Preflight configuration mismatch after registration:** bootstrap refuses a different revision. Use the reviewed operator configuration update or the approved-plan path, never a rebuilt bootstrap.
 - **`update-app-config` interrupted:** inspect, then run the same tool with `--recover --apply` before retrying.
 - **Terraform plan shows deletion or drift:** do not apply. Resolve it with the tunnel owner.
-- **Preview refuses "Choose an enabled, registered raw-v1 orchestrator without required inputs":** the Manager has a required public Start input. Fix the package (see #51), republish the source, copy and register again.
+- **The Manager is greyed out in the Manager list, or Preview refuses "This orchestrator can’t be the Manager":** the reason follows, for example "It has required inputs." when the Manager has a required public Start input. Fix the package (see #51), republish the source, copy and register again.
 - **Activating `execution_ready`:**
   1. Set the variable through Dify's `POST /apps/{id}/workflows/draft/environment-variables`, because draft sync rejected it in staging #21, then publish each specialist.
   2. Re-save each specialist's Workflow Tool until it reports `synced: true`. An unsynced tool may still run the previous version.
   3. Set the Manager copy's draft the same way, without publishing it. Re-register the copy, switching the version picker from the preselected current version to **Saved draft — publish if changed**. Check that the registered workflow ID changed before provisioning.
-  4. Provision the policy again with the settings in
-     [Staging booklet policy settings](#staging-booklet-policy-settings). New publications
-     retire the previous row. Re-registering detaches the Manager from Booklets, so Booklets
-     stay unavailable until this step passes.
+  4. In Administration → Booklets, open **Earlier policies** and press **Re-provision** on
+     the previous row. The form fills with that row's exact settings. If the row says why
+     it can't be re-provisioned instead, fix that first. Preview, then
+     Provision. Re-registering detaches the Manager from Booklets, so Booklets stay
+     unavailable until this step passes.
 - **A booklet Run stops at about two minutes with "Tool execution failed":** the worker's 120-second stream attempt ended and a booklet check refused the `unknown` window. Fixed by #53. Inspect the Dify run's node executions before retrying, then continue the same booklet; continuing doesn't charge a new credit.
 - **Updating the Manager after a package change** (used for #64). Each step changes
   staging or Dify and needs explicit session authorization. No Dify export or import in
@@ -391,19 +394,20 @@ still need the owner.
      gh workflow run "Check Unitale deployment" --ref _staging -f environment=staging
      ```
 
-  2. Replace the Manager copy's draft by hand through the console API (no repository script
-     does this): `GET`, then `POST /console/api/apps/{id}/workflows/draft`, with
-     `Authorization: Bearer <management key>` and `X-WORKSPACE-ID` (Dify answers 401
-     without it). Copy the draft's MCP and Workflow Tool bindings into the new graph and
-     send the previous draft `hash`. If `execution_ready` is no longer `"true"` afterwards,
-     restore it through `POST …/workflows/draft/environment-variables`. Read the draft back
-     and check that its graph matches the package. Don't publish it.
+  2. Replace the Manager copy's draft with `node scripts/dify/sync-draft.mjs`: without
+     flags it only previews; `--apply` replaces the draft, keeping the copy's MCP and
+     Workflow Tool bindings and `execution_ready`, and reads it back. It uses
+     `POST /console/api/apps/{id}/workflows/draft` with the management key and
+     `X-WORKSPACE-ID` (Dify answers 401 without it) and the previous draft `hash`.
+     Don't publish it. Manager package 0.4.0 needs the app release that adds
+     `booklet_exchange_v2`, and a Dify catalog refresh after it.
   3. Re-register and provision as in steps 3-4 of **Activating `execution_ready`** above.
 - **A Run ends with "Paused to stay within this run's step limit":** staging's Dify sets
   only `LOOP_NODE_MAX_COUNT=100` (read 2026-12-07). `WORKFLOW_MAX_EXECUTION_STEPS` and
   `WORKFLOW_MAX_EXECUTION_TIME` keep their defaults of 500 steps and 1,200 seconds. The
-  Manager loop therefore ends itself after 20 turns of at most 24 steps (code
-  `step_budget`), and everything is saved. The owner continues the booklet. Raising the
+  Manager loop therefore ends itself, and everything is saved: package 0.4.0 after 71
+  iterations of at most 7 steps, revision 29 after 20 turns of at most 24 (code
+  `step_budget`). The owner continues the booklet. Raising the
   limits changes the Dify host and needs separate approval.
 - **The book shows no effect of a Manager change:** the app runs the registered version,
   not the latest Dify publication. Compare the Run's workflow version in Dify with the
@@ -428,16 +432,17 @@ still need the owner.
 
 ## Staging booklet policy settings
 
-Administration → Booklets → **Provision workflow policy** needs the orchestrator ID and the
+Administration → Booklets → **Provision workflow policy** needs the Manager and the
 settings of the current policy, repeated exactly: capacity is fixed per profile revision.
-The policy card shows only part of the capacity, so the full values are kept here.
+After a re-registration, **Re-provision** on the earlier row fills them in for you. For a
+fresh environment or a new profile revision, type them into the form from the record below.
 
 - Orchestrator ID: `dify-0bdd3f84-ffbc-487f-b6d9-fa47aa427f9a` (Dify app
   "Unitale: Booklet Manager [staging]").
-- Settings, read from the stored policy row (configuration 9) on 2026-12-05. The card omits
-  `maxPanelsPerPage`, `maxStyleSamples` and `canvases`, and the form placeholder defaults
-  (4 and 2) differ from them. If you need them again, read the row read-only on the host
-  (see below):
+- Settings, read from the stored policy row (configuration 9) on 2026-12-05. In the form,
+  each canvas and each language is one row: width, height and image type, or tag and
+  direction. To check them
+  against the host, read the row read-only (see below):
 
 ```json
 {
@@ -454,12 +459,36 @@ The policy card shows only part of the capacity, so the full values are kept her
     "languages": [{ "tag": "en", "direction": "ltr" }]
   },
   "retryDefaults": { "paidLlm": 1, "paidImage": 0, "nonPaid": 2 },
+  "imageChecks": 2,
   "reviewer": { "id": "unitale-quality-default", "revision": 1 }
 }
 ```
 
-Update this block in the same change as any new profile revision, retry default or
-reviewer policy.
+Update this block in the same change as any new profile revision, retry default,
+image-check setting or reviewer policy.
+
+`imageChecks` (issue #64, D5) is 1 or 2 and optional; a policy without it, such as one
+provisioned before the field existed, runs one check. With 2, each new picture is
+reviewed together with its exact request in one Quality Reviewer call, and a failed
+request check discards the picture, at most twice per booklet, after which the booklet
+uses one check. Change it in Administration → Booklets → Image checks; a saved value
+applies to booklets created afterwards, and setting 1 is the switch back. Before the
+first two-check booklet on staging (stage 1 of the
+[responsiveness plan](features/booklet-generation/responsiveness-plan.md#5-release-stage-1-and-the-gono-go-stage-2)):
+
+- publish the reviewer's two branches with
+  `node scripts/dify/publish-specialists.mjs quality-reviewer`, which also re-saves its
+  workflow tool;
+- raise `maxImageCalls` on the staging Commerce package to today's value plus 2, the
+  discard cap, and give the new number in the stage 1 report.
+
+`retryDefaults.paidImage` is the number of extra attempts a picture gets after it
+fails. The product owner keeps it at 0 (2026-12-13), so a failed picture is not retried
+automatically. Change it in Administration → Booklets → retry defaults ("Paid image
+actions", 0 to 10); a saved value applies to booklets created afterwards. The same
+value decides whether a picture stopped for taking too long is retried (issue #64,
+[stopped steps](runs.md#stopped-steps)): at 0 the creator sees that the step cannot be
+tried again; at 1 it is retried once on Continue.
 
 Last provisioned on 2026-12-05 for Manager package 0.3.0 (#59): Preview and Provision
 passed with orchestrator revision 10, configuration revision 11, Manager workflow
@@ -480,7 +509,7 @@ const { MongoClient } = require("mongodb");
   const db = c.db(process.env.MONGODB_DATABASE || "unitale_staging");
   const rows = await db.collection("bookletWorkflowPolicies")
     .find({ profileId: "unitale-staging-acceptance", profileRevision: 1 },
-          { projection: { _id: 0, orchestratorId: 1, configurationRevision: 1, capacity: 1, retryDefaults: 1, reviewer: 1 } })
+          { projection: { _id: 0, orchestratorId: 1, configurationRevision: 1, capacity: 1, retryDefaults: 1, imageChecks: 1, reviewer: 1 } })
     .sort({ configurationRevision: -1 }).limit(1).toArray();
   console.log(JSON.stringify(rows[0], null, 2));
   await c.close();

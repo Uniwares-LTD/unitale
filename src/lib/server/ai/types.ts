@@ -50,6 +50,8 @@ export type ProviderNodeObservation = {
   outputsTruncated: boolean | null;
   error: string | null;
   executionMetadata: Record<string, Json> | null;
+  // Dify's start time of the node (`created_at`, whole seconds), when it sent one.
+  startedAt?: Date;
 };
 export type ProviderEvent =
   | { type: "node-observation"; node: ProviderNodeObservation }
@@ -88,14 +90,48 @@ export type WorkflowInput = {
   user: string;
   inputs: Record<string, Json>;
 };
+/**
+ * What one stream attempt saw (#64, checkpoint 9 item 1): reported once when the
+ * attempt ends, for the worker's `ai-stream-attempt` record. Counts and times only.
+ */
+export type StreamAttempt = {
+  /** A reconnect to a known run, which Dify answers with a state snapshot first. */
+  reconnect: boolean;
+  /**
+   * A detail read during the stream showed the run still running or paused. A
+   * reconnect that saw this followed the run live after its full replay; one that did
+   * not may have received only a terminal snapshot, which can omit earlier nodes.
+   */
+  sawRunning: boolean;
+  end:
+    | "finished"
+    | "paused"
+    | "run-ended"
+    | "silent"
+    | "closed"
+    | "aborted"
+    | "error"
+    | "identity-timeout";
+  durationMs: number;
+  events: number;
+  firstEventMs: number | null;
+  /** Arrival against Dify's `finished_at` for each `node_finished` (whole seconds). */
+  maxNodeLagMs: number | null;
+  lastNodeLagMs: number | null;
+};
 export interface WorkflowProvider {
   stream?(
     runId: string,
     user: string,
     observe: (event: ProviderEvent) => Promise<void>,
     signal?: AbortSignal,
+    options?: {
+      // Whether the app already answered this form; a reconnect skips its repeat.
+      answered?: (token: string) => Promise<boolean>;
+      report?: (attempt: StreamAttempt) => void;
+    },
   ): Promise<ProviderOutcome<ProviderExecution>>;
-  form?(token: string): Promise<unknown>;
+  form?(token: string, signal?: AbortSignal): Promise<unknown>;
   submit?(
     token: string,
     user: string,
@@ -106,6 +142,7 @@ export interface WorkflowProvider {
     input: WorkflowInput,
     observe: (event: ProviderEvent) => Promise<void>,
     signal?: AbortSignal,
+    report?: (attempt: StreamAttempt) => void,
   ): Promise<ProviderOutcome<ProviderExecution>>;
   retrieve(
     runId: string,

@@ -141,3 +141,23 @@ textarea:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
 }
+
+/* Admin only, for now: an empty message inside a panel is a line of text, not
+   another box. Unlayered and after the glass preset so it wins over both the card
+   utilities and glass surfaces. */
+html [data-admin] [data-slot="card"] [data-empty-state] {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  overflow: visible;
+  padding-block: 0;
+}
+html
+  [data-admin]
+  [data-slot="card"]
+  [data-empty-state]
+  > [data-slot="card-header"] {
+  padding: 0;
+}

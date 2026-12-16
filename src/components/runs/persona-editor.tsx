@@ -1,15 +1,18 @@
 "use client";
 
-import { formatAdminNumber } from "@/lib/admin-labels";
+import { formatAdminNumber, personaHelp } from "@/lib/admin-labels";
 import { EmptyState, Notice, SubmitButton } from "@/components/page-patterns";
 
 import { useId, useRef, useState } from "react";
 import { z } from "zod";
 import { api, ApiError } from "@/lib/client/api";
-import type { PersonaFields } from "@/lib/contracts/personas";
+import {
+  personaFieldsSchema,
+  type PersonaFields,
+} from "@/lib/contracts/personas";
 import type { personasView } from "@/lib/server/runs/personas";
 import { CompletionEditor } from "./persona-completion-editor";
-import { SettingsField } from "./admin-editors";
+import { HelpTip, SettingsField } from "./admin-editors";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,7 +20,14 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { useLeaveGuard } from "@/components/leave-guard";
 import type { SaveResult } from "@/lib/design-helpers";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
@@ -59,16 +69,25 @@ function PersonaForm({
     onBusyChange(true);
     setMessage("");
     try {
-      await api("/api/admin/personas", z.object({ id: z.string() }), {
-        method: "POST",
-        body: { id: initial.id, revision: initial.revision, fields, reason },
-      });
-      saved({
-        ...initial,
-        ...fields,
-        revision: initial.revision + 1,
-        updatedAt: new Date().toISOString(),
-      });
+      saved(
+        await api(
+          "/api/admin/personas",
+          personaFieldsSchema.extend({
+            id: z.string(),
+            revision: z.number().int(),
+            updatedAt: z.string(),
+          }),
+          {
+            method: "POST",
+            body: {
+              id: initial.id,
+              revision: initial.revision,
+              fields,
+              reason,
+            },
+          },
+        ),
+      );
       setMessage("Saved.");
       return "saved";
     } catch (e) {
@@ -102,13 +121,26 @@ function PersonaForm({
     >
       {(["name", "description", "instructions"] as const).map((name) => (
         <Field className="space-y-2" key={name}>
-          <FieldLabel htmlFor={`${prefix}-${name}`}>
-            {name === "instructions"
-              ? "Persona instructions"
-              : name === "name"
-                ? "Name"
-                : "Description"}
-          </FieldLabel>
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor={`${prefix}-${name}`}>
+              {name === "instructions"
+                ? "Persona instructions"
+                : name === "name"
+                  ? "Name"
+                  : "Description"}
+            </FieldLabel>
+            <HelpTip
+              label={
+                name === "instructions"
+                  ? "Persona instructions"
+                  : name === "name"
+                    ? "Name"
+                    : "Description"
+              }
+            >
+              {personaHelp[name]}
+            </HelpTip>
+          </div>
           {name === "name" ? (
             <Input
               id={`${prefix}-${name}`}
@@ -140,6 +172,9 @@ function PersonaForm({
           <FieldLabel htmlFor={`${prefix}-${name}`}>
             {name === "enabled" ? "Enabled" : "Archived"}
           </FieldLabel>
+          <HelpTip label={name === "enabled" ? "Enabled" : "Archived"}>
+            {personaHelp[name]}
+          </HelpTip>
         </div>
       ))}
       <SettingsField
@@ -153,9 +188,14 @@ function PersonaForm({
           })
         }
       />
-      <FieldLabel htmlFor={`${prefix}-limit`}>
-        Maximum answers per attempt (1–100)
-      </FieldLabel>
+      <div className="flex items-center gap-1">
+        <FieldLabel htmlFor={`${prefix}-limit`}>
+          Maximum answers per attempt (1–100)
+        </FieldLabel>
+        <HelpTip label="Maximum answers per attempt">
+          {personaHelp.maxCalls}
+        </HelpTip>
+      </div>
       <Input
         id={`${prefix}-limit`}
         type="number"
@@ -166,9 +206,12 @@ function PersonaForm({
           setFields({ ...fields, maxCalls: Number(e.target.value) })
         }
       />
-      <FieldLabel htmlFor={`${prefix}-reason`}>
-        Change reason (optional)
-      </FieldLabel>
+      <div className="flex items-center gap-1">
+        <FieldLabel htmlFor={`${prefix}-reason`}>
+          Change reason (optional)
+        </FieldLabel>
+        <HelpTip label="Change reason">{personaHelp.reason}</HelpTip>
+      </div>
       <Input
         id={`${prefix}-reason`}
         value={reason}
@@ -251,6 +294,7 @@ export function PersonaEditor({ initial }: { initial: View }) {
   const [completionReady, setCompletionReady] = useState(
     initial.completion.ready,
   );
+  const [tab, setTab] = useState<"personas" | "model">("personas");
   function saved(next: Row) {
     setRows((old) =>
       old.some((row) => row.id === next.id)
@@ -260,56 +304,112 @@ export function PersonaEditor({ initial }: { initial: View }) {
   }
   return (
     <div className="space-y-4">
-      <CompletionEditor
-        initial={initial.completion}
-        onReady={setCompletionReady}
-      />
-      <PersonaDialog saved={saved} />
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {rows.map((row) => (
-          <Card key={row.id}>
-            <CardHeader>
-              <CardTitle className="break-words">{row.name}</CardTitle>
-              <div className="flex flex-wrap gap-2">
-                <Badge
-                  variant={
-                    row.enabled && !row.archived ? "default" : "secondary"
-                  }
-                >
-                  {row.archived
-                    ? "Archived"
-                    : row.enabled
-                      ? "Enabled"
-                      : "Disabled"}
-                </Badge>
-                {!completionReady && (
-                  <Badge variant="outline">Completion unavailable</Badge>
-                )}
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {row.description && (
-                <p className="text-sm text-muted-foreground break-words">
-                  {row.description}
-                </p>
-              )}
-              <p className="text-sm text-muted-foreground">
-                {row.instructions}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {"Up to " +
-                  (row.maxCalls === 1
-                    ? formatAdminNumber(row.maxCalls) + " answer"
-                    : formatAdminNumber(row.maxCalls) + " answers") +
-                  " per attempt · Revision " +
-                  row.revision}
-              </p>
-              <PersonaDialog row={row} saved={saved} />
-            </CardContent>
-          </Card>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ["personas", `Personas (${rows.length})`],
+              ["model", "Model settings"],
+            ] as const
+          ).map(([id, label]) => (
+            <Button
+              key={id}
+              type="button"
+              size="sm"
+              variant={tab === id ? "default" : "outline"}
+              aria-pressed={tab === id}
+              onClick={() => setTab(id)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        {tab === "personas" && <PersonaDialog saved={saved} />}
       </div>
-      {!rows.length && (
+      <div hidden={tab !== "model"}>
+        <CompletionEditor
+          initial={initial.completion}
+          onReady={setCompletionReady}
+        />
+      </div>
+      {tab === "personas" && rows.length > 0 && (
+        <div className="rounded-xl border bg-card">
+          <Table className="min-w-[56rem]">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col" className="w-[24%]">
+                  Persona
+                </TableHead>
+                <TableHead scope="col">Status</TableHead>
+                <TableHead scope="col" className="w-[38%]">
+                  Instructions
+                </TableHead>
+                <TableHead scope="col">Limits</TableHead>
+                <TableHead scope="col">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((row) => (
+                <TableRow key={row.id}>
+                  <TableHead
+                    scope="row"
+                    className="h-auto py-3 align-top whitespace-normal"
+                  >
+                    <span className="block break-words font-semibold text-foreground">
+                      {row.name}
+                    </span>
+                    {row.description && (
+                      <span className="mt-1 block break-words text-sm font-normal text-muted-foreground">
+                        {row.description}
+                      </span>
+                    )}
+                  </TableHead>
+                  <TableCell className="py-3 align-top whitespace-normal">
+                    <div className="flex flex-wrap gap-2">
+                      <Badge
+                        variant={
+                          row.enabled && !row.archived ? "default" : "secondary"
+                        }
+                      >
+                        {row.archived
+                          ? "Archived"
+                          : row.enabled
+                            ? "Enabled"
+                            : "Disabled"}
+                      </Badge>
+                      {!completionReady && (
+                        <Badge variant="outline">Completion unavailable</Badge>
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell className="py-3 align-top whitespace-normal">
+                    <p
+                      className="line-clamp-2 text-sm text-muted-foreground"
+                      title={row.instructions}
+                    >
+                      {row.instructions}
+                    </p>
+                  </TableCell>
+                  <TableCell className="min-w-40 py-3 align-top text-sm whitespace-normal text-muted-foreground">
+                    {"Up to " +
+                      (row.maxCalls === 1
+                        ? formatAdminNumber(row.maxCalls) + " answer"
+                        : formatAdminNumber(row.maxCalls) + " answers") +
+                      " per attempt · Revision " +
+                      row.revision}
+                  </TableCell>
+                  <TableCell className="py-3 align-top">
+                    <PersonaDialog row={row} saved={saved} />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+      {tab === "personas" && !rows.length && (
         <EmptyState
           title="No personas yet. Add one to get started."
           description="Personas answer workflow questions during runs."

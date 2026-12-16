@@ -6,7 +6,8 @@ import { pictureDisposition } from "@/project/booklets/download-name";
 export const dynamic = "force-dynamic";
 
 // Owned original image bytes. Booklet IDs never go through generic Run asset
-// routes. Every read rechecks session, ownership and attachment; no caching.
+// routes. Every read rechecks session, ownership and attachment. An asset's ID
+// never points to different content, so the browser keeps its private copy (#64).
 export async function GET(
   request: Request,
   context: { params: Promise<{ productionId: string; assetId: string }> },
@@ -27,7 +28,7 @@ export async function GET(
           original.mime,
           original.simulated,
         ),
-        "Cache-Control": "private, no-store",
+        "Cache-Control": "private, max-age=31536000, immutable",
         "X-Content-Type-Options": "nosniff",
       },
     });

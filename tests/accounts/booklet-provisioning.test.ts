@@ -10,7 +10,10 @@ import { orchestratorSchema } from "../../src/lib/contracts/runs";
 import { environmentMcpConfiguration } from "../../src/lib/server/runs/environment-binding";
 import type { difyJson } from "../../src/lib/server/runs/dify-console-client";
 import { bootstrapSettings } from "../../src/lib/server/settings";
-import { provisionBookletPolicy } from "../../src/lib/server/booklets/provisioning";
+import {
+  managerIneligibility,
+  provisionBookletPolicy,
+} from "../../src/lib/server/booklets/provisioning";
 import { validateBookletSuiteV2 } from "../../src/lib/server/booklets/suite-v2";
 import {
   bindingTestEnvironment,
@@ -333,6 +336,9 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
     await t.test(
       "apply binds the booklet adapter and inserts one validated policy",
       async () => {
+        // imageChecks is optional, but only 1 or 2.
+        await assert.rejects(preview({ imageChecks: 3 }));
+        assert.equal((await preview({ imageChecks: 2 })).applied, false);
         const applied = await apply();
         assert.equal(applied.applied, true);
         const record = await db
@@ -352,6 +358,8 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
           .find({})
           .toArray();
         assert.equal(rows.length, 1);
+        // Provisioned without imageChecks: the policy runs one check (D5).
+        assert.equal(rows[0].imageChecks, undefined);
         assert.deepEqual(
           {
             profileId: rows[0].profileId,
@@ -459,4 +467,50 @@ test("booklet policy provisioning reads back Dify, binds the adapter once and fa
     await client.close();
     await repl.stop();
   }
+});
+
+test("the Manager picker gives the same reasons provisioning refuses with", () => {
+  const definition = orchestratorSchema.parse({
+    id: "dify-manager",
+    name: "Booklet Manager [staging]",
+    description: "",
+    order: 0,
+    appId: randomUUID(),
+    workflowId: randomUUID(),
+    keyEnv: "DIFY_KEY_AUTO_FIXTURE",
+    enabled: true,
+    inputs: [],
+    responseMode: "raw-v1",
+    pricing: null,
+    recovery: null,
+  });
+  const record = {
+    _id: definition.id,
+    revision: 1,
+    definition,
+    validated: true,
+    updatedAt: new Date(),
+  };
+  assert.equal(managerIneligibility(record), null);
+  const cases: [Partial<typeof record> & Record<string, unknown>, RegExp][] = [
+    [{ lifecycle: "unregistered" }, /unregistered/],
+    [{ availability: "missing" }, /missing/],
+    [{ validated: false }, /not validated/],
+    [{ definition: { ...definition, enabled: false } }, /disabled/],
+    [{ definition: { ...definition, responseMode: undefined } }, /raw-v1/],
+    [
+      {
+        definition: {
+          ...definition,
+          domainAdapter: { id: "other", version: "1" },
+        },
+      },
+      /another domain adapter/,
+    ],
+  ];
+  for (const [over, reason] of cases)
+    assert.match(
+      String(managerIneligibility({ ...record, ...over } as never)),
+      reason,
+    );
 });

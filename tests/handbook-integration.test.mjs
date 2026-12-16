@@ -61,7 +61,7 @@ writeFileSync(
 mkdirSync(path.join(source, "docs/guidance"));
 writeFileSync(
   path.join(source, "docs/guidance/communication.md"),
-  "# Communication guidance\n\n## Session contract\n\nFixture contract.\n\n## Workflow adherence\n\nFixture routing.\n",
+  "# Communication guidance\n\n## Session contract\n\nFixture contract.\n\n## Session and token economy\n\n**In a subagent**\n\n- Fixture subagent rule.\n\n## Workflow adherence\n\nFixture routing.\n",
 );
 mkdirSync(path.join(source, "scripts"));
 writeFileSync(
@@ -110,6 +110,15 @@ function fixture(t) {
     }),
   );
   writeFileSync(path.join(root, "handbook.json"), JSON.stringify(config));
+  // Readiness reports the shared Claude subagent model and compaction settings when absent.
+  mkdirSync(path.join(root, ".claude"));
+  writeFileSync(
+    path.join(root, ".claude/settings.local.json"),
+    JSON.stringify({
+      env: { CLAUDE_CODE_SUBAGENT_MODEL: "sonnet" },
+      autoCompactWindow: 400000,
+    }),
+  );
   writeFileSync(
     path.join(root, "AGENTS.md"),
     `Run handbook:check. Read ${config.guidance} and ${config.sourceMap}.`,
@@ -281,7 +290,7 @@ test("copied offline tool works independently of its original source tree", asyn
 
 test("gate upgrades remove exact retired rules and preserve custom client settings", (t) => {
   const root = fixture(t);
-  mkdirSync(path.join(root, ".claude"));
+  mkdirSync(path.join(root, ".claude"), { recursive: true });
   writeFileSync(
     path.join(root, ".claude/settings.json"),
     JSON.stringify({

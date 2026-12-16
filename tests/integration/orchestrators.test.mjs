@@ -673,4 +673,66 @@ test("Read-only registration runs native Dify outputs without graph changes", as
   ).apps.find((a) => a.id === setup.appId);
   assert.equal(caseApp.registered, false);
   assert.equal(caseApp.status, "unregistered");
+  // Copy an unregistered app at an older published version for this environment.
+  const sourceRow = (
+    await (await command(owner, { action: "discover" })).json()
+  ).apps.find((a) => a.id === existingApp);
+  assert.equal(
+    (
+      await command(owner, {
+        action: "unregister",
+        orchestratorId: sourceRow.orchestratorId,
+      })
+    ).status,
+    200,
+  );
+  const consoleGet = async (path) =>
+    (
+      await fetch(`${process.env.DIFY_CONSOLE_URL}${path}`, {
+        headers: {
+          authorization: `Bearer ${process.env.DIFY_MANAGEMENT_KEY}`,
+          "x-workspace-id": process.env.DIFY_WORKSPACE_ID,
+        },
+      })
+    ).json();
+  const sourceBefore = JSON.stringify([
+    await consoleGet(`/apps/${existingApp}`),
+    await consoleGet(`/apps/${existingApp}/workflows/draft`),
+    await consoleGet(`/apps/${existingApp}/workflows?page=1`),
+  ]);
+  const copyKey = randomUUID();
+  const copyCommand = () =>
+    command(owner, {
+      action: "copy",
+      key: copyKey,
+      appId: existingApp,
+      selection: { workflowId: previousWorkflowId, page: 1 },
+    });
+  const copyResponse = await copyCommand();
+  const copyText = await copyResponse.text();
+  assert.equal(copyResponse.status, 200, copyText);
+  const copied = JSON.parse(copyText);
+  assert.equal(copied.status, "ready");
+  assert.notEqual(copied.appId, existingApp);
+  assert.equal((await (await copyCommand()).json()).appId, copied.appId);
+  const afterCopy = (
+    await (await command(owner, { action: "discover" })).json()
+  ).apps;
+  const copyRow = afterCopy.find((a) => a.id === copied.appId);
+  assert.equal(copyRow.registered, true);
+  assert.equal(copyRow.owned, true);
+  assert.deepEqual(copyRow.source, {
+    appId: existingApp,
+    workflowId: previousWorkflowId,
+  });
+  assert.equal(afterCopy.find((a) => a.id === existingApp).registered, false);
+  assert.equal(
+    JSON.stringify([
+      await consoleGet(`/apps/${existingApp}`),
+      await consoleGet(`/apps/${existingApp}/workflows/draft`),
+      await consoleGet(`/apps/${existingApp}/workflows?page=1`),
+    ]),
+    sourceBefore,
+    "Copy never changes the source app",
+  );
 });

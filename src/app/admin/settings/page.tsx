@@ -19,8 +19,12 @@ export default async function Page() {
           title="Application settings"
           description="Application defaults, credits, and run policies."
         />
-        <BaseSettingsEditor initial={await settingsView()} />
-        <DiagnosticAccess availability={diagnosticsAvailability()} />
+        <BaseSettingsEditor
+          initial={await settingsView()}
+          diagnostics={
+            <DiagnosticAccess availability={diagnosticsAvailability()} />
+          }
+        />
       </div>
     </PageMessages>
   );

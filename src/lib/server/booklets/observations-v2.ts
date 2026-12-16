@@ -9,6 +9,13 @@ import { bootstrapSettings } from "../settings";
 import { baseSettingsSchema } from "../../contracts/settings";
 import { workV2Schema, type WorkV2 } from "./documents-v2";
 import { bookletConflict } from "./context";
+import {
+  otherStopReason,
+  recordChildStart,
+  refuseLateResult,
+  stopRecord,
+  writeStepRecord,
+} from "./step-limits";
 
 const services = [
   "story-planner",
@@ -69,6 +76,37 @@ function unpack(outputs: ProviderNodeObservation["outputs"]) {
   return resultSchema.safeParse(value);
 }
 
+/** The Manager's decision nodes; the reason row keeps which one ran (commitment 6). */
+export const managerDecideNodes: readonly string[] = [
+  "decide",
+  "decide-strong",
+];
+
+/**
+ * The evidence operation of a work row's attempt (#64). Evidence operations are keyed
+ * by account, but a call ID is the Manager's own and unique only in its production, so
+ * two books, or two Runs of one row, could share it and conflict. The row's ID (account,
+ * production and call) and the Run's job ID make it unique.
+ */
+export const workEvidenceOperation = (row: { _id: string }, runId: string) =>
+  fingerprint(["booklet-work-evidence", row._id, runId]);
+
+/**
+ * The nodes `observeBookletNodeV2` can record anything for: the Manager's decide
+ * nodes and the specialist `child-*` tool nodes. Every other node it accepts as
+ * recorded without a write, so the worker skips them without a transaction (#64,
+ * checkpoint 9 item 1).
+ */
+export function bookletNodeObservedV2(node: {
+  nodeId: string;
+  nodeType?: string | null;
+}) {
+  return node.nodeType === "llm"
+    ? managerDecideNodes.includes(node.nodeId)
+    : node.nodeType === "tool" &&
+        services.some((service) => node.nodeId === `child-${service}`);
+}
+
 /** Called only by the native worker observation hook, in its fenced transaction.
  * Retention is independent of current dispatch/entitlement, so late bytes can survive
  * cancellation. It cannot publish revisions, grant retries, or invoke a provider. */
@@ -78,7 +116,7 @@ export async function observeBookletNodeV2(
   node: ProviderNodeObservation,
   session: ClientSession,
   expectedCallId?: string,
-) {
+): Promise<boolean> {
   if (!session.inTransaction())
     throw new Error("Observation requires the worker transaction.");
   const target = job.run?.target;
@@ -89,9 +127,11 @@ export async function observeBookletNodeV2(
     node.runId !== job.runId ||
     job.execution?.workflowId !== job.run.orchestrator.workflowId
   )
-    return;
-  if (node.nodeType === "llm" && node.nodeId === "decide") {
-    if (!["succeeded", "failed", "exception"].includes(node.status)) return;
+    return false;
+  // Package 0.4.0 has a fast `decide` and a strong `decide-strong`; revision 29 only `decide`.
+  if (node.nodeType === "llm" && managerDecideNodes.includes(node.nodeId)) {
+    if (!["succeeded", "failed", "exception"].includes(node.status))
+      return false;
     const identity = {
       runId: node.runId,
       nodeId: node.nodeId,
@@ -121,7 +161,7 @@ export async function observeBookletNodeV2(
             existing.resultPayload === undefined)
         ))
     )
-      return;
+      return true;
     let evidenceId = fingerprint([
       job._id,
       callId,
@@ -174,7 +214,7 @@ export async function observeBookletNodeV2(
       delete row.resultPayload;
       outputsRetained = false;
     }
-    if (existing?.status === "succeeded" && !outputsRetained) return;
+    if (existing?.status === "succeeded" && !outputsRetained) return false;
     evidenceId = fingerprint([
       job._id,
       callId,
@@ -208,23 +248,52 @@ export async function observeBookletNodeV2(
     await records.replaceOne({ _id: row._id }, row, { session, upsert: true });
     // Observations must not move production fences/versions and race with a
     // Manager checkpoint. History cursors bind the inventory count separately.
-    return;
+    // A success whose outputs were not retained may still get them from the trace.
+    return node.status !== "succeeded" || outputsRetained;
   }
-  if (node.nodeType !== "tool") return;
+  // Other nodes carry no outcome to record.
+  if (node.nodeType !== "tool") return true;
   const service = services.find(
     (service) => node.nodeId === `child-${service}`,
   );
-  if (!service) return;
+  if (!service) return true;
+  // A specialist step started: its work row gets the start time for its limit.
+  // Never an outcome, so the node's finish is still observed (#64, checkpoint 7).
+  if (node.status === "running") {
+    await recordChildStart(
+      db,
+      job,
+      target.id,
+      service,
+      node,
+      session,
+      expectedCallId,
+    );
+    return false;
+  }
   if (node.status === "failed" || node.status === "exception") {
-    await recordChildFailure(db, job, target.id, service, node, session, expectedCallId);
-    return;
+    // The worker stopped this step: its late record changes nothing.
+    if (await refuseLateResult(db, job, target.id, node, session)) return false;
+    await recordChildFailure(
+      db,
+      job,
+      target.id,
+      service,
+      node,
+      session,
+      expectedCallId,
+    );
+    // The trace observes a failure again; recording it twice changes nothing.
+    return false;
   }
   // A truncated/missing output is never evidence that an action failed safely.
-  if (node.outputsTruncated !== false || node.status !== "succeeded") return;
+  if (node.outputsTruncated !== false || node.status !== "succeeded")
+    return false;
   const parsed = unpack(node.outputs);
-  if (!parsed?.success || parsed.data.service !== service) return;
+  // Complete outputs that are not a child result never become one.
+  if (!parsed?.success || parsed.data.service !== service) return true;
   const result = parsed.data;
-  if (expectedCallId && result.callId !== expectedCallId) return;
+  if (expectedCallId && result.callId !== expectedCallId) return false;
   const records = db.collection<WorkV2>("bookletWork");
   const raw = await records.findOne(
     {
@@ -237,8 +306,13 @@ export async function observeBookletNodeV2(
     },
     { session },
   );
-  if (!raw) return;
+  if (!raw) return false;
   const row = workV2Schema.parse(raw);
+  // A result under a stopped call's ID is never used (#64, checkpoint 7).
+  if (row.stop) {
+    await refuseLateResult(db, job, target.id, node, session, row);
+    return true;
+  }
   const request = z
     .object({
       invocationId: z.string(),
@@ -256,7 +330,7 @@ export async function observeBookletNodeV2(
         !request.data.items.some((expected) => expected.itemId === item.itemId),
     )
   )
-    return;
+    return true;
   const states = result.items.map((item) => item.status);
   const status = states.every((s) => s === "succeeded")
     ? "succeeded"
@@ -267,12 +341,12 @@ export async function observeBookletNodeV2(
         : states.includes("unknown")
           ? "unknown"
           : "needs_input";
-  if (result.status !== status) return;
+  if (result.status !== status) return true;
   if (
     row.resultPayload !== undefined &&
     fingerprint(row.resultPayload) === fingerprint(result)
   )
-    return;
+    return true;
   if (!["dispatching", "unknown"].includes(row.status))
     throw bookletConflict(
       "A different outcome is already retained for this work.",
@@ -315,7 +389,7 @@ export async function observeBookletNodeV2(
     {
       id: evidenceId,
       runId: job._id,
-      operationId: row.callId,
+      operationId: workEvidenceOperation(row, job._id),
       kind: "trace",
       retentionDays,
       payload: {
@@ -337,6 +411,7 @@ export async function observeBookletNodeV2(
     outcome,
     { session },
   );
+  return true;
 }
 
 /** A safe one-line reason: the last meaningful error line, without links or long
@@ -347,9 +422,14 @@ export function boundedFailureReason(error: string | null | undefined) {
     .map((text) => text.trim())
     .filter((text) => text && !/^error: exit status/i.test(text))
     .at(-1);
-  return String(redactEvidence(line ?? "The specialist step ended without a result."))
+  return String(
+    redactEvidence(line ?? "The specialist step ended without a result."),
+  )
     .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[link]")
-    .replace(/([\w-]*(?:token|key|secret|passw(?:or)?d|signature|sig|authorization)\w*)["']?\s*[=:]\s*(?:"[^"]*"|'[^']*'|\S+)/gi, "$1=[redacted]")
+    .replace(
+      /([\w-]*(?:token|key|secret|passw(?:or)?d|signature|sig|authorization)\w*)["']?\s*[=:]\s*(?:"[^"]*"|'[^']*'|\S+)/gi,
+      "$1=[redacted]",
+    )
     .replace(/[A-Za-z0-9+/_=-]{40,}/g, "[redacted]")
     .replace(/\s+/g, " ")
     .slice(0, 300);
@@ -361,14 +441,16 @@ function returnedReason(items: { [key: string]: unknown }[]) {
   );
   const first = limitations.find((value) => typeof value === "string");
   return boundedFailureReason(
-    typeof first === "string" ? first : "The specialist returned a failed result.",
+    typeof first === "string"
+      ? first
+      : "The specialist returned a failed result.",
   );
 }
 
 /** Confirmed failures follow recordWorkOutcome's rule: retryable only while the
  * existing retry policy has an attempt left, with the same backoff. App admission
  * (registerWork) still enforces the allowance; this grants nothing by itself. */
-async function failedOutcome(
+export async function failedOutcome(
   db: Db,
   job: AiJob,
   row: WorkV2,
@@ -379,16 +461,18 @@ async function failedOutcome(
     .collection<{ _id: string; retryPolicy?: Record<string, number> }>(
       "bookletProductions",
     )
-    .findOne(
-      { _id: row.productionId, ownerId: row.ownerId } as never,
-      { session, projection: { retryPolicy: 1 } },
-    );
+    .findOne({ _id: row.productionId, ownerId: row.ownerId } as never, {
+      session,
+      projection: { retryPolicy: 1 },
+    });
   const allowance = production?.retryPolicy?.[row.category] ?? 0;
   const retryable = row.service !== "manager" && row.retryOrdinal < allowance;
   const maximum = (job.run?.retryMaxSeconds ?? 60) * 1000;
   const delay = Math.min(
     maximum,
-    (job.run?.retryBaseSeconds ?? 2) * 1000 * 2 ** Math.min(row.retryOrdinal, 30),
+    (job.run?.retryBaseSeconds ?? 2) *
+      1000 *
+      2 ** Math.min(row.retryOrdinal, 30),
   );
   return {
     retryable,
@@ -458,7 +542,13 @@ async function recordChildFailure(
     ...row,
     status: "failed",
     resultObservation: identity,
-    ...(await failedOutcome(db, job, row, boundedFailureReason(node.error), session)),
+    ...(await failedOutcome(
+      db,
+      job,
+      row,
+      boundedFailureReason(node.error),
+      session,
+    )),
     evidenceIds: [...new Set([...row.evidenceIds, evidenceId])],
     updatedAt: new Date(),
   });
@@ -471,7 +561,7 @@ async function recordChildFailure(
     {
       id: evidenceId,
       runId: job._id,
-      operationId: row.callId,
+      operationId: workEvidenceOperation(row, job._id),
       kind: "trace",
       retentionDays: baseSettingsSchema.parse(
         settings?.settings ?? bootstrapSettings(),
@@ -490,4 +580,14 @@ async function recordChildFailure(
     outcome,
     { session },
   );
+  // A creator's cancellation or Dify's own time limit stopped a running step: it
+  // stays an ordinary failure, with a record for detection (#64, checkpoint 7).
+  const reason = otherStopReason(job);
+  if (reason)
+    await writeStepRecord(
+      db,
+      "booklet-step-stopped",
+      stopRecord(row, reason, new Date()),
+      fingerprint([row._id, "stopped", reason]),
+    );
 }

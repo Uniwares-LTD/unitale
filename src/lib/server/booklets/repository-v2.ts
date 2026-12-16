@@ -49,7 +49,7 @@ import {
 import { bookletMedia, type BookletAsset } from "./media";
 import type { AiJob } from "../ai/jobs";
 import { isLiveManagerJob, liveManagerStatuses } from "./live-run";
-import { bookletWorkUsageV2, bookletNativeCostsV2, bookletRunBoundsV2 } from "./usage-v2";
+import { bookletWorkUsageV2, bookletNativeCostsV2, bookletRunBoundsV2, bookletUsageFromCountersV2, countDispatchV2 } from "./usage-v2";
 import { requireCorrectionFindingV2 } from "./guards";
 import { readAiModes } from "./ai-modes";
 import {
@@ -58,6 +58,7 @@ import {
   simulatedEvidenceId,
 } from "./call-origins";
 import { fakeResult } from "./fake-results";
+import { exchangeProduction, exchangeRead, exchangeSession, inExchangeCall, readImmutable, rememberImmutable } from "./session-db";
 
 type CreateInput = Parameters<
   ReturnType<typeof bookletRepository>["createProduction"]
@@ -132,7 +133,8 @@ function turnFallbackCards(turn: BookletTurn) {
     if (part.type === "image") lines.push(part.alt);
     if (part.type === "approval") lines.push(`Approve ${part.subject}, or describe the changes you want.`);
     if (part.type === "question" || part.type === "styles")
-      cards.push({ id: "turn-question", content: { type: "question", version: 1, data: {
+      // Questions asked together keep unique card IDs; a single question's stays "turn-question".
+      cards.push({ id: cards.length ? "turn-question-" + (cards.length + 1) : "turn-question", content: { type: "question", version: 1, data: {
         kind: part.type === "styles" ? "single" : part.kind, title: part.prompt, explanation: "",
         options: part.options.map((o) => ({ id: o.id, label: o.label })),
       } } });
@@ -169,9 +171,9 @@ export function bookletRepositoryV2(
     for (const evidenceId of evidenceIds) {
       const observed = await work.findOne({ ownerId: actor.uid, productionId: p._id,
         evidenceIds: evidenceId }, { session, projection: { _id: 1 } });
-      const assessment = observed ? null : await assessments.findOne({ _id: evidenceId,
-        ownerId: actor.uid, productionId: p._id }, { session, projection: { _id: 1 } });
-      if (!observed && !assessment)
+      const assessment = observed ? null :
+        await readImmutable<AssessmentV2>(db, "bookletAssessments", actor.uid, evidenceId, session);
+      if (!observed && assessment?.productionId !== p._id)
         throw bookletConflict("Evidence does not belong to this production.");
     }
   }
@@ -254,6 +256,31 @@ export function bookletRepositoryV2(
     }
     return history;
   }
+  /** The Generate calls in `history` whose picture a request check discarded: a repair
+   * image assessment that carries the prepared request's hash, from a review with
+   * `constraints.checks: 2`, which only the exchange sends (revision 29's image reviews
+   * carry the hash too, and their repair still asks for correction metadata). */
+  async function discardedPictures(p: ProductionV2, history: WorkV2[], session: ClientSession) {
+    const byHash = new Map<string, string>();
+    for (const previous of history) {
+      if (previous.service !== "image-executor" || previous.operation !== "generate") continue;
+      const prepared = z.object({ items: z.array(z.object({ input: z.object({
+        prepared: z.object({ requestHash: z.string() }) }) })).length(1) }).safeParse(previous.requestPayload);
+      if (prepared.success) byHash.set(prepared.data.items[0].input.prepared.requestHash, previous.callId);
+    }
+    if (!byHash.size) return new Set<string>();
+    const found = await assessments.find({
+      ownerId: actor.uid, productionId: p._id, "assessment.mode": "image",
+      "assessment.requestHash": { $in: [...byHash.keys()] }, "assessment.disposition": "repair",
+    }, { session, projection: { "assessment.requestHash": 1, callId: 1 } }).toArray();
+    if (!found.length) return new Set<string>();
+    const checked = new Set((await work.find({
+      ownerId: actor.uid, productionId: p._id, service: "quality-reviewer",
+      callId: { $in: found.map((row) => row.callId) }, "requestPayload.constraints.checks": 2,
+    }, { session, projection: { callId: 1 } }).toArray()).map((row) => row.callId));
+    return new Set(found.filter((row) => checked.has(row.callId))
+      .map((row) => byHash.get(String(row.assessment.requestHash))!));
+  }
   function correctionActions(history: WorkV2[], targetId: string) {
     return new Set(
       history
@@ -269,29 +296,31 @@ export function bookletRepositoryV2(
   ) {
     if (p.lifecycleState === "in-progress") {
       const order = await context.entitled(p, session);
-      const job = await db.collection<AiJob>("aiJobs").findOne(
-        {
-          _id: runId,
-          uid: actor.uid,
-          status: { $in: [...liveManagerStatuses] },
-          cancelRequested: false,
-          "run.target.adapter": "booklet",
-          "run.target.version": "2",
-          "run.target.id": p._id,
-          "consumption.orderId": p.orderId,
-          "consumption.workflowId": order.activeWorkflow,
-        },
-        { session },
+      const jobFilter = {
+        _id: runId,
+        uid: actor.uid,
+        status: { $in: [...liveManagerStatuses] },
+        cancelRequested: false,
+        "run.target.adapter": "booklet",
+        "run.target.version": "2",
+        "run.target.id": p._id,
+        "consumption.orderId": p.orderId,
+        "consumption.workflowId": order.activeWorkflow,
+      };
+      const flowFilter = {
+        _id: order.activeWorkflow as never,
+        uid: actor.uid,
+        orderId: p.orderId,
+        state: "active",
+        jobId: runId,
+      };
+      // Each read once per exchange transaction (#64): nothing inside an exchange
+      // writes jobs or workflows (see exchangeRead). The checks below run every time.
+      const job = await exchangeRead(db, "aiJobs", JSON.stringify(jobFilter), () =>
+        db.collection<AiJob>("aiJobs").findOne(jobFilter, { session }),
       );
-      const flow = await db.collection("consumptionWorkflows").findOne(
-        {
-          _id: order.activeWorkflow as never,
-          uid: actor.uid,
-          orderId: p.orderId,
-          state: "active",
-          jobId: runId,
-        },
-        { session },
+      const flow = await exchangeRead(db, "consumptionWorkflows", JSON.stringify(flowFilter), () =>
+        db.collection("consumptionWorkflows").findOne(flowFilter, { session }),
       );
       if (
         !job ||
@@ -446,8 +475,10 @@ export function bookletRepositoryV2(
     return context.owned(id.parse(productionId), session, 2);
   }
   async function readRevision(p: ProductionV2, revisionId: string, session: ClientSession) {
-    const row = await revisions.findOne({ _id: id.parse(revisionId), ownerId: actor.uid,
-      productionId: { $in: [p._id, ...(p.sourceProductionId ? [p.sourceProductionId] : [])] } }, { session });
+    // Revisions never change once inserted, so a row is read by id once per exchange
+    // transaction attempt, and one this exchange inserted is not read at all (#64).
+    const found = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, id.parse(revisionId), session);
+    const row = found && (found.productionId === p._id || found.productionId === p.sourceProductionId) ? found : null;
     if (!row) throw bookletMissing();
     const source = row.productionId === p._id ? p : await owned(row.productionId, session);
     const artifact = source.subjects.find((s) => s.id === row.subjectId)?.artifacts.find((a) => a.id === row.artifactId && a.kind === row.kind);
@@ -480,16 +511,15 @@ export function bookletRepositoryV2(
     )
       throw bookletConflict("Production mutation lease expired or changed.");
   }
-  async function save(
-    p: ProductionV2,
-    previousVersion: number,
-    session: ClientSession,
-  ) {
+  /** The next version of `p`, checked as `save` writes it. */
+  function advance(p: ProductionV2, previousVersion: number) {
     p.version = previousVersion + 1;
     p.updatedAt = now();
     productionV2Schema.parse(p);
     if (BSON.calculateObjectSize(p) > 1024 * 1024)
       throw bookletConflict("Production exceeds its storage limit.");
+  }
+  async function write(p: ProductionV2, previousVersion: number, session: ClientSession) {
     const result = await productions.replaceOne(
       { _id: p._id, ownerId: actor.uid, version: previousVersion },
       p,
@@ -497,6 +527,14 @@ export function bookletRepositoryV2(
     );
     if (result.modifiedCount !== 1)
       throw bookletConflict("Production changed.");
+  }
+  async function save(
+    p: ProductionV2,
+    previousVersion: number,
+    session: ClientSession,
+  ) {
+    advance(p, previousVersion);
+    await write(p, previousVersion, session);
   }
   async function mutate(
     productionId: string,
@@ -510,6 +548,50 @@ export function bookletRepositoryV2(
   ) {
     return context.transaction(async (session) => {
       const p = await owned(productionId, session);
+      const terminalMetadata =
+        method === "checkpoint" || method === "releaseLease";
+      if (exchangeSession(db)) {
+        // A booklet exchange (#64) holds one receipt and checks and advances the
+        // fence once for all of its actions; each action still sees the record as
+        // the previous one left it. Its saves stay in the exchange's copy, each one
+        // checked and versioned; the record is written once, under the version check
+        // of the version the database holds, when the exchange closes or before any
+        // other operation on the production in its transaction.
+        mutable(p, p.version, terminalMetadata);
+        const before = p.version;
+        const details = await effect(p, session);
+        advance(p, before);
+        exchangeProduction(db).stage(p, before, (staged, base) =>
+          write(staged as ProductionV2, base, session),
+        );
+        if (method === "checkpoint") await exchangeProduction(db).flush();
+        const result = {
+          ...details,
+          id: p._id,
+          version: p.version,
+          checkpointVersion: p.checkpointVersion,
+          ...(options.atomicMutations || method === "checkpoint"
+            ? { fence: p.fenceCounter }
+            : {}),
+        };
+        // A question is found through its receipt (the page, held replies and
+        // human_response reads), so it keeps the receipt it has today.
+        if (details && "humanRequest" in details)
+          await receipts.insertOne(
+            {
+              _id: fingerprint([actor.uid, "production-v2", p._id, value.key]),
+              ownerId: actor.uid,
+              productionId: p._id,
+              scope: "production-v2:" + p._id,
+              key: value.key,
+              inputHash: fingerprint({ method, input }),
+              result,
+              createdAt: now(),
+            },
+            { session },
+          );
+        return result;
+      }
       const identity = fingerprint([
         actor.uid,
         "production-v2",
@@ -523,8 +605,6 @@ export function bookletRepositoryV2(
           throw bookletConflict("Changed idempotency payload.");
         return prior.result;
       }
-      const terminalMetadata =
-        method === "checkpoint" || method === "releaseLease";
       if (options.atomicMutations) {
         // Gateway mutations contain local database work only. Check and advance
         // the existing fence in this transaction, leaving no lease across calls.
@@ -572,6 +652,9 @@ export function bookletRepositoryV2(
     async createProduction(
       input: CreateInput,
       rawRetryPolicy: z.input<typeof bookletRetryPolicySchema> = {},
+      // Snapshotted like the retry policy but outside creationHash: a repeated creation
+      // request for a booklet made before the field existed must not conflict.
+      snapshot: { imageChecks?: 1 | 2 } = {},
     ) {
       const retryPolicy = bookletRetryPolicySchema.parse(rawRetryPolicy);
       const creationHash = fingerprint(
@@ -631,6 +714,7 @@ export function bookletRepositoryV2(
           sourceProductionId: sourceProductionId ?? null,
           creationHash,
           retryPolicy,
+          ...(snapshot.imageChecks === undefined ? {} : { imageChecks: snapshot.imageChecks }),
           checkpointVersion: 0,
           checkpoint: null,
         });
@@ -796,17 +880,14 @@ export function bookletRepositoryV2(
           if (value.targetIds.some((target) => !targets.has(target)))
             throw bookletConflict("Work target is not registered.");
           for (const source of value.sources) {
-            const row = await revisions.findOne(
-              {
-                ownerId: actor.uid,
-                productionId: p._id,
-                _id: source.revisionId,
-                artifactId: source.artifactId,
-                contentHash: source.contentHash,
-              },
-              { session },
-            );
-            if (!row) throw bookletConflict("Work source identity mismatch.");
+            const row = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, source.revisionId, session);
+            if (
+              !row ||
+              row.productionId !== p._id ||
+              row.artifactId !== source.artifactId ||
+              row.contentHash !== source.contentHash
+            )
+              throw bookletConflict("Work source identity mismatch.");
           }
           const previousRaw = await work
             .find(
@@ -965,20 +1046,27 @@ export function bookletRepositoryV2(
               "Work already dispatched, changed or unresolved.",
             );
           await activeManager(p, value.holderId, value.holderId, session);
-          const usage = await bookletWorkUsageV2(db, p, session);
-          const costs = await bookletNativeCostsV2(db, p, session);
-          const bounds = await bookletRunBoundsV2(db, p, session);
-          const limits = p.creativeConfigSnapshot.execution;
-          if (
-            (row.category === "paidLlm" &&
-              usage.paidLlm >= limits.maxTextCalls) ||
-            (row.category === "paidImage" &&
-              usage.paidImage >= limits.maxImageCalls) ||
-            (row.category !== "nonPaid" && (costs.overCeiling || bounds.overLimit))
-          )
-            throw bookletConflict(
-              "Production call or reported spending ceiling reached, or native execution bound exhausted.",
-            );
+          // Only paid work is bounded, so non-paid work reads none of the totals (#64).
+          // Inside an exchange the costs and bounds are read once per transaction (usage-v2).
+          // D21 (#64 R3): an exchange checks the production's counters instead.
+          if (row.category !== "nonPaid") {
+            const counted = inExchangeCall(db) ? bookletUsageFromCountersV2(p) : null;
+            const usage = counted?.workAttempts ?? await bookletWorkUsageV2(db, p, session);
+            const costs = counted?.costs ?? await bookletNativeCostsV2(db, p, session);
+            const bounds = counted?.execution ?? await bookletRunBoundsV2(db, p, session);
+            const limits = p.creativeConfigSnapshot.execution;
+            if (
+              (row.category === "paidLlm" &&
+                usage.paidLlm >= limits.maxTextCalls) ||
+              (row.category === "paidImage" &&
+                usage.paidImage >= limits.maxImageCalls) ||
+              costs.overCeiling ||
+              bounds.overLimit
+            )
+              throw bookletConflict(
+                "Production call or reported spending ceiling reached, or native execution bound exhausted.",
+              );
+          }
           if (
             p.lifecycleState === "in-progress" &&
             row.category !== "nonPaid" &&
@@ -995,6 +1083,9 @@ export function bookletRepositoryV2(
             row.service !== "quality-reviewer"
           ) {
             const history = await correctionHistory(p, row, funding, session);
+            // D15: a picture its request check discarded leaves nothing to correct, so its
+            // replacement is a first attempt. Read only once a booklet has discarded one.
+            const discarded = p.discardedImages ? await discardedPictures(p, history, session) : new Set<string>();
             // A step that failed without any result left nothing to correct: a changed
             // request for the same target is a first attempt, not a correction. A
             // returned failed result was produced and paid for, so it still needs
@@ -1005,7 +1096,8 @@ export function bookletRepositoryV2(
               history.some(
                 (previous) =>
                   previous.actionKey !== row.actionKey &&
-                  !(previous.status === "failed" && previous.resultPayload === undefined),
+                  !(previous.status === "failed" && previous.resultPayload === undefined) &&
+                  !discarded.has(previous.callId),
               )
             )
               throw bookletConflict(
@@ -1060,7 +1152,10 @@ export function bookletRepositoryV2(
                 evidenceIds: [simulatedEvidenceId(row)],
               }
             : null;
-          const result = await work.updateOne(
+          // The filter requires "registered" and the update always changes the status,
+          // so a returned row means exactly one modified. It is kept as stored, and
+          // begin_work's read of it is answered without a command (#64).
+          const dispatched = await work.findOneAndUpdate(
             {
               ownerId: actor.uid,
               productionId: p._id,
@@ -1072,18 +1167,21 @@ export function bookletRepositoryV2(
               $set: {
                 status: simulated ? "succeeded" : "dispatching",
                 ...simulated,
+                ...(simulated ? {} : { dispatchedAt: now() }),
                 ...(p.lifecycleState === "in-progress"
                   ? { runId: value.holderId }
                   : {}),
                 updatedAt: now(),
               },
             },
-            { session },
+            { session, returnDocument: "after" },
           );
-          if (result.modifiedCount !== 1)
+          if (!dispatched)
             throw bookletConflict(
               "Work already dispatched, changed or unresolved.",
             );
+          // Counted in this dispatch's production write, so the call limits stay exact (D21).
+          countDispatchV2(p, row);
         },
       );
     },
@@ -1268,6 +1366,25 @@ export function bookletRepositoryV2(
               throw bookletConflict(
                 "Assessment differs from its retained native proposal.",
               );
+            // D5, D15: a review with two image checks passes only when both pass, so a
+            // picture one check failed can never show a passing assessment.
+            const constraints = (
+              observed.requestPayload as { constraints?: { checks?: unknown } }
+            ).constraints;
+            if (
+              observed.operation === "image" &&
+              constraints?.checks === 2 &&
+              value.assessment.disposition === "pass" &&
+              !retained!.items.every(
+                (result) =>
+                  result.status === "succeeded" &&
+                  result.proposals.length === 1 &&
+                  result.proposals[0].content.disposition === "pass",
+              )
+            )
+              throw bookletConflict(
+                "Both image checks must pass before either passing check is recorded; record the check that failed.",
+              );
           }
           if (
             value.evidenceIds.some(
@@ -1321,6 +1438,7 @@ export function bookletRepositoryV2(
           });
           boundState(row);
           await assessments.insertOne(row, { session });
+          rememberImmutable(db, "bookletAssessments", row);
           return { assessmentId: row._id };
         },
       );
@@ -1402,15 +1520,9 @@ export function bookletRepositoryV2(
         "recordAcceptance",
         value,
         async (p, session) => {
-          const revision = await revisions.findOne(
-            {
-              ownerId: actor.uid,
-              productionId: p._id,
-              _id: value.revisionId,
-              contentHash: value.contentHash,
-            },
-            { session },
-          );
+          const found = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, value.revisionId, session);
+          const revision =
+            found?.productionId === p._id && found.contentHash === value.contentHash ? found : null;
           const subject = p.subjects.find((s) => s.id === revision?.subjectId);
           const artifact = subject?.artifacts.find(
             (a) => a.id === revision?.artifactId,
@@ -1956,16 +2068,10 @@ export function bookletRepositoryV2(
           )
             throw bookletConflict("Duplicate source or asset identity.");
           for (const source of sources) {
-            const row = await revisions.findOne(
-              {
-                _id: source.revisionId,
-                ownerId: actor.uid,
-                productionId: p._id,
-              },
-              { session },
-            );
+            const row = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, source.revisionId, session);
             if (
               !row ||
+              row.productionId !== p._id ||
               row.artifactId !== source.artifactId ||
               row.contentHash !== source.contentHash
             )
@@ -2044,6 +2150,7 @@ export function bookletRepositoryV2(
           if (BSON.calculateObjectSize(row) > 4 * 1024 * 1024)
             throw bookletConflict("Revision exceeds its storage limit.");
           await revisions.insertOne(row, { session });
+          rememberImmutable(db, "bookletRevisions", row);
           for (const asset of value.assets)
             await db
               .collection<BookletAsset>("bookletAssets")
@@ -2148,6 +2255,32 @@ export function bookletRepositoryV2(
         p.checkpoint = value.state;
         p.checkpointVersion++;
       });
+    },
+    /** Inside an exchange only: save its checkpoint and advance the fence once (#64). */
+    closeExchange(
+      productionId: string,
+      input: { fence: number; expectedCheckpointVersion: number; state: unknown; discarded?: number },
+    ) {
+      if (!exchangeSession(db)) throw new Error("closeExchange runs inside a booklet exchange.");
+      const value = z.strictObject({
+        fence: z.number().int().nonnegative().safe(),
+        expectedCheckpointVersion: z.number().int().nonnegative().safe(),
+        state: z.json(),
+        // D15: pictures this exchange discarded, counted in the same write as its checkpoint.
+        discarded: z.number().int().min(1).max(2).optional(),
+      }).parse(input);
+      return mutate(productionId, { key: "exchange", holderId: "exchange", fence: value.fence, expectedVersion: 0 },
+        "checkpoint", value, (p) => {
+          if (p.fenceCounter !== value.fence || (p.mutationLease && p.mutationLease.expiresAt > now()))
+            throw bookletConflict("Mutation fence changed or production is leased.");
+          if (p.checkpointVersion !== value.expectedCheckpointVersion)
+            throw bookletConflict("Checkpoint changed.");
+          p.checkpoint = value.state;
+          if (value.discarded) p.discardedImages = (p.discardedImages ?? 0) + value.discarded;
+          p.checkpointVersion++;
+          p.fenceCounter++;
+          p.mutationLease = null;
+        });
     },
     releaseLease(productionId: string, input: Mutation) {
       const value = mutationInput.parse(input);

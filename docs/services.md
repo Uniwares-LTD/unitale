@@ -106,6 +106,16 @@ result application. Register orchestrators against allowlisted adapters. Browser
 and provider output cannot select handlers or owners. Preserve registered versions
 for accepted attempts; the artifact adapter reads legacy records.
 
+A server extension may also register `accessRevoked(db, uid, session)` and
+`runCancelled(db, job, session)`. `changeAccess` calls the first inside the transaction
+that suspends an account, and a Run's `cancel` command calls the second inside the
+transaction that sets `cancelRequested`. Each records, with the supplied session, what
+the module's running work must stop on, and performs no external I/O. Booklets use them
+to set the production's `stopRequested` flag (D23, #64 R3), which the booklet exchange
+reads instead of checking the account on every call. An MCP tool that reads such a flag
+declares `stopFlag: true`; the MCP handler then skips its per-call account access read,
+while the Run capability, the job and the account check still apply.
+
 An optional adapter `prepare` hook may stage private, idempotent data before the
 publish transaction. It must not publish references, charge credits or bypass the
 current ownership/target checks in `apply`. Artifact preparation copies ready Run
@@ -122,6 +132,16 @@ execution metadata are supplied only when reported; missing values stay null and
 `outputsTruncated` must be checked before treating output as complete. Inputs and
 process data are excluded. Each normalized observation is capped at 1 MiB; console
 readback retains its existing 1 MiB response and 1,000-row bounds.
+
+A domain with the hook may also name the node executions it acts on with a synchronous
+`observesNode(node)`. The worker then skips every other observation without a
+transaction, in the live stream and in the closing trace pass, and counts it as
+recorded. Without `observesNode`, every observation is passed to the hook as before.
+Usage and stage events are unaffected. Some streams deliver every observation before the run's
+finish: one that started the run, or a reconnect that joined it while it still ran. After
+such a stream, the job settles first. The closing trace then adds only missing stage
+rows, without calling the hook. After any other ending, the trace passes its
+observations to the hook before settlement.
 
 The hook runs in the same transaction as the worker lease fence and receives the
 fresh server-owned job identity. It must be idempotent, use the supplied session,
@@ -176,6 +196,13 @@ an internal wait, and application answers cannot approve any approval form. A lo
 submission response stays unknown in the same journal and is reconciled by existing
 native event/readback; repeating the intent does not submit again. No provider-attempt
 count, automatic successor or creative policy is added by this generic seam.
+
+One owner action re-enters settlement: Continue on a finished booklet whose last job
+was parked (`needs-review` or `settlement-blocked`) for a charge that could not be
+confirmed moves that job back to `unknown` once, by compare-and-set on its status,
+failure and expired lease (#64). The worker then settles it from its saved terminal
+execution through the normal path, or parks it again. It keeps the hold, the execution
+and the ledger as they are, and starts no Run.
 
 A server extension may supply `reconcile(db, now)` for one bounded pass over
 already accepted unresolved work, such as late child results after a parent Run
