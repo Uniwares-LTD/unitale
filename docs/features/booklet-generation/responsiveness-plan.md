@@ -83,6 +83,22 @@ read-only reviews and docs in the same change.
 | R4 Manager and reviewer 0.5.0 | One package revision: C1 (context excerpts), C2 (item 4), C3 (item 11, after its probe), item 7 (Dify node cuts in the Manager and the Quality Reviewer), C7. Prompt changes are reviewed read-only before they ship. The simulator, compat tests and the 500-execution limit as in checkpoints 4 and 6. **Rollback-safe:** the app-side parts (C1's excerpts, C7's audience value, item 7's child hint, C2's Start input) apply only when the exchange call declares the 0.5.0 contract; a call without it gets today's context and marker. Test: a 0.4.0-shaped exchange after R4 gets the full context and the old marker. So R4's app part can ship before 0.5.0 is registered, and re-registering revision 31 stays a working rollback | Sync the draft, refresh the MCP catalog, publish the reviewer, register 0.5.0. 5 Fake journeys, mode switch, 1 real journey. Report against R1. Rollback: re-register revision 31 and republish the previous reviewer | None with the admin file    |
 | R5 Acceptance (checkpoint 8)  | Up to 3 real acceptance journeys, the documentation, the final integrated review of `main` against the base before PR #125, and the final report with C4's follow-up proposal                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | None beyond the journeys                                                                                                                                                                                              | Final acceptance            |
 
+**Status (2026-12-16).** R2 and part of R3 are built together on the branch, for one
+staging measurement:
+
+- R2: F11, items 5, 6 and 13, and 3a;
+- R3: 3b (C6) and item 9 (D21).
+
+Items 10 and 8's first part wait for the next checkpoint. Two parts of D21 differ from
+item 9's text:
+
+- cost, steps and elapsed time come from a usage refresh after each reply, because the
+  worker and Dify write those records outside the exchange; a cost limit can be passed
+  by the calls in flight;
+- the open-work counts in the context are still read exactly, once per exchange.
+
+See the [history](responsiveness-history.md).
+
 A fault found on staging is fixed on the same branch as a fix PR, reviewed like a
 checkpoint, merged and released. At most two fixes per checkpoint; a third is a halt.
 **Mode switches.** No administrator sign-in file exists (O2), so the owner switches the AI
