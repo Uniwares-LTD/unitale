@@ -227,6 +227,8 @@ export const pauseCodes = [
   "child_failed",
   "uncertain",
   "stopped_step_retries_on_hold",
+  // D23: a suspension or a cancellation stopped the Run at its next exchange.
+  "stop_requested",
 ] as const;
 /** Job failures that mean the charge for a finished step could not be made. */
 const chargeFailures: readonly string[] = [

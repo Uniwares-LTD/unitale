@@ -2461,6 +2461,57 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
+      "a stop flag stays until a Continue that passes its account check clears it (D23)",
+      async () => {
+        const { db, catalog, app } = await fixture();
+        const { productionId, runId } = await app.start(start(catalog));
+        const lifecycle = bookletLifecycleV2(db, owner);
+        const raw = () =>
+          db
+            .collection("bookletProductions")
+            .findOne({ _id: productionId as never });
+        await settle(db, runId, "failed");
+        const access = (status: "active" | "suspended") =>
+          db.collection("accountAccess").updateOne(
+            { _id: owner.uid as never },
+            {
+              $set: {
+                status,
+                role: "member",
+                notBefore: 0,
+                updatedAt: new Date(),
+              },
+              $inc: { revision: 1 },
+            },
+            { upsert: true },
+          );
+        // A suspension flags the in-progress book in its own transaction.
+        const session = db.client.startSession();
+        try {
+          await session.withTransaction(async () => {
+            await access("suspended");
+            await bookletsServerExtension.accessRevoked!(
+              db,
+              owner.uid,
+              session,
+            );
+          });
+        } finally {
+          await session.endSession();
+        }
+        assert.equal((await raw())!.stopRequested.reason, "account");
+        // Continue checks the account first: while suspended it is refused and the
+        // flag stays.
+        await assert.rejects(lifecycle.continue(productionId, randomUUID()));
+        assert.equal((await raw())!.stopRequested.reason, "account");
+        // Reactivated, the paying transaction that checks the account clears it.
+        await access("active");
+        await lifecycle.continue(productionId, randomUUID());
+        assert.equal("stopRequested" in (await raw())!, false);
+      },
+    );
+
+    await t.test(
       "resume finds a Run admitted under any key and never duplicates it",
       async () => {
         const { db, catalog, app } = await fixture();

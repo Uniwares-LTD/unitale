@@ -9,6 +9,8 @@ import {
   exchangeProduction,
   exchangeRead,
   exchangeSession,
+  inExchangeCall,
+  plainTransaction,
 } from "./session-db";
 import {
   bookDocumentSchema,
@@ -78,9 +80,11 @@ export function bookletContext(
     effect: (session: ClientSession) => Promise<T>,
   ): Promise<T> {
     // Inside a booklet exchange the effect joins the exchange's one transaction,
-    // which has already written the access document and the wallet (#64).
+    // which is not a wallet transaction (#64 R2, item 3a).
     const outer = exchangeSession(db);
     if (outer) return effect(outer);
+    // Outside that transaction but for the same call: no account or credit work (D23).
+    if (inExchangeCall(db)) return plainTransaction(db, effect);
     let result!: T;
     await readWallet(db, actor.uid, {
       actor,

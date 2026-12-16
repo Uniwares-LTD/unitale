@@ -35,6 +35,7 @@ import {
   bookletWorkUsageV2,
   bookletRunBoundsV2,
   bookletRunJobsV2,
+  bookletUsageFromCountersV2,
 } from "./usage-v2";
 import {
   bookletContentV2Schema,
@@ -52,6 +53,7 @@ import {
   exchangeInserted,
   exchangeRead,
   exchangeSession,
+  inExchangeCall,
   readImmutable,
 } from "./session-db";
 import {
@@ -165,18 +167,30 @@ export function createBookletMcpToolsV2(
   ): Promise<Scope> {
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
     const c = bookletContext(db, actor);
-    // Re-read the native parent and prepaid binding with the owned production.
-    const job = await db.collection<AiJob>("aiJobs").findOne(
-      {
-        _id: authorized._id,
-        uid: actor.uid,
-        cancelRequested: false,
-        status: { $in: [...liveManagerStatuses] },
-        "run.target.adapter": "booklet",
-        "run.target.version": "2",
-      },
-      { session },
-    );
+    // Re-read the native parent and prepaid binding with the owned production. The
+    // exchange checks the job the handler has just read instead (#64 R2, item 3a): a
+    // cancellation sets the production's stop flag, which the exchange reads (D23).
+    const job = exchangeSession(db)
+      ? authorized.uid === actor.uid &&
+        !authorized.cancelRequested &&
+        (liveManagerStatuses as readonly string[]).includes(
+          authorized.status,
+        ) &&
+        authorized.run?.target?.adapter === "booklet" &&
+        authorized.run.target.version === "2"
+        ? authorized
+        : null
+      : await db.collection<AiJob>("aiJobs").findOne(
+          {
+            _id: authorized._id,
+            uid: actor.uid,
+            cancelRequested: false,
+            status: { $in: [...liveManagerStatuses] },
+            "run.target.adapter": "booklet",
+            "run.target.version": "2",
+          },
+          { session },
+        );
     if (!job || !isLiveManagerJob(job) || !job.run?.target || job.run.answerer)
       throw bookletMissing();
     const production = await c.owned(job.run.target.id, session, 2);
@@ -406,25 +420,36 @@ export function createBookletMcpToolsV2(
           }
           return ownedJobs;
         };
+        // D21 (#64 R3): an exchange reads its costs and bounds from the production's
+        // counters, not from the usage records; a production without them aggregates as
+        // before. The work counts stay one exact read, because the reply shows open work
+        // that the worker and the chain finish outside the production's write.
+        const counted = inExchangeCall(s.db)
+          ? bookletUsageFromCountersV2(s.production)
+          : null;
         // Started together for the exchange; awaited where the sequential reads were.
         const ahead = s.parallel
           ? {
               binding: readBookletSuiteV2(s.db, s.production, s.job),
               aiModes: readAiModes(s.db),
               usage: bookletWorkUsageV2(s.db, s.production),
-              costs: bookletNativeCostsV2(
-                s.db,
-                s.production,
-                undefined,
-                jobs(),
-              ),
-              bounds: bookletRunBoundsV2(
-                s.db,
-                s.production,
-                undefined,
-                undefined,
-                jobs(),
-              ),
+              ...(counted
+                ? {}
+                : {
+                    costs: bookletNativeCostsV2(
+                      s.db,
+                      s.production,
+                      undefined,
+                      jobs(),
+                    ),
+                    bounds: bookletRunBoundsV2(
+                      s.db,
+                      s.production,
+                      undefined,
+                      undefined,
+                      jobs(),
+                    ),
+                  }),
             }
           : null;
         for (const pending of Object.values(ahead ?? {}))
@@ -442,17 +467,20 @@ export function createBookletMcpToolsV2(
           ),
         );
         const [revisions, work, assessments] = await Promise.all([
-          s.db
-            .collection("bookletRevisions")
-            .find(
-              { ...owned, _id: { $in: currentIds as never[] } },
-              {
-                projection: { _id: 1, artifactId: 1, contentHash: 1 },
-              },
-            )
-            .sort({ _id: 1 })
-            .limit(17)
-            .toArray(),
+          // No artifact has a revision yet: nothing to read (#64 R2, item 3a).
+          currentIds.length === 0
+            ? []
+            : s.db
+                .collection("bookletRevisions")
+                .find(
+                  { ...owned, _id: { $in: currentIds as never[] } },
+                  {
+                    projection: { _id: 1, artifactId: 1, contentHash: 1 },
+                  },
+                )
+                .sort({ _id: 1 })
+                .limit(17)
+                .toArray(),
           s.db
             .collection<WorkV2 & { resultAvailable: boolean }>("bookletWork")
             // The Manager's own reasoning rows would crowd specialist work out of
@@ -914,17 +942,21 @@ export function createBookletMcpToolsV2(
         // The Manager turns recorded when this context was read (#64).
         s.note({ turn: workAttempts.managerTurns });
         lap("usage");
-        const costs = await (ahead?.costs ??
-          bookletNativeCostsV2(s.db, s.production, undefined, jobs()));
+        const costs =
+          counted?.costs ??
+          (await (ahead?.costs ??
+            bookletNativeCostsV2(s.db, s.production, undefined, jobs())));
         lap("costs");
-        const execution = await (ahead?.bounds ??
-          bookletRunBoundsV2(
-            s.db,
-            s.production,
-            undefined,
-            (ms) => s.phase("boundsEvents", ms),
-            jobs(),
-          ));
+        const execution =
+          counted?.execution ??
+          (await (ahead?.bounds ??
+            bookletRunBoundsV2(
+              s.db,
+              s.production,
+              undefined,
+              (ms) => s.phase("boundsEvents", ms),
+              jobs(),
+            )));
         lap("bounds");
         const textLimit =
           s.production.creativeConfigSnapshot.execution.maxTextCalls;

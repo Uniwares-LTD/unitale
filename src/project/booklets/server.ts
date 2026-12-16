@@ -16,6 +16,7 @@ import {
 import { creativeFieldsSchema } from "../../lib/server/booklets/documents";
 import { createResponsivenessIndexes } from "../../lib/server/booklets/responsiveness";
 import { verifyIndexes } from "../../lib/server/migration-verifiers";
+import { requestBookletStop } from "../../lib/server/booklets/stop-requests";
 async function indexes(db: Parameters<typeof createBookletIndexes>[0]) {
   await createBookletIndexes(db);
   await createBookletServiceIndexes(db);
@@ -36,6 +37,19 @@ export const bookletsServerExtension = defineServerExtension({
     await createResponsivenessIndexes(db);
   },
   domainAdapters: [bookletDomain, bookletDomainV2],
+  // D23: a suspension or a cancelled booklet Run flags the production (#64 R3).
+  accessRevoked: (db, uid, session) =>
+    requestBookletStop(db, { ownerId: uid }, "account", session),
+  runCancelled: async (db, job, session) => {
+    const target = job.run?.target;
+    if (target?.adapter === "booklet" && target.version === "2")
+      await requestBookletStop(
+        db,
+        { ownerId: job.uid, productionId: target.id },
+        "run",
+        session,
+      );
+  },
   mcpTools: [...bookletMcpTools, ...bookletMcpToolsV2],
   migrations: [
     {

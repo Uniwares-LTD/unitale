@@ -182,6 +182,7 @@ export async function handleMcp(
                         phases.accountCheck = (phases.accountCheck ?? 0) + ms;
                       },
                     }),
+                  !tool.stopFlag,
                 ).finally(() => {
                   // Recorded when refused too; absent only while still running.
                   phases.authorize = performance.now() - authorizeStarted;

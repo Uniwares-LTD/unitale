@@ -33,6 +33,12 @@ export type RegisteredTool = {
   /** The tool signals its booklet at its own commit; the handler does not repeat it (#64). */
   signalsAtCommit?: boolean;
   runContext?: boolean;
+  /**
+   * The tool reads a stop flag its module sets on suspension and cancellation (D23),
+   * so the handler skips the per-call account access read. The Run capability, the
+   * job and the account check still run.
+   */
+  stopFlag?: true;
   input: z.ZodObject;
   output: z.ZodObject;
   // Pure projection of already-authorized bytes; output must exclude binary carriers.
