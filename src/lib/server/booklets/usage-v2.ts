@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AiJob, AiUsage } from "../ai/jobs";
 import type { ProductionV2 } from "./documents-v2";
 import { bookletConflict } from "./context";
+import { exchangeSession } from "./session-db";
 
 // Native Dify decimals have at most 18 fractional digits. Keep money arithmetic
 // exact; these are reported subtotals, not a guarantee of provider spending.
@@ -29,25 +30,91 @@ function scaled(value: Decimal128) {
     : digits / BigInt(10) ** BigInt(-exponent);
 }
 
+// Inside one booklet exchange transaction (#64) each fold below is read once and
+// reused. Sound because (1) the transaction reads one snapshot (readConcern
+// "snapshot", store/credits.ts), so other writers' records stay invisible to it;
+// (2) no booklet exchange code writes aiJobs, aiUsage or runEvents: Runs, events and
+// usage are written by the AI worker in its own sessions; and (3) the cache belongs
+// to the exchange's session view, which each transaction attempt makes anew, so a
+// retried attempt never sees an aborted attempt's values. Only the raw totals are
+// kept; each call compares them with its production's limits again.
+const exchangeMemos = new WeakMap<Db, Map<string, Promise<unknown>>>();
+function remember<T>(
+  db: Db,
+  session: ClientSession | undefined,
+  key: string,
+  read: () => Promise<T>,
+): Promise<T> {
+  const bound = exchangeSession(db);
+  // Only on an exchange's session view, never on a shared database handle.
+  if (!bound || (session && session !== bound)) return read();
+  let memo = exchangeMemos.get(db);
+  if (!memo) exchangeMemos.set(db, (memo = new Map()));
+  const known = memo.get(key) as Promise<T> | undefined;
+  if (known) return known;
+  const pending = read();
+  memo.set(key, pending);
+  pending.catch(() => memo.delete(key));
+  return pending;
+}
+
+type OwnedJob = { _id: string; run?: { logicalId?: string } };
+/** The production's own booklet Runs, which both folds below count. Read once
+ * and passed to both, they need one read instead of two. */
+export function bookletRunJobsV2(
+  db: Db,
+  production: ProductionV2,
+  session?: ClientSession,
+): Promise<OwnedJob[]> {
+  return remember(db, session, "jobs\0" + production.ownerId + "\0" + production._id, () =>
+    db.collection<AiJob>("aiJobs").find({
+      uid: production.ownerId,
+      "run.target.adapter": "booklet", "run.target.version": "2", "run.target.id": production._id,
+    }, { session, projection: { _id: 1, "run.logicalId": 1 } }).toArray() as Promise<OwnedJob[]>);
+}
+
 export async function bookletNativeCostsV2(
   db: Db,
   production: ProductionV2,
   session?: ClientSession,
+  ownedJobs?: Promise<OwnedJob[]>,
 ) {
-  const jobs = await db
-    .collection<AiJob>("aiJobs")
-    .find(
-      {
-        uid: production.ownerId,
-        "run.target.adapter": "booklet",
-        "run.target.version": "2",
-        "run.target.id": production._id,
-      },
-      { projection: { _id: 1 }, session },
-    )
-    .toArray();
   const currency =
     production.creativeConfigSnapshot.execution.spendingCeiling.currency;
+  const { subtotal, unknownNativeRecords, otherCurrencyRecords } = await remember(
+    db, session, "costs\0" + production.ownerId + "\0" + production._id + "\0" + currency,
+    () => nativeSubtotal(db, production, currency, session, ownedJobs));
+  const digits = new Intl.NumberFormat("en", {
+    style: "currency",
+    currency,
+  }).resolvedOptions().maximumFractionDigits;
+  if (digits === undefined || digits > 18)
+    throw bookletConflict("Unsupported currency precision.");
+  const ceiling =
+    BigInt(
+      production.creativeConfigSnapshot.execution.spendingCeiling.amountMinor,
+    ) *
+    (scale / BigInt(10) ** BigInt(digits));
+  return {
+    currency,
+    reportedSubtotal: decimal(subtotal),
+    unknownNativeRecords,
+    otherCurrencyRecords,
+    overCeiling: subtotal >= ceiling,
+    coverage: "native-run-reports" as const,
+    // Nested providers/SDK retries can be absent even when every row has a price.
+    complete: false,
+  };
+}
+
+async function nativeSubtotal(
+  db: Db,
+  production: ProductionV2,
+  currency: string,
+  session: ClientSession | undefined,
+  ownedJobs: Promise<OwnedJob[]> | undefined,
+) {
+  const jobs = await (ownedJobs ?? bookletRunJobsV2(db, production, session));
   // Summed in MongoDB as Decimal128 (34 significant digits), one row per job
   // and scope: reading every usage row into the app took 1.7 s on staging
   // (#64, fd2738ea). Exact for any total below 10^16 with 18 decimal places; a
@@ -95,27 +162,7 @@ export async function bookletNativeCostsV2(
       total.summary !== null && total.summary > total.nodes
         ? total.summary
         : total.nodes;
-  const digits = new Intl.NumberFormat("en", {
-    style: "currency",
-    currency,
-  }).resolvedOptions().maximumFractionDigits;
-  if (digits === undefined || digits > 18)
-    throw bookletConflict("Unsupported currency precision.");
-  const ceiling =
-    BigInt(
-      production.creativeConfigSnapshot.execution.spendingCeiling.amountMinor,
-    ) *
-    (scale / BigInt(10) ** BigInt(digits));
-  return {
-    currency,
-    reportedSubtotal: decimal(subtotal),
-    unknownNativeRecords,
-    otherCurrencyRecords,
-    overCeiling: subtotal >= ceiling,
-    coverage: "native-run-reports" as const,
-    // Nested providers/SDK retries can be absent even when every row has a price.
-    complete: false,
-  };
+  return { subtotal, unknownNativeRecords, otherCurrencyRecords };
 }
 
 /** App attempt facts, independent of context preview size. Provider-internal
@@ -203,11 +250,29 @@ export async function bookletRunBoundsV2(
   session?: ClientSession,
   // Reports the stage-event read alone, so its share of the bounds time is measurable (#64).
   timed?: (ms: number) => void,
+  ownedJobs?: Promise<OwnedJob[]>,
 ) {
-  const jobs = await db.collection<AiJob>("aiJobs").find({
-    uid: production.ownerId,
-    "run.target.adapter": "booklet", "run.target.version": "2", "run.target.id": production._id,
-  }, { session, projection: { _id: 1, "run.logicalId": 1 } }).toArray();
+  const { steps, reportedElapsedMs } = await remember(
+    db, session, "bounds\0" + production.ownerId + "\0" + production._id,
+    () => reportedBounds(db, production, session, timed, ownedJobs));
+  const limits = production.creativeConfigSnapshot.execution;
+  return {
+    steps,
+    reportedElapsedMs,
+    overLimit: steps >= limits.maxWorkflowSteps ||
+      (reportedElapsedMs !== null && reportedElapsedMs >= limits.maxElapsedSeconds * 1000),
+    complete: false,
+  };
+}
+
+async function reportedBounds(
+  db: Db,
+  production: ProductionV2,
+  session: ClientSession | undefined,
+  timed: ((ms: number) => void) | undefined,
+  ownedJobs: Promise<OwnedJob[]> | undefined,
+) {
+  const jobs = await (ownedJobs ?? bookletRunJobsV2(db, production, session));
   const owned = { uid: production.ownerId, jobId: { $in: jobs.map((job) => job._id) } };
   // The logical IDs select the existing {uid, logicalId} index. Without them this
   // read examined every event the owner ever had, and the Manager's context call
@@ -266,12 +331,5 @@ export async function bookletRunBoundsV2(
   for (const value of elapsedByJob.values())
     if (value.nodes !== null || value.summary !== null)
       reportedElapsedMs = (reportedElapsedMs ?? 0) + Math.max(value.nodes ?? 0, value.summary ?? 0);
-  const limits = production.creativeConfigSnapshot.execution;
-  return {
-    steps,
-    reportedElapsedMs,
-    overLimit: steps >= limits.maxWorkflowSteps ||
-      (reportedElapsedMs !== null && reportedElapsedMs >= limits.maxElapsedSeconds * 1000),
-    complete: false,
-  };
+  return { steps, reportedElapsedMs };
 }
