@@ -59,7 +59,8 @@ const cursors = new Set(["find", "aggregate"]);
 
 /** Writes the staged production, then keeps it as the exchange's copy. */
 function flush(state: ExchangeState): Promise<void> {
-  if (state.flushing) return state.flushing;
+  // A save staged while the previous one was writing is written after it.
+  if (state.flushing) return state.flushing.then(() => flush(state));
   const staged = state.staged;
   const production = state.production;
   if (!staged || !production) return Promise.resolve();
@@ -73,10 +74,17 @@ function flush(state: ExchangeState): Promise<void> {
     state.ownWrite = false;
   }
   state.flushing = written
-    .then(() => {
-      // The write dropped the copy; keep it unless a later save staged a newer one.
-      if (!state.staged) state.production = production;
-    })
+    .then(
+      () => {
+        // The write dropped the copy; keep it unless a later save staged a newer one.
+        if (!state.staged) state.production = production;
+      },
+      (error) => {
+        // Keep the save visible, so closing the exchange still refuses to commit.
+        if (!state.staged) state.staged = staged;
+        throw error;
+      },
+    )
     .finally(() => {
       state.flushing = undefined;
     });
@@ -259,7 +267,8 @@ export async function exchangeRead<T>(
 // structuredClone would turn an ObjectId into a plain object.
 function copy<T>(value: T): T {
   if (value === undefined) return value;
-  return BSON.deserialize(BSON.serialize({ value })).value as T;
+  // The driver stores undefined as null (ignoreUndefined false); copy it the same way.
+  return BSON.deserialize(BSON.serialize({ value }, { ignoreUndefined: false })).value as T;
 }
 
 /** Remember a row this exchange has just written, after the write dropped its group. */

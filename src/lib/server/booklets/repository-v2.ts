@@ -475,12 +475,10 @@ export function bookletRepositoryV2(
     return context.owned(id.parse(productionId), session, 2);
   }
   async function readRevision(p: ProductionV2, revisionId: string, session: ClientSession) {
-    const filter = { _id: id.parse(revisionId), ownerId: actor.uid,
-      productionId: { $in: [p._id, ...(p.sourceProductionId ? [p.sourceProductionId] : [])] } };
-    // Revisions never change once inserted, so a found row is read once per exchange
-    // transaction (#64). A miss is read again: the exchange may insert it later.
-    const row = await exchangeRead(db, null, "bookletRevisions " + JSON.stringify(filter),
-      () => revisions.findOne(filter, { session }), (found) => found !== null);
+    // Revisions never change once inserted, so a row is read by id once per exchange
+    // transaction attempt, and one this exchange inserted is not read at all (#64).
+    const found = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, id.parse(revisionId), session);
+    const row = found && (found.productionId === p._id || found.productionId === p.sourceProductionId) ? found : null;
     if (!row) throw bookletMissing();
     const source = row.productionId === p._id ? p : await owned(row.productionId, session);
     const artifact = source.subjects.find((s) => s.id === row.subjectId)?.artifacts.find((a) => a.id === row.artifactId && a.kind === row.kind);

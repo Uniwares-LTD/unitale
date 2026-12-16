@@ -544,10 +544,11 @@ test("booklet exchange", async (t) => {
         const folds: string[] = [];
         // The chain's own writes and reads (#64): its saves write the production once,
         // at close, and a work row is read again only after a write changes it.
-        const counts = { productionWrites: 0, workReads: 0 };
+        const counts = { commands: 0, productionWrites: 0, workReads: 0 };
         // Reads that cannot change inside the exchange happen once per transaction (#64).
         const reads: Record<string, number> = {};
         const counted = (event: CommandStartedEvent) => {
+          counts.commands++;
           if (
             (event.commandName === "find" &&
               event.command.find === "aiJobs" &&
@@ -698,6 +699,8 @@ test("booklet exchange", async (t) => {
           // The call's database work is metered: every exchange sends commands.
           assert.ok(phases!.dbCommands > 10, String(phases!.dbCommands));
           assert.ok(phases!.dbMs > 0 && phases!.dbKiB > 0);
+          // All commands for this exchange: 76 measured (#64 F11). Raising it needs a reason.
+          assert.ok(counts.commands <= 80, "commands: " + counts.commands);
           assert.equal(counts.productionWrites, 1, "production writes");
           assert.ok(counts.workReads <= 11, "work reads: " + counts.workReads);
         } finally {

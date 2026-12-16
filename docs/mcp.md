@@ -918,7 +918,8 @@ of replies instead of 1.6 MB; a plain exchange sends 45. The exchange now:
 
 - remembers reads per transaction attempt (`exchangeRead` in `session-db.ts`): orders,
   jobs, workflows, the active Manager, call origins, settings and the policy are read
-  once, and a write through the exchange drops what it remembered for that collection;
+  once inside the transaction, and a write through the exchange drops what it
+  remembered for that collection;
 - reads revisions and assessments by id once (`readImmutable`), because neither changes
   once inserted, and serves rows it has just inserted without reading them back;
 - keeps a process cache of checked policy suites, keyed by database and policy, so a
@@ -934,10 +935,11 @@ because the exchange's own writes change them.
 
 **Budgets.** About 40 of those 425 commands are writes the work needs. An exchange reads
 each record at most once per transaction, and writes the production once at close unless
-a guard needs an intermediate write. A review step aims at about 15 commands, and a
-plain exchange at about 30. `tests/accounts/booklet-exchange.test.ts` asserts command
-ceilings for each collection; a change may tighten them, and raising one needs a stated
-reason.
+a guard needs an intermediate write. The targets are about 15 commands for a review
+step and about 30 for a plain exchange, which sends 45 today.
+`tests/accounts/booklet-exchange.test.ts` asserts a ceiling on all of one exchange's
+commands (76 measured for its story write with a review chain) and ceilings for each
+collection; a change may tighten them, and raising one needs a stated reason.
 
 **Measuring.** Every `mcp-tool` runtime record carries `dbCommands`, `dbMs` and `dbKiB`
 (see [Operations](#operations-verification-and-troubleshooting)); `reports.search` returns
