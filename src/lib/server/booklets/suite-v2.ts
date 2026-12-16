@@ -127,8 +127,8 @@ export async function readBookletSuiteV2(
   db: Db,
   production: ProductionV2,
   job: AiJob,
-  // Reports the policy reads alone, so their share of the suite time is measurable (#64).
-  // A repeat inside one exchange transaction reads nothing and reports nothing.
+  // Reports the policy read alone, so its share of the suite time is measurable (#64).
+  // A repeat inside one exchange transaction reads nothing and reports about 0 ms.
   timed?: (ms: number) => void,
 ) {
   const run = job.run!;
@@ -138,12 +138,22 @@ export async function readBookletSuiteV2(
     orchestratorId: run.orchestrator.id,
     configurationRevision: run.configurationRevision,
   };
-  // The Manager workflow is part of the check, so it is part of the key.
-  const key = JSON.stringify([filter, run.orchestrator.workflowId ?? null]);
+  // The Manager workflow is part of the check, so it is part of the key; so is the
+  // database, as the process cache outlives any one of them.
+  const key = JSON.stringify([
+    db.databaseName,
+    filter,
+    run.orchestrator.workflowId ?? null,
+  ]);
   // Policy rows are never written inside an exchange, so one read per transaction.
-  return exchangeRead(db, "bookletWorkflowPolicies", key, () =>
-    readSuite(db, filter, key, run.orchestrator.workflowId, timed),
-  );
+  const started = performance.now();
+  try {
+    return await exchangeRead(db, "bookletWorkflowPolicies", key, () =>
+      readSuite(db, filter, key, run.orchestrator.workflowId),
+    );
+  } finally {
+    timed?.(performance.now() - started);
+  }
 }
 
 async function readSuite(
@@ -151,27 +161,19 @@ async function readSuite(
   filter: Record<string, unknown>,
   key: string,
   managerWorkflowId: string | undefined,
-  timed?: (ms: number) => void,
 ) {
   const policies = db.collection("bookletWorkflowPolicies");
   const known = checkedSuites.get(key);
-  let started = performance.now();
   let row = await policies.findOne(
     filter,
     known ? { projection: { managerGraph: 0 } } : {},
   );
-  let ms = performance.now() - started;
   const checked =
     !!row &&
     !!known &&
     known.rowId === String(row._id) &&
     known.suite === suiteFingerprint(row.suite);
-  if (row && known && !checked) {
-    started = performance.now();
-    row = await policies.findOne(filter);
-    ms += performance.now() - started;
-  }
-  timed?.(ms);
+  if (row && known && !checked) row = await policies.findOne(filter);
   if (!row || !managerWorkflowId)
     throw bookletConflict("Configured booklet suite is unavailable.");
   // The same suite already passed against this row's graph, which never changes.
