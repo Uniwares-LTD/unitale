@@ -2109,6 +2109,8 @@ export function createBookletMcpToolsV2(
           .optional(),
         reason: z.string().max(4000).optional(),
         executionReady: z.string().max(16).optional(),
+        // Package 0.5.0 (#64 R4): declares it reads the excerpted context; absent, the context is 0.4.0's.
+        contextContract: z.literal("0.5.0").optional(),
       }),
     }),
     tool(

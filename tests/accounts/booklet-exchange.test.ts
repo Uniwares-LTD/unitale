@@ -41,6 +41,8 @@ import { bootstrapSettings } from "../../src/lib/server/settings";
 import type { AiJob } from "../../src/lib/server/ai/jobs";
 import { runCode } from "../booklet-compat/guard-compare";
 import { pack, sha, suiteFixture } from "./booklet-test-helpers";
+import { contextLimits } from "../../src/lib/server/booklets/exchange-v2";
+import { audienceNotStated } from "../../src/project/booklets/application-contract";
 import example from "../../docs/features/booklet-generation/model-document-example.json";
 
 // The booklet exchange (#64, checkpoint 3): one Manager turn in one call and one
@@ -4571,6 +4573,142 @@ test("booklet exchange", async (t) => {
             .updateOne({ _id: "production" as never }, {
               $pull: { subjects: { id: "hold-check" } },
             } as never);
+        }
+      },
+    );
+    await t.test(
+      "context contract 0.5.0: excerpts, no saved result and a neutral audience; without it, 0.4.0's context exactly (#64 R4)",
+      async () => {
+        const story = (await production()).subjects
+          .flatMap((subject: any) => subject.artifacts)
+          .find((artifact: any) => artifact.id === "story");
+        const revisions = db.collection("bookletRevisions");
+        const row = (await revisions.findOne({
+          _id: story.currentRevisionId,
+        }))!;
+        const productions = db.collection("bookletProductions");
+        const storedBrief = (await production()).brief;
+        // A large manuscript, with multi-byte characters across the 1 KiB cut.
+        const padded = { ...row.content, probe: "\u00e9\u4e16".repeat(5000) };
+        await revisions.updateOne(
+          { _id: row._id },
+          { $set: { content: padded } },
+        );
+        await productions.updateOne(
+          { _id: "production" as never },
+          { $set: { "brief.audience": audienceNotStated } },
+        );
+        try {
+          const body = (fence: number) => ({
+            fence,
+            decision: {
+              reason: "Look at the context.",
+              actions: [
+                {
+                  action: "record_acceptance",
+                  revisionId: "missing-revision",
+                  contentHash: "0".repeat(64),
+                  targetIds: ["story"],
+                  assetIds: [],
+                },
+              ],
+            },
+          });
+          const fence = await fenceNow();
+          // 0.4.0-shaped: no declaration.
+          const old = await exchange(body(fence));
+          const oldContext = JSON.parse(old.context);
+          assert.equal(oldContext.production.brief.audience, audienceNotStated);
+          assert.ok(
+            JSON.stringify(oldContext.contents.story) ===
+              JSON.stringify(padded),
+            "the full text, as before",
+          );
+          assert.ok(Buffer.byteLength(old.context) > 24 * 1024);
+          assert.ok(oldContext.latest?.result, "the work's result is sent");
+          assert.equal(oldContext.contextTrimmed, undefined);
+          // The same exchange sent again, declaring 0.5.0 (a resend re-reads the context).
+          const declare = async () => {
+            const result = await call(
+              "booklet_exchange_v2",
+              body(fence),
+              runToken,
+              limits,
+              { contextContract: "0.5.0" },
+            );
+            assert.notEqual(result.isError, true, JSON.stringify(result));
+            const reply = result.structuredContent;
+            assert.equal(reply.refusal?.action, "record_acceptance");
+            assert.equal(reply.next, old.next);
+            return reply;
+          };
+          // This fixture's facts alone are over 24 KiB, so the cap trims the excerpts to nothing
+          // and keeps every fact; the excerpt itself is checked with the cap raised.
+          const capped = await declare();
+          const cappedContext = JSON.parse(capped.context);
+          assert.deepEqual(cappedContext.contextTrimmed, [
+            "excerpts-cut",
+            "excerpts-dropped",
+          ]);
+          assert.deepEqual(Object.keys(cappedContext.contents.story).sort(), [
+            "bytes",
+            "kind",
+            "revisionId",
+          ]);
+          assert.ok(
+            Buffer.byteLength(capped.context) <
+              Buffer.byteLength(old.context) - 20000,
+          );
+          for (const fact of ["usage", "state", "fence", "index", "work"])
+            assert.deepEqual(cappedContext[fact], oldContext[fact], fact);
+          const total = contextLimits.total;
+          contextLimits.total = 64 * 1024;
+          let reply: any;
+          try {
+            reply = await declare();
+          } finally {
+            contextLimits.total = total;
+          }
+          const context = JSON.parse(reply.context);
+          assert.equal(context.contextTrimmed, undefined);
+          assert.equal(context.production.brief.audience, "Not stated");
+          assert.equal(
+            (await production()).brief.audience,
+            audienceNotStated,
+            "the stored brief is unchanged",
+          );
+          const entry = context.contents.story;
+          const text = JSON.stringify(padded);
+          assert.deepEqual(Object.keys(entry).sort(), [
+            "bytes",
+            "excerpt",
+            "kind",
+            "revisionId",
+          ]);
+          assert.equal(entry.revisionId, row._id);
+          assert.equal(entry.kind, row.kind);
+          assert.equal(entry.bytes, Buffer.byteLength(text));
+          assert.ok(Buffer.byteLength(entry.excerpt) <= 1024);
+          assert.ok(Buffer.byteLength(entry.excerpt) > 1000);
+          assert.ok(text.startsWith(entry.excerpt));
+          assert.ok(!entry.excerpt.includes("\ufffd"), "cut on a character");
+          // Whatever work is latest: sent whole only while its proposal is unsaved.
+          assert.ok(context.latest, "a latest work");
+          const saved = Boolean(
+            await revisions.findOne({
+              productionId: "production",
+              "provenance.operationId": context.latest.callId,
+            }),
+          );
+          assert.equal(context.latest.saved === true, saved);
+          if (saved) assert.ok(!("result" in context.latest));
+          else assert.ok(context.latest.result);
+        } finally {
+          await revisions.replaceOne({ _id: row._id }, row);
+          await productions.updateOne(
+            { _id: "production" as never },
+            { $set: { brief: storedBrief } },
+          );
         }
       },
     );
