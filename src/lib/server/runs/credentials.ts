@@ -147,6 +147,34 @@ export async function executionKey(
   return decrypt(record, env);
 }
 
+/** How long a process keeps a Dify app key it read (#64 C5). */
+export const executionKeyTtlMs = 60_000;
+const keyCache = new Map<string, { key: string; until: number }>();
+
+/**
+ * `executionKey` for the Run start, which reads the saved credential once per
+ * process and keeps it for `executionKeyTtlMs`: a key changed in Administration
+ * applies within that time. Only a stored credential is cached.
+ */
+export async function cachedExecutionKey(
+  definition: OrchestratorDefinition,
+  db: Db = database(),
+  env: Env = process.env,
+  now: () => number = Date.now,
+) {
+  if (!definition.credentialId) return executionKey(definition, db, env);
+  const id = `${definition.credentialId}:${definition.appId}:${scope(env)}`;
+  const held = keyCache.get(id);
+  if (held && held.until > now()) return held.key;
+  const key = await executionKey(definition, db, env);
+  if (key) keyCache.set(id, { key, until: now() + executionKeyTtlMs });
+  return key;
+}
+/** Forgets cached keys; tests and a changed credential. */
+export function forgetExecutionKeys() {
+  keyCache.clear();
+}
+
 // Called only after fresh administrator authorization by manageDify.
 export async function acquireAppCredential(
   appId: string,

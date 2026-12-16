@@ -215,10 +215,8 @@ export async function inspectStoredCapability(
   };
 }
 
-export async function capabilityForRun(db: Db, job: AiJob) {
-  const records = db.collection<Capability>("runCapabilities");
-  const existing = await records.findOne({ jobId: job._id });
-  if (existing) return decrypt(existing);
+/** A new capability for `job`, with its plaintext token. Throws the configuration errors. */
+async function newCapability(job: AiJob) {
   const operations = job.run?.orchestrator.privateTools ?? [];
   const check = await inspectPrivateContextConfiguration(operations);
   // Invalid MCP configuration keeps its original non-AppError behavior.
@@ -233,23 +231,61 @@ export async function capabilityForRun(db: Db, job: AiJob) {
     c.update(token, "utf8"),
     c.final(),
   ]).toString("base64");
-  await records.updateOne(
+  return {
+    token,
+    record: {
+      _id: hash(token),
+      jobId: job._id,
+      uid: job.uid,
+      clientId: check.clientId,
+      operations,
+      expiresAt: job.reviewAfter,
+      ciphertext,
+      iv: iv.toString("base64"),
+      tag: c.getAuthTag().toString("base64"),
+    } satisfies Capability,
+  };
+}
+
+/**
+ * Saves a Run's capability in the transaction that creates its job (#64, item 5), so
+ * the worker's start reads it instead of creating it. A job whose private-tool
+ * configuration is unusable gets none here: the worker reports the cause when it
+ * dispatches, as before.
+ */
+export async function createCapabilityWithJob(
+  db: Db,
+  job: AiJob,
+  session: ClientSession,
+) {
+  if (!job.run?.orchestrator.privateTools?.length) return;
+  let created;
+  try {
+    created = await newCapability(job);
+  } catch {
+    return;
+  }
+  await db
+    .collection<Capability>("runCapabilities")
+    .updateOne(
+      { jobId: job._id },
+      { $setOnInsert: created.record },
+      { upsert: true, session },
+    );
+}
+
+export async function capabilityForRun(db: Db, job: AiJob) {
+  const records = db.collection<Capability>("runCapabilities");
+  const existing = await records.findOne({ jobId: job._id });
+  if (existing) return decrypt(existing);
+  const { token, record } = await newCapability(job);
+  const result = await records.updateOne(
     { jobId: job._id },
-    {
-      $setOnInsert: {
-        _id: hash(token),
-        jobId: job._id,
-        uid: job.uid,
-        clientId: check.clientId,
-        operations,
-        expiresAt: job.reviewAfter,
-        ciphertext,
-        iv: iv.toString("base64"),
-        tag: c.getAuthTag().toString("base64"),
-      },
-    },
+    { $setOnInsert: record },
     { upsert: true },
   );
+  // Ours was stored: its token is known. Another writer's wins otherwise.
+  if (result.upsertedCount) return token;
   return decrypt((await records.findOne({ jobId: job._id }))!);
 }
 export async function authorizedRun(

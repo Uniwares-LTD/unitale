@@ -239,3 +239,15 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   `node-tar` dependency notices. Reviews: two rounds of two read-only reviews; none found
   anything blocking, and their notes are fixed. Next: stage 2a on staging, the mode switch
   to Real, stage 2b and the go/no-go.
+- **R2 items 5 and 13 (2026-12-16):** worker and app code only; the D23 parts of item 5
+  (reusing the account check, the fenced job update) belong to another slice. Item 5: a
+  run's first stage is written at once, later ones still batch for 250 ms; a Run's
+  capability is saved in the transaction that creates its job, and the worker's start
+  reads it (the fallback that creates one keeps its token and skips the read-back); the
+  Run start reads the saved Dify credential through `cachedExecutionKey`, once per process
+  and again after 60 s (C5). Item 13: a worker change stream that fails logs
+  `job-wake-stream-failed` (error name and code name only, at most once a minute) before
+  the 2 s poll covers it; the MCP `mcp-tool` record gains an `accountCheck` phase, the
+  time of the Firebase lookups inside `authorize`, absent when the 5-minute cache
+  answered. The `scope` timer already existed. Not explained: why `scope` varies; its
+  transaction and reads need a finer timer inside `mcp-tools-v2.ts`.

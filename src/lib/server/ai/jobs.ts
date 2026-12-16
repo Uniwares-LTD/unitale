@@ -328,6 +328,11 @@ export async function createAiJob(
       updatedAt: now,
     };
     await aiJobs(db).insertOne(saved, { session });
+    if (saved.run?.orchestrator.privateTools?.length) {
+      // The worker's start then finds the Run capability instead of creating it.
+      const { createCapabilityWithJob } = await import("../runs/capabilities");
+      await createCapabilityWithJob(db, saved, session);
+    }
   };
   if (request.credits)
     await reserveCredits(db, actor, `ai:${jobId}`, request.credits, {

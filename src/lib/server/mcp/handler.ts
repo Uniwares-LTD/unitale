@@ -1,6 +1,7 @@
 import "server-only";
 import { mcpLimitsSchema, type McpLimits } from "../../contracts/mcp-limits";
 import { authorizedRun } from "../runs/capabilities";
+import { authorizeWorkerAccount } from "../worker-authorization";
 import { database, dbMeter, type DbMeter } from "../mongo";
 import { signalBooklet } from "../booklets/signals";
 import { moduleEnabled, project } from "../../project";
@@ -172,6 +173,15 @@ export async function handleMcp(
                   String(parsed.runContext),
                   client.id,
                   tool.name,
+                  undefined,
+                  (uid, authTime, options) =>
+                    authorizeWorkerAccount(uid, authTime, {
+                      ...options,
+                      // Only a real Firebase lookup counts; a cached answer adds none.
+                      onLookup: (ms) => {
+                        phases.accountCheck = (phases.accountCheck ?? 0) + ms;
+                      },
+                    }),
                 ).finally(() => {
                   // Recorded when refused too; absent only while still running.
                   phases.authorize = performance.now() - authorizeStarted;

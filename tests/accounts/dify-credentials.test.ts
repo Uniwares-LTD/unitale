@@ -5,7 +5,10 @@ import { MongoClient, type Document } from "mongodb";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import {
   acquireAppCredential,
+  cachedExecutionKey,
   executionKey,
+  executionKeyTtlMs,
+  forgetExecutionKeys,
 } from "../../src/lib/server/runs/credentials";
 import { orchestratorSchema } from "../../src/lib/contracts/runs";
 import { AppError } from "../../src/lib/auth-policy";
@@ -118,6 +121,46 @@ test("Dify app credentials: reuse first, encrypted persistence, isolation and un
           executionKey(definition(appId, result.credentialId), db, env),
           /cannot be read/,
         );
+      },
+    );
+    await t.test(
+      "the Run start reads the saved key once per process and again after 60 s (#64 C5)",
+      async () => {
+        forgetExecutionKeys();
+        const appId = randomUUID();
+        const result = await acquireAppCredential(
+          appId,
+          actor,
+          db,
+          async (path) =>
+            path.endsWith("api-keys")
+              ? { data: [existing] }
+              : { mode: "workflow" },
+          env,
+        );
+        const d = definition(appId, result.credentialId);
+        let clock = 1_000_000;
+        const now = () => clock;
+        assert.equal(executionKeyTtlMs, 60_000);
+        assert.equal(await cachedExecutionKey(d, db, env, now), existing.token);
+        // Gone from the database, still served from this process's cache.
+        const saved = await db
+          .collection<Document & { _id: string }>("difyCredentials")
+          .findOneAndDelete({ _id: result.credentialId });
+        clock += executionKeyTtlMs - 1;
+        assert.equal(await cachedExecutionKey(d, db, env, now), existing.token);
+        // After the minute the database is read again and the removal applies.
+        clock += 1;
+        await assert.rejects(
+          cachedExecutionKey(d, db, env, now),
+          /unavailable/,
+        );
+        // A key that is read again is held for a new minute.
+        await db
+          .collection<Document & { _id: string }>("difyCredentials")
+          .insertOne(saved!);
+        assert.equal(await cachedExecutionKey(d, db, env, now), existing.token);
+        forgetExecutionKeys();
       },
     );
     await t.test(

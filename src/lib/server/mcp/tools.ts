@@ -19,7 +19,7 @@ export type ToolContext = {
   limits?: import("../../contracts/mcp-limits").McpLimits;
   /** Adds milliseconds to a named phase of this call's runtime record. */
   phase?: (
-    name: Exclude<McpPhaseName, "authorize" | "run">,
+    name: Exclude<McpPhaseName, "authorize" | "accountCheck" | "run">,
     ms: number,
   ) => void;
   /** Names the booklet production and Manager turn of this call's runtime record. */
