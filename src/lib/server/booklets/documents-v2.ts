@@ -231,38 +231,52 @@ export const workV2Schema = workRegistrationV2Schema.extend({
   failureReason: z.string().max(300).optional(),
   evidenceIds: ids,
   updatedAt: z.date(),
-  retryAuthorization: z.strictObject({
-    key: id,
-    authorizedAt: z.date(),
-    consumedByCallId: id.nullable(),
-  }).optional(),
+  retryAuthorization: z
+    .strictObject({
+      key: id,
+      authorizedAt: z.date(),
+      consumedByCallId: id.nullable(),
+    })
+    .optional(),
   // Step limits (#64, checkpoint 7): set where the row turns dispatching, and from
   // the specialist node's start, so the worker can time the step.
   dispatchedAt: z.date().optional(),
   nodeExecutionId: id.optional(),
   nodeStartedAt: z.date().optional(),
   // The worker stopped this step at its limit; `end` is how the abandoned call ended.
-  stop: z.strictObject({
-    reason: z.literal("step-limit"),
-    stoppedAt: z.date(),
-    limitSeconds: z.number().int().positive().safe(),
-    end: z.strictObject({
-      at: z.date(),
-      outcome: z.enum(["succeeded", "failed", "stopped", "running", "not-found"]),
-      childRunId: z.string().uuid().nullable(),
-      durationMs: z.number().int().nonnegative().safe().nullable(),
-      tokens: z.number().int().nonnegative().safe().nullable(),
-      endedAfterRetry: z.boolean().nullable(),
-    }).optional(),
-  }).optional(),
+  stop: z
+    .strictObject({
+      reason: z.literal("step-limit"),
+      stoppedAt: z.date(),
+      limitSeconds: z.number().int().positive().safe(),
+      end: z
+        .strictObject({
+          at: z.date(),
+          outcome: z.enum([
+            "succeeded",
+            "failed",
+            "stopped",
+            "running",
+            "not-found",
+          ]),
+          childRunId: z.string().uuid().nullable(),
+          durationMs: z.number().int().nonnegative().safe().nullable(),
+          tokens: z.number().int().nonnegative().safe().nullable(),
+          endedAfterRetry: z.boolean().nullable(),
+        })
+        .optional(),
+    })
+    .optional(),
   // Worker-only readback scheduling; never authorizes another provider attempt.
-  reconciliation: z.strictObject({
-    nextAt: z.date().nullable(),
-    failedReads: z.number().int().nonnegative().safe(),
-    leaseId: z.string().uuid().nullable(),
-    leaseUntil: z.date(),
-    reason: z.string().max(100).nullable(),
-  }).optional(),
+  reconciliation: z
+    .strictObject({
+      nextAt: z.date().nullable(),
+      failedReads: z.number().int().nonnegative().safe(),
+      leaseId: z.string().uuid().nullable(),
+      leaseUntil: z.date(),
+      reason: z.string().max(100).nullable(),
+    })
+    .optional(),
 });
 export const assessmentDocumentV2Schema = z.strictObject({
   ...scope,
@@ -293,11 +307,15 @@ export const humanRequestInputV2Schema = z.strictObject({
   question: z.string().trim().min(1).max(4000),
   targets: z.array(bookletSourceV2Schema).max(100),
   responseContract: z.strictObject({ mode: z.literal("raw-v1") }),
-  presentation: z.strictObject({ version: z.literal(1), cards: uiPayloadSchema.shape.cards.max(19) }),
+  presentation: z.strictObject({
+    version: z.literal(1),
+    cards: uiPayloadSchema.shape.cards.max(19),
+  }),
   turn: bookletTurnSchema.optional(),
 });
 export const humanRequestV2Schema = z.strictObject({
-  requestId: z.string().uuid(), runId: id,
+  requestId: z.string().uuid(),
+  runId: id,
   targets: z.array(bookletSourceV2Schema).max(100),
   responseContract: z.strictObject({ mode: z.literal("raw-v1") }),
   turn: bookletTurnSchema.nullable().default(null),

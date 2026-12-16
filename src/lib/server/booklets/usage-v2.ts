@@ -66,11 +66,24 @@ export function bookletRunJobsV2(
   production: ProductionV2,
   session?: ClientSession,
 ): Promise<OwnedJob[]> {
-  return remember(db, session, "jobs\0" + production.ownerId + "\0" + production._id, () =>
-    db.collection<AiJob>("aiJobs").find({
-      uid: production.ownerId,
-      "run.target.adapter": "booklet", "run.target.version": "2", "run.target.id": production._id,
-    }, { session, projection: { _id: 1, "run.logicalId": 1 } }).toArray() as Promise<OwnedJob[]>);
+  return remember(
+    db,
+    session,
+    "jobs\0" + production.ownerId + "\0" + production._id,
+    () =>
+      db
+        .collection<AiJob>("aiJobs")
+        .find(
+          {
+            uid: production.ownerId,
+            "run.target.adapter": "booklet",
+            "run.target.version": "2",
+            "run.target.id": production._id,
+          },
+          { session, projection: { _id: 1, "run.logicalId": 1 } },
+        )
+        .toArray() as Promise<OwnedJob[]>,
+  );
 }
 
 export async function bookletNativeCostsV2(
@@ -81,13 +94,27 @@ export async function bookletNativeCostsV2(
 ) {
   const currency =
     production.creativeConfigSnapshot.execution.spendingCeiling.currency;
-  const { subtotal, unknownNativeRecords, otherCurrencyRecords } = await remember(
-    db, session, "costs\0" + production.ownerId + "\0" + production._id + "\0" + currency,
-    () => nativeSubtotal(db, production, currency, session, ownedJobs));
-  return costsView(production, subtotal, unknownNativeRecords, otherCurrencyRecords);
+  const { subtotal, unknownNativeRecords, otherCurrencyRecords } =
+    await remember(
+      db,
+      session,
+      "costs\0" + production.ownerId + "\0" + production._id + "\0" + currency,
+      () => nativeSubtotal(db, production, currency, session, ownedJobs),
+    );
+  return costsView(
+    production,
+    subtotal,
+    unknownNativeRecords,
+    otherCurrencyRecords,
+  );
 }
 
-function costsView(production: ProductionV2, subtotal: bigint, unknownNativeRecords: number, otherCurrencyRecords: number) {
+function costsView(
+  production: ProductionV2,
+  subtotal: bigint,
+  unknownNativeRecords: number,
+  otherCurrencyRecords: number,
+) {
   const currency =
     production.creativeConfigSnapshot.execution.spendingCeiling.currency;
   const digits = new Intl.NumberFormat("en", {
@@ -130,32 +157,86 @@ async function nativeSubtotal(
   const valid = {
     $and: [
       { $eq: [{ $type: "$cost.amount" }, "string"] },
-      { $regexMatch: { input: "$cost.amount", regex: String.raw`^(0|[1-9]\d*)(\.\d{1,18})?\z` } },
+      {
+        $regexMatch: {
+          input: "$cost.amount",
+          regex: String.raw`^(0|[1-9]\d*)(\.\d{1,18})?\z`,
+        },
+      },
     ],
   };
   const counted = { $and: [valid, { $eq: ["$cost.currency", currency] }] };
-  const rows = await db.collection<AiUsage>("aiUsage").aggregate<{
-    _id: { jobId: string; scope: "node" | "execution" };
-    unknown: number; otherCurrency: number; value: Decimal128 | null;
-  }>([
-    { $match: { uid: production.ownerId, jobId: { $in: jobs.map((job) => job._id) }, scope: { $in: ["node", "execution"] } } },
-    { $project: { _id: 0, jobId: 1, scope: 1,
-      unknown: { $cond: [valid, 0, 1] },
-      otherCurrency: { $cond: [{ $and: [valid, { $ne: ["$cost.currency", currency] }] }, 1, 0] },
-      amount: { $cond: [counted, { $toDecimal: "$cost.amount" }, null] } } },
-    { $group: { _id: { jobId: "$jobId", scope: "$scope" },
-      unknown: { $sum: "$unknown" }, otherCurrency: { $sum: "$otherCurrency" },
-      sum: { $sum: "$amount" }, max: { $max: "$amount" }, priced: { $sum: { $cond: [{ $eq: ["$amount", null] }, 0, 1] } } } },
-    { $project: { unknown: 1, otherCurrency: 1, value: { $cond: [{ $eq: ["$priced", 0] }, null,
-      { $cond: [{ $eq: ["$_id.scope", "execution"] }, "$max", "$sum"] }] } } },
-  ], { session }).toArray();
+  const rows = await db
+    .collection<AiUsage>("aiUsage")
+    .aggregate<{
+      _id: { jobId: string; scope: "node" | "execution" };
+      unknown: number;
+      otherCurrency: number;
+      value: Decimal128 | null;
+    }>(
+      [
+        {
+          $match: {
+            uid: production.ownerId,
+            jobId: { $in: jobs.map((job) => job._id) },
+            scope: { $in: ["node", "execution"] },
+          },
+        },
+        {
+          $project: {
+            _id: 0,
+            jobId: 1,
+            scope: 1,
+            unknown: { $cond: [valid, 0, 1] },
+            otherCurrency: {
+              $cond: [
+                { $and: [valid, { $ne: ["$cost.currency", currency] }] },
+                1,
+                0,
+              ],
+            },
+            amount: { $cond: [counted, { $toDecimal: "$cost.amount" }, null] },
+          },
+        },
+        {
+          $group: {
+            _id: { jobId: "$jobId", scope: "$scope" },
+            unknown: { $sum: "$unknown" },
+            otherCurrency: { $sum: "$otherCurrency" },
+            sum: { $sum: "$amount" },
+            max: { $max: "$amount" },
+            priced: { $sum: { $cond: [{ $eq: ["$amount", null] }, 0, 1] } },
+          },
+        },
+        {
+          $project: {
+            unknown: 1,
+            otherCurrency: 1,
+            value: {
+              $cond: [
+                { $eq: ["$priced", 0] },
+                null,
+                {
+                  $cond: [{ $eq: ["$_id.scope", "execution"] }, "$max", "$sum"],
+                },
+              ],
+            },
+          },
+        },
+      ],
+      { session },
+    )
+    .toArray();
   const totals = new Map<string, { summary: bigint | null; nodes: bigint }>();
   let unknownNativeRecords = 0,
     otherCurrencyRecords = 0;
   for (const row of rows) {
     unknownNativeRecords += row.unknown;
     otherCurrencyRecords += row.otherCurrency;
-    const current = totals.get(row._id.jobId) ?? { summary: null, nodes: BigInt(0) };
+    const current = totals.get(row._id.jobId) ?? {
+      summary: null,
+      nodes: BigInt(0),
+    };
     totals.set(row._id.jobId, current);
     if (row.value === null) continue;
     const value = scaled(row.value);
@@ -259,18 +340,27 @@ export async function bookletRunBoundsV2(
   ownedJobs?: Promise<OwnedJob[]>,
 ) {
   const { steps, reportedElapsedMs } = await remember(
-    db, session, "bounds\0" + production.ownerId + "\0" + production._id,
-    () => reportedBounds(db, production, session, timed, ownedJobs));
+    db,
+    session,
+    "bounds\0" + production.ownerId + "\0" + production._id,
+    () => reportedBounds(db, production, session, timed, ownedJobs),
+  );
   return boundsView(production, steps, reportedElapsedMs);
 }
 
-function boundsView(production: ProductionV2, steps: number, reportedElapsedMs: number | null) {
+function boundsView(
+  production: ProductionV2,
+  steps: number,
+  reportedElapsedMs: number | null,
+) {
   const limits = production.creativeConfigSnapshot.execution;
   return {
     steps,
     reportedElapsedMs,
-    overLimit: steps >= limits.maxWorkflowSteps ||
-      (reportedElapsedMs !== null && reportedElapsedMs >= limits.maxElapsedSeconds * 1000),
+    overLimit:
+      steps >= limits.maxWorkflowSteps ||
+      (reportedElapsedMs !== null &&
+        reportedElapsedMs >= limits.maxElapsedSeconds * 1000),
     complete: false,
   };
 }
@@ -283,46 +373,109 @@ async function reportedBounds(
   ownedJobs: Promise<OwnedJob[]> | undefined,
 ) {
   const jobs = await (ownedJobs ?? bookletRunJobsV2(db, production, session));
-  const owned = { uid: production.ownerId, jobId: { $in: jobs.map((job) => job._id) } };
+  const owned = {
+    uid: production.ownerId,
+    jobId: { $in: jobs.map((job) => job._id) },
+  };
   // The logical IDs select the existing {uid, logicalId} index. Without them this
   // read examined every event the owner ever had, and the Manager's context call
   // passed its 10-second tool limit (#64, staging run ff8c0300).
-  const logicalIds = jobs.flatMap((job) => (job.run?.logicalId ? [job.run.logicalId] : []));
+  const logicalIds = jobs.flatMap((job) =>
+    job.run?.logicalId ? [job.run.logicalId] : [],
+  );
   // Folded in MongoDB: reading every stage event and usage row into the app
   // took over 6 seconds on staging once a book had thousands (#64, fd2738ea).
   // A step is a unique (job, native node) from stage events or node usage; an
   // invalid elapsed time still counts the step but adds no time.
   const valid = (field: string) => ({
     // JS numbers only, as before: Decimal128 and large Long values add no time.
-    $cond: [{ $and: [{ $in: [{ $type: field }, ["double", "int", "long"]] },
-      { $gte: [field, 0] }, { $lt: [field, Infinity] }] }, field, null],
+    $cond: [
+      {
+        $and: [
+          { $in: [{ $type: field }, ["double", "int", "long"]] },
+          { $gte: [field, 0] },
+          { $lt: [field, Infinity] },
+        ],
+      },
+      field,
+      null,
+    ],
   });
   // One row per job (and usage scope) carrying its distinct node IDs; $unionWith
   // would join both reads but is not allowed inside the dispatch transaction.
-  type Folded = { _id: { jobId: string; scope?: string }; ids: unknown[]; elapsedMs: number | null };
-  const fold = (id: string, elapsed: string, extra: Record<string, string> = {}) => [
+  type Folded = {
+    _id: { jobId: string; scope?: string };
+    ids: unknown[];
+    elapsedMs: number | null;
+  };
+  const fold = (
+    id: string,
+    elapsed: string,
+    extra: Record<string, string> = {},
+  ) => [
     // A missing ID groups as null, so it still counts as one step.
-    { $group: { _id: { jobId: "$jobId", ...extra, id: { $ifNull: [id, null] } }, elapsedMs: { $max: valid(elapsed) } } },
-    { $group: { _id: { jobId: "$_id.jobId", ...Object.fromEntries(Object.keys(extra).map((key) => [key, `$_id.${key}`])) },
-      ids: { $push: "$_id.id" }, elapsedMs: { $max: "$elapsedMs" } } },
+    {
+      $group: {
+        _id: { jobId: "$jobId", ...extra, id: { $ifNull: [id, null] } },
+        elapsedMs: { $max: valid(elapsed) },
+      },
+    },
+    {
+      $group: {
+        _id: {
+          jobId: "$_id.jobId",
+          ...Object.fromEntries(
+            Object.keys(extra).map((key) => [key, `$_id.${key}`]),
+          ),
+        },
+        ids: { $push: "$_id.id" },
+        elapsedMs: { $max: "$elapsedMs" },
+      },
+    },
   ];
   // Sequential: a transaction session must not run operations in parallel.
   const eventsStarted = performance.now();
-  const events = await db.collection("runEvents").aggregate<Folded>([
-    { $match: { ...owned, logicalId: { $in: logicalIds }, "event.type": "stage" } },
-    ...fold("$event.id", "$event.elapsedMs"),
-  ], { session }).toArray();
+  const events = await db
+    .collection("runEvents")
+    .aggregate<Folded>(
+      [
+        {
+          $match: {
+            ...owned,
+            logicalId: { $in: logicalIds },
+            "event.type": "stage",
+          },
+        },
+        ...fold("$event.id", "$event.elapsedMs"),
+      ],
+      { session },
+    )
+    .toArray();
   timed?.(performance.now() - eventsStarted);
-  const usage = await db.collection("aiUsage").aggregate<Folded>([
-    { $match: { ...owned, scope: { $in: ["node", "execution"] } } },
-    ...fold("$id", "$elapsedMs", { scope: "$scope" }),
-  ], { session }).toArray();
-  const number = (value: unknown) => (value === null || value === undefined ? null : Number(value));
-  const larger = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : Math.max(a, b));
+  const usage = await db
+    .collection("aiUsage")
+    .aggregate<Folded>(
+      [
+        { $match: { ...owned, scope: { $in: ["node", "execution"] } } },
+        ...fold("$id", "$elapsedMs", { scope: "$scope" }),
+      ],
+      { session },
+    )
+    .toArray();
+  const number = (value: unknown) =>
+    value === null || value === undefined ? null : Number(value);
+  const larger = (a: number | null, b: number | null) =>
+    a === null ? b : b === null ? a : Math.max(a, b);
   const stagesByJob = new Map<string, Set<string>>();
-  const elapsedByJob = new Map<string, { nodes: number | null; summary: number | null }>();
+  const elapsedByJob = new Map<
+    string,
+    { nodes: number | null; summary: number | null }
+  >();
   for (const row of [...events, ...usage]) {
-    const current = elapsedByJob.get(row._id.jobId) ?? { nodes: null, summary: null };
+    const current = elapsedByJob.get(row._id.jobId) ?? {
+      nodes: null,
+      summary: null,
+    };
     elapsedByJob.set(row._id.jobId, current);
     if (row._id.scope === "execution") {
       current.summary = larger(current.summary, number(row.elapsedMs));
@@ -340,7 +493,9 @@ async function reportedBounds(
   let reportedElapsedMs: number | null = null;
   for (const value of elapsedByJob.values())
     if (value.nodes !== null || value.summary !== null)
-      reportedElapsedMs = (reportedElapsedMs ?? 0) + Math.max(value.nodes ?? 0, value.summary ?? 0);
+      reportedElapsedMs =
+        (reportedElapsedMs ?? 0) +
+        Math.max(value.nodes ?? 0, value.summary ?? 0);
   return { steps, reportedElapsedMs };
 }
 
@@ -359,7 +514,13 @@ export async function bookletUsageTotalsV2(
   // Sequential: a transaction session must not run operations in parallel.
   const work = await bookletWorkUsageV2(db, production, session);
   const costs = await bookletNativeCostsV2(db, production, session, jobs);
-  const bounds = await bookletRunBoundsV2(db, production, session, undefined, jobs);
+  const bounds = await bookletRunBoundsV2(
+    db,
+    production,
+    session,
+    undefined,
+    jobs,
+  );
   return {
     textCalls: work.paidLlm,
     imageCalls: work.paidImage,
@@ -395,7 +556,12 @@ export function bookletUsageFromCountersV2(production: ProductionV2) {
       unresolved: usage.unresolved,
       active: usage.active,
     },
-    costs: costsView(production, subtotal, usage.cost.unknownRecords, usage.cost.otherCurrencyRecords),
+    costs: costsView(
+      production,
+      subtotal,
+      usage.cost.unknownRecords,
+      usage.cost.otherCurrencyRecords,
+    ),
     execution: boundsView(production, usage.steps, usage.elapsedMs),
   };
 }
@@ -411,7 +577,8 @@ export function countDispatchV2(
 ) {
   const usage = production.usage;
   if (!usage) return;
-  if (row.service === "manager" && row.operation === "reason") usage.managerTurns++;
+  if (row.service === "manager" && row.operation === "reason")
+    usage.managerTurns++;
   else if (row.category === "paidLlm") usage.textCalls++;
   else if (row.category === "paidImage") usage.imageCalls++;
   else usage.nonPaidCalls++;
@@ -428,12 +595,18 @@ export const bookletUsageRefresh = {
 };
 
 // Adds the refresh's comment to the options of the reads and the write it sends.
-const optionIndex: Record<string, number> = { find: 1, findOne: 1, aggregate: 1, updateOne: 2 };
+const optionIndex: Record<string, number> = {
+  find: 1,
+  findOne: 1,
+  aggregate: 1,
+  updateOne: 2,
+};
 function commented(db: Db): Db {
   return new Proxy(db, {
     get(target, property, receiver) {
       const value = Reflect.get(target, property, receiver);
-      if (property !== "collection") return typeof value === "function" ? value.bind(target) : value;
+      if (property !== "collection")
+        return typeof value === "function" ? value.bind(target) : value;
       return (name: string) => {
         const collection = target.collection(name);
         return new Proxy(collection, {
@@ -460,11 +633,19 @@ function commented(db: Db): Db {
  * still the one read, so a dispatch's count is never lost, and it leaves the version as
  * it is. A failure is ignored: the counters stay as they were until the next exchange.
  */
-export function refreshBookletUsageV2(source: Db, ownerId: string, productionId: string) {
+export function refreshBookletUsageV2(
+  source: Db,
+  ownerId: string,
+  productionId: string,
+) {
   const db = commented(source);
   const productions = db.collection<ProductionV2>("bookletProductions");
   const work = (async () => {
-    const row = await productions.findOne({ _id: productionId, ownerId, documentVersion: 2 });
+    const row = await productions.findOne({
+      _id: productionId,
+      ownerId,
+      documentVersion: 2,
+    });
     if (!row) return;
     const production = productionV2Schema.parse(row);
     const totals = await bookletUsageTotalsV2(db, production);

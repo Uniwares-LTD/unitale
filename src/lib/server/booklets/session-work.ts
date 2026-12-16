@@ -39,7 +39,9 @@ function copy<T extends Document | Document[] | null>(value: T): T {
   if (value === null) return value;
   if (Array.isArray(value)) return value.map((row) => copy(row)) as T;
   // The driver stores undefined as null (ignoreUndefined false); copy it the same way.
-  return BSON.deserialize(BSON.serialize(value, { ignoreUndefined: false })) as T;
+  return BSON.deserialize(
+    BSON.serialize(value, { ignoreUndefined: false }),
+  ) as T;
 }
 
 /** The read's options other than its session, which every read of the exchange shares. */

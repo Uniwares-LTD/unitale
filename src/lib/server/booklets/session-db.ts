@@ -1,5 +1,11 @@
 import "server-only";
-import { BSON, type ClientSession, type Collection, type Db, type Document } from "mongodb";
+import {
+  BSON,
+  type ClientSession,
+  type Collection,
+  type Db,
+  type Document,
+} from "mongodb";
 import {
   clearWorkReads,
   readWorkCursor,
@@ -13,8 +19,19 @@ const bound = Symbol("booklet exchange session");
 const cached = Symbol("booklet exchange production");
 const memo = Symbol("booklet exchange reads");
 const call = Symbol("booklet exchange call");
-const writes = new Set(["insertOne", "insertMany", "updateOne", "updateMany", "replaceOne", "deleteOne",
-  "deleteMany", "findOneAndUpdate", "findOneAndReplace", "findOneAndDelete", "bulkWrite"]);
+const writes = new Set([
+  "insertOne",
+  "insertMany",
+  "updateOne",
+  "updateMany",
+  "replaceOne",
+  "deleteOne",
+  "deleteMany",
+  "findOneAndUpdate",
+  "findOneAndReplace",
+  "findOneAndDelete",
+  "bulkWrite",
+]);
 
 // Where each collection method takes its options argument.
 const optionsAt: Record<string, number> = {
@@ -46,7 +63,10 @@ type Reads = Map<string | null, Map<string, Promise<unknown>>>;
  */
 type ExchangeState = {
   production?: Document;
-  staged?: { base: number; write: (production: Document, base: number) => Promise<void> };
+  staged?: {
+    base: number;
+    write: (production: Document, base: number) => Promise<void>;
+  };
   /** The staged production's write while it runs; other operations wait for it. */
   flushing?: Promise<void>;
   /** Set while the flush starts its own write, which must not wait for itself. */
@@ -107,7 +127,9 @@ function boundCollection<T extends Document>(
       return (...args: unknown[]) => {
         const options = (args[at] ?? {}) as { session?: ClientSession };
         if (options.session && options.session !== session)
-          throw new Error("A booklet exchange runs every operation on its own session.");
+          throw new Error(
+            "A booklet exchange runs every operation on its own session.",
+          );
         args[at] = { ...options, session };
         const name = property as string;
         // Any write to a collection drops what the exchange remembered of it.
@@ -121,11 +143,24 @@ function boundCollection<T extends Document>(
                 const result = await value.apply(target, args);
                 clearWorkReads(state.work);
                 // The driver gave the inserted row its _id: it is the row as stored.
-                if (name === "insertOne") rememberInserted(state.work, args[0] as Document);
+                if (name === "insertOne")
+                  rememberInserted(state.work, args[0] as Document);
                 // A whole row an update returned, as stored after it (#64): no read back.
-                if (name === "findOneAndUpdate" && result && typeof result === "object") {
-                  const opts = args[2] as { projection?: unknown; returnDocument?: string; includeResultMetadata?: boolean };
-                  if (opts.returnDocument === "after" && !opts.projection && !opts.includeResultMetadata)
+                if (
+                  name === "findOneAndUpdate" &&
+                  result &&
+                  typeof result === "object"
+                ) {
+                  const opts = args[2] as {
+                    projection?: unknown;
+                    returnDocument?: string;
+                    includeResultMetadata?: boolean;
+                  };
+                  if (
+                    opts.returnDocument === "after" &&
+                    !opts.projection &&
+                    !opts.includeResultMetadata
+                  )
                     rememberInserted(state.work, result as Document);
                 }
                 return result;
@@ -136,17 +171,28 @@ function boundCollection<T extends Document>(
             })();
           }
           if (name === "findOne")
-            return readWorkOnce(state.work, args[0] as Document, args[1] as Document, () =>
-              value.apply(target, args),
+            return readWorkOnce(
+              state.work,
+              args[0] as Document,
+              args[1] as Document,
+              () => value.apply(target, args),
             );
           if (name === "find")
-            return readWorkCursor(state.work, value.apply(target, args), args[0] as Document, args[1] as Document);
+            return readWorkCursor(
+              state.work,
+              value.apply(target, args),
+              args[0] as Document,
+              args[1] as Document,
+            );
           return value.apply(target, args);
         }
-        if (collection.collectionName !== "bookletProductions") return value.apply(target, args);
+        if (collection.collectionName !== "bookletProductions")
+          return value.apply(target, args);
         if (cursors.has(name)) {
           if (state.staged)
-            throw new Error("A booklet exchange writes its production before reading it with a cursor.");
+            throw new Error(
+              "A booklet exchange writes its production before reading it with a cursor.",
+            );
           return value.apply(target, args);
         }
         // Any other read or write of a production first writes the staged one (#64).
@@ -171,7 +217,11 @@ function boundCollection<T extends Document>(
  */
 export function sessionDb(db: Db, session: ClientSession): Db {
   // Built inside each transaction attempt, so a retried attempt starts with nothing remembered.
-  const state: ExchangeState = { work: workReads(), reads: new Map(), inserted: new Map() };
+  const state: ExchangeState = {
+    work: workReads(),
+    reads: new Map(),
+    inserted: new Map(),
+  };
   return new Proxy(db, {
     get(target, property, receiver) {
       if (property === bound) return session;
@@ -242,12 +292,16 @@ export function exchangeProduction(db: Db) {
   const state = (db as Db & { [cached]?: ExchangeState })[cached];
   return {
     get(productionId: string) {
-      return state?.production?._id === productionId ? structuredClone(state.production) : undefined;
+      return state?.production?._id === productionId
+        ? structuredClone(state.production)
+        : undefined;
     },
     set(production: Document) {
       if (!state) return;
       if (state.staged && state.production?._id !== production._id)
-        throw new Error("A booklet exchange writes its production before reading another.");
+        throw new Error(
+          "A booklet exchange writes its production before reading another.",
+        );
       state.production = structuredClone(production);
     },
     /**
@@ -255,8 +309,13 @@ export function exchangeProduction(db: Db) {
      * other operation on the production (#64). `base`: the version the save expected;
      * the write checks the version the database holds, the first unwritten save's base.
      */
-    stage(production: Document, base: number, write: (production: Document, base: number) => Promise<void>) {
-      if (!state) throw new Error("Only a booklet exchange stages its production.");
+    stage(
+      production: Document,
+      base: number,
+      write: (production: Document, base: number) => Promise<void>,
+    ) {
+      if (!state)
+        throw new Error("Only a booklet exchange stages its production.");
       if (state.staged && state.production?._id !== production._id)
         throw new Error("A booklet exchange stages one production.");
       state.staged = { base: state.staged?.base ?? base, write };
@@ -321,11 +380,17 @@ export async function exchangeRead<T>(
 function copy<T>(value: T): T {
   if (value === undefined) return value;
   // The driver stores undefined as null (ignoreUndefined false); copy it the same way.
-  return BSON.deserialize(BSON.serialize({ value }, { ignoreUndefined: false })).value as T;
+  return BSON.deserialize(BSON.serialize({ value }, { ignoreUndefined: false }))
+    .value as T;
 }
 
 /** Remember a row this exchange has just written, after the write dropped its group. */
-export function rememberExchangeRead(db: Db, group: string | null, key: string, value: unknown) {
+export function rememberExchangeRead(
+  db: Db,
+  group: string | null,
+  key: string,
+  value: unknown,
+) {
   const reads = (db as Db & { [memo]?: ExchangeState })[memo]?.reads;
   if (!reads) return;
   const entries = reads.get(group) ?? new Map<string, Promise<unknown>>();
@@ -351,9 +416,18 @@ export function readImmutable<T extends Immutable>(
   id: string,
   session?: ClientSession,
 ): Promise<T | null> {
-  return exchangeRead(db, null, immutableKey(collection, ownerId, id),
-    () => db.collection<T>(collection).findOne({ _id: id, ownerId } as never, { session }) as Promise<T | null>,
-    (found) => found !== null);
+  return exchangeRead(
+    db,
+    null,
+    immutableKey(collection, ownerId, id),
+    () =>
+      db
+        .collection<T>(collection)
+        .findOne({ _id: id, ownerId } as never, {
+          session,
+        }) as Promise<T | null>,
+    (found) => found !== null,
+  );
 }
 
 /** Record a revision or assessment this exchange has just inserted. */
@@ -362,7 +436,12 @@ export function rememberImmutable(
   collection: "bookletRevisions" | "bookletAssessments",
   row: Immutable,
 ) {
-  rememberExchangeRead(db, null, immutableKey(collection, row.ownerId, row._id), row);
+  rememberExchangeRead(
+    db,
+    null,
+    immutableKey(collection, row.ownerId, row._id),
+    row,
+  );
   const inserted = (db as Db & { [memo]?: ExchangeState })[memo]?.inserted;
   if (!inserted) return;
   const rows = inserted.get(collection) ?? [];
@@ -379,6 +458,8 @@ export function exchangeInserted<T>(
   db: Db,
   collection: "bookletRevisions" | "bookletAssessments",
 ): T[] {
-  const rows = (db as Db & { [memo]?: ExchangeState })[memo]?.inserted.get(collection) ?? [];
+  const rows =
+    (db as Db & { [memo]?: ExchangeState })[memo]?.inserted.get(collection) ??
+    [];
   return rows.map((row) => copy(row) as T);
 }
