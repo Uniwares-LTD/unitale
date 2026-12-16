@@ -7,7 +7,7 @@ import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { MongoClient, type CommandStartedEvent } from "mongodb";
 import { parse as parseYaml } from "yaml";
 import sharp from "sharp";
-import { database } from "../../src/lib/server/mongo";
+import { database, meterCommands } from "../../src/lib/server/mongo";
 import { adminAuth } from "../../src/lib/server/firebase";
 import { handleMcp } from "../../src/lib/server/mcp/handler";
 import { parseMcpConfig } from "../../src/lib/config/mcp";
@@ -62,6 +62,7 @@ test("booklet exchange", async (t) => {
     maxPoolSize: 10,
     monitorCommands: true,
   });
+  meterCommands(client);
   (globalThis as any).unibaseMongo = { uri: mongo.getUri(), client };
   t.mock.method(adminAuth(), "getUser", async () => ({
     disabled: false,
@@ -91,6 +92,7 @@ test("booklet exchange", async (t) => {
     toolResultBytes: 512 * 1024,
     responseBytes: 2 * 1024 * 1024,
   });
+  const logged: { event: string; phases?: Record<string, number> }[] = [];
   const call = async (
     name: string,
     request: unknown,
@@ -120,7 +122,12 @@ test("booklet exchange", async (t) => {
           },
         }),
       }),
-      { config, appName: "Fixture", log() {}, limits: callLimits },
+      {
+        config,
+        appName: "Fixture",
+        log: (event) => logged.push(event),
+        limits: callLimits,
+      },
     );
     assert.equal(response.status, 200);
     return (await response.json()).result;
@@ -585,6 +592,27 @@ test("booklet exchange", async (t) => {
           assert.equal(story.acceptedRevisionId, story.currentRevisionId);
           const context = JSON.parse(reply.context);
           assert.equal(context.checkpoint.lastAction, "record_acceptance");
+          // Step timers (#64 R2): where the exchange's time went.
+          const phases = logged
+            .filter((e) => e.event === "mcp-tool")
+            .at(-1)?.phases;
+          for (const name of [
+            "transaction",
+            "begin",
+            "dispatch",
+            "save",
+            "assess",
+            "accept",
+            "refresh",
+            "close",
+            "finish",
+          ])
+            assert.equal(typeof phases?.[name], "number", name);
+          assert.ok(phases!.transactions >= 1);
+          assert.equal(phases!.chainSteps, 1);
+          // The call's database work is metered: every exchange sends commands.
+          assert.ok(phases!.dbCommands > 10, String(phases!.dbCommands));
+          assert.ok(phases!.dbMs > 0 && phases!.dbKiB > 0);
         } finally {
           await db
             .collection("bookletSettings")

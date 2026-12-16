@@ -334,7 +334,14 @@ the booklet context sections (each recorded when it ends: `suite`, `facts`, `pre
 overlap and need not add up to `durationMs`. `run` is recorded only when the tool
 returns. In a timed-out call the record keeps only the phases that had finished, so the
 first missing phase shows where the time went; with no `phases` at all, authorization
-itself had not finished (#64). Diagnostics `reports.search` and
+itself had not finished (#64). The exchange adds step timers (#64 R2): `transaction`
+(all attempts and the commit), `transactions` (a count), `begin`, `dispatch`, `save`,
+`assess`, `accept`, `ask` and `effects` (its repository actions), `refresh` (production
+rereads), `close` (the closing write), `finish` (the reply's context after the commit)
+and `chainSteps` (a count). Every call also carries `dbCommands`, `dbMs` and `dbKiB`:
+the database commands it sent, their summed time and their reply size. A timed-out call
+is followed by a second record with outcome `late` and the full timings once its work
+ends, because the MCP timeout answers without stopping it. Diagnostics `reports.search` and
 `reports.get` return `toolName`, `outcome` and `phases` for runtime records; match a
 Dify tool's `Request ID` to the record's `requestId`. Booklet v2 tools reuse the
 handler's Run authorization instead of repeating its Firebase account check.

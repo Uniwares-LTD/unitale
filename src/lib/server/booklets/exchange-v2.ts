@@ -649,6 +649,7 @@ export function bookletExchangeToolV2(deps: {
         for (;;) {
           try {
             const later: (() => Promise<void>)[] = [];
+            const transactionStarted = performance.now();
             const { stored, production } = await transaction(
               request,
               facts,
@@ -667,6 +668,10 @@ export function bookletExchangeToolV2(deps: {
                 askContents,
                 began,
               },
+            );
+            context.phase?.(
+              "transaction",
+              performance.now() - transactionStarted,
             );
             // Records of the committed exchange, off the reply path (#64, checkpoint 7).
             for (const write of later) void write().catch(() => undefined);
@@ -699,6 +704,8 @@ export function bookletExchangeToolV2(deps: {
                 },
               };
             }
+            // "finish" includes the context sections it reads (suite, facts, ...).
+            const finishing = performance.now();
             return await finish(
               continued(stored)
                 ? { ...stored, next: decides, request: "" }
@@ -708,6 +715,8 @@ export function bookletExchangeToolV2(deps: {
               context,
               await setting,
               value.executionReady,
+            ).finally(() =>
+              context.phase?.("finish", performance.now() - finishing),
             );
           } catch (error) {
             if (!(error instanceof ActionRefused) || refusedAt) throw error;
@@ -748,7 +757,20 @@ export function bookletExchangeToolV2(deps: {
   ): Promise<{ stored: Stored; production: Obj }> {
     const db = deps.getDb();
     const actor = { uid: authorized.uid, authTime: authorized.authTime };
+    // Step timers (#64 R2): where an exchange's time goes on staging.
+    const timed = async <T>(
+      name: Parameters<NonNullable<ToolContext["phase"]>>[0],
+      work: () => Promise<T>,
+    ) => {
+      const started = performance.now();
+      try {
+        return await work();
+      } finally {
+        context.phase?.(name, performance.now() - started);
+      }
+    };
     return bookletContext(db, actor).transaction(async (session) => {
+      context.phase?.("transactions", 1);
       later.length = 0;
       const bound = sessionDb(db, session);
       const s = await deps.readScope(
@@ -813,16 +835,34 @@ export function bookletExchangeToolV2(deps: {
       const outcomes: Stored["outcomes"] = [];
       let refusal: Stored["refusal"] = null;
       let reply: Partial<Stored> = { next: decides };
-      const refresh = async () => {
-        s.production = await bookletContext(bound, actor).owned(
-          p._id,
-          session,
-          2,
-        );
+      const refresh = () =>
+        timed("refresh", async () => {
+          s.production = await bookletContext(bound, actor).owned(
+            p._id,
+            session,
+            2,
+          );
+        });
+      const effectPhases: Record<
+        string,
+        Parameters<NonNullable<ToolContext["phase"]>>[0]
+      > = {
+        save_revision: "save",
+        record_assessment: "assess",
+        record_acceptance: "accept",
+        request_human: "ask",
       };
       const run = async (name: string, args: Obj, index: number) => {
+        const phase =
+          name === "begin_work"
+            ? args.action === "dispatch"
+              ? "dispatch"
+              : "begin"
+            : (effectPhases[name] ?? "effects");
         try {
-          return (await effects[name]({ ...args, fence }, s)) as Obj;
+          return (await timed(phase, () =>
+            effects[name]({ ...args, fence }, s),
+          )) as Obj;
         } catch (error) {
           if (isRefusal(error))
             throw new ActionRefused(index, refusalReason(error, args), name);
@@ -1630,6 +1670,7 @@ export function bookletExchangeToolV2(deps: {
       ) {
         if (refusal || reply.next !== decides) return;
         const now = performance.now();
+        context.phase?.("chainSteps", 1);
         if (lastStart !== null) longest = Math.max(longest, now - lastStart);
         lastStart = now;
         if (child.operation !== "generate" && overBudget()) {
@@ -1686,14 +1727,16 @@ export function bookletExchangeToolV2(deps: {
       }
 
       state = fitCheckpoint(p.checkpointVersion, fence, state);
-      const closed = await bookletRepositoryV2(bound, actor, undefined, {
-        atomicMutations: true,
-      }).closeExchange(p._id, {
-        fence,
-        expectedCheckpointVersion: s.production.checkpointVersion,
-        state,
-        ...(discarded ? { discarded } : {}),
-      });
+      const closed = await timed("close", () =>
+        bookletRepositoryV2(bound, actor, undefined, {
+          atomicMutations: true,
+        }).closeExchange(p._id, {
+          fence,
+          expectedCheckpointVersion: s.production.checkpointVersion,
+          state,
+          ...(discarded ? { discarded } : {}),
+        }),
+      );
       const result: Stored = {
         next: reply.next ?? decides,
         version: closed.version,
