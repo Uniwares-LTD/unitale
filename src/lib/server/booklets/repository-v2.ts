@@ -517,14 +517,19 @@ export function bookletRepositoryV2(
       const reference =
         ["character", "location"].includes(subject.kind) &&
         ["image-spec", "reference"].includes(artifact.kind);
-      if (
-        !lockedStagesOpen &&
-        ((story && p.stageLocks.story) ||
-          (style && p.stageLocks.style) ||
-          (reference && p.stageLocks.references))
-      )
+      // Name the stage, so the Manager can tell which work stays open (#64, P7 journey 2).
+      const locked = lockedStagesOpen
+        ? null
+        : story && p.stageLocks.story
+          ? "story"
+          : style && p.stageLocks.style
+            ? "style"
+            : reference && p.stageLocks.references
+              ? "reference"
+              : null;
+      if (locked)
         throw bookletConflict(
-          "Choose a target in an open stage: this revision stage is locked.",
+          `Choose a target in an open stage: the ${locked} stage is locked.`,
         );
       if (p.revisionChargeId) {
         const category = style
