@@ -28,7 +28,7 @@ code; refused without naming the fix; the whole specialist run fails; silently a
 The Manager's runs on staging Dify from 2026-11-29 to 2026-12-16 that reached the
 exchange tool: 16 runs, 133 exchanges, **24 refusals (18 % of exchanges)**, read from
 each run's exchange replies with `scripts/dify/refusal-scan.mjs`. The period mixes
-package revisions (0.3.x drafts and 0.4.0) and both AI modes, so it is a rough baseline;
+package revisions and both AI modes, so it is a rough baseline;
 R4's journeys are measured the same way on one revision.
 
 | Class of the refused value | Refusals | What was refused                                                                                                                                                          |
