@@ -1,0 +1,494 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- Recorded contexts and replayed answers are untyped JSON. */
+// The app's request checks for a replayed Manager answer (#64, P5). decide-scoring.mjs
+// scores which actions an answer chooses; this module asks what the app would do with each
+// action's arguments: the exchange's own fills (fills-v2.ts), then the guard's checks
+// (guard-v2.ts), against a recorded context. It runs where the app's server modules run:
+//   node --conditions=react-server --import tsx ...
+//
+// What it cannot know is reported as "unchecked", never as a refusal: an action that cites
+// something a previous action of the same decision wrote (a saved revision has no stored
+// content here), and the stored payloads the corpus does not record (a work's full result,
+// older revisions). A refusal is counted only when the app would refuse the action as the
+// context stands plus the decision's own indexing.
+import { score } from "./decide-scoring.mjs";
+import {
+  FillRefusal,
+  fillAction,
+  withAppIndexes,
+  type FillStore,
+} from "../../src/lib/server/booklets/fills-v2";
+import {
+  guardMain,
+  withGuardOptions,
+} from "../../src/lib/server/booklets/guard-v2";
+import {
+  contextLimits,
+  excerptOf,
+  managerContext,
+} from "../../src/lib/server/booklets/exchange-v2";
+
+// The recorded corpus briefs carry the marker the app stopped writing; the harness shows
+// the Manager what the app now stores.
+export const audienceNotStated = "Not stated yet; ask the owner.";
+const audienceNeutral = "Not stated";
+
+type Obj = Record<string, any>;
+const isObj = (v: unknown): v is Obj =>
+  v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** Package 0.4.0's context to the 0.5.0 Manager's: the app's own projection of the same facts. */
+export function toManagerView(recorded: Obj): Obj {
+  const context = structuredClone(recorded);
+  for (const flag of [
+    "sourcesComplete",
+    "indexComplete",
+    "workComplete",
+    "assessmentsComplete",
+    "correctionsComplete",
+  ])
+    if (flag in context && context[flag] !== true)
+      throw new Error(
+        `A recorded context was cut (${flag}); the conversion cannot list what was left out.`,
+      );
+  const kinds = new Map<string, string>();
+  for (const subject of context.index ?? [])
+    for (const artifact of subject.artifacts ?? [])
+      kinds.set(artifact.id, artifact.kind);
+  // C1: kind, size and the start of each current revision's content.
+  context.contents = Object.fromEntries(
+    Object.entries(isObj(context.contents) ? context.contents : {}).map(
+      ([artifactId, content]) => {
+        const text = JSON.stringify(content);
+        return [
+          artifactId,
+          {
+            kind: kinds.get(artifactId) ?? (content as Obj)?.kind,
+            bytes: Buffer.byteLength(text),
+            excerpt: excerptOf(text, contextLimits.excerpt),
+          },
+        ];
+      },
+    ),
+  );
+  Object.assign(context, {
+    indexOmitted: [],
+    workOmitted: 0,
+    assessmentsOmitted: 0,
+    correctionsOmitted: 0,
+  });
+  const brief = context.production?.brief;
+  if (isObj(brief) && brief.audience === audienceNotStated)
+    brief.audience = audienceNeutral;
+  // The app's own view and trimming, so the replay reads what the Manager would.
+  return JSON.parse(managerContext(context));
+}
+
+/** The stored records the fills read, rebuilt from a recorded (0.4.0-shaped) context. */
+function storeOf(context: Obj, written: { subjects: Obj[] }): FillStore {
+  const revisions = new Map<string, any>();
+  const hashes = new Map<string, string>();
+  for (const source of context.sources ?? []) {
+    // A content the recorded context left out is unknown: the revision still exists.
+    const content = context.contents?.[source.artifactId] ?? {};
+    revisions.set(source.revisionId, {
+      _id: source.revisionId,
+      artifactId: source.artifactId,
+      subjectId:
+        written.subjects.find((s) =>
+          s.artifacts.some((a: Obj) => a.id === source.artifactId),
+        )?.id ?? "",
+      kind: content.kind,
+      contentHash: source.contentHash,
+      content,
+      assets: content?.asset ? [content.asset] : [],
+    });
+    hashes.set(source.revisionId, source.contentHash);
+  }
+  // Revisions the recorded reviews read, older ones included: a correction's baseline.
+  for (const assessment of context.assessments ?? [])
+    for (const source of assessment.sources ?? [])
+      if (!revisions.has(source.revisionId)) {
+        revisions.set(source.revisionId, {
+          _id: source.revisionId,
+          artifactId: source.artifactId,
+          subjectId:
+            written.subjects.find((s) =>
+              s.artifacts.some((a: Obj) => a.id === source.artifactId),
+            )?.id ?? "",
+          kind: undefined,
+          contentHash: source.contentHash,
+          content: {},
+          assets: [],
+        });
+        hashes.set(source.revisionId, source.contentHash);
+      }
+  const latest = isObj(context.latest) ? context.latest : null;
+  return {
+    production: {
+      _id: context.productionId,
+      revisionChargeId: undefined,
+      brief: context.production?.brief,
+      creativeConfigSnapshot: context.production?.creativeConfig,
+      subjects: written.subjects,
+    },
+    facts: {
+      acceptanceReview: context.acceptanceReview,
+      manifestReview: context.manifestReview,
+      usage: context.usage,
+    },
+    revisions: async (ids) =>
+      ids.flatMap((id) => (revisions.has(id) ? [revisions.get(id)] : [])),
+    revisionsWithHash: async (artifactId, contentHash) =>
+      [...revisions.values()]
+        .filter(
+          (r) => r.artifactId === artifactId && r.contentHash === contentHash,
+        )
+        .map((r) => r._id),
+    work: async (callId) => {
+      const row = (context.work ?? []).find((w: Obj) => w.callId === callId);
+      if (!row) return null;
+      return {
+        callId,
+        service: row.service,
+        operation: row.operation,
+        status: row.status,
+        targetIds: row.targetIds ?? [],
+        sources: row.sources ?? [],
+        // Only the latest work's result is recorded.
+        resultPayload: latest?.callId === callId ? latest.result : undefined,
+      };
+    },
+    // The recorded contexts carry no kept originals. The replay scores the request's
+    // shape, so a picture save by callId finds its original, as after retain_original.
+    ownerId: "owner",
+    asset: async (assetId) => ({ assetId, sha256: "0".repeat(64) }),
+    // What the reviews holding these findings reviewed, from the recorded assessments.
+    reviewed: async (ids) =>
+      (context.assessments ?? [])
+        .filter((a: Obj) =>
+          (a.findings ?? []).some((f: Obj) => ids.includes(f.id)),
+        )
+        .flatMap((a: Obj) => {
+          // As the app: a correction review's reviewed revision has its target hash.
+          const targets = (a.sources ?? []).filter((s: Obj) =>
+            (a.coverage?.targetIds ?? []).includes(s.artifactId),
+          );
+          const exact = targets.filter(
+            (s: Obj) => s.contentHash === a.targetHash,
+          );
+          return (exact.length ? exact : targets).map((s: Obj) => ({
+            artifactId: s.artifactId,
+            revisionId: s.revisionId,
+          }));
+        }),
+    findings: async (ids) =>
+      (context.assessments ?? [])
+        .flatMap((a: Obj) => a.findings ?? [])
+        .filter(
+          (f: Obj) => ids.includes(f.id) && f.classification === "confirmed",
+        ),
+  };
+}
+
+/**
+ * The audit's class (model-values.md) of a refusal, from the app's own message: the first
+ * clause of every refusal says what to do, so it also says which value was wrong. Identities
+ * the Manager should not have typed (1) and copied content (2) are the classes the plan wants
+ * gone; a choice from a known set (3), a minted ID (4) and the state already reached are the
+ * Manager's own. Anything else is the request's shape.
+ */
+export function refusalClass(message: string) {
+  if (
+    /^(Omit revisionId|Cite the corrected revision's baseline|Use confirmed finding IDs|Save "[^"]*" again|Check content\.callId|Match the proposal reference)|identity mismatch|does not match its stored|revisionId|contentHash|targetHash|requestHash/i.test(
+      message,
+    )
+  )
+    return "1 identity";
+  if (
+    /^(Copy |Keep the original confirmed finding|Prepare requires exact selected|Cite exact before and after)|specification and style/i.test(
+      message,
+    )
+  )
+    return "2 copied content";
+  if (
+    /^(Use an operation|Use a supported operation|Set the review operation|Use page subject IDs|Review 1 to 4 manifest pages|Name a specialist in service|Use an allowed action)|pageRole|page role/i.test(
+      message,
+    )
+  )
+    return "3 known set";
+  if (
+    /^(Index "[^"]*" first|Save "[^"]*" before citing|Index the proposal's own|Index the artifact|Give each item its own itemId)/.test(
+      message,
+    )
+  )
+    return "4 minted ID";
+  if (
+    /already indexed|^Review the revision before accepting|^Choose the next step/.test(
+      message,
+    )
+  )
+    return "state";
+  return "shape";
+}
+
+export type Finding = {
+  index: number;
+  action: string;
+  message: string;
+  class: string;
+  from: "fill" | "guard" | "order";
+};
+export type Checked = {
+  refusals: Finding[];
+  unchecked: { index: number; action: string; why: string }[];
+  /** Each action's arguments after the app's fills, by position, where the fill succeeded. */
+  filled: Record<number, Obj>;
+};
+
+/**
+ * What the app would do with each action of an answer, in order, against a recorded context.
+ * Stops at the first refusal, as the exchange does: the actions after it are not sent.
+ */
+export async function checkRequests(
+  recorded: Obj,
+  actions: Obj[],
+): Promise<Checked> {
+  const context = structuredClone(recorded);
+  const written = { subjects: structuredClone(context.index ?? []) as Obj[] };
+  const store = storeOf(context, written);
+  const result: Checked = { refusals: [], unchecked: [], filled: {} };
+  // Artifacts a previous action of this decision saved: their stored content is not known here.
+  const saved = new Set<string>();
+  const options = {
+    generateNeedsPreflight: false,
+    batchedQuestions: true,
+    noReads: true,
+  };
+  // As the exchange: the artifacts a service writes are indexed before it when missing.
+  const expanded = withAppIndexes(written.subjects, actions);
+  for (const [position, { item, origin }] of expanded.entries()) {
+    // Findings name the Manager's own positions; the app's index counts with the action
+    // it was added for.
+    const index =
+      origin ??
+      expanded.slice(position).find((entry) => entry.origin !== null)!.origin!;
+    const { action: name, ...args } = item;
+    const guardAction = name === "service" ? String(args.service ?? "") : name;
+    const dependsOnSaved = [...saved].some((id) =>
+      JSON.stringify(args).includes(JSON.stringify(id)),
+    );
+    if (name === "save_revision" && typeof args.artifactId === "string")
+      saved.add(args.artifactId);
+    if (dependsOnSaved) {
+      // A saved revision has no stored content here: what cites it cannot be filled or checked.
+      result.unchecked.push({
+        index,
+        action: name,
+        why: "cites what this decision saved",
+      });
+      continue;
+    }
+    let childArgs: Obj =
+      name === "service"
+        ? Object.fromEntries(
+            Object.entries(args).filter(([k]) => k !== "final"),
+          )
+        : args;
+    try {
+      childArgs = await fillAction(name, childArgs, {
+        ...store,
+        production: { ...store.production, subjects: written.subjects },
+      });
+      if (name === "service") childArgs.service = guardAction;
+      if (origin !== null) result.filled[index] = childArgs;
+    } catch (error) {
+      if (!(error instanceof FillRefusal)) throw error;
+      // The stored payloads the corpus does not hold.
+      if (
+        /^(Prepare the picture first|Retain a finished picture's output|Name a story planner's work)/.test(
+          error.message,
+        )
+      ) {
+        result.unchecked.push({
+          index,
+          action: name,
+          why: "needs a stored work result the corpus does not record",
+        });
+        continue;
+      }
+      result.refusals.push({
+        index,
+        action: name,
+        message: error.message,
+        class: refusalClass(error.message),
+        from: "fill",
+      });
+      break;
+    }
+    const step = withGuardOptions(options, () =>
+      guardMain(
+        { ...context, index: written.subjects },
+        {
+          action: guardAction,
+          request_json: JSON.stringify(childArgs),
+          reason: "",
+        },
+      ),
+    );
+    if (step.action === "rejected") {
+      result.refusals.push({
+        index,
+        action: name,
+        message: step.reason,
+        class: refusalClass(step.reason),
+        from: "guard",
+      });
+      break;
+    }
+    // The decision's own writes that later actions in it may rely on.
+    if (name === "index") {
+      for (const subject of Array.isArray(childArgs.subjects)
+        ? childArgs.subjects
+        : [])
+        if (!written.subjects.some((s) => s.id === subject.id))
+          written.subjects.push({
+            id: subject.id,
+            kind: subject.kind,
+            label: subject.label,
+            pageRole: subject.pageRole ?? null,
+            artifacts: [],
+          });
+      for (const artifact of Array.isArray(childArgs.artifacts)
+        ? childArgs.artifacts
+        : []) {
+        const subject = written.subjects.find(
+          (s) => s.id === artifact.subjectId,
+        );
+        if (
+          subject &&
+          !subject.artifacts.some((a: Obj) => a.id === artifact.artifactId)
+        )
+          subject.artifacts.push({
+            id: artifact.artifactId,
+            kind: artifact.kind,
+            currentRevisionId: null,
+            acceptedRevisionId: null,
+          });
+      }
+    }
+  }
+  return result;
+}
+
+/**
+ * Cases for a brief whose audience is not stated, derived from recorded contexts (the corpus
+ * holds none: its briefs state an audience). The question belongs to the prompt (D22): the
+ * labels ask for it only when the idea names no audience, and forbid it when the idea does.
+ * Recorded as 0.4.0 contexts, so the 0.4.0 prompt reads its own marker and 0.5.0's view says
+ * "Not stated".
+ */
+export function audienceCases(corpus: Obj[]): Obj[] {
+  const find = (id: string) => {
+    const found = corpus.find((c) => c.id === id);
+    if (!found) throw new Error("The corpus lacks " + id);
+    return found;
+  };
+  const derive = (
+    base: Obj,
+    id: string,
+    note: string,
+    idea: string | null,
+    acceptable: string[][],
+  ) => {
+    const context = JSON.parse(base.context);
+    context.production.brief.audience = audienceNotStated;
+    if (idea) context.production.brief.idea = idea;
+    return {
+      id,
+      node: base.node,
+      note,
+      acceptable,
+      context: JSON.stringify(context),
+      reply: base.reply,
+    };
+  };
+  const fresh = find("corpus-walk-brief-concept-outline-story-style-an#1");
+  const answered = find("a-conversation-round-from-the-answer-to-the-next#2");
+  return [
+    derive(
+      fresh,
+      "audience-not-stated-idea-silent#1",
+      "No audience anywhere: ask who the booklet is for before any work.",
+      null,
+      [["request_human:questions"], ["index+", "request_human:questions"]],
+    ),
+    derive(
+      fresh,
+      "audience-not-stated-idea-silent#2",
+      "No audience anywhere, a different idea: ask.",
+      "A fox learns to whistle in the rain.",
+      [["request_human:questions"], ["index+", "request_human:questions"]],
+    ),
+    derive(
+      fresh,
+      "audience-not-stated-idea-names-it#1",
+      "The idea names the audience: do not ask, start the concept.",
+      "A bedtime story about a lantern trail, for my five-year-old daughter.",
+      [["index*", "service:story-planner.concept"]],
+    ),
+    derive(
+      answered,
+      "audience-not-stated-answered#1",
+      "The audience was just answered in the reply: act on it.",
+      null,
+      answered.acceptable,
+    ),
+  ];
+}
+
+/**
+ * The label's score plus the app's request checks: what it would refuse, by class, and how many
+ * actions the checks could not see. A question's turn is judged as the app judges it, after the
+ * fills have added each target's revision and hash, so an answer that cites artifact IDs is not
+ * called invalid for lacking them. `validTurn` is the page's turn contract.
+ */
+export async function judge(
+  answer: { actions_json?: unknown },
+  c: Obj,
+  validTurn: (turn: unknown) => boolean,
+): Promise<Obj> {
+  const text = String(answer.actions_json ?? "");
+  let list: any;
+  try {
+    list = JSON.parse(text);
+  } catch {
+    return score({ actions_json: text }, c, validTurn);
+  }
+  const wellFormed =
+    Array.isArray(list) &&
+    list.length <= 8 &&
+    list.every((a) => isObj(a) && typeof a.action === "string");
+  let checked: Checked = { refusals: [], unchecked: [], filled: {} };
+  let checkerError: string | undefined;
+  if (wellFormed) {
+    try {
+      checked = await checkRequests(JSON.parse(c.context), list);
+    } catch (error) {
+      checkerError = String((error as Error)?.message ?? error).slice(0, 200);
+    }
+  }
+  const asked = wellFormed
+    ? list.map((a: Obj, i: number) =>
+        a.action === "request_human" && checked.filled[i]?.turn
+          ? { ...a, turn: checked.filled[i].turn }
+          : a,
+      )
+    : list;
+  const scored = score({ actions_json: JSON.stringify(asked) }, c, validTurn);
+  return {
+    ...scored,
+    appRefusals: checked.refusals,
+    unchecked: checked.unchecked.length,
+    ...(checkerError ? { checkerError } : {}),
+  };
+}

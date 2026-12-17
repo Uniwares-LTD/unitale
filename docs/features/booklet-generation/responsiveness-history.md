@@ -10,6 +10,9 @@ it and by that table.
 
 ## Progress diary
 
+- 2026-12-17: the owner approved the four P3 pause messages drafted in the plan
+  (refused step, no progress, picture not kept, the same step keeps stopping); they are
+  built as written.
 - 2026-12-11: plan drafted and reviewed twice; six blocking and nine medium findings,
   then five further findings, all addressed. The owner accepted about 4.1 s for rounds
   that start a Run.
@@ -309,7 +312,19 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
     - The book paused after the sample specification, when the Manager's image
       `prepare` was refused three times: an invented style `revisionId`, then a style copy
       that no longer matched its source.
-    - Next steps are in the [plan](responsiveness-plan.md#next-steps-proposed-2026-12-16-after-r2-after-1).
+    - Next steps are in the [plan](responsiveness-plan.md#remaining-work-as-one-package-2026-12-17).
+- **Fix 1 and R4 app part released (2026-12-17):** PR #180 merged as `1d409ff`,
+  promotion #181 as `6bd8958`, run 49994900895.
+  - **`r3-fix1-1` (Fake, the same owl idea):** 21 exchanges in 133 s. The book passed the
+    sample picture's `prepare` and generation, then paused on retaining the original: the
+    Manager had copied the purchased canvas's mime (`image/png`) into the prepare
+    `settings.format`, which registration and generation accepted and retention refused.
+    Fix 2 makes the app set a prepare's canvas and format from the purchase.
+  - 3 refusals in 21 exchanges (14 %): a reviewer operation outside the allowed set, an
+    unindexed registration target and the format. The Manager decided in a median 3.4 s.
+  - The app took a median 1.34 s (at most 4.9 s, the picture steps) at 40 commands: the
+    same command count as `r2-after-1`, at about 45 ms a command against 25 ms, so the
+    staging database was slower that morning.
 - **R4 probes (2026-12-17):** `scripts/dify/transport-probe.mjs` on staging Dify, 10 draft
   runs, no model calls.
   - **C3, HTTP request node instead of the MCP exchange node:** a trivial MCP tool node
@@ -323,3 +338,187 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   - **C2, a long Start input:** a `paragraph` input of 4,000 to 100,000 characters was
     accepted on draft runs. The service-API path the worker uses is confirmed by the
     first 0.5.0 run.
+- **One-package work started (2026-12-17):** the owner approved the five gates of the
+  [one-package plan](responsiveness-plan.md#remaining-work-as-one-package-2026-12-17)
+  ("1 Staging reset, 2 and 3 N9 and N5 wider, 4 Paid replay, 5 Pause messages"): the
+  `booklets:0008-reset` migration on staging, applied by the owner or Infrastructure; N9
+  widened to P4's and P5's package changes; N5 widened to sync and publish the story
+  planner, manuscript, art director and page composer; one paid replay round; the
+  proposed pause wording. Plan fingerprint `3cd524f9…5c94c9219c78b9e45da2e3bb89186f5c8b`.
+  Working notes for P1a: the fills run in an async step before the guard (the guard is
+  synchronous and its `emit` needs full source tuples), with one batched revision read;
+  the Python guard's differential test is retired first. Until P6 updates the scripted
+  Manager and the Fake results, a cited `revisionId` and `contentHash` stay optional and
+  are refused only when they disagree with the stored revision; **P6 removes them from
+  the input** for a current revision.
+- **P1a built (2026-12-17):** `fills-v2.ts` completes each Manager action before the guard
+  from the stored records, in one batched revision read (`readImmutables`, remembered for
+  the single reads after it): sources and question targets from an artifact ID (an older
+  revision only by `revisionId`; a supplied hash or content is replaced), registration
+  targets and item IDs from each item's subject and operation, a review's mode, sources,
+  hash, originals and positions from what it reviews, a whole-book window from the
+  manifest, a correction's before, after and findings, a revise's baseline, Generate's
+  preparation by its `callId`, acceptance and completion from their reviews, a single
+  picture output's key, a saved original's mutation key, and the derived invocation ID.
+  Overrides: the purchased canvas, format and constraints win (maxima take the smaller
+  value), picture settings are created and their count capped, a page's lettering and
+  canvas come from its specification and layout, a fence never reaches a child, compose
+  pages and description revisions must exist, and an index naming a story planner's
+  `callId` must use its proposals' subject IDs. A store refusal of a finished picture
+  pauses with `retention_failed` and its cause. What cannot be filled is refused through
+  the guard's own refusal path, so repeats still pause. Every refusal an exchange can send
+  now starts with what to do within 100 characters (`refusal-hints.test.ts` scans them),
+  `bookletMissing` names the record and ID, and the refusal note starts "Refused <action>:".
+  The Python guard's differential test is retired. `fills.test.ts` replays the refused
+  requests of `r2-after-1` and `r3-fix1-1` with artifact IDs only. Whole-book continuity
+  pairs are chosen by the page IDs a pair names (the pairs are opaque JSON).
+  Review round 1 fixes: a fill after a write in the same decision refreshes the
+  production first, so a revision saved earlier in that decision resolves; a field of the
+  wrong shape is refused as the guard did, never thrown; a picture's request check takes
+  its hash from the prepared request and cites no unsaved picture; and `retention_failed`
+  covers only the store's refusal of the picture itself (frames, size or format). The
+  exchange suite tests a revision saved and cited in one decision, and
+  `refused-replays.test.ts` replays the six refused requests exactly as sent.
+- **P4 specialist packages (2026-12-17, branch `task/64-p4`):** code now fills what the
+  system knows (kind, subject, reviewer coverage, page-composer text, canvas and panels, the
+  art director's facts and style) and a model mistake fails its item, not the Run.
+  - The Quality Reviewer's three pack nodes (`pack`, `pack-picture`, `pack-asked`) stay
+    separate but identical; a test enforces that. Merging the picture and asked packs was
+    deferred: they sit on parallel branches, each behind its own model node with a
+    fail-branch to an "unknown" node, so a merged node would have no input when one branch
+    fails, and the join and aggregators would have to be redesigned. That graph change
+    cannot be checked locally against Dify, and the saving is one node execution.
+  - Roster checks (speakers, subjects) apply only when two rosters are cited, since rosters
+    are per kind and carry no kind of their own.
+- **P2 reset and P3 merged (2026-12-17):** `booklets:0008-reset` (refuses while a booklet
+  Run is active or a hold is open, checked again just before the Runs are deleted; files
+  first, then records; verified; a reverted app starts with it recorded) and P3's page
+  messages, the "keeps stopping" key and the refusal classes in the staging scripts. P3's
+  browser check is still to do, with P6's local book.
+- **P1b built (2026-12-17):** the Manager reads `managerView` (`manager-view-v2.ts`), a
+  projection of the facts the guard and the fills keep whole. There is no context contract:
+  contents are always excerpts; each current revision appears once, in `sources`, in index
+  order; the index says `saved` and `accepted` (`current`, `older`) instead of revision
+  IDs, and a review says whether what it reviewed is still current; no hash, binding,
+  fence or document handle is sent; `indexOmitted`, `contentsOmitted`, `workOmitted`,
+  `assessmentsOmitted` and `correctionsOmitted` replace the `*Complete` flags (a source
+  past the facts' bound needs no list: the fills cite any artifact). The stand-in `latest`
+  after a refusal is marked `standIn` and is never the Manager's own reasoning row (staging
+  r3-fix1-1 sent one: 4.9 KB). Whether the latest proposal is saved is read from the
+  current revisions' provenance, which saves a command. A Generate's picture is saved by
+  `save_revision {content: {callId}}` exactly as the exchange's own save; a question's
+  character, place and synopsis parts show their target's stored text. Every pause or
+  finish reply carries `view`, the creator's outcome text the graph's `finish` node built
+  (item 7; P5 removes the node). The long fixture is the largest context staging's
+  Manager read (r3-fix1-1, 37,160 bytes): its view is 19,525 bytes before `latest`, under
+  the 24 KiB cap (`manager-view.test.ts`). Review round 1: work rows keep
+  `correctionRootId` (a correction's registration names it), a latest result is sent
+  without its hashes, and a proposal whose saved revision was since superseded is sent
+  again (accepted: rare, and it costs no command; the old any-revision check cost one).
+
+- **2026-12-17, P5 package merged (not published).** Manager package 0.5.0 joins the
+  branch: one prompt for both decide nodes, the graph's `finish` node removed (the stop
+  takes `exchange.result` and `exchange.view`), the picture save by callId restored in the
+  prompt, `correctionRootOf` shared by the repository and the fills, and a test that
+  guards every manifest workflow's sha256 and bytes. At the merge the prompt's
+  `sourcesOmitted` was dropped: P1b's view lists every current revision of the indexed
+  subjects, so nothing else is left out. The decide harness store reads no kept
+  originals, so a picture save by callId is refused as not yet retained. The paid replay
+  (124 calls) has not run and waits for the owner.
+
+- **2026-12-17, P5 N9 review round 1 fixed.** The prompt review found that the 0.5.0
+  prompt asked for an identity the view no longer sends: a correction review's baseline
+  revisionId. The Manager now names the failed review's findings only. The fills take
+  the baseline from the newest review holding those findings (finding IDs are unique
+  within one review only). A correction review's own sources hold its baseline too, so
+  its reviewed revision is the one with its target hash. A picture's correction compares
+  both originals, the baseline's first, with `visual` set. A manifest names its pages
+  only, and the fills add each page picture's assetId. The prompt describes
+  `contextTrimmed`, `latest.saved` and `latest.resultOmitted`, and no longer offers an
+  older-revision cite (19,259 characters). The replay harness now uses the app's own
+  trimming (`managerContext`), knows the revisions the recorded reviews read, and
+  derives baselines as the app does. Its `asset` stub treats every original as
+  retained, so the replay scores request shapes and cannot catch a skipped
+  `retain_original`.
+
+- **2026-12-17, P5 paid replay (124 calls, owner-approved; ledger 703 of 800).** The 62
+  corpus decisions went once to each prompt on staging Dify's draft decide node
+  (`gpt-6-luna`, low reasoning). Answers: `output/decide-replay-0.4.0-…-11-43-29-381Z.json`
+  and `output/decide-replay-0.5.0-…-11-44-08-013Z.json`.
+  - Both were 61 of 62 acceptable, each with one unsafe answer. The median decision fell
+    from 3.56 s (0.4.0) to 1.86 s (0.5.0). Neither had a class 1 or 2 refusal.
+  - Against today's app, 0.4.0 had 0 app refusals, because P1a's fills now repair its old
+    classes. 0.5.0 had 18: 17 dispatched concept, outline or cast work without indexing
+    the artifact it writes, and 1 asked for a correction review before any correction.
+    The exit "fewer refusals than 0.4.0" therefore missed. It cannot be met as written
+    once 0.4.0 scores 0, so the owner is asked for "0.5.0: no app refusal and no class 1
+    or 2 refusal".
+  - Fixed in the app (identities are the app's, D22 unaffected). When index lacks the
+    artifact a service writes on an existing subject, and the Manager registered no
+    targets, the exchange indexes it just before the service as `<subject>-<kind>`
+    (`withAppIndexes`). The refusal for a correction review whose findings are on the
+    current revision now says to correct it first.
+  - A free rescore of the saved 0.5.0 answers with these fixes leaves 1 refusal: the
+    premature correction review, which the corpus labels unsafe and the app refuses
+    with the new remedy.
+- **2026-12-17, whole-package review 1.** No blocking defect. The reset now also checks
+  and deletes a persona responder's child Run, which has no target and belongs to its
+  booklet Run. Open for the owner: the reset deletes the booklet Runs' `aiUsage` rows
+  with the Runs ("the records only booklets use"); ledger and audit records stay. The
+  exchange suite's D23 suspension race failed once with a write conflict in the test's
+  own flag write and passed on rerun.
+
+- **2026-12-17, P6 local book (Fake).** `booklet-loop.test.ts` now makes a whole 5-page
+  book through the exchange and the current Manager graph, in five Runs:
+  - the brief question, concept, outline, story, style and the story's approval;
+  - the cast, a character specification and the layout;
+  - the 5-page compose;
+  - five pictures;
+  - the manifest by pages only, the whole-book review, acceptance and completion.
+
+  The decisions use the 0.5.0 shapes. The walk ends `completed` with 19 accepted
+  artifacts. The exchange that carries the compose and its review chain sends 98
+  commands, from the Run authorization to the next decision's context; the P2 exit is
+  below 101. Like the R2 profile's 101 (`docs/mcp.md`), the figure leaves out the usage
+  read after the reply; the page signal and that read add 8 (106).
+
+  The walk found two fills gaps, both now fixed:
+  - A whole-book review given only `input.pageIds`, as the prompt teaches, was refused.
+  - A manifest could not be accepted, because `acceptanceReview` is null for it. The
+    acceptance now takes the revision, hash, targets and originals from `manifestReview`.
+
+- **2026-12-17, owner decisions.** P5's exit is now "0.5.0: no app refusal and no class 1
+  or 2 refusal". The previous wording, "fewer refusals than 0.4.0", cannot be met once
+  P1a's fills repair 0.4.0's refusals. The reset keeps deleting the booklet Runs'
+  `aiUsage` rows. A 24-call 0.5.0-only rerun is approved: the 18 refused cases plus 6
+  that passed.
+- **2026-12-17, P5 rerun (24 calls, owner-approved; ledger 727 of 800).** The 0.5.0 prompt
+  got 23 of 24 acceptable and a median of 1.89 s. The app refused 1 answer, with no class
+  1 or 2 refusal; the 17 index refusals are gone. The one refusal is `…reviews-that-fail…#4`
+  in both rounds: after the creator chose the name, the model asked for a correction
+  review before any correction, and the app refused it with "correct it first". The
+  prompt's correction template now says that a correction review comes only after a
+  correction saved a new revision, and that findings are fixed by their specialist's
+  revise work with `registration.correction` (19,402 characters). That change is not yet
+  measured, so P5's exit ("no app refusal") is not yet met by measurement.
+- **2026-12-17, whole-package review 2.** No blocking defect. Fixed: the app's index now
+  covers every page a composition names (`targetIds` or `input.pageIds`, any count), not
+  one subject only. Left, low:
+  - an app-added index that is refused is reported to the Manager as its "index";
+  - after a partial reset, a responder child whose parent Run was already deleted is not
+    found by the reset's checks.
+
+  The plan's P5 line still carries the old exit wording; the owner's new wording is
+  recorded above, and the plan file is not edited.
+
+- **2026-12-17, P5 exit met (1 call, owner-approved; ledger 728 of 800).** With the
+  correction template's change, decision `…reviews-that-fail…#4` now sends the
+  manuscript's revise work (`service:manuscript.write`). The answer is acceptable and
+  the app refuses nothing. With the 24-call rerun, every refused corpus decision now
+  passes: no app refusal and no class 1 or 2 refusal, the owner's exit for P5. This is a
+  single sample of one decision; P7's Fake journeys carry the rest of the risk under
+  the abort rule.
+- **2026-12-17, P6 validation.** `validate:changed` against `main` formatted the changed
+  files prettier flagged: the five specialist workflow YAMLs (parsed content unchanged,
+  manifest hashes refreshed), `repository-v2.ts` and `deployment.md`. It also removed one
+  unused binding.

@@ -421,6 +421,32 @@ export function readImmutable<T extends Immutable>(
   );
 }
 
+/**
+ * Read several owned revisions by id in one command, and remember each row, so the
+ * single reads that follow in the same attempt send nothing (one-package P1a fills).
+ */
+export async function readImmutables<T extends Immutable>(
+  db: Db,
+  collection: "bookletRevisions" | "bookletAssessments",
+  ownerId: string,
+  ids: string[],
+  session?: ClientSession,
+): Promise<T[]> {
+  if (!ids.length) return [];
+  const rows = (await db
+    .collection<T>(collection)
+    .find({ _id: { $in: ids }, ownerId } as never, { session })
+    .toArray()) as T[];
+  for (const row of rows)
+    rememberExchangeRead(
+      db,
+      null,
+      immutableKey(collection, ownerId, row._id),
+      row,
+    );
+  return rows;
+}
+
 /** Record a revision or assessment this exchange has just inserted. */
 export function rememberImmutable(
   db: Db,

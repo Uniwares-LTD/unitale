@@ -776,7 +776,11 @@
     "m206d172003a8": "This book has reached its limit for this kind of step. Your work so far is saved. Nothing was charged for the step. Contact us to carry on.",
     "md31e32ba4cbb": "Something went wrong while making this step. Your work so far is saved. You were not charged for this step. Press Continue to try again.",
     "m6192bc948174": "This book is paused. Your work so far is saved. Nothing new was charged. Press Continue to carry on.",
-    "mfb88df52d6b7": "This step failed and cannot be tried again. Your work so far is saved. You were not charged for this step. Contact us to carry on."
+    "mfb88df52d6b7": "This step failed and cannot be tried again. Your work so far is saved. You were not charged for this step. Contact us to carry on.",
+    "mc3d39be75dae": "This step could not be completed as planned, so we paused it. Your work so far is saved. Nothing new was charged. Press Continue to try again.",
+    "m185bba2ce54a": "This step stopped because it was not making progress. Your work so far is saved. Nothing new was charged. Press Continue to try again.",
+    "m1148950992ca": "The picture for this step could not be kept. Your work so far is saved. Press Continue to make it again.",
+    "mb55454014a7d": "This step has stopped the same way more than once. Your work so far is saved. Nothing new was charged. You can press Continue again later, or contact us."
   },
   "locale": {
     "heading": "Language and region",

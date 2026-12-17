@@ -266,7 +266,8 @@ const mcpPhaseNames = [
   "run",
   // Exchange step timers (#64 R2), in ms: "transaction" spans all attempts and the commit;
   // "begin", "dispatch", "save", "assess", "accept", "ask" and "effects" are the repository
-  // actions inside it, "refresh" the production rereads and "close" the closing write.
+  // actions inside it, "refresh" the production rereads, "fill" the stored values an
+  // action's arguments are completed from (one-package P1a) and "close" the closing write.
   // "finish" is the reply's context after the commit. Counts: "transactions", "chainSteps".
   "transaction",
   "begin",
@@ -277,6 +278,7 @@ const mcpPhaseNames = [
   "ask",
   "effects",
   "refresh",
+  "fill",
   "close",
   "finish",
   "transactions",

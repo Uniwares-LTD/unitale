@@ -466,11 +466,3 @@ export const bookletChangesSchema = z.object({
   stamp: z.string().nullable(),
   conversation: bookletConversationSchema.optional(),
 });
-
-// The conversational entry collects only the idea. The brief still requires an
-// audience, so it carries this fixed marker, which package 0.4.0 reads as an
-// instruction to ask the owner.
-export const audienceNotStated = "Not stated yet; ask the owner.";
-// What a Manager that declares the 0.5.0 context contract is shown instead (#64 R4, C7):
-// the same fact without the instruction. What to ask stays the package's decision (D22).
-export const audienceNeutral = "Not stated";

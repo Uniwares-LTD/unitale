@@ -14,20 +14,23 @@ import {
   exchangeProduction,
   plainTransaction,
   readImmutable,
+  readImmutables,
   sessionDb,
 } from "./session-db";
+import {
+  FillRefusal,
+  fillAction,
+  withAppIndexes,
+  type FillStore,
+} from "./fills-v2";
 import { readBookletDocumentV2 } from "./read-v2";
-import { bookletMedia } from "./media";
+import { bookletMedia, pictureRefusals } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
 import { refreshBookletUsageV2 } from "./usage-v2";
 import { dbMeter } from "../mongo";
 import { id } from "./documents";
-import {
-  audienceNotStated,
-  audienceNeutral,
-} from "../../../project/booklets/application-contract";
 import type { AssessmentV2, WorkV2 } from "./documents-v2";
 import {
   GuardInvalid,
@@ -36,11 +39,13 @@ import {
   consumeSuccess,
   fitCheckpoint,
   guardMain as guardMainR29,
+  guardRefused,
   guardServices,
   withGuardOptions,
   type GuardStep,
 } from "./guard-v2";
 import type { Scope } from "./mcp-tools-v2";
+import { managerView } from "./manager-view-v2";
 import { stoppedRetry } from "./step-retries";
 
 /** Revision 29's checks with the exchange's changes: D5, Generate needs no preflight; and up to
@@ -141,9 +146,14 @@ export const exchangeReply = z.strictObject({
   carry: z.string(),
   /** The Run's outcome when the loop ends (pause or finish), as revision 29 wrote it. */
   result: z.string(),
+  /** What the creator is shown for that outcome (`creatorView`), formatted here (item 7). */
+  view: z.string(),
 });
 export type ExchangeReply = z.infer<typeof exchangeReply>;
-type Stored = Omit<ExchangeReply, "context" | "model" | "carry" | "result">;
+type Stored = Omit<
+  ExchangeReply,
+  "context" | "model" | "carry" | "result" | "view"
+>;
 
 /** How the exchange waits for a dispatched call's result (see the plan's "result wait"). */
 export const exchangeResultWait = {
@@ -167,12 +177,7 @@ function escapedBytes(value: unknown) {
 /** Bounds on the document facts a decision's context carries, in bytes of JSON. */
 export const documentBytes = { contents: 48 * 1024, latest: 32 * 1024 };
 
-/**
- * The context contract a Manager package declares on the exchange call (#64 R4). Without
- * it the context is what package 0.4.0 reads; with it, C1's excerpts and C7's neutral audience.
- */
-export const managerContextContract = "0.5.0";
-/** C1: what a declared Manager's decision context holds, in bytes of JSON before escaping. */
+/** C1: what the Manager's decision context holds, in bytes of JSON before escaping. */
 export const contextLimits = {
   total: 24 * 1024,
   excerpt: 1024,
@@ -251,7 +256,7 @@ export function asksTwoChecks(request: unknown): boolean {
 }
 /** The refusal of a review that asks for the app's request check (D15), from either tool. */
 export const twoChecksRefusal =
-  "Only the app asks for the request check of a picture; send the request without constraints.checks.";
+  "Send the review without constraints.checks: only the app asks for a picture's request check.";
 class ProductionMoved extends Error {}
 /** A dispatch whose reply would be over the limit: the exchange rolls back, so nothing is dispatched. */
 class ReplyTooLarge extends Error {}
@@ -305,6 +310,7 @@ const empty = {
   code: "",
   carry: "",
   result: "",
+  view: "",
 };
 /** Revision 29's `pause` node outcome. */
 const pauseResult = (reason: string, code: string) =>
@@ -331,7 +337,74 @@ function pauseReply(
     reason,
     code,
     result: pauseResult(reason, code),
+    view: creatorView(pauseResult(reason, code)),
   };
+}
+
+/** The creator's fixed text for an outcome whose details stay private (revision 29's finish). */
+const fixedOutcomeText: Record<string, string> = {
+  step_budget:
+    "Paused to stay within this run's step limit; everything so far is saved. Continue the booklet to carry on.",
+  usage_gate:
+    "The booklet cannot run more work right now: its usage, limits, AI mode or a cancellation do not allow it. Check its status before continuing.",
+  child_failed:
+    "A specialist step failed before returning a result. Continue the booklet: it will check that step, then retry or report it.",
+  uncertain:
+    "A step did not confirm, so the booklet stopped safely. Continue the booklet to check its current state and carry on.",
+};
+const wordedCodes = ["paused", "loop_guard", "app_refused", "usage_gate"];
+
+/**
+ * The Run's creator-facing outcome, as the Manager graph's `finish` node built it (#64,
+ * item 7): the graph now outputs it as sent. `done` is false when the loop ran out of steps.
+ */
+export function creatorView(bookletResult: string, done = true): string {
+  let value = JSON.parse(bookletResult) as Record<string, unknown>;
+  if (!isObj(value)) throw new TypeError("Expected a booklet outcome object");
+  if (!done)
+    value = {
+      status: "partial",
+      reason: "action_bound_reached",
+      code: "step_budget",
+    };
+  const status = value.status;
+  const outcome =
+    done && status === "complete"
+      ? "success"
+      : status === "invalid_input" || status === "failed"
+        ? "failed"
+        : "partial";
+  let text = {
+    success: "Booklet completed.",
+    failed: "Booklet could not be completed.",
+    partial:
+      "Booklet execution is incomplete. Check its current status before continuing.",
+  }[outcome];
+  let code = value.code;
+  if (
+    outcome === "partial" &&
+    value.reason === "activation_or_usage_or_cancellation_gate"
+  )
+    code = "usage_gate";
+  const message = typeof value.message === "string" ? value.message.trim() : "";
+  if (outcome === "partial" && wordedCodes.includes(String(code)) && message)
+    // Only a reason a workflow node wrote for the creator is shown; other details stay private.
+    text = "Booklet paused: " + message.slice(0, 600);
+  else if (
+    outcome === "partial" &&
+    typeof code === "string" &&
+    code in fixedOutcomeText
+  )
+    text = fixedOutcomeText[code];
+  return JSON.stringify({
+    version: 1,
+    outcome,
+    text,
+    cards: [],
+    images: [],
+    checkpoint: null,
+    failure: outcome === "failed" ? "booklet_" + String(status) : null,
+  });
 }
 const isRefusal = (error: unknown) =>
   error instanceof ZodError ||
@@ -462,13 +535,11 @@ export function bookletExchangeToolV2(deps: {
       decision?: string;
       reason?: string;
       executionReady?: string;
-      contextContract?: string;
     };
-    const declared = value.contextContract === managerContextContract;
     const authorized = context.ownedRun;
     if (!authorized?.run?.target)
       throw bookletConflict(
-        "The exchange needs the Run the handler authorized.",
+        "Pause: the exchange needs the Run the handler authorized.",
       );
     const secret = value.runContext;
     if (
@@ -519,9 +590,9 @@ export function bookletExchangeToolV2(deps: {
         };
       else
         request.unreadable =
-          'The decision\'s actions_json must be a JSON list of 1 to 8 actions, each with an "action" name (' +
+          'Send actions_json as a JSON list of 1 to 8 actions, each with an "action" name: it is not one (' +
           refusalReason(actions.error, raw) +
-          "). Send the actions again as that list.";
+          ").";
     }
     // Marked, so work for this call outside its transaction skips the wallet (D23).
     const db = exchangeCallDb(deps.getDb());
@@ -550,9 +621,11 @@ export function bookletExchangeToolV2(deps: {
     // guard's facts, as revision 29's context node read them at the start of a turn.
     // The production as read here, while nothing has waited or written since.
     let unchanged: Obj | null = null;
+    /** Why a final picture's original could not be kept, when the store refused it. */
+    let retentionFailure: string | null = null;
     if (request.childResult) {
       const started = await readProduction();
-      if (!started) throw bookletConflict("The booklet is unavailable.");
+      if (!started) throw bookletConflict("Pause: the booklet is unavailable.");
       const waited = await waitForResult(
         db,
         actor,
@@ -568,7 +641,8 @@ export function bookletExchangeToolV2(deps: {
         request.childResult.callId,
         outside,
       );
-      if (!waited && !stored) unchanged = started as Obj;
+      retentionFailure = stored.failure;
+      if (!waited && !stored.retained) unchanged = started as Obj;
     }
     const readAnswer = async (requestId: string) =>
       answerOf(
@@ -612,7 +686,10 @@ export function bookletExchangeToolV2(deps: {
       answer = await readAnswer(request.humanResponse.requestId);
     }
     // Network work runs before the transaction: provider readback and original download.
-    const early = new Map<number, { result?: unknown; error?: unknown }>();
+    const early = new Map<
+      number,
+      { result?: unknown; error?: unknown; args?: Obj }
+    >();
     let facts: Obj | null = null;
     // A question's reply carries the context for the decision after the answer: the
     // Manager's Ask branch runs human → model → decide with no exchange between them
@@ -641,7 +718,7 @@ export function bookletExchangeToolV2(deps: {
             ((await readProduction()) as Obj | null)
           : null;
       if ((needsFacts || needsEarly) && !before)
-        throw bookletConflict("The booklet is unavailable.");
+        throw bookletConflict("Pause: the booklet is unavailable.");
       facts = needsFacts
         ? ((await effects.context(
             { aiModeProtocol: 1 },
@@ -653,13 +730,13 @@ export function bookletExchangeToolV2(deps: {
         actions.some((item) => item.action === "request_human")
       ) {
         const current = before ?? ((await readProduction()) as Obj | null);
-        if (!current) throw bookletConflict("The booklet is unavailable.");
+        if (!current)
+          throw bookletConflict("Pause: the booklet is unavailable.");
         // The facts just read are of the same production; they are not read again (#64 F4).
         const text = await decisionContext(
           current,
           outside,
           before && facts ? facts : undefined,
-          declared,
         );
         askBytes = Buffer.byteLength(JSON.stringify(text));
         askContents = escapedBytes(
@@ -673,11 +750,28 @@ export function bookletExchangeToolV2(deps: {
             item.action !== "reconcile_work"
           )
             continue;
-          const { action: name, ...args } = item;
+          const { action: name, ...given } = item;
           const effect = effects[name];
-          early.set(
-            index,
-            await effect(
+          // The arguments are completed once, here; the transaction reuses them.
+          const filled = await fillAction(
+            name,
+            given,
+            fillStore(db, actor.uid, before, null),
+          ).then(
+            (args) => ({ args }),
+            (error) => {
+              if (error instanceof FillRefusal) return { error };
+              throw error;
+            },
+          );
+          if ("error" in filled) {
+            early.set(index, { error: filled.error, args: given });
+            continue;
+          }
+          const args = filled.args;
+          early.set(index, {
+            args,
+            ...(await effect(
               name === "retain_original"
                 ? { ...args, fence: before.fenceCounter }
                 : args,
@@ -685,8 +779,8 @@ export function bookletExchangeToolV2(deps: {
             ).then(
               (result) => ({ result }),
               (error) => ({ error }),
-            ),
-          );
+            )),
+          });
         }
       try {
         let refusedAt: {
@@ -714,8 +808,8 @@ export function bookletExchangeToolV2(deps: {
                 setting,
                 askBytes: askBytes ?? 0,
                 askContents,
-                declared,
                 began,
+                retentionFailure,
               },
               // A refused or moved attempt is timed too.
             ).finally(() =>
@@ -768,7 +862,6 @@ export function bookletExchangeToolV2(deps: {
               context,
               await setting,
               value.executionReady,
-              declared,
             ).finally(() =>
               context.phase?.("finish", performance.now() - finishing),
             );
@@ -792,7 +885,7 @@ export function bookletExchangeToolV2(deps: {
   async function transaction(
     request: ExchangeRequest,
     facts: Obj | null,
-    early: Map<number, { result?: unknown; error?: unknown }>,
+    early: Map<number, { result?: unknown; error?: unknown; args?: Obj }>,
     answer: Obj | null,
     refusedAt: { index: number; reason: string; action: string } | null,
     attempt: number,
@@ -805,10 +898,10 @@ export function bookletExchangeToolV2(deps: {
       setting: Promise<ManagerModel>;
       askBytes?: number;
       askContents?: number;
-      /** The call declared the 0.5.0 context contract. */
-      declared?: boolean;
       /** When the exchange began, for the chain's time budget. */
       began?: number;
+      /** The store refused the final picture's original before this transaction. */
+      retentionFailure?: string | null;
     } = { prior: [], setting: Promise.resolve("fast") },
   ): Promise<{ stored: Stored; production: Obj }> {
     const db = exchangeCallDb(deps.getDb());
@@ -909,7 +1002,9 @@ export function bookletExchangeToolV2(deps: {
         );
       if (facts && facts.version !== p.version) {
         if (attempt < 2) throw new ProductionMoved();
-        throw bookletConflict("The booklet kept changing during this step.");
+        throw bookletConflict(
+          "Retry the step: the booklet kept changing during it.",
+        );
       }
       const fence = p.fenceCounter;
       let state: Obj = isObj(p.checkpoint) ? structuredClone(p.checkpoint) : {};
@@ -917,6 +1012,8 @@ export function bookletExchangeToolV2(deps: {
       const outcomes: Stored["outcomes"] = [];
       let refusal: Stored["refusal"] = null;
       let reply: Partial<Stored> = { next: decides };
+      // Set by every write, so a later fill in the same decision reads what it saved.
+      let stale = false;
       const refresh = () =>
         timed("refresh", async () => {
           s.production = await bookletContext(bound, actor).owned(
@@ -924,6 +1021,7 @@ export function bookletExchangeToolV2(deps: {
             session,
             2,
           );
+          stale = false;
         });
       const effectPhases: Record<
         string,
@@ -935,6 +1033,7 @@ export function bookletExchangeToolV2(deps: {
         request_human: "ask",
       };
       const run = async (name: string, args: Obj, index: number) => {
+        stale = true;
         const phase =
           name === "begin_work"
             ? args.action === "dispatch"
@@ -1035,21 +1134,30 @@ export function bookletExchangeToolV2(deps: {
         (request.humanResponse &&
         request.decision &&
         outcomes.at(-1)?.action !== "humanResponse"
-          ? "No answer to the question is recorded, so this decision was not applied. Ask the question again or pause."
+          ? "Ask the question again or pause: no answer to it is recorded, so this decision was not applied."
           : null);
       if (unread)
         ({ state, refusal } = refuse(state, "decision", {}, null, {
           rejected: unread,
         }));
 
-      const actions = request.decision?.actions ?? [];
+      // The artifacts a service writes are indexed before it when index lacks them (P5).
+      const expanded = withAppIndexes(
+        (p.subjects ?? []) as Obj[],
+        (request.decision?.actions ?? []) as Obj[],
+      );
+      const actions = expanded.map((entry) => entry.item) as NonNullable<
+        typeof request.decision
+      >["actions"];
       const reason = request.decision?.reason ?? "";
       for (const [index, item] of actions.entries()) {
+        // The Manager's own position, which the reads before the transaction keyed.
+        const origin = expanded[index].origin;
         const { action: name, ...args } = item;
         const guardAction =
           name === "service" ? String(args.service ?? "") : name;
         const final = name === "service" && args.final === true;
-        const childArgs = name === "service" ? omit(args, ["final"]) : args;
+        let childArgs = name === "service" ? omit(args, ["final"]) : args;
         if (refusal || reply.next !== decides) {
           outcomes.push({ action: name, status: "skipped" });
           continue;
@@ -1058,7 +1166,7 @@ export function bookletExchangeToolV2(deps: {
           // S4: a specialist, question, wait or pause ends the decision; the actions before it stand.
           ({ state, refusal } = refuse(state, name, args, null, {
             rejected:
-              "A specialist, question, wait or pause must be the decision's last action.",
+              "Put the specialist, question, wait or pause last: another action follows it.",
           }));
           outcomes.push({ action: name, status: "refused" });
           continue;
@@ -1069,7 +1177,7 @@ export function bookletExchangeToolV2(deps: {
         ) {
           ({ state, refusal } = refuse(state, name, args, null, {
             rejected:
-              "service must name a specialist: " +
+              "Name a specialist in service: one of " +
               guardServices.join(", ") +
               ".",
           }));
@@ -1083,6 +1191,28 @@ export function bookletExchangeToolV2(deps: {
           }));
           outcomes.push({ action: name, status: "refused" });
           continue;
+        }
+        // The app completes what the Manager cites from the stored records (P1a).
+        // What it cannot fill is refused as the guard refuses: noted, or a pause on a repeat.
+        let unfilled: string | null = null;
+        const sent = JSON.stringify(childArgs);
+        try {
+          const prepared = origin === null ? undefined : early.get(origin);
+          if (prepared?.error instanceof FillRefusal) throw prepared.error;
+          if (!prepared && stale) await refresh();
+          childArgs =
+            prepared?.args ??
+            (await timed("fill", () =>
+              fillAction(
+                name,
+                childArgs,
+                fillStore(bound, actor.uid, s.production as Obj, c),
+              ),
+            ));
+          if (name === "service") childArgs.service = guardAction;
+        } catch (error) {
+          if (!(error instanceof FillRefusal)) throw error;
+          unfilled = error.message;
         }
         if (refusedAt?.index === index) {
           const planned = guardPending(
@@ -1106,11 +1236,18 @@ export function bookletExchangeToolV2(deps: {
         c.checkpoint = state;
         let step: GuardStep;
         try {
-          step = guardMain(c, {
-            action: guardAction,
-            request_json: JSON.stringify(childArgs),
-            reason,
-          });
+          step =
+            unfilled === null
+              ? guardMain(c, {
+                  action: guardAction,
+                  request_json: JSON.stringify(childArgs),
+                  reason,
+                })
+              : guardRefused(
+                  c,
+                  { action: guardAction, request_json: sent, reason },
+                  unfilled,
+                );
         } catch (error) {
           if (
             !(error instanceof GuardInvalid) &&
@@ -1155,7 +1292,7 @@ export function bookletExchangeToolV2(deps: {
           continue;
         }
         if (name === "retain_original" || name === "reconcile_work") {
-          const done = early.get(index)!;
+          const done = early.get(origin!)!;
           if (done.error !== undefined) {
             if (!isRefusal(done.error)) throw done.error;
             ({ state, refusal } = refuse(
@@ -1399,6 +1536,18 @@ export function bookletExchangeToolV2(deps: {
                 originalAssetId: null,
               })
             : null;
+          if (!asset && sizing.retentionFailure) {
+            // Kept nowhere: pause with the cause; Continue tries to keep it again.
+            reply = {
+              next: "pause",
+              reason:
+                "A finished picture could not be kept: " +
+                sizing.retentionFailure +
+                " Continue the booklet to try again.",
+              code: "retention_failed",
+            };
+            return;
+          }
           if (!asset) {
             // Its original is not stored yet: end this transaction and store it first.
             state = {
@@ -1568,7 +1717,7 @@ export function bookletExchangeToolV2(deps: {
           image &&
           isObj(next.prepared) &&
           s.production.imageChecks === 2 &&
-          (s.production.discardedImages ?? 0) + discarded < discardCap;
+          s.production.discardedImages + discarded < discardCap;
         const child = {
           contractVersion: 2,
           invocationId: fingerprint([
@@ -1704,7 +1853,7 @@ export function bookletExchangeToolV2(deps: {
           if (
             item.itemId === asked &&
             assessment?.assessment?.disposition === "repair" &&
-            (s.production.discardedImages ?? 0) + discarded < discardCap
+            s.production.discardedImages + discarded < discardCap
           )
             discard = true;
         }
@@ -1858,6 +2007,7 @@ export function bookletExchangeToolV2(deps: {
               .model,
             context: "",
             result: "",
+            view: "",
             carry:
               result.next === "ask"
                 ? askCarry(state, result.fence)
@@ -1888,11 +2038,10 @@ export function bookletExchangeToolV2(deps: {
           .collection("bookletProductions")
           .findOne({ _id: p._id as never, ownerId: p.ownerId })) as Obj | null;
         if (!now) return 0;
-        const { contents } = boundContents(
-          now,
-          await currentRevisions(bound, now),
-          sizing.declared,
-        );
+        const { contents } = managerView({
+          contents: boundContents(now, await currentRevisions(bound, now))
+            .contents,
+        });
         return Math.max(0, escapedBytes(contents) - (sizing.askContents ?? 0));
       }
       await receipts.insertOne({
@@ -1909,71 +2058,8 @@ export function bookletExchangeToolV2(deps: {
     });
   }
 
-  /** C7: the audience marker without its instruction; the stored brief is unchanged. */
-  function neutralBrief(brief: unknown) {
-    return isObj(brief) && brief.audience === audienceNotStated
-      ? { ...brief, audience: audienceNeutral }
-      : (brief ?? null);
-  }
-
-  /**
-   * The context text. A declared Manager's stays under `contextLimits.total` bytes (before
-   * escaping): over it, the excerpts are cut to 256 bytes, then dropped, then an unsaved
-   * `latest.result` is named instead of sent (it stays readable with read_document). The
-   * facts the guard needs (usage, state, fences, brief, configuration, indexes) are never
-   * trimmed, so a context still over the cap after every step carries `contextOverCap`.
-   */
-  function contextText(facts: Obj, documents: Obj, declared: boolean) {
-    const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-    let context: Obj = { ...facts, ...documents };
-    if (!declared || size(context) <= contextLimits.total)
-      return JSON.stringify(context);
-    const trimmed: string[] = [];
-    const contents = documents.contents as Obj;
-    const map = (change: (entry: Obj) => Obj) =>
-      Object.fromEntries(
-        Object.entries(contents).map(([key, entry]) => [
-          key,
-          change(entry as Obj),
-        ]),
-      );
-    // Each step keeps the ones before it.
-    const again = (next: Obj, note: string) => {
-      trimmed.push(note);
-      context = { ...context, ...next, contextTrimmed: trimmed };
-    };
-    again(
-      {
-        contents: map((entry) => ({
-          ...entry,
-          excerpt: excerptOf(
-            String(entry.excerpt ?? ""),
-            contextLimits.cutExcerpt,
-          ),
-        })),
-      },
-      "excerpts-cut",
-    );
-    if (size(context) > contextLimits.total)
-      again(
-        {
-          contents: map((entry) =>
-            Object.fromEntries(
-              Object.entries(entry).filter(([key]) => key !== "excerpt"),
-            ),
-          ),
-        },
-        "excerpts-dropped",
-      );
-    const latest = documents.latest as Obj | null;
-    if (size(context) > contextLimits.total && latest && latest.result)
-      again(
-        { latest: { ...latest, result: null, resultOmitted: true } },
-        "latest-result-omitted",
-      );
-    // The facts alone can pass the cap; say so rather than trim what the guard needs.
-    if (size(context) > contextLimits.total) context.contextOverCap = true;
-    return JSON.stringify(context);
+  function contextText(facts: Obj, documents: Obj) {
+    return managerContext({ ...facts, ...documents });
   }
 
   /** The context a decision reads: the shared facts and the production's documents. */
@@ -1981,7 +2067,6 @@ export function bookletExchangeToolV2(deps: {
     production: Obj,
     outside: (production: Obj) => Scope,
     known?: Obj,
-    declared = false,
   ) {
     const [facts, documents] = await Promise.all([
       known ??
@@ -1989,9 +2074,9 @@ export function bookletExchangeToolV2(deps: {
           { aiModeProtocol: 1 },
           outside(production),
         ) as Promise<Obj>),
-      documentFacts(outside(production).db, production, declared),
+      documentFacts(outside(production).db, production),
     ]);
-    return contextText(facts, documents, declared);
+    return contextText(facts, documents);
   }
 
   /** After the commit: the context for a decision and the next child's originals. */
@@ -2002,7 +2087,6 @@ export function bookletExchangeToolV2(deps: {
     context: ToolContext,
     setting: ManagerModel,
     executionReady: string | undefined,
-    declared = false,
   ) {
     const model = managerModel(setting, stored.refusal !== null);
     const decide = stored.next === decides;
@@ -2013,18 +2097,14 @@ export function bookletExchangeToolV2(deps: {
       context: "",
       carry: "",
       result: "",
+      view: "",
     };
     let attached: { data: Uint8Array; mimeType: string }[] = [];
     // A decision reads the context, and so does the decision after a question's answer.
     if (reply.next === "ask")
       reply = {
         ...reply,
-        context: await decisionContext(
-          production,
-          outside,
-          undefined,
-          declared,
-        ),
+        context: await decisionContext(production, outside, undefined),
       };
     if (decide) {
       const [facts, documents] = await Promise.all([
@@ -2032,7 +2112,7 @@ export function bookletExchangeToolV2(deps: {
           { aiModeProtocol: 1 },
           outside(production),
         ) as Promise<Obj>,
-        documentFacts(outside(production).db, production, declared),
+        documentFacts(outside(production).db, production),
       ]);
       // The facts node's gate: reason only while activation, usage, cancellation and the lease allow it.
       // Package 0.4.0 passes its execution_ready variable; a direct call without it is not gated by it.
@@ -2071,7 +2151,7 @@ export function bookletExchangeToolV2(deps: {
       else
         reply = {
           ...reply,
-          context: contextText(facts, documents, declared),
+          context: contextText(facts, documents),
         };
     }
     // What the next exchange is sent, after the branch the reply names; nothing when the loop ends.
@@ -2087,6 +2167,8 @@ export function bookletExchangeToolV2(deps: {
         lastAction: "complete",
         checkpointVersion: production.checkpointVersion,
       });
+    if (reply.next === "pause" || reply.next === "finish")
+      reply.view = creatorView(reply.result);
     else if (reply.next.startsWith("child:"))
       reply.carry = childCarry(reply.request, fence);
     else if (reply.next === "ask") reply.carry = askCarry(checkpoint, fence);
@@ -2117,7 +2199,7 @@ export function bookletExchangeToolV2(deps: {
             original.asset.bytes !== ref.bytes
           )
             throw bookletConflict(
-              "Source must match its exact retained original identity.",
+              "Retain the original again: its stored identity differs from the request's.",
             );
           attached.push({
             data: original.bytes,
@@ -2167,47 +2249,46 @@ export function bookletExchangeToolV2(deps: {
               documentVersion: 2,
               _id: { $in: current.map((a) => a.currentRevisionId) as never[] },
             },
-            { projection: { _id: 1, content: 1 } },
+            { projection: { _id: 1, content: 1, "provenance.operationId": 1 } },
           )
           .toArray()
       : [];
-    return new Map(rows.map((row) => [String(row._id), row.content]));
+    const byId = new Map(rows.map((row) => [String(row._id), row.content]));
+    // The work each current revision was saved from: its proposal need not be sent again.
+    return Object.assign(byId, {
+      origins: new Set(
+        rows.map((row) => String(row.provenance?.operationId ?? "")),
+      ),
+    });
   }
   /** Contents up to `documentBytes.contents`, in artifact order; the rest are named. */
-  function boundContents(
-    production: Obj,
-    byId: Map<string, unknown>,
-    excerpts = false,
-  ) {
+  function boundContents(production: Obj, byId: Map<string, unknown>) {
     const contents: Obj = {};
     const omitted: string[] = [];
     let bytes = 0;
     for (const artifact of currentArtifacts(production)) {
       const content = byId.get(String(artifact.currentRevisionId));
       if (content === undefined) continue;
-      if (excerpts) {
-        // C1: kind, revision, size and the start; the full text is read_document's.
-        const text = JSON.stringify(content);
-        contents[String(artifact.id)] = {
-          kind: artifact.kind,
-          revisionId: artifact.currentRevisionId,
-          bytes: Buffer.byteLength(text),
-          excerpt: excerptOf(text, contextLimits.excerpt),
-        };
-        continue;
-      }
-      const size = Buffer.byteLength(JSON.stringify(content));
+      // C1: kind, revision, size and the start; the app fills what the excerpt hides.
+      const text = JSON.stringify(content);
+      const entry = {
+        kind: artifact.kind,
+        revisionId: artifact.currentRevisionId,
+        bytes: Buffer.byteLength(text),
+        excerpt: excerptOf(text, contextLimits.excerpt),
+      };
+      const size = Buffer.byteLength(JSON.stringify(entry));
       if (bytes + size > documentBytes.contents)
         omitted.push(String(artifact.id));
       else {
         bytes += size;
-        contents[String(artifact.id)] = content;
+        contents[String(artifact.id)] = entry;
       }
     }
     return { contents, omitted };
   }
 
-  async function documentFacts(db: Db, production: Obj, declared = false) {
+  async function documentFacts(db: Db, production: Obj) {
     const artifacts = (
       Array.isArray(production.subjects) ? production.subjects : []
     ).flatMap(
@@ -2245,6 +2326,8 @@ export function bookletExchangeToolV2(deps: {
               ? { ...owner, callId: work }
               : {
                   ...owner,
+                  // The Manager's own reasoning rows are never the work it was saving.
+                  service: { $ne: "manager" },
                   status: "succeeded",
                   resultPayload: { $exists: true },
                 },
@@ -2284,19 +2367,10 @@ export function bookletExchangeToolV2(deps: {
             },
           ),
     ]);
-    const { contents, omitted } = boundContents(production, byId, declared);
-    // C1: a proposal already saved as a revision is not sent again; its status and reference stay.
-    const saved =
-      declared && latest
-        ? Boolean(
-            await db
-              .collection("bookletRevisions")
-              .findOne(
-                { ...owner, "provenance.operationId": latest.callId },
-                { projection: { _id: 1 } },
-              ),
-          )
-        : false;
+    const { contents, omitted } = boundContents(production, byId);
+    // C1: a proposal already saved as a current revision is not sent again; its status and
+    // reference stay.
+    const saved = !!latest && byId.origins.has(String(latest.callId));
     const result = saved
       ? {
           callId: latest!.callId,
@@ -2325,18 +2399,19 @@ export function bookletExchangeToolV2(deps: {
               resultOmitted: true,
             }
           : null;
+    // After a refusal, the newest finished work stands in for the one being saved (P1b).
+    const latestView =
+      result && afterRefusal ? { ...result, standIn: true } : result;
     return {
       production: {
-        brief: declared
-          ? neutralBrief(production.brief)
-          : (production.brief ?? null),
+        brief: production.brief ?? null,
         creativeConfig: production.creativeConfigSnapshot ?? null,
         sourceProductionId: sourceId,
         ...(source ? { sourceSubjects: source.subjects ?? [] } : {}),
       },
       contents,
       contentsOmitted: omitted,
-      latest: result,
+      latest: latestView,
       imageSettings:
         (
           picture?.requestPayload as
@@ -2352,7 +2427,8 @@ export function bookletExchangeToolV2(deps: {
     production: Obj,
     callId: string,
     outside: (production: Obj) => Scope,
-  ): Promise<boolean> {
+  ): Promise<{ retained: boolean; failure: string | null }> {
+    const none = { retained: false, failure: null };
     const pending = isObj(production.checkpoint)
       ? production.checkpoint.pending
       : null;
@@ -2362,7 +2438,7 @@ export function bookletExchangeToolV2(deps: {
       pending.action !== "image-executor" ||
       pending.final !== true
     )
-      return false;
+      return none;
     const row = await db
       .collection<WorkV2>("bookletWork")
       .findOne({ ownerId: actor.uid, productionId: production._id, callId });
@@ -2371,7 +2447,7 @@ export function bookletExchangeToolV2(deps: {
       row.operation !== "generate" ||
       !["succeeded", "partial"].includes(row.status)
     )
-      return false;
+      return none;
     const output = z
       .object({
         items: z
@@ -2380,15 +2456,27 @@ export function bookletExchangeToolV2(deps: {
       })
       .safeParse(row.resultPayload);
     const first = output.success ? output.data.items[0].outputs[0] : undefined;
-    if (!first) return false;
-    // A failure leaves the original missing; the chain then stops and the Manager decides.
+    if (!first) return none;
+    // A transient failure leaves the original missing, and the chain tries once more. The
+    // store's refusal (a picture in another size or format than requested) is kept: the step
+    // pauses with that cause rather than send the Manager to pay for another (P1a).
+    let failure: string | null = null;
     await effects
       .retain_original(
         { callId, outputKey: first.outputKey, fence: production.fenceCounter },
         { ...outside(production), retainOnly: true },
       )
-      .catch(() => undefined);
-    return true;
+      .catch((error) => {
+        // Only the store's refusal of the picture itself (its frames, size or format);
+        // a failed download or a stale fence is retried.
+        if (
+          error instanceof AppError &&
+          error.code === "BOOKLET_CONFLICT" &&
+          pictureRefusals.some((opening) => error.message.startsWith(opening))
+        )
+          failure = refusalReason(error, {});
+      });
+    return { retained: true, failure };
   }
 
   /**
@@ -2455,6 +2543,194 @@ export function bookletExchangeToolV2(deps: {
       context.phase?.("resultWait", performance.now() - started);
     return waited;
   }
+}
+
+/**
+ * The context text: the Manager's view of the facts and documents (manager-view-v2.ts),
+ * under `contextLimits.total` bytes (before
+ * escaping): over it, the excerpts are cut to 256 bytes, then dropped, then an unsaved
+ * `latest.result` is named instead of sent. The
+ * facts the guard needs (usage, state, fences, brief, configuration, indexes) are never
+ * trimmed, so a context still over the cap after every step carries `contextOverCap`.
+ */
+export function managerContext(input: Obj) {
+  const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+  let context: Obj = managerView(input);
+  if (size(context) <= contextLimits.total) return JSON.stringify(context);
+  const trimmed: string[] = [];
+  const contents = context.contents as Obj;
+  const map = (change: (entry: Obj) => Obj) =>
+    Object.fromEntries(
+      Object.entries(contents).map(([key, entry]) => [
+        key,
+        change(entry as Obj),
+      ]),
+    );
+  // Each step keeps the ones before it.
+  const again = (next: Obj, note: string) => {
+    trimmed.push(note);
+    context = { ...context, ...next, contextTrimmed: trimmed };
+  };
+  again(
+    {
+      contents: map((entry) => ({
+        ...entry,
+        excerpt: excerptOf(
+          String(entry.excerpt ?? ""),
+          contextLimits.cutExcerpt,
+        ),
+      })),
+    },
+    "excerpts-cut",
+  );
+  if (size(context) > contextLimits.total)
+    again(
+      {
+        contents: map((entry) =>
+          Object.fromEntries(
+            Object.entries(entry).filter(([key]) => key !== "excerpt"),
+          ),
+        ),
+      },
+      "excerpts-dropped",
+    );
+  const latest = context.latest as Obj | null;
+  if (size(context) > contextLimits.total && latest && latest.result)
+    again(
+      { latest: { ...latest, result: null, resultOmitted: true } },
+      "latest-result-omitted",
+    );
+  // The facts alone can pass the cap; say so rather than trim what the guard needs.
+  if (size(context) > contextLimits.total) context.contextOverCap = true;
+  return JSON.stringify(context);
+}
+
+/** The stored records the fills read, through `db` (the transaction's, inside one). */
+function fillStore(
+  db: Db,
+  ownerId: string,
+  production: Obj,
+  facts: Obj | null,
+): FillStore {
+  const owner = {
+    ownerId,
+    productionId: production._id,
+    documentVersion: 2 as const,
+  };
+  // The assessments holding some findings, read once for the findings and what they reviewed.
+  const holding = new Map<string, Promise<AssessmentV2[]>>();
+  const assessmentsWith = (ids: string[]) => {
+    const key = JSON.stringify([...ids].sort());
+    let rows = holding.get(key);
+    if (!rows) {
+      rows = db
+        .collection<AssessmentV2>("bookletAssessments")
+        .find(
+          {
+            ownerId,
+            productionId: production._id,
+            "assessment.findings": {
+              $elemMatch: { id: { $in: ids }, classification: "confirmed" },
+            },
+          },
+          {
+            projection: {
+              "assessment.findings": 1,
+              "assessment.sources": 1,
+              "assessment.coverage.targetIds": 1,
+              "assessment.targetHash": 1,
+            },
+            sort: { createdAt: -1 },
+          },
+        )
+        .toArray();
+      holding.set(key, rows);
+    }
+    return rows;
+  };
+  return {
+    production,
+    facts,
+    revisions: async (ids) =>
+      (
+        await readImmutables<Obj & { _id: string; ownerId: string }>(
+          db,
+          "bookletRevisions",
+          ownerId,
+          ids,
+        )
+      ).filter((row) => row.productionId === production._id) as never,
+    revisionsWithHash: async (artifactId, contentHash) =>
+      (
+        await db
+          .collection("bookletRevisions")
+          .find(
+            { ...owner, artifactId, contentHash },
+            { projection: { _id: 1 }, limit: 2 },
+          )
+          .toArray()
+      ).map((row) => String(row._id)),
+    work: (callId) =>
+      db.collection<WorkV2>("bookletWork").findOne(
+        { ...owner, callId },
+        {
+          projection: {
+            callId: 1,
+            service: 1,
+            operation: 1,
+            status: 1,
+            targetIds: 1,
+            sources: 1,
+            evidenceIds: 1,
+            resultPayload: 1,
+          },
+        },
+      ) as never,
+    ownerId,
+    asset: async (assetId) => {
+      const row = await db.collection("bookletAssets").findOne(
+        {
+          _id: assetId as never,
+          ownerId,
+          productionId: production._id,
+          state: "ready",
+          originalAssetId: null,
+        },
+        { projection: { _id: 1, sha256: 1 } },
+      );
+      return row
+        ? { assetId: String(row._id), sha256: String(row.sha256) }
+        : null;
+    },
+    findings: async (ids) => {
+      const found: Obj[] = [];
+      for (const row of await assessmentsWith(ids))
+        for (const finding of row.assessment.findings)
+          if (
+            ids.includes(finding.id) &&
+            finding.classification === "confirmed" &&
+            !found.some((f) => f.id === finding.id)
+          )
+            found.push(finding);
+      return found;
+    },
+    // Newest review first. A correction review's sources hold its baseline too: what it
+    // reviewed is the source with its target hash.
+    reviewed: async (ids) =>
+      (await assessmentsWith(ids)).flatMap((row) => {
+        const targets = row.assessment.sources.filter((source) =>
+          (row.assessment.coverage?.targetIds ?? []).includes(
+            source.artifactId,
+          ),
+        );
+        const exact = targets.filter(
+          (source) => source.contentHash === row.assessment.targetHash,
+        );
+        return (exact.length ? exact : targets).map(
+          ({ artifactId, revisionId }) => ({ artifactId, revisionId }),
+        );
+      }),
+  };
 }
 
 /**

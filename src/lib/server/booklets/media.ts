@@ -32,6 +32,13 @@ const readCaches = new WeakMap<
   Map<string, { bytes: Buffer; expiresAt: number }>
 >();
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
+/** The openings of the store's refusals of a picture itself (frames, size or format). */
+export const pictureRefusals = [
+  "Use a complete single-frame",
+  "Keep the exact prepared",
+  "Request a supported picture",
+] as const;
+
 export type BookletAsset = {
   _id: string;
   documentVersion: 1;
@@ -94,7 +101,9 @@ export function bookletMedia(
 ) {
   const c = bookletContext(db, actor);
   const ownedProduction = (productionId: string, session?: ClientSession) =>
-    options.documentVersion === 2 ? c.owned(productionId, session, 2) : c.owned(productionId, session);
+    options.documentVersion === 2
+      ? c.owned(productionId, session, 2)
+      : c.owned(productionId, session);
   const records = db.collection<BookletAsset>("bookletAssets");
   const chunks = db.collection<Chunk>("bookletAssetBytes");
   const maxBytes = options.maxBytes ?? 64 * 1024 * 1024;
@@ -120,7 +129,7 @@ export function bookletMedia(
       { _id: assetId, ownerId: actor.uid, state: "ready" },
       { session: s },
     );
-    if (!row) throw bookletMissing();
+    if (!row) throw bookletMissing("asset", assetId);
     if (row.productionId !== productionId) {
       const original = row.originalAssetId
         ? await records.findOne(
@@ -158,7 +167,9 @@ export function bookletMedia(
     if (row.storage.kind === "object") {
       const backend = store();
       if (!backend || backend.id !== row.storage.object.storeId)
-        throw bookletConflict("Original storage configuration is unavailable.");
+        throw bookletConflict(
+          "Pause: original storage configuration is unavailable.",
+        );
       bytes = await backend.get(row.storage.object, {
         bytes: row.bytes,
         digest: row.sha256,
@@ -170,7 +181,7 @@ export function bookletMedia(
         .limit(Math.ceil(row.bytes / PART) + 1)
         .toArray();
       if (parts.length !== Math.ceil(row.bytes / PART))
-        throw bookletConflict("Original image is incomplete.");
+        throw bookletConflict("Retry later: the original image is incomplete.");
       bytes = Buffer.concat(
         parts.map((part, i) => {
           const b = Buffer.from(part.bytes.buffer);
@@ -179,14 +190,16 @@ export function bookletMedia(
             b.length !== Math.min(PART, row.bytes - i * PART) ||
             digest(b) !== part.sha256
           )
-            throw bookletConflict("Original image part failed verification.");
+            throw bookletConflict(
+              "Retry later: an original image part failed verification.",
+            );
           return b;
         }),
       );
     }
     if (bytes.length !== row.bytes || digest(bytes) !== row.sha256)
       throw bookletConflict(
-        "Original image hash differs from retained receipt.",
+        "Retry later: the original image hash differs from the retained receipt.",
       );
     // Recheck deletion/access after storage IO.
     await c.transaction((s) => owned(productionId, assetId, s));
@@ -245,7 +258,10 @@ export function bookletMedia(
       (meta.pages ?? 1) !== 1 ||
       `image/${meta.format}` !== input.mime
     )
-      throw bookletConflict("Unsupported image format or dimensions.");
+      throw bookletConflict(
+        `Request a supported picture: the provider returned ${String(meta.format ?? "an unknown format")} ${meta.width ?? "?"}x${meta.height ?? "?"}` +
+          `${(meta.pages ?? 1) !== 1 ? ` with ${meta.pages} frames` : ""}, not ${input.mime}.`,
+      );
     // Decode for validation, but persist the original buffer, including metadata.
     await image.clone().raw().toBuffer();
     const assetId = fingerprint([
@@ -267,34 +283,96 @@ export function bookletMedia(
       if (prior) {
         if (prior.inputHash !== inputHash)
           throw bookletConflict(
-            "Asset key was reused with different bytes or metadata.",
+            "Use a new asset key for different bytes or metadata: this key held other content.",
           );
         return prior;
       }
       let operation: Pick<Generation, "_id" | "sources">;
       if (options.documentVersion === 2) {
-        const work = await db.collection<WorkV2>("bookletWork").findOne({
-          ownerId: actor.uid, productionId, callId: input.operationId, service: "image-executor",
-          operation: "generate", category: "paidImage", status: { $in: ["succeeded", "partial"] },
-        }, { session: s });
-        const result = z.object({ items: z.array(z.object({ outputs: z.array(z.object({ outputKey: id })) })).length(1) })
+        const work = await db.collection<WorkV2>("bookletWork").findOne(
+          {
+            ownerId: actor.uid,
+            productionId,
+            callId: input.operationId,
+            service: "image-executor",
+            operation: "generate",
+            category: "paidImage",
+            status: { $in: ["succeeded", "partial"] },
+          },
+          { session: s },
+        );
+        const result = z
+          .object({
+            items: z
+              .array(
+                z.object({ outputs: z.array(z.object({ outputKey: id })) }),
+              )
+              .length(1),
+          })
           .safeParse(work?.resultPayload);
-        const request = z.object({ items: z.array(z.object({ input: z.object({ prepared: z.object({
-          settings: z.object({ count: z.number().int().min(1).max(10), format: z.enum(["png", "jpeg", "webp"]),
-            canvas: z.object({ width: z.number().int().positive(), height: z.number().int().positive() }),
-          }),
-        }) }) })).length(1) }).safeParse(work?.requestPayload);
-        if (!work || !(await hasTrustedResult(db, work, s)) || !result.success || !request.success ||
-          result.data.items[0].outputs.length > request.data.items[0].input.prepared.settings.count ||
-          (!originalAssetId && result.data.items[0].outputs.filter((output) => output.outputKey === input.outputKey).length !== 1))
-          throw bookletConflict("An observed image output is required for original retention.");
+        const request = z
+          .object({
+            items: z
+              .array(
+                z.object({
+                  input: z.object({
+                    prepared: z.object({
+                      settings: z.object({
+                        count: z.number().int().min(1).max(10),
+                        format: z.enum(["png", "jpeg", "webp"]),
+                        canvas: z.object({
+                          width: z.number().int().positive(),
+                          height: z.number().int().positive(),
+                        }),
+                      }),
+                    }),
+                  }),
+                }),
+              )
+              .length(1),
+          })
+          .safeParse(work?.requestPayload);
+        if (
+          !work ||
+          !(await hasTrustedResult(db, work, s)) ||
+          !result.success ||
+          !request.success ||
+          result.data.items[0].outputs.length >
+            request.data.items[0].input.prepared.settings.count ||
+          (!originalAssetId &&
+            result.data.items[0].outputs.filter(
+              (output) => output.outputKey === input.outputKey,
+            ).length !== 1)
+        )
+          throw bookletConflict(
+            "Wait for an observed image output: original retention requires one.",
+          );
         const canvas = request.data.items[0].input.prepared.settings.canvas;
-        if (!originalAssetId && (meta.width !== canvas.width || meta.height !== canvas.height))
-          throw bookletConflict("Original dimensions differ from the exact prepared request; do not resize.");
-        if (!originalAssetId && input.mime !== `image/${request.data.items[0].input.prepared.settings.format}`)
-          throw bookletConflict("Original format differs from the exact prepared request.");
-        operation = { _id: work.callId, sources: work.sources.map(({ artifactId, revisionId, contentHash }) =>
-          ({ artifactId, revisionId, sha256: contentHash })) };
+        if (
+          !originalAssetId &&
+          (meta.width !== canvas.width || meta.height !== canvas.height)
+        )
+          throw bookletConflict(
+            "Keep the exact prepared dimensions without resizing: the original's differ from the prepared request.",
+          );
+        if (
+          !originalAssetId &&
+          input.mime !==
+            `image/${request.data.items[0].input.prepared.settings.format}`
+        )
+          throw bookletConflict(
+            "Keep the exact prepared format: the original's format differs from the prepared request.",
+          );
+        operation = {
+          _id: work.callId,
+          sources: work.sources.map(
+            ({ artifactId, revisionId, contentHash }) => ({
+              artifactId,
+              revisionId,
+              sha256: contentHash,
+            }),
+          ),
+        };
       } else {
         if (!originalAssetId) await c.entitled(p, s);
         const generation = await db
@@ -308,7 +386,9 @@ export function bookletMedia(
           (!originalAssetId &&
             !["authorized", "unknown"].includes(generation.state))
         )
-          throw bookletConflict("An authorized generation receipt is required.");
+          throw bookletConflict(
+            "Pause: an authorized generation receipt is required.",
+          );
         operation = generation;
       }
       if (
@@ -324,13 +404,13 @@ export function bookletMedia(
         ))
       )
         throw bookletConflict(
-          "Generation already has a retained original; reuse its receipt.",
+          "Use the retained receipt: the generation already has a retained original.",
         );
       if (originalAssetId) {
         const original = await owned(productionId, originalAssetId, s);
         if (original.operationId !== operation._id || original.originalAssetId)
           throw bookletConflict(
-            "Derivative must identify the generation's original.",
+            "Cite the generation's original: the derivative does not identify it.",
           );
       }
       const row: BookletAsset = {
@@ -365,7 +445,7 @@ export function bookletMedia(
     if (receipt.state === "ready") return view(receipt);
     if (receipt.storage.kind === "object") {
       if (!backend || backend.id !== receipt.storage.object.storeId)
-        throw bookletConflict("Retained storage configuration changed.");
+        throw bookletConflict("Pause: retained storage configuration changed.");
       // Same immutable key and same verified bytes make uncertain writes retryable.
       await backend.put(
         receipt.storage.object.key,
@@ -430,13 +510,15 @@ export function bookletMedia(
         (offset > 0 && !expectedHash)
       )
         throw bookletConflict(
-          "Document changed or offset is invalid; restart the read.",
+          "Restart the read: the document changed or the offset is invalid.",
         );
       if (
         row.storage.kind === "object" &&
         store()?.id !== row.storage.object.storeId
       )
-        throw bookletConflict("Original storage configuration is unavailable.");
+        throw bookletConflict(
+          "Pause: original storage configuration is unavailable.",
+        );
       let cache = readCaches.get(db.client);
       if (!cache) {
         cache = new Map();
@@ -460,7 +542,9 @@ export function bookletMedia(
           verified.asset.sha256 !== row.sha256 ||
           verified.asset.bytes !== row.bytes
         )
-          throw bookletConflict("Original changed during read.");
+          throw bookletConflict(
+            "Restart the read: the original changed during it.",
+          );
         entry = { bytes: Buffer.from(verified.bytes), expiresAt: 0 };
       }
       cache.delete(key);
@@ -498,7 +582,7 @@ export function bookletMedia(
           revision.assets.length !== 1
         )
           throw bookletConflict(
-            "Visual review requires one original image revision.",
+            "Select one original image revision: a visual review requires it.",
           );
         if (
           c.artifact(p, revision.artifactId).artifact.currentRevisionId !==
@@ -512,7 +596,9 @@ export function bookletMedia(
         original.asset.sha256 !== revision.assets[0].sha256 ||
         original.asset.originalAssetId
       )
-        throw bookletConflict("Reviewer target is not the original.");
+        throw bookletConflict(
+          "Cite the original as the reviewer target: this is not it.",
+        );
       const sources = await c.transaction(async (s) => {
         const p = await c.owned(productionId, s);
         const values = [];
@@ -539,7 +625,9 @@ export function bookletMedia(
               (artifact.acceptedRevisionId !== row._id ||
                 artifact.currentRevisionId !== row._id))
           )
-            throw bookletConflict("Reviewer sources are no longer approved.");
+            throw bookletConflict(
+              "Read the context again: the reviewer sources are no longer approved.",
+            );
           values.push({
             identity: source,
             content: row.content,
@@ -558,7 +646,7 @@ export function bookletMedia(
           bytes += row.bytes;
           if (bytes > maxBytes)
             throw bookletConflict(
-              "Reviewer image inputs exceed the bounded transfer limit.",
+              "Reduce the reviewer image inputs: they exceed the bounded transfer limit.",
             );
           const image = await read(productionId, identity.assetId);
           if (
@@ -566,7 +654,7 @@ export function bookletMedia(
             image.asset.originalAssetId
           )
             throw bookletConflict(
-              "Reviewer source is not the approved original.",
+              "Cite the approved original as the reviewer source: this is not it.",
             );
           referenceImages.push({
             revisionId: source.identity.revisionId,
@@ -588,7 +676,9 @@ export function bookletMedia(
       z.number().int().min(64).max(2048).parse(width);
       const original = await read(productionId, assetId);
       if (original.asset.originalAssetId)
-        throw bookletConflict("A derivative cannot be used as an original.");
+        throw bookletConflict(
+          "Cite the original, not a derivative: a derivative cannot be used as an original.",
+        );
       const row = await c.transaction((s) => owned(productionId, assetId, s));
       const bytes = await sharp(original.bytes)
         .rotate()
@@ -637,7 +727,9 @@ export function bookletMedia(
             entry.acceptedRevisionId !== row._id ||
             entry.currentRevisionId !== row._id
           )
-            throw bookletConflict("Reference approval changed.");
+            throw bookletConflict(
+              "Read the context again: the reference approval changed.",
+            );
           for (const asset of row.assets) {
             const retained = await owned(productionId, asset.assetId, s);
             if (
@@ -646,12 +738,12 @@ export function bookletMedia(
               !retained.attachments.includes(row._id)
             )
               throw bookletConflict(
-                "Approved original reference is unavailable.",
+                "Pause: the approved original reference is unavailable.",
               );
             totalBytes += retained.bytes;
             if (totalBytes > maxBytes)
               throw bookletConflict(
-                "Reference images exceed the bounded transfer limit.",
+                "Reduce the reference images: they exceed the bounded transfer limit.",
               );
             result.push({
               revisionId: row._id,

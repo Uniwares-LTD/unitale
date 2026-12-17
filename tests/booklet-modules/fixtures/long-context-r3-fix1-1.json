@@ -1,0 +1,1327 @@
+{
+  "productionId": "812dfff8334e5bca8e32f5b9a0288560986cf40d2dc344ddc7711faa4ab61794",
+  "version": 113,
+  "state": "in-progress",
+  "checkpointVersion": 17,
+  "checkpoint": {
+    "lastAction": "begin_work",
+    "lastResult": {
+      "refused": true,
+      "action": "begin_work",
+      "requestHash": "7f130dbc13d2fd09bb4f671d33bb3f15b6c84d4f1a94b0d421ce1d2bf2ccfe59",
+      "requestKeys": ["action", "childRequest", "fence", "targets"],
+      "note": "The app refused this begin_work request: A registration target is not in the production index. Index that artifact first, then send the work. Correct exactly that and send the request again, or pause. Do not repeat it unchanged."
+    },
+    "pending": null,
+    "journal": [
+      {
+        "action": "quality-reviewer",
+        "outcome": "ok",
+        "ref": "23a9d377aa2c1ccc2a4a021d0d8ccdb761d7a18cb09465242396e51cb654bca6"
+      },
+      {
+        "action": "record_assessment",
+        "outcome": "ok",
+        "ref": "23a9d377aa2c1ccc2a4a021d0d8ccdb761d7a18cb09465242396e51cb654bca6"
+      },
+      {
+        "action": "record_acceptance",
+        "outcome": "ok",
+        "ref": "add5588e-5bfd-4fda-947e-2cfc4cc4f7cd"
+      },
+      {
+        "action": "begin_work",
+        "outcome": "ok",
+        "ref": "e197de1687f36ec3ea0c6c7af577016548868558d18fafc36c4e4acfbed209e3"
+      },
+      {
+        "action": "quality-reviewer",
+        "outcome": "ok",
+        "ref": "e197de1687f36ec3ea0c6c7af577016548868558d18fafc36c4e4acfbed209e3"
+      },
+      {
+        "action": "record_assessment",
+        "outcome": "ok",
+        "ref": "e197de1687f36ec3ea0c6c7af577016548868558d18fafc36c4e4acfbed209e3"
+      },
+      {
+        "action": "record_acceptance",
+        "outcome": "ok",
+        "ref": "bb1a4036-eb39-4b64-a4d0-ac5c3dc966e3"
+      },
+      {
+        "action": "begin_work",
+        "outcome": "ok",
+        "ref": "63fd39d1589b51ed0fea7f3d4113ba773a7f8db09f1c916e1116043e4ae5fa76"
+      },
+      {
+        "action": "quality-reviewer",
+        "outcome": "ok",
+        "ref": "63fd39d1589b51ed0fea7f3d4113ba773a7f8db09f1c916e1116043e4ae5fa76"
+      },
+      {
+        "action": "record_assessment",
+        "outcome": "ok",
+        "ref": "63fd39d1589b51ed0fea7f3d4113ba773a7f8db09f1c916e1116043e4ae5fa76"
+      },
+      {
+        "action": "record_acceptance",
+        "outcome": "ok",
+        "ref": "89968da9-5c20-4b0a-8521-41e7961cea84"
+      },
+      {
+        "action": "begin_work",
+        "outcome": "refused",
+        "ref": "forest-style-sample-prepare-call-1",
+        "note": "The app refused this begin_work request: A registration target is not in the production index. Index that artifact first, then send the work. Correct exactly th"
+      }
+    ],
+    "idle": 1,
+    "humanInteraction": {
+      "requestId": "b4072891-2113-47bf-b8e6-10fe07cb5e9c",
+      "part": {
+        "type": "question",
+        "id": "audience",
+        "kind": "text",
+        "prompt": "What age group or readers should the story be written for?",
+        "options": [],
+        "freeText": true
+      },
+      "response": {
+        "version": 1,
+        "kind": "answer",
+        "choices": [],
+        "text": "Whatever you think is best, please go ahead."
+      }
+    },
+    "refusals": [
+      {
+        "action": "begin_work",
+        "requestHash": "7f130dbc13d2fd09bb4f671d33bb3f15b6c84d4f1a94b0d421ce1d2bf2ccfe59",
+        "count": 1,
+        "note": "The app refused this begin_work request: A registration target is not in the production index. Index that artifact first, then send the work. Correct exactly that and send the request again, or pause. Do not repeat it unchanged."
+      }
+    ]
+  },
+  "checkpointDocument": {
+    "kind": "checkpoint",
+    "id": "812dfff8334e5bca8e32f5b9a0288560986cf40d2dc344ddc7711faa4ab61794"
+  },
+  "productionDocument": {
+    "kind": "production",
+    "id": "812dfff8334e5bca8e32f5b9a0288560986cf40d2dc344ddc7711faa4ab61794"
+  },
+  "workHistoryDocument": {
+    "kind": "work_history",
+    "id": "812dfff8334e5bca8e32f5b9a0288560986cf40d2dc344ddc7711faa4ab61794"
+  },
+  "assessmentHistoryDocument": {
+    "kind": "assessment_history",
+    "id": "812dfff8334e5bca8e32f5b9a0288560986cf40d2dc344ddc7711faa4ab61794"
+  },
+  "acceptanceHistoryDocument": {
+    "kind": "acceptance_history",
+    "id": "812dfff8334e5bca8e32f5b9a0288560986cf40d2dc344ddc7711faa4ab61794"
+  },
+  "humanHistoryDocument": {
+    "kind": "human_history",
+    "id": "812dfff8334e5bca8e32f5b9a0288560986cf40d2dc344ddc7711faa4ab61794"
+  },
+  "executionHistoryDocument": {
+    "kind": "execution_history",
+    "id": "812dfff8334e5bca8e32f5b9a0288560986cf40d2dc344ddc7711faa4ab61794"
+  },
+  "productionHistoryDocument": {
+    "kind": "production_history",
+    "id": "3410f672b6fe87c133a4fadb3337ed56ed10430eb7be216854ac2eb92de2fe67"
+  },
+  "fence": 17,
+  "leaseHeld": false,
+  "cancelled": false,
+  "policyBinding": "da094174f15a2ac35686c2b56a5953703c01bd345c25f1f5a22d2789be3dbdbc",
+  "reviewerBinding": "2d177c73-a7c3-4c6a-9f1d-12eaa45c0e27",
+  "suiteBinding": "d5134899fb2323907a4eab7da1bceb3f79b8e6af06f7f4c3033e8e86a7ecdeb2",
+  "retryPolicy": { "paidLlm": 1, "paidImage": 0, "nonPaid": 2 },
+  "stageLocks": { "story": null, "style": null, "references": null },
+  "sources": [
+    {
+      "artifactId": "book-style",
+      "revisionId": "1e9ae905-a6bb-4394-b1df-790099e37459",
+      "contentHash": "498701af4771cb25ea8a2628e28bea9601d90854b3388b0419729d575b45a285"
+    },
+    {
+      "artifactId": "book-layout",
+      "revisionId": "3755e1b3-f654-4cd0-82c7-279931c22fb1",
+      "contentHash": "dc9ec1989da4868863a58b9a4b95c9d2045099c2d7c72cfa3abf70126b5ba64a"
+    },
+    {
+      "artifactId": "book-manuscript",
+      "revisionId": "3badbebf-1eb4-4caa-a030-cd6c7795045f",
+      "contentHash": "8982bdfd0001ab813fd79ca5801fe045056a2e3e02c0f65bd9f482bba2b7b06c"
+    },
+    {
+      "artifactId": "char-nour-image-spec",
+      "revisionId": "57eb0df7-19e4-48fb-a0c2-e6860a7d2fb0",
+      "contentHash": "95cdaf7ddf4418abadc839d58f1078113b2895a0be843c0850a51b30fcfa864b"
+    },
+    {
+      "artifactId": "book-roster",
+      "revisionId": "869d304a-bd48-4b8d-957f-37c813b6e3ea",
+      "contentHash": "e71e148648c0fcc31a47fdf99ffe466c39937d45c7636376c8b4bd41702d73aa"
+    },
+    {
+      "artifactId": "page-4-spec",
+      "revisionId": "89968da9-5c20-4b0a-8521-41e7961cea84",
+      "contentHash": "9724d32cb9e49ed795a21744f8f9932ba7d69d736686a1ac854a76bc9ce88c28"
+    },
+    {
+      "artifactId": "book-outline",
+      "revisionId": "90967292-7f60-42c0-a2b7-94af83ff5b74",
+      "contentHash": "c63f9d5a0de20836819ff69475dcdc4b01e688379f6a93e5bdd527ed9c96d367"
+    },
+    {
+      "artifactId": "page-1-spec",
+      "revisionId": "93159d6a-56d9-49c4-8bca-adb9f4b0987d",
+      "contentHash": "35cd0d282dc24f195e0e386e5b92de3e79e0eece773de4ada1cfbe15dbe8f615"
+    },
+    {
+      "artifactId": "char-nour-description",
+      "revisionId": "a8cfc900-a4d0-40f2-8e3b-1b7fee411cf6",
+      "contentHash": "b99fe16b7ca50f1ddf2d7ca9320b5323f3cfb23a304f8112fdf54ec32b01e727"
+    },
+    {
+      "artifactId": "page-2-spec",
+      "revisionId": "add5588e-5bfd-4fda-947e-2cfc4cc4f7cd",
+      "contentHash": "4d8e836a6f28383b8405da5481624260c66efe71e6fe93fdddaa0f9610f1b936"
+    },
+    {
+      "artifactId": "page-3-spec",
+      "revisionId": "bb1a4036-eb39-4b64-a4d0-ac5c3dc966e3",
+      "contentHash": "1bff7bb1dec26464276566a312d54e975bf8136eb3b9269b07c5fef804548020"
+    },
+    {
+      "artifactId": "page-cover-spec",
+      "revisionId": "bea046df-d0db-42ab-8e34-56db684991c3",
+      "contentHash": "fafc2c6fdf87422fc5cf017d54675a2c0cd1b30888c310d04bce8aed0657069a"
+    },
+    {
+      "artifactId": "book-concept",
+      "revisionId": "c1d3b772-1312-40b5-b3aa-f50d3c2525f3",
+      "contentHash": "70dec91630f90d1c1a00eca68039054d333acfb5ff65f8ac1805209bd99a8c39"
+    },
+    {
+      "artifactId": "forest-style-sample-spec",
+      "revisionId": "faf07847-3135-44b5-b183-4b3c2892897d",
+      "contentHash": "1d730007f55c68459e2d030f1e744e171202bc5d7cd01206af4632ac0a9ed693"
+    }
+  ],
+  "sourcesComplete": true,
+  "index": [
+    {
+      "id": "book",
+      "kind": "book",
+      "label": "Forest Concert",
+      "pageRole": null,
+      "artifacts": [
+        {
+          "id": "book-concept",
+          "kind": "concept",
+          "currentRevisionId": "c1d3b772-1312-40b5-b3aa-f50d3c2525f3",
+          "acceptedRevisionId": "c1d3b772-1312-40b5-b3aa-f50d3c2525f3"
+        },
+        {
+          "id": "book-outline",
+          "kind": "outline",
+          "currentRevisionId": "90967292-7f60-42c0-a2b7-94af83ff5b74",
+          "acceptedRevisionId": "90967292-7f60-42c0-a2b7-94af83ff5b74"
+        },
+        {
+          "id": "book-roster",
+          "kind": "roster",
+          "currentRevisionId": "869d304a-bd48-4b8d-957f-37c813b6e3ea",
+          "acceptedRevisionId": null
+        },
+        {
+          "id": "book-manuscript",
+          "kind": "manuscript",
+          "currentRevisionId": "3badbebf-1eb4-4caa-a030-cd6c7795045f",
+          "acceptedRevisionId": "3badbebf-1eb4-4caa-a030-cd6c7795045f"
+        },
+        {
+          "id": "book-style",
+          "kind": "style",
+          "currentRevisionId": "1e9ae905-a6bb-4394-b1df-790099e37459",
+          "acceptedRevisionId": "1e9ae905-a6bb-4394-b1df-790099e37459"
+        },
+        {
+          "id": "book-layout",
+          "kind": "book-layout",
+          "currentRevisionId": "3755e1b3-f654-4cd0-82c7-279931c22fb1",
+          "acceptedRevisionId": "3755e1b3-f654-4cd0-82c7-279931c22fb1"
+        },
+        {
+          "id": "book-manifest",
+          "kind": "book-manifest",
+          "currentRevisionId": null,
+          "acceptedRevisionId": null
+        }
+      ]
+    },
+    {
+      "id": "test-character-3c52c20c",
+      "kind": "character",
+      "label": "Nour",
+      "pageRole": null,
+      "artifacts": [
+        {
+          "id": "char-nour-description",
+          "kind": "description",
+          "currentRevisionId": "a8cfc900-a4d0-40f2-8e3b-1b7fee411cf6",
+          "acceptedRevisionId": "a8cfc900-a4d0-40f2-8e3b-1b7fee411cf6"
+        },
+        {
+          "id": "char-nour-image-spec",
+          "kind": "image-spec",
+          "currentRevisionId": "57eb0df7-19e4-48fb-a0c2-e6860a7d2fb0",
+          "acceptedRevisionId": "57eb0df7-19e4-48fb-a0c2-e6860a7d2fb0"
+        }
+      ]
+    },
+    {
+      "id": "forest-style-sample",
+      "kind": "style-sample",
+      "label": "Forest Concert style sample",
+      "pageRole": null,
+      "artifacts": [
+        {
+          "id": "forest-style-sample-spec",
+          "kind": "image-spec",
+          "currentRevisionId": "faf07847-3135-44b5-b183-4b3c2892897d",
+          "acceptedRevisionId": "faf07847-3135-44b5-b183-4b3c2892897d"
+        }
+      ]
+    },
+    {
+      "id": "page-cover",
+      "kind": "page",
+      "label": "Cover",
+      "pageRole": "cover",
+      "artifacts": [
+        {
+          "id": "page-cover-spec",
+          "kind": "page-spec",
+          "currentRevisionId": "bea046df-d0db-42ab-8e34-56db684991c3",
+          "acceptedRevisionId": "bea046df-d0db-42ab-8e34-56db684991c3"
+        }
+      ]
+    },
+    {
+      "id": "page-1",
+      "kind": "page",
+      "label": "Page 1",
+      "pageRole": "story",
+      "artifacts": [
+        {
+          "id": "page-1-spec",
+          "kind": "page-spec",
+          "currentRevisionId": "93159d6a-56d9-49c4-8bca-adb9f4b0987d",
+          "acceptedRevisionId": "93159d6a-56d9-49c4-8bca-adb9f4b0987d"
+        }
+      ]
+    },
+    {
+      "id": "page-2",
+      "kind": "page",
+      "label": "Page 2",
+      "pageRole": "story",
+      "artifacts": [
+        {
+          "id": "page-2-spec",
+          "kind": "page-spec",
+          "currentRevisionId": "add5588e-5bfd-4fda-947e-2cfc4cc4f7cd",
+          "acceptedRevisionId": "add5588e-5bfd-4fda-947e-2cfc4cc4f7cd"
+        }
+      ]
+    },
+    {
+      "id": "page-3",
+      "kind": "page",
+      "label": "Page 3",
+      "pageRole": "story",
+      "artifacts": [
+        {
+          "id": "page-3-spec",
+          "kind": "page-spec",
+          "currentRevisionId": "bb1a4036-eb39-4b64-a4d0-ac5c3dc966e3",
+          "acceptedRevisionId": "bb1a4036-eb39-4b64-a4d0-ac5c3dc966e3"
+        }
+      ]
+    },
+    {
+      "id": "page-4",
+      "kind": "page",
+      "label": "Page 4",
+      "pageRole": "story",
+      "artifacts": [
+        {
+          "id": "page-4-spec",
+          "kind": "page-spec",
+          "currentRevisionId": "89968da9-5c20-4b0a-8521-41e7961cea84",
+          "acceptedRevisionId": "89968da9-5c20-4b0a-8521-41e7961cea84"
+        }
+      ]
+    }
+  ],
+  "indexComplete": true,
+  "work": [
+    {
+      "callId": "63fd39d1589b51ed0fea7f3d4113ba773a7f8db09f1c916e1116043e4ae5fa76",
+      "requestHash": "33a78d93d034d2dfc707c3521363103fd8043876250758c7538077fcdb625770",
+      "service": "quality-reviewer",
+      "operation": "specification",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "d9f4bb0b6ce4048b79a797389339d472b8ace3e6a2cc9819d354e79edd7dac0f",
+      "resultAvailable": true,
+      "document": {
+        "kind": "work",
+        "id": "63fd39d1589b51ed0fea7f3d4113ba773a7f8db09f1c916e1116043e4ae5fa76"
+      },
+      "preflight": null
+    },
+    {
+      "callId": "e197de1687f36ec3ea0c6c7af577016548868558d18fafc36c4e4acfbed209e3",
+      "requestHash": "1e0b82d2647bac70e4e29a3636c38d13ee391d60ed939d694b305e2c2cf68e8c",
+      "service": "quality-reviewer",
+      "operation": "specification",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "2d10e13a9344f7eb1a3eed853b0d0290823014ec1452a3f47d4a412fb5c960b6",
+      "resultAvailable": true,
+      "document": {
+        "kind": "work",
+        "id": "e197de1687f36ec3ea0c6c7af577016548868558d18fafc36c4e4acfbed209e3"
+      },
+      "preflight": null
+    },
+    {
+      "callId": "23a9d377aa2c1ccc2a4a021d0d8ccdb761d7a18cb09465242396e51cb654bca6",
+      "requestHash": "cb821137dc9fbd490e85310422dcad43e8cb997c6e337f6c4a8a7916d53eee7c",
+      "service": "quality-reviewer",
+      "operation": "specification",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "df24009b7b1a4078a1e1f021f707ebde0e1bd9e853b3f812286e78eef45b8df5",
+      "resultAvailable": true,
+      "document": {
+        "kind": "work",
+        "id": "23a9d377aa2c1ccc2a4a021d0d8ccdb761d7a18cb09465242396e51cb654bca6"
+      },
+      "preflight": null
+    },
+    {
+      "callId": "38bcfc3b27ba73f32485d0008c0315cfcd4096b383fd1eef4ab94d6afcf2e81c",
+      "requestHash": "1a7f9010ee4b7a9dfa46905084e75d3d20785bc1166712108e7880ba6300c611",
+      "service": "quality-reviewer",
+      "operation": "specification",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "3e75290d2d7eacfeeec4a59319d27dfccde7f18bee3bf940088517c570d2ea8a",
+      "resultAvailable": true,
+      "document": {
+        "kind": "work",
+        "id": "38bcfc3b27ba73f32485d0008c0315cfcd4096b383fd1eef4ab94d6afcf2e81c"
+      },
+      "preflight": null
+    },
+    {
+      "callId": "5b9a4f526013e9e1a1af097d70f80ddb93a0af9782c8910d92b9b756ebde8bb4",
+      "requestHash": "02b61087966a276f0919ba2a52c473594b7b8918ba84a070f1be57a0d87de991",
+      "service": "quality-reviewer",
+      "operation": "specification",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "1ca52244c4e421adea6f82b27fb46c7a50f5f7697658ed67b346c58bc08c0013",
+      "resultAvailable": true,
+      "document": {
+        "kind": "work",
+        "id": "5b9a4f526013e9e1a1af097d70f80ddb93a0af9782c8910d92b9b756ebde8bb4"
+      },
+      "preflight": null
+    },
+    {
+      "callId": "forest-compose-call-1",
+      "requestHash": "8d649a1db5e49d67d37366451f531e6b5fccabffc5df8ab8f8ba527946608da7",
+      "service": "page-composer",
+      "operation": "compose",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "612daa1570dfc0fb09214152a937419bc06e2efa74b6673757d3cabb4b8fb012",
+      "resultAvailable": true,
+      "document": { "kind": "work", "id": "forest-compose-call-1" },
+      "preflight": null
+    },
+    {
+      "callId": "e8eed3aa1ea2c96f317f1229b79e90c306809af402a29080d7d338e35f6b6c4e",
+      "requestHash": "5a8a64290125f9b3120032037dbed28700e33d1f4f68d103952e8bbde57473fb",
+      "service": "quality-reviewer",
+      "operation": "specification",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "86ec87ee6648b35122884d8cb9bebb5f4bd6a37c0d4376088fea5ae999d376ba",
+      "resultAvailable": true,
+      "document": {
+        "kind": "work",
+        "id": "e8eed3aa1ea2c96f317f1229b79e90c306809af402a29080d7d338e35f6b6c4e"
+      },
+      "preflight": null
+    },
+    {
+      "callId": "forest-pagination-call-1",
+      "requestHash": "23cd243b1341e45ccc69659227dc9ada1c3bf161b8f783906ca70f3710f85c71",
+      "service": "page-composer",
+      "operation": "paginate",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "10b4a143cfd01184e2beb7b2cfbf5698d4607899416112f625fed9d3fba112a4",
+      "resultAvailable": true,
+      "document": { "kind": "work", "id": "forest-pagination-call-1" },
+      "preflight": null
+    },
+    {
+      "callId": "54b70439351e465102fd92932710535e60a2b190feec73fe2fb3ae3747fa87db",
+      "requestHash": "883413bfdbd87945e70b1d22840bd18f38bcd5af264a661bf430c853a2f6c8bf",
+      "service": "quality-reviewer",
+      "operation": "specification",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "4b4c2f67e72850908c10ec13b8ff1df6c4bf2a27fa4127fae3da1b2600cfa961",
+      "resultAvailable": true,
+      "document": {
+        "kind": "work",
+        "id": "54b70439351e465102fd92932710535e60a2b190feec73fe2fb3ae3747fa87db"
+      },
+      "preflight": null
+    },
+    {
+      "callId": "nour-character-spec-call-1",
+      "requestHash": "a377c9c442d82dbe79c03da46a5eeb96c594ccaf0833c99d6466acce86454708",
+      "service": "art-director",
+      "operation": "character_spec",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "8db2825531e37cc61e62417e5ed0bd31c6d688fd94713e60ff4491085c8c290a",
+      "resultAvailable": true,
+      "document": { "kind": "work", "id": "nour-character-spec-call-1" },
+      "preflight": null
+    },
+    {
+      "callId": "25d46238edf7e44dab22288b6903320e94e57c5ca01cedd3ab1809625b868e5e",
+      "requestHash": "a4533eb01861c5a8a077a78f4473ee98116f131f62779f6f60fcf863d780115f",
+      "service": "quality-reviewer",
+      "operation": "specification",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "d29bb6a340916804297fdac70dc7d92759f896bd05d999a968c534cd3a3e9c0c",
+      "resultAvailable": true,
+      "document": {
+        "kind": "work",
+        "id": "25d46238edf7e44dab22288b6903320e94e57c5ca01cedd3ab1809625b868e5e"
+      },
+      "preflight": null
+    },
+    {
+      "callId": "forest-style-sample-spec-call-1",
+      "requestHash": "b5ae3801bb89bb4e2a24f39b625c55ba14d466af3a52bae8d91eb1f50e07d992",
+      "service": "art-director",
+      "operation": "sample_spec",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "380ab0c2bde4245be019b2504c294ccd19332b35d0ea9ae0aa82c9f6eef8d420",
+      "resultAvailable": true,
+      "document": { "kind": "work", "id": "forest-style-sample-spec-call-1" },
+      "preflight": null
+    },
+    {
+      "callId": "553f1080a12f4dd8fe0270192f994af3786bdb6a87715a33d633cd9609768227",
+      "requestHash": "1440bdcbf933ab956b30541bbca8bb9aca10d96266cfc1164d73ec5fd535366f",
+      "service": "quality-reviewer",
+      "operation": "specification",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "e49bbc2adbcecbfa7afd5fe01067d7146b1ed63b175cd3119a6e66a9a53d742c",
+      "resultAvailable": true,
+      "document": {
+        "kind": "work",
+        "id": "553f1080a12f4dd8fe0270192f994af3786bdb6a87715a33d633cd9609768227"
+      },
+      "preflight": null
+    },
+    {
+      "callId": "forest-style-call-1",
+      "requestHash": "6ddb26e9523bb9ccc0c8311f757545ce627edc9dff31b0503066eb8ec9d49327",
+      "service": "art-director",
+      "operation": "style",
+      "status": "succeeded",
+      "category": "paidLlm",
+      "retryable": false,
+      "retryOrdinal": 0,
+      "retryNotBefore": null,
+      "dispatchReady": true,
+      "retryAuthorized": false,
+      "correction": null,
+      "correctionRootId": "6faeabfbf51641a35eb8cd5612439c224892e3fe6a022fb9f29c653a768dd846",
+      "resultAvailable": true,
+      "document": { "kind": "work", "id": "forest-style-call-1" },
+      "preflight": null
+    }
+  ],
+  "workComplete": false,
+  "assessments": [
+    {
+      "mode": "specification",
+      "targetHash": "9724d32cb9e49ed795a21744f8f9932ba7d69d736686a1ac854a76bc9ce88c28",
+      "disposition": "pass",
+      "requestHash": null,
+      "sources": [
+        {
+          "artifactId": "page-4-spec",
+          "revisionId": "89968da9-5c20-4b0a-8521-41e7961cea84",
+          "contentHash": "9724d32cb9e49ed795a21744f8f9932ba7d69d736686a1ac854a76bc9ce88c28"
+        },
+        {
+          "artifactId": "book-layout",
+          "revisionId": "3755e1b3-f654-4cd0-82c7-279931c22fb1",
+          "contentHash": "dc9ec1989da4868863a58b9a4b95c9d2045099c2d7c72cfa3abf70126b5ba64a"
+        },
+        {
+          "artifactId": "book-manuscript",
+          "revisionId": "3badbebf-1eb4-4caa-a030-cd6c7795045f",
+          "contentHash": "8982bdfd0001ab813fd79ca5801fe045056a2e3e02c0f65bd9f482bba2b7b06c"
+        },
+        {
+          "artifactId": "book-style",
+          "revisionId": "1e9ae905-a6bb-4394-b1df-790099e37459",
+          "contentHash": "498701af4771cb25ea8a2628e28bea9601d90854b3388b0419729d575b45a285"
+        }
+      ],
+      "coverage": {
+        "targetIds": ["page-4-spec"],
+        "referencePositions": [],
+        "assetIds": [],
+        "continuityPairs": []
+      },
+      "findings": [],
+      "limitations": [],
+      "assessmentId": "a526ebaef9f857339c74853bb7bf5c4a25e72c5ed7efcf5cc9e6719f405b99a8",
+      "complete": true,
+      "policyBinding": "da094174f15a2ac35686c2b56a5953703c01bd345c25f1f5a22d2789be3dbdbc",
+      "reviewerBinding": "2d177c73-a7c3-4c6a-9f1d-12eaa45c0e27"
+    },
+    {
+      "mode": "specification",
+      "targetHash": "1bff7bb1dec26464276566a312d54e975bf8136eb3b9269b07c5fef804548020",
+      "disposition": "pass",
+      "requestHash": null,
+      "sources": [
+        {
+          "artifactId": "page-3-spec",
+          "revisionId": "bb1a4036-eb39-4b64-a4d0-ac5c3dc966e3",
+          "contentHash": "1bff7bb1dec26464276566a312d54e975bf8136eb3b9269b07c5fef804548020"
+        },
+        {
+          "artifactId": "book-layout",
+          "revisionId": "3755e1b3-f654-4cd0-82c7-279931c22fb1",
+          "contentHash": "dc9ec1989da4868863a58b9a4b95c9d2045099c2d7c72cfa3abf70126b5ba64a"
+        },
+        {
+          "artifactId": "book-manuscript",
+          "revisionId": "3badbebf-1eb4-4caa-a030-cd6c7795045f",
+          "contentHash": "8982bdfd0001ab813fd79ca5801fe045056a2e3e02c0f65bd9f482bba2b7b06c"
+        },
+        {
+          "artifactId": "book-style",
+          "revisionId": "1e9ae905-a6bb-4394-b1df-790099e37459",
+          "contentHash": "498701af4771cb25ea8a2628e28bea9601d90854b3388b0419729d575b45a285"
+        }
+      ],
+      "coverage": {
+        "targetIds": ["page-3-spec"],
+        "referencePositions": [],
+        "assetIds": [],
+        "continuityPairs": []
+      },
+      "findings": [],
+      "limitations": [],
+      "assessmentId": "55d292e28c2e19d36817f879e8b64385b749af338404e70dead986eb03255fe6",
+      "complete": true,
+      "policyBinding": "da094174f15a2ac35686c2b56a5953703c01bd345c25f1f5a22d2789be3dbdbc",
+      "reviewerBinding": "2d177c73-a7c3-4c6a-9f1d-12eaa45c0e27"
+    },
+    {
+      "mode": "specification",
+      "targetHash": "4d8e836a6f28383b8405da5481624260c66efe71e6fe93fdddaa0f9610f1b936",
+      "disposition": "pass",
+      "requestHash": null,
+      "sources": [
+        {
+          "artifactId": "page-2-spec",
+          "revisionId": "add5588e-5bfd-4fda-947e-2cfc4cc4f7cd",
+          "contentHash": "4d8e836a6f28383b8405da5481624260c66efe71e6fe93fdddaa0f9610f1b936"
+        },
+        {
+          "artifactId": "book-layout",
+          "revisionId": "3755e1b3-f654-4cd0-82c7-279931c22fb1",
+          "contentHash": "dc9ec1989da4868863a58b9a4b95c9d2045099c2d7c72cfa3abf70126b5ba64a"
+        },
+        {
+          "artifactId": "book-manuscript",
+          "revisionId": "3badbebf-1eb4-4caa-a030-cd6c7795045f",
+          "contentHash": "8982bdfd0001ab813fd79ca5801fe045056a2e3e02c0f65bd9f482bba2b7b06c"
+        },
+        {
+          "artifactId": "book-style",
+          "revisionId": "1e9ae905-a6bb-4394-b1df-790099e37459",
+          "contentHash": "498701af4771cb25ea8a2628e28bea9601d90854b3388b0419729d575b45a285"
+        }
+      ],
+      "coverage": {
+        "targetIds": ["page-2-spec"],
+        "referencePositions": [],
+        "assetIds": [],
+        "continuityPairs": []
+      },
+      "findings": [],
+      "limitations": [],
+      "assessmentId": "81286564ed36eb15665aa1a5d8cde1c32e7530ee7674bcb81b9badb21e0a7c28",
+      "complete": true,
+      "policyBinding": "da094174f15a2ac35686c2b56a5953703c01bd345c25f1f5a22d2789be3dbdbc",
+      "reviewerBinding": "2d177c73-a7c3-4c6a-9f1d-12eaa45c0e27"
+    },
+    {
+      "mode": "specification",
+      "targetHash": "35cd0d282dc24f195e0e386e5b92de3e79e0eece773de4ada1cfbe15dbe8f615",
+      "disposition": "pass",
+      "requestHash": null,
+      "sources": [
+        {
+          "artifactId": "page-1-spec",
+          "revisionId": "93159d6a-56d9-49c4-8bca-adb9f4b0987d",
+          "contentHash": "35cd0d282dc24f195e0e386e5b92de3e79e0eece773de4ada1cfbe15dbe8f615"
+        },
+        {
+          "artifactId": "book-layout",
+          "revisionId": "3755e1b3-f654-4cd0-82c7-279931c22fb1",
+          "contentHash": "dc9ec1989da4868863a58b9a4b95c9d2045099c2d7c72cfa3abf70126b5ba64a"
+        },
+        {
+          "artifactId": "book-manuscript",
+          "revisionId": "3badbebf-1eb4-4caa-a030-cd6c7795045f",
+          "contentHash": "8982bdfd0001ab813fd79ca5801fe045056a2e3e02c0f65bd9f482bba2b7b06c"
+        },
+        {
+          "artifactId": "book-style",
+          "revisionId": "1e9ae905-a6bb-4394-b1df-790099e37459",
+          "contentHash": "498701af4771cb25ea8a2628e28bea9601d90854b3388b0419729d575b45a285"
+        }
+      ],
+      "coverage": {
+        "targetIds": ["page-1-spec"],
+        "referencePositions": [],
+        "assetIds": [],
+        "continuityPairs": []
+      },
+      "findings": [],
+      "limitations": [],
+      "assessmentId": "9c89eb6077870bcb239646dc372fa2a64522c813d981b680b8df78b77db25de7",
+      "complete": true,
+      "policyBinding": "da094174f15a2ac35686c2b56a5953703c01bd345c25f1f5a22d2789be3dbdbc",
+      "reviewerBinding": "2d177c73-a7c3-4c6a-9f1d-12eaa45c0e27"
+    },
+    {
+      "mode": "specification",
+      "targetHash": "fafc2c6fdf87422fc5cf017d54675a2c0cd1b30888c310d04bce8aed0657069a",
+      "disposition": "pass",
+      "requestHash": null,
+      "sources": [
+        {
+          "artifactId": "page-cover-spec",
+          "revisionId": "bea046df-d0db-42ab-8e34-56db684991c3",
+          "contentHash": "fafc2c6fdf87422fc5cf017d54675a2c0cd1b30888c310d04bce8aed0657069a"
+        },
+        {
+          "artifactId": "book-layout",
+          "revisionId": "3755e1b3-f654-4cd0-82c7-279931c22fb1",
+          "contentHash": "dc9ec1989da4868863a58b9a4b95c9d2045099c2d7c72cfa3abf70126b5ba64a"
+        },
+        {
+          "artifactId": "book-manuscript",
+          "revisionId": "3badbebf-1eb4-4caa-a030-cd6c7795045f",
+          "contentHash": "8982bdfd0001ab813fd79ca5801fe045056a2e3e02c0f65bd9f482bba2b7b06c"
+        },
+        {
+          "artifactId": "book-style",
+          "revisionId": "1e9ae905-a6bb-4394-b1df-790099e37459",
+          "contentHash": "498701af4771cb25ea8a2628e28bea9601d90854b3388b0419729d575b45a285"
+        }
+      ],
+      "coverage": {
+        "targetIds": ["page-cover-spec"],
+        "referencePositions": [],
+        "assetIds": [],
+        "continuityPairs": []
+      },
+      "findings": [],
+      "limitations": [],
+      "assessmentId": "9f70888062656ce128b91c9d4870d72c12a81ca4e20b22ce59133edbb2fcae16",
+      "complete": true,
+      "policyBinding": "da094174f15a2ac35686c2b56a5953703c01bd345c25f1f5a22d2789be3dbdbc",
+      "reviewerBinding": "2d177c73-a7c3-4c6a-9f1d-12eaa45c0e27"
+    },
+    {
+      "mode": "specification",
+      "targetHash": "dc9ec1989da4868863a58b9a4b95c9d2045099c2d7c72cfa3abf70126b5ba64a",
+      "disposition": "pass",
+      "requestHash": null,
+      "sources": [
+        {
+          "artifactId": "book-layout",
+          "revisionId": "3755e1b3-f654-4cd0-82c7-279931c22fb1",
+          "contentHash": "dc9ec1989da4868863a58b9a4b95c9d2045099c2d7c72cfa3abf70126b5ba64a"
+        },
+        {
+          "artifactId": "book-manuscript",
+          "revisionId": "3badbebf-1eb4-4caa-a030-cd6c7795045f",
+          "contentHash": "8982bdfd0001ab813fd79ca5801fe045056a2e3e02c0f65bd9f482bba2b7b06c"
+        },
+        {
+          "artifactId": "book-style",
+          "revisionId": "1e9ae905-a6bb-4394-b1df-790099e37459",
+          "contentHash": "498701af4771cb25ea8a2628e28bea9601d90854b3388b0419729d575b45a285"
+        },
+        {
+          "artifactId": "book-concept",
+          "revisionId": "c1d3b772-1312-40b5-b3aa-f50d3c2525f3",
+          "contentHash": "70dec91630f90d1c1a00eca68039054d333acfb5ff65f8ac1805209bd99a8c39"
+        }
+      ],
+      "coverage": {
+        "targetIds": ["book-layout"],
+        "referencePositions": [],
+        "assetIds": [],
+        "continuityPairs": []
+      },
+      "findings": [],
+      "limitations": [],
+      "assessmentId": "1f42695cb5f9a5ea399c7745bc6797989f13079f033286139a8685ffc9bc9ff5",
+      "complete": true,
+      "policyBinding": "da094174f15a2ac35686c2b56a5953703c01bd345c25f1f5a22d2789be3dbdbc",
+      "reviewerBinding": "2d177c73-a7c3-4c6a-9f1d-12eaa45c0e27"
+    }
+  ],
+  "assessmentsComplete": false,
+  "manifestReview": null,
+  "acceptanceReview": null,
+  "aiModes": { "protocol": 1, "modes": { "text": "fake", "image": "fake" } },
+  "corrections": [],
+  "correctionsComplete": false,
+  "usage": {
+    "canDispatch": true,
+    "canDispatchImage": true,
+    "canReason": true,
+    "managerTurnLimit": 200,
+    "reason": null,
+    "workAttempts": {
+      "paidLlm": 23,
+      "paidImage": 0,
+      "nonPaid": 0,
+      "managerTurns": 16,
+      "unresolved": 0,
+      "active": 0
+    },
+    "costs": {
+      "currency": "USD",
+      "reportedSubtotal": "0.0172467",
+      "unknownNativeRecords": 49,
+      "otherCurrencyRecords": 0,
+      "overCeiling": false,
+      "coverage": "native-run-reports",
+      "complete": false
+    },
+    "execution": {
+      "steps": 65,
+      "reportedElapsedMs": 5624,
+      "overLimit": false,
+      "complete": false
+    }
+  },
+  "production": {
+    "brief": {
+      "idea": "A shy owl learns to sing at the forest concert",
+      "audience": "Not stated yet; ask the owner.",
+      "language": { "tag": "en", "direction": "ltr" },
+      "characters": [],
+      "locations": [],
+      "visualPreferences": ""
+    },
+    "creativeConfig": {
+      "executionProfileId": "unitale-staging-acceptance",
+      "executionProfileRevision": 1,
+      "storyPages": 4,
+      "includeCover": true,
+      "maxCharacters": 2,
+      "maxLocations": 2,
+      "maxPanelsPerPage": 1,
+      "styleSamples": 1,
+      "canvas": { "width": 1024, "height": 1024, "mime": "image/png" },
+      "languages": [{ "tag": "en", "direction": "ltr" }],
+      "repairLimitPerOutput": 1,
+      "execution": {
+        "maxTextCalls": 80,
+        "maxImageCalls": 20,
+        "maxWorkflowSteps": 5000,
+        "maxElapsedSeconds": 7200,
+        "spendingCeiling": { "amountMinor": 1500, "currency": "USD" }
+      },
+      "id": "unitale-staging-acceptance-booklet",
+      "revision": 1
+    },
+    "sourceProductionId": null
+  },
+  "contents": {
+    "book-concept": {
+      "kind": "concept",
+      "title": "TEST SAMPLE 34195fc0: A shy owl learns to sing at the forest concert",
+      "premise": "TEST SAMPLE 34195fc0: A short illustrated story: A shy owl learns to sing at the forest concert",
+      "audience": "A broadly accessible picture-book audience, suitable for young children and shared read-alouds.",
+      "tone": "TEST SAMPLE 34195fc0: Warm and gentle",
+      "constraints": []
+    },
+    "book-outline": {
+      "kind": "outline",
+      "summary": "TEST SAMPLE 75d1c658: A shy owl learns to sing at the forest concert: it begins, meets a small challenge and ends warmly.",
+      "beats": [
+        {
+          "id": "test-start",
+          "summary": "TEST SAMPLE 75d1c658: It begins: A shy owl learns to sing at the forest concert"
+        },
+        {
+          "id": "test-middle",
+          "summary": "TEST SAMPLE 75d1c658: A small challenge appears, and they meet it together."
+        },
+        {
+          "id": "test-end",
+          "summary": "TEST SAMPLE 75d1c658: A warm ending shows what they learned."
+        }
+      ]
+    },
+    "book-roster": {
+      "kind": "roster",
+      "subjectIds": ["test-character-3c52c20c"]
+    },
+    "book-manuscript": {
+      "kind": "manuscript",
+      "units": [
+        {
+          "id": "test-cover",
+          "texts": [
+            {
+              "id": "test-title",
+              "kind": "title",
+              "text": "TEST SAMPLE 34195fc0: A shy owl learns to sing at the forest concert"
+            }
+          ]
+        },
+        {
+          "id": "test-unit-1",
+          "texts": [
+            {
+              "id": "test-text-1",
+              "kind": "narration",
+              "text": "TEST SAMPLE 87e72858: This is the story: A shy owl learns to sing at the forest concert"
+            }
+          ]
+        },
+        {
+          "id": "test-unit-2",
+          "texts": [
+            {
+              "id": "test-text-2",
+              "kind": "narration",
+              "text": "TEST SAMPLE 87e72858: It all began on an ordinary day."
+            }
+          ]
+        },
+        {
+          "id": "test-unit-3",
+          "texts": [
+            {
+              "id": "test-text-3",
+              "kind": "narration",
+              "text": "TEST SAMPLE 87e72858: Then something unexpected happened."
+            }
+          ]
+        },
+        {
+          "id": "test-unit-4",
+          "texts": [
+            {
+              "id": "test-text-4",
+              "kind": "narration",
+              "text": "TEST SAMPLE 87e72858: They wondered what to do next."
+            }
+          ]
+        }
+      ]
+    },
+    "book-style": {
+      "kind": "style",
+      "direction": "TEST SAMPLE ac178f55: Soft watercolour shapes, warm evening light and gentle blues.",
+      "letteringDirection": "TEST SAMPLE ac178f55: Large rounded lettering with high contrast, easy for early readers.",
+      "exclusions": []
+    },
+    "book-layout": {
+      "kind": "book-layout",
+      "canvas": { "width": 1024, "height": 1024, "mime": "image/png" },
+      "direction": "ltr",
+      "pages": [
+        {
+          "id": "page-cover",
+          "role": "cover",
+          "panels": [
+            {
+              "id": "test-8540ddd815ef9b05",
+              "lettering": [
+                {
+                  "textId": "test-title",
+                  "kind": "title",
+                  "text": "TEST SAMPLE 34195fc0: A shy owl learns to sing at the forest concert",
+                  "start": 0,
+                  "end": 68
+                }
+              ],
+              "noText": false
+            }
+          ]
+        },
+        {
+          "id": "page-1",
+          "role": "story",
+          "panels": [
+            {
+              "id": "test-7eb2e34a02e2b486",
+              "lettering": [
+                {
+                  "textId": "test-text-1",
+                  "kind": "narration",
+                  "text": "TEST SAMPLE 87e72858: This is the story: A shy owl learns to sing at the forest concert",
+                  "start": 0,
+                  "end": 87
+                }
+              ],
+              "noText": false
+            }
+          ]
+        },
+        {
+          "id": "page-2",
+          "role": "story",
+          "panels": [
+            {
+              "id": "test-bb2b512f0ccb6395",
+              "lettering": [
+                {
+                  "textId": "test-text-2",
+                  "kind": "narration",
+                  "text": "TEST SAMPLE 87e72858: It all began on an ordinary day.",
+                  "start": 0,
+                  "end": 54
+                }
+              ],
+              "noText": false
+            }
+          ]
+        },
+        {
+          "id": "page-3",
+          "role": "story",
+          "panels": [
+            {
+              "id": "test-79d274546ea498b5",
+              "lettering": [
+                {
+                  "textId": "test-text-3",
+                  "kind": "narration",
+                  "text": "TEST SAMPLE 87e72858: Then something unexpected happened.",
+                  "start": 0,
+                  "end": 57
+                }
+              ],
+              "noText": false
+            }
+          ]
+        },
+        {
+          "id": "page-4",
+          "role": "story",
+          "panels": [
+            {
+              "id": "test-1e68bbd0ba850297",
+              "lettering": [
+                {
+                  "textId": "test-text-4",
+                  "kind": "narration",
+                  "text": "TEST SAMPLE 87e72858: They wondered what to do next.",
+                  "start": 0,
+                  "end": 52
+                }
+              ],
+              "noText": false
+            }
+          ]
+        }
+      ]
+    },
+    "char-nour-description": {
+      "kind": "description",
+      "name": "Nour",
+      "subjectKind": "character",
+      "description": "TEST SAMPLE 3c52c20c: The main character, curious and kind.",
+      "establishedFacts": [],
+      "continuityConstraints": []
+    },
+    "char-nour-image-spec": {
+      "kind": "image-spec",
+      "purpose": "TEST SAMPLE bd8a71fb: A full-length view of the character in a calm pose.",
+      "requiredFeatures": [],
+      "style": {
+        "kind": "style",
+        "direction": "TEST SAMPLE ac178f55: Soft watercolour shapes, warm evening light and gentle blues.",
+        "letteringDirection": "TEST SAMPLE ac178f55: Large rounded lettering with high contrast, easy for early readers.",
+        "exclusions": []
+      }
+    },
+    "forest-style-sample-spec": {
+      "kind": "image-spec",
+      "purpose": "TEST SAMPLE 881fd9fb: A style sample: the main character in their world.",
+      "requiredFeatures": [],
+      "style": {
+        "kind": "style",
+        "direction": "TEST SAMPLE ac178f55: Soft watercolour shapes, warm evening light and gentle blues.",
+        "letteringDirection": "TEST SAMPLE ac178f55: Large rounded lettering with high contrast, easy for early readers.",
+        "exclusions": []
+      }
+    },
+    "page-cover-spec": {
+      "kind": "page-spec",
+      "pageId": "page-cover",
+      "panels": [
+        {
+          "id": "test-8540ddd815ef9b05",
+          "lettering": [
+            {
+              "textId": "test-title",
+              "kind": "title",
+              "text": "TEST SAMPLE 34195fc0: A shy owl learns to sing at the forest concert",
+              "start": 0,
+              "end": 68
+            }
+          ],
+          "noText": false
+        }
+      ],
+      "composition": "TEST SAMPLE 7d2b6794: Wide scene; the characters small on the left, open space on the right."
+    },
+    "page-1-spec": {
+      "kind": "page-spec",
+      "pageId": "page-1",
+      "panels": [
+        {
+          "id": "test-7eb2e34a02e2b486",
+          "lettering": [
+            {
+              "textId": "test-text-1",
+              "kind": "narration",
+              "text": "TEST SAMPLE 87e72858: This is the story: A shy owl learns to sing at the forest concert",
+              "start": 0,
+              "end": 87
+            }
+          ],
+          "noText": false
+        }
+      ],
+      "composition": "TEST SAMPLE 7d2b6794: Close-up of the main character's face."
+    },
+    "page-2-spec": {
+      "kind": "page-spec",
+      "pageId": "page-2",
+      "panels": [
+        {
+          "id": "test-bb2b512f0ccb6395",
+          "lettering": [
+            {
+              "textId": "test-text-2",
+              "kind": "narration",
+              "text": "TEST SAMPLE 87e72858: It all began on an ordinary day.",
+              "start": 0,
+              "end": 54
+            }
+          ],
+          "noText": false
+        }
+      ],
+      "composition": "TEST SAMPLE 7d2b6794: The path curving across the page, text in the open sky."
+    },
+    "page-3-spec": {
+      "kind": "page-spec",
+      "pageId": "page-3",
+      "panels": [
+        {
+          "id": "test-79d274546ea498b5",
+          "lettering": [
+            {
+              "textId": "test-text-3",
+              "kind": "narration",
+              "text": "TEST SAMPLE 87e72858: Then something unexpected happened.",
+              "start": 0,
+              "end": 57
+            }
+          ],
+          "noText": false
+        }
+      ],
+      "composition": "TEST SAMPLE 7d2b6794: Home at the top; the characters walking toward it."
+    },
+    "page-4-spec": {
+      "kind": "page-spec",
+      "pageId": "page-4",
+      "panels": [
+        {
+          "id": "test-1e68bbd0ba850297",
+          "lettering": [
+            {
+              "textId": "test-text-4",
+              "kind": "narration",
+              "text": "TEST SAMPLE 87e72858: They wondered what to do next.",
+              "start": 0,
+              "end": 52
+            }
+          ],
+          "noText": false
+        }
+      ],
+      "composition": "TEST SAMPLE 7d2b6794: Wide scene; the characters small on the left, open space on the right. (5)"
+    }
+  },
+  "contentsOmitted": [],
+  "latest": {
+    "callId": "185ed15fbfc715e8b6890f7c8f7967e4e96ec4503752fb11166f74ec6c31564c",
+    "service": "manager",
+    "operation": "reason",
+    "status": "succeeded",
+    "result": {
+      "text": "{\"actions_json\":\"[{\\\"action\\\":\\\"service\\\",\\\"final\\\":true,\\\"service\\\":\\\"image-executor\\\",\\\"contractVersion\\\":2,\\\"invocationId\\\":\\\"forest-style-sample-prepare-inv-1\\\",\\\"callId\\\":\\\"forest-style-sample-prepare-call-1\\\",\\\"operation\\\":\\\"prepare\\\",\\\"intent\\\":\\\"create\\\",\\\"items\\\":[{\\\"itemId\\\":\\\"style-sample-image\\\",\\\"targetId\\\":\\\"forest-style-sample\\\",\\\"input\\\":{\\\"specification\\\":{\\\"kind\\\":\\\"image-spec\\\",\\\"purpose\\\":\\\"TEST SAMPLE 881fd9fb: A style sample: the main character in their world.\\\",\\\"requiredFeatures\\\":[],\\\"style\\\":{\\\"kind\\\":\\\"style\\\",\\\"direction\\\":\\\"TEST SAMPLE ac178f55: Soft watercolour shapes, warm evening light and gentle blues.\\\",\\\"letteringDirection\\\":\\\"TEST SAMPLE ac178f55: Large rounded lettering with high contrast, easy for early readers.\\\",\\\"exclusions\\\":[]}},\\\"style\\\":{\\\"kind\\\":\\\"style\\\",\\\"direction\\\":\\\"TEST SAMPLE ac178f55: Soft watercolour shapes, warm evening light and gentle blues.\\\",\\\"letteringDirection\\\":\\\"TEST SAMPLE ac178f55: Large rounded lettering with high contrast, easy for early readers.\\\",\\\"exclusions\\\":[]},\\\"imageKind\\\":\\\"style-sample\\\",\\\"settings\\\":{\\\"mode\\\":\\\"generate\\\",\\\"model\\\":\\\"default\\\",\\\"count\\\":1,\\\"canvas\\\":{\\\"width\\\":1024,\\\"height\\\":1024},\\\"quality\\\":\\\"standard\\\",\\\"background\\\":\\\"opaque\\\",\\\"format\\\":\\\"image/png\\\"},\\\"lettering\\\":[]}}],\\\"sources\\\":[{\\\"artifactId\\\":\\\"forest-style-sample-spec\\\",\\\"revisionId\\\":\\\"faf07847-3135-44b5-b183-4b3c2892897d\\\",\\\"contentHash\\\":\\\"1d730007f55c68459e2d030f1e744e171202bc5d7cd01206af4632ac0a9ed693\\\"},{\\\"artifactId\\\":\\\"book-style\\\",\\\"revisionId\\\":\\\"1e9ae905-a6bb-4394-b1df-790099e37459\\\",\\\"contentHash\\\":\\\"498701af4771cb25ea8a2628e28bea9601d90854b3388b0419729d575b45a285\\\"}],\\\"references\\\":[],\\\"constraints\\\":{},\\\"registration\\\":{\\\"targets\\\":[\\\"forest-style-sample-reference\\\"]}}]\",\"reason\":\"The audience answer leaves the age choice to me, so I’ll proceed with the established broadly accessible picture-book direction and prepare the retained style sample image.\"}",
+      "reasoning_content": "",
+      "usage": {
+        "prompt_tokens": 15386,
+        "prompt_unit_price": "0.1",
+        "prompt_price_unit": "0.000001",
+        "prompt_price": "0.0015386",
+        "completion_tokens": 689,
+        "completion_unit_price": "0.5",
+        "completion_price_unit": "0.000001",
+        "completion_price": "0.0003445",
+        "total_tokens": 16075,
+        "total_price": "0.0018831",
+        "currency": "USD",
+        "latency": 4.539,
+        "time_to_first_token": 1.825,
+        "time_to_generate": 2.714
+      },
+      "finish_reason": "stop",
+      "structured_output": {
+        "actions_json": "[{\"action\":\"service\",\"final\":true,\"service\":\"image-executor\",\"contractVersion\":2,\"invocationId\":\"forest-style-sample-prepare-inv-1\",\"callId\":\"forest-style-sample-prepare-call-1\",\"operation\":\"prepare\",\"intent\":\"create\",\"items\":[{\"itemId\":\"style-sample-image\",\"targetId\":\"forest-style-sample\",\"input\":{\"specification\":{\"kind\":\"image-spec\",\"purpose\":\"TEST SAMPLE 881fd9fb: A style sample: the main character in their world.\",\"requiredFeatures\":[],\"style\":{\"kind\":\"style\",\"direction\":\"TEST SAMPLE ac178f55: Soft watercolour shapes, warm evening light and gentle blues.\",\"letteringDirection\":\"TEST SAMPLE ac178f55: Large rounded lettering with high contrast, easy for early readers.\",\"exclusions\":[]}},\"style\":{\"kind\":\"style\",\"direction\":\"TEST SAMPLE ac178f55: Soft watercolour shapes, warm evening light and gentle blues.\",\"letteringDirection\":\"TEST SAMPLE ac178f55: Large rounded lettering with high contrast, easy for early readers.\",\"exclusions\":[]},\"imageKind\":\"style-sample\",\"settings\":{\"mode\":\"generate\",\"model\":\"default\",\"count\":1,\"canvas\":{\"width\":1024,\"height\":1024},\"quality\":\"standard\",\"background\":\"opaque\",\"format\":\"image/png\"},\"lettering\":[]}}],\"sources\":[{\"artifactId\":\"forest-style-sample-spec\",\"revisionId\":\"faf07847-3135-44b5-b183-4b3c2892897d\",\"contentHash\":\"1d730007f55c68459e2d030f1e744e171202bc5d7cd01206af4632ac0a9ed693\"},{\"artifactId\":\"book-style\",\"revisionId\":\"1e9ae905-a6bb-4394-b1df-790099e37459\",\"contentHash\":\"498701af4771cb25ea8a2628e28bea9601d90854b3388b0419729d575b45a285\"}],\"references\":[],\"constraints\":{},\"registration\":{\"targets\":[\"forest-style-sample-reference\"]}}]",
+        "reason": "The audience answer leaves the age choice to me, so I’ll proceed with the established broadly accessible picture-book direction and prepare the retained style sample image."
+      }
+    }
+  },
+  "imageSettings": null
+}

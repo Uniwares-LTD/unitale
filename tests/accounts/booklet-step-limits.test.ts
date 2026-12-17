@@ -766,6 +766,63 @@ test("booklet step limits", async (t) => {
           pausedState.pauseReason,
           "The review found a title mismatch I cannot correct yet.",
         );
+        // P3: a guard stop names its kind; the same stop in the Run before says
+        // the step keeps stopping, and the Manager's note is never returned.
+        const guarded = await fixture();
+        const current = await runningJob(guarded, "current", true);
+        const stopWith = (code: string, reason: string) =>
+          ({
+            ...current.job,
+            execution: {
+              ...current.job.execution!,
+              outputs: {
+                booklet_result: JSON.stringify({
+                  status: "partial",
+                  code,
+                  reason,
+                }),
+              },
+            },
+          }) as AiJob;
+        const refusedNote = (action: string) =>
+          `The booklet manager repeated a ${action} request that had just been refused: private note. Continue the booklet to try again.`;
+        const newest = current.job.createdAt.getTime();
+        const earlier = async (code: string, reason: string, at: number) => {
+          const job = await runningJob(guarded, `earlier-${at}-${code}`, true);
+          await aiJobs(guarded).updateOne(
+            { _id: job.job._id },
+            {
+              $set: {
+                createdAt: new Date(at),
+                "execution.outputs": {
+                  booklet_result: JSON.stringify({ code, reason }),
+                },
+              },
+            },
+          );
+        };
+        const pauseOf = async (job: AiJob) =>
+          bookletPageState(guarded, uid, production, job, false);
+        const refusedNow = stopWith("app_refused", refusedNote("begin_work"));
+        const single = await pauseOf(refusedNow);
+        assert.equal(single.pause, "step-refused");
+        assert.equal(single.pauseReason, null);
+        // Another action in the Run before: still one refusal of this kind.
+        await earlier("app_refused", refusedNote("complete"), newest - 2000);
+        assert.equal((await pauseOf(refusedNow)).pause, "step-refused");
+        // The same code and action in the Run before: it keeps stopping.
+        await earlier("app_refused", refusedNote("begin_work"), newest - 1000);
+        const again = await pauseOf(refusedNow);
+        assert.equal(again.pause, "keeps-stopping");
+        assert.equal(again.pauseReason, null);
+        assert.equal(
+          (await pauseOf(stopWith("loop_guard", "no progress"))).pause,
+          "no-progress",
+        );
+        assert.equal(
+          (await pauseOf(stopWith("retention_failed", "kept nothing"))).pause,
+          "picture-not-kept",
+        );
         // A charge problem wins the message, and the reason stays hidden.
         const pausedCharge = await bookletPageState(
           db,

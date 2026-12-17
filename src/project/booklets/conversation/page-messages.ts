@@ -44,6 +44,10 @@ export function usePauseText() {
     "book-limit": t("m206d172003a8"),
     "provider-error": t("md31e32ba4cbb"),
     "charge-failed": t("m73a6872c7f5e"),
+    "step-refused": t("mc3d39be75dae"),
+    "no-progress": t("m185bba2ce54a"),
+    "picture-not-kept": t("m1148950992ca"),
+    "keeps-stopping": t("mb55454014a7d"),
     general: t("m6192bc948174"),
   };
   return (message: PauseMessage) => messages[message];
@@ -55,6 +59,10 @@ export const continuable: readonly PauseMessage[] = [
   "retries-on-hold",
   "provider-error",
   "charge-failed",
+  "step-refused",
+  "no-progress",
+  "picture-not-kept",
+  "keeps-stopping",
   "general",
 ];
 

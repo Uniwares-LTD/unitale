@@ -130,6 +130,8 @@ function fixtureProduction(
     createdAt: new Date(),
     updatedAt: new Date(),
     creationHash: fingerprint(ids),
+    imageChecks: 1,
+    discardedImages: 0,
     checkpointVersion: 0,
     checkpoint: null,
     retryPolicy: { paidLlm: 2, paidImage: 0, nonPaid: 3 },

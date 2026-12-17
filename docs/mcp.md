@@ -809,17 +809,15 @@ app release that adds it; the other v2 tools are unchanged. It is in the v2 list
 version stays the same. Refresh the Dify catalog when the package that uses it is
 imported.
 
-- **Input:** `{runContext, request, decision?, reason?, executionReady?, contextContract?}`. `request` is a
+- **Input:** `{runContext, request, decision?, reason?, executionReady?}`. `request` is a
   JSON string of
   `{decision?: {actions, reason}, childResult?: {callId}, humanResponse?: {requestId, response?}, expectedVersion?, fence?}`;
   package 0.4.0 sends the `carry` of the previous reply there, and the decide node's
   `actions_json` and `reason` beside it as `decision` and `reason` (a request may not
   carry both). `executionReady` is the environment variable `execution_ready`: any value but
   `"true"` pauses before a decision; a call without it is not gated by it.
-  `contextContract` is `"0.5.0"` when the calling Manager package reads the excerpted
-  context below (#64 R4); without it the context and the brief's audience marker are
-  exactly package 0.4.0's, so re-registering revision 31 keeps working. The answer
-  itself is read from the app's record, not from `response`; a Run's first exchange
+  There is no `contextContract` input (P2): the excerpted context below is the only one,
+  so revision 31 no longer runs against this app. The answer itself is read from the app's record, not from `response`; a Run's first exchange
   takes a late answer to the open question.
   A decision has 1 to 8 actions: `save_revision`, `index`, `request_human`,
   `record_acceptance`, `complete`, `service` (register and dispatch together, with
@@ -840,12 +838,23 @@ imported.
   form), `request`
   (the child request), `form`, `waitForm`, `reason`, `code`, `carry` (the next
   request, for the branch `next` names) and `result` (the Run's outcome JSON on
-  `pause` and `finish`). The context adds, to revision 29's facts, what
-  `read_document` gave it: `production` (brief, configuration, a new version's
+  `pause` and `finish`) and `view` (the creator's outcome text, on the same replies, which
+  Manager 0.5.0 returns in place of its removed `finish` node). The context adds, to
+  revision 29's facts, what `read_document` gave it: `production` (brief, configuration, a new version's
   `sourceSubjects`), `contents` (each artifact's current revision, 48 KiB in all, the
   rest named in `contentsOmitted`), `latest` (the latest work's result, up to 32 KiB)
-  and `imageSettings` (the latest picture request's settings). **With
-  `contextContract: "0.5.0"`:** `contents` holds, per artifact, `{kind, revisionId, bytes, excerpt}`
+  and `imageSettings` (the latest picture request's settings). **Built in
+  `manager-view-v2.ts` (P1b, #64):** the Manager reads `managerView`, a projection of the
+  facts the guard and the fills keep whole: no hash, binding, fence or document handle;
+  each current revision once, in `sources`, in index order; the index shows `saved` and
+  `accepted` (`current` or `older`); omission lists (`indexOmitted`, `contentsOmitted`,
+  `workOmitted`, `assessmentsOmitted`, `correctionsOmitted`) replace the `*Complete`
+  flags; a `standIn` `latest` after a refusal is marked. The app fills the identities the
+  Manager used to copy (`fills-v2.ts`: sources and targets from an `artifactId`, item IDs,
+  review windows, a Generate's preparation from its `callId`, acceptance and completion
+  from their reviews), then runs its checks; a refusal starts with what resolves it, in
+  100 characters. The paragraphs below describe the same context in 0.4.0's terms where
+  they differ: `contents` holds, per artifact, `{kind, revisionId, bytes, excerpt}`
   (the size of the revision's JSON, and its first 1 KiB cut on a character); the full
   text is read with `read_document` (`{kind: "revision", id}`). `latest` keeps only
   `{callId, service, operation, status, saved: true}` once a revision names that work as its
@@ -854,9 +863,8 @@ imported.
   `latest.result` is replaced by `resultOmitted`, and `contextTrimmed` names each step.
   Usage, state, fences, indexes, work, assessments, brief and configuration are never
   trimmed, so a context they alone keep over the cap carries `contextOverCap: true`.
-  Another `contextContract` value gets today's context. The brief's audience shows `Not stated` where a stored brief holds the old
-  marker `Not stated yet; ask the owner.` (stored briefs are unchanged); what to ask
-  stays the package's decision. They take up to four
+  A new brief stores its audience as `Not stated`; what to ask stays the package's
+  decision (D22). They take up to four
   reads after the transaction, in parallel, each only when there is something to find. The next child's reference originals follow
   as MCP image blocks, in request order. The tool never answers with an MCP error once
   the Run is authorized: an invalid request, a changed resend, a stale fence, a reply
@@ -951,6 +959,13 @@ commands and 0.15 MB of replies instead of 1.6 MB; a plain exchange sent 45. The
 - caches work-row reads until a write changes them, stages production saves and writes
   the production once at close;
 - computes Run costs and bounds once per session-bound database.
+
+The profiled ceilings are the figures above (plain exchange 32 commands, 5-page compose
+101); P1a's fills add one batched revision read. The R2 profile script is lost, so P2
+measures a plain exchange in `booklet-exchange.test.ts`: one index action, every command
+of the call including the page signal and the usage read after the reply, 24 commands
+against a limit of 30. Staging's last measure (`r3-fix1-1`,
+0.4.0, before the one-package work) was a median 40 commands at 45 ms each.
 
 The remaining repeats are deliberate. The context read before the transaction and the
 facts after commit run outside it, so the transaction reads its records again under its
