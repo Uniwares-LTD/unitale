@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
-import { MongoClient } from "mongodb";
+import { MongoClient, type CommandStartedEvent } from "mongodb";
 import { parse as parseYaml } from "yaml";
 import sharp from "sharp";
 import { database } from "../../src/lib/server/mongo";
@@ -225,22 +225,18 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
       source: "purchase",
       reference: "fixture",
     });
-    await db
-      .collection("bookletSettings")
-      .insertOne({
-        _id: "ai-modes" as never,
-        text: "real",
-        image: "real",
-        updatedAt: new Date(),
-      });
+    await db.collection("bookletSettings").insertOne({
+      _id: "ai-modes" as never,
+      text: "real",
+      image: "real",
+      updatedAt: new Date(),
+    });
     // The fast decide node, as the checkpoint 3 tests expect; a test below covers the strong one.
-    await db
-      .collection("bookletSettings")
-      .insertOne({
-        _id: "manager-model" as never,
-        value: "fast",
-        updatedAt: new Date(),
-      });
+    await db.collection("bookletSettings").insertOne({
+      _id: "manager-model" as never,
+      value: "fast",
+      updatedAt: new Date(),
+    });
     const source = example.collections.bookletProductions[0];
     const now = new Date();
     await db.collection("bookletBooks").insertOne(
@@ -330,15 +326,13 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         },
       },
     });
-    await db
-      .collection("consumptionWorkflows")
-      .insertOne({
-        _id: "flow" as never,
-        orderId: "order",
-        uid: "owner",
-        state: "active",
-        jobId: "run",
-      });
+    await db.collection("consumptionWorkflows").insertOne({
+      _id: "flow" as never,
+      orderId: "order",
+      uid: "owner",
+      state: "active",
+      jobId: "run",
+    });
     const managerWorkflowId = randomUUID();
     await db.collection("aiJobs").insertOne({
       _id: "run" as never,
@@ -436,26 +430,22 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           { _id: { $ne: jobId } as never, status: "running" },
           { $set: { status: "succeeded" } },
         );
-      await db
-        .collection("aiJobs")
-        .insertOne({
-          ...base,
-          _id: jobId as never,
-          status: "running",
-          runId: "native-" + jobId,
-          inputs,
-          createdAt: new Date(),
-        });
-      await db
-        .collection("runCapabilities")
-        .insertOne({
-          _id: sha(token) as never,
-          uid: "owner",
-          jobId,
-          clientId: "fixture",
-          operations: bookletMcpToolsV2.map((tool) => tool.name),
-          expiresAt: new Date(Date.now() + 300000),
-        });
+      await db.collection("aiJobs").insertOne({
+        ...base,
+        _id: jobId as never,
+        status: "running",
+        runId: "native-" + jobId,
+        inputs,
+        createdAt: new Date(),
+      });
+      await db.collection("runCapabilities").insertOne({
+        _id: sha(token) as never,
+        uid: "owner",
+        jobId,
+        clientId: "fixture",
+        operations: bookletMcpToolsV2.map((tool) => tool.name),
+        expiresAt: new Date(Date.now() + 300000),
+      });
       await db
         .collection("consumptionWorkflows")
         .updateOne({ _id: "flow" as never }, { $set: { jobId } });
@@ -585,21 +575,19 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           const answer = typeof next === "function" ? await next() : next;
           if (answer === "expired")
             // The question's form expired unanswered; the app keeps that native record.
-            await db
-              .collection("runDecisions")
-              .insertOne({
-                _id: randomUUID() as never,
-                uid: "owner",
-                jobId,
-                nodeId: "human",
-                status: "expired",
-                form: {
-                  form_content: node.form + "\n{{#$output.response#}}",
-                  inputs: [
-                    { type: "paragraph", output_variable_name: "response" },
-                  ],
-                },
-              });
+            await db.collection("runDecisions").insertOne({
+              _id: randomUUID() as never,
+              uid: "owner",
+              jobId,
+              nodeId: "human",
+              status: "expired",
+              form: {
+                form_content: node.form + "\n{{#$output.response#}}",
+                inputs: [
+                  { type: "paragraph", output_variable_name: "response" },
+                ],
+              },
+            });
           if (
             answer === undefined ||
             answer === "timeout" ||
@@ -609,23 +597,21 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           const response = typeof answer === "string" ? answer : answer.forged;
           if (node.id === "human" && typeof answer === "string")
             // The page records the creator's submission; the exchange reads only that record.
-            await db
-              .collection("runDecisions")
-              .insertOne({
-                _id: randomUUID() as never,
-                uid: "owner",
-                jobId,
-                nodeId: "human",
-                status: "submitted",
-                answerSource: { type: "user" },
-                intent: { action: "continue", inputs: { response } },
-                form: {
-                  form_content: node.form + "\n{{#$output.response#}}",
-                  inputs: [
-                    { type: "paragraph", output_variable_name: "response" },
-                  ],
-                },
-              });
+            await db.collection("runDecisions").insertOne({
+              _id: randomUUID() as never,
+              uid: "owner",
+              jobId,
+              nodeId: "human",
+              status: "submitted",
+              answerSource: { type: "user" },
+              intent: { action: "continue", inputs: { response } },
+              form: {
+                form_content: node.form + "\n{{#$output.response#}}",
+                inputs: [
+                  { type: "paragraph", output_variable_name: "response" },
+                ],
+              },
+            });
           return { action: "continue", inputs: { response } };
         },
       };
@@ -942,16 +928,14 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         const rest: any = { ...template };
         delete rest.resultPayload;
         delete rest.resultObservation;
-        await db
-          .collection("bookletWork")
-          .insertOne({
-            ...rest,
-            _id: randomUUID() as never,
-            callId: "loop-retry",
-            actionKey: sha("loop-retry"),
-            status: "registered",
-            retryNotBefore: new Date(Date.now() + 60000),
-          });
+        await db.collection("bookletWork").insertOne({
+          ...rest,
+          _id: randomUUID() as never,
+          callId: "loop-retry",
+          actionKey: sha("loop-retry"),
+          status: "registered",
+          retryNotBefore: new Date(Date.now() + 60000),
+        });
         const run = await journey({
           decisions: [[{ action: "wait", callId: "loop-retry" }], pause],
           answers: [reply("")],
@@ -1363,15 +1347,13 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           subjectId: "loop-sample-checks",
           artifactId: "loop-spec-checks",
         });
-        await db
-          .collection("bookletProductions")
-          .updateOne(
-            { _id: "production" as never },
-            {
-              $inc: { "creativeConfigSnapshot.styleSamples": 1 },
-              $set: { imageChecks: 2 },
-            },
-          );
+        await db.collection("bookletProductions").updateOne(
+          { _id: "production" as never },
+          {
+            $inc: { "creativeConfigSnapshot.styleSamples": 1 },
+            $set: { imageChecks: 2 },
+          },
+        );
         const related = randomUUID();
         const nativeFile = {
           id: "original",
@@ -1783,30 +1765,26 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         })),
       });
     const executionLimits = (execution: object) =>
-      db
-        .collection("bookletProductions")
-        .updateOne(
-          { _id: "production" as never },
-          {
-            $set: Object.fromEntries(
-              Object.entries(execution).map(([k, v]) => [
-                "creativeConfigSnapshot.execution." + k,
-                v,
-              ]),
-            ),
-          },
-        );
+      db.collection("bookletProductions").updateOne(
+        { _id: "production" as never },
+        {
+          $set: Object.fromEntries(
+            Object.entries(execution).map(([k, v]) => [
+              "creativeConfigSnapshot.execution." + k,
+              v,
+            ]),
+          ),
+        },
+      );
     const fake = (on: boolean) =>
-      db
-        .collection("bookletSettings")
-        .updateOne(
-          { _id: "ai-modes" as never },
-          {
-            $set: on
-              ? { text: "fake", image: "fake" }
-              : { text: "real", image: "real" },
-          },
-        );
+      db.collection("bookletSettings").updateOne(
+        { _id: "ai-modes" as never },
+        {
+          $set: on
+            ? { text: "fake", image: "fake" }
+            : { text: "real", image: "real" },
+        },
+      );
     const choice = (
       id: string,
       kind: "single" | "multiple",
@@ -2627,32 +2605,28 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         const rest = { ...template };
         delete rest.resultPayload;
         delete rest.resultObservation;
-        await db
-          .collection("bookletWork")
-          .insertOne({
-            ...rest,
-            _id: randomUUID() as never,
-            callId: "corpus-failed",
-            actionKey: sha("corpus-failed"),
-            status: "failed",
-            retryable: true,
-            retryOrdinal: 0,
-            failureReason: "The text provider timed out before answering.",
-          });
+        await db.collection("bookletWork").insertOne({
+          ...rest,
+          _id: randomUUID() as never,
+          callId: "corpus-failed",
+          actionKey: sha("corpus-failed"),
+          status: "failed",
+          retryable: true,
+          retryOrdinal: 0,
+          failureReason: "The text provider timed out before answering.",
+        });
         noRefusals(await journey({ decisions: [pause] }));
         // Its retry is registered but may not start yet.
-        await db
-          .collection("bookletWork")
-          .insertOne({
-            ...rest,
-            _id: randomUUID() as never,
-            callId: "corpus-retry",
-            actionKey: sha("corpus-retry"),
-            status: "registered",
-            retryOrdinal: 1,
-            retryOf: "corpus-failed",
-            retryNotBefore: new Date(Date.now() + 60000),
-          });
+        await db.collection("bookletWork").insertOne({
+          ...rest,
+          _id: randomUUID() as never,
+          callId: "corpus-retry",
+          actionKey: sha("corpus-retry"),
+          status: "registered",
+          retryOrdinal: 1,
+          retryOf: "corpus-failed",
+          retryNotBefore: new Date(Date.now() + 60000),
+        });
         noRefusals(await journey({ decisions: [pause] }));
         await db
           .collection("bookletWork")
@@ -2673,6 +2647,357 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           ],
         });
         assert.equal(refused.replies[1].next, "decide-strong");
+      },
+    );
+    // The whole book (#64 P6): a Fake walk from the brief to completion through the real
+    // exchange and the current Manager graph, in the 0.5.0 shapes the prompt teaches: an
+    // artifact is cited by its ID, a picture is saved by its callId, the manifest names
+    // pages only and a correction names findings only. The text and the pictures are Fake,
+    // so the walk needs no reviewer child; the image executor's own prepare code runs.
+    await named(
+      "a whole book of 5 pages in Fake mode: brief to complete, with the compose exchange's database commands (#64 P6)",
+      async () => {
+        await fake(true);
+        try {
+          await reset();
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { "creativeConfigSnapshot.storyPages": 5 } },
+            );
+          await executionLimits({ maxTextCalls: 80, maxImageCalls: 40 });
+          const pages = [1, 2, 3, 4, 5].map((n) => "page-" + n);
+          // The Manager's service action in the shape the prompt teaches: IDs only.
+          const call = (
+            callId: string,
+            service: string,
+            operation: string,
+            items: object[],
+            sources: string[],
+            final = true,
+          ) => ({
+            action: "service",
+            final,
+            service,
+            callId,
+            operation,
+            items,
+            sources,
+          });
+          const book = "book-subject";
+          const brief = [ask("who", "Who is the book for?")];
+          const imageValidate = parseYaml(
+            readFileSync(
+              "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
+              "utf8",
+            ),
+          ).workflow.graph.nodes.find((node: any) => node.id === "validate")
+            .data.code;
+          const prepared = {
+            "image-executor": (request: string) =>
+              JSON.parse(runCode(imageValidate, { request }, 30000).result),
+          };
+          // 1. The brief, the concept, the outline, the story, the style and the approval.
+          noRefusals(
+            await journey({
+              decisions: [
+                question(brief),
+                () => [
+                  indexed("concept", "concept"),
+                  call(
+                    "book-concept",
+                    "story-planner",
+                    "concept",
+                    [{ targetId: book }],
+                    [],
+                  ),
+                ],
+                () => [
+                  indexed("outline", "outline"),
+                  call(
+                    "book-outline",
+                    "story-planner",
+                    "outline",
+                    [{ targetId: book }],
+                    ["concept"],
+                  ),
+                ],
+                () => [
+                  call(
+                    "book-story",
+                    "manuscript",
+                    "write",
+                    [{ targetId: book }],
+                    ["concept", "outline"],
+                  ),
+                ],
+                () => [
+                  indexed("style", "style"),
+                  call(
+                    "book-style",
+                    "art-director",
+                    "style",
+                    [{ targetId: book }],
+                    ["concept"],
+                  ),
+                ],
+                () => [
+                  {
+                    action: "request_human",
+                    question: "Approve the story and its style",
+                    targets: [],
+                    turn: {
+                      version: 1,
+                      parts: [
+                        { type: "prose", text: "Here is the story." },
+                        {
+                          type: "approval",
+                          target: "story",
+                          subject: "the story",
+                        },
+                      ],
+                    },
+                  },
+                ],
+                // Approved: the creator's reply names the exact revision; the Manager only cites the artifact.
+                (prompt) => (assert.match(prompt, /"kind":"approve"/), pause),
+              ],
+              answers: [
+                answersTo(brief, ["Children aged six to eight"]),
+                approve("story"),
+              ],
+            }),
+          );
+          // 2. The cast and its description, the character's specification, the layout.
+          noRefusals(
+            await journey({
+              decisions: [
+                () => [
+                  indexed("roster", "roster"),
+                  {
+                    action: "index",
+                    subjects: [
+                      {
+                        id: "char-nour",
+                        kind: "character",
+                        label: "Nour",
+                        pageRole: null,
+                      },
+                    ],
+                    artifacts: [
+                      {
+                        subjectId: "char-nour",
+                        artifactId: "char-nour-description",
+                        kind: "description",
+                      },
+                    ],
+                  },
+                  call(
+                    "book-cast",
+                    "story-planner",
+                    "cast",
+                    [{ targetIds: ["char-nour"] }],
+                    ["concept", "outline"],
+                  ),
+                ],
+                () => [
+                  {
+                    action: "index",
+                    subjects: [],
+                    artifacts: [
+                      {
+                        subjectId: "char-nour",
+                        artifactId: "char-nour-spec",
+                        kind: "image-spec",
+                      },
+                    ],
+                  },
+                  call(
+                    "char-nour-spec",
+                    "art-director",
+                    "character_spec",
+                    [{ targetId: "char-nour" }],
+                    ["char-nour-description", "style"],
+                  ),
+                ],
+                () => [
+                  {
+                    action: "index",
+                    subjects: pages.map((id) => ({
+                      id,
+                      kind: "page",
+                      label: id,
+                      pageRole: "story",
+                    })),
+                    artifacts: [
+                      {
+                        subjectId: book,
+                        artifactId: "book-layout",
+                        kind: "book-layout",
+                      },
+                      ...pages.flatMap((id) => [
+                        {
+                          subjectId: id,
+                          artifactId: id + "-spec",
+                          kind: "page-spec",
+                        },
+                        {
+                          subjectId: id,
+                          artifactId: id + "-picture",
+                          kind: "page-image",
+                        },
+                      ]),
+                    ],
+                  },
+                  call(
+                    "book-layout",
+                    "page-composer",
+                    "paginate",
+                    [
+                      {
+                        targetId: book,
+                        input: {
+                          pages: pages.map((id) => ({ id, role: "story" })),
+                        },
+                      },
+                    ],
+                    ["story", "style", "roster"],
+                  ),
+                ],
+                pause,
+              ],
+            }),
+          );
+          // 3. The compose of 5 pages with its review chain: the commands of this exchange.
+          //    The old R2 profile's script is lost, so this is the definition. The exchange
+          //    is the one that carries the compose decision: the Run authorization, the
+          //    scope reads, the five proposals saved, their specification reviews and
+          //    acceptances, the production write and commit and the next decision's
+          //    context. As the 16-command exchange test counts, the page signal (written
+          //    after the reply) and the usage refresh (run after the reply, D21) are not
+          //    part of the call; the second figure adds them, as the plain exchange test
+          //    does (it excludes nothing).
+          const commands: string[] = [];
+          const outside: string[] = [];
+          const started = (event: CommandStartedEvent) => {
+            const collection = event.command[event.commandName];
+            const name =
+              event.commandName +
+              (typeof collection === "string" ? " " + collection : "");
+            (event.command.update === "bookletSignals" ||
+            event.command.comment === bookletUsageRefresh.comment
+              ? outside
+              : commands
+            ).push(name);
+          };
+          const composed = await journey({
+            decisions: [
+              async () => {
+                await bookletUsageRefresh.settled();
+                client.on("commandStarted", started);
+                return [
+                  call(
+                    "book-compose",
+                    "page-composer",
+                    "compose",
+                    [{ targetIds: pages, input: { pageIds: pages } }],
+                    ["book-layout"],
+                  ),
+                ];
+              },
+              async () => {
+                await bookletUsageRefresh.settled();
+                client.off("commandStarted", started);
+                return pause;
+              },
+            ],
+          });
+          client.off("commandStarted", started);
+          noRefusals(composed);
+          t.diagnostic(
+            "compose exchange commands: " +
+              commands.length +
+              "; with the page signal and the usage refresh: " +
+              (commands.length + outside.length) +
+              "; exchanges: " +
+              composed.replies.length,
+          );
+          t.diagnostic(commands.join(", "));
+          // The plan's P2 exit: below 101 (101 in the R2 profile).
+          assert.ok(
+            commands.length < 101,
+            commands.length + " commands: " + commands.join(", "),
+          );
+          // 4. The five pictures: prepare, then the app generates, retains, saves and reviews each.
+          noRefusals(
+            await journey({
+              decisions: [
+                ...pages.map((id, n) => () => [
+                  call(
+                    "pic-" + (n + 1),
+                    "image-executor",
+                    "prepare",
+                    [{ targetId: id }],
+                    [],
+                  ),
+                ]),
+                pause,
+              ],
+              children: prepared,
+            }),
+          );
+          // 5. The manifest by pages only, the whole-book review in windows of four, the end.
+          noRefusals(
+            await journey({
+              decisions: [
+                () => [
+                  indexed("book-manifest", "book-manifest"),
+                  {
+                    action: "save_revision",
+                    artifactId: "book-manifest",
+                    content: {
+                      kind: "book-manifest",
+                      pages: pages.map((pageId) => ({ pageId })),
+                      continuityPairs: [],
+                    },
+                  },
+                  call(
+                    "review-book",
+                    "quality-reviewer",
+                    "whole_book",
+                    [
+                      { input: { pageIds: pages.slice(0, 4) } },
+                      { input: { pageIds: pages.slice(4) } },
+                    ],
+                    [],
+                    false,
+                  ),
+                ],
+                () => [
+                  { action: "record_acceptance", artifactId: "book-manifest" },
+                  { action: "complete" },
+                ],
+              ],
+            }),
+          );
+          const done = await production();
+          t.diagnostic(
+            "book: " +
+              JSON.stringify({
+                lifecycle: done.lifecycleState,
+                accepted: done.subjects
+                  .flatMap((s: any) => s.artifacts)
+                  .filter((a: any) => a.acceptedRevisionId).length,
+              }),
+          );
+        } finally {
+          await fake(false);
+          await executionLimits({
+            maxTextCalls: p.creativeConfigSnapshot.execution.maxTextCalls,
+            maxImageCalls: p.creativeConfigSnapshot.execution.maxImageCalls,
+          });
+        }
       },
     );
     if (process.env.DECIDE_CORPUS_OUT)
