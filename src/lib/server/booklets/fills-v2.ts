@@ -1092,8 +1092,16 @@ class Filler {
   /** An acceptance names the revision its passing review names. */
   async acceptance(args: Obj): Promise<Obj> {
     const review = this.store.facts?.acceptanceReview;
-    if (!isObj(review)) return this.manifestAcceptance(args);
     const named = typeof args.artifactId === "string" ? args.artifactId : null;
+    // The manifest is accepted on its whole-book review, whatever acceptanceReview
+    // names (#64, P7 journey 1).
+    if (
+      !isObj(review) ||
+      review.mode === "whole_book" ||
+      (named !== null &&
+        this.artifacts.get(named)?.artifact.kind === "book-manifest")
+    )
+      return this.manifestAcceptance(args);
     if (
       named &&
       this.artifacts.get(named)?.artifact.currentRevisionId !==
@@ -1300,6 +1308,10 @@ class Filler {
 
   /** Indexing a story planner's proposals uses the subject IDs the proposals use. */
   async index(args: Obj): Promise<Obj> {
+    // An index of artifacts alone may leave out its subjects, and the reverse (#64, P7
+    // journey 1: three refusals for a missing "subjects").
+    args.subjects ??= [];
+    args.artifacts ??= [];
     if (typeof args.callId !== "string") return args;
     const callId = args.callId;
     delete args.callId;
