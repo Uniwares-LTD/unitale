@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { guardMain } from "../src/lib/server/booklets/guard-v2";
 import {
   forwardStage,
   jobStatuses,
@@ -9,6 +10,7 @@ import {
   pauseMessages,
   providerFailures,
   stepOf,
+  stopKeyOf,
   usageReasonOf,
   usageReasons,
   workerFailures,
@@ -72,10 +74,40 @@ test("every finish value, status, usage reason and pause code maps to a message"
     pauseMessageFor({ status: "settlement-blocked" }),
     "charge-failed",
   );
-  assert.equal(pauseMessageFor({ code: "loop_guard" }), "general");
+  // P3: a guard stop names its kind; a repeat says the step keeps stopping.
+  assert.equal(pauseMessageFor({ code: "loop_guard" }), "no-progress");
+  assert.equal(pauseMessageFor({ code: "app_refused" }), "step-refused");
+  assert.equal(pauseMessageFor({ code: "invalid_request" }), "step-refused");
+  assert.equal(
+    pauseMessageFor({ code: "retention_failed" }),
+    "picture-not-kept",
+  );
+  for (const code of [
+    "app_refused",
+    "invalid_request",
+    "loop_guard",
+    "retention_failed",
+  ])
+    assert.equal(
+      pauseMessageFor({ status: "failed", code, repeated: true }),
+      "keeps-stopping",
+    );
+  // A charge problem and a stopped step still win; a repeat of another code does not apply.
+  assert.equal(
+    pauseMessageFor({
+      code: "app_refused",
+      repeated: true,
+      failure: "settlement-failed",
+    }),
+    "charge-failed",
+  );
+  assert.equal(pauseMessageFor({ code: "paused", repeated: true }), "general");
   // The guard's stops are recorded failed too (r2-after-1); they are pauses, not errors.
   for (const code of ["app_refused", "loop_guard"])
-    assert.equal(pauseMessageFor({ status: "failed", code }), "general");
+    assert.notEqual(
+      pauseMessageFor({ status: "failed", code }),
+      "provider-error",
+    );
   // A turn-budget stop is recorded failed but reads as a pause to continue.
   assert.equal(
     pauseMessageFor({ status: "failed", code: "step_budget" }),
@@ -100,6 +132,71 @@ test("every finish value, status, usage reason and pause code maps to a message"
     "manager_turn_bound_reached",
   );
   assert.equal(usageReasonOf(null), null);
+});
+
+test("a guard stop's identity is its code and the refused action", () => {
+  const refused = (action: string) =>
+    `The booklet manager repeated a ${action} request that had just been refused: x`;
+  assert.equal(
+    stopKeyOf("app_refused", refused("begin_work")),
+    "app_refused:begin_work",
+  );
+  assert.equal(
+    stopKeyOf(
+      "app_refused",
+      "The booklet manager's image-executor requests were refused three times; the last reason: y",
+    ),
+    "app_refused:image-executor",
+  );
+  assert.equal(
+    stopKeyOf(
+      "app_refused",
+      "The app refused the same complete request 2 times: z",
+    ),
+    "app_refused:complete",
+  );
+  assert.notEqual(
+    stopKeyOf("app_refused", refused("begin_work")),
+    stopKeyOf("app_refused", refused("complete")),
+  );
+  assert.notEqual(
+    stopKeyOf("app_refused", refused("begin_work")),
+    stopKeyOf("invalid_request", refused("begin_work")),
+  );
+  assert.equal(stopKeyOf("loop_guard", "no progress"), "loop_guard:");
+  assert.equal(stopKeyOf("paused", "anything"), null);
+  assert.equal(stopKeyOf(undefined, "anything"), null);
+});
+
+// The keys must come from the guard's own reasons: a reworded template that no longer
+// names its action would otherwise key every refusal by code alone.
+test("stopKeyOf reads the action from the guard's real refusal reasons", () => {
+  const stop = (checkpoint: Record<string, unknown>) => {
+    const step = guardMain(
+      { checkpoint, checkpointVersion: 1, fence: 1 },
+      { action: "bogus_action", request_json: "{}", reason: "r" },
+    );
+    return { code: step.code, key: stopKeyOf(step.code, step.reason) };
+  };
+  // Refused three times, with different arguments.
+  assert.deepEqual(
+    stop({ refusals: [{ action: "bogus_action", count: 2, note: "n" }] }),
+    { code: "app_refused", key: "app_refused:bogus_action" },
+  );
+  // The same request again straight after its refusal.
+  const first = guardMain(
+    { checkpoint: {}, checkpointVersion: 1, fence: 1 },
+    { action: "bogus_action", request_json: "{}", reason: "r" },
+  );
+  const requestHash = (
+    first.checkpoint.state.pending as { requestHash: string }
+  ).requestHash;
+  assert.deepEqual(
+    stop({
+      lastResult: { refused: true, action: "bogus_action", requestHash },
+    }),
+    { code: "app_refused", key: "app_refused:bogus_action" },
+  );
 });
 
 // The lists above are the code's values; a new value must be added to them.

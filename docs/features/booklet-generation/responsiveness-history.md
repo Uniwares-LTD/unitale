@@ -10,6 +10,9 @@ it and by that table.
 
 ## Progress diary
 
+- 2026-12-17: the owner approved the four P3 pause messages drafted in the plan
+  (refused step, no progress, picture not kept, the same step keeps stopping); they are
+  built as written.
 - 2026-12-11: plan drafted and reviewed twice; six blocking and nine medium findings,
   then five further findings, all addressed. The owner accepted about 4.1 s for rounds
   that start a Run.

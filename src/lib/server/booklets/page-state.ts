@@ -1,9 +1,10 @@
 import "server-only";
 import type { Db } from "mongodb";
-import type { AiJob } from "../ai/jobs";
+import { aiJobs, type AiJob } from "../ai/jobs";
 import {
   pauseMessageFor,
   stepOf,
+  stopKeyOf,
   usageReasonOf,
   type BookletStep,
   type PauseMessage,
@@ -85,13 +86,33 @@ export async function bookletPageState(
     );
     stopped = row?.retryable ? "retryable" : "final";
   }
-  let outcome: { code?: unknown; reason?: unknown; message?: unknown } = {};
-  try {
-    const raw = latest.execution?.outputs?.booklet_result;
-    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
-    if (parsed && typeof parsed === "object") outcome = parsed;
-  } catch {
-    // An unreadable outcome gets the general message.
+  const outcome = outcomeOf(latest);
+  // The same guard stop in two Runs in a row (same code, same refused action):
+  // the step keeps stopping. Only a guard stop reads the Run before this one.
+  const stopKey = stopKeyOf(outcome.code, outcome.reason ?? outcome.message);
+  let repeated = false;
+  if (stopKey) {
+    const before = await aiJobs(db).findOne(
+      {
+        uid,
+        "run.target.adapter": "booklet",
+        "run.target.version": "2",
+        "run.target.id": production._id,
+        $or: [
+          { createdAt: { $lt: latest.createdAt } },
+          { createdAt: latest.createdAt, _id: { $lt: latest._id } },
+        ],
+      },
+      {
+        sort: { createdAt: -1, _id: -1 },
+        projection: { "execution.outputs.booklet_result": 1 },
+      },
+    );
+    if (before) {
+      const earlier = outcomeOf(before);
+      repeated =
+        stopKeyOf(earlier.code, earlier.reason ?? earlier.message) === stopKey;
+    }
   }
   const pause = pauseMessageFor({
     status: latest.status,
@@ -100,6 +121,7 @@ export async function bookletPageState(
     usageReason:
       usageReasonOf(outcome.message) ?? usageReasonOf(outcome.reason),
     stopped,
+    repeated,
   });
   // The Manager's own pause carries a readable reason its prompt writes for the
   // creator; the page shows it under the general pause message only, never under
@@ -111,4 +133,17 @@ export async function bookletPageState(
       ? outcome.reason.trim().slice(0, pauseReasonMax) || null
       : null;
   return { step: null, service, pauseReason: reason, pause };
+}
+
+/** A Run's `booklet_result` as an object; an unreadable one is empty. */
+function outcomeOf(job: Pick<AiJob, "execution">) {
+  let outcome: { code?: unknown; reason?: unknown; message?: unknown } = {};
+  try {
+    const raw = job.execution?.outputs?.booklet_result;
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (parsed && typeof parsed === "object") outcome = parsed;
+  } catch {
+    // An unreadable outcome gets the general message.
+  }
+  return outcome;
 }

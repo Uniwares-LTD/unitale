@@ -182,11 +182,11 @@ and the adapter; the table does not require unrelated suites for every task.
   decide corpus (`tests/booklet-compat/fixtures/decide-corpus.json`). The staging Dify
   scripts, including the corpus replay `decide-score.mjs` and the standing loop transport
   diagnostic `loop-probe.mjs` and the R4 transport probe `transport-probe.mjs`, the Manager refusal scan
-  `refusal-scan.mjs` (MCP
+  `refusal-scan.mjs` (per-class refusal counts by the rules in `refusal-classes.mjs`; MCP
   against HTTP request nodes, long Start inputs), are in `scripts/dify`.
   The staging booklet journey that the #64 measurements run, `scripts/staging/journey.mjs`,
   signs in as the staging test account and answers the Manager like a creator; its evidence
-  goes to `output/journeys/`.
+  goes to `output/journeys/`, ending with one summary line (exchanges, median exchange time and commands, refusals by class, final pause code).
   Regenerate the simple/complete Mermaid versions with `npm run docs:booklet-model` whenever model relationships change.
   The [offline Dify harness](features/booklet-generation/dify-compatibility.md) owns
   candidate graph/adapter compatibility evidence and `test:booklet-compat`;
