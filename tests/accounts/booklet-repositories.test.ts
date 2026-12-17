@@ -1084,7 +1084,9 @@ test("booklet repositories preserve embedded identities and transactional bounda
               error.message,
             ) && !error.message.includes("style-sample-spec"),
         );
-        // A retyped source revisionId was refused as a bare "record not found".
+        // A retyped source revisionId was refused as a bare "record not found". Since
+        // r2-after-1 one whose artifact and hash name one revision is resolved, so this
+        // citation also carries a hash no revision has.
         const retyped = structuredClone(request);
         const { content: _content, ...citation } = retyped.sources[0];
         void _content;
@@ -1097,6 +1099,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                 {
                   ...citation,
                   revisionId: f.source.revisionId.slice(0, -1) + "x",
+                  contentHash: "0".repeat(64),
                 },
               ],
             },

@@ -36,15 +36,13 @@ import {
   bookletHistoryKinds,
   bookletBusyMessage,
   libraryStatus,
+  audienceNotStated,
 } from "../../../project/booklets/application-contract";
 import {
   checkReply,
   turnReferences,
 } from "../../../project/booklets/turn-contract";
-import {
-  humanRequestV2Schema,
-  productionV2Schema,
-} from "./documents-v2";
+import { humanRequestV2Schema, productionV2Schema } from "./documents-v2";
 import {
   decisionView,
   submitAuthorizedDecision,
@@ -404,7 +402,10 @@ export function bookletApplication(
     const jobs = new Map(
       (
         await aiJobs(db)
-          .find({ _id: { $in: latest.map((row) => row.jobId) }, uid: actor.uid })
+          .find({
+            _id: { $in: latest.map((row) => row.jobId) },
+            uid: actor.uid,
+          })
           .toArray()
       ).map((job) => [job._id, job]),
     );
@@ -702,9 +703,10 @@ export function bookletApplication(
     const revisionIds = entries.flatMap(({ p }) => conceptOf(p) ?? []);
     const concepts = revisionIds.length
       ? await db
-          .collection<{ _id: string; content: { kind?: string; title?: string } }>(
-            "bookletRevisions",
-          )
+          .collection<{
+            _id: string;
+            content: { kind?: string; title?: string };
+          }>("bookletRevisions")
           .find(
             { _id: { $in: revisionIds }, ownerId: actor.uid },
             { projection: { "content.kind": 1, "content.title": 1 } },
@@ -734,7 +736,13 @@ export function bookletApplication(
       }>("bookletRevisions")
       .find(
         { _id: { $in: manifestIds }, ownerId: actor.uid },
-        { projection: { productionId: 1, "content.kind": 1, "content.pages": 1 } },
+        {
+          projection: {
+            productionId: 1,
+            "content.kind": 1,
+            "content.pages": 1,
+          },
+        },
       )
       .toArray();
     for (const p of ps) {
@@ -1113,7 +1121,9 @@ export function bookletApplication(
             : {}),
         },
         config.retryDefaults,
-        config.imageChecks === undefined ? {} : { imageChecks: config.imageChecks },
+        config.imageChecks === undefined
+          ? {}
+          : { imageChecks: config.imageChecks },
       );
     } else if (
       existing.documentVersion !== 2 ||
@@ -1168,8 +1178,7 @@ export function bookletApplication(
   ): Promise<BookletRunReference> {
     const job = await latestRun(productionId);
     const ended =
-      !!job?.execution &&
-      !["running", "paused"].includes(job.execution.status);
+      !!job?.execution && !["running", "paused"].includes(job.execution.status);
     if (!job?.run || !ended)
       throw bookletConflict("Only unfinished production can continue.");
     const reference = { productionId, runId: job.run.logicalId };
@@ -1815,153 +1824,159 @@ export function bookletApplication(
       // Fresh ownership and v2 shape before any Run, order or quote lookup.
       await repo.getProduction(productionId);
       try {
-      switch (command.action) {
-        case "quote-revision": {
-          const p = await repo.getProduction(productionId);
-          const lock = (
-            await changeLocks(p, (await bookOf(p)).currentProductionId)
-          ).pages;
-          if (lock) throw bookletConflict(lockMessage(lock));
-          const quote = await lifecycle.quoteRevision(
-            productionId,
-            revisionRequest(command),
-          );
-          return {
-            quoteHash: quote.hash,
-            credits: quote.credits,
-            units: quote.units.length,
-            // The balance beside the price, so a short wallet shows before Confirm.
-            availableCredits: (await readWallet(db, actor.uid, { actor }))
-              .available,
-          };
-        }
-        case "start-revision": {
-          const { orderId } = await repo.getProduction(productionId);
-          const runKey = flowKey(
-            fingerprint([orderId, "revision", command.requestId]),
-          );
-          const prior = await existingRun(runKey, productionId);
-          if (prior) return prior;
-          // After the replay checks, so a same-key retry still resumes (also
-          // one whose step is saved but whose Run has not started). The
-          // lifecycle transaction rechecks the latest version.
-          const saved = await db
-            .collection<{ _id: string }>("consumptionWorkflows")
-            .findOne(
-              {
-                _id: fingerprint([orderId, "revision", command.requestId]),
-                uid: actor.uid,
-              },
-              { projection: { _id: 1 } },
-            );
-          if (!saved) {
+        switch (command.action) {
+          case "quote-revision": {
             const p = await repo.getProduction(productionId);
             const lock = (
               await changeLocks(p, (await bookOf(p)).currentProductionId)
             ).pages;
             if (lock) throw bookletConflict(lockMessage(lock));
+            const quote = await lifecycle.quoteRevision(
+              productionId,
+              revisionRequest(command),
+            );
+            return {
+              quoteHash: quote.hash,
+              credits: quote.credits,
+              units: quote.units.length,
+              // The balance beside the price, so a short wallet shows before Confirm.
+              availableCredits: (await readWallet(db, actor.uid, { actor }))
+                .available,
+            };
           }
-          const workflowId = await lifecycle.startRevision(
-            productionId,
-            revisionRequest(command),
-            command.quoteHash,
-            command.acceptedCredits,
-          );
-          return enqueue(productionId, runKey, workflowId, null);
-        }
-        case "start-version": {
-          // R06: locked story/style/references change only in a new paid
-          // version. The finished book stays as it is, as the predecessor.
-          const p = await repo.getProduction(productionId);
-          const book = await db
-            .collection<{ title: string; currentProductionId: string | null }>(
-              "bookletBooks",
+          case "start-revision": {
+            const { orderId } = await repo.getProduction(productionId);
+            const runKey = flowKey(
+              fingerprint([orderId, "revision", command.requestId]),
+            );
+            const prior = await existingRun(runKey, productionId);
+            if (prior) return prior;
+            // After the replay checks, so a same-key retry still resumes (also
+            // one whose step is saved but whose Run has not started). The
+            // lifecycle transaction rechecks the latest version.
+            const saved = await db
+              .collection<{ _id: string }>("consumptionWorkflows")
+              .findOne(
+                {
+                  _id: fingerprint([orderId, "revision", command.requestId]),
+                  uid: actor.uid,
+                },
+                { projection: { _id: 1 } },
+              );
+            if (!saved) {
+              const p = await repo.getProduction(productionId);
+              const lock = (
+                await changeLocks(p, (await bookOf(p)).currentProductionId)
+              ).pages;
+              if (lock) throw bookletConflict(lockMessage(lock));
+            }
+            const workflowId = await lifecycle.startRevision(
+              productionId,
+              revisionRequest(command),
+              command.quoteHash,
+              command.acceptedCredits,
+            );
+            return enqueue(productionId, runKey, workflowId, null);
+          }
+          case "start-version": {
+            // R06: locked story/style/references change only in a new paid
+            // version. The finished book stays as it is, as the predecessor.
+            const p = await repo.getProduction(productionId);
+            const book = await db
+              .collection<{
+                title: string;
+                currentProductionId: string | null;
+              }>("bookletBooks")
+              .findOne(
+                {
+                  _id: p.bookletId as never,
+                  ownerId: actor.uid,
+                  "deletion.deletedAt": null,
+                },
+                { projection: { title: 1, currentProductionId: 1 } },
+              );
+            if (!book) throw bookletMissing();
+            // #126: a new version keeps the book's own package (its size).
+            const source = await sourcePackage(p);
+            if (source.catalogId !== command.catalogId)
+              throw bookletConflict(
+                "A new version keeps the book's package. Review the quote again.",
+              );
+            const successorId = fingerprint([
+              actor.uid,
+              "booklet-start-production",
+              command.key,
+            ]);
+            // A page edit or other work on this finished book is running (#41).
+            if (
+              book.currentProductionId === productionId &&
+              (await changeLocks(p, book.currentProductionId)).version ===
+                "busy"
             )
-            .findOne(
+              throw bookletConflict(busyBookMessage);
+            // Only the latest finished version; a same-key retry resumes.
+            if (
+              p.lifecycleState !== "completed" ||
+              ![productionId, successorId].includes(book.currentProductionId!)
+            )
+              throw bookletConflict(
+                "Only the latest finished version can start a new version.",
+              );
+            // Settle the start before the asynchronous notification in finally.
+            return await beginProduction(
               {
-                _id: p.bookletId as never,
-                ownerId: actor.uid,
-                "deletion.deletedAt": null,
+                action: "start",
+                key: command.key,
+                catalogId: command.catalogId,
+                revision: command.revision,
+                quoteHash: command.quoteHash,
+                acceptedCredits: command.acceptedCredits,
+                title: book.title,
+                brief: {
+                  ...p.brief,
+                  idea: `${p.brief.idea}\n\n${command.change}`,
+                },
               },
-              { projection: { title: 1, currentProductionId: 1 } },
+              {
+                bookletId: p.bookletId,
+                sourceProductionId: productionId,
+                source,
+              },
             );
-          if (!book) throw bookletMissing();
-          // #126: a new version keeps the book's own package (its size).
-          const source = await sourcePackage(p);
-          if (source.catalogId !== command.catalogId)
-            throw bookletConflict(
-              "A new version keeps the book's package. Review the quote again.",
-            );
-          const successorId = fingerprint([
-            actor.uid,
-            "booklet-start-production",
-            command.key,
-          ]);
-          // A page edit or other work on this finished book is running (#41).
-          if (
-            book.currentProductionId === productionId &&
-            (await changeLocks(p, book.currentProductionId)).version === "busy"
-          )
-            throw bookletConflict(busyBookMessage);
-          // Only the latest finished version; a same-key retry resumes.
-          if (
-            p.lifecycleState !== "completed" ||
-            ![productionId, successorId].includes(book.currentProductionId!)
-          )
-            throw bookletConflict(
-              "Only the latest finished version can start a new version.",
-            );
-          // Settle the start before the asynchronous notification in finally.
-          return await beginProduction(
-            {
-              action: "start",
+          }
+          case "retry": {
+            await repo.authorizeRetry(productionId, {
+              callId: command.callId,
               key: command.key,
-              catalogId: command.catalogId,
-              revision: command.revision,
-              quoteHash: command.quoteHash,
-              acceptedCredits: command.acceptedCredits,
-              title: book.title,
-              brief: {
-                ...p.brief,
-                idea: `${p.brief.idea}\n\n${command.change}`,
-              },
-            },
-            { bookletId: p.bookletId, sourceProductionId: productionId, source },
-          );
+            });
+            const { orderId } = await repo.getProduction(productionId);
+            const prior = await existingRun(
+              flowKey(fingerprint([orderId, "continue", command.key])),
+              productionId,
+            );
+            if (prior) return { authorized: true, continued: prior };
+            const latest = await latestRun(productionId);
+            return {
+              authorized: true,
+              continued:
+                latest && canStartNewAttempt(latest)
+                  ? await continueWith(productionId, command.key)
+                  : null,
+            };
+          }
+          case "continue":
+            if (
+              !command.lateReply &&
+              (await repo.getProduction(productionId)).lifecycleState ===
+                "completed"
+            )
+              return await retryCharge(productionId);
+            return continueWith(productionId, command.key, command.lateReply);
+          case "resume":
+            return resumeFlow(productionId);
+          case "reply":
+            return reply(productionId, command);
         }
-        case "retry": {
-          await repo.authorizeRetry(productionId, {
-            callId: command.callId,
-            key: command.key,
-          });
-          const { orderId } = await repo.getProduction(productionId);
-          const prior = await existingRun(
-            flowKey(fingerprint([orderId, "continue", command.key])),
-            productionId,
-          );
-          if (prior) return { authorized: true, continued: prior };
-          const latest = await latestRun(productionId);
-          return {
-            authorized: true,
-            continued:
-              latest && canStartNewAttempt(latest)
-                ? await continueWith(productionId, command.key)
-                : null,
-          };
-        }
-        case "continue":
-          if (
-            !command.lateReply &&
-            (await repo.getProduction(productionId)).lifecycleState ===
-              "completed"
-          )
-            return await retryCharge(productionId);
-          return continueWith(productionId, command.key, command.lateReply);
-        case "resume":
-          return resumeFlow(productionId);
-        case "reply":
-          return reply(productionId, command);
-      }
       } finally {
         // The book page's long poll wakes on every command but a quote (#64).
         if (command.action !== "quote-revision")
@@ -2477,6 +2492,4 @@ export function bookletApplication(
 // Optional Manager inputs (paragraph text) that carry a reply typed after its
 // question expired; see continueWith.
 const lateInputNames = ["late_reply_for", "late_reply"];
-// The conversational entry collects only the idea. The brief still requires an
-// audience, so it carries this fixed marker and the Manager asks the owner.
-export const audienceNotStated = "Not stated yet; ask the owner.";
+export { audienceNotStated };

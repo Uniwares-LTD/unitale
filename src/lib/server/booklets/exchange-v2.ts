@@ -24,6 +24,10 @@ import { readManagerModel, type ManagerModel } from "./manager-model";
 import { refreshBookletUsageV2 } from "./usage-v2";
 import { dbMeter } from "../mongo";
 import { id } from "./documents";
+import {
+  audienceNotStated,
+  audienceNeutral,
+} from "../../../project/booklets/application-contract";
 import type { AssessmentV2, WorkV2 } from "./documents-v2";
 import {
   GuardInvalid,
@@ -162,6 +166,28 @@ function escapedBytes(value: unknown) {
 
 /** Bounds on the document facts a decision's context carries, in bytes of JSON. */
 export const documentBytes = { contents: 48 * 1024, latest: 32 * 1024 };
+
+/**
+ * The context contract a Manager package declares on the exchange call (#64 R4). Without
+ * it the context is what package 0.4.0 reads; with it, C1's excerpts and C7's neutral audience.
+ */
+export const managerContextContract = "0.5.0";
+/** C1: what a declared Manager's decision context holds, in bytes of JSON before escaping. */
+export const contextLimits = {
+  total: 24 * 1024,
+  excerpt: 1024,
+  cutExcerpt: 256,
+};
+
+/** The first `max` bytes of `text`, cut on a UTF-8 character boundary. */
+export function excerptOf(text: string, max: number) {
+  const bytes = Buffer.from(text, "utf8");
+  if (bytes.length <= max) return text;
+  let end = max;
+  // A continuation byte (10xxxxxx) at the cut means the character began before it.
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+  return bytes.subarray(0, end).toString("utf8");
+}
 
 /** Inside a turn, "decide" means a decision follows; the reply names the node (commitment 6). */
 const decides = "decide";
@@ -436,7 +462,9 @@ export function bookletExchangeToolV2(deps: {
       decision?: string;
       reason?: string;
       executionReady?: string;
+      contextContract?: string;
     };
+    const declared = value.contextContract === managerContextContract;
     const authorized = context.ownedRun;
     if (!authorized?.run?.target)
       throw bookletConflict(
@@ -631,6 +659,7 @@ export function bookletExchangeToolV2(deps: {
           current,
           outside,
           before && facts ? facts : undefined,
+          declared,
         );
         askBytes = Buffer.byteLength(JSON.stringify(text));
         askContents = escapedBytes(
@@ -685,6 +714,7 @@ export function bookletExchangeToolV2(deps: {
                 setting,
                 askBytes: askBytes ?? 0,
                 askContents,
+                declared,
                 began,
               },
               // A refused or moved attempt is timed too.
@@ -738,6 +768,7 @@ export function bookletExchangeToolV2(deps: {
               context,
               await setting,
               value.executionReady,
+              declared,
             ).finally(() =>
               context.phase?.("finish", performance.now() - finishing),
             );
@@ -774,6 +805,8 @@ export function bookletExchangeToolV2(deps: {
       setting: Promise<ManagerModel>;
       askBytes?: number;
       askContents?: number;
+      /** The call declared the 0.5.0 context contract. */
+      declared?: boolean;
       /** When the exchange began, for the chain's time budget. */
       began?: number;
     } = { prior: [], setting: Promise.resolve("fast") },
@@ -1858,6 +1891,7 @@ export function bookletExchangeToolV2(deps: {
         const { contents } = boundContents(
           now,
           await currentRevisions(bound, now),
+          sizing.declared,
         );
         return Math.max(0, escapedBytes(contents) - (sizing.askContents ?? 0));
       }
@@ -1875,11 +1909,79 @@ export function bookletExchangeToolV2(deps: {
     });
   }
 
+  /** C7: the audience marker without its instruction; the stored brief is unchanged. */
+  function neutralBrief(brief: unknown) {
+    return isObj(brief) && brief.audience === audienceNotStated
+      ? { ...brief, audience: audienceNeutral }
+      : (brief ?? null);
+  }
+
+  /**
+   * The context text. A declared Manager's stays under `contextLimits.total` bytes (before
+   * escaping): over it, the excerpts are cut to 256 bytes, then dropped, then an unsaved
+   * `latest.result` is named instead of sent (it stays readable with read_document). The
+   * facts the guard needs (usage, state, fences, brief, configuration, indexes) are never
+   * trimmed, so a context still over the cap after every step carries `contextOverCap`.
+   */
+  function contextText(facts: Obj, documents: Obj, declared: boolean) {
+    const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+    let context: Obj = { ...facts, ...documents };
+    if (!declared || size(context) <= contextLimits.total)
+      return JSON.stringify(context);
+    const trimmed: string[] = [];
+    const contents = documents.contents as Obj;
+    const map = (change: (entry: Obj) => Obj) =>
+      Object.fromEntries(
+        Object.entries(contents).map(([key, entry]) => [
+          key,
+          change(entry as Obj),
+        ]),
+      );
+    // Each step keeps the ones before it.
+    const again = (next: Obj, note: string) => {
+      trimmed.push(note);
+      context = { ...context, ...next, contextTrimmed: trimmed };
+    };
+    again(
+      {
+        contents: map((entry) => ({
+          ...entry,
+          excerpt: excerptOf(
+            String(entry.excerpt ?? ""),
+            contextLimits.cutExcerpt,
+          ),
+        })),
+      },
+      "excerpts-cut",
+    );
+    if (size(context) > contextLimits.total)
+      again(
+        {
+          contents: map((entry) =>
+            Object.fromEntries(
+              Object.entries(entry).filter(([key]) => key !== "excerpt"),
+            ),
+          ),
+        },
+        "excerpts-dropped",
+      );
+    const latest = documents.latest as Obj | null;
+    if (size(context) > contextLimits.total && latest && latest.result)
+      again(
+        { latest: { ...latest, result: null, resultOmitted: true } },
+        "latest-result-omitted",
+      );
+    // The facts alone can pass the cap; say so rather than trim what the guard needs.
+    if (size(context) > contextLimits.total) context.contextOverCap = true;
+    return JSON.stringify(context);
+  }
+
   /** The context a decision reads: the shared facts and the production's documents. */
   async function decisionContext(
     production: Obj,
     outside: (production: Obj) => Scope,
     known?: Obj,
+    declared = false,
   ) {
     const [facts, documents] = await Promise.all([
       known ??
@@ -1887,9 +1989,9 @@ export function bookletExchangeToolV2(deps: {
           { aiModeProtocol: 1 },
           outside(production),
         ) as Promise<Obj>),
-      documentFacts(outside(production).db, production),
+      documentFacts(outside(production).db, production, declared),
     ]);
-    return JSON.stringify({ ...facts, ...documents });
+    return contextText(facts, documents, declared);
   }
 
   /** After the commit: the context for a decision and the next child's originals. */
@@ -1900,6 +2002,7 @@ export function bookletExchangeToolV2(deps: {
     context: ToolContext,
     setting: ManagerModel,
     executionReady: string | undefined,
+    declared = false,
   ) {
     const model = managerModel(setting, stored.refusal !== null);
     const decide = stored.next === decides;
@@ -1914,14 +2017,22 @@ export function bookletExchangeToolV2(deps: {
     let attached: { data: Uint8Array; mimeType: string }[] = [];
     // A decision reads the context, and so does the decision after a question's answer.
     if (reply.next === "ask")
-      reply = { ...reply, context: await decisionContext(production, outside) };
+      reply = {
+        ...reply,
+        context: await decisionContext(
+          production,
+          outside,
+          undefined,
+          declared,
+        ),
+      };
     if (decide) {
       const [facts, documents] = await Promise.all([
         deps.effects.context(
           { aiModeProtocol: 1 },
           outside(production),
         ) as Promise<Obj>,
-        documentFacts(outside(production).db, production),
+        documentFacts(outside(production).db, production, declared),
       ]);
       // The facts node's gate: reason only while activation, usage, cancellation and the lease allow it.
       // Package 0.4.0 passes its execution_ready variable; a direct call without it is not gated by it.
@@ -1960,7 +2071,7 @@ export function bookletExchangeToolV2(deps: {
       else
         reply = {
           ...reply,
-          context: JSON.stringify({ ...facts, ...documents }),
+          context: contextText(facts, documents, declared),
         };
     }
     // What the next exchange is sent, after the branch the reply names; nothing when the loop ends.
@@ -2063,13 +2174,28 @@ export function bookletExchangeToolV2(deps: {
     return new Map(rows.map((row) => [String(row._id), row.content]));
   }
   /** Contents up to `documentBytes.contents`, in artifact order; the rest are named. */
-  function boundContents(production: Obj, byId: Map<string, unknown>) {
+  function boundContents(
+    production: Obj,
+    byId: Map<string, unknown>,
+    excerpts = false,
+  ) {
     const contents: Obj = {};
     const omitted: string[] = [];
     let bytes = 0;
     for (const artifact of currentArtifacts(production)) {
       const content = byId.get(String(artifact.currentRevisionId));
       if (content === undefined) continue;
+      if (excerpts) {
+        // C1: kind, revision, size and the start; the full text is read_document's.
+        const text = JSON.stringify(content);
+        contents[String(artifact.id)] = {
+          kind: artifact.kind,
+          revisionId: artifact.currentRevisionId,
+          bytes: Buffer.byteLength(text),
+          excerpt: excerptOf(text, contextLimits.excerpt),
+        };
+        continue;
+      }
       const size = Buffer.byteLength(JSON.stringify(content));
       if (bytes + size > documentBytes.contents)
         omitted.push(String(artifact.id));
@@ -2081,7 +2207,7 @@ export function bookletExchangeToolV2(deps: {
     return { contents, omitted };
   }
 
-  async function documentFacts(db: Db, production: Obj) {
+  async function documentFacts(db: Db, production: Obj, declared = false) {
     const artifacts = (
       Array.isArray(production.subjects) ? production.subjects : []
     ).flatMap(
@@ -2158,11 +2284,30 @@ export function bookletExchangeToolV2(deps: {
             },
           ),
     ]);
-    const { contents, omitted } = boundContents(production, byId);
-    const result =
-      latest &&
-      Buffer.byteLength(JSON.stringify(latest.resultPayload ?? null)) <=
-        documentBytes.latest
+    const { contents, omitted } = boundContents(production, byId, declared);
+    // C1: a proposal already saved as a revision is not sent again; its status and reference stay.
+    const saved =
+      declared && latest
+        ? Boolean(
+            await db
+              .collection("bookletRevisions")
+              .findOne(
+                { ...owner, "provenance.operationId": latest.callId },
+                { projection: { _id: 1 } },
+              ),
+          )
+        : false;
+    const result = saved
+      ? {
+          callId: latest!.callId,
+          service: latest!.service,
+          operation: latest!.operation,
+          status: latest!.status,
+          saved: true,
+        }
+      : latest &&
+          Buffer.byteLength(JSON.stringify(latest.resultPayload ?? null)) <=
+            documentBytes.latest
         ? {
             callId: latest.callId,
             service: latest.service,
@@ -2182,7 +2327,9 @@ export function bookletExchangeToolV2(deps: {
           : null;
     return {
       production: {
-        brief: production.brief ?? null,
+        brief: declared
+          ? neutralBrief(production.brief)
+          : (production.brief ?? null),
         creativeConfig: production.creativeConfigSnapshot ?? null,
         sourceProductionId: sourceId,
         ...(source ? { sourceSubjects: source.subjects ?? [] } : {}),

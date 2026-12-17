@@ -57,6 +57,9 @@ and the adapter; the table does not require unrelated suites for every task.
   owns the checkpoints that implement it, with its status table and the rules for
   unattended work; [its history](features/booklet-generation/responsiveness-history.md)
   holds the dated build diary.
+  [Values the booklet models produce](features/booklet-generation/model-values.md)
+  classifies every value the Manager and the specialists produce, what happens when one
+  is wrong, and the refusal baseline behind the plan's model-value slices.
   [First-package specification](features/booklet-generation/workflow-package-spec.md)
   owns the detailed operation mapping, proposed contracts, configuration inputs and
   app/MCP/UI change inventory for generating the seven workflows.
@@ -177,7 +180,8 @@ and the adapter; the table does not require unrelated suites for every task.
   with the real exchange by `tests/accounts/booklet-loop.test.ts`, which also records the
   decide corpus (`tests/booklet-compat/fixtures/decide-corpus.json`). The staging Dify
   scripts, including the corpus replay `decide-score.mjs` and the standing loop transport
-  diagnostic `loop-probe.mjs`, are in `scripts/dify`.
+  diagnostic `loop-probe.mjs` and the R4 transport probe `transport-probe.mjs` (MCP
+  against HTTP request nodes, long Start inputs), are in `scripts/dify`.
   The staging booklet journey that the #64 measurements run, `scripts/staging/journey.mjs`,
   signs in as the staging test account and answers the Manager like a creator; its evidence
   goes to `output/journeys/`.
