@@ -1,6 +1,7 @@
 import "server-only";
 import { fingerprint } from "../foundation/canonical";
 import { bookletOperationsV2 } from "./work-v2";
+import { correctionRootOf } from "./repository-v2";
 
 /**
  * What the exchange fills in before the guard checks a Manager action (#64, one-package
@@ -415,6 +416,26 @@ class Filler {
             .join(", ")}).`,
         );
       registration.targets = targets;
+    }
+    // A correction's task identity: the Manager names the findings, the app derives the rest
+    // (the repository's own correctionRootOf, which checks it at registration).
+    if (isObj(registration.correction)) {
+      const production = this.store.production;
+      registration.correction = {
+        ...registration.correction,
+        family:
+          registration.correction.family ??
+          (service === "image-executor" ? "image" : "llm"),
+        rootId: correctionRootOf(
+          production._id,
+          {
+            service: service as never,
+            operation,
+            targetIds: registration.targets as string[],
+          },
+          production.revisionChargeId ?? "platform",
+        ),
+      };
     }
     // Constraints: the purchase wins; a maximum takes the smaller value.
     const pack = this.store.production.creativeConfigSnapshot ?? {};
@@ -1008,8 +1029,10 @@ class Filler {
     return args;
   }
 
-  /** A saved original's mutation key is derived from what it saves. */
+  /** A saved original's mutation key is derived from what it saves; a manifest cites its pages' pictures. */
   async save(args: Obj): Promise<Obj> {
+    if (isObj(args.content) && args.content.kind === "book-manifest")
+      await this.manifest(args);
     if (
       isObj(args.content) &&
       typeof args.content.callId === "string" &&
@@ -1080,6 +1103,36 @@ class Filler {
       evidence: work.evidenceIds ?? [],
       mutationKey: fingerprint(["exchange-picture", callId, first.outputKey]),
     };
+  }
+
+  /**
+   * A book manifest binds the page pictures it lists: their artifacts are its sources and
+   * their originals its assets, so the Manager names only each page and its assetId.
+   */
+  private async manifest(args: Obj) {
+    const pages: Obj[] = Array.isArray(args.content.pages)
+      ? args.content.pages
+      : [];
+    if (args.sources === undefined) {
+      const pictures = pages.map((page) => {
+        const subject = this.subjects.get(String(page?.pageId));
+        const picture = (subject?.artifacts ?? []).find(
+          (a: Obj) => a.kind === "page-image",
+        );
+        if (!picture)
+          throw new FillRefusal(
+            `Index and save the picture of page ${quote(page?.pageId)} first: the manifest lists it.`,
+          );
+        return picture.id as string;
+      });
+      args.sources = pictures;
+    }
+    args.sources = await this.cite(args.sources, "sources");
+    if (args.assets === undefined)
+      args.assets = (args.sources as { revisionId: string }[]).flatMap(
+        (source) => this.revision(source.revisionId).assets,
+      );
+    args.evidence ??= [];
   }
 
   /** Indexing a story planner's proposals uses the subject IDs the proposals use. */

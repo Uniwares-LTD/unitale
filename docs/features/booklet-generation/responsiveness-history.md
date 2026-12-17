@@ -415,3 +415,13 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   `correctionRootId` (a correction's registration names it), a latest result is sent
   without its hashes, and a proposal whose saved revision was since superseded is sent
   again (accepted: rare, and it costs no command; the old any-revision check cost one).
+
+- **2026-12-17, P5 package merged (not published).** Manager package 0.5.0 joins the
+  branch: one prompt for both decide nodes, the graph's `finish` node removed (the stop
+  takes `exchange.result` and `exchange.view`), the picture save by callId restored in the
+  prompt, `correctionRootOf` shared by the repository and the fills, and a test that
+  guards every manifest workflow's sha256 and bytes. At the merge the prompt's
+  `sourcesOmitted` was dropped: P1b's view lists every current revision of the indexed
+  subjects, so nothing else is left out. The decide harness store reads no kept
+  originals, so a picture save by callId is refused as not yet retained. The paid replay
+  (124 calls) has not run and waits for the owner.
