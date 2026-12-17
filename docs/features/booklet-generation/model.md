@@ -338,6 +338,20 @@ partial `runtimeLogs` index on `productionId` and `timestamp`; booklet `mcp-tool
 runtime records now carry optional `runId`, `productionId` and `turn`. The JSON
 example and the complete diagram include the round; the core diagram does not.
 
+Issue 64 checkpoint P2 adds the data-only migration `booklets:0008-reset` (before release;
+owner-approved on 2026-12-17; no model field, collection or index changes). It refuses
+to start while a booklet Run is not finished or a credit hold of one is still active (it
+settles nothing), removes the stored image files through the object store, then deletes
+every record in the booklet collections (books, productions, revisions, repository and
+service writes, work, assessments, acceptances, call origins, generations, review
+requests, quality reviews, reuse acceptances, MCP transfers, parts and budgets, signals,
+responsiveness rounds, assets and asset bytes), the booklet Runs (`aiJobs` whose
+`run.target.adapter` is `booklet`) and their `runEvents`, `runDecisions` and `aiUsage`, and
+verifies none remain. The credit ledger and reservations, consumption orders, charges
+and allocations, audit events, runtime logs, execution evidence and the booklet
+settings and workflow policies stay. With no booklets it changes nothing, and a second
+run is safe. The JSON example and both diagrams are unaffected.
+
 Issue 64 checkpoint 2b adds `bookletSignals`, one document per booklet:
 `{_id: productionId, stamp, updatedAt}`. After a committed write the book page shows
 (a worker event, form or job status of a booklet Run, its settlement, an answer

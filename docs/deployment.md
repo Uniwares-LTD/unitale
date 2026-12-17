@@ -61,6 +61,18 @@ installation, approval-claim acceptance, recovery rehearsal and a separately aut
 staging run remain gates. The existing manual host sequence stays deferred. No live
 ledger or serving-release change is claimed here.
 
+Migration `booklets:0008-reset` (#64 P2, before release) deletes all booklet data and
+image files and keeps ledger, consumption and audit records; production holds none, so it
+changes nothing there. Before it runs on staging: take the backup, make sure no booklet
+Run is active and no credit hold of one is open (it refuses otherwise and settles
+nothing), and run it with the staging private storage configured (`ASSET_STORE` and
+`ASSET_S3_*`) so the image files can be removed; it refuses when stored files belong
+to a storage it does not know. It is safe to repeat after a failure. Reverting the app
+afterwards starts normally (startup does not read the ledger and the previous release's
+runner ignores the recorded id), but the read-only status and the release gate list it
+as unknown history and stop at `owner-action-required`, so a rollback needs the owner's
+review of that one id.
+
 Recheck serving revision, readiness and the full ledger before a later staging preview.
 The current configured target is `staging`; production remains inactive. Use the exact
 source/image retained by Release rather than copying the planning reference identities.
