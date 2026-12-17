@@ -85,6 +85,9 @@ function journey(
     async findings() {
       return [];
     },
+    async reviewed() {
+      return [];
+    },
     ownerId: "owner",
     async asset() {
       return null;

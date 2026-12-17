@@ -2056,64 +2056,8 @@ export function bookletExchangeToolV2(deps: {
       : (brief ?? null);
   }
 
-  /**
-   * The context text: the Manager's view of the facts and documents (manager-view-v2.ts),
-   * under `contextLimits.total` bytes (before
-   * escaping): over it, the excerpts are cut to 256 bytes, then dropped, then an unsaved
-   * `latest.result` is named instead of sent (it stays readable with read_document). The
-   * facts the guard needs (usage, state, fences, brief, configuration, indexes) are never
-   * trimmed, so a context still over the cap after every step carries `contextOverCap`.
-   */
   function contextText(facts: Obj, documents: Obj) {
-    const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-    let context: Obj = managerView({ ...facts, ...documents });
-    if (size(context) <= contextLimits.total) return JSON.stringify(context);
-    const trimmed: string[] = [];
-    const contents = context.contents as Obj;
-    const map = (change: (entry: Obj) => Obj) =>
-      Object.fromEntries(
-        Object.entries(contents).map(([key, entry]) => [
-          key,
-          change(entry as Obj),
-        ]),
-      );
-    // Each step keeps the ones before it.
-    const again = (next: Obj, note: string) => {
-      trimmed.push(note);
-      context = { ...context, ...next, contextTrimmed: trimmed };
-    };
-    again(
-      {
-        contents: map((entry) => ({
-          ...entry,
-          excerpt: excerptOf(
-            String(entry.excerpt ?? ""),
-            contextLimits.cutExcerpt,
-          ),
-        })),
-      },
-      "excerpts-cut",
-    );
-    if (size(context) > contextLimits.total)
-      again(
-        {
-          contents: map((entry) =>
-            Object.fromEntries(
-              Object.entries(entry).filter(([key]) => key !== "excerpt"),
-            ),
-          ),
-        },
-        "excerpts-dropped",
-      );
-    const latest = context.latest as Obj | null;
-    if (size(context) > contextLimits.total && latest && latest.result)
-      again(
-        { latest: { ...latest, result: null, resultOmitted: true } },
-        "latest-result-omitted",
-      );
-    // The facts alone can pass the cap; say so rather than trim what the guard needs.
-    if (size(context) > contextLimits.total) context.contextOverCap = true;
-    return JSON.stringify(context);
+    return managerContext({ ...facts, ...documents });
   }
 
   /** The context a decision reads: the shared facts and the production's documents. */
@@ -2599,6 +2543,66 @@ export function bookletExchangeToolV2(deps: {
   }
 }
 
+/**
+ * The context text: the Manager's view of the facts and documents (manager-view-v2.ts),
+ * under `contextLimits.total` bytes (before
+ * escaping): over it, the excerpts are cut to 256 bytes, then dropped, then an unsaved
+ * `latest.result` is named instead of sent. The
+ * facts the guard needs (usage, state, fences, brief, configuration, indexes) are never
+ * trimmed, so a context still over the cap after every step carries `contextOverCap`.
+ */
+export function managerContext(input: Obj) {
+  const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+  let context: Obj = managerView(input);
+  if (size(context) <= contextLimits.total) return JSON.stringify(context);
+  const trimmed: string[] = [];
+  const contents = context.contents as Obj;
+  const map = (change: (entry: Obj) => Obj) =>
+    Object.fromEntries(
+      Object.entries(contents).map(([key, entry]) => [
+        key,
+        change(entry as Obj),
+      ]),
+    );
+  // Each step keeps the ones before it.
+  const again = (next: Obj, note: string) => {
+    trimmed.push(note);
+    context = { ...context, ...next, contextTrimmed: trimmed };
+  };
+  again(
+    {
+      contents: map((entry) => ({
+        ...entry,
+        excerpt: excerptOf(
+          String(entry.excerpt ?? ""),
+          contextLimits.cutExcerpt,
+        ),
+      })),
+    },
+    "excerpts-cut",
+  );
+  if (size(context) > contextLimits.total)
+    again(
+      {
+        contents: map((entry) =>
+          Object.fromEntries(
+            Object.entries(entry).filter(([key]) => key !== "excerpt"),
+          ),
+        ),
+      },
+      "excerpts-dropped",
+    );
+  const latest = context.latest as Obj | null;
+  if (size(context) > contextLimits.total && latest && latest.result)
+    again(
+      { latest: { ...latest, result: null, resultOmitted: true } },
+      "latest-result-omitted",
+    );
+  // The facts alone can pass the cap; say so rather than trim what the guard needs.
+  if (size(context) > contextLimits.total) context.contextOverCap = true;
+  return JSON.stringify(context);
+}
+
 /** The stored records the fills read, through `db` (the transaction's, inside one). */
 function fillStore(
   db: Db,
@@ -2610,6 +2614,37 @@ function fillStore(
     ownerId,
     productionId: production._id,
     documentVersion: 2 as const,
+  };
+  // The assessments holding some findings, read once for the findings and what they reviewed.
+  const holding = new Map<string, Promise<AssessmentV2[]>>();
+  const assessmentsWith = (ids: string[]) => {
+    const key = JSON.stringify([...ids].sort());
+    let rows = holding.get(key);
+    if (!rows) {
+      rows = db
+        .collection<AssessmentV2>("bookletAssessments")
+        .find(
+          {
+            ownerId,
+            productionId: production._id,
+            "assessment.findings": {
+              $elemMatch: { id: { $in: ids }, classification: "confirmed" },
+            },
+          },
+          {
+            projection: {
+              "assessment.findings": 1,
+              "assessment.sources": 1,
+              "assessment.coverage.targetIds": 1,
+              "assessment.targetHash": 1,
+            },
+            sort: { createdAt: -1 },
+          },
+        )
+        .toArray();
+      holding.set(key, rows);
+    }
+    return rows;
   };
   return {
     production,
@@ -2666,21 +2701,8 @@ function fillStore(
         : null;
     },
     findings: async (ids) => {
-      const rows = await db
-        .collection<AssessmentV2>("bookletAssessments")
-        .find(
-          {
-            ownerId,
-            productionId: production._id,
-            "assessment.findings": {
-              $elemMatch: { id: { $in: ids }, classification: "confirmed" },
-            },
-          },
-          { projection: { "assessment.findings": 1 }, sort: { createdAt: -1 } },
-        )
-        .toArray();
       const found: Obj[] = [];
-      for (const row of rows)
+      for (const row of await assessmentsWith(ids))
         for (const finding of row.assessment.findings)
           if (
             ids.includes(finding.id) &&
@@ -2690,6 +2712,22 @@ function fillStore(
             found.push(finding);
       return found;
     },
+    // Newest review first. A correction review's sources hold its baseline too: what it
+    // reviewed is the source with its target hash.
+    reviewed: async (ids) =>
+      (await assessmentsWith(ids)).flatMap((row) => {
+        const targets = row.assessment.sources.filter((source) =>
+          (row.assessment.coverage?.targetIds ?? []).includes(
+            source.artifactId,
+          ),
+        );
+        const exact = targets.filter(
+          (source) => source.contentHash === row.assessment.targetHash,
+        );
+        return (exact.length ? exact : targets).map(
+          ({ artifactId, revisionId }) => ({ artifactId, revisionId }),
+        );
+      }),
   };
 }
 

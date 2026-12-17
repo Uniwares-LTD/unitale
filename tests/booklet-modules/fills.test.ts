@@ -160,6 +160,11 @@ const production = {
 };
 // The originals kept so far, by asset ID (the exchange derives the ID from the output).
 const assets = new Map<string, { assetId: string; sha256: string }>();
+// Confirmed findings by review: what each review reviewed and found.
+const reviews: {
+  reviewed: { artifactId: string; revisionId: string }[];
+  findings: any[];
+}[] = [];
 function store(work: FillWork[] = [], facts: any = null) {
   const reads: string[][] = [];
   const workReads: string[] = [];
@@ -184,8 +189,15 @@ function store(work: FillWork[] = [], facts: any = null) {
       workReads.push(callId);
       return work.find((row) => row.callId === callId) ?? null;
     },
-    async findings() {
-      return [];
+    async findings(ids) {
+      return reviews.flatMap((r) =>
+        r.findings.filter((f) => ids.includes(f.id)),
+      );
+    },
+    async reviewed(ids) {
+      return reviews
+        .filter((r) => r.findings.some((f) => ids.includes(f.id)))
+        .flatMap((r) => r.reviewed);
     },
     ownerId: "owner",
     async asset(assetId) {
@@ -894,6 +906,22 @@ test("a book manifest cites its pages' pictures: the Manager names pages and ass
       { ...s, production: withPicture },
     );
     assert.deepEqual(filled.sources, [tuple("rev-page-image")]);
+    // A page named without its assetId takes its picture's.
+    const bare = await fillAction(
+      "save_revision",
+      {
+        artifactId: "book-manifest",
+        content: {
+          kind: "book-manifest",
+          pages: [{ pageId: "page-1" }],
+          continuityPairs: [],
+        },
+      },
+      { ...s, production: withPicture },
+    );
+    assert.deepEqual(bare.content.pages, [
+      { pageId: "page-1", assetId: "asset-page-1" },
+    ]);
     assert.deepEqual(filled.assets, [picture.asset]);
     assert.deepEqual(filled.evidence, []);
     assert.match(filled.mutationKey, /^save-[a-f0-9]{48}$/);
@@ -957,4 +985,119 @@ test("a correction names its findings: the app adds the task's family and rootId
   );
   assert.equal(picture.registration.correction.family, "image");
   assert.match(picture.registration.correction.rootId, /^[a-f0-9]{64}$/);
+});
+
+test("a correction review names its findings: the app adds the baseline they were found on", async () => {
+  const finding = {
+    id: "finding-1",
+    classification: "confirmed",
+    note: "Too dark.",
+  };
+  reviews.push({
+    reviewed: [{ artifactId: "book-style", revisionId: "rev-style-0" }],
+    findings: [finding],
+  });
+  try {
+    const correction = (findingIds: string[]) =>
+      fillAction(
+        "service",
+        {
+          service: "quality-reviewer",
+          callId: "review-fix",
+          operation: "correction",
+          items: [{ input: { targetIds: ["book-style"], findingIds } }],
+        },
+        store(),
+      );
+    const filled = await correction(["finding-1"]);
+    const input = filled.items[0].input;
+    assert.deepEqual(input.before, olderStyle);
+    assert.deepEqual(input.after, style);
+    assert.deepEqual(input.findings, [finding]);
+    assert.deepEqual(
+      filled.sources.map((s: any) => s.revisionId),
+      ["rev-style", "rev-style-0"],
+    );
+    // A second round: the failed correction review of an in-between revision also
+    // named finding-1. The newest review holding it is the one meant.
+    reviews.unshift({
+      reviewed: [{ artifactId: "book-style", revisionId: "rev-style-1" }],
+      findings: [finding],
+    });
+    rows.push(
+      revision("rev-style-1", "book-style", "book", {
+        ...style,
+        direction: "Pastel.",
+      }),
+    );
+    try {
+      const second = await correction(["finding-1"]);
+      assert.deepEqual(second.items[0].input.before, {
+        ...style,
+        direction: "Pastel.",
+      });
+    } finally {
+      reviews.shift();
+      rows.pop();
+    }
+    await refused(
+      correction(["finding-9"]),
+      /^Name the findings the review of "book-style"'s earlier revision confirmed/,
+    );
+  } finally {
+    reviews.pop();
+  }
+});
+
+test("a picture's correction review compares both originals, the baseline's first", async () => {
+  const older = {
+    kind: "reference",
+    asset: { assetId: "asset-sample-0", sha256: "c".repeat(64) },
+  };
+  rows.push(
+    revision(
+      "rev-sample-picture-0",
+      "style-sample-1-reference",
+      "style-sample-1",
+      older,
+      [older.asset],
+    ),
+  );
+  reviews.push({
+    reviewed: [
+      {
+        artifactId: "style-sample-1-reference",
+        revisionId: "rev-sample-picture-0",
+      },
+    ],
+    findings: [{ id: "finding-2", classification: "confirmed" }],
+  });
+  try {
+    const filled = await fillAction(
+      "service",
+      {
+        service: "quality-reviewer",
+        callId: "review-picture-fix",
+        operation: "correction",
+        items: [
+          {
+            input: {
+              targetIds: ["style-sample-1-reference"],
+              findingIds: ["finding-2"],
+            },
+          },
+        ],
+      },
+      store(),
+    );
+    const input = filled.items[0].input;
+    assert.equal(input.visual, true);
+    assert.deepEqual(
+      input.referencePositions.map((i: number) => filled.references[i].assetId),
+      ["asset-sample-0", picture.asset.assetId],
+    );
+  } finally {
+    reviews.pop();
+    rows.pop();
+  }
 });

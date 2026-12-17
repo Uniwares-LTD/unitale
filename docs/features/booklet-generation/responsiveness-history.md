@@ -425,3 +425,18 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   subjects, so nothing else is left out. The decide harness store reads no kept
   originals, so a picture save by callId is refused as not yet retained. The paid replay
   (124 calls) has not run and waits for the owner.
+
+- **2026-12-17, P5 N9 review round 1 fixed.** The prompt review found that the 0.5.0
+  prompt asked for an identity the view no longer sends: a correction review's baseline
+  revisionId. The Manager now names the failed review's findings only. The fills take
+  the baseline from the newest review holding those findings (finding IDs are unique
+  within one review only). A correction review's own sources hold its baseline too, so
+  its reviewed revision is the one with its target hash. A picture's correction compares
+  both originals, the baseline's first, with `visual` set. A manifest names its pages
+  only, and the fills add each page picture's assetId. The prompt describes
+  `contextTrimmed`, `latest.saved` and `latest.resultOmitted`, and no longer offers an
+  older-revision cite (19,259 characters). The replay harness now uses the app's own
+  trimming (`managerContext`), knows the revisions the recorded reviews read, and
+  derives baselines as the app does. Its `asset` stub treats every original as
+  retained, so the replay scores request shapes and cannot catch a skipped
+  `retain_original`.

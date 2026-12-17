@@ -51,6 +51,10 @@ export type FillStore = {
   work(callId: string): Promise<FillWork | null>;
   /** Confirmed findings with these IDs, from this production's assessments. */
   findings(ids: string[]): Promise<Obj[]>;
+  /** What the reviews holding these findings reviewed, newest review first. */
+  reviewed(
+    ids: string[],
+  ): Promise<{ artifactId: string; revisionId: string }[]>;
   /** The owner the production's records are keyed by. */
   ownerId: string;
   /** A ready original picture of this production by its asset ID. */
@@ -679,6 +683,8 @@ class Filler {
       Array.isArray(args.references) && args.references.length
         ? args.references
         : [];
+    // A correction adds its baseline's originals to the same list.
+    args.references = references;
     for (const item of items) {
       const targets: string[] = item.input.targetIds;
       const selected = sources.filter(
@@ -726,13 +732,34 @@ class Filler {
   ) {
     if (item.input.after === undefined && selected.length === 1)
       item.input.after = this.revision(selected[0].revisionId).content;
+    const findingIds: string[] = Array.isArray(item.input.findingIds)
+      ? item.input.findingIds
+      : Array.isArray(registration.correction?.findingIds)
+        ? registration.correction.findingIds
+        : [];
     if (item.input.before === undefined) {
-      const baselineId =
+      let baselineId =
         typeof item.input.baselineRevisionId === "string"
           ? item.input.baselineRevisionId
           : typeof item.baseline === "string"
             ? item.baseline
             : null;
+      // The baseline is the revision the review that found these findings reviewed: the
+      // Manager names the findings, never the revision (P5 review, N9).
+      if (!baselineId && findingIds.length && selected.length === 1) {
+        const after = this.revision(selected[0].revisionId);
+        // Finding IDs are unique within one review only: the newest review holding
+        // them is the one the Manager means, as for the findings themselves.
+        const before = (await this.store.reviewed(findingIds)).find(
+          (r) =>
+            r.artifactId === after.artifactId && r.revisionId !== after._id,
+        );
+        if (!before)
+          throw new FillRefusal(
+            `Name the findings the review of ${quote(after.artifactId)}'s earlier revision confirmed: none of ${findingIds.map(quote).join(", ")} is one.`,
+          );
+        baselineId = before.revisionId;
+      }
       if (baselineId) {
         await this.load([baselineId]);
         const baseline = this.read.get(baselineId);
@@ -752,15 +779,25 @@ class Filler {
           )
         )
           args.sources.push(tuple);
+        // A picture's correction compares both originals: the baseline's come first.
+        if (baseline.assets.length && item.input.referencePositions?.length) {
+          const references = args.references as Obj[];
+          for (const asset of baseline.assets)
+            if (!references.some((r) => r.assetId === asset.assetId))
+              references.push({ assetId: asset.assetId, sha256: asset.sha256 });
+          item.input.referencePositions = [
+            ...baseline.assets.map((asset) =>
+              references.findIndex((r) => r.assetId === asset.assetId),
+            ),
+            ...item.input.referencePositions,
+          ];
+          item.input.visual = true;
+        }
         delete item.input.baselineRevisionId;
       }
     }
     if (item.input.findings === undefined) {
-      const ids = Array.isArray(item.input.findingIds)
-        ? item.input.findingIds
-        : Array.isArray(registration.correction?.findingIds)
-          ? registration.correction.findingIds
-          : [];
+      const ids = findingIds;
       if (ids.length) {
         const findings = await this.store.findings(ids);
         const unknown = ids.filter(
@@ -1106,14 +1143,15 @@ class Filler {
   }
 
   /**
-   * A book manifest binds the page pictures it lists: their artifacts are its sources and
-   * their originals its assets, so the Manager names only each page and its assetId.
+   * A book manifest binds the page pictures it lists: their artifacts are its sources,
+   * their originals its assets and each page's assetId, so the Manager names the pages.
    */
   private async manifest(args: Obj) {
     const pages: Obj[] = Array.isArray(args.content.pages)
       ? args.content.pages
       : [];
-    if (args.sources === undefined) {
+    const named = args.sources === undefined;
+    if (named) {
       const pictures = pages.map((page) => {
         const subject = this.subjects.get(String(page?.pageId));
         const picture = (subject?.artifacts ?? []).find(
@@ -1128,6 +1166,15 @@ class Filler {
       args.sources = pictures;
     }
     args.sources = await this.cite(args.sources, "sources");
+    // Each page's assetId is its picture's original: the Manager names the page only.
+    if (named)
+      pages.forEach((page, index) => {
+        const original = this.revision(
+          (args.sources as { revisionId: string }[])[index].revisionId,
+        ).assets[0];
+        if (isObj(page) && page.assetId === undefined && original)
+          page.assetId = original.assetId;
+      });
     if (args.assets === undefined)
       args.assets = (args.sources as { revisionId: string }[]).flatMap(
         (source) => this.revision(source.revisionId).assets,

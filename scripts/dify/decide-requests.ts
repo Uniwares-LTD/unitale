@@ -20,10 +20,10 @@ import {
   guardMain,
   withGuardOptions,
 } from "../../src/lib/server/booklets/guard-v2";
-import { managerView } from "../../src/lib/server/booklets/manager-view-v2";
 import {
   contextLimits,
   excerptOf,
+  managerContext,
 } from "../../src/lib/server/booklets/exchange-v2";
 import {
   audienceNotStated,
@@ -77,7 +77,8 @@ export function toManagerView(recorded: Obj): Obj {
   const brief = context.production?.brief;
   if (isObj(brief) && brief.audience === audienceNotStated)
     brief.audience = audienceNeutral;
-  return managerView(context);
+  // The app's own view and trimming, so the replay reads what the Manager would.
+  return JSON.parse(managerContext(context));
 }
 
 /** The stored records the fills read, rebuilt from a recorded (0.4.0-shaped) context. */
@@ -101,6 +102,24 @@ function storeOf(context: Obj, written: { subjects: Obj[] }): FillStore {
     });
     hashes.set(source.revisionId, source.contentHash);
   }
+  // Revisions the recorded reviews read, older ones included: a correction's baseline.
+  for (const assessment of context.assessments ?? [])
+    for (const source of assessment.sources ?? [])
+      if (!revisions.has(source.revisionId)) {
+        revisions.set(source.revisionId, {
+          _id: source.revisionId,
+          artifactId: source.artifactId,
+          subjectId:
+            written.subjects.find((s) =>
+              s.artifacts.some((a: Obj) => a.id === source.artifactId),
+            )?.id ?? "",
+          kind: undefined,
+          contentHash: source.contentHash,
+          content: {},
+          assets: [],
+        });
+        hashes.set(source.revisionId, source.contentHash);
+      }
   const latest = isObj(context.latest) ? context.latest : null;
   return {
     production: {
@@ -137,10 +156,29 @@ function storeOf(context: Obj, written: { subjects: Obj[] }): FillStore {
         resultPayload: latest?.callId === callId ? latest.result : undefined,
       };
     },
-    // The recorded contexts carry no owner or kept originals: a picture save by callId
-    // is refused as not yet retained, as the app refuses it before retain_original.
+    // The recorded contexts carry no kept originals. The replay scores the request's
+    // shape, so a picture save by callId finds its original, as after retain_original.
     ownerId: "owner",
-    asset: async () => null,
+    asset: async (assetId) => ({ assetId, sha256: "0".repeat(64) }),
+    // What the reviews holding these findings reviewed, from the recorded assessments.
+    reviewed: async (ids) =>
+      (context.assessments ?? [])
+        .filter((a: Obj) =>
+          (a.findings ?? []).some((f: Obj) => ids.includes(f.id)),
+        )
+        .flatMap((a: Obj) => {
+          // As the app: a correction review's reviewed revision has its target hash.
+          const targets = (a.sources ?? []).filter((s: Obj) =>
+            (a.coverage?.targetIds ?? []).includes(s.artifactId),
+          );
+          const exact = targets.filter(
+            (s: Obj) => s.contentHash === a.targetHash,
+          );
+          return (exact.length ? exact : targets).map((s: Obj) => ({
+            artifactId: s.artifactId,
+            revisionId: s.revisionId,
+          }));
+        }),
     findings: async (ids) =>
       (context.assessments ?? [])
         .flatMap((a: Obj) => a.findings ?? [])
