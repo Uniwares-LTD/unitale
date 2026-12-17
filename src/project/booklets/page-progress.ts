@@ -222,7 +222,7 @@ export const pauseCodes = [
   "usage_gate",
   "app_refused",
   "invalid_request",
-  // P3: a finished picture could not be kept (emitted by the exchange).
+  // P3: a finished picture could not be kept (exchange-v2 emits it when the store refuses a finished picture).
   "retention_failed",
   "stale_fence",
   "changed_exchange",
