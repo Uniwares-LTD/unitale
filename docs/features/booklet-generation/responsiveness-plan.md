@@ -172,7 +172,8 @@ refusals that is about 0.5 s of every exchange, more than any remaining app opti
 
 | Checkpoint | Scope                                                  | Proven by                                                          |
 | ---------- | ------------------------------------------------------ | ------------------------------------------------------------------ |
-| P1         | App: what the models send, refusals, the context       | Account suites, replays of refused staging requests                |
+| P1a        | App: what the models send, and refusals                | Account suites, replays of refused staging requests                |
+| P1b        | App: the Manager's context                             | Context tests, size on the long fixture                            |
 | P2         | App: database work, schema cleanup, the data reset     | Command counts, migration test, booklet model docs                 |
 | P3         | App: the page's pause messages and the measuring tools | UI tests, browser check                                            |
 | P4         | Specialist packages                                    | Code-node tests on recorded outputs                                |
@@ -183,7 +184,7 @@ refusals that is about 0.5 s of every exchange, more than any remaining app opti
 
 Each checkpoint ends with its tests green, a read-only review (N2), a commit and a push.
 
-#### P1. What the models send, refusals and the context (app)
+#### P1a. What the models send, and refusals (app)
 
 **The app fills what it knows** (in the guard, before its checks)
 
@@ -226,7 +227,11 @@ Each checkpoint ends with its tests green, a read-only review (N2), a commit and
   160-character note.
 - A test scans every message the Manager can receive and fails on one without a hint.
 
-**The context**
+Exit: account suites green; the refused requests of `r2-after-1` and `r3-fix1-1`, rewritten
+with only artifact IDs, are accepted; the exchange command ceilings hold, with scenarios for
+the `index` check and Generate's `prepared` added.
+
+#### P1b. The Manager's context (app)
 
 - Contents are excerpts (C1, built); sources follow the index order and each revision
   appears once, in `sources`; the five `*Complete` flags become lists of what was left out;
@@ -236,9 +241,8 @@ Each checkpoint ends with its tests green, a read-only review (N2), a commit and
   text from the app; quoted text that remains is checked against the target.
 - The exchange reply carries `finish`'s formatting (item 7, about 0.19 s a Run).
 
-Exit: account suites green; the refused requests of `r2-after-1` and `r3-fix1-1`, rewritten
-with only artifact IDs, are accepted; the exchange command ceilings hold, with scenarios for
-the `index` check and Generate's `prepared` added.
+Exit: the context under 24 KiB on the long fixture, or flagged; the omission lists and the
+marked `latest` covered by tests.
 
 #### P2. Database work, schema cleanup and the data reset (app)
 
@@ -247,9 +251,13 @@ the `index` check and Generate's `prepared` added.
   to add it.
 - Schema: the fields #174 tolerated become required, `audienceNotStated` and the
   `contextContract` input go, and nothing reads a shape only older books had.
-- Migration `booklets:0008-reset`, before release: discards the booklet productions,
-  revisions, work, assessments and their assets and Runs, with the records that only
-  booklets use, and verifies the collections are empty of them. Accounting records stay.
+- Migration `booklets:0008-reset`, before release. Production is inactive and holds no
+  booklets, so it changes nothing there. On staging it refuses to start while a booklet Run
+  is active or a credit hold is open (holds are released through the existing settlement),
+  then deletes the stored image files, then the booklet productions, revisions, work,
+  assessments, assets and booklet Runs, and the records only booklets use, and verifies
+  none remain. Ledger and audit records stay as history. A reverted app must start with
+  this migration recorded as applied; a test proves it.
 - The booklet model guide, JSON example and both Mermaid diagrams are updated; then
   `npm run docs:booklet-model` and `npm run check:docs`.
 
@@ -324,14 +332,19 @@ both reviews pass.
 
 #### P7. Release and staging measurement
 
-1. Merge the PR into `main` (N3) and promote to `_staging` (N4); the release runs
-   `booklets:0008-reset`.
+1. Merge the PR into `main` (N3) and promote to `_staging` (N4). Staging's migration
+   controller cannot apply migrations (its `recovery.json` is missing), so, as for
+   `booklets:0007`, the owner or Infrastructure takes a backup and applies
+   `booklets:0008-reset` with the image's migration runner; the agent confirms it with the
+   read-only migrations report.
 2. Record each Dify app's current version, refresh the MCP catalog, sync and publish the
    five specialists and check `synced`, sync the Manager draft; the owner registers it.
 3. Abort: two `app_refused`, `invalid_request` or `loop_guard` pauses in the first Fake
    journey, or a decision failing its schema, stop the journeys; rollback reverts the
    promotion, republishes the recorded specialists and the owner re-registers revision 31.
-4. 5 Fake journeys, the owner's switch to Real, 1 real journey.
+4. 5 Fake journeys (staging is in Fake mode now), the owner's switch to Real, 1 real
+   journey. The full 0.5.0 loop is first seen here: P5's replay covers only first
+   decisions, so the abort rule carries that risk.
 
 Exit: every Fake journey finishes (the [pass rule](#gono-go-pass-rule), with the
 re-derived node counts); at most 3 refusals across the 5 Fake journeys and none of class 1
@@ -368,7 +381,7 @@ stopped step, by lowering the step limit.
 - Owner approvals: the pause wording (P3); N9 widened to P4's and P5's changes; N5 widened
   to sync and publish the story planner, manuscript, art director and page composer; one
   paid replay round (about 124 Manager decisions, within the replay ledger's remaining
-  221); the data reset `booklets:0008-reset` on staging; at P7 the Manager registration and
+  221); the data reset `booklets:0008-reset` on staging, applied by the owner or Infrastructure; at P7 the Manager registration and
   the mode switches (no administrator file, O2).
 
 #### Standing rules for the remaining work
