@@ -170,7 +170,7 @@ The retained upstream patch and isolated-build proposal are optional historical 
 
 Local capacities: child JSON 256 KiB; original 8 MiB; one to sixteen explicit creative
 items per call; one scoped image call with multiple output slots; whole-book windows
-of one to four pages; Manager 0.4.0 at most 71 loop iterations per Run (then Continue;
+of one to four pages; Manager 0.4.0 and 0.5.0 at most 71 loop iterations per Run (then Continue;
 revision 29: 20 turns, `step_budget`);
 checkpoint 64 KiB and context 128 KiB. These
 bounds fail explicitly without truncation. Grouping and capacity are initial workflow
@@ -195,12 +195,19 @@ these rules to any change to the Manager, a specialist or the booklet tools:
 - **Questioning policy lives in the package, never in the app** (D22). What the
   Manager asks, when and in which order (the audience included) is decided by the
   prompt and the package alone. Don't add a start-form field, an app-side marker or an
-  app check that names a question due. Known exception to retire: the app writes
-  `audienceNotStated` ("Not stated yet; ask the owner.") into every new brief
-  (`src/lib/server/booklets/application.ts`), and the decide prompt matches that text;
-  replacing it needs the owner's approval of the prompt change
-  ([checkpoint 9](../responsiveness-plan.md#9-remove-then-slim-owner-review-2026-12-14),
-  question 3).
+  app check that names a question due. A new brief stores its audience as `Not stated`,
+  a plain value; the prompt asks when the brief says so and the idea names no audience.
+- **The model is never the source of a value the system already knows** (D3 to D5, D13).
+  Cite by `artifactId`; the app fills revision IDs, hashes, item IDs, registration targets,
+  review windows and a Generate's preparation from its `callId` before its checks. Don't
+  ask the Manager for a field the app can derive, and don't add a prompt instruction that
+  copies one. Every refusal starts with what to do, in 100 characters.
+- **Manager 0.5.0 shape.** One prompt serves `decide` and `decide-strong` (a test keeps
+  them identical). There is no `finish` node and no `contextContract`: the exchange's
+  `view` and `result` end the Run. A picture is saved with `save_revision` and
+  `{content: {callId}}`; the prompt has no save-then-cite step, because the app resolves
+  a revision saved earlier in the same decision. There is no `read_document` node: the
+  context's excerpts and omission lists carry what the Manager needs.
 - **Every offered action must make observable progress.** The Manager looped between
   `read_document` and `lease`. `lease` never holds anything and always returns
   `leaseHeld: false`, which the model read as a lease it still needed (#53). Don't offer
@@ -211,7 +218,7 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   cannot cause. Turn everything else into the `rejected` turn, which reaches the model
   as a refusal note, or into a pause with a code. See
   [integration handoff](integration-handoff.md#checkpoint-07-storage-boundary).
-- **Keep the loop inside Dify's 500 node executions.** Package 0.4.0's loop runs at most
+- **Keep the loop inside Dify's 500 node executions.** Packages 0.4.0 and 0.5.0 loop at most
   71 iterations of at most 7 nodes (revision 29: 20 turns of at most 24). A test in
   `tests/booklet-compat/native-package.test.ts` recomputes this from the graph, so
   adjust `loop_count` when an iteration gains nodes.

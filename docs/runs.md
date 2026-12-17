@@ -277,6 +277,13 @@ stopped, so one slow stop cannot hold the others back.
 | The double cost is not acceptable                            |                                            | Set `runs.stoppedStepRetries` to 0, so a stopped step is not retried, or a limit to 0                 |
 | A stopped picture should get another try                     | The picture allowance is 0, its default    | Administration → Booklets → retry defaults: set "Paid image actions" to 1. It applies to new booklets |
 
+A guard stop that the Manager's own request caused (`app_refused`, `loop_guard`) shows the
+creator a plain message of what kind of stop it was; the same refusal across Runs shows that
+the step keeps stopping (#64 P3). A finished picture the store refuses (frames, size or
+format) pauses with `retention_failed` and the stored cause. The refusal notes the Manager
+reads are never shown. `scripts/dify/refusal-scan.mjs` and `scripts/staging/journey.mjs`
+report refusals by class and the exchange timings for a measured journey.
+
 While the breaker is open the exchange pauses a stopped step's retry with code
 `stopped_step_retries_on_hold`; first attempts are not affected. A limit is noticed
 only while a worker follows the job, so with a queue it may fire late.

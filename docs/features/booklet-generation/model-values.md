@@ -6,6 +6,15 @@ should come from, records what happens when the model gets it wrong, and is the
 inventory behind the [remaining work](responsiveness-plan.md#remaining-work-as-one-package-2026-12-17)
 of the responsiveness plan.
 
+**Status (2026-12-17, `644287c`, unreleased).** The audit below describes revision `90e8fa0`.
+P1a to P5 of the plan built its fixes: class 1 and 2 values are filled by `fills-v2.ts`, the
+Manager reads `managerView` with omission lists (`indexOmitted`, `contentsOmitted`,
+`workOmitted`, `assessmentsOmitted`, `correctionsOmitted`) and a marked `standIn` `latest`
+instead of the `*Complete` flags, every refusal starts with its remedy (`refusal-hints.test.ts`),
+the specialist code nodes fill identities and fail an item instead of the Run, and Manager
+0.5.0 cites by artifact ID. The tables keep the `90e8fa0` figures as the baseline for P7's
+comparison.
+
 **The rule.** The model is never the source of a value the system already knows. A
 model chooses, writes and judges; the app and the package's code fill in identities,
 copies and anything that can be computed.
