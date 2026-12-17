@@ -159,6 +159,11 @@ export const pauseMessages = [
   "book-limit",
   "provider-error",
   "charge-failed",
+  // P3 (#64): what kind of stop the app's guard made, in plain words.
+  "step-refused",
+  "no-progress",
+  "picture-not-kept",
+  "keeps-stopping",
   "general",
 ] as const;
 export type PauseMessage = (typeof pauseMessages)[number];
@@ -217,6 +222,8 @@ export const pauseCodes = [
   "usage_gate",
   "app_refused",
   "invalid_request",
+  // P3: a finished picture could not be kept (emitted by the exchange).
+  "retention_failed",
   "stale_fence",
   "changed_exchange",
   "reply_too_large",
@@ -244,6 +251,33 @@ const providerErrors: readonly string[] = [
   ...workerFailures.filter((value) => !chargeFailures.includes(value)),
 ];
 
+/** The guard stops the page names in plain words (P3, #64). */
+export const guardStopCodes = [
+  "app_refused",
+  "invalid_request",
+  "loop_guard",
+  "retention_failed",
+] as const;
+
+/**
+ * A guard stop's identity: its code and, when its reason names one, the refused
+ * action ("... repeated a begin_work request ...", "... the same X request ...",
+ * "... manager's X requests were refused ..."). Stops without an action (an unreadable
+ * exchange, no progress, a picture not kept) are identified by their code alone.
+ * The reason text is read only to find that action and is never shown.
+ */
+export function stopKeyOf(code: unknown, text: unknown): string | null {
+  if (typeof code !== "string" || !guardStopCodes.some((c) => c === code))
+    return null;
+  const action =
+    typeof text === "string"
+      ? /\b(?:repeated an?|refused the same|manager's) ([a-z][a-z_-]*) requests?\b/.exec(
+          text,
+        )?.[1]
+      : undefined;
+  return `${code}:${action ?? ""}`;
+}
+
 /** The message for a stopped book: from its last Run's finish and the exchange's reason. */
 export function pauseMessageFor(input: {
   status?: string | null;
@@ -252,6 +286,8 @@ export function pauseMessageFor(input: {
   usageReason?: string | null;
   // A step the worker stopped at its limit: whether it can be tried again.
   stopped?: "retryable" | "final" | null;
+  // The previous Run stopped the same way (same `stopKeyOf`): the step keeps stopping.
+  repeated?: boolean;
 }): PauseMessage {
   if (input.stopped === "retryable") return "step-too-long";
   if (input.stopped === "final") return "step-cannot-retry";
@@ -269,8 +305,13 @@ export function pauseMessageFor(input: {
   if (input.code === "step_budget") return "general";
   // The app's own guard stopped a Manager that kept sending refused or idle requests:
   // nothing failed, so it reads as a pause to continue (#64, r2-after-1).
-  if (input.code === "app_refused" || input.code === "loop_guard")
-    return "general";
+  // It names the kind of stop; a second identical stop in a row says it keeps stopping.
+  if (guardStopCodes.some((code) => code === input.code)) {
+    if (input.repeated) return "keeps-stopping";
+    if (input.code === "loop_guard") return "no-progress";
+    if (input.code === "retention_failed") return "picture-not-kept";
+    return "step-refused";
+  }
   // A pause the Manager chose itself, with its reason (owner decision 2026-12-15).
   if (input.code === "paused") return "general";
   if (input.code === "child_failed") return "provider-error";
