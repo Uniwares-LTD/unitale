@@ -750,22 +750,23 @@ test("missing/duplicate creative items cannot become success; partial siblings s
     proposals: [proposal],
     limitations: [],
   };
-  assert.throws(
-    () =>
-      run("story-planner", "pack", {
-        request: JSON.stringify(r),
-        response: { items: [first] },
-      }),
-    /Missing/,
+  // A missing result fails its own item and a repeated one is matched by position with a
+  // limitation; neither ends the run (#64).
+  const missing = JSON.parse(
+    run("story-planner", "pack", {
+      request: JSON.stringify(r),
+      response: { items: [first] },
+    }).result,
   );
-  assert.throws(
-    () =>
-      run("story-planner", "pack", {
-        request: JSON.stringify(r),
-        response: { items: [first, first] },
-      }),
-    /duplicate/,
+  assert.equal(missing.status, "partial");
+  assert.match(missing.items[1].limitations[0], /no result was returned/);
+  const repeated = JSON.parse(
+    run("story-planner", "pack", {
+      request: JSON.stringify(r),
+      response: { items: [first, first] },
+    }).result,
   );
+  assert.match(repeated.items[1].limitations[0], /matched by position/);
   const result = JSON.parse(
     run("story-planner", "pack", {
       request: JSON.stringify(r),
@@ -890,19 +891,15 @@ test("composition uses its selected layout without duplicating manuscript text a
     result.items[0].proposals[0].content.panels[0].lettering,
     panel.lettering,
   );
+  // The panels are copied from the layout, so the model's own lettering cannot change them.
   response.items[0].proposals[0].content.panels[0].lettering[0].text =
     "changed";
-  assert.match(
-    broken("page-composer", { request: JSON.stringify(r), response }),
-    /code-point/,
+  response.items[0].proposals[0].content.panels[0].noText = true;
+  const copied = JSON.parse(
+    run("page-composer", "pack", { request: JSON.stringify(r), response })
+      .result,
   );
-  // A same-length change keeps the span well formed and is caught against the layout.
-  response.items[0].proposals[0].content.panels[0].lettering[0].text =
-    "x".repeat([...fixture.exactText].length);
-  assert.match(
-    broken("page-composer", { request: JSON.stringify(r), response }),
-    /immutable text/,
-  );
+  assert.deepEqual(copied.items[0].proposals[0].content.panels, [panel]);
   r.sources = [];
   assert.throws(
     () =>
@@ -979,12 +976,26 @@ test("pagination preserves exact Unicode/code-point spans and rejects omissions 
     ).status,
     "succeeded",
   );
+  // Text, kind and speaker come from the manuscript, whatever the model wrote.
   span.text = fixture.exactText.trim();
+  span.kind = "narration";
+  const filled = JSON.parse(
+    run("page-composer", "pack", { request: JSON.stringify(r), response })
+      .result,
+  );
+  assert.deepEqual(
+    filled.items[0].proposals[0].content.pages[0].panels[0].lettering[0],
+    { ...span, text: fixture.exactText, kind: "dialogue" },
+  );
+  // An offset beyond the manuscript text still fails the item.
+  span.end += 5;
   assert.match(
     broken("page-composer", { request: JSON.stringify(r), response }),
-    /code-point|lettering/,
+    /span textId\/start\/end invalid/,
   );
+  span.end -= 5;
   span.text = fixture.exactText;
+  span.kind = "dialogue";
   const extraLayout = structuredClone(response);
   const invalidLayout = structuredClone(extraLayout.items[0].proposals[0]);
   invalidLayout.content.pages[0].panels[0].lettering[0].text = "changed";
@@ -994,7 +1005,7 @@ test("pagination preserves exact Unicode/code-point spans and rejects omissions 
       request: JSON.stringify(r),
       response: extraLayout,
     }),
-    /code-point|lettering/,
+    /exactly one book-layout/,
   );
   const invalidRole = structuredClone(response);
   invalidRole.items[0].proposals[0].content.pages.push({
@@ -1051,10 +1062,17 @@ test("Reviewer rejects unseen coverage, uncertain pass and advisory-only repair"
       },
     ],
   };
-  assert.match(
-    broken("quality-reviewer", { request: JSON.stringify(r), response }),
-    /coverage/,
+  // Coverage is the request's, whatever the model wrote.
+  const covered = JSON.parse(
+    run("quality-reviewer", "pack", { request: JSON.stringify(r), response })
+      .result,
   );
+  assert.deepEqual(covered.items[0].proposals[0].content.coverage, {
+    targetIds: ["page-1"],
+    referencePositions: [0],
+    continuityPairs: [],
+    assetIds: ["original-page-1"],
+  });
   content.coverage.referencePositions = [0];
   content.findings = [
     {
@@ -2226,12 +2244,11 @@ test("Planner targeted description revisions do not require unrelated roster cha
       subjectId: "book",
       content: { subjectIds: [target] },
     } as any);
-    assert.throws(
-      () =>
-        run("story-planner", "pack", {
-          request: JSON.stringify(r),
-          response: withUnrequestedRoster,
-        }),
+    assert.match(
+      broken("story-planner", {
+        request: JSON.stringify(r),
+        response: withUnrequestedRoster,
+      }),
       /Revision escaped target/,
     );
     const duplicate = structuredClone(response);
@@ -2298,11 +2315,17 @@ test("Art Director preserves immutable facts while allowing open design choices"
     ).status,
     "succeeded",
   );
+  // The source's facts are put in by code: a fact the model left out is restored.
   content.requiredFeatures.shift();
-  assert.match(
-    broken("art-director", { request: JSON.stringify(r), response }),
-    /every established fact/,
+  const restored = JSON.parse(
+    run("art-director", "pack", { request: JSON.stringify(r), response })
+      .result,
   );
+  assert.deepEqual(restored.items[0].proposals[0].content.requiredFeatures, [
+    "Wears a yellow coat.",
+    "Left sleeve has a red patch.",
+    "Proposed blue shoes.",
+  ]);
 });
 
 test("request identities match existing JavaScript canonical JSON for fractional regions and Unicode", () => {

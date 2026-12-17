@@ -179,8 +179,8 @@ workflow:
                 Every id you author (new subject keys, beat, unit, text, panel and page ids) is a string of 1-128 letters, digits, "_", ".", ":" or "-" that starts with a letter or digit: never a number, a name with spaces or non-Latin text. Copy supplied IDs unchanged.
                 Omit an optional field instead of writing null. Content may carry extra descriptive keys beside the required ones unless a rule says otherwise.
                 Content by operation:
-                paginate: one proposal, kind "book-layout", subjectId the book subject. content {canvas, direction, pages}: canvas and direction are copied unchanged from constraints.canvas and constraints.direction ("ltr" or "rtl"). pages is the ordered array of {id, role, panels}: role is "cover" or "story"; when item.input.pages is supplied, use exactly those page ids and roles, otherwise author unique page ids. Each page has 1 to constraints.maxPanelsPerPage panels {id, noText, lettering}, with panel ids unique within the page; noText is true exactly when lettering is []. Each lettering entry is a span {textId, start, end, text, kind, speaker}: textId is the manuscript text's id; start is inclusive and end exclusive, counted in Unicode code points of that manuscript text, with start < end; text is exactly that slice; kind is copied from the manuscript text; speaker is copied when the manuscript text has one and omitted otherwise. Spans follow manuscript text order, a text is finished before the next begins, and the spans of one text cover it from 0 to its length with no gap or overlap. A manuscript text with kind "title" or "credit" goes on the cover when there is one; no other kind may.
-                compose: for each ID in item.input.pageIds one proposal, kind "page-spec", subjectId that pageId. content {pageId, panels}: panels are the selected layout page's panels in the same order, each keeping its id, noText and lettering array exactly as in the layout (same spans, same keys, nothing added inside a span). Put composition, action, emotion and typography in other panel keys or other content keys.
+                paginate: one proposal, kind "book-layout", subjectId the book subject. content {pages}: the workflow sets canvas and direction from constraints.canvas and constraints.direction, so do not write them. pages is the ordered array of {id, role, panels}: role is "cover" or "story"; when item.input.pages is supplied, use exactly those page ids and roles, otherwise author unique page ids. Each page has 1 to constraints.maxPanelsPerPage panels {id, lettering}, with panel ids unique within the page; the workflow sets noText, true exactly when lettering is []. Each lettering entry is a span {textId, start, end}: textId is the manuscript text's id; start is inclusive and end exclusive, counted in Unicode code points of that manuscript text, with start < end. The workflow fills each span's text, kind and speaker from the manuscript, so do not write them. Spans follow manuscript text order, a text is finished before the next begins, and the spans of one text cover it from 0 to its length with no gap or overlap. A manuscript text with kind "title" or "credit" goes on the cover when there is one; no other kind may.
+                compose: for each ID in item.input.pageIds one proposal, kind "page-spec", subjectId that pageId. content {pageId, panels}: panels lists the selected layout page's panels in the same order, one object per layout panel with that panel's id and your own keys. The workflow copies each panel's id, noText and lettering from the layout, so do not write noText or lettering. Put composition, action, emotion and typography in other panel keys or other content keys.
             - id: input
               role: user
               text: "{{#validate.request#}}"
@@ -302,20 +302,11 @@ workflow:
                     wanted = want["input"]["pageIds"]
                     proposals = i["proposals"]
                     need(len(proposals) == len(wanted) and {p["content"]["pageId"] for p in proposals} == set(wanted), "return exactly one page-spec for each requested pageId and no other page")
-                    for proposal in proposals:
-                        page = proposal["content"]
-                        need(proposal["subjectId"] == page["pageId"], "a page-spec's subjectId is its pageId")
-                        baseline = scope[page["pageId"]]["panels"]
-                        need(len(page["panels"]) == len(baseline), "the page-spec must keep the layout's panels, in order")
-                        for mine, theirs in zip(page["panels"], baseline):
-                            same = {**theirs, "lettering": [{k: v for k, v in span.items() if not (k == "speaker" and v is None)} for span in theirs["lettering"]]}
-                            need(all(mine[k] == same[k] for k in ("id", "lettering", "noText")), "Composer changed immutable text/layout: copy each panel's id, lettering and noText unchanged")
                     return
                 texts, constraints = scope, r["constraints"]
                 need(len(i["proposals"]) == 1, "paginate returns exactly one book-layout per item")
                 layout = i["proposals"][0]["content"]
                 pages = layout["pages"]
-                need(layout["canvas"] == constraints["canvas"] and layout["direction"] == constraints["direction"], "copy constraints.canvas and constraints.direction unchanged")
                 need(len([p for p in pages if p["role"] == "story"]) == constraints["storyPages"] and len([p for p in pages if p["role"] == "cover"]) == int(constraints["includeCover"]), "the layout needs exactly storyPages story pages and one cover only when includeCover is true")
                 supplied = want["input"].get("pages")
                 if isinstance(supplied, list) and supplied:
@@ -330,7 +321,6 @@ workflow:
                             t = texts[span["textId"]]
                             begin, end = span["start"], span["end"]
                             need(0 <= begin < end <= len(t["text"]), "Invalid code-point range for text " + t["id"])
-                            need(span["text"] == t["text"][begin:end] and span["kind"] == t["kind"] and span.get("speaker") == t.get("speaker"), "Exact lettering/kind/speaker changed for text " + t["id"] + ": copy them from the manuscript text")
                             need(page["role"] != "cover" or t["kind"] in ("title", "credit"), "only title and credit text may appear on a cover")
                             coverage[t["id"]].append((begin, end))
                             if not order or order[-1] != t["id"]:
@@ -342,14 +332,76 @@ workflow:
                         need(begin == cursor, "Missing/duplicated/reordered text " + key)
                         cursor = end
                     need(cursor == len(texts[key]["text"]), "Incomplete lettering coverage of text " + key)
-            def identify(want, p):
-                pass
+            def identify(r, want, p, scope, n):
+                content = p["content"]
+                if r["operation"] == "paginate":
+                    if isinstance(want.get("targetId"), str):
+                        p["subjectId"] = want["targetId"]
+                    # Canvas and direction are the package's, never the model's.
+                    content["canvas"] = r["constraints"]["canvas"]
+                    content["direction"] = r["constraints"]["direction"]
+                    pages = content.get("pages")
+                    supplied = want["input"].get("pages")
+                    if isinstance(pages, list) and isinstance(supplied, list) and supplied and len(pages) == len(supplied) and all(isinstance(g, dict) for g in pages + supplied):
+                        by = {str(g.get("id")): g for g in supplied}
+                        if {g.get("id") for g in pages} == set(by):
+                            for g in pages:
+                                g["role"] = by[g["id"]].get("role")
+                        else:
+                            note("page IDs and roles were set from input.pages by position")
+                            for g, s in zip(pages, supplied):
+                                g["id"], g["role"] = s.get("id"), s.get("role")
+                    for g in pages if isinstance(pages, list) else []:
+                        for panel in g.get("panels") if isinstance(g, dict) and isinstance(g.get("panels"), list) else []:
+                            letter(panel, scope)
+                    return
+                wanted = want["input"]["pageIds"]
+                if n < len(wanted) and content.get("pageId") not in wanted:
+                    if "pageId" in content:
+                        note("pageId " + str(content["pageId"])[:40] + " was replaced by the requested " + wanted[n])
+                    content["pageId"] = wanted[n]
+                if content.get("pageId") in scope:
+                    p["subjectId"] = content["pageId"]
+                    # The panels are the layout's: id, noText and lettering are copied; the model adds its own keys.
+                    baseline = scope[content["pageId"]]["panels"]
+                    mine = content.get("panels") if isinstance(content.get("panels"), list) else []
+                    if len(mine) > len(baseline):
+                        note("panels beyond the layout page's " + str(len(baseline)) + " were dropped")
+                    panels = []
+                    for j, theirs in enumerate(baseline):
+                        panel = dict(mine[j]) if j < len(mine) and isinstance(mine[j], dict) else {}
+                        panel["id"] = theirs["id"]
+                        panel["noText"] = theirs["noText"]
+                        panel["lettering"] = [{k: v for k, v in span.items() if not (k == "speaker" and v is None)} for span in theirs["lettering"]]
+                        panels.append(panel)
+                    content["panels"] = panels
+            def letter(panel, texts):
+                # A span's text, kind and speaker are the manuscript's: the model names only textId, start and end.
+                if not isinstance(panel, dict) or not isinstance(panel.get("lettering"), list):
+                    return
+                panel["noText"] = not panel["lettering"]
+                for span in panel["lettering"]:
+                    if not isinstance(span, dict):
+                        continue
+                    t = texts.get(span.get("textId")) if isinstance(span.get("textId"), str) else None
+                    ok = t is not None and type(span.get("start")) is int and type(span.get("end")) is int and 0 <= span["start"] < span["end"] <= len(t["text"])
+                    need(ok, "span textId/start/end invalid: " + str((span.get("textId"), span.get("start"), span.get("end")))[:80] + "; use a manuscript text ID and code-point offsets inside its text")
+                    span["text"] = t["text"][span["start"]:span["end"]]
+                    span["kind"] = t["kind"]
+                    if t.get("speaker") is None:
+                        span.pop("speaker", None)
+                    else:
+                        span["speaker"] = t["speaker"]
             import json, re
             ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
             class Contract(Exception):
                 # A rule the model's output broke. The item is returned as failed with the rule,
                 # instead of raising and ending the Manager's run (#64, child run c0296478).
                 pass
+            NOTES = []
+            def note(text):
+                # A correction made in code, recorded on the item as a limitation.
+                NOTES.append(str(text)[:200])
             def need(ok, rule):
                 if not ok:
                     raise Contract(rule)
@@ -371,8 +423,8 @@ workflow:
             def fail(item, rule):
                 item["status"] = "failed"
                 item["proposals"] = []
-                item["limitations"] = ["contract: " + str(rule)[:200]]
-            def decode(r, want, p):
+                item["limitations"] = ["contract: " + n for n in NOTES] + ["contract: " + str(rule)[:200]]
+            def decode(r, want, p, scope, n):
                 need(isinstance(p, dict), "a proposal must be an object")
                 if isinstance(p.get("content"), str):
                     try:
@@ -380,42 +432,83 @@ workflow:
                     except ValueError:
                         raise Contract("proposal content must be one JSON object")
                 need(isinstance(p.get("content"), dict), "proposal content must be one JSON object")
-                need(isinstance(p.get("kind"), str) and p["kind"] in KINDS[r["operation"]], "proposal kind must be " + " or ".join(KINDS[r["operation"]]) + " for " + r["operation"])
+                kinds = KINDS[r["operation"]]
+                if len(kinds) == 1:
+                    # One kind is possible, so code sets it.
+                    p["kind"] = kinds[0]
+                identify(r, want, p, scope, n)
+                need(isinstance(p.get("kind"), str) and p["kind"] in kinds, "proposal kind must be " + " or ".join(kinds) + " for " + r["operation"])
                 need(is_id(p.get("subjectId")), "proposal.subjectId must be a valid subject ID")
                 kind = p["kind"]
                 if kind != "assessment":
                     # An assessment is recorded exactly as packed and carries no kind of its own.
-                    need(p["content"].get("kind", kind) == kind, "content.kind differs from the proposal kind")
+                    need(len(kinds) == 1 or p["content"].get("kind", kind) == kind, "content.kind differs from the proposal kind")
                     p["content"]["kind"] = kind
                 missing = [k for k in FIELDS[kind] if k not in p["content"]]
                 need(not missing, kind + " content is missing " + ", ".join(missing))
-                if r["intent"] == "revise" and p["subjectId"] not in want.get("targetIds", [want.get("targetId")]):
-                    raise ValueError("Revision escaped target")
+                if r["intent"] == "revise":
+                    need(p["subjectId"] in want.get("targetIds", [want.get("targetId")]), "Revision escaped target")
                 shape(r, p["content"])
                 p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
+            def matched(r, value):
+                # The result items in request order, each with the notes made while matching it. By itemId
+                # when the returned IDs are exactly the requested set; otherwise by position (#64).
+                asked = [i["itemId"] for i in r["items"]]
+                given = value.get("items") if isinstance(value, dict) else None
+                given = [i for i in given if isinstance(i, dict)] if isinstance(given, list) else []
+                ids = [i.get("itemId") for i in given]
+                if len(ids) == len(asked) and set(ids) == set(asked):
+                    by = {i["itemId"]: i for i in given}
+                    return [(by[a], []) for a in asked]
+                by_id = {}
+                for i in given:
+                    if i.get("itemId") in asked and i["itemId"] not in by_id:
+                        by_id[i["itemId"]] = i
+                rest = [i for i in given if not any(i is v for v in by_id.values())]
+                out = []
+                for a in asked:
+                    if a in by_id:
+                        out.append((by_id[a], []))
+                    elif rest:
+                        i = rest.pop(0)
+                        out.append((i, ["matched by position: the returned itemId " + str(i.get("itemId"))[:40] + " is not a requested item"]))
+                        i["itemId"] = a
+                    else:
+                        out.append(({"itemId": a, "status": "failed", "proposals": [], "limitations": ["contract: no result was returned for this item"]}, None))
+                return out
             def main(request, response):
                 r = json.loads(request)
-                value = response if isinstance(response, dict) else json.loads(response)
-                items = value.get("items", [])
+                try:
+                    value = response if isinstance(response, dict) else json.loads(response)
+                except (ValueError, TypeError):
+                    value = {}
                 expected = {i["itemId"]: i for i in r["items"]}
-                if len(items) != len(expected) or {i.get("itemId") for i in items} != set(expected):
-                    raise ValueError("Missing/duplicate/unrequested result item")
                 scope = prepare(r)
-                for i in items:
-                    if i["status"] not in ("succeeded", "needs_input", "failed"):
-                        raise ValueError("Unsupported item status")
-                    if i["status"] != "succeeded":
+                items = []
+                for i, prior in matched(r, value):
+                    items.append(i)
+                    if prior is None:
+                        continue
+                    del NOTES[:]
+                    NOTES.extend(prior)
+                    status = i.get("status")
+                    kept = [x for x in (i.get("limitations") if isinstance(i.get("limitations"), list) else []) if isinstance(x, str)]
+                    if status not in ("succeeded", "needs_input", "failed"):
+                        fail(i, "item status must be succeeded, needs_input or failed")
+                        continue
+                    if status != "succeeded":
                         # Only a succeeded item carries proposals; keep the model's own explanation.
                         if i.get("proposals"):
-                            i["limitations"] = [x for x in (i.get("limitations") or []) if isinstance(x, str)] + ["contract: proposals ignored because the item status is " + i["status"]]
+                            kept.append("contract: proposals ignored because the item status is " + status)
+                        i["limitations"] = kept + ["contract: " + n for n in NOTES]
                         i["proposals"] = []
                         continue
                     try:
                         need(isinstance(i.get("proposals"), list) and i["proposals"], "a succeeded item needs at least one proposal")
-                        for p in i["proposals"]:
-                            identify(expected[i["itemId"]], p)
-                            decode(r, expected[i["itemId"]], p)
+                        for n, p in enumerate(i["proposals"]):
+                            decode(r, expected[i["itemId"]], p, scope, n)
                         check(r, expected[i["itemId"]], i, scope)
+                        i["limitations"] = kept + ["contract: " + n for n in NOTES]
                     except Contract as broken:
                         fail(i, broken)
                     except (KeyError, TypeError, AttributeError, IndexError) as broken:

@@ -167,8 +167,8 @@ workflow:
                 Return exactly one result item for each requested itemId. Missing facts return needs_input and limitations. Never put null inside required text or arrays.
                 style: Develop coherent visual direction, a reusable style module, native lettering/bubble direction and exclusions from story, manuscript and preferences. Respect language and RTL. This operation produces style only; no pixels or fixed sample count.
                 sample_spec: Describe the explicitly targeted style sample's purpose, visual composition and required features using the selected immutable style and story sources. Package styleSamples governs the number Manager requests, not an instruction to invent sibling targets.
-                character_spec: Develop the selected character reference specification. Copy every established fact statement and continuity constraint from the supplied description verbatim into requiredFeatures, retaining source provenance. Fill open appearance details as proposed design choices; absent clothing facts are not a prohibition. Choose useful reference views/expressions for this scope, not a fixed number. Contradictory feedback returns needs_input for clarification or upstream revision.
-                location_spec: Develop the selected location reference specification. Copy every established fact statement and continuity constraint from the supplied description verbatim into requiredFeatures, retaining source provenance and style identity. Use an overview and supporting views when useful for continuity; avoid fixed view counts or invented stable subjects.
+                character_spec: Develop the selected character reference specification. The workflow puts every established fact and continuity constraint of the supplied description into requiredFeatures itself; add only your own design choices there. Fill open appearance details as proposed design choices; absent clothing facts are not a prohibition. Choose useful reference views/expressions for this scope, not a fixed number. Contradictory feedback returns needs_input for clarification or upstream revision.
+                location_spec: Develop the selected location reference specification. The workflow puts every established fact and continuity constraint of the supplied description into requiredFeatures itself; add only your own design choices there. Use an overview and supporting views when useful for continuity; avoid fixed view counts or invented stable subjects.
                 Output contract, checked by workflow code; an item that breaks a rule is returned as failed, so follow it exactly.
                 Return items with itemId, status, proposals and limitations. A succeeded item has at least one proposal. A needs_input or failed item has no proposals and says why in limitations.
                 Each proposal has kind, subjectId and content: the content object as one JSON-encoded string. proposal.subjectId is the ID of the subject that owns the content, never an artifact ID or a revision ID. When the request item has targetId or targetIds, use that ID.
@@ -176,8 +176,8 @@ workflow:
                 Omit an optional field instead of writing null. Content may carry extra descriptive keys beside the required ones unless a rule says otherwise.
                 Content by operation; return exactly one proposal per item:
                 style: kind "style", subjectId the book subject. content {direction, letteringDirection, exclusions}: direction and letteringDirection are strings, exclusions is an array of strings. Put structured detail such as a palette or a style module under additional keys, never inside those three.
-                sample_spec, character_spec and location_spec: kind "image-spec" (never the operation name), subjectId the targeted style-sample, character or location subject. content {purpose, requiredFeatures, style}: purpose is a string; requiredFeatures is an array whose entries are strings or objects {statement, source} with statement a string; style is the selected style content or a reference to it.
-                For character_spec and location_spec, item.input.descriptionRevisionId identifies the immutable description in sources. requiredFeatures must contain every one of its establishedFacts and continuityConstraints with the statement text copied character for character; add your own design choices as further entries.
+                sample_spec, character_spec and location_spec: kind "image-spec" (never the operation name), subjectId the targeted style-sample, character or location subject. content {purpose, requiredFeatures, style}: purpose is a string; requiredFeatures is an array whose entries are strings or objects {statement, source} with statement a string; style is the selected style content or a reference to it; the workflow replaces it with the selected style source when one is supplied.
+                For character_spec and location_spec, item.input.descriptionRevisionId identifies the immutable description in sources. The workflow puts its establishedFacts and continuityConstraints first in requiredFeatures; add your own design choices as further entries and do not repeat those facts.
             - id: input
               role: user
               text: "{{#validate.request#}}"
@@ -273,23 +273,39 @@ workflow:
                     hard = (found[0].get("establishedFacts") or []) + (found[0].get("continuityConstraints") or [])
                     if any(not isinstance(f, str) and not (isinstance(f, dict) and isinstance(f.get("statement"), str)) for f in hard):
                         raise ValueError("The source description's facts must be strings or {statement} objects")
-                    facts[item["itemId"]] = [said(f) for f in hard]
+                    facts[item["itemId"]] = hard
                 return facts
             def check(r, want, i, facts):
                 need(len(i["proposals"]) == 1, r["operation"] + " returns exactly one proposal per item")
-                if facts is None:
+            def identify(r, want, p, scope, n):
+                if isinstance(want.get("targetId"), str):
+                    p["subjectId"] = want["targetId"]
+                if r["operation"] == "style":
                     return
-                kept = [said(f) for f in i["proposals"][0]["content"]["requiredFeatures"]]
-                lost = [f for f in facts[i["itemId"]] if f not in kept]
-                need(not lost, "requiredFeatures must repeat every established fact and continuity constraint verbatim; missing: " + lost[0][:80] if lost else "")
-            def identify(want, p):
-                pass
+                content = p["content"]
+                if scope is not None:
+                    # The established facts and continuity constraints come from the description, never from the model's copy.
+                    facts = scope[want["itemId"]]
+                    extra = content.get("requiredFeatures") if isinstance(content.get("requiredFeatures"), list) else []
+                    seen = [said(f) for f in facts]
+                    for f in extra:
+                        if (isinstance(f, str) or (isinstance(f, dict) and isinstance(f.get("statement"), str))) and said(f) not in seen:
+                            seen.append(said(f))
+                            facts = facts + [f]
+                    content["requiredFeatures"] = facts
+                styles = [s["content"] for s in r.get("sources", []) if isinstance(s.get("content"), dict) and s["content"].get("kind") == "style"]
+                if len(styles) == 1:
+                    content["style"] = styles[0]
             import json, re
             ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
             class Contract(Exception):
                 # A rule the model's output broke. The item is returned as failed with the rule,
                 # instead of raising and ending the Manager's run (#64, child run c0296478).
                 pass
+            NOTES = []
+            def note(text):
+                # A correction made in code, recorded on the item as a limitation.
+                NOTES.append(str(text)[:200])
             def need(ok, rule):
                 if not ok:
                     raise Contract(rule)
@@ -311,8 +327,8 @@ workflow:
             def fail(item, rule):
                 item["status"] = "failed"
                 item["proposals"] = []
-                item["limitations"] = ["contract: " + str(rule)[:200]]
-            def decode(r, want, p):
+                item["limitations"] = ["contract: " + n for n in NOTES] + ["contract: " + str(rule)[:200]]
+            def decode(r, want, p, scope, n):
                 need(isinstance(p, dict), "a proposal must be an object")
                 if isinstance(p.get("content"), str):
                     try:
@@ -320,42 +336,83 @@ workflow:
                     except ValueError:
                         raise Contract("proposal content must be one JSON object")
                 need(isinstance(p.get("content"), dict), "proposal content must be one JSON object")
-                need(isinstance(p.get("kind"), str) and p["kind"] in KINDS[r["operation"]], "proposal kind must be " + " or ".join(KINDS[r["operation"]]) + " for " + r["operation"])
+                kinds = KINDS[r["operation"]]
+                if len(kinds) == 1:
+                    # One kind is possible, so code sets it.
+                    p["kind"] = kinds[0]
+                identify(r, want, p, scope, n)
+                need(isinstance(p.get("kind"), str) and p["kind"] in kinds, "proposal kind must be " + " or ".join(kinds) + " for " + r["operation"])
                 need(is_id(p.get("subjectId")), "proposal.subjectId must be a valid subject ID")
                 kind = p["kind"]
                 if kind != "assessment":
                     # An assessment is recorded exactly as packed and carries no kind of its own.
-                    need(p["content"].get("kind", kind) == kind, "content.kind differs from the proposal kind")
+                    need(len(kinds) == 1 or p["content"].get("kind", kind) == kind, "content.kind differs from the proposal kind")
                     p["content"]["kind"] = kind
                 missing = [k for k in FIELDS[kind] if k not in p["content"]]
                 need(not missing, kind + " content is missing " + ", ".join(missing))
-                if r["intent"] == "revise" and p["subjectId"] not in want.get("targetIds", [want.get("targetId")]):
-                    raise ValueError("Revision escaped target")
+                if r["intent"] == "revise":
+                    need(p["subjectId"] in want.get("targetIds", [want.get("targetId")]), "Revision escaped target")
                 shape(r, p["content"])
                 p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
+            def matched(r, value):
+                # The result items in request order, each with the notes made while matching it. By itemId
+                # when the returned IDs are exactly the requested set; otherwise by position (#64).
+                asked = [i["itemId"] for i in r["items"]]
+                given = value.get("items") if isinstance(value, dict) else None
+                given = [i for i in given if isinstance(i, dict)] if isinstance(given, list) else []
+                ids = [i.get("itemId") for i in given]
+                if len(ids) == len(asked) and set(ids) == set(asked):
+                    by = {i["itemId"]: i for i in given}
+                    return [(by[a], []) for a in asked]
+                by_id = {}
+                for i in given:
+                    if i.get("itemId") in asked and i["itemId"] not in by_id:
+                        by_id[i["itemId"]] = i
+                rest = [i for i in given if not any(i is v for v in by_id.values())]
+                out = []
+                for a in asked:
+                    if a in by_id:
+                        out.append((by_id[a], []))
+                    elif rest:
+                        i = rest.pop(0)
+                        out.append((i, ["matched by position: the returned itemId " + str(i.get("itemId"))[:40] + " is not a requested item"]))
+                        i["itemId"] = a
+                    else:
+                        out.append(({"itemId": a, "status": "failed", "proposals": [], "limitations": ["contract: no result was returned for this item"]}, None))
+                return out
             def main(request, response):
                 r = json.loads(request)
-                value = response if isinstance(response, dict) else json.loads(response)
-                items = value.get("items", [])
+                try:
+                    value = response if isinstance(response, dict) else json.loads(response)
+                except (ValueError, TypeError):
+                    value = {}
                 expected = {i["itemId"]: i for i in r["items"]}
-                if len(items) != len(expected) or {i.get("itemId") for i in items} != set(expected):
-                    raise ValueError("Missing/duplicate/unrequested result item")
                 scope = prepare(r)
-                for i in items:
-                    if i["status"] not in ("succeeded", "needs_input", "failed"):
-                        raise ValueError("Unsupported item status")
-                    if i["status"] != "succeeded":
+                items = []
+                for i, prior in matched(r, value):
+                    items.append(i)
+                    if prior is None:
+                        continue
+                    del NOTES[:]
+                    NOTES.extend(prior)
+                    status = i.get("status")
+                    kept = [x for x in (i.get("limitations") if isinstance(i.get("limitations"), list) else []) if isinstance(x, str)]
+                    if status not in ("succeeded", "needs_input", "failed"):
+                        fail(i, "item status must be succeeded, needs_input or failed")
+                        continue
+                    if status != "succeeded":
                         # Only a succeeded item carries proposals; keep the model's own explanation.
                         if i.get("proposals"):
-                            i["limitations"] = [x for x in (i.get("limitations") or []) if isinstance(x, str)] + ["contract: proposals ignored because the item status is " + i["status"]]
+                            kept.append("contract: proposals ignored because the item status is " + status)
+                        i["limitations"] = kept + ["contract: " + n for n in NOTES]
                         i["proposals"] = []
                         continue
                     try:
                         need(isinstance(i.get("proposals"), list) and i["proposals"], "a succeeded item needs at least one proposal")
-                        for p in i["proposals"]:
-                            identify(expected[i["itemId"]], p)
-                            decode(r, expected[i["itemId"]], p)
+                        for n, p in enumerate(i["proposals"]):
+                            decode(r, expected[i["itemId"]], p, scope, n)
                         check(r, expected[i["itemId"]], i, scope)
+                        i["limitations"] = kept + ["contract: " + n for n in NOTES]
                     except Contract as broken:
                         fail(i, broken)
                     except (KeyError, TypeError, AttributeError, IndexError) as broken:

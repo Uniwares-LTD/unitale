@@ -1,5 +1,5 @@
 {
-  "packageVersion": "0.4.0",
+  "packageVersion": "0.4.1",
   "contractVersion": 2,
   "status": "locally-validated-candidate",
   "implementationBase": "713da2d2c3730686504627f3ba76724d07a57768",
@@ -36,32 +36,32 @@
     {
       "service": "story-planner",
       "path": "story-planner/workflow.yaml",
-      "sha256": "f2d4a0da784e76cda67ad9b4865d3836f813d8306e195cc08c5b936ed01b86a2",
-      "bytes": 25788,
+      "sha256": "f46072abb99229920cb1515ec9a8a7303f5607e41c4eba7f4904d3dda1d5c47a",
+      "bytes": 29819,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "manuscript",
       "path": "manuscript/workflow.yaml",
-      "sha256": "790cefbcf2af08a05704c84a39410d48af4b97a4968fa8f415651476ea9c5242",
-      "bytes": 24047,
+      "sha256": "6d779aed67b6f9aaf10a6a953e754ec8a716fc80de64a94e47f30b299bbd0fa0",
+      "bytes": 28538,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "art-director",
       "path": "art-director/workflow.yaml",
-      "sha256": "bbed3d4fcd9a8abd5574fd4c3401193970a05123bfa4032266b89b7c378e848e",
-      "bytes": 25498,
+      "sha256": "dc7a65078d09bdd5bb76b5504f1eddf96df1e151d4c943c5b9d09bbf459ae6af",
+      "bytes": 28711,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "page-composer",
       "path": "page-composer/workflow.yaml",
-      "sha256": "b2e0370c4948c266293def0bbf99b685b3f6d974b32488744e9ffa62de12c97a",
-      "bytes": 31401,
+      "sha256": "49d67f17d8b67a98e3f2907b631435a804ac287072804c428bf5366823a50fc4",
+      "bytes": 36667,
       "publicationId": null,
       "workflowToolId": null
     },
@@ -76,8 +76,8 @@
     {
       "service": "quality-reviewer",
       "path": "quality-reviewer/workflow.yaml",
-      "sha256": "b3b56a6df2d11c19a1b2fc9bf2b138c5fa82db97e47097580e224c3868dbea1a",
-      "bytes": 79331,
+      "sha256": "7e027e7200a5cc2a7d1320dad679b2b6c7fd33c3fc464fe2157bee9b7f26168e",
+      "bytes": 90740,
       "publicationId": null,
       "workflowToolId": null
     }
