@@ -17,7 +17,12 @@ import {
   readImmutables,
   sessionDb,
 } from "./session-db";
-import { FillRefusal, fillAction, type FillStore } from "./fills-v2";
+import {
+  FillRefusal,
+  fillAction,
+  withAppIndexes,
+  type FillStore,
+} from "./fills-v2";
 import { readBookletDocumentV2 } from "./read-v2";
 import { bookletMedia, pictureRefusals } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
@@ -1136,9 +1141,18 @@ export function bookletExchangeToolV2(deps: {
           rejected: unread,
         }));
 
-      const actions = request.decision?.actions ?? [];
+      // The artifacts a service writes are indexed before it when index lacks them (P5).
+      const expanded = withAppIndexes(
+        (p.subjects ?? []) as Obj[],
+        (request.decision?.actions ?? []) as Obj[],
+      );
+      const actions = expanded.map((entry) => entry.item) as NonNullable<
+        typeof request.decision
+      >["actions"];
       const reason = request.decision?.reason ?? "";
       for (const [index, item] of actions.entries()) {
+        // The Manager's own position, which the reads before the transaction keyed.
+        const origin = expanded[index].origin;
         const { action: name, ...args } = item;
         const guardAction =
           name === "service" ? String(args.service ?? "") : name;
@@ -1183,7 +1197,7 @@ export function bookletExchangeToolV2(deps: {
         let unfilled: string | null = null;
         const sent = JSON.stringify(childArgs);
         try {
-          const prepared = early.get(index);
+          const prepared = origin === null ? undefined : early.get(origin);
           if (prepared?.error instanceof FillRefusal) throw prepared.error;
           if (!prepared && stale) await refresh();
           childArgs =
@@ -1278,7 +1292,7 @@ export function bookletExchangeToolV2(deps: {
           continue;
         }
         if (name === "retain_original" || name === "reconcile_work") {
-          const done = early.get(index)!;
+          const done = early.get(origin!)!;
           if (done.error !== undefined) {
             if (!isRefusal(done.error)) throw done.error;
             ({ state, refusal } = refuse(

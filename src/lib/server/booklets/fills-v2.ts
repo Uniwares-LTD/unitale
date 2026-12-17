@@ -109,6 +109,82 @@ function indexOf(production: Obj) {
   return { subjects, artifacts };
 }
 
+/**
+ * A decision's actions with the artifacts each service writes indexed just before it, when
+ * index does not list them (P5 replay, 2026-12-17: the 0.5.0 Manager left that index out in
+ * 17 of 62 decisions). The app names them after their subject and kind. Only for a subject
+ * that exists (a new character's or place's IDs come from its proposal) and only when the
+ * Manager registered no targets; an artifact an earlier action of the decision indexes is
+ * listed. `origin` is the position in the Manager's decision, null for the app's index.
+ */
+export function withAppIndexes(
+  subjects: Obj[],
+  actions: Obj[],
+): { item: Obj; origin: number | null }[] {
+  const listed = new Set<string>();
+  const ids = new Set<string>();
+  for (const subject of subjects)
+    for (const artifact of Array.isArray(subject?.artifacts)
+      ? subject.artifacts
+      : []) {
+      listed.add(subject.id + "\u0000" + artifact.kind);
+      ids.add(artifact.id);
+    }
+  const out: { item: Obj; origin: number | null }[] = [];
+  actions.forEach((item, origin) => {
+    if (isObj(item) && item.action === "index" && Array.isArray(item.artifacts))
+      for (const artifact of item.artifacts)
+        if (isObj(artifact)) {
+          listed.add(artifact.subjectId + "\u0000" + artifact.kind);
+          ids.add(String(artifact.artifactId));
+        }
+    const table: Obj | undefined =
+      isObj(item) && item.action === "service"
+        ? ((bookletOperationsV2 as Obj)[String(item.service)] as Obj)?.[
+            String(item.operation)
+          ]
+        : undefined;
+    const registered =
+      isObj(item?.registration) &&
+      Array.isArray(item.registration.targets) &&
+      item.registration.targets.length > 0;
+    if (table && !registered && Array.isArray(item.items)) {
+      const kinds = Object.keys(table);
+      const missing: Obj[] = [];
+      for (const entry of item.items) {
+        let subjectId = isObj(entry)
+          ? (entry.targetId ??
+            (Array.isArray(entry.targetIds) && entry.targetIds.length === 1
+              ? entry.targetIds[0]
+              : undefined))
+          : undefined;
+        if (subjectId === undefined && kinds.length === 1) {
+          const only = subjects.filter((s) => s?.kind === kinds[0]);
+          if (only.length === 1) subjectId = only[0].id;
+        }
+        const subject = subjects.find((s) => s?.id === subjectId);
+        if (!subject) continue;
+        for (const kind of (table[subject.kind] ?? []) as string[]) {
+          if (listed.has(subject.id + "\u0000" + kind)) continue;
+          let artifactId = `${subject.id}-${kind}`;
+          for (let n = 2; ids.has(artifactId); n++)
+            artifactId = `${subject.id}-${kind}-${n}`;
+          missing.push({ subjectId: subject.id, artifactId, kind });
+          listed.add(subject.id + "\u0000" + kind);
+          ids.add(artifactId);
+        }
+      }
+      if (missing.length)
+        out.push({
+          item: { action: "index", subjects: [], artifacts: missing },
+          origin: null,
+        });
+    }
+    out.push({ item, origin });
+  });
+  return out;
+}
+
 /** Each action's arguments, completed from stored records. */
 export async function fillAction(
   action: string,
@@ -750,13 +826,16 @@ class Filler {
         const after = this.revision(selected[0].revisionId);
         // Finding IDs are unique within one review only: the newest review holding
         // them is the one the Manager means, as for the findings themselves.
-        const before = (await this.store.reviewed(findingIds)).find(
+        const reviewed = await this.store.reviewed(findingIds);
+        const before = reviewed.find(
           (r) =>
             r.artifactId === after.artifactId && r.revisionId !== after._id,
         );
         if (!before)
           throw new FillRefusal(
-            `Name the findings the review of ${quote(after.artifactId)}'s earlier revision confirmed: none of ${findingIds.map(quote).join(", ")} is one.`,
+            reviewed.some((r) => r.revisionId === after._id)
+              ? `The findings are on ${quote(after.artifactId)}'s current revision: correct it first (its specialist's revise work with registration.correction), then review the correction.`
+              : `Name the findings the review of ${quote(after.artifactId)}'s earlier revision confirmed: none of ${findingIds.map(quote).join(", ")} is one.`,
           );
         baselineId = before.revisionId;
       }

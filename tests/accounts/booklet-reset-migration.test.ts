@@ -158,6 +158,15 @@ test("booklets:0008-reset", async (t) => {
             },
           },
         );
+        // A persona responder's child Run has no target: it goes with its booklet Run.
+        await db.collection("aiJobs").insertOne({
+          _id: "job-responder",
+          status: "succeeded",
+          responder: { parentId: "job-done" },
+        } as never);
+        await db
+          .collection("aiUsage")
+          .insertOne({ _id: "u2", jobId: "job-responder" } as never);
         const { store, removed } = fakeStore();
         await resetBooklets(db, { store });
         assert.deepEqual(removed, [
@@ -189,6 +198,15 @@ test("booklets:0008-reset", async (t) => {
         await assert.rejects(resetBooklets(db), /Run is still active/);
         assert.equal(await count(db, "bookletProductions"), 2);
       }
+      // A responder child still running holds the reset too.
+      const db = await fresh("reset_active_child");
+      await seed(db);
+      await db.collection("aiJobs").insertOne({
+        _id: "job-responder",
+        status: "running",
+        responder: { parentId: "job-done" },
+      } as never);
+      await assert.rejects(resetBooklets(db), /Run is still active/);
     });
 
     await t.test("refuses while a credit hold is open", async () => {
