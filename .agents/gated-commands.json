@@ -11,11 +11,6 @@
     ],
     [
       "gh",
-      "pr",
-      "merge"
-    ],
-    [
-      "gh",
       "issue",
       "create"
     ],
@@ -204,6 +199,11 @@
       "gh",
       "pr",
       "review"
+    ],
+    [
+      "gh",
+      "pr",
+      "merge"
     ]
   ]
 }
