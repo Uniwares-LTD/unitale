@@ -267,6 +267,10 @@ export function pauseMessageFor(input: {
   // The Manager's own stop at its turn budget is a pause to continue, though the
   // worker records its partial outcome as failed (#64, owner decision 2026-12-15).
   if (input.code === "step_budget") return "general";
+  // The app's own guard stopped a Manager that kept sending refused or idle requests:
+  // nothing failed, so it reads as a pause to continue (#64, r2-after-1).
+  if (input.code === "app_refused" || input.code === "loop_guard")
+    return "general";
   // A pause the Manager chose itself, with its reason (owner decision 2026-12-15).
   if (input.code === "paused") return "general";
   if (input.code === "child_failed") return "provider-error";
