@@ -2017,6 +2017,8 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         );
         assert.equal(facts.work[0].callId, "call-v2");
         assert.equal(facts.work[0].resultAvailable, false);
+        // Each work row names its targets, so the Manager never pairs work with the wrong subject.
+        assert.deepEqual(facts.work[0].targetIds, ["story-v2"]);
         assert.equal(facts.reviewerBinding, bindingRow.reviewer.publicationId);
         for (const key of [
           "ownerId",

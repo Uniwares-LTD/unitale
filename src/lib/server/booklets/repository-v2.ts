@@ -1397,11 +1397,15 @@ export function bookletRepositoryV2(
                 "Pause: the production call or spending ceiling is reached, or the native execution bound is exhausted.",
               );
           }
+          // A picture's preparation is checked like its Generate, so a locked stage
+          // refuses it before a child runs rather than leaving a prepared picture that
+          // can never be drawn (#64, P7 journey 2).
           if (
             p.lifecycleState === "in-progress" &&
-            row.category !== "nonPaid" &&
-            row.service !== "manager" &&
-            row.service !== "quality-reviewer"
+            ((row.category !== "nonPaid" &&
+              row.service !== "manager" &&
+              row.service !== "quality-reviewer") ||
+              (row.service === "image-executor" && row.operation === "prepare"))
           )
             await guardCreativeTargets(p, row.targetIds, session);
           const funding = p.revisionChargeId ?? "platform";
