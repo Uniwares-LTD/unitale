@@ -180,7 +180,8 @@ and the adapter; the table does not require unrelated suites for every task.
   with the real exchange by `tests/accounts/booklet-loop.test.ts`, which also records the
   decide corpus (`tests/booklet-compat/fixtures/decide-corpus.json`). The staging Dify
   scripts, including the corpus replay `decide-score.mjs` and the standing loop transport
-  diagnostic `loop-probe.mjs` and the R4 transport probe `transport-probe.mjs` (MCP
+  diagnostic `loop-probe.mjs` and the R4 transport probe `transport-probe.mjs`, the Manager refusal scan
+  `refusal-scan.mjs` (MCP
   against HTTP request nodes, long Start inputs), are in `scripts/dify`.
   The staging booklet journey that the #64 measurements run, `scripts/staging/journey.mjs`,
   signs in as the staging test account and answers the Manager like a creator; its evidence

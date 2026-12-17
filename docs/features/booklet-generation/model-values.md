@@ -27,7 +27,9 @@ code; refused without naming the fix; the whole specialist run fails; silently a
 
 The Manager's runs on staging Dify from 2026-11-29 to 2026-12-16 that reached the
 exchange tool: 16 runs, 133 exchanges, **24 refusals (18 % of exchanges)**, read from
-each run's exchange replies through the Dify console API.
+each run's exchange replies with `scripts/dify/refusal-scan.mjs`. The period mixes
+package revisions (0.3.x drafts and 0.4.0) and both AI modes, so it is a rough baseline;
+R4's journeys are measured the same way on one revision.
 
 | Class of the refused value | Refusals | What was refused                                                                                                                                                          |
 | -------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -61,8 +63,8 @@ of class 1, 14 of class 2, 15 of class 3, 8 of class 4 and 8 of class 5.
 | `registration.retryOf`, `correction.rootId`, `correction.findingIds`          | `work[]`, `assessments[]` (both cut)                                   | Refused without the value                                                                                    |
 | `compose.pageIds`, `descriptionRevisionId`                                    | index                                                                  | Presence checked only: **accepted** when wrong                                                               |
 | Service `constraints` (cast, locations, paginate limits)                      | The app fills them, then the model's own values override them          | **Accepted**: the model can raise a pack limit                                                               |
-| Prepare `settings` (canvas, format, model)                                    | `imageSettings`, `creativeConfig`                                      | **Accepted** at registration; fails after the paid generation                                                |
-| `fence` inside a service request                                              | Shown at the top of the context though the prompt says never send it   | Refused as an unknown key                                                                                    |
+| Prepare `settings` (canvas, format, model)                                    | `imageSettings`, `creativeConfig`                                      | **Accepted** at registration; later failure after the paid generation unverified                             |
+| `fence` inside a service request                                              | Shown at the top of the context though the prompt says never send it   | Unverified: likely refused as an unknown key                                                                 |
 | A revision saved earlier in the same decision                                 | Not in the context: its hash exists only after the save                | The prompt asks for save, accept and the next specialist in one decision, which cannot cite the new revision |
 | The Generate work's `sources` and `evidenceIds` for the picture fallback save | **Nowhere** in the context                                             | The prompt asks for them anyway                                                                              |
 
@@ -100,13 +102,23 @@ every assessment row. Refusals that say "read its document" also assume a read a
 
 ## Manager: refusals
 
-About 150 refusal messages can reach the Manager. About 25 name the correct value or the
-read that resolves it; most of the rest name neither, for example "Booklet record not
-found." (used for a subject, an artifact, a revision and a work alike), "Acceptance
-identity mismatch.", "Cited source does not match its stored revision.", the capacity
-messages (which do not name the limit) and "Unsupported action" (which does not list the
-actions). The well-formed ones to copy are the index conflicts, which name the stored
-kind, label and page role.
+The audit lists about 115 groups of refusal messages that can reach the Manager. 7 name
+the correct value, about 40 name the field or the action that resolves it, and about 65
+name neither: for example "Booklet record not found." (used for a subject, an artifact,
+a revision and a work alike), "Acceptance identity mismatch.", "Cited source does not
+match its stored revision.", the capacity messages (which do not name the limit) and
+"Unsupported action" (which does not list the actions). The models to copy are the
+index conflicts, which name the stored kind, label and page role.
+
+Refusals reach the model only as notes in `checkpoint.refusals` (cut at 500 characters)
+and the journal (cut at 160), so a hint late in a long message is lost.
+
+## Class 4: IDs the model mints
+
+New subject, artifact, unit, text, beat, panel and finding IDs are checked for format
+and uniqueness. Two gaps: a new `index` subject ID is accepted as given, and a mismatch
+with the subject ID in the story planner's proposal appears only at save; and
+`callId`, `invocationId` and `mutationKey` have no check beyond reuse of a `callId`.
 
 ## Specialists: what they produce
 
