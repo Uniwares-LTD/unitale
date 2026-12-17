@@ -2337,7 +2337,10 @@ test("booklet repositories preserve embedded identities and transactional bounda
                     },
                   },
                 );
-                await assert.rejects(save("locked-story"), /stage is locked/);
+                await assert.rejects(
+                  save("locked-story"),
+                  /the story stage is locked/,
+                );
                 await f.db
                   .collection("bookletProductions")
                   .updateOne(
