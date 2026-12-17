@@ -16,6 +16,10 @@ import {
 import { creativeFieldsSchema } from "../../lib/server/booklets/documents";
 import { createResponsivenessIndexes } from "../../lib/server/booklets/responsiveness";
 import { verifyIndexes } from "../../lib/server/migration-verifiers";
+import {
+  resetBooklets,
+  verifyBookletsReset,
+} from "../../lib/server/booklets/reset";
 import { requestBookletStop } from "../../lib/server/booklets/stop-requests";
 async function indexes(db: Parameters<typeof createBookletIndexes>[0]) {
   await createBookletIndexes(db);
@@ -142,6 +146,14 @@ export const bookletsServerExtension = defineServerExtension({
         },
       ]),
       run: createResponsivenessIndexes,
+    },
+    {
+      id: "booklets:0008-reset",
+      description:
+        "Delete every booklet with its image files, work and Runs (owner-approved reset); credit ledger, consumption and audit records stay.",
+      releasePhase: "before-release",
+      verify: verifyBookletsReset,
+      run: (db) => resetBooklets(db),
     },
   ],
 });
