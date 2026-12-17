@@ -209,6 +209,11 @@ the securely distributed admin key is `srv1-ops-admin`, saved on Windows as
 `$env:USERPROFILE\.ssh\uniwares-ops-admin`. Never request its contents;
 keep it separate from routine deployment keys and use the owner's connection command.
 
+Investigate staging through the read-only Diagnostics API before asking for host
+access; see [the runbook](../docs/staging-first-deployment.md#investigate-staging-with-the-diagnostics-api).
+The owner saves the grant to the access file and the helper reads it. Never ask for
+the credential in chat.
+
 Classify image, host configuration, controller, provider and data impact; contract
 changes need validation, update behavior and compatibility coverage. Every
 publication PR follows [operator reporting](../docs/deployment.md#publication-and-operator-intervention):

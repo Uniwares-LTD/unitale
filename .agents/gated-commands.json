@@ -2,46 +2,12 @@
   "ask": [
     [
       "git",
-      "push"
-    ],
-    [
-      "git",
       "reset",
       "--hard"
     ],
     [
       "git",
       "clean"
-    ],
-    [
-      "git",
-      "branch",
-      "-D"
-    ],
-    [
-      "gh",
-      "pr",
-      "create"
-    ],
-    [
-      "gh",
-      "pr",
-      "merge"
-    ],
-    [
-      "gh",
-      "pr",
-      "review"
-    ],
-    [
-      "gh",
-      "pr",
-      "close"
-    ],
-    [
-      "gh",
-      "pr",
-      "reopen"
     ],
     [
       "gh",
@@ -112,11 +78,6 @@
       "gh",
       "project",
       "item-create"
-    ],
-    [
-      "gh",
-      "project",
-      "item-archive"
     ],
     [
       "gh",
@@ -204,6 +165,45 @@
       "gh",
       "project",
       "item-edit"
+    ],
+    [
+      "gh",
+      "pr",
+      "create"
+    ],
+    [
+      "gh",
+      "pr",
+      "close"
+    ],
+    [
+      "gh",
+      "pr",
+      "reopen"
+    ],
+    [
+      "gh",
+      "project",
+      "item-archive"
+    ],
+    [
+      "git",
+      "push"
+    ],
+    [
+      "git",
+      "branch",
+      "-D"
+    ],
+    [
+      "gh",
+      "pr",
+      "review"
+    ],
+    [
+      "gh",
+      "pr",
+      "merge"
     ]
   ]
 }
