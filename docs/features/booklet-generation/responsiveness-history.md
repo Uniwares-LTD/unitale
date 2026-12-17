@@ -501,3 +501,12 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   correction saved a new revision, and that findings are fixed by their specialist's
   revise work with `registration.correction` (19,402 characters). That change is not yet
   measured, so P5's exit ("no app refusal") is not yet met by measurement.
+- **2026-12-17, whole-package review 2.** No blocking defect. Fixed: the app's index now
+  covers every page a composition names (`targetIds` or `input.pageIds`, any count), not
+  one subject only. Left, low:
+  - an app-added index that is refused is reported to the Manager as its "index";
+  - after a partial reset, a responder child whose parent Run was already deleted is not
+    found by the reset's checks.
+
+  The plan's P5 line still carries the old exit wording; the owner's new wording is
+  recorded above, and the plan file is not edited.

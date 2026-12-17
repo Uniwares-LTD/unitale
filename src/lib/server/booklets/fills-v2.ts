@@ -152,26 +152,32 @@ export function withAppIndexes(
       const kinds = Object.keys(table);
       const missing: Obj[] = [];
       for (const entry of item.items) {
-        let subjectId = isObj(entry)
-          ? (entry.targetId ??
-            (Array.isArray(entry.targetIds) && entry.targetIds.length === 1
-              ? entry.targetIds[0]
-              : undefined))
-          : undefined;
-        if (subjectId === undefined && kinds.length === 1) {
+        // The subjects an item names: targetId, targetIds or a composition's pageIds.
+        let named: unknown[] = !isObj(entry)
+          ? []
+          : entry.targetId !== undefined
+            ? [entry.targetId]
+            : Array.isArray(entry.targetIds)
+              ? entry.targetIds
+              : isObj(entry.input) && Array.isArray(entry.input.pageIds)
+                ? entry.input.pageIds
+                : [];
+        if (!named.length && kinds.length === 1) {
           const only = subjects.filter((s) => s?.kind === kinds[0]);
-          if (only.length === 1) subjectId = only[0].id;
+          if (only.length === 1) named = [only[0].id];
         }
-        const subject = subjects.find((s) => s?.id === subjectId);
-        if (!subject) continue;
-        for (const kind of (table[subject.kind] ?? []) as string[]) {
-          if (listed.has(subject.id + "\u0000" + kind)) continue;
-          let artifactId = `${subject.id}-${kind}`;
-          for (let n = 2; ids.has(artifactId); n++)
-            artifactId = `${subject.id}-${kind}-${n}`;
-          missing.push({ subjectId: subject.id, artifactId, kind });
-          listed.add(subject.id + "\u0000" + kind);
-          ids.add(artifactId);
+        for (const subjectId of named) {
+          const subject = subjects.find((s) => s?.id === subjectId);
+          if (!subject) continue;
+          for (const kind of (table[subject.kind] ?? []) as string[]) {
+            if (listed.has(subject.id + "\u0000" + kind)) continue;
+            let artifactId = `${subject.id}-${kind}`;
+            for (let n = 2; ids.has(artifactId); n++)
+              artifactId = `${subject.id}-${kind}-${n}`;
+            missing.push({ subjectId: subject.id, artifactId, kind });
+            listed.add(subject.id + "\u0000" + kind);
+            ids.add(artifactId);
+          }
         }
       }
       if (missing.length)

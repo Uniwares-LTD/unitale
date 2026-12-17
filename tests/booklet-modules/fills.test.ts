@@ -1276,6 +1276,29 @@ test("a service writing an artifact index lacks gets the app's index just before
     withAppIndexes(subjects, [{ ...concept, operation: "style" }]).length,
     1,
   );
+  // A composition of several pages: each page's specification.
+  const pages = [
+    ...subjects,
+    { id: "page-1", kind: "page", artifacts: [] },
+    { id: "page-2", kind: "page", artifacts: [] },
+  ];
+  const compose = withAppIndexes(pages, [
+    {
+      action: "service",
+      service: "page-composer",
+      operation: "compose",
+      items: [
+        {
+          targetIds: ["page-1", "page-2"],
+          input: { pageIds: ["page-1", "page-2"] },
+        },
+      ],
+    },
+  ]);
+  assert.deepEqual(
+    compose[0].item.artifacts.map((a: any) => a.artifactId),
+    ["page-1-page-spec", "page-2-page-spec"],
+  );
   // Cast: the book's roster; a new character's description comes from its proposal.
   const cast = withAppIndexes(subjects, [
     { ...concept, operation: "cast", items: [{ targetId: "book" }] },
