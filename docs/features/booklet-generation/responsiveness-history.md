@@ -309,7 +309,7 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
     - The book paused after the sample specification, when the Manager's image
       `prepare` was refused three times: an invented style `revisionId`, then a style copy
       that no longer matched its source.
-    - Next steps are in the [plan](responsiveness-plan.md#remaining-checkpoints-2026-12-17).
+    - Next steps are in the [plan](responsiveness-plan.md#remaining-work-as-one-package-2026-12-17).
 - **Fix 1 and R4 app part released (2026-12-17):** PR #180 merged as `1d409ff`,
   promotion #181 as `6bd8958`, run 49994900895.
   - **`r3-fix1-1` (Fake, the same owl idea):** 21 exchanges in 133 s. The book passed the
