@@ -2686,6 +2686,21 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
             sources,
           });
           const book = "book-subject";
+          // The Manager's context in a decision prompt.
+          const contextOf = (prompt: string) =>
+            JSON.parse(
+              prompt.slice(
+                prompt.lastIndexOf("Context:\n") + "Context:\n".length,
+                prompt.lastIndexOf(replyMark),
+              ),
+            );
+          // The prompt's rule: record_acceptance only when context.acceptanceReview
+          // names the revision; the artifact is the review's first target.
+          const acceptNamed = (prompt: string, artifactId: string) => {
+            const review = contextOf(prompt).acceptanceReview;
+            assert.equal(review?.targetIds?.[0], artifactId);
+            return [{ action: "record_acceptance", artifactId }];
+          };
           const brief = [ask("who", "Who is the book for?")];
           const imageValidate = parseYaml(
             readFileSync(
@@ -2799,12 +2814,46 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
                     "cast",
                     [{ targetIds: ["char-nour"] }],
                     ["concept", "outline"],
+                    false,
                   ),
                 ],
+                // Cast work is not final (the prompt): save each proposal, then review
+                // the roster and the description together, as the Manager did on staging
+                // (P7 journey 1), and accept only what context.acceptanceReview names.
                 () => [
                   {
+                    action: "save_revision",
+                    artifactId: "char-nour-description",
+                    content: { callId: "book-cast" },
+                  },
+                  {
+                    action: "save_revision",
+                    artifactId: "roster",
+                    content: { callId: "book-cast" },
+                  },
+                  call(
+                    "review-cast",
+                    "quality-reviewer",
+                    "text",
+                    [
+                      {
+                        input: {
+                          targetIds: ["roster", "char-nour-description"],
+                        },
+                      },
+                    ],
+                    ["concept", "outline"],
+                    false,
+                  ),
+                ],
+                (prompt) => acceptNamed(prompt, "roster"),
+                (prompt) => acceptNamed(prompt, "char-nour-description"),
+                (prompt) => [
+                  ...(assert.equal(contextOf(prompt).acceptanceReview, null),
+                  []),
+                  // No "subjects": the app reads it as none (P7 journey 1).
+                  {
                     action: "index",
-                    subjects: [],
                     artifacts: [
                       {
                         subjectId: "char-nour",
@@ -2974,8 +3023,8 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
                     false,
                   ),
                 ],
-                () => [
-                  { action: "record_acceptance", artifactId: "book-manifest" },
+                (prompt) => [
+                  ...acceptNamed(prompt, "book-manifest"),
                   { action: "complete" },
                 ],
               ],

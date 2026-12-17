@@ -744,8 +744,9 @@ export function createBookletMcpToolsV2(
               .collection<RevisionV2>("bookletRevisions")
               .findOne({ ...owned, _id: focused })
           : null;
-        let acceptanceReview = null;
-        if (selectedRevision && selectedRevision.kind !== "book-manifest") {
+        // The complete passing review that lets this revision be accepted, if any.
+        const passingReview = async (selectedRevision: RevisionV2) => {
+          let acceptanceReview: Record<string, unknown> | null = null;
           const subject = s.production.subjects.find(
             (subject) =>
               subject.id === selectedRevision.subjectId &&
@@ -853,6 +854,65 @@ export function createBookletMcpToolsV2(
             )
               candidate = null;
           }
+          return acceptanceReview;
+        };
+        let acceptanceReview =
+          selectedRevision && selectedRevision.kind !== "book-manifest"
+            ? await passingReview(selectedRevision)
+            : null;
+        // Nothing focused, or the focused revision has no pass: name the next current
+        // revision a complete passing review covers and nothing accepted yet, so the
+        // Manager can accept each one, one per turn. A review of several targets (the
+        // cast and its roster) focuses none of them on its own (#64, P7 journey 1).
+        if (!acceptanceReview && !reviewOf) {
+          const waiting = s.production.subjects.flatMap((subject) =>
+            subject.artifacts.filter(
+              (artifact) =>
+                artifact.kind !== "book-manifest" &&
+                typeof artifact.currentRevisionId === "string" &&
+                artifact.currentRevisionId !== artifact.acceptedRevisionId &&
+                artifact.currentRevisionId !== selectedRevision?._id,
+            ),
+          );
+          const reviewed = waiting.length
+            ? new Set(
+                (
+                  await s.db
+                    .collection<AssessmentV2>("bookletAssessments")
+                    .find(
+                      {
+                        ...owned,
+                        productionId: s.production._id,
+                        complete: true,
+                        policyBinding: binding.policyBinding,
+                        reviewerBinding: binding.reviewerBinding,
+                        "assessment.disposition": "pass",
+                        "assessment.sources.revisionId": {
+                          $in: waiting.map(
+                            (artifact) => artifact.currentRevisionId as string,
+                          ),
+                        },
+                      },
+                      { projection: { "assessment.sources": 1 } },
+                    )
+                    .limit(50)
+                    .toArray()
+                ).flatMap((row) =>
+                  row.assessment.sources.map((source) => source.revisionId),
+                ),
+              )
+            : new Set<string>();
+          for (const artifact of waiting
+            .filter((artifact) =>
+              reviewed.has(artifact.currentRevisionId as string),
+            )
+            .slice(0, 4)) {
+            const revision = await s.db
+              .collection<RevisionV2>("bookletRevisions")
+              .findOne({ ...owned, _id: artifact.currentRevisionId as string });
+            acceptanceReview = revision ? await passingReview(revision) : null;
+            if (acceptanceReview) break;
+          }
         }
         const manifestFilter = {
           ...owned,
@@ -937,6 +997,31 @@ export function createBookletMcpToolsV2(
               comparisons: covered.comparisons.size,
             },
           };
+          // The current manifest, once whole-book review covers all of it and it is
+          // not accepted yet, is the next revision to accept (#64, P7 journey 1).
+          if (
+            !acceptanceReview &&
+            (!reviewOf || reviewOf === selectedManifest._id) &&
+            manifestEntry &&
+            manifestEntry.currentRevisionId === selectedManifest._id &&
+            manifestEntry.acceptedRevisionId !== selectedManifest._id &&
+            required.pages.size > 0 &&
+            covered.pages.size === required.pages.size &&
+            covered.originals.size === required.originals.size &&
+            covered.comparisons.size === required.comparisons.size
+          )
+            acceptanceReview = {
+              revisionId: selectedManifest._id,
+              contentHash: selectedManifest.contentHash,
+              reviewedRevisionId: selectedManifest._id,
+              targetIds: [manifestEntry.id],
+              assetIds: [...required.originals],
+              mode: "whole_book",
+              disposition: "pass",
+              complete: true,
+              policyBinding: binding.policyBinding,
+              reviewerBinding: binding.reviewerBinding,
+            };
         }
         lap("review");
         const workAttempts = await (ahead?.usage ??
