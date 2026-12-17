@@ -4182,6 +4182,21 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
                 (await invoke("record_acceptance", changed)).isError,
                 true,
               );
+            // The first paid picture locked the story before this revision was
+            // accepted: accepting the current revision still goes through (#64, P7
+            // journey 1); a repeat acceptance in the locked stage is refused below.
+            await db.collection("bookletProductions").updateOne(
+              { _id: production._id as never },
+              {
+                $set: {
+                  "stageLocks.story": {
+                    operationId: "fixture-stage-lock",
+                    lockedAt: new Date(),
+                    sourceRevisionIds: [revision!._id],
+                  },
+                },
+              },
+            );
             const accepted = await successful("record_acceptance", ready);
             assert.deepEqual(
               await successful("record_acceptance", ready),
