@@ -652,6 +652,71 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
+      "a plain exchange sends at most 30 commands, its usage read after the reply included (#64 P2)",
+      async () => {
+        // A plain exchange: one decision with one action that dispatches nothing and
+        // chains nothing (index one subject). Every command of the call counts: the Run
+        // authorization, the scope, the write, receipt and commit, the next decision's
+        // context, the page signal and the usage read after the reply (D21).
+        const commands: string[] = [];
+        const started = (event: CommandStartedEvent) => {
+          const collection = event.command[event.commandName];
+          commands.push(
+            event.commandName +
+              (typeof collection === "string" ? " " + collection : ""),
+          );
+        };
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { subjects: p.subjects } },
+          );
+        await bookletUsageRefresh.settled();
+        const fence = (await production()).fenceCounter;
+        client.on("commandStarted", started);
+        try {
+          const reply = await exchange({
+            fence,
+            decision: {
+              reason: "Index one character.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [
+                    {
+                      id: "character-plain",
+                      kind: "character",
+                      label: "Plain",
+                      pageRole: null,
+                    },
+                  ],
+                  artifacts: [],
+                },
+              ],
+            },
+          });
+          await bookletUsageRefresh.settled();
+          assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
+        } finally {
+          client.off("commandStarted", started);
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { subjects: p.subjects } },
+            );
+        }
+        t.diagnostic("commands: " + commands.length);
+        t.diagnostic(commands.join(", "));
+        // The plan's P2 exit: at most 30 (32 in the R2 profile, whose script is lost).
+        assert.ok(
+          commands.length <= 30,
+          commands.length + " commands: " + commands.join(", "),
+        );
+      },
+    );
+    await t.test(
       "a final result is saved, reviewed and accepted without another decision (Fake)",
       async () => {
         await db
