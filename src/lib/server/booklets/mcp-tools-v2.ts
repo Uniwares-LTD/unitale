@@ -895,7 +895,6 @@ export function createBookletMcpToolsV2(
                       },
                       { projection: { "assessment.sources": 1 } },
                     )
-                    .limit(50)
                     .toArray()
                 ).flatMap((row) =>
                   row.assessment.sources.map((source) => source.revisionId),
@@ -906,7 +905,7 @@ export function createBookletMcpToolsV2(
             .filter((artifact) =>
               reviewed.has(artifact.currentRevisionId as string),
             )
-            .slice(0, 4)) {
+            .slice(0, 8)) {
             const revision = await s.db
               .collection<RevisionV2>("bookletRevisions")
               .findOne({ ...owned, _id: artifact.currentRevisionId as string });
