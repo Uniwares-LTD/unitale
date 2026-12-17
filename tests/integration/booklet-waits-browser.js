@@ -20,6 +20,16 @@ async (page) => {
       continue: "Continue",
       starting: "Starting again…",
       charge: "We could not confirm the charge for this step.",
+      guard: {
+        "step-refused":
+          "This step could not be completed as planned, so we paused it. Your work so far is saved. Nothing new was charged. Press Continue to try again.",
+        "no-progress":
+          "This step stopped because it was not making progress. Your work so far is saved. Nothing new was charged. Press Continue to try again.",
+        "picture-not-kept":
+          "The picture for this step could not be kept. Your work so far is saved. Press Continue to make it again.",
+        "keeps-stopping":
+          "This step has stopped the same way more than once. Your work so far is saved. Nothing new was charged. You can press Continue again later, or contact us.",
+      },
     },
     ar: {
       idea: "فكرة قصتك",
@@ -31,6 +41,16 @@ async (page) => {
       continue: "متابعة",
       starting: "جارٍ البدء من جديد…",
       charge: "تعذّر تأكيد الرسوم لهذه الخطوة.",
+      guard: {
+        "step-refused":
+          "تعذّر إكمال هذه الخطوة كما هو مخطط لها، فأوقفناها مؤقتًا. عملك حتى الآن محفوظ. لم تُحصَّل أي رسوم جديدة. اضغط «متابعة» للمحاولة مرة أخرى.",
+        "no-progress":
+          "توقفت هذه الخطوة لأنها لم تكن تحرز أي تقدم. عملك حتى الآن محفوظ. لم تُحصَّل أي رسوم جديدة. اضغط «متابعة» للمحاولة مرة أخرى.",
+        "picture-not-kept":
+          "تعذّر حفظ الصورة الخاصة بهذه الخطوة. عملك حتى الآن محفوظ. اضغط «متابعة» لإنشائها مرة أخرى.",
+        "keeps-stopping":
+          "توقفت هذه الخطوة بالطريقة نفسها أكثر من مرة. عملك حتى الآن محفوظ. لم تُحصَّل أي رسوم جديدة. يمكنك الضغط على «متابعة» لاحقًا، أو التواصل معنا.",
+      },
     },
   };
   page.on("pageerror", (error) => errors.push(error.message));
@@ -188,6 +208,34 @@ async (page) => {
     await capture("390-manager-pause");
     await page.setViewportSize({ width: 1280, height: 900 });
     await capture("desktop-manager-pause");
+    await page.setViewportSize({ width: 390, height: 844 });
+    // The app guard's stops (P3, #64): each names its kind of stop in plain words,
+    // shows no Manager reason, and offers Continue.
+    for (const [pause, text] of Object.entries(c.guard)) {
+      patch = () => ({
+        working: false,
+        activity: null,
+        turns: [],
+        step: null,
+        pause,
+        pauseReason: null,
+        state: "in-progress",
+        completed: false,
+        charge: null,
+      });
+      await page.goto(conversation);
+      await main.getByText(text, { exact: true }).first().waitFor({
+        timeout: 30000,
+      });
+      require((await main.getByText(reason, { exact: true }).count()) ===
+        0, `${locale}: a Manager reason shown under ${pause}`);
+      require((await page
+        .getByRole("button", { name: c.continue, exact: true })
+        .count()) === 1, `${locale}: Continue missing after ${pause}`);
+      await capture(`390-${pause}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await capture("desktop-keeps-stopping");
     await page.setViewportSize({ width: 390, height: 844 });
     // A step that cannot be tried again offers no Continue.
     patch = () => ({
