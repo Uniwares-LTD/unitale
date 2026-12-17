@@ -491,6 +491,10 @@ export function bookletRepositoryV2(
     p: ProductionV2,
     targetIds: string[],
     session: ClientSession,
+    // Accepting a revision that already exists changes no content, so a locked stage
+    // does not refuse it (#64, P7 journey 1: a roster saved and cited before the story
+    // locked could never be accepted, and the book never completed).
+    { lockedStagesOpen = false }: { lockedStagesOpen?: boolean } = {},
   ) {
     for (const targetId of targetIds) {
       const subject = p.subjects.find((s) =>
@@ -514,9 +518,10 @@ export function bookletRepositoryV2(
         ["character", "location"].includes(subject.kind) &&
         ["image-spec", "reference"].includes(artifact.kind);
       if (
-        (story && p.stageLocks.story) ||
-        (style && p.stageLocks.style) ||
-        (reference && p.stageLocks.references)
+        !lockedStagesOpen &&
+        ((story && p.stageLocks.story) ||
+          (style && p.stageLocks.style) ||
+          (reference && p.stageLocks.references))
       )
         throw bookletConflict(
           "Choose a target in an open stage: this revision stage is locked.",
@@ -2000,7 +2005,13 @@ export function bookletRepositoryV2(
           if (p.lifecycleState === "in-progress") {
             await activeManager(p, value.runId, value.holderId, session);
             if (revision.kind !== "book-manifest")
-              await guardCreativeTargets(p, [revision.artifactId], session);
+              await guardCreativeTargets(p, [revision.artifactId], session, {
+                // Saves are refused in a locked stage, so its current revision
+                // predates the lock; a repeat acceptance stays refused.
+                lockedStagesOpen:
+                  artifact.currentRevisionId === revision._id &&
+                  artifact.acceptedRevisionId !== revision._id,
+              });
             await guardEvidence(p, value.evidenceIds, session);
           }
           const row = acceptanceDocumentV2Schema.parse({
@@ -3006,6 +3017,8 @@ export function bookletRepositoryV2(
               { $addToSet: { attachments: row._id } },
               { session },
             );
+          // Every path here checked guardCreativeTargets first: recordAcceptance relies on
+          // a locked stage's current revision predating its lock (#64, P7).
           artifact.currentRevisionId = row._id;
           return { revisionId: row._id, ordinal: row.ordinal };
         },
