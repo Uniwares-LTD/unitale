@@ -1185,6 +1185,8 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           mutationLease: null,
           expiresAt: null,
           creationHash: fingerprint("v2-fixture"),
+          imageChecks: 1,
+          discardedImages: 0,
           checkpointVersion: 0,
           checkpoint: null,
           retryPolicy: { paidLlm: 2, paidImage: 0, nonPaid: 3 },

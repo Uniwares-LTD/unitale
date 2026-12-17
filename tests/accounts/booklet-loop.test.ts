@@ -268,6 +268,8 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
       mutationLease: null,
       expiresAt: null,
       creationHash: fingerprint("exchange-fixture"),
+      imageChecks: 1,
+      discardedImages: 0,
       checkpointVersion: 0,
       checkpoint: null,
       retryPolicy: { paidLlm: 2, paidImage: 0, nonPaid: 3 },

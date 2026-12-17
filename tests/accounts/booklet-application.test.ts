@@ -22,10 +22,7 @@ import { orchestratorSchema } from "../../src/lib/contracts/runs";
 import type { AiJob } from "../../src/lib/server/ai/jobs";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import { creativeFieldsSchema } from "../../src/lib/server/booklets/documents";
-import {
-  audienceNotStated,
-  bookletApplication,
-} from "../../src/lib/server/booklets/application";
+import { bookletApplication } from "../../src/lib/server/booklets/application";
 import { bookletRepositoryV2 } from "../../src/lib/server/booklets/repository-v2";
 import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
 import { enqueueBookletRun } from "../../src/lib/server/booklets/runs";
@@ -492,7 +489,7 @@ test("booklet application facade", async (t) => {
         );
         assert.deepEqual(production.brief, {
           idea,
-          audience: audienceNotStated,
+          audience: "Not stated",
           language,
           characters: [],
           locations: [],
@@ -2211,11 +2208,11 @@ test("booklet application facade", async (t) => {
         const { db, catalog, app } = await fixture();
         const adminActor = { uid: admin.uid, auth_time: 1 };
         const repo = bookletRepositoryV2(db, owner);
-        // A policy provisioned before the field: one check, nothing snapshotted.
+        // A policy provisioned before the field: one check is snapshotted.
         const before = await app.start(start(catalog));
         assert.equal(
           (await repo.getProduction(before.productionId)).imageChecks,
-          undefined,
+          1,
         );
         const [row] = (await bookletAdminView(db, adminActor)).policies;
         assert.deepEqual(
@@ -2271,7 +2268,7 @@ test("booklet application facade", async (t) => {
         // Existing productions keep theirs; a new one snapshots two checks.
         assert.equal(
           (await repo.getProduction(before.productionId)).imageChecks,
-          undefined,
+          1,
         );
         const after = await app.start(start(catalog));
         assert.equal(

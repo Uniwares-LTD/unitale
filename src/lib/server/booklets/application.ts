@@ -36,7 +36,6 @@ import {
   bookletHistoryKinds,
   bookletBusyMessage,
   libraryStatus,
-  audienceNotStated,
 } from "../../../project/booklets/application-contract";
 import {
   checkReply,
@@ -1557,7 +1556,9 @@ export function bookletApplication(
         title: first.length > 80 ? first.slice(0, 79).trimEnd() + "…" : first,
         brief: {
           idea: input.idea,
-          audience: audienceNotStated,
+          // The conversational entry collects only the idea; the brief still requires an
+          // audience, and what to ask the owner is the Manager package's decision (D22).
+          audience: "Not stated",
           language,
           characters: [],
           locations: [],
@@ -2492,4 +2493,3 @@ export function bookletApplication(
 // Optional Manager inputs (paragraph text) that carry a reply typed after its
 // question expired; see continueWith.
 const lateInputNames = ["late_reply_for", "late_reply"];
-export { audienceNotStated };

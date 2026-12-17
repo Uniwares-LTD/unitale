@@ -21,7 +21,7 @@ export const documents = [
       "pendingLateReply? {flowId, requestId, text}",
       "version / fenceCounter / createdAt / updatedAt / expiresAt?",
       "v2 only: creationHash / retryPolicy {paidLlm, paidImage, nonPaid}",
-      "v2 only: imageChecks? (1 or 2) / discardedImages? (0 when missing)",
+      "v2 only: imageChecks (1 or 2) / discardedImages (0 at creation)",
       "v2 only: stopRequested? {at, reason} (D23)",
       "v2 only: usage? {textCalls, imageCalls, nonPaidCalls, managerTurns,",
       "  unresolved, active, steps, elapsedMs?, cost {subtotal, unknownRecords,",

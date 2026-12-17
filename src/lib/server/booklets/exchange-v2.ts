@@ -26,10 +26,6 @@ import { readManagerModel, type ManagerModel } from "./manager-model";
 import { refreshBookletUsageV2 } from "./usage-v2";
 import { dbMeter } from "../mongo";
 import { id } from "./documents";
-import {
-  audienceNotStated,
-  audienceNeutral,
-} from "../../../project/booklets/application-contract";
 import type { AssessmentV2, WorkV2 } from "./documents-v2";
 import {
   GuardInvalid,
@@ -170,11 +166,6 @@ function escapedBytes(value: unknown) {
 /** Bounds on the document facts a decision's context carries, in bytes of JSON. */
 export const documentBytes = { contents: 48 * 1024, latest: 32 * 1024 };
 
-/**
- * The context contract a Manager package declares on the exchange call (#64 R4). Without
- * it the context is what package 0.4.0 reads; with it, C1's excerpts and C7's neutral audience.
- */
-export const managerContextContract = "0.5.0";
 /** C1: what a declared Manager's decision context holds, in bytes of JSON before escaping. */
 export const contextLimits = {
   total: 24 * 1024,
@@ -465,9 +456,9 @@ export function bookletExchangeToolV2(deps: {
       decision?: string;
       reason?: string;
       executionReady?: string;
-      contextContract?: string;
     };
-    const declared = value.contextContract === managerContextContract;
+    // The excerpted context is the only one; the flag goes with P1b.
+    const declared = true;
     const authorized = context.ownedRun;
     if (!authorized?.run?.target)
       throw bookletConflict(
@@ -1645,7 +1636,7 @@ export function bookletExchangeToolV2(deps: {
           image &&
           isObj(next.prepared) &&
           s.production.imageChecks === 2 &&
-          (s.production.discardedImages ?? 0) + discarded < discardCap;
+          s.production.discardedImages + discarded < discardCap;
         const child = {
           contractVersion: 2,
           invocationId: fingerprint([
@@ -1781,7 +1772,7 @@ export function bookletExchangeToolV2(deps: {
           if (
             item.itemId === asked &&
             assessment?.assessment?.disposition === "repair" &&
-            (s.production.discardedImages ?? 0) + discarded < discardCap
+            s.production.discardedImages + discarded < discardCap
           )
             discard = true;
         }
@@ -1984,13 +1975,6 @@ export function bookletExchangeToolV2(deps: {
       } as never);
       return done(result);
     });
-  }
-
-  /** C7: the audience marker without its instruction; the stored brief is unchanged. */
-  function neutralBrief(brief: unknown) {
-    return isObj(brief) && brief.audience === audienceNotStated
-      ? { ...brief, audience: audienceNeutral }
-      : (brief ?? null);
   }
 
   /**
@@ -2404,9 +2388,7 @@ export function bookletExchangeToolV2(deps: {
           : null;
     return {
       production: {
-        brief: declared
-          ? neutralBrief(production.brief)
-          : (production.brief ?? null),
+        brief: production.brief ?? null,
         creativeConfig: production.creativeConfigSnapshot ?? null,
         sourceProductionId: sourceId,
         ...(source ? { sourceSubjects: source.subjects ?? [] } : {}),

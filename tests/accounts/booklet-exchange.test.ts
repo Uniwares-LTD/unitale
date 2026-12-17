@@ -42,7 +42,6 @@ import type { AiJob } from "../../src/lib/server/ai/jobs";
 import { runCode } from "../booklet-compat/guard-compare";
 import { pack, sha, suiteFixture } from "./booklet-test-helpers";
 import { contextLimits } from "../../src/lib/server/booklets/exchange-v2";
-import { audienceNotStated } from "../../src/project/booklets/application-contract";
 import example from "../../docs/features/booklet-generation/model-document-example.json";
 
 // The booklet exchange (#64, checkpoint 3): one Manager turn in one call and one
@@ -357,6 +356,8 @@ test("booklet exchange", async (t) => {
       mutationLease: null,
       expiresAt: null,
       creationHash: fingerprint("exchange-fixture"),
+      imageChecks: 1,
+      discardedImages: 0,
       checkpointVersion: 0,
       checkpoint: null,
       retryPolicy: { paidLlm: 2, paidImage: 0, nonPaid: 3 },
@@ -2459,8 +2460,8 @@ test("booklet exchange", async (t) => {
               "chain:record_acceptance",
             ],
           );
-          // A production without imageChecks runs one check: one item, no checks constraint.
-          assert.equal((await production()).imageChecks, undefined);
+          // One check: one item, no checks constraint.
+          assert.equal((await production()).imageChecks, 1);
           const reviewed = (await db.collection("bookletWork").findOne({
             productionId: "production",
             service: "quality-reviewer",
@@ -3028,8 +3029,7 @@ test("booklet exchange", async (t) => {
             assert.equal(back.next, "decide", brief(back));
             return back;
           };
-          const discards = async () =>
-            (await production()).discardedImages ?? 0;
+          const discards = async () => (await production()).discardedImages;
           const output = async () =>
             (await production()).subjects
               .find((s: any) => s.id === "checked-sample")
@@ -3318,13 +3318,13 @@ test("booklet exchange", async (t) => {
             .collection("bookletProductions")
             .updateOne(
               { _id: "production" as never },
-              { $unset: { imageChecks: "" } },
+              { $set: { imageChecks: 1 } },
             );
         }
       },
     );
     await t.test(
-      "with imageChecks 1 or missing, a picture's work, usage and Run records are today's",
+      "with imageChecks 1, a picture's work, usage and Run records are today's",
       async () => {
         await db
           .collection("bookletSettings")
@@ -3502,7 +3502,7 @@ test("booklet exchange", async (t) => {
               row.assessment.disposition,
               row.assessment.requestHash,
             ]),
-            discarded: (await production()).discardedImages ?? 0,
+            discarded: (await production()).discardedImages,
             job: strip(
               omitVolatile(
                 (await db
@@ -3573,7 +3573,7 @@ test("booklet exchange", async (t) => {
             .collection("bookletProductions")
             .updateOne(
               { _id: "production" as never },
-              { $unset: { imageChecks: "" } },
+              { $set: { imageChecks: 1 } },
             );
         }
       },
@@ -4653,7 +4653,7 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
-      "context contract 0.5.0: excerpts, no saved result and a neutral audience; without it, 0.4.0's context exactly (#64 R4)",
+      "context: excerpts, no saved result and the stored audience (#64 R4)",
       async () => {
         const story = (await production()).subjects
           .flatMap((subject: any) => subject.artifacts)
@@ -4672,7 +4672,7 @@ test("booklet exchange", async (t) => {
         );
         await productions.updateOne(
           { _id: "production" as never },
-          { $set: { "brief.audience": audienceNotStated } },
+          { $set: { "brief.audience": "Not stated" } },
         );
         try {
           const body = (fence: number) => ({
@@ -4691,26 +4691,14 @@ test("booklet exchange", async (t) => {
             },
           });
           const fence = await fenceNow();
-          // 0.4.0-shaped: no declaration.
           const old = await exchange(body(fence));
-          const oldContext = JSON.parse(old.context);
-          assert.equal(oldContext.production.brief.audience, audienceNotStated);
-          assert.ok(
-            JSON.stringify(oldContext.contents.story) ===
-              JSON.stringify(padded),
-            "the full text, as before",
-          );
-          assert.ok(Buffer.byteLength(old.context) > 24 * 1024);
-          assert.ok(oldContext.latest?.result, "the work's result is sent");
-          assert.equal(oldContext.contextTrimmed, undefined);
-          // The same exchange sent again, declaring 0.5.0 (a resend re-reads the context).
+          // The same exchange sent again (a resend re-reads the context).
           const declare = async () => {
             const result = await call(
               "booklet_exchange_v2",
               body(fence),
               runToken,
               limits,
-              { contextContract: "0.5.0" },
             );
             assert.notEqual(result.isError, true, JSON.stringify(result));
             const reply = result.structuredContent;
@@ -4733,12 +4721,6 @@ test("booklet exchange", async (t) => {
             "kind",
             "revisionId",
           ]);
-          assert.ok(
-            Buffer.byteLength(capped.context) <
-              Buffer.byteLength(old.context) - 20000,
-          );
-          for (const fact of ["usage", "state", "fence", "index", "work"])
-            assert.deepEqual(cappedContext[fact], oldContext[fact], fact);
           const total = contextLimits.total;
           contextLimits.total = 64 * 1024;
           let reply: any;
@@ -4750,11 +4732,6 @@ test("booklet exchange", async (t) => {
           const context = JSON.parse(reply.context);
           assert.equal(context.contextTrimmed, undefined);
           assert.equal(context.production.brief.audience, "Not stated");
-          assert.equal(
-            (await production()).brief.audience,
-            audienceNotStated,
-            "the stored brief is unchanged",
-          );
           const entry = context.contents.story;
           const text = JSON.stringify(padded);
           assert.deepEqual(Object.keys(entry).sort(), [

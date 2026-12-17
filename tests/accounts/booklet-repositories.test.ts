@@ -5299,7 +5299,8 @@ test("booklet repositories preserve embedded identities and transactional bounda
           },
         );
         const p = await v2.getProduction(input.id);
-        assert.equal(p.imageChecks, undefined);
+        assert.equal(p.imageChecks, 1);
+        assert.equal(p.discardedImages, 0);
         assert.equal(p.documentVersion, 2);
         assert.deepEqual(p.retryPolicy, {
           paidLlm: 2,

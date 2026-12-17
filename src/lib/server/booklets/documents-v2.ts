@@ -43,10 +43,10 @@ export const productionV2Schema = productionDocumentSchema
     subjects: z.array(subjectV2),
     creationHash: z.string().regex(/^[a-f0-9]{64}$/),
     retryPolicy: bookletRetryPolicySchema,
-    // D5, snapshotted from the policy at creation; missing means one check.
-    imageChecks: z.union([z.literal(1), z.literal(2)]).optional(),
-    // D15: pictures discarded by a failed request check; missing means none.
-    discardedImages: z.number().int().nonnegative().safe().optional(),
+    // D5, snapshotted from the policy at creation (one check unless it says two).
+    imageChecks: z.union([z.literal(1), z.literal(2)]),
+    // D15: pictures discarded by a failed request check; zero at creation.
+    discardedImages: z.number().int().nonnegative().safe(),
     // D23: set by a suspension or a Run cancellation, in that change's own transaction.
     // The next exchange reads it and ends the Run with a pause; start, Continue and a
     // page edit clear it after their own account check. Missing means not flagged.
