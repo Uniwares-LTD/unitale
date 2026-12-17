@@ -3017,6 +3017,8 @@ export function bookletRepositoryV2(
               { $addToSet: { attachments: row._id } },
               { session },
             );
+          // Every path here checked guardCreativeTargets first: recordAcceptance relies on
+          // a locked stage's current revision predating its lock (#64, P7).
           artifact.currentRevisionId = row._id;
           return { revisionId: row._id, ordinal: row.ordinal };
         },
