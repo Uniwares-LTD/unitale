@@ -971,8 +971,10 @@ class Filler {
     return args;
   }
 
-  /** A saved original's mutation key is derived from what it saves. */
+  /** A saved original's mutation key is derived from what it saves; a manifest cites its pages' pictures. */
   async save(args: Obj): Promise<Obj> {
+    if (isObj(args.content) && args.content.kind === "book-manifest")
+      await this.manifest(args);
     if (
       isObj(args.content) &&
       typeof args.content.callId !== "string" &&
@@ -987,6 +989,36 @@ class Filler {
           args.revalidatedFrom ?? null,
         ]).slice(0, 48);
     return args;
+  }
+
+  /**
+   * A book manifest binds the page pictures it lists: their artifacts are its sources and
+   * their originals its assets, so the Manager names only each page and its assetId.
+   */
+  private async manifest(args: Obj) {
+    const pages: Obj[] = Array.isArray(args.content.pages)
+      ? args.content.pages
+      : [];
+    if (args.sources === undefined) {
+      const pictures = pages.map((page) => {
+        const subject = this.subjects.get(String(page?.pageId));
+        const picture = (subject?.artifacts ?? []).find(
+          (a: Obj) => a.kind === "page-image",
+        );
+        if (!picture)
+          throw new FillRefusal(
+            `Index and save the picture of page ${quote(page?.pageId)} first: the manifest lists it.`,
+          );
+        return picture.id as string;
+      });
+      args.sources = pictures;
+    }
+    args.sources = await this.cite(args.sources, "sources");
+    if (args.assets === undefined)
+      args.assets = (args.sources as { revisionId: string }[]).flatMap(
+        (source) => this.revision(source.revisionId).assets,
+      );
+    args.evidence ??= [];
   }
 
   /** Indexing a story planner's proposals uses the subject IDs the proposals use. */

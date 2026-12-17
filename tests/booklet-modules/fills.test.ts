@@ -765,3 +765,69 @@ test("indexing a story planner's proposals uses their subject IDs, in one work r
     /^Index the proposal's own subject ID \(char-mira\), not "mira"\.$/,
   );
 });
+
+test("a book manifest cites its pages' pictures: the Manager names pages and assetIds only", async () => {
+  const picture = {
+    kind: "page-image",
+    asset: { assetId: "asset-page-1", sha256: "b".repeat(64) },
+  };
+  rows.push(
+    revision("rev-page-image", "page-1-image", "page-1", picture, [
+      picture.asset,
+    ]),
+  );
+  try {
+    const s = store();
+    const pageImage = production.subjects[3].artifacts[1];
+    const withPicture = {
+      ...production,
+      subjects: production.subjects.map((subject) =>
+        subject.id === "book"
+          ? {
+              ...subject,
+              artifacts: [
+                ...subject.artifacts,
+                artifact("book-manifest", "book-manifest"),
+              ],
+            }
+          : subject,
+      ),
+    };
+    pageImage.currentRevisionId = "rev-page-image";
+    const filled = await fillAction(
+      "save_revision",
+      {
+        artifactId: "book-manifest",
+        content: {
+          kind: "book-manifest",
+          pages: [{ pageId: "page-1", assetId: "asset-page-1" }],
+          continuityPairs: [],
+        },
+      },
+      { ...s, production: withPicture },
+    );
+    assert.deepEqual(filled.sources, [tuple("rev-page-image")]);
+    assert.deepEqual(filled.assets, [picture.asset]);
+    assert.deepEqual(filled.evidence, []);
+    assert.match(filled.mutationKey, /^save-[a-f0-9]{48}$/);
+    // A page whose picture is not indexed is refused with what to do first.
+    await refused(
+      fillAction(
+        "save_revision",
+        {
+          artifactId: "book-manifest",
+          content: {
+            kind: "book-manifest",
+            pages: [{ pageId: "nour", assetId: "x" }],
+            continuityPairs: [],
+          },
+        },
+        { ...s, production: withPicture },
+      ),
+      /^Index and save the picture of page "nour" first: /,
+    );
+  } finally {
+    rows.pop();
+    production.subjects[3].artifacts[1].currentRevisionId = null;
+  }
+});
