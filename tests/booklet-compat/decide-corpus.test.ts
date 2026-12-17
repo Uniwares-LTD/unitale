@@ -356,7 +356,13 @@ test("the request checks run the app's fills and guard on an answer, by class, a
       r.from,
       r.class,
     ]);
-  assert.deepEqual(await refused([concept]), [[0, "fill", "4 minted ID"]]);
+  // Without it the app indexes the concept itself, as the exchange does (P5 replay).
+  assert.deepEqual(await refused([concept]), []);
+  // A service whose subject does not exist still has no target.
+  assert.deepEqual(
+    await refused([{ ...concept, items: [{ targetId: "no-such-book" }] }]),
+    [[0, "fill", "4 minted ID"]],
+  );
   assert.deepEqual(
     await refused([index, { ...concept, operation: "outlines" }]),
     [[1, "fill", "3 known set"]],

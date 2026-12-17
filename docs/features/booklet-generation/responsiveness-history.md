@@ -467,3 +467,37 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   with the Runs ("the records only booklets use"); ledger and audit records stay. The
   exchange suite's D23 suspension race failed once with a write conflict in the test's
   own flag write and passed on rerun.
+
+- **2026-12-17, P6 local book (Fake).** `booklet-loop.test.ts` now makes a whole 5-page
+  book through the exchange and the current Manager graph, in five Runs:
+  - the brief question, concept, outline, story, style and the story's approval;
+  - the cast, a character specification and the layout;
+  - the 5-page compose;
+  - five pictures;
+  - the manifest by pages only, the whole-book review, acceptance and completion.
+
+  The decisions use the 0.5.0 shapes. The walk ends `completed` with 19 accepted
+  artifacts. The exchange that carries the compose and its review chain sends 98
+  commands, from the Run authorization to the next decision's context; the P2 exit is
+  below 101. Like the R2 profile's 101 (`docs/mcp.md`), the figure leaves out the usage
+  read after the reply; the page signal and that read add 8 (106).
+
+  The walk found two fills gaps, both now fixed:
+  - A whole-book review given only `input.pageIds`, as the prompt teaches, was refused.
+  - A manifest could not be accepted, because `acceptanceReview` is null for it. The
+    acceptance now takes the revision, hash, targets and originals from `manifestReview`.
+
+- **2026-12-17, owner decisions.** P5's exit is now "0.5.0: no app refusal and no class 1
+  or 2 refusal". The previous wording, "fewer refusals than 0.4.0", cannot be met once
+  P1a's fills repair 0.4.0's refusals. The reset keeps deleting the booklet Runs'
+  `aiUsage` rows. A 24-call 0.5.0-only rerun is approved: the 18 refused cases plus 6
+  that passed.
+- **2026-12-17, P5 rerun (24 calls, owner-approved; ledger 727 of 800).** The 0.5.0 prompt
+  got 23 of 24 acceptable and a median of 1.89 s. The app refused 1 answer, with no class
+  1 or 2 refusal; the 17 index refusals are gone. The one refusal is `…reviews-that-fail…#4`
+  in both rounds: after the creator chose the name, the model asked for a correction
+  review before any correction, and the app refused it with "correct it first". The
+  prompt's correction template now says that a correction review comes only after a
+  correction saved a new revision, and that findings are fixed by their specialist's
+  revise work with `registration.correction` (19,402 characters). That change is not yet
+  measured, so P5's exit ("no app refusal") is not yet met by measurement.

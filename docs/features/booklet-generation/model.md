@@ -346,7 +346,8 @@ every record in the booklet collections (books, productions, revisions, reposito
 service writes, work, assessments, acceptances, call origins, generations, review
 requests, quality reviews, reuse acceptances, MCP transfers, parts and budgets, signals,
 responsiveness rounds, assets and asset bytes), the booklet Runs (`aiJobs` whose
-`run.target.adapter` is `booklet`) and their `runEvents`, `runDecisions` and `aiUsage`, and
+`run.target.adapter` is `booklet`) with their persona responders' child Runs, and their
+`runEvents`, `runDecisions` and `aiUsage` (the owner kept this deletion, 2026-12-17), and
 verifies none remain. The credit ledger and reservations, consumption orders, charges
 and allocations, audit events, runtime logs, execution evidence and the booklet
 settings and workflow policies stay. With no booklets it changes nothing, and a second

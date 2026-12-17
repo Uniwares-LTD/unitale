@@ -266,7 +266,12 @@ export async function checkRequests(
   };
   // As the exchange: the artifacts a service writes are indexed before it when missing.
   const expanded = withAppIndexes(written.subjects, actions);
-  for (const [index, { item }] of expanded.entries()) {
+  for (const [position, { item, origin }] of expanded.entries()) {
+    // Findings name the Manager's own positions; the app's index counts with the action
+    // it was added for.
+    const index =
+      origin ??
+      expanded.slice(position).find((entry) => entry.origin !== null)!.origin!;
     const { action: name, ...args } = item;
     const guardAction = name === "service" ? String(args.service ?? "") : name;
     const dependsOnSaved = [...saved].some((id) =>
@@ -295,7 +300,7 @@ export async function checkRequests(
         production: { ...store.production, subjects: written.subjects },
       });
       if (name === "service") childArgs.service = guardAction;
-      result.filled[index] = childArgs;
+      if (origin !== null) result.filled[index] = childArgs;
     } catch (error) {
       if (!(error instanceof FillRefusal)) throw error;
       // The stored payloads the corpus does not hold.
