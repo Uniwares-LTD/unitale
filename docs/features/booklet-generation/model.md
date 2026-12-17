@@ -793,14 +793,14 @@ also shows these internal collections:
   `retryDefaults`: provisioned with the policy, editable on the same card under the same
   version rule, with a `booklet-image-checks-updated` audit event. A row without it runs
   one check; an invalid value makes the package unavailable, as for `retryDefaults`. New
-  productions snapshot it as an optional `imageChecks` that is not part of
-  `creationHash`, so a repeated creation request for a booklet made before the field
-  existed does not conflict; a production without it uses one check. With two, the
+  productions snapshot it as a required `imageChecks` (1 when the policy has none) that is
+  not part of `creationHash`, so a repeated creation request does not conflict if the
+  policy changed between the two. With two, the
   exchange's review of a new picture is one Quality Reviewer call with two image items:
   the picture (`review`) and its exact prepared request (`request`, whose input carries
   `prepared`, so its assessment carries the request's `requestHash`), and
   `constraints.checks: 2`. A request check that asks for repair discards the picture:
-  the production's optional `discardedImages` (0 when missing) rises by one in the same
+  the production's required `discardedImages` (0 at creation) rises by one in the same
   write as the exchange's checkpoint, only that assessment is recorded, so the discarded
   version never shows a passing review, and the replacement's Generate is a first attempt
   (dispatch does not ask it for correction metadata). After two discards the booklet uses

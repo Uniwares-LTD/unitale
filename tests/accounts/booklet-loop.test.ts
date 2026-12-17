@@ -268,6 +268,8 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
       mutationLease: null,
       expiresAt: null,
       creationHash: fingerprint("exchange-fixture"),
+      imageChecks: 1,
+      discardedImages: 0,
       checkpointVersion: 0,
       checkpoint: null,
       retryPolicy: { paidLlm: 2, paidImage: 0, nonPaid: 3 },
@@ -1610,7 +1612,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
             .collection("bookletProductions")
             .updateOne(
               { _id: "production" as never },
-              { $unset: { imageChecks: "" } },
+              { $set: { imageChecks: 1 } },
             );
         }
       },
@@ -2254,7 +2256,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           usageRecords: await db.collection("aiUsage").countDocuments({}),
           production: {
             lifecycleState: prod.lifecycleState,
-            discardedImages: prod.discardedImages ?? 0,
+            discardedImages: prod.discardedImages,
             fenceCounter: prod.fenceCounter,
             checkpointVersion: prod.checkpointVersion,
           },

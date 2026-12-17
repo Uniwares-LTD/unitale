@@ -294,9 +294,7 @@ test("every corpus context converts to the context the 0.5.0 Manager reads, insi
 });
 
 test("the audience cases: a brief that does not say who it is for is asked, one that does is not", async () => {
-  const { audienceCases, toManagerView } = await requests;
-  const { audienceNotStated } =
-    await import("../../src/project/booklets/application-contract");
+  const { audienceCases, toManagerView, audienceNotStated } = await requests;
   const cases = audienceCases(corpus.contexts) as any[];
   assert.equal(cases.length, 4);
   assert.equal(
@@ -307,7 +305,7 @@ test("the audience cases: a brief that does not say who it is for is asked, one 
     for (const sequence of c.acceptable)
       for (const pattern of sequence)
         assert.ok(known(pattern), c.id + ": " + pattern);
-    // 0.4.0 reads its own marker; 0.5.0 reads "Not stated".
+    // The recording holds the old marker; the Manager is shown "Not stated".
     assert.equal(
       JSON.parse(c.context).production.brief.audience,
       audienceNotStated,

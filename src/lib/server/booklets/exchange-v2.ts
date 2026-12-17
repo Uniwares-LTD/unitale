@@ -26,10 +26,6 @@ import { readManagerModel, type ManagerModel } from "./manager-model";
 import { refreshBookletUsageV2 } from "./usage-v2";
 import { dbMeter } from "../mongo";
 import { id } from "./documents";
-import {
-  audienceNotStated,
-  audienceNeutral,
-} from "../../../project/booklets/application-contract";
 import type { AssessmentV2, WorkV2 } from "./documents-v2";
 import {
   GuardInvalid,
@@ -534,7 +530,6 @@ export function bookletExchangeToolV2(deps: {
       decision?: string;
       reason?: string;
       executionReady?: string;
-      contextContract?: string;
     };
     const authorized = context.ownedRun;
     if (!authorized?.run?.target)
@@ -1708,7 +1703,7 @@ export function bookletExchangeToolV2(deps: {
           image &&
           isObj(next.prepared) &&
           s.production.imageChecks === 2 &&
-          (s.production.discardedImages ?? 0) + discarded < discardCap;
+          s.production.discardedImages + discarded < discardCap;
         const child = {
           contractVersion: 2,
           invocationId: fingerprint([
@@ -1844,7 +1839,7 @@ export function bookletExchangeToolV2(deps: {
           if (
             item.itemId === asked &&
             assessment?.assessment?.disposition === "repair" &&
-            (s.production.discardedImages ?? 0) + discarded < discardCap
+            s.production.discardedImages + discarded < discardCap
           )
             discard = true;
         }
@@ -2047,13 +2042,6 @@ export function bookletExchangeToolV2(deps: {
       } as never);
       return done(result);
     });
-  }
-
-  /** C7: the audience marker without its instruction; the stored brief is unchanged. */
-  function neutralBrief(brief: unknown) {
-    return isObj(brief) && brief.audience === audienceNotStated
-      ? { ...brief, audience: audienceNeutral }
-      : (brief ?? null);
   }
 
   function contextText(facts: Obj, documents: Obj) {
@@ -2402,7 +2390,7 @@ export function bookletExchangeToolV2(deps: {
       result && afterRefusal ? { ...result, standIn: true } : result;
     return {
       production: {
-        brief: neutralBrief(production.brief),
+        brief: production.brief ?? null,
         creativeConfig: production.creativeConfigSnapshot ?? null,
         sourceProductionId: sourceId,
         ...(source ? { sourceSubjects: source.subjects ?? [] } : {}),

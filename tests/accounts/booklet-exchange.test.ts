@@ -42,7 +42,6 @@ import type { AiJob } from "../../src/lib/server/ai/jobs";
 import { runCode } from "../booklet-compat/guard-compare";
 import { pack, sha, suiteFixture } from "./booklet-test-helpers";
 import { contextLimits } from "../../src/lib/server/booklets/exchange-v2";
-import { audienceNotStated } from "../../src/project/booklets/application-contract";
 import example from "../../docs/features/booklet-generation/model-document-example.json";
 
 // The booklet exchange (#64, checkpoint 3): one Manager turn in one call and one
@@ -357,6 +356,8 @@ test("booklet exchange", async (t) => {
       mutationLease: null,
       expiresAt: null,
       creationHash: fingerprint("exchange-fixture"),
+      imageChecks: 1,
+      discardedImages: 0,
       checkpointVersion: 0,
       checkpoint: null,
       retryPolicy: { paidLlm: 2, paidImage: 0, nonPaid: 3 },
@@ -2543,8 +2544,8 @@ test("booklet exchange", async (t) => {
               "chain:record_acceptance",
             ],
           );
-          // A production without imageChecks runs one check: one item, no checks constraint.
-          assert.equal((await production()).imageChecks, undefined);
+          // One check: one item, no checks constraint.
+          assert.equal((await production()).imageChecks, 1);
           const reviewed = (await db.collection("bookletWork").findOne({
             productionId: "production",
             service: "quality-reviewer",
@@ -3112,8 +3113,7 @@ test("booklet exchange", async (t) => {
             assert.equal(back.next, "decide", brief(back));
             return back;
           };
-          const discards = async () =>
-            (await production()).discardedImages ?? 0;
+          const discards = async () => (await production()).discardedImages;
           const output = async () =>
             (await production()).subjects
               .find((s: any) => s.id === "checked-sample")
@@ -3402,13 +3402,13 @@ test("booklet exchange", async (t) => {
             .collection("bookletProductions")
             .updateOne(
               { _id: "production" as never },
-              { $unset: { imageChecks: "" } },
+              { $set: { imageChecks: 1 } },
             );
         }
       },
     );
     await t.test(
-      "with imageChecks 1 or missing, a picture's work, usage and Run records are today's",
+      "with imageChecks 1, a picture's work, usage and Run records are today's",
       async () => {
         await db
           .collection("bookletSettings")
@@ -3586,7 +3586,7 @@ test("booklet exchange", async (t) => {
               row.assessment.disposition,
               row.assessment.requestHash,
             ]),
-            discarded: (await production()).discardedImages ?? 0,
+            discarded: (await production()).discardedImages,
             job: strip(
               omitVolatile(
                 (await db
@@ -3657,7 +3657,7 @@ test("booklet exchange", async (t) => {
             .collection("bookletProductions")
             .updateOne(
               { _id: "production" as never },
-              { $unset: { imageChecks: "" } },
+              { $set: { imageChecks: 1 } },
             );
         }
       },
@@ -4756,7 +4756,7 @@ test("booklet exchange", async (t) => {
         );
         await productions.updateOne(
           { _id: "production" as never },
-          { $set: { "brief.audience": audienceNotStated } },
+          { $set: { "brief.audience": "Not stated" } },
         );
         try {
           // Each look refuses a different acceptance: a repeat would pause instead.
@@ -4784,11 +4784,6 @@ test("booklet exchange", async (t) => {
           assert.equal(context.contextTrimmed, undefined);
           assert.ok(Buffer.byteLength(reply.context) <= contextLimits.total);
           assert.equal(context.production.brief.audience, "Not stated");
-          assert.equal(
-            (await production()).brief.audience,
-            audienceNotStated,
-            "the stored brief is unchanged",
-          );
           // No hash, binding, fence or document handle; each revision once, in sources.
           assert.doesNotMatch(
             JSON.stringify({ ...context, latest: null }),

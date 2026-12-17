@@ -857,7 +857,7 @@ export function bookletRepositoryV2(
       input: CreateInput,
       rawRetryPolicy: z.input<typeof bookletRetryPolicySchema> = {},
       // Snapshotted like the retry policy but outside creationHash: a repeated creation
-      // request for a booklet made before the field existed must not conflict.
+      // request must not conflict when the policy changed between the two.
       snapshot: { imageChecks?: 1 | 2 } = {},
     ) {
       const retryPolicy = bookletRetryPolicySchema.parse(rawRetryPolicy);
@@ -922,9 +922,8 @@ export function bookletRepositoryV2(
           sourceProductionId: sourceProductionId ?? null,
           creationHash,
           retryPolicy,
-          ...(snapshot.imageChecks === undefined
-            ? {}
-            : { imageChecks: snapshot.imageChecks }),
+          imageChecks: snapshot.imageChecks ?? 1,
+          discardedImages: 0,
           checkpointVersion: 0,
           checkpoint: null,
         });
@@ -3157,7 +3156,7 @@ export function bookletRepositoryV2(
             );
           p.checkpoint = value.state;
           if (value.discarded)
-            p.discardedImages = (p.discardedImages ?? 0) + value.discarded;
+            p.discardedImages += value.discarded;
           p.checkpointVersion++;
           p.fenceCounter++;
           p.mutationLease = null;

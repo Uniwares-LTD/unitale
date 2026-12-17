@@ -25,10 +25,11 @@ import {
   excerptOf,
   managerContext,
 } from "../../src/lib/server/booklets/exchange-v2";
-import {
-  audienceNotStated,
-  audienceNeutral,
-} from "../../src/project/booklets/application-contract";
+
+// The recorded corpus briefs carry the marker the app stopped writing; the harness shows
+// the Manager what the app now stores.
+export const audienceNotStated = "Not stated yet; ask the owner.";
+const audienceNeutral = "Not stated";
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj =>
