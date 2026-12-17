@@ -71,7 +71,11 @@ to a storage it does not know. It is safe to repeat after a failure. Reverting t
 afterwards starts normally (startup does not read the ledger and the previous release's
 runner ignores the recorded id), but the read-only status and the release gate list it
 as unknown history and stop at `owner-action-required`, so a rollback needs the owner's
-review of that one id.
+review of that one id. It runs in the release window with the worker stopped (it checks
+for active Runs and open holds again just before deleting the Runs). Kept credit
+reservations and consumption rows may name deleted jobs (`managedJobId`, `runSuccessorId`);
+the credit page only shows a hold's amount and never loads the job, and diagnostics only
+return the ID.
 
 Recheck serving revision, readiness and the full ledger before a later staging preview.
 The current configured target is `staging`; production remains inactive. Use the exact

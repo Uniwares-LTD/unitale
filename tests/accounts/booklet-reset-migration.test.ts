@@ -240,6 +240,31 @@ test("booklets:0008-reset", async (t) => {
       },
     );
 
+    await t.test("an invalid storage configuration is a refusal", async () => {
+      const db = await fresh("reset_badconfig");
+      await seed(db);
+      await db.collection("bookletAssets").updateMany(
+        {},
+        {
+          $set: {
+            storage: {
+              kind: "object",
+              object: { storeId: "store-1", key: "run-assets/x" },
+            },
+          },
+        },
+      );
+      const before = process.env.ASSET_STORE;
+      process.env.ASSET_STORE = "bogus";
+      try {
+        await assert.rejects(resetBooklets(db), /not configured/);
+      } finally {
+        if (before === undefined) delete process.env.ASSET_STORE;
+        else process.env.ASSET_STORE = before;
+      }
+      assert.equal(await count(db, "bookletProductions"), 2);
+    });
+
     await t.test(
       "a reverted app tolerates the recorded migration; release status flags it for the owner",
       async () => {

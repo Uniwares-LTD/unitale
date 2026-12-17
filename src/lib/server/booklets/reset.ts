@@ -42,10 +42,8 @@ export const bookletResetCollections = [
 const runRecords = ["runEvents", "runDecisions", "aiUsage"] as const;
 const terminal = ["succeeded", "failed", "cancelled"];
 
-export async function resetBooklets(
-  db: Db,
-  options: { store?: PrivateObjectStore | null } = {},
-) {
+// Refuses while a booklet Run is active or a hold of one is open; returns the Run ids.
+async function quietBookletRuns(db: Db) {
   const jobs = await db
     .collection<{ _id: string; status: string; reservationId?: string | null }>(
       "aiJobs",
@@ -56,7 +54,7 @@ export async function resetBooklets(
     )
     .toArray();
   const jobIds = jobs.map((job) => job._id);
-  // Refuse before any change. Holds are released through the existing settlement.
+  // Holds are released through the existing settlement.
   if (jobs.some((job) => !terminal.includes(job.status)))
     throw new Error(
       "Booklet reset refused: a booklet Run is still active. Let it finish or cancel it, then run again.",
@@ -77,6 +75,15 @@ export async function resetBooklets(
     throw new Error(
       "Booklet reset refused: a credit hold of a booklet Run is open. Settle it first, then run again.",
     );
+  return jobIds;
+}
+
+export async function resetBooklets(
+  db: Db,
+  options: { store?: PrivateObjectStore | null } = {},
+) {
+  // Refuse before any change.
+  let jobIds = await quietBookletRuns(db);
 
   // Files first: the asset rows stay until every file is gone, so a retry after a
   // failure still knows what is left. Removing a missing object succeeds.
@@ -91,8 +98,12 @@ export async function resetBooklets(
       options.store !== undefined
         ? options.store
         : (() => {
-            const config = parseAssetConfig(process.env);
-            return config.mode === "s3" ? s3ObjectStore(config) : null;
+            try {
+              const config = parseAssetConfig(process.env);
+              return config.mode === "s3" ? s3ObjectStore(config) : null;
+            } catch {
+              return null;
+            }
           })();
     if (!store || references.some((ref) => ref.storeId !== store.id))
       throw new Error(
@@ -101,6 +112,8 @@ export async function resetBooklets(
     for (const reference of references) await store.remove(reference);
   }
 
+  // A Run created since the first check must not be deleted while it is active.
+  jobIds = await quietBookletRuns(db);
   for (const name of runRecords)
     if (jobIds.length)
       await db.collection(name).deleteMany({ jobId: { $in: jobIds } });
@@ -132,6 +145,10 @@ export async function resetBooklets(
 
 // The migration's read-only check: no booklet record or booklet Run remains.
 export async function verifyBookletsReset(db: Db) {
+  if (
+    await db.collection("bookletAssets").findOne({ "storage.kind": "object" })
+  )
+    throw new Error("Migration booklet reset verification failed.");
   for (const name of bookletResetCollections)
     if (await db.collection(name).findOne({}))
       throw new Error("Migration booklet reset verification failed.");
