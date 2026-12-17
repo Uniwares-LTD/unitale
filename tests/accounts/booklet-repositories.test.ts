@@ -1417,8 +1417,44 @@ test("booklet repositories preserve embedded identities and transactional bounda
                     },
                   },
                 );
-                if (kind !== "page")
+                if (kind !== "page") {
                   await assert.rejects(dispatch(), /stage is locked/);
+                  // Its preparation is refused too, before a child runs.
+                  const prepare = {
+                    ...row,
+                    _id: fingerprint([callId, "prepare"]),
+                    callId: callId + "-prepare",
+                    actionKey: fingerprint([callId, "prepare"]),
+                    operation: "prepare",
+                    category: "nonPaid",
+                    correctionRootId: fingerprint([
+                      p._id,
+                      "image-executor",
+                      "prepare",
+                      [targetId],
+                      revised.revisionChargeId,
+                    ]),
+                  };
+                  await f.db
+                    .collection("bookletWork")
+                    .insertOne(prepare as never);
+                  try {
+                    await assert.rejects(
+                      repo.dispatchWork(p._id, {
+                        ...m(),
+                        callId: prepare.callId,
+                        requestHash: prepare.requestHash,
+                      }),
+                      kind === "style-sample"
+                        ? /the style stage is locked/
+                        : /the reference stage is locked/,
+                    );
+                  } finally {
+                    await f.db
+                      .collection("bookletWork")
+                      .deleteOne({ _id: prepare._id as never });
+                  }
+                }
                 assert.equal(
                   (await repo.getWork(p._id, callId)).status,
                   "registered",
