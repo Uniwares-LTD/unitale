@@ -364,11 +364,18 @@ workflow:
                 if len(ids) == len(asked) and set(ids) == set(asked):
                     by = {i["itemId"]: i for i in given}
                     return [(by[a], []) for a in asked]
+                by_id = {}
+                for i in given:
+                    if i.get("itemId") in asked and i["itemId"] not in by_id:
+                        by_id[i["itemId"]] = i
+                rest = [i for i in given if not any(i is v for v in by_id.values())]
                 out = []
-                for position, a in enumerate(asked):
-                    if position < len(given):
-                        i = given[position]
-                        out.append((i, ["matched by position: the returned itemId " + str(i.get("itemId"))[:40] + " is not a requested item"] if i.get("itemId") != a else []))
+                for a in asked:
+                    if a in by_id:
+                        out.append((by_id[a], []))
+                    elif rest:
+                        i = rest.pop(0)
+                        out.append((i, ["matched by position: the returned itemId " + str(i.get("itemId"))[:40] + " is not a requested item"]))
                         i["itemId"] = a
                     else:
                         out.append(({"itemId": a, "status": "failed", "proposals": [], "limitations": ["contract: no result was returned for this item"]}, None))

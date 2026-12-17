@@ -284,15 +284,15 @@ workflow:
                 need(len(described) <= limit, "more descriptions than the package limit of " + str(limit))
                 need(not rosters or set(described).issubset(rosters[0]), "every described subject must be listed in the roster")
             def roster(r):
-                # Subject IDs of the cited roster, or of cited descriptions that name their subject; empty when none is cited.
-                known = set()
+                # Subject IDs of every cited roster. Rosters are per kind (characters, locations) and carry no kind, so
+                # nothing is known to be missing unless both kinds are cited: fewer than two rosters returns an empty set.
+                known, cited = set(), 0
                 for s in r.get("sources", []):
                     c = s.get("content")
                     if isinstance(c, dict) and c.get("kind") == "roster" and isinstance(c.get("subjectIds"), list):
                         known.update(x for x in c["subjectIds"] if isinstance(x, str))
-                    if isinstance(c, dict) and c.get("kind") == "description" and isinstance(s.get("subjectId"), str):
-                        known.add(s["subjectId"])
-                return known
+                        cited += 1
+                return known if cited >= 2 else set()
             def only_known(values, known, what):
                 kept = [v for v in values if v in known]
                 if len(kept) != len(values):
@@ -375,11 +375,18 @@ workflow:
                 if len(ids) == len(asked) and set(ids) == set(asked):
                     by = {i["itemId"]: i for i in given}
                     return [(by[a], []) for a in asked]
+                by_id = {}
+                for i in given:
+                    if i.get("itemId") in asked and i["itemId"] not in by_id:
+                        by_id[i["itemId"]] = i
+                rest = [i for i in given if not any(i is v for v in by_id.values())]
                 out = []
-                for position, a in enumerate(asked):
-                    if position < len(given):
-                        i = given[position]
-                        out.append((i, ["matched by position: the returned itemId " + str(i.get("itemId"))[:40] + " is not a requested item"] if i.get("itemId") != a else []))
+                for a in asked:
+                    if a in by_id:
+                        out.append((by_id[a], []))
+                    elif rest:
+                        i = rest.pop(0)
+                        out.append((i, ["matched by position: the returned itemId " + str(i.get("itemId"))[:40] + " is not a requested item"]))
                         i["itemId"] = a
                     else:
                         out.append(({"itemId": a, "status": "failed", "proposals": [], "limitations": ["contract: no result was returned for this item"]}, None))

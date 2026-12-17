@@ -335,3 +335,14 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   - **C2, a long Start input:** a `paragraph` input of 4,000 to 100,000 characters was
     accepted on draft runs. The service-API path the worker uses is confirmed by the
     first 0.5.0 run.
+- **P4 specialist packages (2026-12-17, branch `task/64-p4`):** code now fills what the
+  system knows (kind, subject, reviewer coverage, page-composer text, canvas and panels, the
+  art director's facts and style) and a model mistake fails its item, not the Run.
+  - The Quality Reviewer's three pack nodes (`pack`, `pack-picture`, `pack-asked`) stay
+    separate but identical; a test enforces that. Merging the picture and asked packs was
+    deferred: they sit on parallel branches, each behind its own model node with a
+    fail-branch to an "unknown" node, so a merged node would have no input when one branch
+    fails, and the join and aggregators would have to be redesigned. That graph change
+    cannot be checked locally against Dify, and the saving is one node execution.
+  - Roster checks (speakers, subjects) apply only when two rosters are cited, since rosters
+    are per kind and carry no kind of their own.

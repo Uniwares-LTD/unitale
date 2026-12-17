@@ -381,16 +381,17 @@ workflow:
                     return
                 panel["noText"] = not panel["lettering"]
                 for span in panel["lettering"]:
-                    if not isinstance(span, dict) or span.get("textId") not in texts or type(span.get("start")) is not int or type(span.get("end")) is not int:
+                    if not isinstance(span, dict):
                         continue
-                    t = texts[span["textId"]]
-                    if 0 <= span["start"] < span["end"] <= len(t["text"]):
-                        span["text"] = t["text"][span["start"]:span["end"]]
-                        span["kind"] = t["kind"]
-                        if t.get("speaker") is None:
-                            span.pop("speaker", None)
-                        else:
-                            span["speaker"] = t["speaker"]
+                    t = texts.get(span.get("textId")) if isinstance(span.get("textId"), str) else None
+                    ok = t is not None and type(span.get("start")) is int and type(span.get("end")) is int and 0 <= span["start"] < span["end"] <= len(t["text"])
+                    need(ok, "span textId/start/end invalid: " + str((span.get("textId"), span.get("start"), span.get("end")))[:80] + "; use a manuscript text ID and code-point offsets inside its text")
+                    span["text"] = t["text"][span["start"]:span["end"]]
+                    span["kind"] = t["kind"]
+                    if t.get("speaker") is None:
+                        span.pop("speaker", None)
+                    else:
+                        span["speaker"] = t["speaker"]
             import json, re
             ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
             class Contract(Exception):
@@ -459,11 +460,18 @@ workflow:
                 if len(ids) == len(asked) and set(ids) == set(asked):
                     by = {i["itemId"]: i for i in given}
                     return [(by[a], []) for a in asked]
+                by_id = {}
+                for i in given:
+                    if i.get("itemId") in asked and i["itemId"] not in by_id:
+                        by_id[i["itemId"]] = i
+                rest = [i for i in given if not any(i is v for v in by_id.values())]
                 out = []
-                for position, a in enumerate(asked):
-                    if position < len(given):
-                        i = given[position]
-                        out.append((i, ["matched by position: the returned itemId " + str(i.get("itemId"))[:40] + " is not a requested item"] if i.get("itemId") != a else []))
+                for a in asked:
+                    if a in by_id:
+                        out.append((by_id[a], []))
+                    elif rest:
+                        i = rest.pop(0)
+                        out.append((i, ["matched by position: the returned itemId " + str(i.get("itemId"))[:40] + " is not a requested item"]))
                         i["itemId"] = a
                     else:
                         out.append(({"itemId": a, "status": "failed", "proposals": [], "limitations": ["contract: no result was returned for this item"]}, None))

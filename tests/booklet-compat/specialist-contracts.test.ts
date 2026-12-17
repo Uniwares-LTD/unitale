@@ -85,7 +85,9 @@ const source = (artifactId: string, content: object) => ({
   content,
 });
 /** The model returns content as one JSON string, as the strict output schema requires. */
-const item = (proposals: { kind: string; subjectId: string; content: object }[]) => ({
+const item = (
+  proposals: { kind: string; subjectId: string; content: object }[],
+) => ({
   items: [
     {
       itemId: "item-1",
@@ -99,7 +101,9 @@ const item = (proposals: { kind: string; subjectId: string; content: object }[])
   ],
 });
 const pack = (role: Role, r: unknown, response: unknown) =>
-  JSON.parse(run(role, "pack", { request: JSON.stringify(r), response }).result);
+  JSON.parse(
+    run(role, "pack", { request: JSON.stringify(r), response }).result,
+  );
 function broken(role: Role, r: unknown, response: unknown) {
   const result = pack(role, r, response);
   const failed = result.items.find((i: any) => i.status === "failed");
@@ -115,7 +119,10 @@ const description = (subjectKind: string) => ({
   name: "Ryan",
   subjectKind,
   description: "A careful five-year-old.",
-  establishedFacts: ["Wears a yellow coat.", { statement: "Is five.", source: "brief" }],
+  establishedFacts: [
+    "Wears a yellow coat.",
+    { statement: "Is five.", source: "brief" },
+  ],
   continuityConstraints: [],
 });
 const manuscript = {
@@ -127,13 +134,23 @@ const manuscript = {
       subjects: ["char-ryan"],
       texts: [
         { id: "text-1", kind: "title", text: "A Brave Little Hello" },
-        { id: "text-2", kind: "dialogue", text: "Hello!", speaker: "char-ryan" },
+        {
+          id: "text-2",
+          kind: "dialogue",
+          text: "Hello!",
+          speaker: "char-ryan",
+        },
       ],
     },
   ],
 };
 const canvas = { width: 1024, height: 1536 };
-const panel = (id: string, textId: string, text: string, more: object = {}) => ({
+const panel = (
+  id: string,
+  textId: string,
+  text: string,
+  more: object = {},
+) => ({
   id,
   noText: false,
   lettering: [{ textId, start: 0, end: [...text].length, text, ...more }],
@@ -146,13 +163,18 @@ const layout = {
     {
       id: "page-cover",
       role: "cover",
-      panels: [panel("panel-1", "text-1", "A Brave Little Hello", { kind: "title" })],
+      panels: [
+        panel("panel-1", "text-1", "A Brave Little Hello", { kind: "title" }),
+      ],
     },
     {
       id: "page-1",
       role: "story",
       panels: [
-        panel("panel-1", "text-2", "Hello!", { kind: "dialogue", speaker: "char-ryan" }),
+        panel("panel-1", "text-2", "Hello!", {
+          kind: "dialogue",
+          speaker: "char-ryan",
+        }),
         { id: "panel-2", noText: true, lettering: [] },
       ],
     },
@@ -203,8 +225,18 @@ const good: {
         content: {
           summary: "Ryan arrives nervous, says hello and makes a friend.",
           beats: [
-            { id: "beat-1", action: "Ryan arrives.", subjects: ["Ryan"], emotionalProgression: "Nervous" },
-            { id: "beat-2", action: "Ryan says hello.", subjects: ["Ryan"], emotionalProgression: "Brave" },
+            {
+              id: "beat-1",
+              action: "Ryan arrives.",
+              subjects: ["Ryan"],
+              emotionalProgression: "Nervous",
+            },
+            {
+              id: "beat-2",
+              action: "Ryan says hello.",
+              subjects: ["Ryan"],
+              emotionalProgression: "Brave",
+            },
           ],
         },
       },
@@ -220,7 +252,11 @@ const good: {
         subjectId: "subject-1",
         content: description(operation === "cast" ? "character" : "location"),
       },
-      { kind: "roster", subjectId: "book", content: { subjectIds: ["subject-1"] } },
+      {
+        kind: "roster",
+        subjectId: "book",
+        content: { subjectIds: ["subject-1"] },
+      },
     ],
   })),
   {
@@ -228,17 +264,21 @@ const good: {
     operation: "write",
     proposals: [{ kind: "manuscript", subjectId: "book", content: manuscript }],
   },
-  ...(["reconcile_characters", "reconcile_locations"] as const).map((operation) => ({
-    role: "manuscript" as const,
-    operation,
-    proposals: [
-      {
-        kind: "description",
-        subjectId: "subject-1",
-        content: description(operation === "reconcile_characters" ? "character" : "location"),
-      },
-    ],
-  })),
+  ...(["reconcile_characters", "reconcile_locations"] as const).map(
+    (operation) => ({
+      role: "manuscript" as const,
+      operation,
+      proposals: [
+        {
+          kind: "description",
+          subjectId: "subject-1",
+          content: description(
+            operation === "reconcile_characters" ? "character" : "location",
+          ),
+        },
+      ],
+    }),
+  ),
   {
     role: "art-director",
     operation: "style",
@@ -255,36 +295,61 @@ const good: {
       },
     ],
   },
-  ...(["sample_spec", "character_spec", "location_spec"] as const).map((operation) => ({
-    role: "art-director" as const,
-    operation,
-    request: {
-      items: [{ itemId: "item-1", targetId: "subject-1", input: { descriptionRevisionId: "desc-r1" } }],
-      sources: [source("desc", { kind: "description", ...description("character") })],
-    },
-    proposals: [
-      {
-        kind: "image-spec",
-        subjectId: "subject-1",
-        content: {
-          purpose: "Reference sheet.",
-          requiredFeatures: ["Wears a yellow coat.", { statement: "Is five.", source: "brief" }, "Blue shoes."],
-          style: { direction: "Soft watercolour." },
-        },
+  ...(["sample_spec", "character_spec", "location_spec"] as const).map(
+    (operation) => ({
+      role: "art-director" as const,
+      operation,
+      request: {
+        items: [
+          {
+            itemId: "item-1",
+            targetId: "subject-1",
+            input: { descriptionRevisionId: "desc-r1" },
+          },
+        ],
+        sources: [
+          source("desc", { kind: "description", ...description("character") }),
+        ],
       },
-    ],
-  })),
+      proposals: [
+        {
+          kind: "image-spec",
+          subjectId: "subject-1",
+          content: {
+            purpose: "Reference sheet.",
+            requiredFeatures: [
+              "Wears a yellow coat.",
+              { statement: "Is five.", source: "brief" },
+              "Blue shoes.",
+            ],
+            style: { direction: "Soft watercolour." },
+          },
+        },
+      ],
+    }),
+  ),
   {
     role: "page-composer",
     operation: "paginate",
     request: {
-      constraints: { canvas, direction: "ltr", storyPages: 1, includeCover: true, maxPanelsPerPage: 2 },
+      constraints: {
+        canvas,
+        direction: "ltr",
+        storyPages: 1,
+        includeCover: true,
+        maxPanelsPerPage: 2,
+      },
       sources: [source("book-manuscript", manuscript)],
       items: [
         {
           itemId: "item-1",
           targetId: "book",
-          input: { pages: [{ id: "page-1", role: "story" }, { id: "page-cover", role: "cover" }] },
+          input: {
+            pages: [
+              { id: "page-1", role: "story" },
+              { id: "page-cover", role: "cover" },
+            ],
+          },
         },
       ],
     },
@@ -304,53 +369,74 @@ const good: {
         content: {
           pageId: "page-1",
           composition: "Ryan waves across the playground.",
-          panels: layout.pages[1].panels.map((p) => ({ ...p, action: "A small wave." })),
+          panels: layout.pages[1].panels.map((p) => ({
+            ...p,
+            action: "A small wave.",
+          })),
         },
       },
     ],
   },
-  ...(["text", "specification", "image_request", "image", "whole_book", "correction"] as const).map(
-    (operation) => {
-      // Visual modes inspect an attached original; the others have no references.
-      const visual = operation === "image" || operation === "whole_book";
-      const referencePositions = visual ? [0] : [];
-      return {
-        role: "quality-reviewer" as const,
-        operation,
-        files: visual ? [{ id: "file-1" }] : [],
-        request: {
-          references: visual
-            ? [{ assetId: "asset-1", sha256: "c".repeat(64), nativeFileId: "file-1", bytes: 10 }]
-            : [],
-          items: [
-            {
-              itemId: "item-1",
-              input: {
-                targetIds: ["book-concept"],
-                targetHash: "b".repeat(64),
-                referencePositions,
-                ...(operation === "image_request" ? { prepared: { requestHash: "b".repeat(64) } } : {}),
-                ...(operation === "whole_book" ? { pageIds: ["page-1"] } : {}),
-                ...(operation === "correction" ? { before: "r1", after: "r2", findings: [finding] } : {}),
+  ...(
+    [
+      "text",
+      "specification",
+      "image_request",
+      "image",
+      "whole_book",
+      "correction",
+    ] as const
+  ).map((operation) => {
+    // Visual modes inspect an attached original; the others have no references.
+    const visual = operation === "image" || operation === "whole_book";
+    const referencePositions = visual ? [0] : [];
+    return {
+      role: "quality-reviewer" as const,
+      operation,
+      files: visual ? [{ id: "file-1" }] : [],
+      request: {
+        references: visual
+          ? [
+              {
+                assetId: "asset-1",
+                sha256: "c".repeat(64),
+                nativeFileId: "file-1",
+                bytes: 10,
               },
-            },
-          ],
-        },
-        proposals: [
+            ]
+          : [],
+        items: [
           {
-            kind: "assessment",
-            subjectId: "book-concept",
-            content: {
-              coverage: { targetIds: ["book-concept"], referencePositions },
-              findings: [finding],
-              disposition: "pass",
-              limitations: [],
+            itemId: "item-1",
+            input: {
+              targetIds: ["book-concept"],
+              targetHash: "b".repeat(64),
+              referencePositions,
+              ...(operation === "image_request"
+                ? { prepared: { requestHash: "b".repeat(64) } }
+                : {}),
+              ...(operation === "whole_book" ? { pageIds: ["page-1"] } : {}),
+              ...(operation === "correction"
+                ? { before: "r1", after: "r2", findings: [finding] }
+                : {}),
             },
           },
         ],
-      };
-    },
-  ),
+      },
+      proposals: [
+        {
+          kind: "assessment",
+          subjectId: "book-concept",
+          content: {
+            coverage: { targetIds: ["book-concept"], referencePositions },
+            findings: [finding],
+            disposition: "pass",
+            limitations: [],
+          },
+        },
+      ],
+    };
+  }),
 ];
 const sent = (c: (typeof good)[number]) => ({
   ...request(c.role, c.operation, c.request),
@@ -364,13 +450,18 @@ test("every specialist prompt names the kinds and fields its packing step requir
     const fields = table(role, "FIELDS");
     // The validate node's operation list and the pack table describe the same service.
     const operations = JSON.parse(
-      (node(role, "validate").code as string).match(/^OPERATIONS = (\[.*\])$/m)![1],
+      (node(role, "validate").code as string).match(
+        /^OPERATIONS = (\[.*\])$/m,
+      )![1],
     );
     assert.deepEqual(Object.keys(kinds).sort(), [...operations].sort(), role);
     for (const [operation, allowed] of Object.entries(kinds)) {
       assert.ok(text.includes(operation), `${role}: prompt names ${operation}`);
       for (const kind of allowed) {
-        assert.ok(text.includes(`"${kind}"`), `${role}: prompt states kind "${kind}"`);
+        assert.ok(
+          text.includes(`"${kind}"`),
+          `${role}: prompt states kind "${kind}"`,
+        );
         for (const field of fields[kind])
           assert.ok(
             new RegExp(`\\b${field}\\b`).test(text),
@@ -379,10 +470,24 @@ test("every specialist prompt names the kinds and fields its packing step requir
         covered.add(kind);
       }
     }
-    assert.deepEqual(Object.keys(fields).sort(), [...new Set(Object.values(kinds).flat())].sort(), role);
+    assert.deepEqual(
+      Object.keys(fields).sort(),
+      [...new Set(Object.values(kinds).flat())].sort(),
+      role,
+    );
   }
   // Every text kind the application can save has a specialist that is told about it.
-  for (const kind of ["concept", "outline", "description", "roster", "manuscript", "style", "image-spec", "book-layout", "page-spec"])
+  for (const kind of [
+    "concept",
+    "outline",
+    "description",
+    "roster",
+    "manuscript",
+    "style",
+    "image-spec",
+    "book-layout",
+    "page-spec",
+  ])
     assert.ok(covered.has(kind), kind);
 });
 
@@ -390,7 +495,14 @@ test("prompts state the value lists, id rule and shared wording the checks rely 
   const preamble = prompt("story-planner").split("\n").slice(0, 9).join("\n");
   const shared = prompt("story-planner")
     .split("\n")
-    .filter((line) => line.startsWith("Output contract") || line.startsWith("Return items") || line.startsWith("Each proposal has") || line.startsWith("Every id you author") || line.startsWith("Omit an optional field"));
+    .filter(
+      (line) =>
+        line.startsWith("Output contract") ||
+        line.startsWith("Return items") ||
+        line.startsWith("Each proposal has") ||
+        line.startsWith("Every id you author") ||
+        line.startsWith("Omit an optional field"),
+    );
   assert.equal(shared.length, 5);
   for (const role of roles) {
     const text = prompt(role);
@@ -399,19 +511,55 @@ test("prompts state the value lists, id rule and shared wording the checks rely 
     assert.match(text, /returned as failed/, role);
     assert.match(text, /Omit an optional field instead of writing null/, role);
     if (role !== "quality-reviewer")
-      for (const line of shared) assert.ok(text.includes(line), `${role}: ${line.slice(0, 40)}`);
+      for (const line of shared)
+        assert.ok(text.includes(line), `${role}: ${line.slice(0, 40)}`);
     // Names of fields no check reads must not come back (they were dead table entries).
-    assert.doesNotMatch(node(role, "pack").code, /"cast":\["characters"|"reconcile_characters":\["characters"\]/);
+    assert.doesNotMatch(
+      node(role, "pack").code,
+      /"cast":\["characters"|"reconcile_characters":\["characters"\]/,
+    );
   }
-  for (const kind of ["narration", "dialogue", "sound-effect", "in-scene", "title", "credit"])
+  for (const kind of [
+    "narration",
+    "dialogue",
+    "sound-effect",
+    "in-scene",
+    "title",
+    "credit",
+  ])
     assert.ok(prompt("manuscript").includes(`"${kind}"`), kind);
-  for (const word of ['"character"', '"location"', "establishedFacts", "{statement, source}"]) {
+  for (const word of [
+    '"character"',
+    '"location"',
+    "establishedFacts",
+    "{statement, source}",
+  ]) {
     assert.ok(prompt("story-planner").includes(word), word);
     assert.ok(prompt("manuscript").includes(word), word);
   }
-  for (const word of ["textId", "start", "end", "noText", '"cover"', '"story"', "constraints.canvas", "constraints.direction", "item.input.pageIds"])
+  for (const word of [
+    "textId",
+    "start",
+    "end",
+    "noText",
+    '"cover"',
+    '"story"',
+    "constraints.canvas",
+    "constraints.direction",
+    "item.input.pageIds",
+  ])
     assert.ok(prompt("page-composer").includes(word), word);
-  for (const word of ['"pass"', '"repair"', '"inconclusive"', '"blocked"', '"confirmed"', '"advisory"', '"uncertain"', "evidenceIds", "always status succeeded"])
+  for (const word of [
+    '"pass"',
+    '"repair"',
+    '"inconclusive"',
+    '"blocked"',
+    '"confirmed"',
+    '"advisory"',
+    '"uncertain"',
+    "evidenceIds",
+    "always status succeeded",
+  ])
     assert.ok(prompt("quality-reviewer").includes(word), word);
   assert.ok(prompt("art-director").includes("descriptionRevisionId"));
 });
@@ -421,23 +569,42 @@ test("a realistic output for every operation passes packing and the application'
   for (const c of good) {
     const r = sent(c);
     assert.doesNotThrow(
-      () => run(c.role, "validate", { request: JSON.stringify(r), references: c.files ?? [], execution_ready: "true" }),
+      () =>
+        run(c.role, "validate", {
+          request: JSON.stringify(r),
+          references: c.files ?? [],
+          execution_ready: "true",
+        }),
       `${c.role} ${c.operation} validate`,
     );
     const result = pack(c.role, r, item(c.proposals));
-    assert.equal(result.status, "succeeded", `${c.role} ${c.operation}: ${JSON.stringify(result.items[0].limitations)}`);
+    assert.equal(
+      result.status,
+      "succeeded",
+      `${c.role} ${c.operation}: ${JSON.stringify(result.items[0].limitations)}`,
+    );
     assert.equal(result.items[0].proposals.length, c.proposals.length);
     for (const proposal of result.items[0].proposals) {
-      const schema = c.role === "quality-reviewer" ? bookletAssessmentV2Schema : bookletContentV2Schema;
+      const schema =
+        c.role === "quality-reviewer"
+          ? bookletAssessmentV2Schema
+          : bookletContentV2Schema;
       const parsed = schema.safeParse(proposal.content);
-      assert.ok(parsed.success, `${c.role} ${c.operation}: ${JSON.stringify(parsed.error?.issues)}`);
-      if (c.role !== "quality-reviewer") assert.equal(proposal.content.kind, proposal.kind);
+      assert.ok(
+        parsed.success,
+        `${c.role} ${c.operation}: ${JSON.stringify(parsed.error?.issues)}`,
+      );
+      if (c.role !== "quality-reviewer")
+        assert.equal(proposal.content.kind, proposal.kind);
     }
     seen.add(`${c.role}:${c.operation}`);
   }
   for (const role of roles)
     for (const operation of Object.keys(table(role, "KINDS")))
-      assert.ok(seen.has(`${role}:${operation}`), `no good case for ${role} ${operation}`);
+      assert.ok(
+        seen.has(`${role}:${operation}`),
+        `no good case for ${role} ${operation}`,
+      );
 });
 
 test("the staging outline without a summary comes back as a failed item, not an exception", () => {
@@ -454,7 +621,12 @@ test("the staging outline without a summary comes back as a failed item, not an 
             content: JSON.stringify({
               title: "A Brave Little Hello",
               beats: [
-                { id: "beat-1", action: "Ryan arrives at his new school.", subjects: ["Ryan"], emotionalProgression: "Nervous and unsure" },
+                {
+                  id: "beat-1",
+                  action: "Ryan arrives at his new school.",
+                  subjects: ["Ryan"],
+                  emotionalProgression: "Nervous and unsure",
+                },
               ],
               constraints: ["English"],
             }),
@@ -464,7 +636,10 @@ test("the staging outline without a summary comes back as a failed item, not an 
       },
     ],
   };
-  assert.match(broken("story-planner", request("story-planner", "outline"), response), /outline content is missing summary/);
+  assert.match(
+    broken("story-planner", request("story-planner", "outline"), response),
+    /outline content is missing summary/,
+  );
 });
 
 test("model defects fail only their own item and name the broken rule", () => {
@@ -681,25 +856,49 @@ test("model defects fail only their own item and name the broken rule", () => {
       /targetId must be one of coverage\.targetIds/,
     ],
   ];
-  for (const [role, r, proposals, rule] of cases) assert.match(broken(role, r, item(proposals)), rule);
+  for (const [role, r, proposals, rule] of cases)
+    assert.match(broken(role, r, item(proposals)), rule);
   // Truncated or non-JSON content is a model defect too.
   const cut = item([concept]);
   cut.items[0].proposals[0].content = '{"title": "A Brave';
-  assert.match(broken("story-planner", request("story-planner", "concept"), cut), /one JSON object/);
+  assert.match(
+    broken("story-planner", request("story-planner", "concept"), cut),
+    /one JSON object/,
+  );
 });
 
 test("lossless tolerance: null optional fields are dropped and reviewer identity is supplied", () => {
   const withNull = structuredClone(manuscript);
   (withNull.units[0].texts[0] as any).speaker = null;
-  const written = pack("manuscript", request("manuscript", "write"), item([{ kind: "manuscript", subjectId: "book", content: withNull }]));
+  const written = pack(
+    "manuscript",
+    request("manuscript", "write"),
+    item([{ kind: "manuscript", subjectId: "book", content: withNull }]),
+  );
   assert.equal(written.status, "succeeded");
-  assert.ok(!("speaker" in written.items[0].proposals[0].content.units[0].texts[0]));
-  assert.ok(bookletContentV2Schema.safeParse(written.items[0].proposals[0].content).success);
+  assert.ok(
+    !("speaker" in written.items[0].proposals[0].content.units[0].texts[0]),
+  );
+  assert.ok(
+    bookletContentV2Schema.safeParse(written.items[0].proposals[0].content)
+      .success,
+  );
 
   const review = good.at(-1)!;
-  const reviewed = pack("quality-reviewer", sent(review), item([
-    { kind: "text", subjectId: "not an id", content: { ...review.proposals[0].content, findings: [{ ...finding, correction: null }] } },
-  ]));
+  const reviewed = pack(
+    "quality-reviewer",
+    sent(review),
+    item([
+      {
+        kind: "text",
+        subjectId: "not an id",
+        content: {
+          ...review.proposals[0].content,
+          findings: [{ ...finding, correction: null }],
+        },
+      },
+    ]),
+  );
   assert.equal(reviewed.status, "succeeded");
   const proposal = reviewed.items[0].proposals[0];
   assert.equal(proposal.kind, "assessment");
@@ -712,7 +911,11 @@ test("lossless tolerance: null optional fields are dropped and reviewer identity
   const unsure = item([good[0].proposals[0]]);
   unsure.items[0].status = "needs_input";
   unsure.items[0].limitations = ["The brief has no audience."] as never[];
-  const packed = pack("story-planner", request("story-planner", "concept"), unsure);
+  const packed = pack(
+    "story-planner",
+    request("story-planner", "concept"),
+    unsure,
+  );
   assert.equal(packed.status, "needs_input");
   assert.deepEqual(packed.items[0].proposals, []);
   assert.equal(packed.items[0].limitations[0], "The brief has no audience.");
@@ -804,6 +1007,18 @@ test("items match by itemId when they are the requested set, otherwise by positi
   assert.deepEqual(
     swapped.items.map((i: any) => i.limitations),
     [[], []],
+  );
+  // IDs match first; only the leftovers match by position, with a note.
+  const c = { ...a, itemId: "item-3" };
+  const leftover = pack("story-planner", r, { items: [b, c] });
+  assert.deepEqual(
+    leftover.items.map((i: any) => i.itemId),
+    ["item-1", "item-2"],
+  );
+  assert.deepEqual(leftover.items[1].limitations, []);
+  assert.match(
+    leftover.items[0].limitations[0],
+    /^contract: matched by position: the returned itemId item-3/,
   );
   // A wrong ID matches by position, and the item says so.
   const misnamed = pack("story-planner", r, {
@@ -907,10 +1122,11 @@ test("the story planner and manuscript drop subjects and speakers a cited roster
     kind: "roster",
     subjectIds: ["char-ryan"],
   });
+  const places = source("places", { kind: "roster", subjectIds: ["loc-park"] });
   const outline = good[1].proposals[0];
   const packed = pack(
     "story-planner",
-    request("story-planner", "outline", { sources: [roster] }),
+    request("story-planner", "outline", { sources: [roster, places] }),
     item([
       {
         ...outline,
@@ -929,6 +1145,25 @@ test("the story planner and manuscript drop subjects and speakers a cited roster
     packed.items[0].limitations[0],
     /^contract: unknown beat subjects dropped: Ryan the brave/,
   );
+  // Rosters are per kind: with only the cast roster cited, a location subject is kept.
+  const partial = pack(
+    "story-planner",
+    request("story-planner", "outline", { sources: [roster] }),
+    item([
+      {
+        ...outline,
+        content: {
+          ...outline.content,
+          beats: [{ id: "beat-1", subjects: ["char-ryan", "loc-park"] }],
+        },
+      },
+    ]),
+  );
+  assert.deepEqual(partial.items[0].proposals[0].content.beats[0].subjects, [
+    "char-ryan",
+    "loc-park",
+  ]);
+  assert.deepEqual(partial.items[0].limitations, []);
   // Without a roster nothing is checked.
   assert.deepEqual(
     pack("story-planner", request("story-planner", "outline"), item([outline]))
@@ -941,7 +1176,7 @@ test("the story planner and manuscript drop subjects and speakers a cited roster
   drafted.units[0].subjects.push("char-ghost");
   const written = pack(
     "manuscript",
-    request("manuscript", "write", { sources: [roster] }),
+    request("manuscript", "write", { sources: [roster, places] }),
     item([{ kind: "manuscript", subjectId: "book", content: drafted }]),
   );
   assert.equal(written.status, "succeeded");
@@ -1117,7 +1352,17 @@ test("the page composer names only text IDs and offsets; code supplies the rest 
       r,
       item([{ kind: "book-layout", subjectId: "book", content: right }]),
     ),
-    /a span needs textId, kind and text|Invalid code-point range|code-point/,
+    /span textId\/start\/end invalid: .*text-2/,
+  );
+  right.pages[1].panels[0].lettering[0].end = 6;
+  right.pages[1].panels[0].lettering[0].textId = "text-9";
+  assert.match(
+    broken(
+      "page-composer",
+      r,
+      item([{ kind: "book-layout", subjectId: "book", content: right }]),
+    ),
+    /span textId\/start\/end invalid: .*text-9/,
   );
 });
 
@@ -1235,60 +1480,209 @@ test("the reviewer's three pack nodes are the same code, and its prompt no longe
 });
 
 test("requests missing an operation's inputs are refused before the model runs, naming the field", () => {
-  const refused = (role: Role, operation: string, more: object, field: RegExp) =>
+  const refused = (
+    role: Role,
+    operation: string,
+    more: object,
+    field: RegExp,
+  ) =>
     assert.throws(
-      () => run(role, "validate", { request: JSON.stringify(request(role, operation, more)), execution_ready: "true" }),
+      () =>
+        run(role, "validate", {
+          request: JSON.stringify(request(role, operation, more)),
+          execution_ready: "true",
+        }),
       field,
       `${role} ${operation}`,
     );
   refused("story-planner", "cast", {}, /constraints\.maxCharacters/);
-  refused("story-planner", "locations", { constraints: { maxCharacters: 1 } }, /constraints\.maxLocations/);
+  refused(
+    "story-planner",
+    "locations",
+    { constraints: { maxCharacters: 1 } },
+    /constraints\.maxLocations/,
+  );
   refused("art-director", "character_spec", {}, /input\.descriptionRevisionId/);
-  refused("art-director", "location_spec", { items: [{ itemId: "item-1", input: { descriptionRevisionId: "missing" } }] }, /One explicit immutable description/);
-  refused("page-composer", "paginate", { constraints: { canvas } }, /constraints\.direction, constraints\.storyPages, constraints\.includeCover, constraints\.maxPanelsPerPage/);
-  refused("page-composer", "paginate", { constraints: { canvas, direction: "ltr", storyPages: 1, includeCover: false, maxPanelsPerPage: 1 } }, /One selected manuscript/);
-  refused("page-composer", "compose", { sources: [source("book-layout", layout)] }, /input\.pageIds/);
-  refused("page-composer", "compose", { items: [{ itemId: "item-1", input: { pageIds: ["page-1"] } }] }, /One selected layout/);
+  refused(
+    "art-director",
+    "location_spec",
+    {
+      items: [
+        { itemId: "item-1", input: { descriptionRevisionId: "missing" } },
+      ],
+    },
+    /One explicit immutable description/,
+  );
+  refused(
+    "page-composer",
+    "paginate",
+    { constraints: { canvas } },
+    /constraints\.direction, constraints\.storyPages, constraints\.includeCover, constraints\.maxPanelsPerPage/,
+  );
+  refused(
+    "page-composer",
+    "paginate",
+    {
+      constraints: {
+        canvas,
+        direction: "ltr",
+        storyPages: 1,
+        includeCover: false,
+        maxPanelsPerPage: 1,
+      },
+    },
+    /One selected manuscript/,
+  );
+  refused(
+    "page-composer",
+    "compose",
+    { sources: [source("book-layout", layout)] },
+    /input\.pageIds/,
+  );
+  refused(
+    "page-composer",
+    "compose",
+    { items: [{ itemId: "item-1", input: { pageIds: ["page-1"] } }] },
+    /One selected layout/,
+  );
   refused("story-planner", "concept", { items: [{ input: {} }] }, /itemId/);
 });
 
 test("the Quality Reviewer's prompt holds the blocking image problems (D15), the same in all three of its checks", () => {
   // The owner's list, under "Blocking problems for an image check (D15)" in the plan.
-  const plan = readFileSync(resolve("docs/features/booklet-generation/responsiveness-plan.md"), "utf8");
-  const section = plan.slice(plan.indexOf("### Blocking problems for an image check (D15)"));
-  const blocking = section.slice(0, section.indexOf("\n### ", 10)).split("\n")
-    .filter((line) => line.startsWith("- ")).map((line) => line.slice(2).trim().replace(/;$/, ""));
+  const plan = readFileSync(
+    resolve("docs/features/booklet-generation/responsiveness-plan.md"),
+    "utf8",
+  );
+  const section = plan.slice(
+    plan.indexOf("### Blocking problems for an image check (D15)"),
+  );
+  const blocking = section
+    .slice(0, section.indexOf("\n### ", 10))
+    .split("\n")
+    .filter((line) => line.startsWith("- "))
+    .map((line) => line.slice(2).trim().replace(/;$/, ""));
   assert.equal(blocking.length, 6);
   const text = prompt("quality-reviewer").replace(/\s+/g, " ");
-  for (const problem of blocking) assert.ok(text.includes(problem.replace(/\s+/g, " ")), problem);
-  assert.match(text, /Record anything else you notice in a picture as an advisory finding, not a limitation/);
-  assert.match(text, /an item whose input carries prepared is the request check/);
+  for (const problem of blocking)
+    assert.ok(text.includes(problem.replace(/\s+/g, " ")), problem);
+  assert.match(
+    text,
+    /Record anything else you notice in a picture as an advisory finding, not a limitation/,
+  );
+  assert.match(
+    text,
+    /an item whose input carries prepared is the request check/,
+  );
   for (const id of ["assess-picture", "assess-asked"])
-    assert.equal(node("quality-reviewer", id).prompt_template[0].text, prompt("quality-reviewer"), id);
+    assert.equal(
+      node("quality-reviewer", id).prompt_template[0].text,
+      prompt("quality-reviewer"),
+      id,
+    );
 });
 
 test("the two checks pack their own items, and the join returns one result in the request's order", () => {
   const hash = (c: string) => c.repeat(64);
-  const scope = { targetIds: ["picture"], targetHash: hash("a"), referencePositions: [0], continuityPairs: [] };
-  const full = { contractVersion: 2, invocationId: "review-invocation", callId: "review", service: "quality-reviewer", operation: "image",
-    intent: "create", items: [{ itemId: "review", input: scope },
-      { itemId: "request", input: { ...scope, prepared: { callId: "prepare", requestHash: hash("b") } } }],
-    sources: [], references: [{ assetId: "asset", sha256: hash("c"), bytes: 10, nativeFileId: "file-1" }], constraints: { checks: 2 } };
-  const split = run("quality-reviewer", "validate", { request: JSON.stringify(full), references: [{ id: "file-1" }], execution_ready: "true" });
+  const scope = {
+    targetIds: ["picture"],
+    targetHash: hash("a"),
+    referencePositions: [0],
+    continuityPairs: [],
+  };
+  const full = {
+    contractVersion: 2,
+    invocationId: "review-invocation",
+    callId: "review",
+    service: "quality-reviewer",
+    operation: "image",
+    intent: "create",
+    items: [
+      { itemId: "review", input: scope },
+      {
+        itemId: "request",
+        input: {
+          ...scope,
+          prepared: { callId: "prepare", requestHash: hash("b") },
+        },
+      },
+    ],
+    sources: [],
+    references: [
+      {
+        assetId: "asset",
+        sha256: hash("c"),
+        bytes: 10,
+        nativeFileId: "file-1",
+      },
+    ],
+    constraints: { checks: 2 },
+  };
+  const split = run("quality-reviewer", "validate", {
+    request: JSON.stringify(full),
+    references: [{ id: "file-1" }],
+    execution_ready: "true",
+  });
   assert.equal(split.checks, "2");
   const answer = (part: string, disposition: string) => {
     const item = JSON.parse(part).items[0];
-    return run("quality-reviewer", "pack-" + (item.itemId === "review" ? "picture" : "asked"), { request: part, response: { items: [{
-      itemId: item.itemId, status: "succeeded", limitations: [], proposals: [{ kind: "assessment", subjectId: "picture",
-        content: JSON.stringify({ coverage: { targetIds: ["picture"], referencePositions: [0] }, disposition, limitations: [], findings: [] }) }] }] } }).result;
+    return run(
+      "quality-reviewer",
+      "pack-" + (item.itemId === "review" ? "picture" : "asked"),
+      {
+        request: part,
+        response: {
+          items: [
+            {
+              itemId: item.itemId,
+              status: "succeeded",
+              limitations: [],
+              proposals: [
+                {
+                  kind: "assessment",
+                  subjectId: "picture",
+                  content: JSON.stringify({
+                    coverage: {
+                      targetIds: ["picture"],
+                      referencePositions: [0],
+                    },
+                    disposition,
+                    limitations: [],
+                    findings: [],
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ).result;
   };
-  const joined = JSON.parse(run("quality-reviewer", "join", { request: split.request,
-    asked: answer(split.asked, "pass"), picture: answer(split.picture, "pass") }).result);
-  assert.deepEqual(joined.items.map((i: any) => i.itemId), ["review", "request"]);
+  const joined = JSON.parse(
+    run("quality-reviewer", "join", {
+      request: split.request,
+      asked: answer(split.asked, "pass"),
+      picture: answer(split.picture, "pass"),
+    }).result,
+  );
+  assert.deepEqual(
+    joined.items.map((i: any) => i.itemId),
+    ["review", "request"],
+  );
   assert.equal(joined.status, "succeeded");
-  assert.deepEqual(joined.items.map((i: any) => i.proposals[0].content.requestHash), [null, hash("b")]);
+  assert.deepEqual(
+    joined.items.map((i: any) => i.proposals[0].content.requestHash),
+    [null, hash("b")],
+  );
   // One check returns no branch requests.
-  const one = run("quality-reviewer", "validate", { request: JSON.stringify({ ...full, items: [full.items[0]], constraints: {} }),
-    references: [{ id: "file-1" }], execution_ready: "true" });
+  const one = run("quality-reviewer", "validate", {
+    request: JSON.stringify({
+      ...full,
+      items: [full.items[0]],
+      constraints: {},
+    }),
+    references: [{ id: "file-1" }],
+    execution_ready: "true",
+  });
   assert.deepEqual([one.checks, one.picture, one.asked], ["1", "", ""]);
 });

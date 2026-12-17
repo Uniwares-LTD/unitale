@@ -36,32 +36,32 @@
     {
       "service": "story-planner",
       "path": "story-planner/workflow.yaml",
-      "sha256": "4c82effd8194ab3e17b4a14b068ece3f6676e7bbf77b50de2806a14dd1a7bd07",
-      "bytes": 29519,
+      "sha256": "f46072abb99229920cb1515ec9a8a7303f5607e41c4eba7f4904d3dda1d5c47a",
+      "bytes": 29819,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "manuscript",
       "path": "manuscript/workflow.yaml",
-      "sha256": "4d2b637630b06adaf45316412ebebb7af46724863ffe3bbbb9b0a12bf2b56993",
-      "bytes": 28238,
+      "sha256": "6d779aed67b6f9aaf10a6a953e754ec8a716fc80de64a94e47f30b299bbd0fa0",
+      "bytes": 28538,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "art-director",
       "path": "art-director/workflow.yaml",
-      "sha256": "f6a78a3a65454aa9e1885104704714bef06060bc5f54b6e64fa46c5a45871952",
-      "bytes": 28428,
+      "sha256": "dc7a65078d09bdd5bb76b5504f1eddf96df1e151d4c943c5b9d09bbf459ae6af",
+      "bytes": 28711,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "page-composer",
       "path": "page-composer/workflow.yaml",
-      "sha256": "f03e9f7483483eb96c9661142199407024fc9fcaac895ff8135d7ca2c40155a2",
-      "bytes": 36170,
+      "sha256": "49d67f17d8b67a98e3f2907b631435a804ac287072804c428bf5366823a50fc4",
+      "bytes": 36667,
       "publicationId": null,
       "workflowToolId": null
     },
@@ -76,8 +76,8 @@
     {
       "service": "quality-reviewer",
       "path": "quality-reviewer/workflow.yaml",
-      "sha256": "ac09f90cfb5d29eec4c628b8a5f2cd10c4626050083473952596b4181ad6b995",
-      "bytes": 89891,
+      "sha256": "7e027e7200a5cc2a7d1320dad679b2b6c7fd33c3fc464fe2157bee9b7f26168e",
+      "bytes": 90740,
       "publicationId": null,
       "workflowToolId": null
     }

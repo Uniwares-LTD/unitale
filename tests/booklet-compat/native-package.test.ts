@@ -1008,7 +1008,7 @@ test("pagination preserves exact Unicode/code-point spans and rejects omissions 
   span.end += 5;
   assert.match(
     broken("page-composer", { request: JSON.stringify(r), response }),
-    /code-point|lettering|span needs/,
+    /span textId\/start\/end invalid/,
   );
   span.end -= 5;
   span.text = fixture.exactText;
