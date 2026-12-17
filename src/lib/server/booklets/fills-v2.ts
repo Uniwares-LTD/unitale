@@ -34,6 +34,7 @@ export type FillWork = {
   status: string;
   targetIds: string[];
   sources: { artifactId: string; revisionId: string; contentHash: string }[];
+  evidenceIds?: string[];
   resultPayload?: unknown;
 };
 /** The stored records the fills read; the exchange binds them to its transaction. */
@@ -49,6 +50,10 @@ export type FillStore = {
   work(callId: string): Promise<FillWork | null>;
   /** Confirmed findings with these IDs, from this production's assessments. */
   findings(ids: string[]): Promise<Obj[]>;
+  /** The owner the production's records are keyed by. */
+  ownerId: string;
+  /** A ready original picture of this production by its asset ID. */
+  asset(assetId: string): Promise<{ assetId: string; sha256: string } | null>;
 };
 
 export const defaultImageModel = "gpt-image-2.5-sunburst";
@@ -912,6 +917,28 @@ class Filler {
         for (const option of part.options)
           if (isObj(option) && option.target !== undefined) withAsset(option);
     }
+    // A part that shows a stored text takes it from its target, never from the Manager's
+    // copy (P1b): a character or place from its description, a synopsis from the concept.
+    const text = (value: unknown, max: number) =>
+      typeof value === "string" && value.trim()
+        ? value.trim().slice(0, max)
+        : null;
+    for (const part of parts) {
+      if (!isObj(part) || !isObj(part.target)) continue;
+      const content = this.read.get(part.target.revisionId)?.content;
+      if (!isObj(content)) continue;
+      if (
+        (part.type === "character" || part.type === "location") &&
+        content.kind === "description"
+      ) {
+        part.name = text(content.name, 160) ?? part.name;
+        part.description = text(content.description, 2000) ?? part.description;
+      }
+      if (part.type === "synopsis" && content.kind === "concept") {
+        part.title = text(content.title, 160) ?? part.title;
+        part.body = text(content.premise, 6000) ?? part.body;
+      }
+    }
     args.targets = tuples;
     return args;
   }
@@ -985,6 +1012,15 @@ class Filler {
   async save(args: Obj): Promise<Obj> {
     if (
       isObj(args.content) &&
+      typeof args.content.callId === "string" &&
+      !("kind" in args.content)
+    ) {
+      const work = await this.store.work(args.content.callId);
+      if (work?.service === "image-executor" && work.operation === "generate")
+        return this.savePicture(args, work);
+    }
+    if (
+      isObj(args.content) &&
       typeof args.content.callId !== "string" &&
       args.mutationKey === undefined
     )
@@ -997,6 +1033,53 @@ class Filler {
           args.revalidatedFrom ?? null,
         ]).slice(0, 48);
     return args;
+  }
+
+  /**
+   * A Generate's picture, saved by its callId: the same save the exchange makes after
+   * keeping the original, with its sources, evidence and key from the work (P1b).
+   */
+  private async savePicture(args: Obj, work: FillWork) {
+    const callId = work.callId;
+    const first = isObj(work.resultPayload)
+      ? (work.resultPayload as Obj).items?.[0]?.outputs?.[0]
+      : undefined;
+    if (
+      !["succeeded", "partial"].includes(work.status) ||
+      typeof first?.outputKey !== "string"
+    )
+      throw new FillRefusal(
+        `Wait for the picture before saving it: ${quote(callId)} has no finished output.`,
+      );
+    const asset = await this.store.asset(
+      fingerprint([
+        this.store.ownerId,
+        this.store.production._id,
+        callId,
+        first.outputKey,
+        null,
+      ]),
+    );
+    if (!asset)
+      throw new FillRefusal(
+        `Retain the original first: retain_original {callId: ${quote(callId)}}.`,
+      );
+    const artifactId =
+      typeof args.artifactId === "string" ? args.artifactId : work.targetIds[0];
+    const artifact = this.artifacts.get(artifactId)?.artifact;
+    if (!artifact || !work.targetIds.includes(artifactId))
+      throw new FillRefusal(
+        `Save the picture to its target: ${work.targetIds.map(quote).join(", ")} (not ${quote(artifactId)}).`,
+      );
+    return {
+      ...args,
+      artifactId,
+      content: { kind: artifact.kind, asset },
+      assets: [asset],
+      sources: work.sources,
+      evidence: work.evidenceIds ?? [],
+      mutationKey: fingerprint(["exchange-picture", callId, first.outputKey]),
+    };
   }
 
   /** Indexing a story planner's proposals uses the subject IDs the proposals use. */

@@ -158,6 +158,8 @@ const production = {
     },
   ],
 };
+// The originals kept so far, by asset ID (the exchange derives the ID from the output).
+const assets = new Map<string, { assetId: string; sha256: string }>();
 function store(work: FillWork[] = [], facts: any = null) {
   const reads: string[][] = [];
   const workReads: string[] = [];
@@ -184,6 +186,10 @@ function store(work: FillWork[] = [], facts: any = null) {
     },
     async findings() {
       return [];
+    },
+    ownerId: "owner",
+    async asset(assetId) {
+      return assets.get(assetId) ?? null;
     },
   };
   return s;
@@ -764,4 +770,85 @@ test("indexing a story planner's proposals uses their subject IDs, in one work r
     ),
     /^Index the proposal's own subject ID \(char-mira\), not "mira"\.$/,
   );
+});
+
+test("a Generate's picture is saved by its callId, as the exchange saves it", async () => {
+  const generated: FillWork = {
+    callId: "generate-1",
+    service: "image-executor",
+    operation: "generate",
+    status: "succeeded",
+    targetIds: ["page-1-image"],
+    sources: [tuple("rev-page-spec"), tuple("rev-style")],
+    evidenceIds: ["evidence-1"],
+    resultPayload: { items: [{ outputs: [{ outputKey: "generate-1:0" }] }] },
+  };
+  const save = (s: FillStore) =>
+    fillAction("save_revision", { content: { callId: "generate-1" } }, s);
+  // Not kept yet: keep the original first.
+  await refused(save(store([generated])), /^Retain the original first/);
+  const assetId = fingerprint([
+    "owner",
+    "production",
+    "generate-1",
+    "generate-1:0",
+    null,
+  ]);
+  assets.set(assetId, { assetId, sha256: "b".repeat(64) });
+  try {
+    const filled = await save(store([generated]));
+    assert.deepEqual(filled, {
+      artifactId: "page-1-image",
+      content: { kind: "page-image", asset: assets.get(assetId) },
+      assets: [assets.get(assetId)],
+      sources: generated.sources,
+      evidence: ["evidence-1"],
+      mutationKey: fingerprint([
+        "exchange-picture",
+        "generate-1",
+        "generate-1:0",
+      ]),
+    });
+    await refused(
+      fillAction(
+        "save_revision",
+        { artifactId: "book-style", content: { callId: "generate-1" } },
+        store([generated]),
+      ),
+      /^Save the picture to its target/,
+    );
+  } finally {
+    assets.delete(assetId);
+  }
+});
+
+test("a question's character part shows the stored description, not the Manager's copy", async () => {
+  const filled = await fillAction(
+    "request_human",
+    {
+      turn: {
+        version: 1,
+        parts: [
+          {
+            type: "character",
+            target: "char-nour-description",
+            name: "Noor",
+            description: "An owl who is shy.",
+            assetId: null,
+          },
+          {
+            type: "approval",
+            target: "char-nour-description",
+            subject: "Nour",
+          },
+        ],
+      },
+    },
+    store(),
+  );
+  const part = filled.turn.parts[0];
+  assert.equal(part.name, "Nour");
+  assert.equal(part.description, "A curious owl.");
+  assert.deepEqual(part.target, tuple("rev-description"));
+  assert.deepEqual(filled.targets, [tuple("rev-description")]);
 });

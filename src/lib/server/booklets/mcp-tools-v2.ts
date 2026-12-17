@@ -1029,10 +1029,18 @@ export function createBookletMcpToolsV2(
           sourcesComplete: sources.length === currentIds.length,
           index: indexFacts,
           indexComplete: indexFacts.length === s.production.subjects.length,
+          indexOmitted: s.production.subjects
+            .slice(indexFacts.length)
+            .map((subject) => subject.id),
           work: workFacts,
           workComplete: workFacts.length === work.length,
+          workOmitted: Math.max(0, work.length - workFacts.length),
           assessments: assessmentFacts,
           assessmentsComplete: assessmentFacts.length === assessments.length,
+          assessmentsOmitted: Math.max(
+            0,
+            assessments.length - assessmentFacts.length,
+          ),
           manifestReview,
           acceptanceReview,
           // Each dispatch rechecks the modes; this read never decides a source.
@@ -1043,6 +1051,7 @@ export function createBookletMcpToolsV2(
           correctionsComplete:
             workFacts.length === work.length &&
             correctionFacts.length === correctionRoots.length,
+          correctionsOmitted: correctionRoots.length - correctionFacts.length,
           usage: {
             canDispatch,
             canDispatchImage,
