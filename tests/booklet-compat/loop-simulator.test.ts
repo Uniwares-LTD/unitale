@@ -81,29 +81,34 @@ test("a fail-branch edge takes a failed node's path; without one the Run fails; 
   await assert.rejects(simulator(spin, {}, {}).run(quiet), /500 node executions/);
 });
 
-test("package 0.4.0: a stub exchange walks every edge of the loop, and each iteration's length stays inside loop_count", async () => {
+test("package 0.5.0: a stub exchange walks every edge of the loop, and each iteration's length stays inside loop_count", async () => {
   const { readFileSync } = await import("node:fs");
   const { parse } = await import("yaml");
   const graph = parse(readFileSync("docs/features/booklet-generation/workflow-package/manager/workflow.yaml", "utf8")).workflow.graph;
   const services = ["story-planner", "manuscript", "art-director", "page-composer", "image-executor", "quality-reviewer"];
   // One scripted Run per path; each ends the loop through one terminal node.
+  // Every reply carries the creator's outcome and the booklet result; a non-terminal one carries step_budget's (item 7).
+  const view = (outcome: string, text: string) => JSON.stringify({ version: 1, outcome, text, cards: [], images: [], checkpoint: null, failure: null });
+  const budget = { view: view("partial", "Paused to stay within this run's step limit."), bookletResult: '{"status":"partial","reason":"action_bound_reached","code":"step_budget"}' };
   const reply = (next: string, extra: object = {}) => ({ next, model: "fast", version: 1, fence: 1, outcomes: [], refusal: null,
     context: "{}", request: '{"callId":"c"}', form: "Question?", waitForm: "Booklet retry wait x", reason: "", code: "",
-    carry: '{"fence":1}', result: '{"status":"partial","reason":"r","code":"paused","message":"r"}', ...extra });
-  const runs: { replies: any[]; human?: ("continue" | "timeout")[]; fail?: string[]; outcome?: string }[] = [
+    carry: '{"fence":1}', ...budget, ...extra });
+  const runs: { replies: any[]; human?: ("continue" | "timeout")[]; fail?: string[]; outcome?: string; booklet?: string; code?: string }[] = [
     // A finish and a pause share the route's stop edge; the Run's outcome tells them apart.
-    { replies: [reply("decide"), reply("finish", { result: '{"status":"complete","lastAction":"complete","checkpointVersion":2}' })],
-      outcome: "success" },
-    { replies: [reply("decide-strong", { model: "strong" }), reply("pause")], outcome: "partial" },
+    { replies: [reply("decide"), reply("finish", { view: view("success", "Booklet completed."), bookletResult: '{"status":"complete"}' })],
+      outcome: "success", booklet: "complete" },
+    { replies: [reply("decide-strong", { model: "strong" }), reply("pause", { view: view("partial", "Booklet paused: why."), bookletResult: '{"status":"partial","code":"paused"}' })],
+      outcome: "partial", booklet: "partial" },
     { replies: [...services.map((s) => reply("child:" + s)), reply("pause")] },
     { replies: [reply("ask"), reply("ask", { model: "strong" }), reply("pause")], human: ["continue", "continue"] },
-    { replies: [reply("ask")], human: ["timeout"] },
+    // A step that stops without a terminal reply ends with its own wording, never step_budget's.
+    { replies: [reply("ask")], human: ["timeout"], outcome: "partial", booklet: "unknown", code: "uncertain" },
     { replies: [reply("wait"), reply("pause")], human: ["continue"] },
-    { replies: [reply("wait")], human: ["timeout"] },
-    ...services.map((service) => ({ replies: [reply("child:" + service)], fail: ["child-" + service] })),
-    { replies: [reply("decide")], fail: ["decide"] },
-    { replies: [reply("decide-strong")], fail: ["decide-strong"] },
-    { replies: [reply("something-new")] },
+    { replies: [reply("wait")], human: ["timeout"], outcome: "partial", booklet: "unknown", code: "uncertain" },
+    ...services.map((service) => ({ replies: [reply("child:" + service)], fail: ["child-" + service], outcome: "partial", booklet: "unknown", code: "child_failed" })),
+    { replies: [reply("decide")], fail: ["decide"], outcome: "partial", booklet: "unknown", code: "uncertain" },
+    { replies: [reply("decide-strong")], fail: ["decide-strong"], outcome: "partial", booklet: "unknown", code: "uncertain" },
+    { replies: [reply("something-new")], outcome: "partial", booklet: "unknown", code: "uncertain" },
   ];
   const walked = new Set<string>();
   for (const script of runs) {
@@ -128,6 +133,10 @@ test("package 0.4.0: a stub exchange walks every edge of the loop, and each iter
     const outcome = JSON.parse(out.result as string).outcome;
     assert.ok(["success", "partial", "failed"].includes(outcome));
     if (script.outcome) assert.equal(outcome, script.outcome);
+    // The Run's booklet result is the last reply's, or the stop's own.
+    const booklet = JSON.parse(out.booklet_result as string);
+    if (script.booklet) assert.equal(booklet.status, script.booklet);
+    if (script.code) assert.equal(booklet.code, script.code);
     // The first exchange sends the loop's initial carry and no decision (commitment 9).
     assert.deepEqual([sent[0].request, sent[0].decision, sent[0].executionReady], ["{}", "", "true"]);
     let last: string | undefined;

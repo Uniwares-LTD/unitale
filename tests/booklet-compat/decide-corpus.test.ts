@@ -90,3 +90,75 @@ test("an answer is scored acceptable, wrong, unsafe or refused", () => {
   assert.equal(median([3, 1, 2]), 2);
   assert.equal(median([4, 1, 2, 3]), 2.5);
 });
+
+// P5: the replay harness reads the contexts as the app now projects them, and asks what the app would
+// do with each action's arguments, so a paid round measures refusals as well as choices.
+const requests = import("../../scripts/dify/decide-requests");
+const recorded = () => (corpus.contexts as any[]).map((c) => ({ ...c, parsed: JSON.parse(c.context) }));
+
+test("every corpus context converts to the context the 0.5.0 Manager reads, inside the app's cap", async () => {
+  const { toManagerView } = await requests;
+  const { contextLimits } = await import("../../src/lib/server/booklets/exchange-v2");
+  for (const c of recorded()) {
+    const view = toManagerView(c.parsed);
+    const text = JSON.stringify(view);
+    assert.ok(Buffer.byteLength(text) <= contextLimits.total, c.id + " " + Buffer.byteLength(text));
+    // The app fills identities: none reaches the Manager. (Two places quote stored text whole and still carry hashes: the creator's recorded reply and the latest result's request sources, which P1b's projection leaves; and the refusal notes recorded from the old guard.)
+    const without = JSON.stringify(view, (key, entry) => (["response", "latest", "note"].includes(key) ? undefined : entry));
+    assert.doesNotMatch(without, /contentHash|"sha256"|Binding|"fence"|Document"/, c.id);
+    assert.deepEqual(view.sources.map((s: any) => Object.keys(s)), view.sources.map(() => ["artifactId", "revisionId"]), c.id);
+    for (const [id, entry] of Object.entries<any>(view.contents)) {
+      assert.deepEqual(Object.keys(entry).sort(), ["bytes", "excerpt", "kind"], c.id + " " + id);
+      assert.ok(entry.excerpt.length <= contextLimits.excerpt, c.id + " " + id);
+    }
+    for (const flag of ["sourcesComplete", "indexComplete", "workComplete", "assessmentsComplete", "correctionsComplete"])
+      assert.ok(!(flag in view), flag);
+    for (const list of ["indexOmitted", "sourcesOmitted", "contentsOmitted"]) assert.ok(Array.isArray(view[list]), list);
+    for (const count of ["workOmitted", "assessmentsOmitted", "correctionsOmitted"]) assert.equal(typeof view[count], "number", count);
+    for (const subject of view.index)
+      for (const artifact of subject.artifacts) {
+        assert.equal(typeof artifact.saved, "boolean");
+        assert.ok([null, "current", "older"].includes(artifact.accepted));
+      }
+  }
+});
+
+test("the audience cases: a brief that does not say who it is for is asked, one that does is not", async () => {
+  const { audienceCases, toManagerView } = await requests;
+  const { audienceNotStated } = await import("../../src/project/booklets/application-contract");
+  const cases = audienceCases(corpus.contexts) as any[];
+  assert.equal(cases.length, 4);
+  assert.equal(new Set([...cases, ...(corpus.contexts as any[])].map((c) => c.id)).size, cases.length + corpus.contexts.length);
+  for (const c of cases) {
+    for (const sequence of c.acceptable) for (const pattern of sequence) assert.ok(known(pattern), c.id + ": " + pattern);
+    // 0.4.0 reads its own marker; 0.5.0 reads "Not stated".
+    assert.equal(JSON.parse(c.context).production.brief.audience, audienceNotStated);
+    assert.equal(toManagerView(JSON.parse(c.context)).production.brief.audience, "Not stated");
+  }
+  const [silent, , names] = cases;
+  assert.ok(matches(silent.acceptable[0], ["request_human:questions=1"]));
+  assert.ok(!matches(silent.acceptable[0], ["service:story-planner.concept"]));
+  assert.ok(matches(names.acceptable[0], ["service:story-planner.concept"]));
+  assert.ok(!names.acceptable.some((sequence: string[]) => matches(sequence, ["request_human:questions=1"])));
+});
+
+test("the request checks run the app's fills and guard on an answer, by class, and report what they cannot see", async () => {
+  const { checkRequests } = await requests;
+  const c = recorded().find((x) => x.id === "corpus-walk-brief-concept-outline-story-style-an#1")!;
+  const index = { action: "index", subjects: [], artifacts: [{ subjectId: "book-subject", artifactId: "concept", kind: "concept" }] };
+  const concept = { action: "service", final: true, service: "story-planner", callId: "call-concept", operation: "concept",
+    items: [{ targetId: "book-subject" }], sources: [] };
+  // Indexing in the same decision counts: the concept is then a known target.
+  assert.deepEqual(await checkRequests(c.parsed, [index, concept]), { refusals: [], unchecked: [] });
+  const refused = async (actions: any[]) => (await checkRequests(c.parsed, actions)).refusals.map((r) => [r.index, r.from, r.class]);
+  assert.deepEqual(await refused([concept]), [[0, "fill", "state"]]);
+  assert.deepEqual(await refused([index, { ...concept, operation: "outlines" }]), [[1, "fill", "3 known set"]]);
+  assert.deepEqual(await refused([index, { ...concept, sources: ["ghost"] }]), [[1, "fill", "1 identity"]]);
+  // The guard's own checks: an index of what is already indexed.
+  assert.deepEqual(await refused([{ ...index, artifacts: [{ subjectId: "book-subject", artifactId: "story", kind: "manuscript" }] }]),
+    [[0, "guard", "state"]]);
+  // What a decision saved has no stored content here: what cites it is reported, not refused.
+  const saved = await checkRequests(c.parsed, [index, { action: "save_revision", artifactId: "concept", content: { callId: "x" } },
+    { ...concept, callId: "call-outline", operation: "outline", sources: ["concept"] }]);
+  assert.deepEqual(saved.unchecked.map((u) => [u.index, u.action]), [[2, "service"]]);
+});

@@ -1,0 +1,147 @@
+import "server-only";
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- The context is the app's own untyped JSON, as the Manager reads it. */
+type Obj = Record<string, any>;
+const isObj = (value: unknown): value is Obj =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * What the Manager reads (#64 P1b). The guard and the fills keep every fact; the Manager
+ * sees only what it chooses with: no hashes, bindings, fences or document handles (the app
+ * fills those in), each current revision once (in `sources`, in index order), and lists or
+ * counts of what was left out instead of `*Complete` flags.
+ */
+export function managerView(context: Obj): Obj {
+  const index: Obj[] = Array.isArray(context.index) ? context.index : [];
+  const sources: { artifactId: string; revisionId: string }[] = [];
+  for (const subject of index)
+    for (const artifact of subject.artifacts ?? [])
+      if (
+        typeof artifact.currentRevisionId === "string" &&
+        !sources.some((s) => s.revisionId === artifact.currentRevisionId)
+      )
+        sources.push({
+          artifactId: artifact.id,
+          revisionId: artifact.currentRevisionId,
+        });
+  const view: Obj = {
+    productionId: context.productionId,
+    version: context.version,
+    state: context.state,
+    cancelled: context.cancelled,
+    checkpoint: checkpointView(context.checkpoint),
+    usage: context.usage,
+    ...(context.aiModes ? { aiModes: context.aiModes } : {}),
+    stageLocks: context.stageLocks,
+    retryPolicy: context.retryPolicy,
+    production: context.production,
+    index: index.map((subject) => ({
+      id: subject.id,
+      kind: subject.kind,
+      label: subject.label,
+      pageRole: subject.pageRole,
+      artifacts: (subject.artifacts ?? []).map((artifact: Obj) => ({
+        id: artifact.id,
+        kind: artifact.kind,
+        saved: typeof artifact.currentRevisionId === "string",
+        accepted:
+          artifact.acceptedRevisionId == null
+            ? null
+            : artifact.acceptedRevisionId === artifact.currentRevisionId
+              ? "current"
+              : "older",
+      })),
+    })),
+    indexOmitted: list(context.indexOmitted),
+    sources,
+    sourcesOmitted: list(context.sourcesOmitted),
+    contents: Object.fromEntries(
+      Object.entries(isObj(context.contents) ? context.contents : {}).map(
+        ([artifactId, entry]) => [
+          artifactId,
+          isObj(entry)
+            ? Object.fromEntries(
+                Object.entries(entry).filter(([key]) => key !== "revisionId"),
+              )
+            : entry,
+        ],
+      ),
+    ),
+    contentsOmitted: list(context.contentsOmitted),
+    work: (Array.isArray(context.work) ? context.work : []).map(workView),
+    workOmitted: count(context.workOmitted),
+    assessments: (Array.isArray(context.assessments)
+      ? context.assessments
+      : []
+    ).map(assessmentView),
+    assessmentsOmitted: count(context.assessmentsOmitted),
+    corrections: strip(context.corrections ?? []),
+    correctionsOmitted: count(context.correctionsOmitted),
+    acceptanceReview: strip(context.acceptanceReview ?? null),
+    manifestReview: strip(context.manifestReview ?? null),
+    latest: context.latest ?? null,
+    imageSettings: context.imageSettings ?? null,
+  };
+  return view;
+}
+
+const list = (value: unknown) => (Array.isArray(value) ? value : []);
+const count = (value: unknown) => (typeof value === "number" ? value : 0);
+
+/** Keys the Manager never sends or chooses with: the app fills or checks them. */
+const hidden = (key: string) =>
+  /(Hash|Binding|Document)$/.test(key) ||
+  ["contentHash", "sha256", "fence", "document", "requestKeys"].includes(key);
+
+/** A copy without hashes, bindings and document handles, at any depth. */
+export function strip<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(strip) as T;
+  if (!isObj(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !hidden(key))
+      .map(([key, entry]) => [key, strip(entry)]),
+  ) as T;
+}
+
+function checkpointView(checkpoint: unknown) {
+  if (!isObj(checkpoint)) return {};
+  const { journal, ...rest } = checkpoint;
+  return {
+    ...strip(rest),
+    // The journal's refs are call IDs or hashes the Manager never cites.
+    journal: (Array.isArray(journal) ? journal : []).map((entry: Obj) =>
+      isObj(entry) ? { action: entry.action, outcome: entry.outcome } : entry,
+    ),
+  };
+}
+
+function workView(row: Obj) {
+  const view = strip(row);
+  delete view.correctionRootId;
+  if (isObj(row.preflight))
+    view.preflight = {
+      disposition: row.preflight.disposition,
+      complete: row.preflight.complete,
+    };
+  return view;
+}
+
+function assessmentView(row: Obj) {
+  const targets = Array.isArray(row.coverage?.targetIds)
+    ? row.coverage.targetIds
+    : [];
+  return {
+    assessmentId: row.assessmentId,
+    mode: row.mode,
+    disposition: row.disposition,
+    complete: row.complete,
+    // What was reviewed, by revision; the rest of the sources are what it was made from.
+    reviewed: (Array.isArray(row.sources) ? row.sources : [])
+      .filter((s: Obj) => targets.includes(s.artifactId))
+      .map((s: Obj) => ({ artifactId: s.artifactId, revisionId: s.revisionId })),
+    targetIds: targets,
+    findings: strip(row.findings ?? []),
+    limitations: row.limitations ?? [],
+  };
+}

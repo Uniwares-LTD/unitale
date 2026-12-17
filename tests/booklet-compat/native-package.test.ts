@@ -535,7 +535,7 @@ test("seven readable native candidates preserve private bindings and disable nod
     }
   }
   // Dify aborts a Run at 500 node executions, mid-write. The loop bound ends it cleanly first (#64).
-  // Package 0.4.0: an iteration ends at any `store*` assigner; the loop start runs every iteration.
+  // Package 0.5.0: an iteration ends at any `store*` assigner; the loop start runs every iteration.
   const graph = apps.manager.workflow.graph;
   const inLoop = new Set(
     graph.nodes.filter((n: any) => n.data.isInLoop).map((n: any) => n.id),
@@ -3413,7 +3413,7 @@ test("the Manager offers only actions it can perform, by reference, and refreshe
   );
 });
 
-test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
+test("package 0.5.0's loop: one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
   const graph = apps.manager.workflow.graph;
   const node = (id: string) => graph.nodes.find((n: any) => n.id === id)?.data;
   const to = (source: string, handle = "source") =>
@@ -3422,33 +3422,42 @@ test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a
       .map((e: any) => e.target)
       .sort();
   const loop = node("actions");
+  // Revision 29's `finish` worded the outcomes the constants below carry.
+  const stepBudget = run("manager", "finish", {
+    result: JSON.stringify({
+      status: "partial",
+      reason: "action_bound_reached",
+      code: "step_budget",
+    }),
+    done: false,
+  });
   assert.deepEqual(
     loop.loop_variables.map((v: any) => [v.label, v.var_type, v.value]),
     [
       ["done", "boolean", false],
-      [
-        "result",
-        "string",
-        JSON.stringify({
-          status: "partial",
-          reason: "action_bound_reached",
-          code: "step_budget",
-        }),
-      ],
+      // What a Run that ran out of steps returns: the step_budget outcome, as the app words it.
+      ["view", "string", stepBudget.result],
+      ["result", "string", stepBudget.booklet_result],
       ["carry", "string", "{}"],
       ["decision", "string", ""],
       ["reason", "string", ""],
     ],
   );
-  // No code node runs inside the loop; finish stays outside with today's outputs.
+  // No code node remains: the app words the outcome (item 7), the loop keeps the last reply's.
   assert.deepEqual(
     graph.nodes
       .filter((n: any) => n.data.type === "code")
       .map((n: any) => n.id),
-    ["finish"],
+    [],
   );
-  assert.equal(node("finish").code, code("manager", "finish"));
-  assert.deepEqual(to("actions"), ["finish"]);
+  assert.deepEqual(to("actions"), ["end"]);
+  assert.deepEqual(
+    node("end").outputs.map((o: any) => [o.variable, o.value_selector]),
+    [
+      ["result", ["actions", "view"]],
+      ["booklet_result", ["actions", "result"]],
+    ],
+  );
   // The exchange: the carry the previous reply authored, the decision beside it, the gate and the Run context.
   const exchange = node("exchange");
   assert.equal(exchange.tool_name, "booklet_exchange_v2");
@@ -3462,6 +3471,8 @@ test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a
   });
   assert.deepEqual(to("turn"), ["exchange"]);
   assert.deepEqual(to("exchange"), ["route"]);
+  // The context contract is gone (P2): the excerpted context is the only one.
+  assert.ok(!("contextContract" in exchange.tool_parameters));
   // Every next the exchange can reply has an edge; anything else stops as uncertain.
   const nexts = [
     "decide",
@@ -3591,31 +3602,36 @@ test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a
   // Pause and finish end the loop with the exchange's outcome; failures with revision 29's.
   assert.deepEqual(items("stop"), [
     ["done", "constant", true],
-    ["result", "variable", ["exchange", "result"]],
+    ["view", "variable", ["exchange", "view"]],
+    ["result", "variable", ["exchange", "bookletResult"]],
   ]);
   for (const [id, old] of [
     ["uncertain", "uncertain"],
     ["specialist-failed", "specialist-failed"],
   ]) {
     const expected = run("manager", old, {});
-    // finish parses and re-serializes the outcome, so only its value must match revision 29's.
+    const finished = run("manager", "finish", {
+      result: expected.result,
+      done: true,
+    });
     assert.deepEqual(
       items(id).map(([key, type]: any) => [key, type]),
       [
         ["done", "constant"],
+        ["view", "constant"],
         ["result", "constant"],
       ],
     );
+    // The constants are what revision 29's finish returned for these stops.
     assert.deepEqual(
-      [node(id).items[0].value, JSON.parse(node(id).items[1].value)],
-      [true, JSON.parse(expected.result)],
+      [
+        node(id).items[0].value,
+        JSON.parse(node(id).items[1].value),
+        JSON.parse(node(id).items[2].value),
+      ],
+      [true, JSON.parse(finished.result), JSON.parse(finished.booklet_result)],
     );
-    assert.equal(
-      parseResult(
-        run("manager", "finish", { result: expected.result, done: true }),
-      ).outcome,
-      "partial",
-    );
+    assert.equal(parseResult(finished).outcome, "partial");
   }
   for (const end of [
     "stop",
@@ -3640,10 +3656,16 @@ test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a
   assert.deepEqual(inspected.privateTools, ["booklet_exchange_v2"]);
 });
 
-test("package 0.4.0's prompt: several actions, the final marker, batched questions, and the app's action list", () => {
-  const prompt = apps.manager.workflow.graph.nodes.find(
-    (n: any) => n.id === "decide",
-  ).data.prompt_template[0].text as string;
+test("package 0.5.0's prompt: one template per action, the fixed tables, the context's shape, and the app's action list", () => {
+  const nodes = apps.manager.workflow.graph.nodes;
+  const prompt = nodes.find((n: any) => n.id === "decide").data
+    .prompt_template[0].text as string;
+  // The two decide nodes read one prompt.
+  assert.equal(
+    nodes.find((n: any) => n.id === "decide-strong").data.prompt_template[0]
+      .text,
+    prompt,
+  );
   const exchange = readFileSync(
     "src/lib/server/booklets/exchange-v2.ts",
     "utf8",
@@ -3660,6 +3682,9 @@ test("package 0.4.0's prompt: several actions, the final marker, batched questio
     prompt.match(/^Allowed actions: (.*)$/m)![1].split(", "),
     actions,
   );
+  // One template per action shape, each starting its own line.
+  for (const action of actions)
+    assert.match(prompt, new RegExp("^- " + action + ": ", "m"), action);
   for (const rule of [
     "Return actions_json, a JSON list of 1 to 8 action objects",
     "A service, request_human, wait or pause action ends the decision: put at most one of them, and only last.",
@@ -3671,19 +3696,46 @@ test("package 0.4.0's prompt: several actions, the final marker, batched questio
     "A late reply (late:true) is text the creator sent on Continue",
     "humanInteraction.response is present, that interaction is answered",
     "Answers never rewrite the stored brief",
-    "Index only what is missing",
+    // Citing by artifact ID, and the context's shape (P1a, P1b).
+    "Cite an artifact by its ID",
+    "save, then cite it in the same decision",
+    "contents[artifactId] = {kind,bytes,excerpt}",
+    "indexOmitted",
+    "sourcesOmitted",
+    "contentsOmitted",
+    "workOmitted, assessmentsOmitted and correctionsOmitted count",
+    "standIn:true",
+    "saved says a revision exists; accepted is",
+    "Index only what index does not list",
     "checkpoint.refusals lists requests the app refused",
-    "Item targetId/targetIds name subject IDs, never artifact IDs",
-    "registration.targets name artifacts context.index lists: index a missing one first",
-    "then adds the context.sources tuples of what it was made from",
-    'constraints {"attempt":2} (the app refuses an identical repeat)',
+    "targetId names a subject (never an artifact)",
+    "registration.targets are artifacts index lists, so index a missing one first",
+    "sources are what it was made from",
+    '"constraints":{"attempt":2} (the app refuses an identical repeat)',
+    // The fixed tables.
+    "Operations (service: operation",
+    "Artifact kinds by subject kind: book holds concept, outline, manuscript, roster, style, book-layout, book-manifest",
+    'Page roles: "cover" or "story"',
+    "Review operations by what is reviewed",
+    '"kind":"book-manifest","pages":[{"pageId"',
+    // The audience question belongs to the package (D22).
+    'brief.audience reads "Not stated" and the idea names no audience, ask',
   ])
     assert.ok(prompt.includes(rule), rule);
-  // Gone with the separate turns: reads, begin_work, record_assessment, fences and request_json.
+  // Every operation the app accepts is in the table.
+  const work = readFileSync("src/lib/server/booklets/work-v2.ts", "utf8");
+  for (const operation of [
+    ...work
+      .match(/export const bookletOperationsV2 = \{([\s\S]*?)\n\} as const/)![1]
+      .matchAll(/^    (\w+):/gm),
+  ].map((m) => m[1]))
+    assert.ok(prompt.includes(operation), operation);
+  // Gone with the separate turns and the fills: reads, hashes, fences, request_json and the old marker.
   assert.doesNotMatch(
     prompt,
-    /read_document|begin_work|record_assessment \{|request_json|,fence\}|integration-handoff|executionLocator/,
+    /read_document|begin_work|record_assessment \{|request_json|,fence\}|integration-handoff|executionLocator|contentHash|Not stated yet|context\.sources tuples|correctionRootId/,
   );
-  // Every decision pays for this text; the cap is 0.4.0's prompt as replayed (revision 29's was 17385).
-  assert.ok(prompt.length <= 17373, prompt.length + " characters");
+  // Every decision pays for this text; 0.4.0's was 17368 characters. The tables and one template
+  // per action shape make 0.5.0's larger, and this is its deliberate cap.
+  assert.ok(prompt.length <= 19500, prompt.length + " characters");
 });
