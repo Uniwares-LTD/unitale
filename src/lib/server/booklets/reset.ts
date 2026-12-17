@@ -44,15 +44,27 @@ const terminal = ["succeeded", "failed", "cancelled"];
 
 // Refuses while a booklet Run is active or a hold of one is open; returns the Run ids.
 async function quietBookletRuns(db: Db) {
-  const jobs = await db
-    .collection<{ _id: string; status: string; reservationId?: string | null }>(
-      "aiJobs",
-    )
+  const runs = db.collection<{
+    _id: string;
+    status: string;
+    reservationId?: string | null;
+  }>("aiJobs");
+  const parents = await runs
     .find(
       { "run.target.adapter": "booklet" },
       { projection: { status: 1, reservationId: 1 } },
     )
     .toArray();
+  // A persona responder's child Run has no target: it belongs to its booklet Run.
+  const children = parents.length
+    ? await runs
+        .find(
+          { "responder.parentId": { $in: parents.map((job) => job._id) } },
+          { projection: { status: 1, reservationId: 1 } },
+        )
+        .toArray()
+    : [];
+  const jobs = [...parents, ...children];
   const jobIds = jobs.map((job) => job._id);
   // Holds are released through the existing settlement.
   if (jobs.some((job) => !terminal.includes(job.status)))

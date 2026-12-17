@@ -440,3 +440,30 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   derives baselines as the app does. Its `asset` stub treats every original as
   retained, so the replay scores request shapes and cannot catch a skipped
   `retain_original`.
+
+- **2026-12-17, P5 paid replay (124 calls, owner-approved; ledger 703 of 800).** The 62
+  corpus decisions went once to each prompt on staging Dify's draft decide node
+  (`gpt-6-luna`, low reasoning). Answers: `output/decide-replay-0.4.0-…-11-43-29-381Z.json`
+  and `output/decide-replay-0.5.0-…-11-44-08-013Z.json`.
+  - Both were 61 of 62 acceptable, each with one unsafe answer. The median decision fell
+    from 3.56 s (0.4.0) to 1.86 s (0.5.0). Neither had a class 1 or 2 refusal.
+  - Against today's app, 0.4.0 had 0 app refusals, because P1a's fills now repair its old
+    classes. 0.5.0 had 18: 17 dispatched concept, outline or cast work without indexing
+    the artifact it writes, and 1 asked for a correction review before any correction.
+    The exit "fewer refusals than 0.4.0" therefore missed. It cannot be met as written
+    once 0.4.0 scores 0, so the owner is asked for "0.5.0: no app refusal and no class 1
+    or 2 refusal".
+  - Fixed in the app (identities are the app's, D22 unaffected). When index lacks the
+    artifact a service writes on an existing subject, and the Manager registered no
+    targets, the exchange indexes it just before the service as `<subject>-<kind>`
+    (`withAppIndexes`). The refusal for a correction review whose findings are on the
+    current revision now says to correct it first.
+  - A free rescore of the saved 0.5.0 answers with these fixes leaves 1 refusal: the
+    premature correction review, which the corpus labels unsafe and the app refuses
+    with the new remedy.
+- **2026-12-17, whole-package review 1.** No blocking defect. The reset now also checks
+  and deletes a persona responder's child Run, which has no target and belongs to its
+  booklet Run. Open for the owner: the reset deletes the booklet Runs' `aiUsage` rows
+  with the Runs ("the records only booklets use"); ledger and audit records stay. The
+  exchange suite's D23 suspension race failed once with a write conflict in the test's
+  own flag write and passed on rerun.

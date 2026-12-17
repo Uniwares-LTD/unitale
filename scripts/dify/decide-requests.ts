@@ -14,6 +14,7 @@ import { score } from "./decide-scoring.mjs";
 import {
   FillRefusal,
   fillAction,
+  withAppIndexes,
   type FillStore,
 } from "../../src/lib/server/booklets/fills-v2";
 import {
@@ -263,7 +264,9 @@ export async function checkRequests(
     batchedQuestions: true,
     noReads: true,
   };
-  for (const [index, item] of actions.entries()) {
+  // As the exchange: the artifacts a service writes are indexed before it when missing.
+  const expanded = withAppIndexes(written.subjects, actions);
+  for (const [index, { item }] of expanded.entries()) {
     const { action: name, ...args } = item;
     const guardAction = name === "service" ? String(args.service ?? "") : name;
     const dependsOnSaved = [...saved].some((id) =>

@@ -6,6 +6,7 @@ import {
   FillRefusal,
   defaultImageModel,
   fillAction,
+  withAppIndexes,
   type FillRevision,
   type FillStore,
   type FillWork,
@@ -1040,6 +1041,19 @@ test("a correction review names its findings: the app adds the baseline they wer
       reviews.shift();
       rows.pop();
     }
+    // Findings on the current revision: nothing is corrected yet.
+    reviews.unshift({
+      reviewed: [{ artifactId: "book-style", revisionId: "rev-style" }],
+      findings: [{ ...finding, id: "finding-now" }],
+    });
+    try {
+      await refused(
+        correction(["finding-now"]),
+        /^The findings are on "book-style"'s current revision: correct it first/,
+      );
+    } finally {
+      reviews.shift();
+    }
     await refused(
       correction(["finding-9"]),
       /^Name the findings the review of "book-style"'s earlier revision confirmed/,
@@ -1214,4 +1228,58 @@ test("the manifest is accepted by naming its artifact: the app takes the revisio
   } finally {
     rows.pop();
   }
+
+test("a service writing an artifact index lacks gets the app's index just before it", () => {
+  const subjects = [
+    {
+      id: "book",
+      kind: "book",
+      artifacts: [{ id: "book-style", kind: "style" }],
+    },
+    { id: "nour", kind: "character", artifacts: [] },
+  ];
+  const concept = {
+    action: "service",
+    service: "story-planner",
+    operation: "concept",
+    items: [{ targetId: "book" }],
+  };
+  assert.deepEqual(withAppIndexes(subjects, [concept]), [
+    {
+      item: {
+        action: "index",
+        subjects: [],
+        artifacts: [
+          { subjectId: "book", artifactId: "book-concept", kind: "concept" },
+        ],
+      },
+      origin: null,
+    },
+    { item: concept, origin: 0 },
+  ]);
+  // Indexed earlier in the decision, registered by the Manager, or already listed: none added.
+  const indexed = {
+    action: "index",
+    subjects: [],
+    artifacts: [
+      { subjectId: "book", artifactId: "my-concept", kind: "concept" },
+    ],
+  };
+  assert.equal(withAppIndexes(subjects, [indexed, concept]).length, 2);
+  assert.equal(
+    withAppIndexes(subjects, [{ ...concept, registration: { targets: ["x"] } }])
+      .length,
+    1,
+  );
+  assert.equal(
+    withAppIndexes(subjects, [{ ...concept, operation: "style" }]).length,
+    1,
+  );
+  // Cast: the book's roster; a new character's description comes from its proposal.
+  const cast = withAppIndexes(subjects, [
+    { ...concept, operation: "cast", items: [{ targetId: "book" }] },
+  ]);
+  assert.deepEqual(cast[0].item.artifacts, [
+    { subjectId: "book", artifactId: "book-roster", kind: "roster" },
+  ]);
 });
