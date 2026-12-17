@@ -762,6 +762,32 @@ async function completeRequest(
       ...child.constraints,
     };
   }
+  // A picture's canvas and format are the purchased ones: the manifest accepts nothing
+  // else. The Manager copied the canvas's mime ("image/png") as the format, which
+  // generation accepted and retention refused (r3-fix1-1, 2026-12-17).
+  if (
+    !complete &&
+    child.service === "image-executor" &&
+    child.operation === "prepare" &&
+    Array.isArray(child.items)
+  ) {
+    const { width, height, mime } = p.creativeConfigSnapshot.canvas;
+    child.items = child.items.map((item: unknown) =>
+      record(item) && record(item.input) && record(item.input.settings)
+        ? {
+            ...item,
+            input: {
+              ...item.input,
+              settings: {
+                ...item.input.settings,
+                canvas: { width, height },
+                format: mime.slice("image/".length),
+              },
+            },
+          }
+        : item,
+    );
+  }
   if (!complete && Array.isArray(child.references))
     child.references = await Promise.all(
       child.references.map(async (ref: unknown) => {

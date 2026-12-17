@@ -310,6 +310,18 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
       `prepare` was refused three times: an invented style `revisionId`, then a style copy
       that no longer matched its source.
     - Next steps are in the [plan](responsiveness-plan.md#next-steps-proposed-2026-12-16-after-r2-after-1).
+- **Fix 1 and R4 app part released (2026-12-17):** PR #180 merged as `1d409ff`,
+  promotion #181 as `6bd8958`, run 49994900895.
+  - **`r3-fix1-1` (Fake, the same owl idea):** 21 exchanges in 133 s. The book passed the
+    sample picture's `prepare` and generation, then paused on retaining the original: the
+    Manager had copied the purchased canvas's mime (`image/png`) into the prepare
+    `settings.format`, which registration and generation accepted and retention refused.
+    Fix 2 makes the app set a prepare's canvas and format from the purchase.
+  - 3 refusals in 21 exchanges (14 %): a reviewer operation outside the allowed set, an
+    unindexed registration target and the format. The Manager decided in a median 3.4 s.
+  - The app took a median 1.34 s (at most 4.9 s, the picture steps) at 40 commands: the
+    same command count as `r2-after-1`, at about 45 ms a command against 25 ms, so the
+    staging database was slower that morning.
 - **R4 probes (2026-12-17):** `scripts/dify/transport-probe.mjs` on staging Dify, 10 draft
   runs, no model calls.
   - **C3, HTTP request node instead of the MCP exchange node:** a trivial MCP tool node

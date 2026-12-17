@@ -2333,10 +2333,12 @@ test("booklet exchange", async (t) => {
                           mode: "generate",
                           model: "gpt-image-2.5-sunburst",
                           count: 1,
-                          canvas: { width: 8, height: 8 },
+                          // Copied from the purchased canvas as r3-fix1-1's Manager did:
+                          // its mime and another size. The app sets the purchased ones.
+                          canvas: { width: 1024, height: 1024 },
                           quality: "high",
                           background: "opaque",
-                          format: "png",
+                          format: "image/png",
                         },
                       },
                     },
@@ -2365,6 +2367,13 @@ test("booklet exchange", async (t) => {
             ["picture-source-0", "picture-source-1"],
           );
           assert.deepEqual(sent.items[0].input.style, contents[1]);
+          assert.deepEqual(
+            [
+              sent.items[0].input.settings.canvas,
+              sent.items[0].input.settings.format,
+            ],
+            [{ width: 8, height: 8 }, "png"],
+          );
           const graph = parseYaml(
             readFileSync(
               "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
