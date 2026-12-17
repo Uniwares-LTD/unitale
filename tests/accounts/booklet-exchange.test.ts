@@ -4669,6 +4669,8 @@ test("booklet exchange", async (t) => {
             "excerpts-cut",
             "excerpts-dropped",
           ]);
+          // Still over the cap with every step taken: the context says so.
+          assert.equal(cappedContext.contextOverCap, true);
           assert.deepEqual(Object.keys(cappedContext.contents.story).sort(), [
             "bytes",
             "kind",

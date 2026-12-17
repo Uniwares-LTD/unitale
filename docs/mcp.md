@@ -846,7 +846,8 @@ imported.
   before escaping: over it, excerpts are cut to 256 bytes, then dropped, then an unsaved
   `latest.result` is replaced by `resultOmitted`, and `contextTrimmed` names each step.
   Usage, state, fences, indexes, work, assessments, brief and configuration are never
-  trimmed. The brief's audience shows `Not stated` where a stored brief holds the old
+  trimmed, so a context they alone keep over the cap carries `contextOverCap: true`.
+  Another `contextContract` value gets today's context. The brief's audience shows `Not stated` where a stored brief holds the old
   marker `Not stated yet; ask the owner.` (stored briefs are unchanged); what to ask
   stays the package's decision. They take up to four
   reads after the transaction, in parallel, each only when there is something to find. The next child's reference originals follow

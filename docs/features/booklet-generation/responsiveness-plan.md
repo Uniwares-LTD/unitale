@@ -123,7 +123,7 @@ See the [history](responsiveness-history.md).
   The five stage 2a journeys also paused on Manager copy or correction errors. The page
   showed the general failure message instead of the pause reason.
 
-### Next steps (proposed 2026-12-16, after `r2-after-1`)
+### Next steps (proposed 2026-12-16, after r2-after-1)
 
 The app is now about 11 % of a turn. The remaining time is the Manager's decisions and
 Dify's overhead per tool node, and the books stop on what the Manager copies. The order

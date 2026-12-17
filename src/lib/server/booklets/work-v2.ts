@@ -802,6 +802,10 @@ async function completeRequest(
   };
 }
 
+/** Source contents `completeSources` read from stored revisions; only these are
+ * trusted to stand in for the Manager's copy. */
+const storedContents = new WeakSet<object>();
+
 /** An image `prepare` takes its specification and style from the one cited source of
  * each kind, so the Manager does not copy them: a copy that differs from its source
  * is replaced (r2-after-1, 2026-12-16). Other requests pass unchanged. */
@@ -824,6 +828,7 @@ function derivePrepareInputs(raw: unknown) {
       (content): content is { kind: string } =>
         typeof content === "object" &&
         content !== null &&
+        storedContents.has(content) &&
         typeof (content as { kind?: unknown }).kind === "string",
     );
   const one = (kinds: string[]) => {
@@ -891,7 +896,7 @@ async function completeSources(
           );
           if (matches.length === 1) return readRevision(matches[0]);
           throw bookletConflict(
-            `childRequest.sources.${position}.revisionId ${JSON.stringify(String(cited.revisionId)).slice(0, 80)} is not a revision of this production. Copy the exact revisionId that save_revision or the index returned for artifact ${JSON.stringify(String(cited.artifactId)).slice(0, 80)}.`,
+            `childRequest.sources.${position}.revisionId ${JSON.stringify(String(cited.revisionId)).slice(0, 80)} is not a revision of this production${matches.length ? ", and several revisions have its contentHash" : ""}. Copy the exact revisionId that save_revision or the index returned for artifact ${JSON.stringify(String(cited.artifactId)).slice(0, 80)}.`,
           );
         },
       );
@@ -902,6 +907,7 @@ async function completeSources(
         throw bookletConflict(
           "Cited source does not match its stored revision.",
         );
+      storedContents.add(revision.content);
       return { ...source, revisionId: revision._id, content: revision.content };
     }),
   );

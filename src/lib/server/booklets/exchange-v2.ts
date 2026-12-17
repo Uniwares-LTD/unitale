@@ -1920,7 +1920,8 @@ export function bookletExchangeToolV2(deps: {
    * The context text. A declared Manager's stays under `contextLimits.total` bytes (before
    * escaping): over it, the excerpts are cut to 256 bytes, then dropped, then an unsaved
    * `latest.result` is named instead of sent (it stays readable with read_document). The
-   * facts the guard needs (usage, state, fences, brief, configuration, indexes) are never trimmed.
+   * facts the guard needs (usage, state, fences, brief, configuration, indexes) are never
+   * trimmed, so a context still over the cap after every step carries `contextOverCap`.
    */
   function contextText(facts: Obj, documents: Obj, declared: boolean) {
     const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -1936,9 +1937,10 @@ export function bookletExchangeToolV2(deps: {
           change(entry as Obj),
         ]),
       );
+    // Each step keeps the ones before it.
     const again = (next: Obj, note: string) => {
       trimmed.push(note);
-      context = { ...facts, ...documents, ...next, contextTrimmed: trimmed };
+      context = { ...context, ...next, contextTrimmed: trimmed };
     };
     again(
       {
@@ -1969,6 +1971,8 @@ export function bookletExchangeToolV2(deps: {
         { latest: { ...latest, result: null, resultOmitted: true } },
         "latest-result-omitted",
       );
+    // The facts alone can pass the cap; say so rather than trim what the guard needs.
+    if (size(context) > contextLimits.total) context.contextOverCap = true;
     return JSON.stringify(context);
   }
 
