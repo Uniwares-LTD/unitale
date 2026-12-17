@@ -21,8 +21,14 @@ call without double counting. Unknown calls are not replayed, but independent wo
 may continue. These decisions do not alter existing purchase/credit or entitlement
 contracts and are not implemented by the current v1 schemas. Because the ceilings are safeguards, a booklet's cost ceiling may be passed by that
 booklet's calls in flight when it is read; the step and elapsed-time ceilings likewise, while text and picture call ceilings stay exact; an overshoot does not change what the creator pays (owner, 2026-12-14,
-[D21](response-times.md#decisions-accepted)); the planned
-non-blocking checks are in [checkpoint 9](responsiveness-plan.md#9-remove-then-slim-owner-review-2026-12-14).
+[D21](response-times.md#decisions-accepted)); the
+non-blocking checks of [checkpoint 9](responsiveness-plan.md#9-remove-then-slim-owner-review-2026-12-14)
+are built as far as item 9: the production's `usage` counters replace the cost, bounds and
+usage aggregates in the exchange's checks and are refreshed after each reply, and
+`stopRequested` pauses it on a suspension or cancellation (D23). The read model (item 10)
+was dropped and the HTTP node measurement (item 11) kept the MCP node
+([D17](response-times.md#decisions-accepted)). The Manager's request checks
+are the app's own (`fills-v2.ts`, then `guard-v2.ts`); the frozen Python guard is retired.
 
 The opt-in v1 schemas in [contracts.ts](../../../src/project/booklets/contracts.ts)
 and [workflow-contracts.ts](../../../src/project/booklets/workflow-contracts.ts) are

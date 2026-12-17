@@ -142,6 +142,15 @@ been edited; implementation/publication handoffs must include this reconciliatio
 Amended for #64 on 2026-12-11: image-request review is configurable and no longer gates
 the image call. See the [responsiveness decisions](response-times.md#decisions-accepted).
 
+Amended for #64 on 2026-12-17 (one-package plan, implemented on the branch, unreleased): the
+Manager package still owns which versions are final and reviewed (D14). The app now fills,
+from stored records and before its checks, a review's mode, sources, target hash, originals
+and positions, and an acceptance or completion from its single candidate review; a
+completion is refused when the reviewed manifest is no longer current. It refuses with the
+action or stored value that resolves the refusal. This changes who writes the fields, not who
+decides to review. The release order is in the
+[staging runbook](../../staging-first-deployment.md#release-the-one-package-booklet-update-p7-planned).
+
 Mandatory image preflight and independent review remain Manager behavior requirements.
 Run deterministic structural checks before paid AI review. Manager reviews artifacts
 before acceptance/downstream use, not every temporary draft. Output criteria include

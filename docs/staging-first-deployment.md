@@ -293,6 +293,59 @@ are not rehearsed:
    steps 3-4 of **Activating `execution_ready`** under Troubleshooting.
 3. Run Rollback, then check one Real/Real book.
 
+## Release the one-package booklet update (P7, planned)
+
+Planned for P7 of the [responsiveness plan](features/booklet-generation/responsiveness-plan.md#p7-release-and-staging-measurement);
+nothing here has run, and each live step needs the owner's approval for that action. The
+app (P1 to P3), the specialist packages (P4) and Manager 0.5.0 (P5) ship together: the
+app no longer reads `contextContract` or the 0.4.0 context, so Manager revision 31 stops
+working against it. Production is inactive and holds no booklets; only staging changes.
+
+**Order**
+
+1. Record each Dify app's current version (five specialists and the Manager draft and
+   registered revision) and the staging app release being replaced.
+2. Merge the PR into `main`, then promote to `_staging`. Staging's migration controller
+   cannot apply migrations (its `recovery.json` is missing), so, as for `booklets:0007`,
+   the owner or Infrastructure takes a backup and applies `booklets:0008-reset` with the
+   image's migration runner; confirm it with the read-only migrations report. The reset
+   refuses to start while a booklet Run is active or a credit hold is open (release holds
+   through the existing settlement), deletes the stored image files, then every booklet
+   production, revision, work, assessment, asset and booklet Run, and verifies none
+   remain. Ledger and audit records stay.
+3. `node scripts/dify/refresh-mcp.mjs --apply`; then publish and sync the five
+   specialists (`node scripts/dify/publish-specialists.mjs [<service>]`) and check each
+   Workflow Tool reads `synced`; then `node scripts/dify/sync-draft.mjs --apply` for the
+   Manager draft. The owner registers the Manager revision in Administration.
+4. Run 5 Fake journeys (`node scripts/staging/journey.mjs`; it prints exchanges, median
+   exchange time and commands, refusals by class and the pause code), then the owner
+   switches the AI modes to Real for 1 real journey. The 0.5.0 loop is first seen whole
+   here.
+
+**Abort rule.** Two `app_refused`, `invalid_request` or `loop_guard` pauses in the first
+Fake journey, or a decision that fails its schema, stop the journeys and start the
+rollback below.
+
+**Transport probe.** `node scripts/dify/transport-probe.mjs --create` makes or updates the
+"Unitale transport probe [staging]" app and `--run [N]` prints medians for an MCP tool node
+against an HTTP request node, with no model calls and no booklet data. Run it after a Dify
+or tunnel change, or when the exchange node's time (about 1.2 s on 0.4.0) moves, before
+blaming the app. The 2026-12-17 result is in
+[D17](features/booklet-generation/response-times.md#decisions-accepted).
+
+**Joint rollback.** App, migration and Dify revert together; the earlier Manager revision 31
+cannot run against the new app, nor the 0.5.0 Manager against the old one.
+
+1. Stop starting booklets (the owner sets the AI modes so no new Run begins) and let or make
+   active Runs end.
+2. Roll back the app release through Rollback. The reverted app must start with
+   `booklets:0008-reset` recorded as applied (a test proves it); the deleted booklets do not
+   come back, so a backup taken before step 2 of the order is the only recovery of them.
+3. Republish each specialist at its recorded version and check `synced`.
+4. The owner re-registers Manager revision 31 and provisions the policy again, as in steps
+   3-4 of **Activating `execution_ready`** under Troubleshooting.
+5. Check one Real/Real book.
+
 ## Investigate staging with the Diagnostics API
 
 Start every staging investigation here, before asking for host access (#91). The
