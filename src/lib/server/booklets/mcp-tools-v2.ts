@@ -103,6 +103,9 @@ export function workFact(row: WorkV2 & { resultAvailable: boolean }) {
     requestHash: row.requestHash,
     service: row.service,
     operation: row.operation,
+    // What the work is for, so the Manager never pairs a picture with the wrong
+    // subject (#64, P7 journey 2).
+    targetIds: row.targetIds,
     status: row.status,
     category: row.category,
     retryable: row.retryable,
@@ -496,6 +499,7 @@ export function createBookletMcpToolsV2(
                   requestHash: 1,
                   service: 1,
                   operation: 1,
+                  targetIds: 1,
                   status: 1,
                   category: 1,
                   retryable: 1,
