@@ -1228,6 +1228,7 @@ test("the manifest is accepted by naming its artifact: the app takes the revisio
   } finally {
     rows.pop();
   }
+});
 
 test("a service writing an artifact index lacks gets the app's index just before it", () => {
   const subjects = [
