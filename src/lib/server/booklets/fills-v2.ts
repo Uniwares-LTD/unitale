@@ -119,10 +119,20 @@ export async function fillAction(
     if (action === "index") return await fill.index(args);
   } catch (error) {
     // A field of the wrong shape is the Manager's to correct, as the guard treats it.
-    if (error instanceof TypeError || error instanceof RangeError)
+    if (error instanceof TypeError || error instanceof RangeError) {
+      // Logged once by class and action, so a fault in the fills themselves stays visible.
+      console.warn(
+        JSON.stringify({
+          event: "booklet-fill-shape",
+          severity: "warn",
+          action,
+          error: error.name,
+        }),
+      );
       throw new FillRefusal(
         `Check every field of ${action} against its documented shape: ${error.message}.`,
       );
+    }
     throw error;
   }
   return args;

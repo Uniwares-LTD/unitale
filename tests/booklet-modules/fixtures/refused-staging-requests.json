@@ -1,0 +1,364 @@
+{
+  "r2-after-1-45": [
+    {
+      "action": "index",
+      "subjects": [
+        {
+          "id": "nour",
+          "kind": "character",
+          "label": "Nour",
+          "pageRole": null
+        },
+        {
+          "id": "style-sample-1",
+          "kind": "style-sample",
+          "label": "Forest Concert Owl style sample",
+          "pageRole": null
+        }
+      ],
+      "artifacts": [
+        {
+          "subjectId": "nour",
+          "artifactId": "nour-image-spec",
+          "kind": "image-spec"
+        },
+        {
+          "subjectId": "nour",
+          "artifactId": "nour-reference",
+          "kind": "reference"
+        },
+        {
+          "subjectId": "style-sample-1",
+          "artifactId": "style-sample-1-reference",
+          "kind": "reference"
+        }
+      ]
+    },
+    {
+      "action": "service",
+      "final": true,
+      "service": "image-executor",
+      "contractVersion": 2,
+      "invocationId": "invoke-sample-image-1",
+      "callId": "call-sample-image-1",
+      "operation": "prepare",
+      "intent": "create",
+      "items": [
+        {
+          "itemId": "sample-image",
+          "targetId": "style-sample-1",
+          "input": {
+            "specification": {
+              "purpose": "A style sample: the main character in their world.",
+              "requiredFeatures": [],
+              "style": {
+                "kind": "style",
+                "direction": "Soft watercolour shapes, warm evening light and gentle blues.",
+                "letteringDirection": "Large rounded lettering with high contrast, easy for early readers.",
+                "exclusions": []
+              }
+            },
+            "style": {
+              "kind": "style",
+              "direction": "Soft watercolour shapes, warm evening light and gentle blues.",
+              "letteringDirection": "Large rounded lettering with high contrast, easy for early readers.",
+              "exclusions": []
+            },
+            "imageKind": "reference",
+            "settings": {
+              "mode": "generate",
+              "model": "default",
+              "count": 1,
+              "canvas": {
+                "width": 1024,
+                "height": 1024
+              },
+              "quality": "standard",
+              "background": "opaque",
+              "format": "png"
+            },
+            "lettering": []
+          }
+        }
+      ],
+      "sources": [
+        {
+          "artifactId": "style-sample-1-spec",
+          "revisionId": "20b977f4-4ce0-4d1f-986d-e1b753e07ce5",
+          "contentHash": "5cb5df0a9d9457fbd7386251823fe3682933896f3ed429c4a02495ab7d577498"
+        },
+        {
+          "artifactId": "book-style",
+          "revisionId": "33ff5cdc-96e0-4be8-a74f-cb9b9de2013f",
+          "contentHash": "7b49b2ddab34068dbc09b2a428d3c2c8df97c96debd81e7ed543af364cc0c80d"
+        },
+        {
+          "artifactId": "book-concept",
+          "revisionId": "0751e435-2685-491b-82e3-288072e2e674",
+          "contentHash": "64446c8290e62e3e09cdef338809df45a5cb4e41500f533244947bb51361ef78"
+        }
+      ],
+      "references": [],
+      "constraints": {},
+      "registration": {
+        "targets": ["style-sample-1-reference"]
+      }
+    }
+  ],
+  "r2-after-1-49": [
+    {
+      "action": "service",
+      "final": true,
+      "service": "image-executor",
+      "contractVersion": 2,
+      "invocationId": "invoke-sample-image-1",
+      "callId": "call-sample-image-1",
+      "operation": "prepare",
+      "intent": "create",
+      "items": [
+        {
+          "itemId": "sample-image",
+          "targetId": "style-sample-1",
+          "input": {
+            "specification": {
+              "kind": "image-spec",
+              "purpose": "TEST SAMPLE 5045b2ec: A style sample: the main character in their world.",
+              "requiredFeatures": [],
+              "style": {
+                "kind": "style",
+                "direction": "TEST SAMPLE 0a5affd3: Soft watercolour shapes, warm evening light and gentle blues.",
+                "letteringDirection": "TEST SAMPLE 0a5affd3: Large rounded lettering with high contrast, easy for early readers.",
+                "exclusions": []
+              }
+            },
+            "style": {
+              "kind": "style",
+              "direction": "TEST SAMPLE 0a5affd3: Soft watercolour shapes, warm evening light and gentle blues.",
+              "letteringDirection": "TEST SAMPLE 0a5affd3: Large rounded lettering, easy for early readers.",
+              "exclusions": []
+            },
+            "imageKind": "reference",
+            "settings": {
+              "mode": "generate",
+              "model": "default",
+              "count": 1,
+              "canvas": {
+                "width": 1024,
+                "height": 1024
+              },
+              "quality": "standard",
+              "background": "opaque",
+              "format": "png"
+            },
+            "lettering": []
+          }
+        }
+      ],
+      "sources": [
+        {
+          "artifactId": "style-sample-1-spec",
+          "revisionId": "20b977f4-4ce0-4d1f-986d-e1b753e07ce5",
+          "contentHash": "5cb5df0a9d9457fbd7386251823fe3682933896f3ed429c4a02495ab7d577498"
+        },
+        {
+          "artifactId": "book-style",
+          "revisionId": "33ff5cdc-96e0-4d1f-986d-e1b753e07ce5",
+          "contentHash": "7b49b2ddab34068dbc09b2a428d3c2c8df97c96debd81e7ed543af364cc0c80d"
+        },
+        {
+          "artifactId": "book-concept",
+          "revisionId": "0751e435-2685-491b-82e3-288072e2e674",
+          "contentHash": "64446c8290e62e3e09cdef338809df45a5cb4e41500f533244947bb51361ef78"
+        }
+      ],
+      "references": [],
+      "constraints": {},
+      "registration": {
+        "targets": ["style-sample-1-reference"]
+      }
+    }
+  ],
+  "r2-after-1-53": [
+    {
+      "action": "service",
+      "final": true,
+      "service": "image-executor",
+      "contractVersion": 2,
+      "invocationId": "invoke-sample-image-1",
+      "callId": "call-sample-image-1",
+      "operation": "prepare",
+      "intent": "create",
+      "items": [
+        {
+          "itemId": "sample-image",
+          "targetId": "style-sample-1",
+          "input": {
+            "specification": {
+              "kind": "image-spec",
+              "purpose": "TEST SAMPLE 5045b2ec: A style sample: the main character in their world.",
+              "requiredFeatures": [],
+              "style": {
+                "kind": "style",
+                "direction": "TEST SAMPLE 0a5affd3: Soft watercolour shapes, warm evening light and gentle blues.",
+                "letteringDirection": "TEST SAMPLE 0a5affd3: Large rounded lettering, easy for early readers.",
+                "exclusions": []
+              }
+            },
+            "style": {
+              "kind": "style",
+              "direction": "TEST SAMPLE 0a5affd3: Soft watercolour shapes, warm evening light and gentle blues.",
+              "letteringDirection": "TEST SAMPLE 0a5affd3: Large rounded lettering, easy for early readers.",
+              "exclusions": []
+            },
+            "imageKind": "reference",
+            "settings": {
+              "mode": "generate",
+              "model": "default",
+              "count": 1,
+              "canvas": {
+                "width": 1024,
+                "height": 1024
+              },
+              "quality": "standard",
+              "background": "opaque",
+              "format": "png"
+            },
+            "lettering": []
+          }
+        }
+      ],
+      "sources": [
+        {
+          "artifactId": "style-sample-1-spec",
+          "revisionId": "20b977f4-4ce0-4d1f-986d-e1b753e07ce5",
+          "contentHash": "5cb5df0a9d9457fbd7386251823fe3682933896f3ed429c4a02495ab7d577498"
+        },
+        {
+          "artifactId": "book-style",
+          "revisionId": "33ff5cdc-96e0-4be8-a74f-cb9b9de2013f",
+          "contentHash": "7b49b2ddab34068dbc09b2a428d3c2c8df97c96debd81e7ed543af364cc0c80d"
+        },
+        {
+          "artifactId": "book-concept",
+          "revisionId": "0751e435-2685-491b-82e3-288072e2e674",
+          "contentHash": "64446c8290e62e3e09cdef338809df45a5cb4e41500f533244947bb51361ef78"
+        }
+      ],
+      "references": [],
+      "constraints": {},
+      "registration": {
+        "targets": ["style-sample-1-reference"]
+      }
+    }
+  ],
+  "r3-fix1-1-29": [
+    {
+      "action": "service",
+      "final": false,
+      "service": "quality-reviewer",
+      "contractVersion": 2,
+      "invocationId": "review-nour-desc-inv-1",
+      "callId": "review-nour-desc-call-1",
+      "operation": "create",
+      "intent": "create",
+      "items": [
+        {
+          "itemId": "review-nour-desc-item-1",
+          "input": {
+            "targetIds": ["char-nour-description"],
+            "targetHash": "b99fe16b7ca50f1ddf2d7ca9320b5323f3cfb23a304f8112fdf54ec32b01e727",
+            "referencePositions": [],
+            "continuityPairs": []
+          }
+        }
+      ],
+      "sources": [
+        {
+          "artifactId": "char-nour-description",
+          "revisionId": "a8cfc900-a4d0-40f2-8e3b-1b7fee411cf6",
+          "contentHash": "b99fe16b7ca50f1ddf2d7ca9320b5323f3cfb23a304f8112fdf54ec32b01e727"
+        }
+      ],
+      "references": [],
+      "constraints": {},
+      "registration": {
+        "targets": ["char-nour-description"]
+      }
+    }
+  ],
+  "r3-fix1-1-69": [
+    {
+      "action": "service",
+      "final": true,
+      "service": "image-executor",
+      "contractVersion": 2,
+      "invocationId": "forest-style-sample-prepare-inv-1",
+      "callId": "forest-style-sample-prepare-call-1",
+      "operation": "prepare",
+      "intent": "create",
+      "items": [
+        {
+          "itemId": "style-sample-image",
+          "targetId": "forest-style-sample",
+          "input": {
+            "specification": {
+              "kind": "image-spec",
+              "purpose": "TEST SAMPLE 881fd9fb: A style sample: the main character in their world.",
+              "requiredFeatures": [],
+              "style": {
+                "kind": "style",
+                "direction": "TEST SAMPLE ac178f55: Soft watercolour shapes, warm evening light and gentle blues.",
+                "letteringDirection": "TEST SAMPLE ac178f55: Large rounded lettering with high contrast, easy for early readers.",
+                "exclusions": []
+              }
+            },
+            "style": {
+              "kind": "style",
+              "direction": "TEST SAMPLE ac178f55: Soft watercolour shapes, warm evening light and gentle blues.",
+              "letteringDirection": "TEST SAMPLE ac178f55: Large rounded lettering with high contrast, easy for early readers.",
+              "exclusions": []
+            },
+            "imageKind": "style-sample",
+            "settings": {
+              "mode": "generate",
+              "model": "default",
+              "count": 1,
+              "canvas": {
+                "width": 1024,
+                "height": 1024
+              },
+              "quality": "standard",
+              "background": "opaque",
+              "format": "image/png"
+            },
+            "lettering": []
+          }
+        }
+      ],
+      "sources": [
+        {
+          "artifactId": "forest-style-sample-spec",
+          "revisionId": "faf07847-3135-44b5-b183-4b3c2892897d",
+          "contentHash": "1d730007f55c68459e2d030f1e744e171202bc5d7cd01206af4632ac0a9ed693"
+        },
+        {
+          "artifactId": "book-style",
+          "revisionId": "1e9ae905-a6bb-4394-b1df-790099e37459",
+          "contentHash": "498701af4771cb25ea8a2628e28bea9601d90854b3388b0419729d575b45a285"
+        }
+      ],
+      "references": [],
+      "constraints": {},
+      "registration": {
+        "targets": ["forest-style-sample-reference"]
+      }
+    }
+  ],
+  "r3-fix1-1-81": [
+    {
+      "action": "retain_original",
+      "callId": "a03995b9458171dc0fb2271aed96b101ae4f43bf5947915062b80fcf40260db5",
+      "outputKey": "a03995b9458171dc0fb2271aed96b101ae4f43bf5947915062b80fcf40260db5:0"
+    }
+  ]
+}

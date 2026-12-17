@@ -2130,6 +2130,48 @@ test("booklet exchange", async (t) => {
         assert.equal(await fenceNow(), fence);
         assert.deepEqual((await production()).checkpoint, before);
         assert.equal(await current(), small);
+        // P1a: a review that cites only the artifactId reviews the revision saved
+        // earlier in the same decision (r2-after-1's save-then-cite).
+        const cited = await exchange({
+          fence,
+          decision: {
+            reason: "Save the chapter, then review it.",
+            actions: [
+              {
+                action: "save_revision",
+                artifactId: "story",
+                content: { callId: "call-big" },
+              },
+              {
+                action: "service",
+                final: false,
+                callId: "review-saved-big",
+                service: "quality-reviewer",
+                items: [{ input: { targetIds: ["story"] } }],
+              },
+            ],
+          },
+        });
+        assert.equal(cited.refusal, null, brief(cited));
+        assert.equal(cited.next, "child:quality-reviewer", brief(cited));
+        const saved = await current();
+        assert.notEqual(saved, small);
+        const review = JSON.parse(cited.request);
+        assert.equal(review.operation, "text");
+        assert.deepEqual(
+          review.sources.map((s: any) => s.revisionId),
+          [saved],
+        );
+        await observe(
+          "child-quality-reviewer",
+          "review-saved-big-execution",
+          verdict(cited.request, "inconclusive"),
+        );
+        const reviewed = await exchange({
+          fence: cited.fence,
+          childResult: { callId: "review-saved-big" },
+        });
+        assert.equal(reviewed.next, "decide", brief(reviewed));
         // Later subtests start from the work they found.
         await works.deleteMany({
           productionId: "production",

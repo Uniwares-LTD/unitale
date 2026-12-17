@@ -32,6 +32,13 @@ const readCaches = new WeakMap<
   Map<string, { bytes: Buffer; expiresAt: number }>
 >();
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
+/** The openings of the store's refusals of a picture itself (frames, size or format). */
+export const pictureRefusals = [
+  "Use a complete single-frame",
+  "Keep the exact prepared",
+  "Request a supported picture",
+] as const;
+
 export type BookletAsset = {
   _id: string;
   documentVersion: 1;

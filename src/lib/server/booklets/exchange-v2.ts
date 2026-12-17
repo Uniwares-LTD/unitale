@@ -19,7 +19,7 @@ import {
 } from "./session-db";
 import { FillRefusal, fillAction, type FillStore } from "./fills-v2";
 import { readBookletDocumentV2 } from "./read-v2";
-import { bookletMedia } from "./media";
+import { bookletMedia, pictureRefusals } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
@@ -2474,9 +2474,7 @@ export function bookletExchangeToolV2(deps: {
         if (
           error instanceof AppError &&
           error.code === "BOOKLET_CONFLICT" &&
-          /^(Use a complete single-frame|Keep the exact prepared|Request a supported picture)/.test(
-            error.message,
-          )
+          pictureRefusals.some((opening) => error.message.startsWith(opening))
         )
           failure = refusalReason(error, {});
       });
