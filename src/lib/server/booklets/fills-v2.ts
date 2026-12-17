@@ -693,14 +693,17 @@ class Filler {
     for (const item of args.items as Obj[])
       if (isObj(item)) item.input = isObj(item.input) ? item.input : {};
     const items = args.items as Obj[];
+    // A whole-book window names its pages only (the prompt's whole_book example).
     const targetsOf = (item: Obj): string[] =>
       Array.isArray(item.input.targetIds)
         ? item.input.targetIds
-        : Array.isArray(registration.targets)
-          ? registration.targets
-          : typeof item.targetId === "string"
-            ? [item.targetId]
-            : [];
+        : Array.isArray(item.input.pageIds)
+          ? item.input.pageIds
+          : Array.isArray(registration.targets)
+            ? registration.targets
+            : typeof item.targetId === "string"
+              ? [item.targetId]
+              : [];
     for (const item of items) item.input.targetIds = targetsOf(item);
     const all = [
       ...new Set(items.flatMap((item) => item.input.targetIds as string[])),
@@ -1083,7 +1086,7 @@ class Filler {
   /** An acceptance names the revision its passing review names. */
   async acceptance(args: Obj): Promise<Obj> {
     const review = this.store.facts?.acceptanceReview;
-    if (!isObj(review)) return args;
+    if (!isObj(review)) return this.manifestAcceptance(args);
     const named = typeof args.artifactId === "string" ? args.artifactId : null;
     if (
       named &&
@@ -1100,6 +1103,34 @@ class Filler {
       args.contentHash = review.contentHash;
       args.targetIds ??= review.targetIds;
       args.assetIds ??= review.assetIds;
+    }
+    return args;
+  }
+
+  /**
+   * The book manifest is accepted on its whole-book review, not an acceptanceReview: the
+   * Manager names the manifest artifact and the app takes the revision and hash the
+   * review covers, the manifest's own artifact as target and its page originals.
+   */
+  private async manifestAcceptance(args: Obj): Promise<Obj> {
+    const review = this.store.facts?.manifestReview;
+    const manifest = isObj(review)
+      ? [...this.artifacts.values()].find(
+          ({ artifact }) =>
+            artifact.kind === "book-manifest" &&
+            artifact.currentRevisionId === review.manifestRevisionId &&
+            (args.artifactId === undefined || args.artifactId === artifact.id),
+        )
+      : undefined;
+    if (!isObj(review) || !manifest) return args;
+    await this.load([review.manifestRevisionId]);
+    const row = this.revision(review.manifestRevisionId);
+    delete args.artifactId;
+    args.revisionId ??= review.manifestRevisionId;
+    if (args.revisionId === review.manifestRevisionId) {
+      args.contentHash = review.manifestHash;
+      args.targetIds ??= [manifest.artifact.id];
+      args.assetIds ??= row.assets.map((asset) => asset.assetId);
     }
     return args;
   }

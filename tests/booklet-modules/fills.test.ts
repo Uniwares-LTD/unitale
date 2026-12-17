@@ -1116,6 +1116,120 @@ test("a picture's correction review compares both originals, the baseline's firs
   }
 });
 
+test("a whole-book review names its pages only: pageIds become its targets (#64 P6)", async () => {
+  const picture = {
+    kind: "page-image",
+    asset: { assetId: "asset-page-1", sha256: "b".repeat(64) },
+  };
+  const manifest = {
+    kind: "book-manifest",
+    pages: [{ pageId: "page-1", assetId: "asset-page-1" }],
+    continuityPairs: [],
+  };
+  rows.push(
+    revision("rev-page-image", "page-1-image", "page-1", picture, [
+      picture.asset,
+    ]),
+    revision("rev-manifest", "book-manifest", "book", manifest),
+  );
+  const pageImage = production.subjects[3].artifacts[1];
+  pageImage.currentRevisionId = "rev-page-image";
+  const withManifest = {
+    ...production,
+    subjects: production.subjects.map((subject) =>
+      subject.id === "book"
+        ? {
+            ...subject,
+            artifacts: [
+              ...subject.artifacts,
+              artifact("book-manifest", "book-manifest", "rev-manifest"),
+            ],
+          }
+        : subject,
+    ),
+  };
+  try {
+    const filled = await fillAction(
+      "service",
+      {
+        service: "quality-reviewer",
+        callId: "review-book",
+        operation: "whole_book",
+        final: false,
+        items: [{ input: { pageIds: ["page-1"] } }],
+      },
+      { ...store(), production: withManifest },
+    );
+    assert.deepEqual(filled.items[0].input.targetIds, ["page-1"]);
+    assert.deepEqual(filled.registration.targets, ["page-1"]);
+    assert.deepEqual(
+      filled.sources.map((s: any) => s.artifactId),
+      ["book-manifest", "page-1-image"],
+    );
+    assert.deepEqual(filled.items[0].input.referencePositions, [0]);
+  } finally {
+    rows.pop();
+    rows.pop();
+    pageImage.currentRevisionId = null;
+  }
+});
+
+test("the manifest is accepted by naming its artifact: the app takes the revision, hash and originals its whole-book review covers (#64 P6)", async () => {
+  const picture = {
+    kind: "page-image",
+    asset: { assetId: "asset-page-1", sha256: "b".repeat(64) },
+  };
+  const manifest = revision(
+    "rev-manifest",
+    "book-manifest",
+    "book",
+    {
+      kind: "book-manifest",
+      pages: [{ pageId: "page-1", assetId: "asset-page-1" }],
+      continuityPairs: [],
+    },
+    [picture.asset],
+  );
+  rows.push(manifest);
+  const withManifest = {
+    ...production,
+    subjects: production.subjects.map((subject) =>
+      subject.id === "book"
+        ? {
+            ...subject,
+            artifacts: [
+              ...subject.artifacts,
+              artifact("book-manifest", "book-manifest", "rev-manifest"),
+            ],
+          }
+        : subject,
+    ),
+  };
+  try {
+    const filled = await fillAction(
+      "record_acceptance",
+      { artifactId: "book-manifest" },
+      {
+        ...store([], {
+          manifestReview: {
+            manifestRevisionId: "rev-manifest",
+            manifestHash: manifest.contentHash,
+          },
+        }),
+        production: withManifest,
+      },
+    );
+    assert.deepEqual(filled, {
+      revisionId: "rev-manifest",
+      contentHash: manifest.contentHash,
+      targetIds: ["book-manifest"],
+      assetIds: ["asset-page-1"],
+    });
+  } finally {
+    rows.pop();
+  }
+});
+
 test("a service writing an artifact index lacks gets the app's index just before it", () => {
   const subjects = [
     {
