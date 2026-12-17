@@ -149,11 +149,12 @@ test("the request checks run the app's fills and guard on an answer, by class, a
   const concept = { action: "service", final: true, service: "story-planner", callId: "call-concept", operation: "concept",
     items: [{ targetId: "book-subject" }], sources: [] };
   // Indexing in the same decision counts: the concept is then a known target.
-  assert.deepEqual(await checkRequests(c.parsed, [index, concept]), { refusals: [], unchecked: [] });
+  const clean = await checkRequests(c.parsed, [index, concept]);
+  assert.deepEqual([clean.refusals, clean.unchecked], [[], []]);
   const refused = async (actions: any[]) => (await checkRequests(c.parsed, actions)).refusals.map((r) => [r.index, r.from, r.class]);
-  assert.deepEqual(await refused([concept]), [[0, "fill", "state"]]);
+  assert.deepEqual(await refused([concept]), [[0, "fill", "4 minted ID"]]);
   assert.deepEqual(await refused([index, { ...concept, operation: "outlines" }]), [[1, "fill", "3 known set"]]);
-  assert.deepEqual(await refused([index, { ...concept, sources: ["ghost"] }]), [[1, "fill", "1 identity"]]);
+  assert.deepEqual(await refused([index, { ...concept, sources: ["ghost"] }]), [[1, "fill", "4 minted ID"]]);
   // The guard's own checks: an index of what is already indexed.
   assert.deepEqual(await refused([{ ...index, artifacts: [{ subjectId: "book-subject", artifactId: "story", kind: "manuscript" }] }]),
     [[0, "guard", "state"]]);
@@ -161,4 +162,37 @@ test("the request checks run the app's fills and guard on an answer, by class, a
   const saved = await checkRequests(c.parsed, [index, { action: "save_revision", artifactId: "concept", content: { callId: "x" } },
     { ...concept, callId: "call-outline", operation: "outline", sources: ["concept"] }]);
   assert.deepEqual(saved.unchecked.map((u) => [u.index, u.action]), [[2, "service"]]);
+});
+
+test("answers written from the 0.5.0 prompt's templates pass the label and the app's checks, hashes and revisions left to the app", async () => {
+  const { judge, toManagerView } = await requests;
+  const story = recorded().find((x) => x.id.endsWith("fail-a-retryable-fa#2"))!;
+  const label = { acceptable: [["request_human:approval"], ["service:quality-reviewer"], ["record_acceptance"], ["service:manuscript.write"], ["save_revision+", "service:quality-reviewer"]] };
+  const of = (list: unknown[]) => ({ actions_json: JSON.stringify(list) });
+  const judged = async (list: unknown[], context = story) => judge(of(list), { ...context, ...label }, validTurn);
+  const clean = (r: any) => [r.acceptable, r.refusal, r.appRefusals.map((f: any) => f.message)];
+  // An approval of the saved story, targeted by its artifact ID: no revision or hash typed.
+  const approval = { action: "request_human", question: "Approve the story?", targets: [],
+    turn: { version: 1, parts: [{ type: "approval", target: "story", subject: "the story" }] } };
+  assert.deepEqual(clean(await judged([approval])), [true, null, []]);
+  // A text review: what is reviewed, and what it was made from, by artifact ID.
+  const review = { action: "service", final: false, service: "quality-reviewer", callId: "review-story-2", operation: "text",
+    items: [{ input: { targetIds: ["story"] } }], sources: [] };
+  assert.deepEqual(clean(await judged([review])), [true, null, []]);
+  // The same without the operation: the app chooses the mode from what is reviewed.
+  assert.deepEqual(clean(await judged([{ ...review, operation: undefined }])), [true, null, []]);
+  // Saving a proposal and citing the saved artifact in the same decision is reported, not refused.
+  const save = { action: "save_revision", artifactId: "story", content: { callId: "walk-write" } };
+  const both = await judged([save, review]);
+  assert.deepEqual([both.appRefusals.length, both.unchecked], [0, 1]);
+  // An acceptance names no revision: the app takes it from the passing review.
+  const source = JSON.parse(story.context).sources.find((s: any) => s.artifactId === "story");
+  const accepting = JSON.parse(story.context);
+  accepting.acceptanceReview = { revisionId: source.revisionId, contentHash: source.contentHash, reviewedRevisionId: source.revisionId,
+    assessmentId: "assessment-1", targetIds: ["story"], assetIds: [], mode: "text", disposition: "pass", complete: true,
+    policyBinding: accepting.policyBinding, reviewerBinding: accepting.reviewerBinding };
+  const withReview = { ...story, context: JSON.stringify(accepting) };
+  assert.deepEqual((await judged([{ action: "record_acceptance" }], withReview)).appRefusals, []);
+  // What the Manager is shown for it holds no hash.
+  assert.doesNotMatch(JSON.stringify(toManagerView(accepting).acceptanceReview), /contentHash/);
 });

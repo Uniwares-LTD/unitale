@@ -3698,7 +3698,7 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
     "Answers never rewrite the stored brief",
     // Citing by artifact ID, and the context's shape (P1a, P1b).
     "Cite an artifact by its ID",
-    "save, then cite it in the same decision",
+    "The app uses the artifact's current revision.",
     "contents[artifactId] = {kind,bytes,excerpt}",
     "indexOmitted",
     "sourcesOmitted",
@@ -3733,7 +3733,7 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
   // Gone with the separate turns and the fills: reads, hashes, fences, request_json and the old marker.
   assert.doesNotMatch(
     prompt,
-    /read_document|begin_work|record_assessment \{|request_json|,fence\}|integration-handoff|executionLocator|contentHash|Not stated yet|context\.sources tuples|correctionRootId/,
+    /read_document|begin_work|record_assessment \{|request_json|,fence\}|integration-handoff|executionLocator|contentHash|Not stated yet|context\.sources tuples|correctionRootId|save, then cite/,
   );
   // Every decision pays for this text; 0.4.0's was 17368 characters. The tables and one template
   // per action shape make 0.5.0's larger, and this is its deliberate cap.

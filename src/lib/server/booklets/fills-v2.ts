@@ -401,6 +401,24 @@ class Filler {
         );
       registration.targets = targets;
     }
+    // A correction's task identity: the Manager names the findings, the app derives the rest
+    // (the same fingerprint as the repository's correctionRoot, which checks it at registration).
+    if (isObj(registration.correction)) {
+      const production = this.store.production;
+      registration.correction = {
+        ...registration.correction,
+        family:
+          registration.correction.family ??
+          (service === "image-executor" ? "image" : "llm"),
+        rootId: fingerprint([
+          production._id,
+          service,
+          operation,
+          [...(registration.targets as string[])].sort(),
+          production.revisionChargeId ?? "platform",
+        ]),
+      };
+    }
     // Constraints: the purchase wins; a maximum takes the smaller value.
     const pack = this.store.production.creativeConfigSnapshot ?? {};
     const direction = this.store.production.brief?.language?.direction;

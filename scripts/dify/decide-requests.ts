@@ -10,6 +10,7 @@
 // content here), and the stored payloads the corpus does not record (a work's full result,
 // older revisions). A refusal is counted only when the app would refuse the action as the
 // context stands plus the decision's own indexing.
+import { score } from "./decide-scoring.mjs";
 import {
   FillRefusal,
   fillAction,
@@ -104,6 +105,8 @@ function storeOf(context: Obj, written: { subjects: Obj[] }): FillStore {
   const latest = isObj(context.latest) ? context.latest : null;
   return {
     production: {
+      _id: context.productionId,
+      revisionChargeId: undefined,
       brief: context.production?.brief,
       creativeConfigSnapshot: context.production?.creativeConfig,
       subjects: written.subjects,
@@ -144,27 +147,44 @@ function storeOf(context: Obj, written: { subjects: Obj[] }): FillStore {
   };
 }
 
-/** The classes of the audit (model-values.md) a refusal message belongs to; a heuristic on its words. */
+/**
+ * The audit's class (model-values.md) of a refusal, from the app's own message: the first
+ * clause of every refusal says what to do, so it also says which value was wrong. Identities
+ * the Manager should not have typed (1) and copied content (2) are the classes the plan wants
+ * gone; a choice from a known set (3), a minted ID (4) and the state already reached are the
+ * Manager's own. Anything else is the request's shape.
+ */
 export function refusalClass(message: string) {
   if (
-    /revisionId|contentHash|callId|itemId|assetId|identity|position|hash|Index "|Save "|is not in the index|no saved revision/i.test(
+    /^(Omit revisionId|Cite the corrected revision's baseline|Use confirmed finding IDs|Save "[^"]*" again|Check content\.callId|Match the proposal reference)|identity mismatch|does not match its stored|revisionId|contentHash|targetHash|requestHash/i.test(
       message,
     )
   )
     return "1 identity";
   if (
-    /specification|style|baseline|before|after|quote|copy|content/i.test(
+    /^(Copy |Keep the original confirmed finding|Prepare requires exact selected|Cite exact before and after)|specification and style/i.test(
       message,
     )
   )
     return "2 copied content";
   if (
-    /operation|pageRole|page role|kind|one of|choices|role|speaker|service/i.test(
+    /^(Use an operation|Use a supported operation|Set the review operation|Use page subject IDs|Review 1 to 4 manifest pages|Name a specialist in service|Use an allowed action)|pageRole|page role/i.test(
       message,
     )
   )
     return "3 known set";
-  if (/subject|artifact|already|index/i.test(message)) return "state";
+  if (
+    /^(Index "[^"]*" first|Save "[^"]*" before citing|Index the proposal's own|Index the artifact|Give each item its own itemId)/.test(
+      message,
+    )
+  )
+    return "4 minted ID";
+  if (
+    /already indexed|^Review the revision before accepting|^Choose the next step/.test(
+      message,
+    )
+  )
+    return "state";
   return "shape";
 }
 
@@ -178,6 +198,8 @@ export type Finding = {
 export type Checked = {
   refusals: Finding[];
   unchecked: { index: number; action: string; why: string }[];
+  /** Each action's arguments after the app's fills, by position, where the fill succeeded. */
+  filled: Record<number, Obj>;
 };
 
 /**
@@ -191,7 +213,7 @@ export async function checkRequests(
   const context = structuredClone(recorded);
   const written = { subjects: structuredClone(context.index ?? []) as Obj[] };
   const store = storeOf(context, written);
-  const result: Checked = { refusals: [], unchecked: [] };
+  const result: Checked = { refusals: [], unchecked: [], filled: {} };
   // Artifacts a previous action of this decision saved: their stored content is not known here.
   const saved = new Set<string>();
   const options = {
@@ -228,6 +250,7 @@ export async function checkRequests(
         production: { ...store.production, subjects: written.subjects },
       });
       if (name === "service") childArgs.service = guardAction;
+      result.filled[index] = childArgs;
     } catch (error) {
       if (!(error instanceof FillRefusal)) throw error;
       // The stored payloads the corpus does not hold.
@@ -371,4 +394,51 @@ export function audienceCases(corpus: Obj[]): Obj[] {
       answered.acceptable,
     ),
   ];
+}
+
+/**
+ * The label's score plus the app's request checks: what it would refuse, by class, and how many
+ * actions the checks could not see. A question's turn is judged as the app judges it, after the
+ * fills have added each target's revision and hash, so an answer that cites artifact IDs is not
+ * called invalid for lacking them. `validTurn` is the page's turn contract.
+ */
+export async function judge(
+  answer: { actions_json?: unknown },
+  c: Obj,
+  validTurn: (turn: unknown) => boolean,
+): Promise<Obj> {
+  const text = String(answer.actions_json ?? "");
+  let list: any;
+  try {
+    list = JSON.parse(text);
+  } catch {
+    return score({ actions_json: text }, c, validTurn);
+  }
+  const wellFormed =
+    Array.isArray(list) &&
+    list.length <= 8 &&
+    list.every((a) => isObj(a) && typeof a.action === "string");
+  let checked: Checked = { refusals: [], unchecked: [], filled: {} };
+  let checkerError: string | undefined;
+  if (wellFormed) {
+    try {
+      checked = await checkRequests(JSON.parse(c.context), list);
+    } catch (error) {
+      checkerError = String((error as Error)?.message ?? error).slice(0, 200);
+    }
+  }
+  const asked = wellFormed
+    ? list.map((a: Obj, i: number) =>
+        a.action === "request_human" && checked.filled[i]?.turn
+          ? { ...a, turn: checked.filled[i].turn }
+          : a,
+      )
+    : list;
+  const scored = score({ actions_json: JSON.stringify(asked) }, c, validTurn);
+  return {
+    ...scored,
+    appRefusals: checked.refusals,
+    unchecked: checked.unchecked.length,
+    ...(checkerError ? { checkerError } : {}),
+  };
 }

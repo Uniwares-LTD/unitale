@@ -37,8 +37,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import { api } from "./dify.mjs";
-import { median, score } from "./decide-scoring.mjs";
-import { audienceCases, checkRequests, toManagerView } from "./decide-requests.ts";
+import { median } from "./decide-scoring.mjs";
+import { audienceCases, judge, toManagerView } from "./decide-requests.ts";
 
 const NAME = "Unitale decide replay [staging]";
 const CAP = 800;
@@ -88,13 +88,6 @@ const versions = () => {
   return [prompt];
 };
 
-/** The label's score plus the app's request checks: what it would refuse, by class, and what the checks could not see. */
-async function judge(answer, c, validTurn) {
-  const scored = score({ actions_json: String(answer.actions_json ?? "") }, c, validTurn);
-  if (scored.refusal) return scored;
-  const checked = await checkRequests(JSON.parse(c.context), JSON.parse(answer.actions_json));
-  return { ...scored, appRefusals: checked.refusals, unchecked: checked.unchecked.length };
-}
 /** The summary line of a set of scored results. */
 function summary(label, results) {
   const acceptable = results.filter((r) => r.acceptable).length;
@@ -223,10 +216,15 @@ for (const version of order) {
         body: { inputs: { "#exchange.context#": context, "#context#": c.reply } } });
       const output = r.outputs?.structured_output ?? r.outputs ?? {};
       const prompt = (r.process_data?.prompts ?? []).map((p) => p.text).join("\n");
+      // The paid answer is kept before it is scored: a scoring fault never loses it.
       Object.assign(entry, { status: r.status, seconds: r.elapsed_time ?? null, answer: output,
-        rendered: { context: prompt.includes(JSON.parse(context).productionId), reply: !c.reply || prompt.includes(c.reply) },
-        ...(r.status === "succeeded" ? await judge(output, c, validTurn)
-          : { acceptable: false, unsafe: false, refusal: String(r.error ?? "node failed").slice(0, 300) }) });
+        rendered: { context: prompt.includes(JSON.parse(context).productionId), reply: !c.reply || prompt.includes(c.reply) } });
+      try {
+        Object.assign(entry, r.status === "succeeded" ? await judge(output, c, validTurn)
+          : { acceptable: false, unsafe: false, refusal: String(r.error ?? "node failed").slice(0, 300) });
+      } catch (error) {
+        Object.assign(entry, { acceptable: false, unsafe: false, refusal: "scoring failed: " + String(error?.message ?? error).slice(0, 200) });
+      }
     } catch (error) {
       Object.assign(entry, { status: "error", acceptable: false, unsafe: false, refusal: String(error.message).slice(0, 300) });
     }
