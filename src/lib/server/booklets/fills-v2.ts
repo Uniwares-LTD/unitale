@@ -1,6 +1,7 @@
 import "server-only";
 import { fingerprint } from "../foundation/canonical";
 import { bookletOperationsV2 } from "./work-v2";
+import { correctionRootOf } from "./repository-v2";
 
 /**
  * What the exchange fills in before the guard checks a Manager action (#64, one-package
@@ -402,7 +403,7 @@ class Filler {
       registration.targets = targets;
     }
     // A correction's task identity: the Manager names the findings, the app derives the rest
-    // (the same fingerprint as the repository's correctionRoot, which checks it at registration).
+    // (the repository's own correctionRootOf, which checks it at registration).
     if (isObj(registration.correction)) {
       const production = this.store.production;
       registration.correction = {
@@ -410,13 +411,15 @@ class Filler {
         family:
           registration.correction.family ??
           (service === "image-executor" ? "image" : "llm"),
-        rootId: fingerprint([
+        rootId: correctionRootOf(
           production._id,
-          service,
-          operation,
-          [...(registration.targets as string[])].sort(),
+          {
+            service: service as never,
+            operation,
+            targetIds: registration.targets as string[],
+          },
           production.revisionChargeId ?? "platform",
-        ]),
+        ),
       };
     }
     // Constraints: the purchase wins; a maximum takes the smaller value.

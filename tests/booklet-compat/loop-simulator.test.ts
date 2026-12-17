@@ -87,17 +87,17 @@ test("package 0.5.0: a stub exchange walks every edge of the loop, and each iter
   const graph = parse(readFileSync("docs/features/booklet-generation/workflow-package/manager/workflow.yaml", "utf8")).workflow.graph;
   const services = ["story-planner", "manuscript", "art-director", "page-composer", "image-executor", "quality-reviewer"];
   // One scripted Run per path; each ends the loop through one terminal node.
-  // Every reply carries the creator's outcome and the booklet result; a non-terminal one carries step_budget's (item 7).
+  // A terminal reply carries the creator's outcome (view) and the booklet result (result); a non-terminal one an empty view (P1b).
   const view = (outcome: string, text: string) => JSON.stringify({ version: 1, outcome, text, cards: [], images: [], checkpoint: null, failure: null });
-  const budget = { view: view("partial", "Paused to stay within this run's step limit."), bookletResult: '{"status":"partial","reason":"action_bound_reached","code":"step_budget"}' };
+  const budget = { view: "", result: '{"status":"partial","reason":"action_bound_reached","code":"step_budget"}' };
   const reply = (next: string, extra: object = {}) => ({ next, model: "fast", version: 1, fence: 1, outcomes: [], refusal: null,
     context: "{}", request: '{"callId":"c"}', form: "Question?", waitForm: "Booklet retry wait x", reason: "", code: "",
-    carry: '{"fence":1}', ...budget, ...extra });
+    carry: '{"fence":1}', ...budget, ...(next === "pause" ? { view: view("partial", "Booklet paused."), result: '{"status":"partial","code":"paused"}' } : {}), ...extra });
   const runs: { replies: any[]; human?: ("continue" | "timeout")[]; fail?: string[]; outcome?: string; booklet?: string; code?: string }[] = [
     // A finish and a pause share the route's stop edge; the Run's outcome tells them apart.
-    { replies: [reply("decide"), reply("finish", { view: view("success", "Booklet completed."), bookletResult: '{"status":"complete"}' })],
+    { replies: [reply("decide"), reply("finish", { view: view("success", "Booklet completed."), result: '{"status":"complete"}' })],
       outcome: "success", booklet: "complete" },
-    { replies: [reply("decide-strong", { model: "strong" }), reply("pause", { view: view("partial", "Booklet paused: why."), bookletResult: '{"status":"partial","code":"paused"}' })],
+    { replies: [reply("decide-strong", { model: "strong" }), reply("pause", { view: view("partial", "Booklet paused: why."), result: '{"status":"partial","code":"paused"}' })],
       outcome: "partial", booklet: "partial" },
     { replies: [...services.map((s) => reply("child:" + s)), reply("pause")] },
     { replies: [reply("ask"), reply("ask", { model: "strong" }), reply("pause")], human: ["continue", "continue"] },

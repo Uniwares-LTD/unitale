@@ -102,7 +102,7 @@ the correction allowance plus 2 for discards (D15).
   read one prompt, and a test keeps them identical. Step order stays with the prompt (D22).
 - **Graph.** The `contextContract` parameter is gone, and so is `finish`: the exchange's
   reply carries the creator-facing outcome (`view`) and the booklet result
-  (`bookletResult`), the loop keeps the last terminal reply's, and `end` returns them.
+  (`result`, set only on pause and finish), the loop keeps the last terminal reply's, and `end` returns them.
   `uncertain` and `specialist-failed` keep their own constants (what revision 29's `finish`
   returned for them), and a Run that runs out of steps returns the step_budget outcome. The
   loop simulator's tests walk every edge with these replies.

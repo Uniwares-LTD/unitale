@@ -3603,7 +3603,7 @@ test("package 0.5.0's loop: one exchange per iteration, a branch per next, and a
   assert.deepEqual(items("stop"), [
     ["done", "constant", true],
     ["view", "variable", ["exchange", "view"]],
-    ["result", "variable", ["exchange", "bookletResult"]],
+    ["result", "variable", ["exchange", "result"]],
   ]);
   for (const [id, old] of [
     ["uncertain", "uncertain"],
@@ -3738,4 +3738,19 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
   // Every decision pays for this text; 0.4.0's was 17368 characters. The tables and one template
   // per action shape make 0.5.0's larger, and this is its deliberate cap.
   assert.ok(prompt.length <= 19500, prompt.length + " characters");
+});
+
+test("manifest.json's sha256 and bytes are those of each workflow file", () => {
+  const manifest = JSON.parse(
+    readFileSync(resolve(root, "manifest.json"), "utf8"),
+  );
+  for (const workflow of manifest.workflows) {
+    const bytes = readFileSync(resolve(root, workflow.path));
+    assert.equal(
+      createHash("sha256").update(bytes).digest("hex"),
+      workflow.sha256,
+      workflow.path,
+    );
+    assert.equal(bytes.length, workflow.bytes, workflow.path);
+  }
 });
