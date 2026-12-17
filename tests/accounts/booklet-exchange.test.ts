@@ -484,7 +484,9 @@ test("booklet exchange", async (t) => {
         assert.equal(reply.fence, 1);
         const context = JSON.parse(reply.context);
         assert.equal(context.productionId, "production");
-        assert.equal(context.fence, 1);
+        // The fence travels in the carry; the Manager never sends it.
+        assert.equal(context.fence, undefined);
+        assert.equal(JSON.parse(reply.carry).fence, 1);
         // A resend returns the stored reply and runs nothing again.
         const again = await exchange({});
         assert.equal(again.fence, 1);
@@ -2111,8 +2113,25 @@ test("booklet exchange", async (t) => {
             },
           ],
         };
-        // Without the save the reply fits from 23488 bytes, with it from 24960.
-        const bytes = 24192;
+        // The size the exchange predicts for a decision, read from its refusal under a
+        // tiny limit (nothing is committed then).
+        const predicted = async (actions: object[]) => {
+          const reply = (
+            await call(
+              "booklet_exchange_v2",
+              { fence, decision: { ...decision, actions } },
+              runToken,
+              mcpLimitsSchema.parse({ ...limits, toolResultBytes: 1024 }),
+            )
+          ).structuredContent;
+          assert.equal(reply.code, "reply_too_large", brief(reply));
+          return Number(/\((\d+) bytes\)/.exec(reply.reason)![1]);
+        };
+        const without = await predicted(decision.actions.slice(1));
+        const withSave = await predicted(decision.actions);
+        // The save's excerpt of the new chapter is counted before the save commits.
+        assert.ok(withSave > without + 512, `${without} ${withSave}`);
+        const bytes = Math.floor((without + withSave) / 2);
 
         const limit = mcpLimitsSchema.parse({
           ...limits,
@@ -4653,7 +4672,7 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
-      "context: excerpts, no saved result and the stored audience (#64 R4)",
+      "the Manager's context: excerpts, no hashes, a neutral audience and no saved result; trimmed to the cap in order (#64 P1b)",
       async () => {
         const story = (await production()).subjects
           .flatMap((subject: any) => subject.artifacts)
@@ -4675,72 +4694,47 @@ test("booklet exchange", async (t) => {
           { $set: { "brief.audience": "Not stated" } },
         );
         try {
-          const body = (fence: number) => ({
+          // Each look refuses a different acceptance: a repeat would pause instead.
+          const body = (fence: number, revisionId: string) => ({
             fence,
             decision: {
               reason: "Look at the context.",
               actions: [
                 {
                   action: "record_acceptance",
-                  revisionId: "missing-revision",
-                  contentHash: "0".repeat(64),
+                  revisionId,
                   targetIds: ["story"],
                   assetIds: [],
                 },
               ],
             },
           });
-          const fence = await fenceNow();
-          const old = await exchange(body(fence));
-          // The same exchange sent again (a resend re-reads the context).
-          const declare = async () => {
-            const result = await call(
-              "booklet_exchange_v2",
-              body(fence),
-              runToken,
-              limits,
-            );
-            assert.notEqual(result.isError, true, JSON.stringify(result));
-            const reply = result.structuredContent;
+          const look = async (revisionId: string) => {
+            const reply = await exchange(body(await fenceNow(), revisionId));
             assert.equal(reply.refusal?.action, "record_acceptance");
-            assert.equal(reply.next, old.next);
             return reply;
           };
-          // This fixture's facts alone are over 24 KiB, so the cap trims the excerpts to nothing
-          // and keeps every fact; the excerpt itself is checked with the cap raised.
-          const capped = await declare();
-          const cappedContext = JSON.parse(capped.context);
-          assert.deepEqual(cappedContext.contextTrimmed, [
-            "excerpts-cut",
-            "excerpts-dropped",
-          ]);
-          // Still over the cap with every step taken: the context says so.
-          assert.equal(cappedContext.contextOverCap, true);
-          assert.deepEqual(Object.keys(cappedContext.contents.story).sort(), [
-            "bytes",
-            "kind",
-            "revisionId",
-          ]);
-          const total = contextLimits.total;
-          contextLimits.total = 64 * 1024;
-          let reply: any;
-          try {
-            reply = await declare();
-          } finally {
-            contextLimits.total = total;
-          }
+          const reply = await look("missing-revision");
           const context = JSON.parse(reply.context);
           assert.equal(context.contextTrimmed, undefined);
+          assert.ok(Buffer.byteLength(reply.context) <= contextLimits.total);
           assert.equal(context.production.brief.audience, "Not stated");
+          // No hash, binding, fence or document handle; each revision once, in sources.
+          assert.doesNotMatch(
+            JSON.stringify({ ...context, latest: null }),
+            /"(contentHash|sha256|fence|policyBinding|reviewerBinding|suiteBinding|[a-zA-Z]*Document)"/,
+          );
+          assert.deepEqual(
+            context.sources.find((s: any) => s.artifactId === "story"),
+            { artifactId: "story", revisionId: row._id },
+          );
           const entry = context.contents.story;
           const text = JSON.stringify(padded);
           assert.deepEqual(Object.keys(entry).sort(), [
             "bytes",
             "excerpt",
             "kind",
-            "revisionId",
           ]);
-          assert.equal(entry.revisionId, row._id);
           assert.equal(entry.kind, row.kind);
           assert.equal(entry.bytes, Buffer.byteLength(text));
           assert.ok(Buffer.byteLength(entry.excerpt) <= 1024);
@@ -4748,16 +4742,39 @@ test("booklet exchange", async (t) => {
           assert.ok(text.startsWith(entry.excerpt));
           assert.ok(!entry.excerpt.includes("\ufffd"), "cut on a character");
           // Whatever work is latest: sent whole only while its proposal is unsaved.
-          assert.ok(context.latest, "a latest work");
-          const saved = Boolean(
-            await revisions.findOne({
-              productionId: "production",
-              "provenance.operationId": context.latest.callId,
-            }),
-          );
-          assert.equal(context.latest.saved === true, saved);
-          if (saved) assert.ok(!("result" in context.latest));
-          else assert.ok(context.latest.result);
+          if (context.latest) {
+            const current = (await production()).subjects
+              .flatMap((subject: any) => subject.artifacts)
+              .map((artifact: any) => artifact.currentRevisionId);
+            const saved = Boolean(
+              await revisions.findOne({
+                _id: { $in: current },
+                "provenance.operationId": context.latest.callId,
+              }),
+            );
+            assert.equal(context.latest.saved === true, saved);
+            if (saved) assert.ok(!("result" in context.latest));
+          }
+          // Over the cap, the excerpts are cut, then dropped; facts are never trimmed.
+          const total = contextLimits.total;
+          contextLimits.total = 2 * 1024;
+          let capped: any;
+          try {
+            capped = JSON.parse((await look("missing-revision-2")).context);
+          } finally {
+            contextLimits.total = total;
+          }
+          assert.deepEqual(capped.contextTrimmed.slice(0, 2), [
+            "excerpts-cut",
+            "excerpts-dropped",
+          ]);
+          assert.equal(capped.contextOverCap, true);
+          assert.deepEqual(Object.keys(capped.contents.story).sort(), [
+            "bytes",
+            "kind",
+          ]);
+          for (const fact of ["usage", "state", "index", "work", "sources"])
+            assert.deepEqual(capped[fact], context[fact], fact);
         } finally {
           await revisions.replaceOne({ _id: row._id }, row);
           await productions.updateOne(

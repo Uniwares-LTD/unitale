@@ -1,6 +1,7 @@
 import "server-only";
 import { fingerprint } from "../foundation/canonical";
 import { bookletOperationsV2 } from "./work-v2";
+import { correctionRootOf } from "./repository-v2";
 
 /**
  * What the exchange fills in before the guard checks a Manager action (#64, one-package
@@ -34,6 +35,7 @@ export type FillWork = {
   status: string;
   targetIds: string[];
   sources: { artifactId: string; revisionId: string; contentHash: string }[];
+  evidenceIds?: string[];
   resultPayload?: unknown;
 };
 /** The stored records the fills read; the exchange binds them to its transaction. */
@@ -49,6 +51,10 @@ export type FillStore = {
   work(callId: string): Promise<FillWork | null>;
   /** Confirmed findings with these IDs, from this production's assessments. */
   findings(ids: string[]): Promise<Obj[]>;
+  /** The owner the production's records are keyed by. */
+  ownerId: string;
+  /** A ready original picture of this production by its asset ID. */
+  asset(assetId: string): Promise<{ assetId: string; sha256: string } | null>;
 };
 
 export const defaultImageModel = "gpt-image-2.5-sunburst";
@@ -410,6 +416,26 @@ class Filler {
             .join(", ")}).`,
         );
       registration.targets = targets;
+    }
+    // A correction's task identity: the Manager names the findings, the app derives the rest
+    // (the repository's own correctionRootOf, which checks it at registration).
+    if (isObj(registration.correction)) {
+      const production = this.store.production;
+      registration.correction = {
+        ...registration.correction,
+        family:
+          registration.correction.family ??
+          (service === "image-executor" ? "image" : "llm"),
+        rootId: correctionRootOf(
+          production._id,
+          {
+            service: service as never,
+            operation,
+            targetIds: registration.targets as string[],
+          },
+          production.revisionChargeId ?? "platform",
+        ),
+      };
     }
     // Constraints: the purchase wins; a maximum takes the smaller value.
     const pack = this.store.production.creativeConfigSnapshot ?? {};
@@ -912,6 +938,28 @@ class Filler {
         for (const option of part.options)
           if (isObj(option) && option.target !== undefined) withAsset(option);
     }
+    // A part that shows a stored text takes it from its target, never from the Manager's
+    // copy (P1b): a character or place from its description, a synopsis from the concept.
+    const text = (value: unknown, max: number) =>
+      typeof value === "string" && value.trim()
+        ? value.trim().slice(0, max)
+        : null;
+    for (const part of parts) {
+      if (!isObj(part) || !isObj(part.target)) continue;
+      const content = this.read.get(part.target.revisionId)?.content;
+      if (!isObj(content)) continue;
+      if (
+        (part.type === "character" || part.type === "location") &&
+        content.kind === "description"
+      ) {
+        part.name = text(content.name, 160) ?? part.name;
+        part.description = text(content.description, 2000) ?? part.description;
+      }
+      if (part.type === "synopsis" && content.kind === "concept") {
+        part.title = text(content.title, 160) ?? part.title;
+        part.body = text(content.premise, 6000) ?? part.body;
+      }
+    }
     args.targets = tuples;
     return args;
   }
@@ -981,8 +1029,19 @@ class Filler {
     return args;
   }
 
-  /** A saved original's mutation key is derived from what it saves. */
+  /** A saved original's mutation key is derived from what it saves; a manifest cites its pages' pictures. */
   async save(args: Obj): Promise<Obj> {
+    if (isObj(args.content) && args.content.kind === "book-manifest")
+      await this.manifest(args);
+    if (
+      isObj(args.content) &&
+      typeof args.content.callId === "string" &&
+      !("kind" in args.content)
+    ) {
+      const work = await this.store.work(args.content.callId);
+      if (work?.service === "image-executor" && work.operation === "generate")
+        return this.savePicture(args, work);
+    }
     if (
       isObj(args.content) &&
       typeof args.content.callId !== "string" &&
@@ -997,6 +1056,83 @@ class Filler {
           args.revalidatedFrom ?? null,
         ]).slice(0, 48);
     return args;
+  }
+
+  /**
+   * A Generate's picture, saved by its callId: the same save the exchange makes after
+   * keeping the original, with its sources, evidence and key from the work (P1b).
+   */
+  private async savePicture(args: Obj, work: FillWork) {
+    const callId = work.callId;
+    const first = isObj(work.resultPayload)
+      ? (work.resultPayload as Obj).items?.[0]?.outputs?.[0]
+      : undefined;
+    if (
+      !["succeeded", "partial"].includes(work.status) ||
+      typeof first?.outputKey !== "string"
+    )
+      throw new FillRefusal(
+        `Wait for the picture before saving it: ${quote(callId)} has no finished output.`,
+      );
+    const asset = await this.store.asset(
+      fingerprint([
+        this.store.ownerId,
+        this.store.production._id,
+        callId,
+        first.outputKey,
+        null,
+      ]),
+    );
+    if (!asset)
+      throw new FillRefusal(
+        `Retain the original first: retain_original {callId: ${quote(callId)}}.`,
+      );
+    const artifactId =
+      typeof args.artifactId === "string" ? args.artifactId : work.targetIds[0];
+    const artifact = this.artifacts.get(artifactId)?.artifact;
+    if (!artifact || !work.targetIds.includes(artifactId))
+      throw new FillRefusal(
+        `Save the picture to its target: ${work.targetIds.map(quote).join(", ")} (not ${quote(artifactId)}).`,
+      );
+    return {
+      ...args,
+      artifactId,
+      content: { kind: artifact.kind, asset },
+      assets: [asset],
+      sources: work.sources,
+      evidence: work.evidenceIds ?? [],
+      mutationKey: fingerprint(["exchange-picture", callId, first.outputKey]),
+    };
+  }
+
+  /**
+   * A book manifest binds the page pictures it lists: their artifacts are its sources and
+   * their originals its assets, so the Manager names only each page and its assetId.
+   */
+  private async manifest(args: Obj) {
+    const pages: Obj[] = Array.isArray(args.content.pages)
+      ? args.content.pages
+      : [];
+    if (args.sources === undefined) {
+      const pictures = pages.map((page) => {
+        const subject = this.subjects.get(String(page?.pageId));
+        const picture = (subject?.artifacts ?? []).find(
+          (a: Obj) => a.kind === "page-image",
+        );
+        if (!picture)
+          throw new FillRefusal(
+            `Index and save the picture of page ${quote(page?.pageId)} first: the manifest lists it.`,
+          );
+        return picture.id as string;
+      });
+      args.sources = pictures;
+    }
+    args.sources = await this.cite(args.sources, "sources");
+    if (args.assets === undefined)
+      args.assets = (args.sources as { revisionId: string }[]).flatMap(
+        (source) => this.revision(source.revisionId).assets,
+      );
+    args.evidence ??= [];
   }
 
   /** Indexing a story planner's proposals uses the subject IDs the proposals use. */

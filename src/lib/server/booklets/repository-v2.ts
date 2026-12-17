@@ -117,13 +117,11 @@ export async function createBookletV2Indexes(db: Db) {
     correctionRootId: 1,
     status: 1,
   });
-  await db
-    .collection("bookletWork")
-    .createIndex({
-      status: 1,
-      "reconciliation.nextAt": 1,
-      "reconciliation.leaseUntil": 1,
-    });
+  await db.collection("bookletWork").createIndex({
+    status: 1,
+    "reconciliation.nextAt": 1,
+    "reconciliation.leaseUntil": 1,
+  });
   await db.collection("bookletAssessments").createIndex({
     ownerId: 1,
     productionId: 1,
@@ -201,6 +199,21 @@ function turnFallbackCards(turn: BookletTurn) {
 
 // Explicit v2 entry point. Reuse v1 admission validation for newly created records
 // inside the same transaction; no existing record is converted or exposed as v1.
+/** A correction task's identity: the production, the work's service, operation and targets, and the funding. */
+export function correctionRootOf(
+  productionId: string,
+  row: Pick<WorkV2, "service" | "operation" | "targetIds">,
+  funding: string,
+) {
+  return fingerprint([
+    productionId,
+    row.service,
+    row.operation,
+    [...row.targetIds].sort(),
+    funding,
+  ]);
+}
+
 export function bookletRepositoryV2(
   db: Db,
   actor: CreditActor,
@@ -258,21 +271,19 @@ export function bookletRepositoryV2(
     session: ClientSession,
     retryAfterMs = 0,
   ) {
-    const job = await db
-      .collection<AiJob>("aiJobs")
-      .findOne(
-        {
-          _id: row.runId,
-          uid: actor.uid,
-          "run.target.adapter": "booklet",
-          "run.target.version": "2",
-          "run.target.id": row.productionId,
-        },
-        {
-          session,
-          projection: { "run.retryBaseSeconds": 1, "run.retryMaxSeconds": 1 },
-        },
-      );
+    const job = await db.collection<AiJob>("aiJobs").findOne(
+      {
+        _id: row.runId,
+        uid: actor.uid,
+        "run.target.adapter": "booklet",
+        "run.target.version": "2",
+        "run.target.id": row.productionId,
+      },
+      {
+        session,
+        projection: { "run.retryBaseSeconds": 1, "run.retryMaxSeconds": 1 },
+      },
+    );
     const maximum = (job?.run?.retryMaxSeconds ?? 60) * 1000;
     const delay = Math.min(
       maximum,
@@ -285,23 +296,15 @@ export function bookletRepositoryV2(
         Math.max(delay, Math.min(retryAfterMs, maximum)),
     );
   }
+  const correctionRoot = (
+    p: ProductionV2,
+    row: Pick<WorkV2, "service" | "operation" | "targetIds">,
+    funding: string,
+  ) => correctionRootOf(p._id, row, funding);
   const correctionLimit = (p: ProductionV2, family: "llm" | "image") =>
     family === "image"
       ? Math.min(1, p.creativeConfigSnapshot.repairLimitPerOutput)
       : 3;
-  function correctionRoot(
-    p: ProductionV2,
-    row: Pick<WorkV2, "service" | "operation" | "targetIds">,
-    funding: string,
-  ) {
-    return fingerprint([
-      p._id,
-      row.service,
-      row.operation,
-      [...row.targetIds].sort(),
-      funding,
-    ]);
-  }
   async function correctionFunding(
     p: ProductionV2,
     row: WorkV2,
@@ -1035,22 +1038,20 @@ export function bookletRepositoryV2(
           },
           { session },
         );
-        await db
-          .collection("auditEvents")
-          .insertOne(
-            {
-              _id: identity as never,
-              event: "booklet-action-retry-authorized",
-              actorUid: actor.uid,
-              productionId: p._id,
-              callId: row.callId,
-              runId: row.runId,
-              category: row.category,
-              retryOrdinal: row.retryOrdinal,
-              timestamp,
-            },
-            { session },
-          );
+        await db.collection("auditEvents").insertOne(
+          {
+            _id: identity as never,
+            event: "booklet-action-retry-authorized",
+            actorUid: actor.uid,
+            productionId: p._id,
+            callId: row.callId,
+            runId: row.runId,
+            category: row.category,
+            retryOrdinal: row.retryOrdinal,
+            timestamp,
+          },
+          { session },
+        );
         return result;
       });
     },
@@ -2996,17 +2997,15 @@ export function bookletRepositoryV2(
           await revisions.insertOne(row, { session });
           rememberImmutable(db, "bookletRevisions", row);
           for (const asset of value.assets)
-            await db
-              .collection<BookletAsset>("bookletAssets")
-              .updateOne(
-                {
-                  _id: asset.assetId,
-                  ownerId: actor.uid,
-                  sha256: asset.sha256,
-                },
-                { $addToSet: { attachments: row._id } },
-                { session },
-              );
+            await db.collection<BookletAsset>("bookletAssets").updateOne(
+              {
+                _id: asset.assetId,
+                ownerId: actor.uid,
+                sha256: asset.sha256,
+              },
+              { $addToSet: { attachments: row._id } },
+              { session },
+            );
           artifact.currentRevisionId = row._id;
           return { revisionId: row._id, ordinal: row.ordinal };
         },

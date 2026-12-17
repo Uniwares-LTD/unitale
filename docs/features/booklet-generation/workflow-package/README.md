@@ -87,6 +87,30 @@ counts decisions and keeps its value; `maxTextCalls`, `spendingCeiling` and
 `retryDefaults` are unchanged; `maxImageCalls` becomes the purchased pictures plus
 the correction allowance plus 2 for discards (D15).
 
+## Manager package 0.5.0 (#64, one-package plan P5, unreleased)
+
+`packageVersion` is `0.5.0`. It is built with the app's P1 and released with it (the
+[plan](../responsiveness-plan.md)); 0.4.0 stays frozen at
+`tests/booklet-compat/fixtures/manager-0.4.0.yaml` for the replay comparison.
+
+- **Prompt.** One template per action shape and the book manifest's shape; fixed tables of
+  operations, artifact kinds, page roles and review operations; every source cited by
+  `artifactId` (a `revisionId` only for an older revision); the excerpted context, its
+  omission lists and the marked `latest` explained; no save-then-cite instruction (the app
+  resolves a revision saved earlier in the decision); the audience question asked when the
+  brief reads `Not stated` and the idea names no audience. `decide` and `decide-strong`
+  read one prompt, and a test keeps them identical. Step order stays with the prompt (D22).
+- **Graph.** The `contextContract` parameter is gone, and so is `finish`: the exchange's
+  reply carries the creator-facing outcome (`view`) and the booklet result
+  (`result`, set only on pause and finish), the loop keeps the last terminal reply's, and `end` returns them.
+  `uncertain` and `specialist-failed` keep their own constants (what revision 29's `finish`
+  returned for them), and a Run that runs out of steps returns the step_budget outcome. The
+  loop simulator's tests walk every edge with these replies.
+- **Replays.** `scripts/dify/decide-score.mjs --prompt both` replays the 0.4.0 and 0.5.0
+  prompts on the draft decide node, 0.5.0 on the contexts as the app projects them
+  (`decide-requests.ts`), and scores the label and the app's own request checks (fills,
+  then the guard) by refusal class. Four audience cases are derived from recorded contexts.
+
 ## Quality Reviewer: two image checks (#64, checkpoint 6, unpublished)
 
 The [responsiveness plan](../responsiveness-plan.md#6-image-checks) owns the design;

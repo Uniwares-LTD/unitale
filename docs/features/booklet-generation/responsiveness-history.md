@@ -390,3 +390,38 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
     cannot be checked locally against Dify, and the saving is one node execution.
   - Roster checks (speakers, subjects) apply only when two rosters are cited, since rosters
     are per kind and carry no kind of their own.
+- **P2 reset and P3 merged (2026-12-17):** `booklets:0008-reset` (refuses while a booklet
+  Run is active or a hold is open, checked again just before the Runs are deleted; files
+  first, then records; verified; a reverted app starts with it recorded) and P3's page
+  messages, the "keeps stopping" key and the refusal classes in the staging scripts. P3's
+  browser check is still to do, with P6's local book.
+- **P1b built (2026-12-17):** the Manager reads `managerView` (`manager-view-v2.ts`), a
+  projection of the facts the guard and the fills keep whole. There is no context contract:
+  contents are always excerpts; each current revision appears once, in `sources`, in index
+  order; the index says `saved` and `accepted` (`current`, `older`) instead of revision
+  IDs, and a review says whether what it reviewed is still current; no hash, binding,
+  fence or document handle is sent; `indexOmitted`, `contentsOmitted`, `workOmitted`,
+  `assessmentsOmitted` and `correctionsOmitted` replace the `*Complete` flags (a source
+  past the facts' bound needs no list: the fills cite any artifact). The stand-in `latest`
+  after a refusal is marked `standIn` and is never the Manager's own reasoning row (staging
+  r3-fix1-1 sent one: 4.9 KB). Whether the latest proposal is saved is read from the
+  current revisions' provenance, which saves a command. A Generate's picture is saved by
+  `save_revision {content: {callId}}` exactly as the exchange's own save; a question's
+  character, place and synopsis parts show their target's stored text. Every pause or
+  finish reply carries `view`, the creator's outcome text the graph's `finish` node built
+  (item 7; P5 removes the node). The long fixture is the largest context staging's
+  Manager read (r3-fix1-1, 37,160 bytes): its view is 19,525 bytes before `latest`, under
+  the 24 KiB cap (`manager-view.test.ts`). Review round 1: work rows keep
+  `correctionRootId` (a correction's registration names it), a latest result is sent
+  without its hashes, and a proposal whose saved revision was since superseded is sent
+  again (accepted: rare, and it costs no command; the old any-revision check cost one).
+
+- **2026-12-17, P5 package merged (not published).** Manager package 0.5.0 joins the
+  branch: one prompt for both decide nodes, the graph's `finish` node removed (the stop
+  takes `exchange.result` and `exchange.view`), the picture save by callId restored in the
+  prompt, `correctionRootOf` shared by the repository and the fills, and a test that
+  guards every manifest workflow's sha256 and bytes. At the merge the prompt's
+  `sourcesOmitted` was dropped: P1b's view lists every current revision of the indexed
+  subjects, so nothing else is left out. The decide harness store reads no kept
+  originals, so a picture save by callId is refused as not yet retained. The paid replay
+  (124 calls) has not run and waits for the owner.

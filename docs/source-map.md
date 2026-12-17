@@ -124,8 +124,11 @@ and the adapter; the table does not require unrelated suites for every task.
   fixture after about four books. Load `output/playwright/runs-state.json` first and run
   the account suites before the fixture starts, never beside it. `npm run test:booklet-modules` runs the
   module-disabled test in `tests/booklet-modules` with Node module mocking, the exchange
-  fills' replays of refused staging requests (`fills.test.ts`) and the scan that every
-  refusal an exchange can send starts with what to do (`refusal-hints.test.ts`).
+  fills (`fills.test.ts`), the refused staging requests replayed as sent
+  (`refused-replays.test.ts`), the Manager's view on the long staging context
+  (`manager-view.test.ts`), the page's stop keys from the guard's own reasons
+  (`stop-keys.test.ts`) and the scan that every refusal an exchange can send starts with
+  what to do (`refusal-hints.test.ts`).
   `npm run test:booklet-repositories` and `npm run test:booklet-lifecycle-media` verify disposable-database behavior.
   `src/lib/server/booklets/mcp-tools.ts` owns the private v1 catalog and
   `mcp-tools-v2.ts` its v2 checkpoint/index/creative-registration handlers and typed-read wrapper;
@@ -159,7 +162,8 @@ and the adapter; the table does not require unrelated suites for every task.
   Issue 64's exchange is `src/lib/server/booklets/exchange-v2.ts` (`booklet_exchange_v2`,
   tested by `tests/accounts/booklet-exchange.test.ts`), checking actions with
   `guard-v2.ts` (first ported from revision 29's `guard` node, now the app's own) after
-  `fills-v2.ts` completes what the Manager cites from the stored records. The Manager-model setting is
+  `fills-v2.ts` completes what the Manager cites from the stored records; the Manager reads
+  `manager-view-v2.ts`'s projection of the facts. The Manager-model setting is
   `manager-model.ts`, with its admin card `src/project/booklets/manager-model-card.tsx`;
   that card and `ai-modes-card.tsx` share the radio-card class and recorded-time format
   in `src/project/booklets/admin-choice.ts`.

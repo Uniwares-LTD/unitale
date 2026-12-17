@@ -20,6 +20,12 @@ const sent: Record<string, any[]> = JSON.parse(
   ),
 );
 
+/** The action's arguments, as the exchange passes them to the fills. */
+const withoutAction = (action: any) =>
+  Object.fromEntries(
+    Object.entries(action).filter(([key]) => key !== "action"),
+  ) as any;
+
 type Saved = { id: string; kind: string; revision?: [string, string] };
 function journey(
   subjects: { id: string; kind: string; artifacts: Saved[] }[],
@@ -78,6 +84,10 @@ function journey(
     },
     async findings() {
       return [];
+    },
+    ownerId: "owner",
+    async asset() {
+      return null;
     },
   };
 }
@@ -142,7 +152,7 @@ function assertPrepared(filled: any, imageKind: string) {
 for (const name of ["r2-after-1-45", "r2-after-1-49", "r2-after-1-53"])
   test(`${name}: the style sample's preparation, as sent, is filled`, async () => {
     const action = sent[name].find((a) => a.action === "service");
-    const { action: _, ...args } = action;
+    const args = withoutAction(action);
     const filled = await fillAction("service", args, r2());
     // The spliced style revisionId (r2-after-1-49) resolves by its hash.
     const style = filled.sources.find(
@@ -206,7 +216,7 @@ const r3 = () =>
   ]);
 
 test("r3-fix1-1-29: a review sent with operation create becomes a text review", async () => {
-  const { action: _, ...args } = sent["r3-fix1-1-29"][0];
+  const args = withoutAction(sent["r3-fix1-1-29"][0]);
   const filled = await fillAction("service", args, r3());
   assert.equal(filled.operation, "text");
   assert.equal(
@@ -217,7 +227,7 @@ test("r3-fix1-1-29: a review sent with operation create becomes a text review", 
 });
 
 test("r3-fix1-1-69: a preparation sent with format image/png takes the purchased format", async () => {
-  const { action: _, ...args } = sent["r3-fix1-1-69"][0];
+  const args = withoutAction(sent["r3-fix1-1-69"][0]);
   const filled = await fillAction("service", args, r3());
   assertPrepared(filled, "style-sample");
   assert.deepEqual(filled.registration.targets, [
@@ -226,7 +236,7 @@ test("r3-fix1-1-69: a preparation sent with format image/png takes the purchased
 });
 
 test("r3-fix1-1-81: retaining the one output, as sent, passes unchanged", async () => {
-  const { action: _, ...args } = sent["r3-fix1-1-81"][0];
+  const args = withoutAction(sent["r3-fix1-1-81"][0]);
   const filled = await fillAction(
     "retain_original",
     args,

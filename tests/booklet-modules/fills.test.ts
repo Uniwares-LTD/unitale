@@ -158,6 +158,8 @@ const production = {
     },
   ],
 };
+// The originals kept so far, by asset ID (the exchange derives the ID from the output).
+const assets = new Map<string, { assetId: string; sha256: string }>();
 function store(work: FillWork[] = [], facts: any = null) {
   const reads: string[][] = [];
   const workReads: string[] = [];
@@ -184,6 +186,10 @@ function store(work: FillWork[] = [], facts: any = null) {
     },
     async findings() {
       return [];
+    },
+    ownerId: "owner",
+    async asset(assetId) {
+      return assets.get(assetId) ?? null;
     },
   };
   return s;
@@ -764,4 +770,191 @@ test("indexing a story planner's proposals uses their subject IDs, in one work r
     ),
     /^Index the proposal's own subject ID \(char-mira\), not "mira"\.$/,
   );
+});
+
+test("a Generate's picture is saved by its callId, as the exchange saves it", async () => {
+  const generated: FillWork = {
+    callId: "generate-1",
+    service: "image-executor",
+    operation: "generate",
+    status: "succeeded",
+    targetIds: ["page-1-image"],
+    sources: [tuple("rev-page-spec"), tuple("rev-style")],
+    evidenceIds: ["evidence-1"],
+    resultPayload: { items: [{ outputs: [{ outputKey: "generate-1:0" }] }] },
+  };
+  const save = (s: FillStore) =>
+    fillAction("save_revision", { content: { callId: "generate-1" } }, s);
+  // Not kept yet: keep the original first.
+  await refused(save(store([generated])), /^Retain the original first/);
+  const assetId = fingerprint([
+    "owner",
+    "production",
+    "generate-1",
+    "generate-1:0",
+    null,
+  ]);
+  assets.set(assetId, { assetId, sha256: "b".repeat(64) });
+  try {
+    const filled = await save(store([generated]));
+    assert.deepEqual(filled, {
+      artifactId: "page-1-image",
+      content: { kind: "page-image", asset: assets.get(assetId) },
+      assets: [assets.get(assetId)],
+      sources: generated.sources,
+      evidence: ["evidence-1"],
+      mutationKey: fingerprint([
+        "exchange-picture",
+        "generate-1",
+        "generate-1:0",
+      ]),
+    });
+    await refused(
+      fillAction(
+        "save_revision",
+        { artifactId: "book-style", content: { callId: "generate-1" } },
+        store([generated]),
+      ),
+      /^Save the picture to its target/,
+    );
+  } finally {
+    assets.delete(assetId);
+  }
+});
+
+test("a question's character part shows the stored description, not the Manager's copy", async () => {
+  const filled = await fillAction(
+    "request_human",
+    {
+      turn: {
+        version: 1,
+        parts: [
+          {
+            type: "character",
+            target: "char-nour-description",
+            name: "Noor",
+            description: "An owl who is shy.",
+            assetId: null,
+          },
+          {
+            type: "approval",
+            target: "char-nour-description",
+            subject: "Nour",
+          },
+        ],
+      },
+    },
+    store(),
+  );
+  const part = filled.turn.parts[0];
+  assert.equal(part.name, "Nour");
+  assert.equal(part.description, "A curious owl.");
+  assert.deepEqual(part.target, tuple("rev-description"));
+  assert.deepEqual(filled.targets, [tuple("rev-description")]);
+});
+
+test("a book manifest cites its pages' pictures: the Manager names pages and assetIds only", async () => {
+  const picture = {
+    kind: "page-image",
+    asset: { assetId: "asset-page-1", sha256: "b".repeat(64) },
+  };
+  rows.push(
+    revision("rev-page-image", "page-1-image", "page-1", picture, [
+      picture.asset,
+    ]),
+  );
+  try {
+    const s = store();
+    const pageImage = production.subjects[3].artifacts[1];
+    const withPicture = {
+      ...production,
+      subjects: production.subjects.map((subject) =>
+        subject.id === "book"
+          ? {
+              ...subject,
+              artifacts: [
+                ...subject.artifacts,
+                artifact("book-manifest", "book-manifest"),
+              ],
+            }
+          : subject,
+      ),
+    };
+    pageImage.currentRevisionId = "rev-page-image";
+    const filled = await fillAction(
+      "save_revision",
+      {
+        artifactId: "book-manifest",
+        content: {
+          kind: "book-manifest",
+          pages: [{ pageId: "page-1", assetId: "asset-page-1" }],
+          continuityPairs: [],
+        },
+      },
+      { ...s, production: withPicture },
+    );
+    assert.deepEqual(filled.sources, [tuple("rev-page-image")]);
+    assert.deepEqual(filled.assets, [picture.asset]);
+    assert.deepEqual(filled.evidence, []);
+    assert.match(filled.mutationKey, /^save-[a-f0-9]{48}$/);
+    // A page whose picture is not indexed is refused with what to do first.
+    await refused(
+      fillAction(
+        "save_revision",
+        {
+          artifactId: "book-manifest",
+          content: {
+            kind: "book-manifest",
+            pages: [{ pageId: "nour", assetId: "x" }],
+            continuityPairs: [],
+          },
+        },
+        { ...s, production: withPicture },
+      ),
+      /^Index and save the picture of page "nour" first: /,
+    );
+  } finally {
+    rows.pop();
+    production.subjects[3].artifacts[1].currentRevisionId = null;
+  }
+});
+
+test("a correction names its findings: the app adds the task's family and rootId", async () => {
+  const filled = await fillAction(
+    "service",
+    {
+      service: "art-director",
+      callId: "fix-style",
+      operation: "style",
+      intent: "revise",
+      items: [{ targetId: "book", feedback: "Softer colours." }],
+      registration: { correction: { findingIds: ["finding-1"], rootId: "x" } },
+    },
+    store(),
+  );
+  // The task's identity: production, service, operation, sorted targets and funding.
+  assert.deepEqual(filled.registration.correction, {
+    findingIds: ["finding-1"],
+    family: "llm",
+    rootId: fingerprint([
+      "production",
+      "art-director",
+      "style",
+      ["book-style"],
+      "platform",
+    ]),
+  });
+  const picture = await fillAction(
+    "service",
+    {
+      service: "image-executor",
+      callId: "fix-picture",
+      operation: "prepare",
+      items: [{ targetId: "style-sample-1" }],
+      registration: { correction: { findingIds: ["finding-2"] } },
+    },
+    store(),
+  );
+  assert.equal(picture.registration.correction.family, "image");
+  assert.match(picture.registration.correction.rootId, /^[a-f0-9]{64}$/);
 });
