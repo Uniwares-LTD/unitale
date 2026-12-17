@@ -338,6 +338,21 @@ partial `runtimeLogs` index on `productionId` and `timestamp`; booklet `mcp-tool
 runtime records now carry optional `runId`, `productionId` and `turn`. The JSON
 example and the complete diagram include the round; the core diagram does not.
 
+Issue 64 checkpoint P2 adds the data-only migration `booklets:0008-reset` (before release;
+owner-approved on 2026-12-17; no model field, collection or index changes). It refuses
+to start while a booklet Run is not finished or a credit hold of one is still active (it
+settles nothing), removes the stored image files through the object store, then deletes
+every record in the booklet collections (books, productions, revisions, repository and
+service writes, work, assessments, acceptances, call origins, generations, review
+requests, quality reviews, reuse acceptances, MCP transfers, parts and budgets, signals,
+responsiveness rounds, assets and asset bytes), the booklet Runs (`aiJobs` whose
+`run.target.adapter` is `booklet`) with their persona responders' child Runs, and their
+`runEvents`, `runDecisions` and `aiUsage` (the owner kept this deletion, 2026-12-17), and
+verifies none remain. The credit ledger and reservations, consumption orders, charges
+and allocations, audit events, runtime logs, execution evidence and the booklet
+settings and workflow policies stay. With no booklets it changes nothing, and a second
+run is safe. The JSON example and both diagrams are unaffected.
+
 Issue 64 checkpoint 2b adds `bookletSignals`, one document per booklet:
 `{_id: productionId, stamp, updatedAt}`. After a committed write the book page shows
 (a worker event, form or job status of a booklet Run, its settlement, an answer
@@ -779,14 +794,14 @@ also shows these internal collections:
   `retryDefaults`: provisioned with the policy, editable on the same card under the same
   version rule, with a `booklet-image-checks-updated` audit event. A row without it runs
   one check; an invalid value makes the package unavailable, as for `retryDefaults`. New
-  productions snapshot it as an optional `imageChecks` that is not part of
-  `creationHash`, so a repeated creation request for a booklet made before the field
-  existed does not conflict; a production without it uses one check. With two, the
+  productions snapshot it as a required `imageChecks` (1 when the policy has none) that is
+  not part of `creationHash`, so a repeated creation request does not conflict if the
+  policy changed between the two. With two, the
   exchange's review of a new picture is one Quality Reviewer call with two image items:
   the picture (`review`) and its exact prepared request (`request`, whose input carries
   `prepared`, so its assessment carries the request's `requestHash`), and
   `constraints.checks: 2`. A request check that asks for repair discards the picture:
-  the production's optional `discardedImages` (0 when missing) rises by one in the same
+  the production's required `discardedImages` (0 at creation) rises by one in the same
   write as the exchange's checkpoint, only that assessment is recorded, so the discarded
   version never shows a passing review, and the replacement's Generate is a first attempt
   (dispatch does not ask it for correction metadata). After two discards the booklet uses

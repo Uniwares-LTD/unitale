@@ -7,7 +7,7 @@ import { fingerprint as hash } from "../../src/lib/server/foundation/canonical";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { parse } from "yaml";
-import { compareGuard, managerRev29Path } from "./guard-compare";
+import { managerRev29Path } from "./guard-compare";
 import { parseResult } from "../../src/lib/contracts/runs";
 import { inspectDifyWorkflow } from "../../src/lib/server/runs/dify-capabilities";
 import { humanRequestInputV2Schema } from "../../src/lib/server/booklets/documents-v2";
@@ -46,26 +46,9 @@ function code(role: string, id: string) {
     role === "manager" ? managerRev29 : apps[role]
   ).workflow.graph.nodes.find((n: any) => n.id === id).data.code as string;
 }
-let guardComparisons = 0;
 function run(role: string, id: string, args: Record<string, unknown>) {
-  if (role === "manager" && id === "guard") {
-    // Every guard fixture also runs through the exchange's port of it (#64, checkpoint 3).
-    let outcome: { result: any } | { error: string };
-    try {
-      outcome = { result: runPython(role, id, args) };
-    } catch (error) {
-      outcome = { error: String((error as Error).message) };
-    }
-    compareGuard(args, outcome);
-    guardComparisons++;
-    if ("error" in outcome) throw new Error(outcome.error);
-    return outcome.result;
-  }
   return runPython(role, id, args);
 }
-test.after(() => {
-  assert.ok(guardComparisons >= 60, "guard comparisons: " + guardComparisons);
-});
 function runPython(role: string, id: string, args: Record<string, unknown>) {
   const result = spawnSync(
     python,
@@ -552,7 +535,7 @@ test("seven readable native candidates preserve private bindings and disable nod
     }
   }
   // Dify aborts a Run at 500 node executions, mid-write. The loop bound ends it cleanly first (#64).
-  // Package 0.4.0: an iteration ends at any `store*` assigner; the loop start runs every iteration.
+  // Package 0.5.0: an iteration ends at any `store*` assigner; the loop start runs every iteration.
   const graph = apps.manager.workflow.graph;
   const inLoop = new Set(
     graph.nodes.filter((n: any) => n.data.isInLoop).map((n: any) => n.id),
@@ -767,22 +750,23 @@ test("missing/duplicate creative items cannot become success; partial siblings s
     proposals: [proposal],
     limitations: [],
   };
-  assert.throws(
-    () =>
-      run("story-planner", "pack", {
-        request: JSON.stringify(r),
-        response: { items: [first] },
-      }),
-    /Missing/,
+  // A missing result fails its own item and a repeated one is matched by position with a
+  // limitation; neither ends the run (#64).
+  const missing = JSON.parse(
+    run("story-planner", "pack", {
+      request: JSON.stringify(r),
+      response: { items: [first] },
+    }).result,
   );
-  assert.throws(
-    () =>
-      run("story-planner", "pack", {
-        request: JSON.stringify(r),
-        response: { items: [first, first] },
-      }),
-    /duplicate/,
+  assert.equal(missing.status, "partial");
+  assert.match(missing.items[1].limitations[0], /no result was returned/);
+  const repeated = JSON.parse(
+    run("story-planner", "pack", {
+      request: JSON.stringify(r),
+      response: { items: [first, first] },
+    }).result,
   );
+  assert.match(repeated.items[1].limitations[0], /matched by position/);
   const result = JSON.parse(
     run("story-planner", "pack", {
       request: JSON.stringify(r),
@@ -907,19 +891,15 @@ test("composition uses its selected layout without duplicating manuscript text a
     result.items[0].proposals[0].content.panels[0].lettering,
     panel.lettering,
   );
+  // The panels are copied from the layout, so the model's own lettering cannot change them.
   response.items[0].proposals[0].content.panels[0].lettering[0].text =
     "changed";
-  assert.match(
-    broken("page-composer", { request: JSON.stringify(r), response }),
-    /code-point/,
+  response.items[0].proposals[0].content.panels[0].noText = true;
+  const copied = JSON.parse(
+    run("page-composer", "pack", { request: JSON.stringify(r), response })
+      .result,
   );
-  // A same-length change keeps the span well formed and is caught against the layout.
-  response.items[0].proposals[0].content.panels[0].lettering[0].text =
-    "x".repeat([...fixture.exactText].length);
-  assert.match(
-    broken("page-composer", { request: JSON.stringify(r), response }),
-    /immutable text/,
-  );
+  assert.deepEqual(copied.items[0].proposals[0].content.panels, [panel]);
   r.sources = [];
   assert.throws(
     () =>
@@ -996,12 +976,26 @@ test("pagination preserves exact Unicode/code-point spans and rejects omissions 
     ).status,
     "succeeded",
   );
+  // Text, kind and speaker come from the manuscript, whatever the model wrote.
   span.text = fixture.exactText.trim();
+  span.kind = "narration";
+  const filled = JSON.parse(
+    run("page-composer", "pack", { request: JSON.stringify(r), response })
+      .result,
+  );
+  assert.deepEqual(
+    filled.items[0].proposals[0].content.pages[0].panels[0].lettering[0],
+    { ...span, text: fixture.exactText, kind: "dialogue" },
+  );
+  // An offset beyond the manuscript text still fails the item.
+  span.end += 5;
   assert.match(
     broken("page-composer", { request: JSON.stringify(r), response }),
-    /code-point|lettering/,
+    /span textId\/start\/end invalid/,
   );
+  span.end -= 5;
   span.text = fixture.exactText;
+  span.kind = "dialogue";
   const extraLayout = structuredClone(response);
   const invalidLayout = structuredClone(extraLayout.items[0].proposals[0]);
   invalidLayout.content.pages[0].panels[0].lettering[0].text = "changed";
@@ -1011,7 +1005,7 @@ test("pagination preserves exact Unicode/code-point spans and rejects omissions 
       request: JSON.stringify(r),
       response: extraLayout,
     }),
-    /code-point|lettering/,
+    /exactly one book-layout/,
   );
   const invalidRole = structuredClone(response);
   invalidRole.items[0].proposals[0].content.pages.push({
@@ -1068,10 +1062,17 @@ test("Reviewer rejects unseen coverage, uncertain pass and advisory-only repair"
       },
     ],
   };
-  assert.match(
-    broken("quality-reviewer", { request: JSON.stringify(r), response }),
-    /coverage/,
+  // Coverage is the request's, whatever the model wrote.
+  const covered = JSON.parse(
+    run("quality-reviewer", "pack", { request: JSON.stringify(r), response })
+      .result,
   );
+  assert.deepEqual(covered.items[0].proposals[0].content.coverage, {
+    targetIds: ["page-1"],
+    referencePositions: [0],
+    continuityPairs: [],
+    assetIds: ["original-page-1"],
+  });
   content.coverage.referencePositions = [0];
   content.findings = [
     {
@@ -2243,12 +2244,11 @@ test("Planner targeted description revisions do not require unrelated roster cha
       subjectId: "book",
       content: { subjectIds: [target] },
     } as any);
-    assert.throws(
-      () =>
-        run("story-planner", "pack", {
-          request: JSON.stringify(r),
-          response: withUnrequestedRoster,
-        }),
+    assert.match(
+      broken("story-planner", {
+        request: JSON.stringify(r),
+        response: withUnrequestedRoster,
+      }),
       /Revision escaped target/,
     );
     const duplicate = structuredClone(response);
@@ -2315,11 +2315,17 @@ test("Art Director preserves immutable facts while allowing open design choices"
     ).status,
     "succeeded",
   );
+  // The source's facts are put in by code: a fact the model left out is restored.
   content.requiredFeatures.shift();
-  assert.match(
-    broken("art-director", { request: JSON.stringify(r), response }),
-    /every established fact/,
+  const restored = JSON.parse(
+    run("art-director", "pack", { request: JSON.stringify(r), response })
+      .result,
   );
+  assert.deepEqual(restored.items[0].proposals[0].content.requiredFeatures, [
+    "Wears a yellow coat.",
+    "Left sleeve has a red patch.",
+    "Proposed blue shoes.",
+  ]);
 });
 
 test("request identities match existing JavaScript canonical JSON for fractional regions and Unicode", () => {
@@ -3430,7 +3436,7 @@ test("the Manager offers only actions it can perform, by reference, and refreshe
   );
 });
 
-test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
+test("package 0.5.0's loop: one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
   const graph = apps.manager.workflow.graph;
   const node = (id: string) => graph.nodes.find((n: any) => n.id === id)?.data;
   const to = (source: string, handle = "source") =>
@@ -3439,33 +3445,42 @@ test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a
       .map((e: any) => e.target)
       .sort();
   const loop = node("actions");
+  // Revision 29's `finish` worded the outcomes the constants below carry.
+  const stepBudget = run("manager", "finish", {
+    result: JSON.stringify({
+      status: "partial",
+      reason: "action_bound_reached",
+      code: "step_budget",
+    }),
+    done: false,
+  });
   assert.deepEqual(
     loop.loop_variables.map((v: any) => [v.label, v.var_type, v.value]),
     [
       ["done", "boolean", false],
-      [
-        "result",
-        "string",
-        JSON.stringify({
-          status: "partial",
-          reason: "action_bound_reached",
-          code: "step_budget",
-        }),
-      ],
+      // What a Run that ran out of steps returns: the step_budget outcome, as the app words it.
+      ["view", "string", stepBudget.result],
+      ["result", "string", stepBudget.booklet_result],
       ["carry", "string", "{}"],
       ["decision", "string", ""],
       ["reason", "string", ""],
     ],
   );
-  // No code node runs inside the loop; finish stays outside with today's outputs.
+  // No code node remains: the app words the outcome (item 7), the loop keeps the last reply's.
   assert.deepEqual(
     graph.nodes
       .filter((n: any) => n.data.type === "code")
       .map((n: any) => n.id),
-    ["finish"],
+    [],
   );
-  assert.equal(node("finish").code, code("manager", "finish"));
-  assert.deepEqual(to("actions"), ["finish"]);
+  assert.deepEqual(to("actions"), ["end"]);
+  assert.deepEqual(
+    node("end").outputs.map((o: any) => [o.variable, o.value_selector]),
+    [
+      ["result", ["actions", "view"]],
+      ["booklet_result", ["actions", "result"]],
+    ],
+  );
   // The exchange: the carry the previous reply authored, the decision beside it, the gate and the Run context.
   const exchange = node("exchange");
   assert.equal(exchange.tool_name, "booklet_exchange_v2");
@@ -3479,6 +3494,8 @@ test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a
   });
   assert.deepEqual(to("turn"), ["exchange"]);
   assert.deepEqual(to("exchange"), ["route"]);
+  // The context contract is gone (P2): the excerpted context is the only one.
+  assert.ok(!("contextContract" in exchange.tool_parameters));
   // Every next the exchange can reply has an edge; anything else stops as uncertain.
   const nexts = [
     "decide",
@@ -3608,6 +3625,7 @@ test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a
   // Pause and finish end the loop with the exchange's outcome; failures with revision 29's.
   assert.deepEqual(items("stop"), [
     ["done", "constant", true],
+    ["view", "variable", ["exchange", "view"]],
     ["result", "variable", ["exchange", "result"]],
   ]);
   for (const [id, old] of [
@@ -3615,24 +3633,28 @@ test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a
     ["specialist-failed", "specialist-failed"],
   ]) {
     const expected = run("manager", old, {});
-    // finish parses and re-serializes the outcome, so only its value must match revision 29's.
+    const finished = run("manager", "finish", {
+      result: expected.result,
+      done: true,
+    });
     assert.deepEqual(
       items(id).map(([key, type]: any) => [key, type]),
       [
         ["done", "constant"],
+        ["view", "constant"],
         ["result", "constant"],
       ],
     );
+    // The constants are what revision 29's finish returned for these stops.
     assert.deepEqual(
-      [node(id).items[0].value, JSON.parse(node(id).items[1].value)],
-      [true, JSON.parse(expected.result)],
+      [
+        node(id).items[0].value,
+        JSON.parse(node(id).items[1].value),
+        JSON.parse(node(id).items[2].value),
+      ],
+      [true, JSON.parse(finished.result), JSON.parse(finished.booklet_result)],
     );
-    assert.equal(
-      parseResult(
-        run("manager", "finish", { result: expected.result, done: true }),
-      ).outcome,
-      "partial",
-    );
+    assert.equal(parseResult(finished).outcome, "partial");
   }
   for (const end of [
     "stop",
@@ -3657,10 +3679,16 @@ test("package 0.4.0's loop: one exchange per iteration, a branch per next, and a
   assert.deepEqual(inspected.privateTools, ["booklet_exchange_v2"]);
 });
 
-test("package 0.4.0's prompt: several actions, the final marker, batched questions, and the app's action list", () => {
-  const prompt = apps.manager.workflow.graph.nodes.find(
-    (n: any) => n.id === "decide",
-  ).data.prompt_template[0].text as string;
+test("package 0.5.0's prompt: one template per action, the fixed tables, the context's shape, and the app's action list", () => {
+  const nodes = apps.manager.workflow.graph.nodes;
+  const prompt = nodes.find((n: any) => n.id === "decide").data
+    .prompt_template[0].text as string;
+  // The two decide nodes read one prompt.
+  assert.equal(
+    nodes.find((n: any) => n.id === "decide-strong").data.prompt_template[0]
+      .text,
+    prompt,
+  );
   const exchange = readFileSync(
     "src/lib/server/booklets/exchange-v2.ts",
     "utf8",
@@ -3677,6 +3705,9 @@ test("package 0.4.0's prompt: several actions, the final marker, batched questio
     prompt.match(/^Allowed actions: (.*)$/m)![1].split(", "),
     actions,
   );
+  // One template per action shape, each starting its own line.
+  for (const action of actions)
+    assert.match(prompt, new RegExp("^- " + action + ": ", "m"), action);
   for (const rule of [
     "Return actions_json, a JSON list of 1 to 8 action objects",
     "A service, request_human, wait or pause action ends the decision: put at most one of them, and only last.",
@@ -3688,19 +3719,61 @@ test("package 0.4.0's prompt: several actions, the final marker, batched questio
     "A late reply (late:true) is text the creator sent on Continue",
     "humanInteraction.response is present, that interaction is answered",
     "Answers never rewrite the stored brief",
-    "Index only what is missing",
+    // Citing by artifact ID, and the context's shape (P1a, P1b).
+    "Cite an artifact by its ID",
+    "The app uses the artifact's current revision.",
+    "contents[artifactId] = {kind,bytes,excerpt}",
+    "indexOmitted",
+    "the index shows, in index order, each revision once",
+    "contentsOmitted",
+    "workOmitted, assessmentsOmitted and correctionsOmitted count",
+    "standIn:true",
+    "saved says a revision exists; accepted is",
+    "Index only what index does not list",
     "checkpoint.refusals lists requests the app refused",
-    "Item targetId/targetIds name subject IDs, never artifact IDs",
-    "registration.targets name artifacts context.index lists: index a missing one first",
-    "then adds the context.sources tuples of what it was made from",
-    'constraints {"attempt":2} (the app refuses an identical repeat)',
+    "targetId names a subject (never an artifact)",
+    "registration.targets are artifacts index lists, so index a missing one first",
+    "sources are what it was made from",
+    '"constraints":{"attempt":2} (the app refuses an identical repeat)',
+    // The fixed tables.
+    "Operations (service: operation",
+    "Artifact kinds by subject kind: book holds concept, outline, manuscript, roster, style, book-layout, book-manifest",
+    'Page roles: "cover" or "story"',
+    "Review operations by what is reviewed",
+    '"kind":"book-manifest","pages":[{"pageId"',
+    // The audience question belongs to the package (D22).
+    'brief.audience reads "Not stated" and the idea names no audience, ask',
   ])
     assert.ok(prompt.includes(rule), rule);
-  // Gone with the separate turns: reads, begin_work, record_assessment, fences and request_json.
+  // Every operation the app accepts is in the table.
+  const work = readFileSync("src/lib/server/booklets/work-v2.ts", "utf8");
+  for (const operation of [
+    ...work
+      .match(/export const bookletOperationsV2 = \{([\s\S]*?)\n\} as const/)![1]
+      .matchAll(/^    (\w+):/gm),
+  ].map((m) => m[1]))
+    assert.ok(prompt.includes(operation), operation);
+  // Gone with the separate turns and the fills: reads, hashes, fences, request_json and the old marker.
   assert.doesNotMatch(
     prompt,
-    /read_document|begin_work|record_assessment \{|request_json|,fence\}|integration-handoff|executionLocator/,
+    /read_document|begin_work|record_assessment \{|request_json|,fence\}|integration-handoff|executionLocator|contentHash|Not stated yet|context\.sources tuples|correctionRootId|save, then cite/,
   );
-  // Every decision pays for this text; the cap is 0.4.0's prompt as replayed (revision 29's was 17385).
-  assert.ok(prompt.length <= 17373, prompt.length + " characters");
+  // Every decision pays for this text; 0.4.0's was 17368 characters. The tables and one template
+  // per action shape make 0.5.0's larger, and this is its deliberate cap.
+  assert.ok(prompt.length <= 19500, prompt.length + " characters");
+});
+
+test("manifest.json's sha256 and bytes are those of each workflow file", () => {
+  const manifest = JSON.parse(
+    readFileSync(resolve(root, "manifest.json"), "utf8"),
+  );
+  for (const workflow of manifest.workflows) {
+    const bytes = readFileSync(resolve(root, workflow.path));
+    assert.equal(
+      createHash("sha256").update(bytes).digest("hex"),
+      workflow.sha256,
+      workflow.path,
+    );
+    assert.equal(bytes.length, workflow.bytes, workflow.path);
+  }
 });

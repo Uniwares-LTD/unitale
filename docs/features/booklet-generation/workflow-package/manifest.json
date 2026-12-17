@@ -1,5 +1,5 @@
 {
-  "packageVersion": "0.4.0",
+  "packageVersion": "0.5.0",
   "contractVersion": 2,
   "status": "locally-validated-candidate",
   "implementationBase": "713da2d2c3730686504627f3ba76724d07a57768",
@@ -28,40 +28,40 @@
     {
       "service": "manager",
       "path": "manager/workflow.yaml",
-      "sha256": "535809e21162463aba0058296d9145efc3db9e4c0f09a522c50db652d6130a1c",
-      "bytes": 74616,
+      "sha256": "ed903651bf67f6520450d920cb7f32b9342fc923dac1c966e66e4f900a382b62",
+      "bytes": 77629,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "story-planner",
       "path": "story-planner/workflow.yaml",
-      "sha256": "f2d4a0da784e76cda67ad9b4865d3836f813d8306e195cc08c5b936ed01b86a2",
-      "bytes": 25788,
+      "sha256": "2b3e113b6f75f191293f6ca311f80ae3904e3de1732b132008c57cbafa7794c8",
+      "bytes": 29819,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "manuscript",
       "path": "manuscript/workflow.yaml",
-      "sha256": "790cefbcf2af08a05704c84a39410d48af4b97a4968fa8f415651476ea9c5242",
-      "bytes": 24047,
+      "sha256": "24afaa9e0017c20bb6df2909d6d52ffa3a0771a8ab4a359410352a6fc7148a09",
+      "bytes": 28538,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "art-director",
       "path": "art-director/workflow.yaml",
-      "sha256": "bbed3d4fcd9a8abd5574fd4c3401193970a05123bfa4032266b89b7c378e848e",
-      "bytes": 25498,
+      "sha256": "cfda2f93fa8dbc2b813863a82e28d1e7edece509b14d8d45a2d770a3ddf9f353",
+      "bytes": 28711,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "page-composer",
       "path": "page-composer/workflow.yaml",
-      "sha256": "b2e0370c4948c266293def0bbf99b685b3f6d974b32488744e9ffa62de12c97a",
-      "bytes": 31401,
+      "sha256": "6dbe67e58bbd86f9b60aa053c587b63289ba5f6792b45cbe30946f35ce95bc60",
+      "bytes": 36667,
       "publicationId": null,
       "workflowToolId": null
     },
@@ -76,8 +76,8 @@
     {
       "service": "quality-reviewer",
       "path": "quality-reviewer/workflow.yaml",
-      "sha256": "b3b56a6df2d11c19a1b2fc9bf2b138c5fa82db97e47097580e224c3868dbea1a",
-      "bytes": 79331,
+      "sha256": "23f0e871f7957269557d68ec0f149d7d77afb9a25806891347fe372518c4699c",
+      "bytes": 90740,
       "publicationId": null,
       "workflowToolId": null
     }

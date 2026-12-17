@@ -36,6 +36,16 @@ Status for #64:
     `manager-model` setting (shipped as Strong) and the `imageChecks` setting; see
     [MCP guidance](../../mcp.md#booklet-exchange-64) and the
     [workflow package](workflow-package/README.md).
+  - **One-package work (P1a to P5, on `task/64-responsiveness`, unreleased):** the app
+    fills what it knows before its checks (`fills-v2.ts`: sources, targets, item IDs, review
+    windows, a Generate's preparation by `callId`) and every refusal starts with what to do;
+    the Manager reads `managerView`, a hash-free excerpted context; specialist code nodes fill
+    identities and fail an item rather than the Run; migration `booklets:0008-reset`
+    (staging booklets discarded at release) and the page's "keeps stopping" message; Manager
+    package 0.5.0 (one prompt for both decide nodes, no `finish` node, no `contextContract`).
+    The Python guard and `audienceNotStated` are retired. Nothing of it has been measured on
+    staging: the baseline figures below and the 2026-12-16 and 2026-12-17 runs in the
+    [history](responsiveness-history.md) are the 0.4.0 loop. P7 measures the release.
   - **Stopped steps:** limits, records, retry cap and breaker; see
     [stopped steps](../../runs.md#stopped-steps).
 
@@ -139,9 +149,15 @@ Made by the product owner on 2026-12-11, after the review:
   decision is retried once on the strong node. Adding the two nodes is a one-time
   package change; choosing between them afterwards needs none, as D10 asks. This widens
   D10 and R8 to all Manager decisions, chosen from the two nodes.
-- **D17. The Manager keeps MCP tool nodes for now,** and targets rows 2-4 were relaxed to
-  match. A measurement is planned (owner, 2026-12-14
-  [checkpoint 9](responsiveness-plan.md#9-remove-then-slim-owner-review-2026-12-14) item 11); D17 stands until then. The recorded alternative: HTTP request nodes are about 0.5 s faster per app
+- **D17. The Manager keeps MCP tool nodes,** and targets rows 2-4 were relaxed to
+  match. Measured 2026-12-17 (`scripts/dify/transport-probe.mjs`, staging Dify, 10 draft
+  runs, no model calls): an MCP tool node takes a median 0.69-0.72 s and an HTTP request
+  node to the same origin 0.03-0.05 s, but the HTTP reply is a string, so passing its
+  fields on needs a code node (median 0.15 s). The net saving is about 0.5 s per exchange;
+  the owner's one-package plan dropped it (C3: it needs a new code node, and the Run
+  capability and the image files children read would have to reach an HTTP node). D17
+  stands; the faster route, if wanted, is the plan's C4 (internal routing), proposed for
+  P8. The recorded alternative: HTTP request nodes are about 0.5 s faster per app
   call and would bring the typical times to 2.7 s, model time + 3.8 s and model time +
   4.4 s. Registration refuses a Manager that passes the Run capability outside the app's
   private tools, and one whose secret variable is unset ([MCP guidance](../../mcp.md)),

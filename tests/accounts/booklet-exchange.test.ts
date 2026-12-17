@@ -42,7 +42,6 @@ import type { AiJob } from "../../src/lib/server/ai/jobs";
 import { runCode } from "../booklet-compat/guard-compare";
 import { pack, sha, suiteFixture } from "./booklet-test-helpers";
 import { contextLimits } from "../../src/lib/server/booklets/exchange-v2";
-import { audienceNotStated } from "../../src/project/booklets/application-contract";
 import example from "../../docs/features/booklet-generation/model-document-example.json";
 
 // The booklet exchange (#64, checkpoint 3): one Manager turn in one call and one
@@ -357,6 +356,8 @@ test("booklet exchange", async (t) => {
       mutationLease: null,
       expiresAt: null,
       creationHash: fingerprint("exchange-fixture"),
+      imageChecks: 1,
+      discardedImages: 0,
       checkpointVersion: 0,
       checkpoint: null,
       retryPolicy: { paidLlm: 2, paidImage: 0, nonPaid: 3 },
@@ -483,7 +484,9 @@ test("booklet exchange", async (t) => {
         assert.equal(reply.fence, 1);
         const context = JSON.parse(reply.context);
         assert.equal(context.productionId, "production");
-        assert.equal(context.fence, 1);
+        // The fence travels in the carry; the Manager never sends it.
+        assert.equal(context.fence, undefined);
+        assert.equal(JSON.parse(reply.carry).fence, 1);
         // A resend returns the stored reply and runs nothing again.
         const again = await exchange({});
         assert.equal(again.fence, 1);
@@ -646,6 +649,71 @@ test("booklet exchange", async (t) => {
             walletAndAccess.some((name) => command.endsWith(" " + name)),
           ),
           [],
+        );
+      },
+    );
+    await t.test(
+      "a plain exchange sends at most 30 commands, its usage read after the reply included (#64 P2)",
+      async () => {
+        // A plain exchange: one decision with one action that dispatches nothing and
+        // chains nothing (index one subject). Every command of the call counts: the Run
+        // authorization, the scope, the write, receipt and commit, the next decision's
+        // context, the page signal and the usage read after the reply (D21).
+        const commands: string[] = [];
+        const started = (event: CommandStartedEvent) => {
+          const collection = event.command[event.commandName];
+          commands.push(
+            event.commandName +
+              (typeof collection === "string" ? " " + collection : ""),
+          );
+        };
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { subjects: p.subjects } },
+          );
+        await bookletUsageRefresh.settled();
+        const fence = (await production()).fenceCounter;
+        client.on("commandStarted", started);
+        try {
+          const reply = await exchange({
+            fence,
+            decision: {
+              reason: "Index one character.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [
+                    {
+                      id: "character-plain",
+                      kind: "character",
+                      label: "Plain",
+                      pageRole: null,
+                    },
+                  ],
+                  artifacts: [],
+                },
+              ],
+            },
+          });
+          await bookletUsageRefresh.settled();
+          assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
+        } finally {
+          client.off("commandStarted", started);
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { subjects: p.subjects } },
+            );
+        }
+        t.diagnostic("commands: " + commands.length);
+        t.diagnostic(commands.join(", "));
+        // The plan's P2 exit: at most 30 (32 in the R2 profile, whose script is lost).
+        assert.ok(
+          commands.length <= 30,
+          commands.length + " commands: " + commands.join(", "),
         );
       },
     );
@@ -1019,7 +1087,7 @@ test("booklet exchange", async (t) => {
             },
           });
           assert.equal(capped.refusal?.action, "service", brief(capped));
-          assert.match(capped.refusal!.reason, /ceiling reached/);
+          assert.match(capped.refusal!.reason, /ceiling is reached/);
           assert.equal(
             await db
               .collection("bookletWork")
@@ -1733,7 +1801,7 @@ test("booklet exchange", async (t) => {
         );
         assert.match(
           accepted.refusal.reason,
-          /context\.acceptanceReview must show a complete pass/,
+          /context\.acceptanceReview shows no complete pass/,
         );
         assert.notEqual(
           (await production()).subjects[0].artifacts[0].acceptedRevisionId,
@@ -2110,8 +2178,25 @@ test("booklet exchange", async (t) => {
             },
           ],
         };
-        // Without the save the reply fits from 23488 bytes, with it from 24960.
-        const bytes = 24192;
+        // The size the exchange predicts for a decision, read from its refusal under a
+        // tiny limit (nothing is committed then).
+        const predicted = async (actions: object[]) => {
+          const reply = (
+            await call(
+              "booklet_exchange_v2",
+              { fence, decision: { ...decision, actions } },
+              runToken,
+              mcpLimitsSchema.parse({ ...limits, toolResultBytes: 1024 }),
+            )
+          ).structuredContent;
+          assert.equal(reply.code, "reply_too_large", brief(reply));
+          return Number(/\((\d+) bytes\)/.exec(reply.reason)![1]);
+        };
+        const without = await predicted(decision.actions.slice(1));
+        const withSave = await predicted(decision.actions);
+        // The save's excerpt of the new chapter is counted before the save commits.
+        assert.ok(withSave > without + 512, `${without} ${withSave}`);
+        const bytes = Math.floor((without + withSave) / 2);
 
         const limit = mcpLimitsSchema.parse({
           ...limits,
@@ -2130,6 +2215,48 @@ test("booklet exchange", async (t) => {
         assert.equal(await fenceNow(), fence);
         assert.deepEqual((await production()).checkpoint, before);
         assert.equal(await current(), small);
+        // P1a: a review that cites only the artifactId reviews the revision saved
+        // earlier in the same decision (r2-after-1's save-then-cite).
+        const cited = await exchange({
+          fence,
+          decision: {
+            reason: "Save the chapter, then review it.",
+            actions: [
+              {
+                action: "save_revision",
+                artifactId: "story",
+                content: { callId: "call-big" },
+              },
+              {
+                action: "service",
+                final: false,
+                callId: "review-saved-big",
+                service: "quality-reviewer",
+                items: [{ input: { targetIds: ["story"] } }],
+              },
+            ],
+          },
+        });
+        assert.equal(cited.refusal, null, brief(cited));
+        assert.equal(cited.next, "child:quality-reviewer", brief(cited));
+        const saved = await current();
+        assert.notEqual(saved, small);
+        const review = JSON.parse(cited.request);
+        assert.equal(review.operation, "text");
+        assert.deepEqual(
+          review.sources.map((s: any) => s.revisionId),
+          [saved],
+        );
+        await observe(
+          "child-quality-reviewer",
+          "review-saved-big-execution",
+          verdict(cited.request, "inconclusive"),
+        );
+        const reviewed = await exchange({
+          fence: cited.fence,
+          childResult: { callId: "review-saved-big" },
+        });
+        assert.equal(reviewed.next, "decide", brief(reviewed));
         // Later subtests start from the work they found.
         await works.deleteMany({
           productionId: "production",
@@ -2333,10 +2460,12 @@ test("booklet exchange", async (t) => {
                           mode: "generate",
                           model: "gpt-image-2.5-sunburst",
                           count: 1,
-                          canvas: { width: 8, height: 8 },
+                          // Copied from the purchased canvas as r3-fix1-1's Manager did:
+                          // its mime and another size. The app sets the purchased ones.
+                          canvas: { width: 1024, height: 1024 },
                           quality: "high",
                           background: "opaque",
-                          format: "png",
+                          format: "image/png",
                         },
                       },
                     },
@@ -2365,6 +2494,13 @@ test("booklet exchange", async (t) => {
             ["picture-source-0", "picture-source-1"],
           );
           assert.deepEqual(sent.items[0].input.style, contents[1]);
+          assert.deepEqual(
+            [
+              sent.items[0].input.settings.canvas,
+              sent.items[0].input.settings.format,
+            ],
+            [{ width: 8, height: 8 }, "png"],
+          );
           const graph = parseYaml(
             readFileSync(
               "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
@@ -2408,8 +2544,8 @@ test("booklet exchange", async (t) => {
               "chain:record_acceptance",
             ],
           );
-          // A production without imageChecks runs one check: one item, no checks constraint.
-          assert.equal((await production()).imageChecks, undefined);
+          // One check: one item, no checks constraint.
+          assert.equal((await production()).imageChecks, 1);
           const reviewed = (await db.collection("bookletWork").findOne({
             productionId: "production",
             service: "quality-reviewer",
@@ -2977,8 +3113,7 @@ test("booklet exchange", async (t) => {
             assert.equal(back.next, "decide", brief(back));
             return back;
           };
-          const discards = async () =>
-            (await production()).discardedImages ?? 0;
+          const discards = async () => (await production()).discardedImages;
           const output = async () =>
             (await production()).subjects
               .find((s: any) => s.id === "checked-sample")
@@ -3023,7 +3158,7 @@ test("booklet exchange", async (t) => {
           assert.equal(forced.isError, true, JSON.stringify(forced));
           assert.match(
             JSON.stringify(forced.content),
-            /Both image checks must pass/,
+            /[Bb]oth image checks must pass/,
           );
           const mixedOutput = (await production()).subjects
             .find((s: any) => s.id === "mixed-sample")
@@ -3073,7 +3208,7 @@ test("booklet exchange", async (t) => {
           assert.equal(sent.refusal?.action, "service", brief(sent));
           assert.match(
             sent.refusal.reason,
-            /Only the app asks for the request check of a picture/,
+            /only the app asks for a picture's request check/,
           );
           const outside = await call("booklet_begin_work_v2", {
             action: "register",
@@ -3087,7 +3222,7 @@ test("booklet exchange", async (t) => {
           assert.equal(outside.isError, true, JSON.stringify(outside));
           assert.match(
             JSON.stringify(outside.content),
-            /Only the app asks for the request check of a picture/,
+            /only the app asks for a picture's request check/,
           );
           assert.equal(
             await db
@@ -3267,13 +3402,13 @@ test("booklet exchange", async (t) => {
             .collection("bookletProductions")
             .updateOne(
               { _id: "production" as never },
-              { $unset: { imageChecks: "" } },
+              { $set: { imageChecks: 1 } },
             );
         }
       },
     );
     await t.test(
-      "with imageChecks 1 or missing, a picture's work, usage and Run records are today's",
+      "with imageChecks 1, a picture's work, usage and Run records are today's",
       async () => {
         await db
           .collection("bookletSettings")
@@ -3451,7 +3586,7 @@ test("booklet exchange", async (t) => {
               row.assessment.disposition,
               row.assessment.requestHash,
             ]),
-            discarded: (await production()).discardedImages ?? 0,
+            discarded: (await production()).discardedImages,
             job: strip(
               omitVolatile(
                 (await db
@@ -3522,7 +3657,7 @@ test("booklet exchange", async (t) => {
             .collection("bookletProductions")
             .updateOne(
               { _id: "production" as never },
-              { $unset: { imageChecks: "" } },
+              { $set: { imageChecks: 1 } },
             );
         }
       },
@@ -3708,14 +3843,20 @@ test("booklet exchange", async (t) => {
     await t.test(
       "a refused registration repeated unchanged pauses, as revision 29 does; service names a specialist",
       async () => {
-        const bad = { ...write("call-unregistered", true), registration: {} };
+        // A subject with nothing to write: the app finds no target to register (P1a).
+        const unwritten = write("call-unregistered", true);
+        const bad = {
+          ...unwritten,
+          items: [{ ...unwritten.items[0], targetId: "no-such-subject" }],
+          registration: {},
+        };
         const first = await exchange({
           fence: await fenceNow(),
           decision: { reason: "Write.", actions: [bad] },
         });
         assert.equal(first.refusal?.action, "service", brief(first));
-        assert.match(first.refusal.reason, /registration\.targets/);
-        // The guard rejects it before rewriting, so it is recorded under the service.
+        assert.match(first.refusal.reason, /no target \(book manuscript\)/);
+        // Refused before it is registered, so it is recorded under the service.
         assert.equal(
           (await production()).checkpoint.refusals.at(-1).action,
           "manuscript",
@@ -3754,7 +3895,7 @@ test("booklet exchange", async (t) => {
           },
         });
         assert.equal(wrong.refusal?.action, "service", brief(wrong));
-        assert.match(wrong.refusal.reason, /service must name a specialist/);
+        assert.match(wrong.refusal.reason, /Name a specialist in service/);
         assert.equal(
           await db
             .collection("bookletWork")
@@ -4450,7 +4591,7 @@ test("booklet exchange", async (t) => {
         assert.equal(unreadable.refusal?.action, "decision", brief(unreadable));
         assert.match(
           unreadable.refusal.reason,
-          /actions_json must be a JSON list/,
+          /Send actions_json as a JSON list/,
         );
         assert.equal(unreadable.next, "decide-strong");
         assert.equal(unreadable.fence, indexed.fence + 1);
@@ -4475,7 +4616,7 @@ test("booklet exchange", async (t) => {
           );
           assert.match(
             unanswered.refusal.reason,
-            /No answer to the question is recorded/,
+            /no answer to it is recorded/,
           );
           assert.deepEqual(
             unanswered.outcomes.map((o: any) => o.status),
@@ -4596,7 +4737,7 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
-      "context contract 0.5.0: excerpts, no saved result and a neutral audience; without it, 0.4.0's context exactly (#64 R4)",
+      "the Manager's context: excerpts, no hashes, a neutral audience and no saved result; trimmed to the cap in order (#64 P1b)",
       async () => {
         const story = (await production()).subjects
           .flatMap((subject: any) => subject.artifacts)
@@ -4615,88 +4756,42 @@ test("booklet exchange", async (t) => {
         );
         await productions.updateOne(
           { _id: "production" as never },
-          { $set: { "brief.audience": audienceNotStated } },
+          { $set: { "brief.audience": "Not stated" } },
         );
         try {
-          const body = (fence: number) => ({
+          // Each look refuses a different acceptance: a repeat would pause instead.
+          const body = (fence: number, revisionId: string) => ({
             fence,
             decision: {
               reason: "Look at the context.",
               actions: [
                 {
                   action: "record_acceptance",
-                  revisionId: "missing-revision",
-                  contentHash: "0".repeat(64),
+                  revisionId,
                   targetIds: ["story"],
                   assetIds: [],
                 },
               ],
             },
           });
-          const fence = await fenceNow();
-          // 0.4.0-shaped: no declaration.
-          const old = await exchange(body(fence));
-          const oldContext = JSON.parse(old.context);
-          assert.equal(oldContext.production.brief.audience, audienceNotStated);
-          assert.ok(
-            JSON.stringify(oldContext.contents.story) ===
-              JSON.stringify(padded),
-            "the full text, as before",
-          );
-          assert.ok(Buffer.byteLength(old.context) > 24 * 1024);
-          assert.ok(oldContext.latest?.result, "the work's result is sent");
-          assert.equal(oldContext.contextTrimmed, undefined);
-          // The same exchange sent again, declaring 0.5.0 (a resend re-reads the context).
-          const declare = async () => {
-            const result = await call(
-              "booklet_exchange_v2",
-              body(fence),
-              runToken,
-              limits,
-              { contextContract: "0.5.0" },
-            );
-            assert.notEqual(result.isError, true, JSON.stringify(result));
-            const reply = result.structuredContent;
+          const look = async (revisionId: string) => {
+            const reply = await exchange(body(await fenceNow(), revisionId));
             assert.equal(reply.refusal?.action, "record_acceptance");
-            assert.equal(reply.next, old.next);
             return reply;
           };
-          // This fixture's facts alone are over 24 KiB, so the cap trims the excerpts to nothing
-          // and keeps every fact; the excerpt itself is checked with the cap raised.
-          const capped = await declare();
-          const cappedContext = JSON.parse(capped.context);
-          assert.deepEqual(cappedContext.contextTrimmed, [
-            "excerpts-cut",
-            "excerpts-dropped",
-          ]);
-          // Still over the cap with every step taken: the context says so.
-          assert.equal(cappedContext.contextOverCap, true);
-          assert.deepEqual(Object.keys(cappedContext.contents.story).sort(), [
-            "bytes",
-            "kind",
-            "revisionId",
-          ]);
-          assert.ok(
-            Buffer.byteLength(capped.context) <
-              Buffer.byteLength(old.context) - 20000,
-          );
-          for (const fact of ["usage", "state", "fence", "index", "work"])
-            assert.deepEqual(cappedContext[fact], oldContext[fact], fact);
-          const total = contextLimits.total;
-          contextLimits.total = 64 * 1024;
-          let reply: any;
-          try {
-            reply = await declare();
-          } finally {
-            contextLimits.total = total;
-          }
+          const reply = await look("missing-revision");
           const context = JSON.parse(reply.context);
           assert.equal(context.contextTrimmed, undefined);
+          assert.ok(Buffer.byteLength(reply.context) <= contextLimits.total);
           assert.equal(context.production.brief.audience, "Not stated");
-          assert.equal(
-            (await production()).brief.audience,
-            audienceNotStated,
-            "the stored brief is unchanged",
+          // No hash, binding, fence or document handle; each revision once, in sources.
+          assert.doesNotMatch(
+            JSON.stringify({ ...context, latest: null }),
+            /"(contentHash|sha256|fence|policyBinding|reviewerBinding|suiteBinding|[a-zA-Z]*Document)"/,
+          );
+          assert.deepEqual(
+            context.sources.find((s: any) => s.artifactId === "story"),
+            { artifactId: "story", revisionId: row._id },
           );
           const entry = context.contents.story;
           const text = JSON.stringify(padded);
@@ -4704,9 +4799,7 @@ test("booklet exchange", async (t) => {
             "bytes",
             "excerpt",
             "kind",
-            "revisionId",
           ]);
-          assert.equal(entry.revisionId, row._id);
           assert.equal(entry.kind, row.kind);
           assert.equal(entry.bytes, Buffer.byteLength(text));
           assert.ok(Buffer.byteLength(entry.excerpt) <= 1024);
@@ -4714,16 +4807,39 @@ test("booklet exchange", async (t) => {
           assert.ok(text.startsWith(entry.excerpt));
           assert.ok(!entry.excerpt.includes("\ufffd"), "cut on a character");
           // Whatever work is latest: sent whole only while its proposal is unsaved.
-          assert.ok(context.latest, "a latest work");
-          const saved = Boolean(
-            await revisions.findOne({
-              productionId: "production",
-              "provenance.operationId": context.latest.callId,
-            }),
-          );
-          assert.equal(context.latest.saved === true, saved);
-          if (saved) assert.ok(!("result" in context.latest));
-          else assert.ok(context.latest.result);
+          if (context.latest) {
+            const current = (await production()).subjects
+              .flatMap((subject: any) => subject.artifacts)
+              .map((artifact: any) => artifact.currentRevisionId);
+            const saved = Boolean(
+              await revisions.findOne({
+                _id: { $in: current },
+                "provenance.operationId": context.latest.callId,
+              }),
+            );
+            assert.equal(context.latest.saved === true, saved);
+            if (saved) assert.ok(!("result" in context.latest));
+          }
+          // Over the cap, the excerpts are cut, then dropped; facts are never trimmed.
+          const total = contextLimits.total;
+          contextLimits.total = 2 * 1024;
+          let capped: any;
+          try {
+            capped = JSON.parse((await look("missing-revision-2")).context);
+          } finally {
+            contextLimits.total = total;
+          }
+          assert.deepEqual(capped.contextTrimmed.slice(0, 2), [
+            "excerpts-cut",
+            "excerpts-dropped",
+          ]);
+          assert.equal(capped.contextOverCap, true);
+          assert.deepEqual(Object.keys(capped.contents.story).sort(), [
+            "bytes",
+            "kind",
+          ]);
+          for (const fact of ["usage", "state", "index", "work", "sources"])
+            assert.deepEqual(capped[fact], context[fact], fact);
         } finally {
           await revisions.replaceOne({ _id: row._id }, row);
           await productions.updateOne(

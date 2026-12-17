@@ -123,7 +123,12 @@ and the adapter; the table does not require unrelated suites for every task.
   session. The fixture allows only so many live jobs (5 was observed): restart the
   fixture after about four books. Load `output/playwright/runs-state.json` first and run
   the account suites before the fixture starts, never beside it. `npm run test:booklet-modules` runs the
-  module-disabled test in `tests/booklet-modules` with Node module mocking.
+  module-disabled test in `tests/booklet-modules` with Node module mocking, the exchange
+  fills (`fills.test.ts`), the refused staging requests replayed as sent
+  (`refused-replays.test.ts`), the Manager's view on the long staging context
+  (`manager-view.test.ts`), the page's stop keys from the guard's own reasons
+  (`stop-keys.test.ts`) and the scan that every refusal an exchange can send starts with
+  what to do (`refusal-hints.test.ts`).
   `npm run test:booklet-repositories` and `npm run test:booklet-lifecycle-media` verify disposable-database behavior.
   `src/lib/server/booklets/mcp-tools.ts` owns the private v1 catalog and
   `mcp-tools-v2.ts` its v2 checkpoint/index/creative-registration handlers and typed-read wrapper;
@@ -156,9 +161,9 @@ and the adapter; the table does not require unrelated suites for every task.
   retrieval/tracing, without rewriting worker leases or granting dispatch authority.
   Issue 64's exchange is `src/lib/server/booklets/exchange-v2.ts` (`booklet_exchange_v2`,
   tested by `tests/accounts/booklet-exchange.test.ts`), checking actions with
-  `guard-v2.ts`, the port of revision 29's `guard` node (differential test
-  `tests/booklet-compat/guard-differential.test.ts` against the frozen
-  `tests/booklet-compat/fixtures/manager-rev29.yaml`). The Manager-model setting is
+  `guard-v2.ts` (first ported from revision 29's `guard` node, now the app's own) after
+  `fills-v2.ts` completes what the Manager cites from the stored records; the Manager reads
+  `manager-view-v2.ts`'s projection of the facts. The Manager-model setting is
   `manager-model.ts`, with its admin card `src/project/booklets/manager-model-card.tsx`;
   that card and `ai-modes-card.tsx` share the radio-card class and recorded-time format
   in `src/project/booklets/admin-choice.ts`.
@@ -180,11 +185,12 @@ and the adapter; the table does not require unrelated suites for every task.
   with the real exchange by `tests/accounts/booklet-loop.test.ts`, which also records the
   decide corpus (`tests/booklet-compat/fixtures/decide-corpus.json`). The staging Dify
   scripts, including the corpus replay `decide-score.mjs` and the standing loop transport
-  diagnostic `loop-probe.mjs` and the R4 transport probe `transport-probe.mjs` (MCP
+  diagnostic `loop-probe.mjs` and the R4 transport probe `transport-probe.mjs`, the Manager refusal scan
+  `refusal-scan.mjs` (per-class refusal counts by the rules in `refusal-classes.mjs`; MCP
   against HTTP request nodes, long Start inputs), are in `scripts/dify`.
   The staging booklet journey that the #64 measurements run, `scripts/staging/journey.mjs`,
   signs in as the staging test account and answers the Manager like a creator; its evidence
-  goes to `output/journeys/`.
+  goes to `output/journeys/`, ending with one summary line (exchanges, median exchange time and commands, refusals by class, final pause code).
   Regenerate the simple/complete Mermaid versions with `npm run docs:booklet-model` whenever model relationships change.
   The [offline Dify harness](features/booklet-generation/dify-compatibility.md) owns
   candidate graph/adapter compatibility evidence and `test:booklet-compat`;

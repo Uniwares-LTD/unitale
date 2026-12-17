@@ -105,6 +105,8 @@ export function fakeResult(work: WorkV2, production: ProductionV2) {
         ? [review(request, item, sources)]
         : create(request, item, index, work, production)
       ).map((proposal) => ({ ...proposal, sources })),
+      // The specialists' pack code reports its corrections here (P4); a simulated result has none.
+      limitations: [] as string[],
     })),
   };
 }

@@ -290,12 +290,14 @@ export function createBookletMcpToolsV2(
         const request: unknown = JSON.parse(value.request);
         if (JSON.stringify(request).includes(s.secret))
           throw bookletConflict(
-            "Private Run context cannot enter the request payload.",
+            "Remove private Run context from the request: it cannot enter the payload.",
           );
         const response = await effect(request, s);
         context.signal.throwIfAborted();
         if (JSON.stringify(response).includes(s.secret))
-          throw bookletConflict("Private Run context cannot be returned.");
+          throw bookletConflict(
+            "Pause: private Run context cannot be returned.",
+          );
         return { result: z.json().parse(JSON.parse(JSON.stringify(response))) };
       },
     };
@@ -610,7 +612,7 @@ export function createBookletMcpToolsV2(
           ) {
             if (workFacts.length === 1)
               throw bookletConflict(
-                "Pending work summary exceeds context capacity; read its document.",
+                "Read its document instead: the pending work summary exceeds context capacity.",
               );
             workFacts.pop();
           }
@@ -678,7 +680,7 @@ export function createBookletMcpToolsV2(
         while (Buffer.byteLength(JSON.stringify(workFacts)) > 8192) {
           if (workFacts.length === 1)
             throw bookletConflict(
-              "Pending work summary exceeds context capacity; read its document.",
+              "Read its document instead: the pending work summary exceeds context capacity.",
             );
           workFacts.pop();
         }
@@ -1027,10 +1029,18 @@ export function createBookletMcpToolsV2(
           sourcesComplete: sources.length === currentIds.length,
           index: indexFacts,
           indexComplete: indexFacts.length === s.production.subjects.length,
+          indexOmitted: s.production.subjects
+            .slice(indexFacts.length)
+            .map((subject) => subject.id),
           work: workFacts,
           workComplete: workFacts.length === work.length,
+          workOmitted: Math.max(0, work.length - workFacts.length),
           assessments: assessmentFacts,
           assessmentsComplete: assessmentFacts.length === assessments.length,
+          assessmentsOmitted: Math.max(
+            0,
+            assessments.length - assessmentFacts.length,
+          ),
           manifestReview,
           acceptanceReview,
           // Each dispatch rechecks the modes; this read never decides a source.
@@ -1041,6 +1051,7 @@ export function createBookletMcpToolsV2(
           correctionsComplete:
             workFacts.length === work.length &&
             correctionFacts.length === correctionRoots.length,
+          correctionsOmitted: correctionRoots.length - correctionFacts.length,
           usage: {
             canDispatch,
             canDispatchImage,
@@ -1061,7 +1072,7 @@ export function createBookletMcpToolsV2(
         };
         if (Buffer.byteLength(JSON.stringify(facts)) > 128 * 1024)
           throw bookletConflict(
-            "Context exceeds capacity; read complete documents separately.",
+            "Read complete documents separately: the context exceeds capacity.",
           );
         return facts;
       },
@@ -1164,7 +1175,7 @@ export function createBookletMcpToolsV2(
             .safeParse(reviewed?.resultPayload);
           if (!reviewed || !retained.success)
             throw bookletConflict(
-              "Retained successful Reviewer work is unavailable for callId.",
+              "Check callId: no retained successful Reviewer work exists for it.",
             );
           const proposals = retained.data.items
             .filter(
@@ -1177,15 +1188,15 @@ export function createBookletMcpToolsV2(
           if (proposals.length !== 1)
             throw bookletConflict(
               proposals.length
-                ? "This Reviewer work holds several assessments; add itemId."
-                : "This Reviewer work holds no assessment for that item.",
+                ? "Add itemId: this Reviewer work holds several assessments."
+                : "Check itemId: this Reviewer work holds no assessment for that item.",
             );
           const assessment = bookletAssessmentV2Schema.safeParse(
             proposals[0].content,
           );
           if (!assessment.success)
             throw bookletConflict(
-              "The retained assessment is not valid and cannot be recorded: " +
+              "Correct the retained assessment: it is not valid and cannot be recorded: " +
                 issuePaths(assessment.error),
             );
           const origin =
@@ -1193,7 +1204,7 @@ export function createBookletMcpToolsV2(
           const observation = reviewed.resultObservation;
           if (!origin && !observation)
             throw bookletConflict(
-              "An unambiguous retained Reviewer execution is required.",
+              "Name one retained Reviewer execution with callId and itemId: the match is ambiguous or missing.",
             );
           request = {
             assessment: assessment.data,
@@ -1210,7 +1221,7 @@ export function createBookletMcpToolsV2(
           const parsed = full.safeParse(raw);
           if (!parsed.success)
             throw bookletConflict(
-              "record_assessment expects {callId, fence} naming the Reviewer work (itemId when it reviewed several items), or {assessment, executionLocator, fence}. " +
+              "Send {callId, fence} or {assessment, executionLocator, fence}: record_assessment names the Reviewer work by callId (itemId when it reviewed several items). " +
                 issuePaths(parsed.error),
             );
           request = parsed.data;
@@ -1238,14 +1249,14 @@ export function createBookletMcpToolsV2(
           candidates[0].requestPayload === undefined
         )
           throw bookletConflict(
-            "An unambiguous retained Reviewer execution is required.",
+            "Name one retained Reviewer execution with callId and itemId: the match is ambiguous or missing.",
           );
         const work = candidates[0];
         const simulated =
           (await readCallOrigin(s.db, work))?.simulated ?? false;
         if (simulated !== "simulatedCallId" in locator)
           throw bookletConflict(
-            "The review locator differs from its recorded source.",
+            "Use the review locator recorded for its source: it differs.",
           );
         const parentFilter = {
           _id: work.runId,
@@ -1324,7 +1335,7 @@ export function createBookletMcpToolsV2(
           .parse(raw);
         if (s.job.run?.orchestrator.responseMode !== "raw-v1")
           throw bookletConflict(
-            "Booklet Human Input requires the accepted raw-v1 response mode.",
+            "Use the accepted raw-v1 response mode: booklet Human Input requires it.",
           );
         const m = await mutation(s, "requestHuman", request, request.fence);
         const receipt = await bookletRepositoryV2(s.db, s.actor, undefined, {
@@ -1372,7 +1383,7 @@ export function createBookletMcpToolsV2(
           fingerprint(revision.sources) !== fingerprint(given.sources)
         )
           throw bookletConflict(
-            "Acceptance sources differ from the selected immutable revision.",
+            "Cite the sources of the selected immutable revision: the acceptance sources differ.",
           );
         let evidence = given.evidence;
         if (!evidence) {
@@ -1552,7 +1563,9 @@ export function createBookletMcpToolsV2(
         let bytes: Buffer;
         if (simulated) {
           if (!canvas)
-            throw bookletConflict("The prepared picture size is unavailable.");
+            throw bookletConflict(
+              "Pause: the prepared picture size is unavailable.",
+            );
           bytes = await renderPlaceholder({
             callId: work.callId,
             output: selected[0].placeholder!.output,
@@ -1571,7 +1584,7 @@ export function createBookletMcpToolsV2(
           const config = parseDifyConfig(process.env);
           if (config.mode !== "live")
             throw bookletConflict(
-              "Native original download configuration is unavailable.",
+              "Pause: native original download configuration is unavailable.",
             );
           bytes = await downloadProviderImage(
             file,
@@ -1621,7 +1634,7 @@ export function createBookletMcpToolsV2(
           .safeParse(raw);
         if (!shape.success)
           throw bookletConflict(
-            "save_revision expects {artifactId, content:{callId}, fence} for a specialist's text proposal; otherwise artifactId, content, sources, assets, evidence, mutationKey and fence. " +
+            "Send {artifactId, content:{callId}, fence} for a specialist proposal: otherwise save_revision needs artifactId, content, sources, assets, evidence, mutationKey and fence. " +
               issuePaths(shape.error),
           );
         const given = shape.data;
@@ -1643,7 +1656,7 @@ export function createBookletMcpToolsV2(
           : null;
         if (cited && !citedWork)
           throw bookletConflict(
-            "Retained successful work is unavailable for content.callId.",
+            "Check content.callId: no retained successful work exists for it.",
           );
         if (
           !citedWork &&
@@ -1653,7 +1666,7 @@ export function createBookletMcpToolsV2(
             !given.mutationKey)
         )
           throw bookletConflict(
-            "sources, assets, evidence and mutationKey are required unless content is {callId} of retained specialist work.",
+            "Add sources, assets, evidence and mutationKey: they are required unless content is {callId} of retained specialist work.",
           );
         const request = {
           ...given,
@@ -1696,7 +1709,7 @@ export function createBookletMcpToolsV2(
         if (resolved === undefined) {
           if (!request.revalidatedFrom)
             throw bookletConflict(
-              "Content or a revalidatedFrom revision is required.",
+              "Send content or a revalidatedFrom revision: one is required.",
             );
           resolved = previous!.content;
         } else if (!("kind" in resolved) && "transferId" in resolved) {
@@ -1716,14 +1729,16 @@ export function createBookletMcpToolsV2(
           "kind" in resolved && resolved.kind === "book-manifest";
         if (reuse && !("kind" in resolved))
           throw bookletConflict(
-            "Predecessor reuse requires its exact content body.",
+            "Send the predecessor's exact content body: reuse requires it.",
           );
         if (reuse && request.evidence.length)
           throw bookletConflict(
-            "Predecessor reuse does not claim current producer evidence.",
+            "Leave evidence empty: predecessor reuse does not claim current producer evidence.",
           );
         if (!reuse && !manifest && !request.evidence.length)
-          throw bookletConflict("Retained producer evidence is required.");
+          throw bookletConflict(
+            "Add retained producer evidence: it is required.",
+          );
         const producers =
           manifest || reuse
             ? []
@@ -1739,7 +1754,7 @@ export function createBookletMcpToolsV2(
                 .toArray();
         if (!manifest && !reuse && producers.length !== 1)
           throw bookletConflict(
-            "An unambiguous retained producer is required.",
+            "Name one retained producer (content.callId, itemId): the match is ambiguous or missing.",
           );
         let content: z.infer<typeof bookletContentV2Schema>;
         if ("kind" in resolved) content = resolved;
@@ -1747,7 +1762,7 @@ export function createBookletMcpToolsV2(
           const reference = resolved;
           if (reference.callId !== producers[0].callId)
             throw bookletConflict(
-              "Proposal reference differs from the retained producer.",
+              "Match the proposal reference to the retained producer: they differ.",
             );
           const result = z
             .object({
@@ -1778,7 +1793,7 @@ export function createBookletMcpToolsV2(
           if (reference.proposalIndex !== undefined) {
             if (items.length !== 1)
               throw bookletConflict(
-                "proposalIndex needs the itemId of one succeeded item.",
+                "Add the itemId of one succeeded item: proposalIndex needs it.",
               );
             candidates = candidates.slice(
               reference.proposalIndex,
@@ -1802,24 +1817,27 @@ export function createBookletMcpToolsV2(
           }
           if (candidates.length > 1)
             throw bookletConflict(
-              "Several retained proposals match this artifact; add content.itemId and content.proposalIndex.",
+              "Add content.itemId and content.proposalIndex: several retained proposals match this artifact.",
             );
           if (!candidates.length)
             throw bookletConflict(
-              "No retained proposal of this work matches the artifact's subject and kind; check artifactId, or add content.itemId and content.proposalIndex.",
+              "Check artifactId, or add content.itemId and content.proposalIndex: no retained proposal of this work matches the artifact's subject and kind.",
             );
           const selected = bookletContentV2Schema.safeParse(
             candidates[0].content,
           );
           if (!selected.success)
             throw bookletConflict(
-              "The retained proposal is not valid " +
+              "Choose a valid retained proposal: it is not valid " +
                 String(candidates[0].kind) +
                 " content and cannot be saved: " +
                 issuePaths(selected.error),
             );
           content = selected.data;
-        } else throw bookletConflict("Revision content could not be resolved.");
+        } else
+          throw bookletConflict(
+            "Check the content: the revision content could not be resolved.",
+          );
         const m = await mutation(s, "appendRevision", request, request.fence);
         const repo = bookletRepositoryV2(s.db, s.actor, undefined, {
           atomicMutations: true,
@@ -2017,7 +2035,7 @@ export function createBookletMcpToolsV2(
         const payload: unknown = JSON.parse(value.request);
         if (JSON.stringify(payload).includes(s.secret))
           throw bookletConflict(
-            "Private Run context cannot enter source requests.",
+            "Remove private Run context from the source request: it cannot enter it.",
           );
         const request = z
           .strictObject({
@@ -2047,7 +2065,7 @@ export function createBookletMcpToolsV2(
             )
           )
             throw bookletConflict(
-              "Source identity differs from its owned immutable revision.",
+              "Cite the owned immutable revision exactly: the source identity differs.",
             );
         const media = bookletMedia(s.db, s.actor, {
           documentVersion: 2,
@@ -2072,7 +2090,7 @@ export function createBookletMcpToolsV2(
             ))
           )
             throw bookletConflict(
-              "Source must match its exact retained original identity.",
+              "Cite the exact retained original identity: the source does not match it.",
             );
           const original = await media.read(s.production._id, ref.assetId);
           if (
@@ -2081,7 +2099,7 @@ export function createBookletMcpToolsV2(
             original.asset.bytes !== ref.bytes
           )
             throw bookletConflict(
-              "Source must match its exact retained original identity.",
+              "Cite the exact retained original identity: the source does not match it.",
             );
           references.push({
             assetId: ref.assetId,
@@ -2092,7 +2110,9 @@ export function createBookletMcpToolsV2(
         }
         s.signal.throwIfAborted();
         if (JSON.stringify(references).includes(s.secret))
-          throw bookletConflict("Private Run context cannot be returned.");
+          throw bookletConflict(
+            "Pause: private Run context cannot be returned.",
+          );
         return { result: { references }, images };
       },
     },
@@ -2109,10 +2129,6 @@ export function createBookletMcpToolsV2(
           .optional(),
         reason: z.string().max(4000).optional(),
         executionReady: z.string().max(16).optional(),
-        // Package 0.5.0 (#64 R4): declares it reads the excerpted context; absent, the context is 0.4.0's.
-        // Only "0.5.0" changes the context; another value gets today's (a later package
-        // must not fail validation before the app knows its contract).
-        contextContract: z.string().max(20).optional(),
       }),
     }),
     tool(
@@ -2157,7 +2173,7 @@ export function createBookletMcpToolsV2(
           const work = await repo.getWork(s.production._id, request.callId);
           if (work.status !== "registered" || work.requestPayload === undefined)
             throw bookletConflict(
-              "Only registered, undispatched work can be recalled.",
+              "Choose registered, undispatched work: only that can be recalled.",
             );
           return {
             callId: work.callId,
@@ -2200,7 +2216,7 @@ export function createBookletMcpToolsV2(
             !payload.success
           )
             throw bookletConflict(
-              "Only registered specialist work with bounded original references is available for dispatch.",
+              "Dispatch only registered specialist work with bounded original references: this work is not eligible.",
             );
           const m = await mutation(s, "dispatchWork", request, request.fence);
           const receipt = await repo.dispatchWork(s.production._id, {
@@ -2215,7 +2231,9 @@ export function createBookletMcpToolsV2(
           if ((await readCallOrigin(s.db, work))?.simulated) {
             const saved = await repo.getWork(s.production._id, request.callId);
             if (!(await hasTrustedResult(s.db, saved)))
-              throw bookletConflict("The simulated result is unavailable.");
+              throw bookletConflict(
+                "Pause: the simulated result is unavailable.",
+              );
             return {
               callId: request.callId,
               requestHash: request.requestHash,

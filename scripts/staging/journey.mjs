@@ -5,6 +5,14 @@
 // first option of a choice, a short text for an open question, Approve for a version.
 // It stops at a pause, a finished book or 15 minutes without a change.
 //
+// At the end it prints one summary line (also written to summary.txt): exchanges, median
+// exchange time and database commands, refusals by class (the classes of
+// scripts/dify/refusal-scan.mjs) and the final pause code. Exchanges, their times and
+// refusals are read from the Manager's Dify runs created since the journey began, with the
+// scan's read-only calls; commands are the median `dbCommands` of the app's `mcp-tool`
+// runtime-log lines for this book, read from the file named by JOURNEY_RUNTIME_LOG (JSON
+// lines, e.g. an export of the staging log). Without a source a figure is `n/a`.
+//
 // Usage: node scripts/staging/journey.mjs <label> [idea | resume:<productionId>]
 // Evidence goes to output/journeys/<label>/ (git-ignored): log.jsonl, production.txt and
 // screenshots. Playwright is not a dependency of the app: run
@@ -21,6 +29,13 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import {
+  countByClass,
+  finalCode,
+  formatCounts,
+  median,
+  scanRuns,
+} from "../dify/refusal-classes.mjs";
 
 const ORIGIN = "https://unitale-staging.uniwares.co.uk";
 const label = process.argv[2];
@@ -92,6 +107,47 @@ const { chromium } = playwright();
 const browser = await chromium.launch({ channel: "chrome" });
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const errors = [];
+let productionId;
+/** The one summary line; every figure that cannot be read is `n/a`. */
+async function summary() {
+  const na = "n/a";
+  try {
+    const rows = (await scanRuns(Math.floor(t0 / 1000) - 60)).filter(
+      (row) => row.exchanges > 0,
+    );
+    const times = rows.flatMap((row) => row.elapsed);
+    const exchanges = rows.reduce((sum, row) => sum + row.exchanges, 0);
+    const reasons = rows.flatMap((row) =>
+      row.refusals.map((refusal) => refusal.reason),
+    );
+    let commands = [];
+    const source = process.env.JOURNEY_RUNTIME_LOG;
+    if (source && productionId)
+      for (const line of readFileSync(source, "utf8").split("\n"))
+        try {
+          const entry = JSON.parse(line);
+          if (
+            entry.event === "mcp-tool" &&
+            entry.productionId === productionId &&
+            typeof entry.phases?.dbCommands === "number"
+          )
+            commands.push(entry.phases.dbCommands);
+        } catch {
+          // Not a log line.
+        }
+    const last = rows.sort((a, b) => b.createdAt - a.createdAt)[0];
+    const code = last ? await finalCode(last.runId).catch(() => null) : null;
+    const seconds = median(times);
+    const cmds = median(commands);
+    return (
+      `summary: exchanges ${exchanges}, median exchange ${seconds === null ? na : seconds.toFixed(1) + " s"}, ` +
+      `median commands ${cmds === null ? na : cmds}, refusals ${reasons.length} (${formatCounts(countByClass(reasons))}), ` +
+      `final pause code ${code ?? na}`
+    );
+  } catch (error) {
+    return `summary: unavailable (${String(error).slice(0, 120)})`;
+  }
+}
 page.on("pageerror", (e) => errors.push(String(e).slice(0, 300)));
 try {
   await open(page, ORIGIN + "/account");
@@ -105,7 +161,6 @@ try {
   );
   log({ event: "signed-in" });
 
-  let productionId;
   if (idea.startsWith("resume:")) {
     productionId = idea.slice(7);
     await open(page, ORIGIN + "/books/" + productionId);
@@ -248,6 +303,9 @@ try {
   }
   await shot(page, "end");
   log({ event: "end", url: page.url(), errors: errors.slice(0, 5) });
+  const line = await summary();
+  writeFileSync(join(dir, "summary.txt"), line + "\n");
+  console.log(line);
 } catch (error) {
   await shot(page, "error");
   log({

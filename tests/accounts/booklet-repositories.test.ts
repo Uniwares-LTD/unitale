@@ -493,11 +493,14 @@ test("booklet repositories preserve embedded identities and transactional bounda
         duplicated.sources.push(duplicated.sources[0]);
         await assert.rejects(
           invoke(duplicated),
-          /Duplicate immutable review source/,
+          /Remove the duplicate review source/,
         );
         const changed = structuredClone(request);
         changed.sources[1].content = f.revision.content as typeof after;
-        await assert.rejects(invoke(changed), /source content changed/);
+        await assert.rejects(
+          invoke(changed),
+          /its content differs from its stored revision/,
+        );
         const wrongTarget = structuredClone(request);
         wrongTarget.items[0].input.targetHash = "0".repeat(64);
         await assert.rejects(invoke(wrongTarget), /Review hash/);
@@ -637,7 +640,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               requestHash: "0".repeat(64),
             },
           ),
-          /hash differs/,
+          /it differs from the actual payload/,
         );
         const corrected = await registerCited([citedSource]);
         assert.equal(corrected.requestHash, fingerprint(full));
@@ -876,7 +879,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               artifacts: [],
             }),
           ),
-          /Subject "character-v2" is already indexed as kind character, label "Mira", pageRole null; repeat it exactly or leave it out\./,
+          /Leave it out or repeat it exactly: subject "character-v2" is already indexed as kind character, label "Mira", pageRole null\./,
         );
         await assert.rejects(
           f.write((m) =>
@@ -892,7 +895,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               ],
             }),
           ),
-          /Artifact "character-description" is already indexed under subject "character-v2" as kind description/,
+          /Leave it out or repeat it exactly: artifact "character-description" is already indexed under subject "character-v2" as kind description/,
         );
         await createCreditIndexes(f.db);
         await createConsumptionIndexes(f.db);
@@ -1005,7 +1008,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         };
         await assert.rejects(
           invoke(firstMutation, payload(changed)),
-          /source content/,
+          /its content differs/,
         );
         await assert.rejects(
           invoke(firstMutation, {
@@ -1015,7 +1018,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               constraints: { authorization: "private" },
             },
           }),
-          /Private bindings/,
+          /private bindings/,
         );
         // Registration checks owned retained metadata; the MCP suite separately
         // verifies complete original bytes and native image delivery.
@@ -1032,7 +1035,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         // the wrong kind keeps the responsibility reason.
         for (const [target, reason] of [
           ["book-subject", /not in the production index/],
-          ["book-concept", /artifact responsibility/],
+          ["book-concept", /responsibility for the selected operation/],
           ["missing-target", /not in the production index/],
         ] as const) {
           const invalid = structuredClone(request);
@@ -1053,12 +1056,12 @@ test("booklet repositories preserve embedded identities and transactional bounda
             ...payload(wrongSubject),
             targets: ["location-spec"],
           }),
-          /artifact responsibility/,
+          /responsibility for the selected operation/,
         );
         const inheritedOperation = { ...request, operation: "constructor" };
         await assert.rejects(
           invoke(firstMutation, payload(inheritedOperation)),
-          /Unsupported child operation "constructor" for "[a-z-]+"\. Use one of: \w/,
+          /Use a supported operation: "constructor" is not available for "[a-z-]+"\. Choices: \w/,
         );
         // Stage 2a (2026-12-16): artifact IDs in prepare input were refused without a path.
         const idsAsContent = {
@@ -1104,7 +1107,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               ],
             },
           }),
-          /childRequest\.sources\.0\.revisionId "[^"]+" is not a revision of this production\. Copy the exact revisionId/,
+          /Copy the exact revisionId that save_revision or the index returned for artifact "[^"]+": childRequest\.sources\.0\.revisionId "[^"]+" is not a revision of this production\./,
         );
         // An ID the format refuses (a space) names the same field.
         await assert.rejects(
@@ -1115,7 +1118,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               sources: [{ ...citation, revisionId: "not an id" }],
             },
           }),
-          /childRequest\.sources\.0\.revisionId: .+\. Copy the exact artifactId, revisionId and contentHash/,
+          /Copy each source exactly as save_revision or the index returned it: childRequest\.sources\.0\.revisionId /,
         );
         const escapedSubject = {
           ...request,
@@ -1123,7 +1126,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         };
         await assert.rejects(
           invoke(firstMutation, payload(escapedSubject)),
-          /Child subject escapes/,
+          /Keep the work inside the registered artifact scope/,
         );
         const artifactSelector = {
           ...request,
@@ -1131,7 +1134,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         };
         await assert.rejects(
           invoke(firstMutation, payload(artifactSelector)),
-          /Child subject escapes/,
+          /Keep the work inside the registered artifact scope/,
         );
         const registered = await invoke(firstMutation, payload(request));
         version = registered.version;
@@ -1174,7 +1177,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             sources: [],
             category: "paidLlm",
           }),
-          /Stored request differs/,
+          /stored request differs/,
         );
         assert.equal((await repo.getProduction(p._id)).mutationLease, null);
         const retry = structuredClone(request);
@@ -1185,7 +1188,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         retry.references[0].url = "https://files.invalid/renewed";
         await assert.rejects(
           invoke(m(), payload(retry, "call-1")),
-          /Reuse or reconcile/,
+          /Reconcile existing work, or reuse it/,
         );
         await t.test(
           "dispatch rejects exhausted usage, reported cost, locked stages and unfunded revisions atomically",
@@ -1235,7 +1238,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                 },
               },
             );
-            await assert.rejects(call(), /call or reported spending ceiling/);
+            await assert.rejects(call(), /spending ceiling is reached/);
             await unchanged();
             await f.db
               .collection("bookletWork")
@@ -1262,7 +1265,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                     .currency,
               },
             });
-            await assert.rejects(call(), /call or reported spending ceiling/);
+            await assert.rejects(call(), /spending ceiling is reached/);
             await unchanged();
             await f.db
               .collection("aiUsage")
@@ -1630,7 +1633,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             ...payload(wrongKnownSubject),
             targets: ["book-roster"],
           }),
-          /Child subject escapes/,
+          /Keep the work inside the registered artifact scope/,
         );
         const grouped = {
           ...request,
@@ -2666,7 +2669,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               session,
             ),
           ),
-          /Production changed/,
+          /production changed/,
         );
         assert.equal(
           (await f.repo.getProduction("production")).documentVersion,
@@ -3088,7 +3091,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         });
         await assert.rejects(
           register("extra", "initial", await mutation()),
-          /allowance exhausted/,
+          /allowance is exhausted/,
         );
         await assert.rejects(
           bookletRepositoryV2(f.db, {
@@ -3108,7 +3111,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         assert.deepEqual(repeated, first);
         await assert.rejects(
           repo.authorizeRetry("production-v2", { ...value, callId: "extra" }),
-          /Changed retry/,
+          /the retry authorization changed/,
         );
         await assert.rejects(
           repo.authorizeRetry("production-v2", {
@@ -3181,7 +3184,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         );
         await assert.rejects(
           register("unapproved", "extra", await mutation()),
-          /allowance exhausted/,
+          /allowance is exhausted/,
         );
         assert.equal(
           (await repo.getProduction("production-v2")).retryPolicy.paidLlm,
@@ -3356,7 +3359,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               retryOf: "second",
             },
           ),
-          /Reuse or reconcile/,
+          /Reconcile existing work, or reuse it/,
         );
       },
     );
@@ -3997,7 +4000,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               runId: "new-run",
             }),
           ),
-          /reconcile/,
+          /[Rr]econcile/,
         );
         assert.equal(
           (
@@ -4063,7 +4066,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               runId: "fresh-run",
             }),
           ),
-          /allowance exhausted/,
+          /allowance is exhausted/,
         );
         assert.equal(await f.db.collection("bookletWork").countDocuments(), 3);
         assert.equal(
@@ -4117,7 +4120,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               retryOf: "image",
             }),
           ),
-          /allowance exhausted/,
+          /allowance is exhausted/,
         );
         const nonPaid = {
           ...registration,
@@ -4164,7 +4167,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               retryOf: "local-3",
             }),
           ),
-          /allowance exhausted/,
+          /allowance is exhausted/,
         );
         assert.equal(
           (await f.v2.getWork("production-v2", "local-3")).retryOrdinal,
@@ -4240,7 +4243,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               requestHash: disguised.requestHash,
             }),
           ),
-          /Correction metadata required/,
+          /Add correction metadata/,
         );
         const separateTask = {
           ...initial,
@@ -4422,7 +4425,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               requestHash: exhausted.requestHash,
             }),
           ),
-          /Correction allowance exhausted/,
+          /correction allowance is exhausted/,
         );
         assert.deepEqual(
           await bookletRepositoryV2(f.db, actor, f.now).getCorrection(
@@ -4472,7 +4475,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                 requestHash: subset.requestHash,
               }),
             ),
-            /Correction allowance exhausted/,
+            /correction allowance is exhausted/,
           );
           assert.equal(
             (
@@ -4532,7 +4535,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               requestHash: extraImage.requestHash,
             }),
           ),
-          /Correction allowance exhausted/,
+          /correction allowance is exhausted/,
         );
         // The financial lifecycle has separate integration tests. These stored receipt
         // fixtures isolate how work scopes survive successive purchased revisions.
@@ -4711,7 +4714,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               units: [{ id: "changed", texts: [] }],
             },
           }),
-          /preserve exact/,
+          /Keep the exact content and assets/,
         );
         const copied = await f.v2.appendRevision("next-production", reuse);
         assert.deepEqual(
@@ -4780,7 +4783,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             revalidatedFrom: nextSource._id,
             content: nextSource.content,
           }),
-          /empty responsibility/,
+          /Leave the responsibility empty/,
         );
       },
     );
@@ -4813,7 +4816,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               targetIds: ["story-v2", "foreign"],
             }),
           ),
-          /identity mismatch/,
+          /the revision, hash or targets differ/,
         );
         const review = {
           callId: "review-1",
@@ -4889,7 +4892,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               },
             }),
           ),
-          /omitted inspected scope/,
+          /Include the inspected scope/,
         );
         await assert.rejects(
           f.write((m) =>
@@ -4906,7 +4909,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               },
             }),
           ),
-          /unobserved coverage/,
+          /Remove coverage the review did not observe/,
         );
         await assert.rejects(
           f.write((m) =>
@@ -4920,7 +4923,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               },
             }),
           ),
-          /unobserved coverage/,
+          /Remove coverage the review did not observe/,
         );
         assert.equal(
           await f.db.collection("bookletAssessments").countDocuments({
@@ -4992,7 +4995,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
           f.write((m) =>
             f.v2.recordAssessment("production-v2", { ...m, ...wholeResult }),
           ),
-          /omitted inspected scope/,
+          /Include the inspected scope/,
         );
         await assert.rejects(
           f.write((m) =>
@@ -5009,7 +5012,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               },
             }),
           ),
-          /unobserved coverage/,
+          /Remove coverage the review did not observe/,
         );
         await f.write((m) =>
           f.v2.recordAssessment("production-v2", {
@@ -5066,7 +5069,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         assert.deepEqual(await gateway.checkpoint(held._id, input), saved);
         await assert.rejects(
           gateway.checkpoint(held._id, { ...input, state: null }),
-          /Changed idempotency/,
+          /new mutationKey for changed content/,
         );
         const stale = {
           ...input,
@@ -5076,7 +5079,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         };
         await assert.rejects(
           gateway.checkpoint(held._id, stale),
-          /Mutation fence changed/,
+          /the fence changed or the production is leased/,
         );
         await assert.rejects(
           gateway.addArtifact(held._id, {
@@ -5284,7 +5287,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         });
         await assert.rejects(
           v2.createProduction(input, { paidLlm: 1 }),
-          /Changed production/,
+          /Use a new key for changed creation content/,
         );
         // imageChecks is outside creationHash: a booklet made before the field existed
         // takes a repeated creation request from a policy that has it without conflict.
@@ -5296,7 +5299,8 @@ test("booklet repositories preserve embedded identities and transactional bounda
           },
         );
         const p = await v2.getProduction(input.id);
-        assert.equal(p.imageChecks, undefined);
+        assert.equal(p.imageChecks, 1);
+        assert.equal(p.discardedImages, 0);
         assert.equal(p.documentVersion, 2);
         assert.deepEqual(p.retryPolicy, {
           paidLlm: 2,
@@ -5344,7 +5348,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         assert.deepEqual(await v2.checkpoint(input.id, checkpoint), written);
         await assert.rejects(
           v2.checkpoint(input.id, { ...checkpoint, state: null }),
-          /Changed idempotency/,
+          /new mutationKey for changed content/,
         );
         const race = await Promise.allSettled(
           ["left", "right"].map((key) =>
@@ -5491,7 +5495,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             ...mutation(),
             sources: [{ ...source, contentHash: "b".repeat(64) }],
           }),
-          /Source identity/,
+          /Cite the source's exact identity/,
         );
         const race = await Promise.allSettled(
           [1, 2].map(() =>
@@ -5660,7 +5664,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             artifactId: "story2",
             kind: "manuscript",
           }),
-          /Duplicate responsibility/,
+          /Duplicate responsibility for subject/,
         );
         await assert.rejects(
           f.repo.addArtifact("production", {

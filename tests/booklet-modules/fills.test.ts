@@ -1,0 +1,1309 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- Actions and stored records are untyped JSON here, as the exchange reads them. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fingerprint } from "../../src/lib/server/foundation/canonical";
+import {
+  FillRefusal,
+  defaultImageModel,
+  fillAction,
+  withAppIndexes,
+  type FillRevision,
+  type FillStore,
+  type FillWork,
+} from "../../src/lib/server/booklets/fills-v2";
+
+// One-package P1a: the exchange fills in what it knows before the guard checks an action.
+// The refused requests of staging journeys r2-after-1 and r3-fix1-1 (2026-12-16/17),
+// rewritten with only artifact and subject IDs, become complete requests here.
+
+const revision = (
+  _id: string,
+  artifactId: string,
+  subjectId: string,
+  content: any,
+  assets: FillRevision["assets"] = [],
+): FillRevision => ({
+  _id,
+  artifactId,
+  subjectId,
+  kind: content.kind,
+  contentHash: fingerprint(content),
+  content,
+  assets,
+});
+const style = {
+  kind: "style",
+  direction: "Soft watercolour shapes, warm evening light and gentle blues.",
+  letteringDirection: "Large rounded lettering, easy for early readers.",
+  exclusions: [],
+};
+const sampleSpec = {
+  kind: "image-spec",
+  purpose: "A style sample: the main character in their world.",
+  requiredFeatures: [],
+  style,
+};
+const description = {
+  kind: "description",
+  name: "Nour",
+  subjectKind: "character",
+  description: "A curious owl.",
+  establishedFacts: [],
+  continuityConstraints: [],
+};
+const span = {
+  textId: "t1",
+  kind: "narration",
+  text: "Hoot",
+  start: 0,
+  end: 4,
+};
+const layout = {
+  kind: "book-layout",
+  canvas: { width: 1024, height: 1536 },
+  direction: "ltr",
+  pages: [
+    {
+      id: "page-1",
+      role: "story",
+      panels: [{ id: "p1", lettering: [span], noText: false }],
+    },
+  ],
+};
+const pageSpec = {
+  kind: "page-spec",
+  pageId: "page-1",
+  panels: [{ id: "p1", lettering: [span], noText: false }],
+};
+const picture = {
+  kind: "reference",
+  asset: { assetId: "asset-1", sha256: "a".repeat(64) },
+};
+const olderStyle = { ...style, direction: "Ink and wash." };
+const rows = [
+  revision("rev-style", "book-style", "book", style),
+  revision("rev-style-0", "book-style", "book", olderStyle),
+  revision(
+    "rev-sample-spec",
+    "style-sample-1-spec",
+    "style-sample-1",
+    sampleSpec,
+  ),
+  revision("rev-description", "char-nour-description", "nour", description),
+  revision("rev-layout", "book-layout", "book", layout),
+  revision("rev-page-spec", "page-1-spec", "page-1", pageSpec),
+  revision(
+    "rev-sample-picture",
+    "style-sample-1-reference",
+    "style-sample-1",
+    picture,
+    [picture.asset],
+  ),
+];
+const artifact = (
+  id: string,
+  kind: string,
+  currentRevisionId: string | null = null,
+) => ({
+  id,
+  kind,
+  currentRevisionId,
+  acceptedRevisionId: null,
+});
+const production = {
+  _id: "production",
+  brief: { language: { tag: "en", direction: "ltr" } },
+  creativeConfigSnapshot: {
+    storyPages: 4,
+    includeCover: true,
+    maxCharacters: 3,
+    maxLocations: 2,
+    maxPanelsPerPage: 3,
+    canvas: { width: 1024, height: 1024, mime: "image/png" },
+    execution: { maxImageCalls: 10 },
+  },
+  subjects: [
+    {
+      id: "book",
+      kind: "book",
+      artifacts: [
+        artifact("book-concept", "concept"),
+        artifact("book-style", "style", "rev-style"),
+        artifact("book-roster", "roster"),
+        artifact("book-layout", "book-layout", "rev-layout"),
+      ],
+    },
+    {
+      id: "style-sample-1",
+      kind: "style-sample",
+      artifacts: [
+        artifact("style-sample-1-spec", "image-spec", "rev-sample-spec"),
+        artifact("style-sample-1-reference", "reference", "rev-sample-picture"),
+      ],
+    },
+    {
+      id: "nour",
+      kind: "character",
+      artifacts: [
+        artifact("char-nour-description", "description", "rev-description"),
+        artifact("nour-image-spec", "image-spec"),
+      ],
+    },
+    {
+      id: "page-1",
+      kind: "page",
+      artifacts: [
+        artifact("page-1-spec", "page-spec", "rev-page-spec"),
+        artifact("page-1-image", "page-image"),
+      ],
+    },
+  ],
+};
+// The originals kept so far, by asset ID (the exchange derives the ID from the output).
+const assets = new Map<string, { assetId: string; sha256: string }>();
+// Confirmed findings by review: what each review reviewed and found.
+const reviews: {
+  reviewed: { artifactId: string; revisionId: string }[];
+  findings: any[];
+}[] = [];
+function store(work: FillWork[] = [], facts: any = null) {
+  const reads: string[][] = [];
+  const workReads: string[] = [];
+  const s: FillStore & { reads: string[][]; workReads: string[] } = {
+    reads,
+    workReads,
+    production,
+    facts,
+    async revisions(ids) {
+      reads.push(ids);
+      return rows.filter((row) => ids.includes(row._id));
+    },
+    async revisionsWithHash(artifactId, contentHash) {
+      return rows
+        .filter(
+          (row) =>
+            row.artifactId === artifactId && row.contentHash === contentHash,
+        )
+        .map((row) => row._id);
+    },
+    async work(callId) {
+      workReads.push(callId);
+      return work.find((row) => row.callId === callId) ?? null;
+    },
+    async findings(ids) {
+      return reviews.flatMap((r) =>
+        r.findings.filter((f) => ids.includes(f.id)),
+      );
+    },
+    async reviewed(ids) {
+      return reviews
+        .filter((r) => r.findings.some((f) => ids.includes(f.id)))
+        .flatMap((r) => r.reviewed);
+    },
+    ownerId: "owner",
+    async asset(assetId) {
+      return assets.get(assetId) ?? null;
+    },
+  };
+  return s;
+}
+const tuple = (id: string) => {
+  const row = rows.find((r) => r._id === id)!;
+  return {
+    artifactId: row.artifactId,
+    revisionId: row._id,
+    contentHash: row.contentHash,
+  };
+};
+/** The first clause of a refusal is what to do, within 100 characters. */
+async function refused(run: Promise<unknown>, pattern: RegExp) {
+  await assert.rejects(run, (error: unknown) => {
+    assert.ok(error instanceof FillRefusal, String(error));
+    assert.match(error.message, pattern);
+    assert.ok(error.message.split(": ")[0].length <= 100, error.message);
+    return true;
+  });
+}
+
+test("r2-after-1: a style sample prepared from artifact IDs only", async () => {
+  const s = store();
+  const filled = await fillAction(
+    "service",
+    {
+      service: "image-executor",
+      callId: "call-sample-image-1",
+      operation: "prepare",
+      items: [{ targetId: "style-sample-1" }],
+      sources: ["style-sample-1-spec", "book-style"],
+    },
+    s,
+  );
+  assert.deepEqual(filled.sources, [
+    tuple("rev-sample-spec"),
+    tuple("rev-style"),
+  ]);
+  assert.deepEqual(filled.registration.targets, ["style-sample-1-reference"]);
+  assert.equal(filled.invocationId, "inv-call-sample-image-1");
+  assert.equal(filled.items[0].itemId, "style-sample-1.prepare");
+  assert.equal(filled.items[0].input.imageKind, "style-sample");
+  assert.deepEqual(filled.items[0].input.settings, {
+    mode: "generate",
+    model: defaultImageModel,
+    count: 1,
+    quality: "high",
+    background: "opaque",
+    canvas: { width: 1024, height: 1024 },
+    format: "png",
+  });
+  assert.equal(s.reads.length, 1, "one revision read");
+  // Sources left out: the subject's specification and the book's style are cited.
+  const bare = await fillAction(
+    "service",
+    {
+      service: "image-executor",
+      callId: "c",
+      operation: "prepare",
+      items: [{ targetId: "style-sample-1" }],
+    },
+    store(),
+  );
+  assert.deepEqual(bare.sources, filled.sources);
+});
+
+test("r2-after-1: a spliced revisionId resolves by its hash, or is refused with the fix first", async () => {
+  const spliced = {
+    artifactId: "book-style",
+    revisionId: "33ff5cdc-96e0-4d1f-986d-e1b753e07ce5",
+  };
+  const ok = await fillAction(
+    "service",
+    {
+      service: "image-executor",
+      callId: "c",
+      operation: "prepare",
+      items: [{ targetId: "style-sample-1" }],
+      sources: [
+        "style-sample-1-spec",
+        { ...spliced, contentHash: tuple("rev-style").contentHash },
+      ],
+    },
+    store(),
+  );
+  assert.deepEqual(ok.sources[1], tuple("rev-style"));
+  await refused(
+    fillAction(
+      "service",
+      {
+        service: "image-executor",
+        callId: "c",
+        operation: "prepare",
+        items: [{ targetId: "style-sample-1" }],
+        sources: [spliced],
+      },
+      store(),
+    ),
+    /^Omit revisionId in sources\.0 to cite the current revision: .* \(current: "rev-style"\)\.$/,
+  );
+  // An older revision is cited on purpose; a supplied hash or content is replaced.
+  const older = await fillAction(
+    "service",
+    {
+      service: "image-executor",
+      callId: "c",
+      operation: "prepare",
+      items: [{ targetId: "style-sample-1" }],
+      sources: [
+        "style-sample-1-spec",
+        {
+          artifactId: "book-style",
+          revisionId: "rev-style-0",
+          contentHash: "f".repeat(64),
+          content: {},
+        },
+      ],
+    },
+    store(),
+  );
+  assert.deepEqual(older.sources[1], tuple("rev-style-0"));
+});
+
+test("r3-fix1-1: a review chooses its mode, hash and sources from what it reviews", async () => {
+  const filled = await fillAction(
+    "service",
+    {
+      service: "quality-reviewer",
+      operation: "create",
+      callId: "review-nour-desc-call-1",
+      items: [{ input: { targetIds: ["char-nour-description"] } }],
+    },
+    store(),
+  );
+  assert.equal(filled.operation, "text");
+  assert.deepEqual(filled.sources, [tuple("rev-description")]);
+  assert.equal(
+    filled.items[0].input.targetHash,
+    tuple("rev-description").contentHash,
+  );
+  assert.deepEqual(filled.items[0].input.referencePositions, []);
+  assert.deepEqual(filled.registration.targets, ["char-nour-description"]);
+  assert.equal(filled.items[0].itemId, "char-nour-description.text");
+  // A picture's review carries exactly its originals.
+  const image = await fillAction(
+    "service",
+    {
+      service: "quality-reviewer",
+      callId: "review-picture",
+      items: [
+        {
+          input: {
+            targetIds: ["style-sample-1-reference"],
+            referencePositions: [0, 1, 2],
+          },
+        },
+      ],
+    },
+    store(),
+  );
+  assert.equal(image.operation, "image");
+  assert.deepEqual(image.references, [picture.asset]);
+  assert.deepEqual(image.items[0].input.referencePositions, [0]);
+  // A picture's request check reviews the prepared request: the unsaved picture is not cited.
+  const prepared = { requestHash: "h".repeat(64) };
+  const request = await fillAction(
+    "service",
+    {
+      service: "quality-reviewer",
+      operation: "image_request",
+      callId: "preflight",
+      sources: ["style-sample-1-spec"],
+      items: [
+        {
+          input: {
+            targetIds: ["nour-image-spec"],
+            prepared,
+            targetHash: "wrong",
+          },
+        },
+      ],
+    },
+    store(),
+  );
+  assert.deepEqual(request.sources, [tuple("rev-sample-spec")]);
+  assert.equal(request.items[0].input.targetHash, prepared.requestHash);
+});
+
+test("a malformed action is refused with what to correct, never thrown", async () => {
+  await refused(
+    fillAction(
+      "service",
+      { service: "story-planner", operation: "cast", items: ["x"] },
+      store(),
+    ),
+    /^Send each item in service\.items as an object/,
+  );
+  await refused(
+    // Any shape the fills do not expect fails as a refusal, as the guard's own did.
+    fillAction(
+      "save_revision",
+      { artifactId: "book-style", content: { kind: "style" } },
+      {
+        ...store(),
+        get production(): any {
+          throw new TypeError("Cannot read properties of null");
+        },
+      },
+    ),
+    /^Check every field of save_revision against its documented shape/,
+  );
+});
+
+test("r3-fix1-1: a picture's format and canvas are the purchased ones; a page's are its layout's", async () => {
+  const sample = await fillAction(
+    "service",
+    {
+      service: "image-executor",
+      callId: "c",
+      operation: "prepare",
+      items: [
+        {
+          targetId: "style-sample-1",
+          input: {
+            settings: {
+              model: "default",
+              count: 12,
+              canvas: { width: 1, height: 1 },
+              format: "image/png",
+            },
+            lettering: [span],
+          },
+        },
+      ],
+    },
+    store([], { usage: { workAttempts: { paidImage: 7 } } }),
+  );
+  assert.equal(sample.items[0].input.settings.format, "png");
+  assert.deepEqual(sample.items[0].input.settings.canvas, {
+    width: 1024,
+    height: 1024,
+  });
+  assert.equal(sample.items[0].input.settings.model, defaultImageModel);
+  assert.equal(
+    sample.items[0].input.settings.count,
+    3,
+    "capped to the pictures left",
+  );
+  assert.equal(
+    sample.items[0].input.lettering,
+    undefined,
+    "no invented lettering",
+  );
+  const page = await fillAction(
+    "service",
+    {
+      service: "image-executor",
+      callId: "c",
+      operation: "prepare",
+      items: [{ targetId: "page-1" }],
+    },
+    store(),
+  );
+  assert.deepEqual(page.sources, [
+    tuple("rev-page-spec"),
+    tuple("rev-style"),
+    tuple("rev-layout"),
+  ]);
+  assert.deepEqual(page.items[0].input.settings.canvas, layout.canvas);
+  assert.deepEqual(page.items[0].input.lettering, [span]);
+  assert.deepEqual(page.registration.targets, ["page-1-image"]);
+});
+
+test("Generate draws its preparation, named by callId", async () => {
+  const prepared = {
+    callId: "prep",
+    imageKind: "style-sample",
+    sources: [tuple("rev-sample-spec")],
+    references: [],
+    requestHash: "h",
+  };
+  const work: FillWork = {
+    callId: "prep",
+    service: "image-executor",
+    operation: "prepare",
+    status: "succeeded",
+    targetIds: ["style-sample-1-reference"],
+    sources: [tuple("rev-sample-spec")],
+    resultPayload: { items: [{ prepared }] },
+  };
+  const generating = store([work]);
+  const filled = await fillAction(
+    "service",
+    {
+      service: "image-executor",
+      callId: "gen",
+      operation: "generate",
+      items: [
+        { targetId: "style-sample-1", input: { prepared: { callId: "prep" } } },
+      ],
+    },
+    generating,
+  );
+  // Ceiling: one work read and no revision read.
+  assert.deepEqual(
+    [generating.workReads.length, generating.reads.length],
+    [1, 0],
+  );
+  assert.deepEqual(filled.items[0].input.prepared, prepared);
+  assert.deepEqual(filled.sources, prepared.sources);
+  assert.deepEqual(filled.registration.targets, ["style-sample-1-reference"]);
+  await refused(
+    fillAction(
+      "service",
+      {
+        service: "image-executor",
+        callId: "gen",
+        operation: "generate",
+        items: [{ input: { prepared: "missing" } }],
+      },
+      store([work]),
+    ),
+    /^Prepare the picture first: /,
+  );
+});
+
+test("the purchase's constraints win, and a maximum takes the smaller value", async () => {
+  const paginate = await fillAction(
+    "service",
+    {
+      service: "page-composer",
+      callId: "c",
+      operation: "paginate",
+      constraints: {
+        canvas: { width: 1, height: 1 },
+        storyPages: 40,
+        maxPanelsPerPage: 2,
+        attempt: 2,
+      },
+      fence: 3,
+      registration: { fence: 3 },
+    },
+    store(),
+  );
+  assert.deepEqual(paginate.constraints, {
+    canvas: { width: 1024, height: 1024 },
+    direction: "ltr",
+    storyPages: 4,
+    includeCover: true,
+    maxPanelsPerPage: 2,
+    attempt: 2,
+  });
+  assert.equal(paginate.fence, undefined);
+  assert.equal(paginate.registration.fence, undefined);
+  assert.deepEqual(paginate.registration.targets, ["book-layout"]);
+  assert.equal(paginate.items[0].targetId, "book");
+  const cast = await fillAction(
+    "service",
+    {
+      service: "story-planner",
+      callId: "c",
+      operation: "cast",
+      constraints: { maxCharacters: 9 },
+    },
+    store(),
+  );
+  assert.equal(cast.constraints.maxCharacters, 3);
+  assert.deepEqual(cast.registration.targets, ["book-roster"]);
+});
+
+test("compose and character specifications name stored subjects and revisions", async () => {
+  await refused(
+    fillAction(
+      "service",
+      {
+        service: "page-composer",
+        callId: "c",
+        operation: "compose",
+        items: [{ targetId: "page-1", input: { pageIds: ["page-9"] } }],
+      },
+      store(),
+    ),
+    /^Use page subject IDs in compose pageIds \(page-1\): "page-9"\.$/,
+  );
+  const spec = await fillAction(
+    "service",
+    {
+      service: "art-director",
+      callId: "c",
+      operation: "character_spec",
+      items: [{ targetId: "nour" }],
+    },
+    store(),
+  );
+  assert.equal(spec.items[0].input.descriptionRevisionId, "rev-description");
+  assert.deepEqual(spec.sources, [tuple("rev-description")]);
+  assert.deepEqual(spec.registration.targets, ["nour-image-spec"]);
+});
+
+test("a re-run of the same action fills the same request", async () => {
+  const action = {
+    service: "image-executor",
+    callId: "call-sample-image-1",
+    invocationId: "made-up-1",
+    operation: "prepare",
+    items: [{ targetId: "style-sample-1" }],
+    sources: ["book-style"],
+  };
+  const first = await fillAction("service", action, store());
+  const again = await fillAction(
+    "service",
+    { ...action, invocationId: "made-up-2" },
+    store(),
+  );
+  assert.equal(fingerprint(first), fingerprint(again));
+});
+
+test("questions, acceptance, completion and retention take stored identities", async () => {
+  const ask = await fillAction(
+    "request_human",
+    {
+      question: "Which style?",
+      turn: {
+        version: 1,
+        parts: [
+          {
+            type: "styles",
+            prompt: "Pick",
+            options: [
+              { id: "a", label: "A", target: "style-sample-1-reference" },
+            ],
+          },
+        ],
+      },
+    },
+    store(),
+  );
+  assert.deepEqual(ask.targets, [tuple("rev-sample-picture")]);
+  assert.deepEqual(
+    ask.turn.parts[0].options[0].target,
+    tuple("rev-sample-picture"),
+  );
+  assert.equal(ask.turn.parts[0].options[0].assetId, "asset-1");
+  assert.deepEqual(ask.presentation, { version: 1, cards: [] });
+  const review = {
+    revisionId: "rev-style",
+    contentHash: tuple("rev-style").contentHash,
+    targetIds: ["book-style", "book"],
+    assetIds: [],
+  };
+  assert.deepEqual(
+    await fillAction(
+      "record_acceptance",
+      { artifactId: "book-style" },
+      store([], { acceptanceReview: review }),
+    ),
+    review,
+  );
+  await refused(
+    fillAction(
+      "complete",
+      { manifestRevisionId: "old" },
+      {
+        ...store(),
+        production: {
+          ...production,
+          subjects: [
+            {
+              id: "book",
+              kind: "book",
+              artifacts: [artifact("book-manifest", "book-manifest", "now")],
+            },
+          ],
+        },
+      },
+    ),
+    /^Complete the current manifest "now": "old" is an older revision\.$/,
+  );
+  const generate: FillWork = {
+    callId: "gen",
+    service: "image-executor",
+    operation: "generate",
+    status: "succeeded",
+    targetIds: [],
+    sources: [],
+    resultPayload: { items: [{ outputs: [{ outputKey: "gen:0" }] }] },
+  };
+  assert.equal(
+    (await fillAction("retain_original", { callId: "gen" }, store([generate])))
+      .outputKey,
+    "gen:0",
+  );
+});
+
+test("refusals start with what to do", async () => {
+  await refused(
+    fillAction(
+      "service",
+      { service: "manuscript", callId: "c", operation: "draft" },
+      store(),
+    ),
+    /^Use an operation of manuscript: write, reconcile_characters, reconcile_locations \(not "draft"\)\.$/,
+  );
+  await refused(
+    fillAction(
+      "service",
+      {
+        service: "manuscript",
+        callId: "c",
+        operation: "write",
+        sources: ["nowhere"],
+      },
+      store(),
+    ),
+    /^Index the artifact write writes, then name its subject: no target \(book manuscript\)\.$/,
+  );
+  await refused(
+    fillAction(
+      "service",
+      {
+        service: "image-executor",
+        callId: "c",
+        operation: "prepare",
+        items: [{ targetId: "style-sample-1" }],
+        sources: ["book-concept"],
+      },
+      store(),
+    ),
+    /^Save "book-concept" before citing it: sources\.0 has no saved revision yet\.$/,
+  );
+});
+
+test("indexing a story planner's proposals uses their subject IDs, in one work read", async () => {
+  const cast: FillWork = {
+    callId: "cast-1",
+    service: "story-planner",
+    operation: "cast",
+    status: "succeeded",
+    targetIds: ["book-roster"],
+    sources: [],
+    resultPayload: {
+      items: [
+        {
+          proposals: [
+            { kind: "description", subjectId: "char-mira" },
+            { kind: "roster", subjectId: "book" },
+          ],
+        },
+      ],
+    },
+  };
+  const s = store([cast]);
+  const ok = await fillAction(
+    "index",
+    {
+      callId: "cast-1",
+      subjects: [
+        { id: "char-mira", kind: "character", label: "Mira", pageRole: null },
+      ],
+      artifacts: [],
+    },
+    s,
+  );
+  assert.equal(ok.callId, undefined, "the callId only selects the proposals");
+  assert.deepEqual([s.workReads.length, s.reads.length], [1, 0]);
+  await refused(
+    fillAction(
+      "index",
+      {
+        callId: "cast-1",
+        subjects: [
+          { id: "mira", kind: "character", label: "Mira", pageRole: null },
+        ],
+        artifacts: [],
+      },
+      store([cast]),
+    ),
+    /^Index the proposal's own subject ID \(char-mira\), not "mira"\.$/,
+  );
+});
+
+test("a Generate's picture is saved by its callId, as the exchange saves it", async () => {
+  const generated: FillWork = {
+    callId: "generate-1",
+    service: "image-executor",
+    operation: "generate",
+    status: "succeeded",
+    targetIds: ["page-1-image"],
+    sources: [tuple("rev-page-spec"), tuple("rev-style")],
+    evidenceIds: ["evidence-1"],
+    resultPayload: { items: [{ outputs: [{ outputKey: "generate-1:0" }] }] },
+  };
+  const save = (s: FillStore) =>
+    fillAction("save_revision", { content: { callId: "generate-1" } }, s);
+  // Not kept yet: keep the original first.
+  await refused(save(store([generated])), /^Retain the original first/);
+  const assetId = fingerprint([
+    "owner",
+    "production",
+    "generate-1",
+    "generate-1:0",
+    null,
+  ]);
+  assets.set(assetId, { assetId, sha256: "b".repeat(64) });
+  try {
+    const filled = await save(store([generated]));
+    assert.deepEqual(filled, {
+      artifactId: "page-1-image",
+      content: { kind: "page-image", asset: assets.get(assetId) },
+      assets: [assets.get(assetId)],
+      sources: generated.sources,
+      evidence: ["evidence-1"],
+      mutationKey: fingerprint([
+        "exchange-picture",
+        "generate-1",
+        "generate-1:0",
+      ]),
+    });
+    await refused(
+      fillAction(
+        "save_revision",
+        { artifactId: "book-style", content: { callId: "generate-1" } },
+        store([generated]),
+      ),
+      /^Save the picture to its target/,
+    );
+  } finally {
+    assets.delete(assetId);
+  }
+});
+
+test("a question's character part shows the stored description, not the Manager's copy", async () => {
+  const filled = await fillAction(
+    "request_human",
+    {
+      turn: {
+        version: 1,
+        parts: [
+          {
+            type: "character",
+            target: "char-nour-description",
+            name: "Noor",
+            description: "An owl who is shy.",
+            assetId: null,
+          },
+          {
+            type: "approval",
+            target: "char-nour-description",
+            subject: "Nour",
+          },
+        ],
+      },
+    },
+    store(),
+  );
+  const part = filled.turn.parts[0];
+  assert.equal(part.name, "Nour");
+  assert.equal(part.description, "A curious owl.");
+  assert.deepEqual(part.target, tuple("rev-description"));
+  assert.deepEqual(filled.targets, [tuple("rev-description")]);
+});
+
+test("a book manifest cites its pages' pictures: the Manager names pages and assetIds only", async () => {
+  const picture = {
+    kind: "page-image",
+    asset: { assetId: "asset-page-1", sha256: "b".repeat(64) },
+  };
+  rows.push(
+    revision("rev-page-image", "page-1-image", "page-1", picture, [
+      picture.asset,
+    ]),
+  );
+  try {
+    const s = store();
+    const pageImage = production.subjects[3].artifacts[1];
+    const withPicture = {
+      ...production,
+      subjects: production.subjects.map((subject) =>
+        subject.id === "book"
+          ? {
+              ...subject,
+              artifacts: [
+                ...subject.artifacts,
+                artifact("book-manifest", "book-manifest"),
+              ],
+            }
+          : subject,
+      ),
+    };
+    pageImage.currentRevisionId = "rev-page-image";
+    const filled = await fillAction(
+      "save_revision",
+      {
+        artifactId: "book-manifest",
+        content: {
+          kind: "book-manifest",
+          pages: [{ pageId: "page-1", assetId: "asset-page-1" }],
+          continuityPairs: [],
+        },
+      },
+      { ...s, production: withPicture },
+    );
+    assert.deepEqual(filled.sources, [tuple("rev-page-image")]);
+    // A page named without its assetId takes its picture's.
+    const bare = await fillAction(
+      "save_revision",
+      {
+        artifactId: "book-manifest",
+        content: {
+          kind: "book-manifest",
+          pages: [{ pageId: "page-1" }],
+          continuityPairs: [],
+        },
+      },
+      { ...s, production: withPicture },
+    );
+    assert.deepEqual(bare.content.pages, [
+      { pageId: "page-1", assetId: "asset-page-1" },
+    ]);
+    assert.deepEqual(filled.assets, [picture.asset]);
+    assert.deepEqual(filled.evidence, []);
+    assert.match(filled.mutationKey, /^save-[a-f0-9]{48}$/);
+    // A page whose picture is not indexed is refused with what to do first.
+    await refused(
+      fillAction(
+        "save_revision",
+        {
+          artifactId: "book-manifest",
+          content: {
+            kind: "book-manifest",
+            pages: [{ pageId: "nour", assetId: "x" }],
+            continuityPairs: [],
+          },
+        },
+        { ...s, production: withPicture },
+      ),
+      /^Index and save the picture of page "nour" first: /,
+    );
+  } finally {
+    rows.pop();
+    production.subjects[3].artifacts[1].currentRevisionId = null;
+  }
+});
+
+test("a correction names its findings: the app adds the task's family and rootId", async () => {
+  const filled = await fillAction(
+    "service",
+    {
+      service: "art-director",
+      callId: "fix-style",
+      operation: "style",
+      intent: "revise",
+      items: [{ targetId: "book", feedback: "Softer colours." }],
+      registration: { correction: { findingIds: ["finding-1"], rootId: "x" } },
+    },
+    store(),
+  );
+  // The task's identity: production, service, operation, sorted targets and funding.
+  assert.deepEqual(filled.registration.correction, {
+    findingIds: ["finding-1"],
+    family: "llm",
+    rootId: fingerprint([
+      "production",
+      "art-director",
+      "style",
+      ["book-style"],
+      "platform",
+    ]),
+  });
+  const picture = await fillAction(
+    "service",
+    {
+      service: "image-executor",
+      callId: "fix-picture",
+      operation: "prepare",
+      items: [{ targetId: "style-sample-1" }],
+      registration: { correction: { findingIds: ["finding-2"] } },
+    },
+    store(),
+  );
+  assert.equal(picture.registration.correction.family, "image");
+  assert.match(picture.registration.correction.rootId, /^[a-f0-9]{64}$/);
+});
+
+test("a correction review names its findings: the app adds the baseline they were found on", async () => {
+  const finding = {
+    id: "finding-1",
+    classification: "confirmed",
+    note: "Too dark.",
+  };
+  reviews.push({
+    reviewed: [{ artifactId: "book-style", revisionId: "rev-style-0" }],
+    findings: [finding],
+  });
+  try {
+    const correction = (findingIds: string[]) =>
+      fillAction(
+        "service",
+        {
+          service: "quality-reviewer",
+          callId: "review-fix",
+          operation: "correction",
+          items: [{ input: { targetIds: ["book-style"], findingIds } }],
+        },
+        store(),
+      );
+    const filled = await correction(["finding-1"]);
+    const input = filled.items[0].input;
+    assert.deepEqual(input.before, olderStyle);
+    assert.deepEqual(input.after, style);
+    assert.deepEqual(input.findings, [finding]);
+    assert.deepEqual(
+      filled.sources.map((s: any) => s.revisionId),
+      ["rev-style", "rev-style-0"],
+    );
+    // A second round: the failed correction review of an in-between revision also
+    // named finding-1. The newest review holding it is the one meant.
+    reviews.unshift({
+      reviewed: [{ artifactId: "book-style", revisionId: "rev-style-1" }],
+      findings: [finding],
+    });
+    rows.push(
+      revision("rev-style-1", "book-style", "book", {
+        ...style,
+        direction: "Pastel.",
+      }),
+    );
+    try {
+      const second = await correction(["finding-1"]);
+      assert.deepEqual(second.items[0].input.before, {
+        ...style,
+        direction: "Pastel.",
+      });
+    } finally {
+      reviews.shift();
+      rows.pop();
+    }
+    // Findings on the current revision: nothing is corrected yet.
+    reviews.unshift({
+      reviewed: [{ artifactId: "book-style", revisionId: "rev-style" }],
+      findings: [{ ...finding, id: "finding-now" }],
+    });
+    try {
+      await refused(
+        correction(["finding-now"]),
+        /^The findings are on "book-style"'s current revision: correct it first/,
+      );
+    } finally {
+      reviews.shift();
+    }
+    await refused(
+      correction(["finding-9"]),
+      /^Name the findings the review of "book-style"'s earlier revision confirmed/,
+    );
+  } finally {
+    reviews.pop();
+  }
+});
+
+test("a picture's correction review compares both originals, the baseline's first", async () => {
+  const older = {
+    kind: "reference",
+    asset: { assetId: "asset-sample-0", sha256: "c".repeat(64) },
+  };
+  rows.push(
+    revision(
+      "rev-sample-picture-0",
+      "style-sample-1-reference",
+      "style-sample-1",
+      older,
+      [older.asset],
+    ),
+  );
+  reviews.push({
+    reviewed: [
+      {
+        artifactId: "style-sample-1-reference",
+        revisionId: "rev-sample-picture-0",
+      },
+    ],
+    findings: [{ id: "finding-2", classification: "confirmed" }],
+  });
+  try {
+    const filled = await fillAction(
+      "service",
+      {
+        service: "quality-reviewer",
+        callId: "review-picture-fix",
+        operation: "correction",
+        items: [
+          {
+            input: {
+              targetIds: ["style-sample-1-reference"],
+              findingIds: ["finding-2"],
+            },
+          },
+        ],
+      },
+      store(),
+    );
+    const input = filled.items[0].input;
+    assert.equal(input.visual, true);
+    assert.deepEqual(
+      input.referencePositions.map((i: number) => filled.references[i].assetId),
+      ["asset-sample-0", picture.asset.assetId],
+    );
+  } finally {
+    reviews.pop();
+    rows.pop();
+  }
+});
+
+test("a whole-book review names its pages only: pageIds become its targets (#64 P6)", async () => {
+  const picture = {
+    kind: "page-image",
+    asset: { assetId: "asset-page-1", sha256: "b".repeat(64) },
+  };
+  const manifest = {
+    kind: "book-manifest",
+    pages: [{ pageId: "page-1", assetId: "asset-page-1" }],
+    continuityPairs: [],
+  };
+  rows.push(
+    revision("rev-page-image", "page-1-image", "page-1", picture, [
+      picture.asset,
+    ]),
+    revision("rev-manifest", "book-manifest", "book", manifest),
+  );
+  const pageImage = production.subjects[3].artifacts[1];
+  pageImage.currentRevisionId = "rev-page-image";
+  const withManifest = {
+    ...production,
+    subjects: production.subjects.map((subject) =>
+      subject.id === "book"
+        ? {
+            ...subject,
+            artifacts: [
+              ...subject.artifacts,
+              artifact("book-manifest", "book-manifest", "rev-manifest"),
+            ],
+          }
+        : subject,
+    ),
+  };
+  try {
+    const filled = await fillAction(
+      "service",
+      {
+        service: "quality-reviewer",
+        callId: "review-book",
+        operation: "whole_book",
+        final: false,
+        items: [{ input: { pageIds: ["page-1"] } }],
+      },
+      { ...store(), production: withManifest },
+    );
+    assert.deepEqual(filled.items[0].input.targetIds, ["page-1"]);
+    assert.deepEqual(filled.registration.targets, ["page-1"]);
+    assert.deepEqual(
+      filled.sources.map((s: any) => s.artifactId),
+      ["book-manifest", "page-1-image"],
+    );
+    assert.deepEqual(filled.items[0].input.referencePositions, [0]);
+  } finally {
+    rows.pop();
+    rows.pop();
+    pageImage.currentRevisionId = null;
+  }
+});
+
+test("the manifest is accepted by naming its artifact: the app takes the revision, hash and originals its whole-book review covers (#64 P6)", async () => {
+  const picture = {
+    kind: "page-image",
+    asset: { assetId: "asset-page-1", sha256: "b".repeat(64) },
+  };
+  const manifest = revision(
+    "rev-manifest",
+    "book-manifest",
+    "book",
+    {
+      kind: "book-manifest",
+      pages: [{ pageId: "page-1", assetId: "asset-page-1" }],
+      continuityPairs: [],
+    },
+    [picture.asset],
+  );
+  rows.push(manifest);
+  const withManifest = {
+    ...production,
+    subjects: production.subjects.map((subject) =>
+      subject.id === "book"
+        ? {
+            ...subject,
+            artifacts: [
+              ...subject.artifacts,
+              artifact("book-manifest", "book-manifest", "rev-manifest"),
+            ],
+          }
+        : subject,
+    ),
+  };
+  try {
+    const filled = await fillAction(
+      "record_acceptance",
+      { artifactId: "book-manifest" },
+      {
+        ...store([], {
+          manifestReview: {
+            manifestRevisionId: "rev-manifest",
+            manifestHash: manifest.contentHash,
+          },
+        }),
+        production: withManifest,
+      },
+    );
+    assert.deepEqual(filled, {
+      revisionId: "rev-manifest",
+      contentHash: manifest.contentHash,
+      targetIds: ["book-manifest"],
+      assetIds: ["asset-page-1"],
+    });
+  } finally {
+    rows.pop();
+  }
+});
+
+test("a service writing an artifact index lacks gets the app's index just before it", () => {
+  const subjects = [
+    {
+      id: "book",
+      kind: "book",
+      artifacts: [{ id: "book-style", kind: "style" }],
+    },
+    { id: "nour", kind: "character", artifacts: [] },
+  ];
+  const concept = {
+    action: "service",
+    service: "story-planner",
+    operation: "concept",
+    items: [{ targetId: "book" }],
+  };
+  assert.deepEqual(withAppIndexes(subjects, [concept]), [
+    {
+      item: {
+        action: "index",
+        subjects: [],
+        artifacts: [
+          { subjectId: "book", artifactId: "book-concept", kind: "concept" },
+        ],
+      },
+      origin: null,
+    },
+    { item: concept, origin: 0 },
+  ]);
+  // Indexed earlier in the decision, registered by the Manager, or already listed: none added.
+  const indexed = {
+    action: "index",
+    subjects: [],
+    artifacts: [
+      { subjectId: "book", artifactId: "my-concept", kind: "concept" },
+    ],
+  };
+  assert.equal(withAppIndexes(subjects, [indexed, concept]).length, 2);
+  assert.equal(
+    withAppIndexes(subjects, [{ ...concept, registration: { targets: ["x"] } }])
+      .length,
+    1,
+  );
+  assert.equal(
+    withAppIndexes(subjects, [{ ...concept, operation: "style" }]).length,
+    1,
+  );
+  // A composition of several pages: each page's specification.
+  const pages = [
+    ...subjects,
+    { id: "page-1", kind: "page", artifacts: [] },
+    { id: "page-2", kind: "page", artifacts: [] },
+  ];
+  const compose = withAppIndexes(pages, [
+    {
+      action: "service",
+      service: "page-composer",
+      operation: "compose",
+      items: [
+        {
+          targetIds: ["page-1", "page-2"],
+          input: { pageIds: ["page-1", "page-2"] },
+        },
+      ],
+    },
+  ]);
+  assert.deepEqual(
+    compose[0].item.artifacts.map((a: any) => a.artifactId),
+    ["page-1-page-spec", "page-2-page-spec"],
+  );
+  // Cast: the book's roster; a new character's description comes from its proposal.
+  const cast = withAppIndexes(subjects, [
+    { ...concept, operation: "cast", items: [{ targetId: "book" }] },
+  ]);
+  assert.deepEqual(cast[0].item.artifacts, [
+    { subjectId: "book", artifactId: "book-roster", kind: "roster" },
+  ]);
+});

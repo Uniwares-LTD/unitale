@@ -37,15 +37,15 @@ The retained selector fixture records 48 selectors, source hashes and both publi
 and extraction commits. Six tester selectors are excluded from production. The
 reference's callbacks, patched plugins and fixed persona counts are not target requirements.
 
-| Reference | Role / operations | Meaningful output |
-| --- | --- | --- |
-| J01-J04 | Story Planner: concept, outline, cast, locations | Story direction, ordered beats, individual subject descriptions and roster |
-| J05-J07 | Manuscript: write, reconcile_characters, reconcile_locations | Ordered units, exact renderable text, sourced narrative facts |
-| J08-J10 | Art Director: style, sample_spec, character_spec, location_spec | Reusable style and targeted image specifications |
-| J11-J12 | Page Composer: paginate, compose | Ordered layout, panels, exact text routing, page/cover specifications |
-| J13 / serializers | Image Executor: prepare, generate | Deterministic final request; exact provider execution and original files |
-| Judges | Reviewer: text, specification, image_request, image, whole_book, correction | Scoped coverage, findings, disposition and limitations |
-| Manager | create, continue, revise, recover | Serial coordination, app communication and checkpointed intent |
+| Reference         | Role / operations                                                           | Meaningful output                                                          |
+| ----------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| J01-J04           | Story Planner: concept, outline, cast, locations                            | Story direction, ordered beats, individual subject descriptions and roster |
+| J05-J07           | Manuscript: write, reconcile_characters, reconcile_locations                | Ordered units, exact renderable text, sourced narrative facts              |
+| J08-J10           | Art Director: style, sample_spec, character_spec, location_spec             | Reusable style and targeted image specifications                           |
+| J11-J12           | Page Composer: paginate, compose                                            | Ordered layout, panels, exact text routing, page/cover specifications      |
+| J13 / serializers | Image Executor: prepare, generate                                           | Deterministic final request; exact provider execution and original files   |
+| Judges            | Reviewer: text, specification, image_request, image, whole_book, correction | Scoped coverage, findings, disposition and limitations                     |
+| Manager           | create, continue, revise, recover                                           | Serial coordination, app communication and checkpointed intent             |
 
 Every creative operation supports scoped revise with explicit baseline and feedback.
 Pagination uses the selected manuscript. Composition uses the selected immutable
@@ -118,6 +118,15 @@ subject references, layout, pages, whole-book assessment, selected manifest.
 
 Amended for #64 on 2026-12-11: image-request review is configurable and no longer gates
 the image call. See the [responsiveness decisions](response-times.md#decisions-accepted).
+
+Amended for #64 on 2026-12-17 (one-package plan, implemented on the branch, unreleased): the
+Manager package still owns which versions are final and reviewed (D14). The app now fills,
+from stored records and before its checks, a review's mode, sources, target hash, originals
+and positions, and an acceptance or completion from its single candidate review; a
+completion is refused when the reviewed manifest is no longer current. It refuses with the
+action or stored value that resolves the refusal. This changes who writes the fields, not who
+decides to review. The release order is in the
+[staging runbook](../../staging-first-deployment.md#release-the-one-package-booklet-update-p7-planned).
 
 Manager checks artifacts before accepting/downstream use. Before image Generate,
 require a pass for the exact prepared prompt, settings, sources, ordered originals
@@ -372,14 +381,14 @@ checks must not be reported as Dify journeys. Two clean read-only reviews per ch
 
 ### Remaining evidence gates
 
-| Gate | Required evidence | Status |
-| --- | --- | --- |
-| E1 | Accepted models/settings, structured output, original image calls, no blind/whole-flow replay; planned bounded action retries and accepted SDK retries/default timeout and incomplete usage reported | Isolated feasibility and installed-source audit verified; shared-provider configuration/import/export readback verified; actual revised-binding execution and application-bound observations pending |
-| E2 | Manager-only native-file byte round trip, order, hashes, practical capacity and expiry/recovery | Partial: two small originals passed native parent/child byte comparison; application path, capacity and expiry pending |
-| E3 | Real child wrappers, nested control, partial failures, Human Input and durable resume | Partial: deterministic child, Loop/Assigner, failure branch and same-run native Human Input resume proved; Manager/application journeys pending |
-| E4 | Owned Manager import, managed MCP permissions, suite/observer/reviewer bindings | Pending |
-| E5 | Exact briefs/languages/products, configured prices and finite approved paid cap | Pending |
-| E6 | Current local checks/reviews at the candidate identity | Recorded in candidate evidence |
+| Gate | Required evidence                                                                                                                                                                                    | Status                                                                                                                                                                                               |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E1   | Accepted models/settings, structured output, original image calls, no blind/whole-flow replay; planned bounded action retries and accepted SDK retries/default timeout and incomplete usage reported | Isolated feasibility and installed-source audit verified; shared-provider configuration/import/export readback verified; actual revised-binding execution and application-bound observations pending |
+| E2   | Manager-only native-file byte round trip, order, hashes, practical capacity and expiry/recovery                                                                                                      | Partial: two small originals passed native parent/child byte comparison; application path, capacity and expiry pending                                                                               |
+| E3   | Real child wrappers, nested control, partial failures, Human Input and durable resume                                                                                                                | Partial: deterministic child, Loop/Assigner, failure branch and same-run native Human Input resume proved; Manager/application journeys pending                                                      |
+| E4   | Owned Manager import, managed MCP permissions, suite/observer/reviewer bindings                                                                                                                      | Pending                                                                                                                                                                                              |
+| E5   | Exact briefs/languages/products, configured prices and finite approved paid cap                                                                                                                      | Pending                                                                                                                                                                                              |
+| E6   | Current local checks/reviews at the candidate identity                                                                                                                                               | Recorded in candidate evidence                                                                                                                                                                       |
 
 ### Feasibility evidence requirements
 

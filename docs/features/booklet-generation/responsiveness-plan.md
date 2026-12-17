@@ -123,34 +123,274 @@ See the [history](responsiveness-history.md).
   The five stage 2a journeys also paused on Manager copy or correction errors. The page
   showed the general failure message instead of the pause reason.
 
-### Next steps (proposed 2026-12-16, after r2-after-1)
+### Remaining work as one package (2026-12-17)
 
-The app is now about 11 % of a turn. The remaining time is the Manager's decisions and
-Dify's overhead per tool node, and the books stop on what the Manager copies. The order
-below follows that.
+Owner, 2026-12-17: "we don't want to over-fit the prompts to this specific failure. I want
+a broader audit and improvement"; "Review and verify all suggested fixes again … Create a
+full, efficiently checkpointed implementation plan"; "Validate the remaining works and fold
+them into the plan checkpoints"; and "Consider the whole plan as one package so the app
+and Dify would be updated at the end of implementation. No need to be backward compatible
+unless necessary. We can cleanup the db or discard all current booklets so we keep the code
+and schema clean."
 
-| Step           | Work                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Gate and measurement                                                                                                                |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Fix 1 (R3 fix) | **The app derives what the Manager cannot copy.** In `prepare`, the specification and style contents come from the cited source revisions; the Manager's copy is no longer required, and a copy that differs is replaced. A source whose `revisionId` is wrong is resolved by its `artifactId` and `contentHash`, which bind the content exactly. **The guard's own stops** (`app_refused`, `loop_guard`) show the page's general pause message, not the failure message; the guard's technical text is not shown. Tests in `booklet-exchange.test.ts` replay `r2-after-1`'s two refused requests. | 1 Fake journey (`r3-fix1-1`). It is expected to reach the sample image.                                                             |
-| R4 app part    | C1 excerpts and the C7 neutral audience, gated on a declared 0.5.0 context contract (being built on `task/64-r4-app`). A 0.4.0 call gets today's context. C1 needs Fix 1, because a Manager that sees excerpts cannot copy full contents.                                                                                                                                                                                                                                                                                                                                                          | Ships with Fix 1 or right after it. It has no effect until 0.5.0 is registered.                                                     |
-| R4 package     | Probes first: C2 (Start input over 4,000 characters) and C3 (an HTTP node instead of the exchange node, kept only if it saves at least 0.5 s). Then 0.5.0: read the full text only when judging content, item 7's node cuts, C7, and whichever of C2 and C3 passed. Prompt changes get a read-only review (N9).                                                                                                                                                                                                                                                                                    | Sync, publish and register on staging. 5 Fake journeys, the owner's mode switch, 1 real journey. Rollback: re-register revision 31. |
-| R3 rest        | Items 10 (read model) and 8's first part (F9). Deferred: about 0.3–0.5 s a turn against about 7.5 s. They are built only if, after R4, the app is still over 1 s median per exchange or a context still passes 24 KiB.                                                                                                                                                                                                                                                                                                                                                                             | Decided from R4's measurement. If built, 1 real journey.                                                                            |
-| R5             | Acceptance as planned: up to 3 real journeys, the final integrated review and the report with C4.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Final acceptance by the owner.                                                                                                      |
+Every item was re-verified against the code at `738bac2` by four read-only agents (app
+identities and refusals; the Manager package and its context; the specialists; the
+creator's flow, resilience and remaining work), then reviewed for correctness and swept for
+remaining work by two more. The audit behind it is
+[Values the booklet models produce](model-values.md). Where an older section of this plan
+conflicts (decided defaults C2, C3 and C8, checkpoint 9's items 4, 7, 8, 10, 11 and 12,
+the status tables of 2026-12-14), this section governs.
 
-Follow-ups outside the steps:
+**Rule.** The model is never the source of a value the system already knows. A model
+chooses, writes and judges; the app and the package's code fill in identities, copies and
+anything computable, and every refusal names the stored value or the action that resolves
+it.
 
-- **The proposed `aiJobs` index:** needs approval.
-- **After a rollback:** a suspension made while the previous release is live sets no
-  `stopRequested`, so before rolling forward the agent re-applies the flag to in-progress
-  productions of suspended accounts. This is needed only if a rollback happens.
-- **A redundant read:** a woken copy dropped because a read started after its poll causes
-  one more read. This is bounded and left as is.
+**Delivery.** Everything is built and verified on `task/64-responsiveness`, then released
+once: one PR to `main`, one promotion to `_staging` whose migration discards the staging
+booklets, and the Dify update (specialists, then the Manager) in the same window. Nothing
+reaches staging before P7, so there are no in-between journeys; each checkpoint is proven
+by tests, the local fixture and the scripted Manager.
+
+**Where the time goes.** A turn is about 3.4–4.4 s of Manager decision, about 1.2 s of
+Dify's MCP node and 0.85–1.34 s of app (about 40 database commands; the per-command time
+varies with staging's database). A refused exchange wastes a whole turn: at 14–18 %
+refusals that is about 0.5 s of every exchange, more than any remaining app optimisation.
+
+**What dropping backward compatibility removes**
+
+- The `contextContract` gate and the 0.4.0 context: the excerpted context is the only one.
+- The frozen Python guard of Manager revision 29 and its differential test: the guard is
+  the app's own, and the fills go into it.
+- `contentHash` and most `revisionId`s from what the Manager sends: it cites an
+  `artifactId`, and a `revisionId` only to cite an older revision (reviews, corrections).
+- The `audienceNotStated` marker: briefs store `Not stated`.
+- The tolerant reads added for a rollback to the previous release (#174): the fields they
+  allowed to be missing become required.
+- Manager revision 31 as a rollback target on its own: a rollback reverts the app and Dify
+  together.
+
+| Checkpoint | Scope                                                  | Proven by                                                          |
+| ---------- | ------------------------------------------------------ | ------------------------------------------------------------------ |
+| P1a        | App: what the models send, and refusals                | Account suites, replays of refused staging requests                |
+| P1b        | App: the Manager's context                             | Context tests, size on the long fixture                            |
+| P2         | App: database work, schema cleanup, the data reset     | Command counts, migration test, booklet model docs                 |
+| P3         | App: the page's pause messages and the measuring tools | UI tests, browser check                                            |
+| P4         | Specialist packages                                    | Code-node tests on recorded outputs                                |
+| P5         | Manager package 0.5.0                                  | Package tests, one paid replay round on draft nodes, prompt review |
+| P6         | Integration and documentation                          | End-to-end local book, `validate:changed`, whole-package review    |
+| P7         | Release and staging measurement                        | 5 Fake journeys, 1 real                                            |
+| P8         | Acceptance                                             | Up to 3 real journeys, report, owner's acceptance                  |
+
+Each checkpoint ends with its tests green, a read-only review (N2), a commit and a push.
+
+#### P1a. What the models send, and refusals (app)
+
+**The app fills what it knows** (in the guard, before its checks)
+
+- Sources and `request_human` targets from an `artifactId`: the artifact's current revision,
+  refreshed so a revision saved earlier in the same decision resolves; a `revisionId` only
+  when an older revision is meant.
+- `itemId`, `registration.targets` from each item's subject and the operation's
+  responsibility, review `targetIds`, Generate's `prepared` from its preparation's `callId`,
+  and `retain_original.outputKey` when the work has one output.
+- `record_acceptance` from `acceptanceReview` and `complete` from `manifestReview` when
+  exactly one candidate exists; `complete` only when the reviewed manifest is the current
+  one, otherwise refused naming both revisions.
+- Review `targetHash`, `continuityPairs` and reference positions (exactly the target's
+  originals; extra positions are refused).
+- One table of source-derived fields per operation: a prepare's specification and style, a
+  page picture's lettering and canvas from its page specification, a correction's before,
+  after and findings, a revise's baseline.
+- `invocationId` and `mutationKey` minted deterministically, so a retry hashes the same.
+- A test proves that a re-run after a refusal gives the same `requestHash`.
+
+**Overrides and checks**
+
+- A picture `prepare`'s canvas and format are the purchased ones (Fix 2, `738bac2`),
+  `settings` is created when omitted and `count` is capped to the purchase's allowance.
+- Pack constraints win: canvas, direction, story pages and cover are the purchased ones;
+  the maxima take the smaller of the Manager's and the pack's.
+- `fence` never enters a child request.
+- `compose.pageIds` must be page subjects and `descriptionRevisionId` a cited revision.
+- `index` with a story planner's `callId` refuses a subject ID that differs from the
+  proposal's, naming it.
+- A retained original refused for a size or format the provider changed gets a refusal
+  naming the stored cause and a `retention_failed` pause; the Manager is not pointed at a
+  silent second paid picture.
+
+**Refusals**
+
+- `bookletMissing` says which record and which ID; capacity refusals name the limit and
+  count; identity mismatches and the guard's own messages name the stored value or the
+  action. The hint comes first and fits in 100 characters, so it survives the journal's
+  160-character note.
+- A test scans every message the Manager can receive and fails on one without a hint.
+
+Exit: account suites green; the refused requests of `r2-after-1` and `r3-fix1-1`, rewritten
+with only artifact IDs, are accepted; the exchange command ceilings hold, with scenarios for
+the `index` check and Generate's `prepared` added.
+
+#### P1b. The Manager's context (app)
+
+- Contents are excerpts (C1, built); sources follow the index order and each revision
+  appears once, in `sources`; the five `*Complete` flags become lists of what was left out;
+  the stand-in `latest` after a refusal is marked; the Generate work's sources and evidence
+  are derived from its `callId`; the brief's audience reads `Not stated` (C7).
+- `request_human` character, location and synopsis parts that cite a target get the stored
+  text from the app; quoted text that remains is checked against the target.
+- The exchange reply carries `finish`'s formatting (item 7, about 0.19 s a Run).
+
+Exit: the context under 24 KiB on the long fixture, or flagged; the omission lists and the
+marked `latest` covered by tests.
+
+#### P2. Database work, schema cleanup and the data reset (app)
+
+- Parallel reads (R3 item 8): independent reads before the exchange's transaction run in
+  parallel and the production is written once. Built now, since there is no later release
+  to add it.
+- Schema: the fields #174 tolerated become required, `audienceNotStated` and the
+  `contextContract` input go, and nothing reads a shape only older books had.
+- Migration `booklets:0008-reset`, before release. Production is inactive and holds no
+  booklets, so it changes nothing there. On staging it refuses to start while a booklet Run
+  is active or a credit hold is open (holds are released through the existing settlement),
+  then deletes the stored image files, then the booklet productions, revisions, work,
+  assessments, assets and booklet Runs, and the records only booklets use, and verifies
+  none remain. Ledger and audit records stay as history. A reverted app must start with
+  this migration recorded as applied; a test proves it.
+- The booklet model guide, JSON example and both Mermaid diagrams are updated; then
+  `npm run docs:booklet-model` and `npm run check:docs`.
+
+Exit: the profiled plain exchange at most 30 commands (32 today) and the 5-page compose
+below 101; settlement figures equal R1's in the Fake walk; the migration test passes on a
+copy of the fixture data.
+
+#### P3. The page and the measuring tools (app)
+
+- A guard stop tells the creator in plain words what kind of stop it was, and two identical
+  refusals across Runs show that the step keeps stopping; the Manager's refusal notes are
+  never shown. New pause keys, including `retention_failed`, go into `pauseCodes`, the page
+  dictionaries and every catalog language. The wording is drafted under
+  [Creator wording](#creator-wording-s7-s8-s9) for the owner's approval.
+- `scripts/dify/refusal-scan.mjs` classifies refusals by the audit's classes;
+  `scripts/staging/journey.mjs` ends with one line: exchanges, median exchange time and
+  commands, refusals by class, pause code.
+
+Exit: UI tests and the browser check of the pause messages green.
+
+#### P4. Specialist packages
+
+- A model mistake fails the item, not the whole run; items matched by ID when they are the
+  requested set, otherwise by position with a limitation.
+- `kind` filled for single-kind operations; `subjectId` where one proposal has one target
+  (not for new characters and places, whose IDs the model mints).
+- Reviewer: coverage from its request in all three pack copies, with a test that keeps them
+  identical; unknown `evidenceIds` dropped with a limitation; `orderedPixelInputs` replaced
+  by "attachments follow `references`, from zero"; the picture and asked packs merged into
+  one code node (item 7).
+- Page composer: returns `{textId, start, end}` and code fills text, kind and speaker;
+  canvas, direction, page IDs and `noText` come from its request; composing copies panels
+  from the layout.
+- Art director: facts and style come from their sources.
+- `speaker` and subject lists checked when a roster or description is cited.
+
+Exit: the code nodes run against recorded specialist outputs, including the model mistakes
+above; `specialist-contracts.test.ts` amended; `manifest.json` hashes and version refreshed.
+
+#### P5. Manager package 0.5.0
+
+- Prompt: one template per action shape and the book manifest's shape, citing by
+  `artifactId`; fixed tables of operations, kinds and page roles in the prompt (cacheable,
+  outside the 24 KiB cap), with step order left to the prompt (D22); excerpts and omission
+  lists explained; the save-then-cite instruction removed; the audience question asked when
+  the brief says `Not stated` and the idea gives none; `decide` and `decide-strong`
+  identical. No `read_document` node: P1 derives what excerpts hide.
+- Graph: no `contextContract` parameter; `finish` drops the formatting P1 moved; the
+  simulator's node references re-derived.
+- The replay harness gains the app's request validators and shape scoring, contexts in the
+  new shape and audience cases; one paid replay round on staging Dify's draft decide node
+  compares the 0.4.0 and 0.5.0 prompts (the live Manager is untouched).
+  `native-package.test.ts` amended. One read-only prompt review (N9).
+
+Exit: package tests green; the replay shows fewer refusals for 0.5.0 than for 0.4.0 and no
+class 1 or 2 refusal.
+
+#### P6. Integration and documentation
+
+- The scripted Manager and the Fake specialist results follow the new shapes; a local book
+  runs from start to finish on the fixture, with the browser checks.
+- `validate:changed` against `main`; a whole-package review by two reviewers (N2).
+- Documentation: `response-times.md` (D17's result, "Built so far", the baseline),
+  `contracts.md`'s "planned" checks, `prd.md#r10`, `workflow-design.md` and
+  `workflow-package-spec.md` against D3–D5 and D13–D17, `mcp.md#database-cost` and
+  `runs.md` figures, `model-values.md`, the README authoring rules, AGENTS.md's
+  `audienceNotStated` exception removed, and the staging runbook: the release order below,
+  the transport probe, and the joint rollback.
+
+Exit: the local book finishes; validation passes apart from the known environment checks;
+both reviews pass.
+
+#### P7. Release and staging measurement
+
+1. Merge the PR into `main` (N3) and promote to `_staging` (N4). Staging's migration
+   controller cannot apply migrations (its `recovery.json` is missing), so, as for
+   `booklets:0007`, the owner or Infrastructure takes a backup and applies
+   `booklets:0008-reset` with the image's migration runner; the agent confirms it with the
+   read-only migrations report.
+2. Record each Dify app's current version, refresh the MCP catalog, sync and publish the
+   five specialists and check `synced`, sync the Manager draft; the owner registers it.
+3. Abort: two `app_refused`, `invalid_request` or `loop_guard` pauses in the first Fake
+   journey, or a decision failing its schema, stop the journeys; rollback reverts the
+   promotion, republishes the recorded specialists and the owner re-registers revision 31.
+4. 5 Fake journeys (staging is in Fake mode now), the owner's switch to Real, 1 real
+   journey. The full 0.5.0 loop is first seen here: P5's replay covers only first
+   decisions, so the abort rule carries that risk.
+
+Exit: every Fake journey finishes (the [pass rule](#gono-go-pass-rule), with the
+re-derived node counts); at most 3 refusals across the 5 Fake journeys and none of class 1
+or 2; Manager decision median at most 3.5 s; the real journey meets the pass rule. A
+refusal miss is reported and carried into P8, not a halt under N8; a book that stops on one
+is a fix.
+
+#### P8. Acceptance
+
+Up to 3 real journeys with the accounting checks of `booklets.inspect` (no failed
+settlement, no stuck work); the report against every row of checkpoint 1's table; the
+final integrated review from the base commit to `main`; the owner's acceptance. The report
+proposes, for the owner: C4 (internal routing), the staging migration controller gap
+(`recovery.json` missing) and the deferred items below. Optional owner check: a real
+stopped step, by lowering the step limit.
+
+**Dropped or deferred, with reasons**
+
+| Item                                      | Decision | Reason                                                                                                      |
+| ----------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------- |
+| Nested structured output for the Manager  | Deferred | Unknown whether Dify accepts it; a rejection fails every decision. P1's refusals cover the shapes meanwhile |
+| C2, a long Start input                    | Deferred | Unconfirmed on the service API, breaks the empty-Start rule and provisioning, saves 1.5–2 s once per Run    |
+| C3, an HTTP node in place of the exchange | Dropped  | Saves about 0.5 s but needs a code node and loses the image files children read. C4 is the route            |
+| Item 7's child hint                       | Deferred | Would pass up to 256 KiB through the exchange; built only if `resultWait` exceeds 0.3 s                     |
+| Item 10, the read model                   | Dropped  | Large, adds writes; P1's context and P2's reads cover its aim                                               |
+| The `aiJobs` index                        | Dropped  | No measured slow query; the candidate read is bounded by an existing index                                  |
+| Checking `{statement, source}` provenance | Deferred | Free text that nothing reads; checking it could drop real provenance                                        |
+
+**Journeys and approvals**
+
+- Fake journeys: 13 of N6's 20 used; P7 takes 5, leaving 2. Real: P7 1, P8 at most 3,
+  within N6's 8 once the journey ledger confirms earlier use.
+- N3: one checkpoint merge (P7) and its fixes.
+- Owner approvals: the pause wording (P3); N9 widened to P4's and P5's changes; N5 widened
+  to sync and publish the story planner, manuscript, art director and page composer; one
+  paid replay round (about 124 Manager decisions, within the replay ledger's remaining
+  221); the data reset `booklets:0008-reset` on staging, applied by the owner or Infrastructure; at P7 the Manager registration and
+  the mode switches (no administrator file, O2).
+
+#### Standing rules for the remaining work
 
 A fault found on staging is fixed on the same branch as a fix PR, reviewed like a
 checkpoint, merged and released. At most two fixes per checkpoint; a third is a halt.
 **Mode switches.** No administrator sign-in file exists (O2), so the owner switches the AI
 modes. There are three switches: Fake → Real after R1's Fake journeys, and Real → Fake → Real
-around R4's Fake journeys. R2 and R3 measure on Real and need none. At each switch the agent
+around P7's Fake journeys (R4 in the earlier numbering). R2 and R3 measure on Real and need none. At each switch the agent
 asks once and waits; that wait is not a halt.
 
 **Journey cap.** A fix's re-measurement repeats only its checkpoint's journeys. If that
@@ -160,41 +400,6 @@ If R1's Fake journeys still pause on content the real Manager rejects, the first
 makes the Fake text follow the request further (the field it contradicts, read from the
 Manager's pause reason). The Fake reviewer stays without findings: it must not invent
 problems to unlock corrections.
-
-### Model-value slices (proposed 2026-12-17)
-
-Owner, 2026-12-17: "we don't want to over-fit the prompts to this specific failure. I
-want a broader audit and improvement." The audit is in
-[Values the booklet models produce](model-values.md). Its rule: the model is never the
-source of a value the system already knows. Of the 24 refusals in 133 staging
-exchanges, 3 were identities and 1 a copy; 10 were request shapes and 8 choices outside
-a known set. The slices are grouped by class, not by incident, and replace the
-incident-led proposals of the same day.
-
-| Slice | Class                          | Work                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Where                 |
-| ----- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| V1    | 1. System identity             | **Cite by artifact ID.** `revisionId` and `contentHash` become optional wherever the Manager cites a revision (service sources, `request_human` targets, `record_acceptance`, `complete`). The app resolves the current revision when the action runs, so a revision saved earlier in the same decision can be cited. A supplied value that is stale is refused with the current one named, never upgraded silently. `record_acceptance` derives hash, targets and assets from the revision; reviews derive `targetHash`, `targetIds` and reference positions; `index` can take a story-planner proposal by `{callId}`. Fix 1's `derivePrepareInputs` becomes one table of source-derived fields per operation. Pack `constraints` win over the model's; prepare `settings` are checked against the purchased canvas and format at registration; `compose.pageIds` and `descriptionRevisionId` are checked to exist; `fence` is dropped from child requests. All additive: the 0.4.0 package keeps working. | App                   |
-| V2    | Refusals                       | **Every refusal the Manager can receive names the stored value or the action that resolves it.** "Booklet record not found." says which record and which ID; capacity messages name the limit and the count; "Unsupported action" lists the actions; identity mismatches name the stored values (stored values may be echoed; the model's own input still is not). A table-driven test lists every Manager-reachable message and fails on one without a hint.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | App                   |
-| V3    | Context honesty                | Gated on the 0.5.0 context contract. `sources` follow the index order and name what they leave out; the five `*Complete` flags become lists of the omitted IDs; the stand-in `latest` after a refusal is marked; pointers to read actions the Manager lacks are removed; each revision appears once, in `sources`, and elsewhere by artifact ID, so the hashes leave the context. The Generate work's sources and evidence, which the picture fallback asks for, are derived by `{callId}`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | App                   |
-| V4    | 3. Known sets and shapes       | The 0.5.0 Manager prompt states each action's shape once, as a template per operation (today several shapes are prose only, the book manifest has none), and the context names the operations valid for the current stage. If Dify's structured output accepts a nested schema, `actions_json` gets one with enums for `action`, `service`, `operation`, `kind` and `pageRole`; a C2-style draft probe settles this first. The prompt drops the save-then-cite instruction V1 makes unnecessary, mentions the omission lists of V3, and says excerpts are excerpts.                                                                                                                                                                                                                                                                                                                                                                                                                                         | Package 0.5.0         |
-| V5    | 1–3 in the specialists         | Each `pack` node fills `kind` (single-kind operations), `subjectId` (from the target or page), and matches items by position; a model mistake fails the item, not the run. The reviewer's coverage comes from its request; the page composer's canvas, direction, pages, `noText`, lettering text, kind and speaker come from the constraints and manuscript (the model gives text ID and split points), and compose copies panels from the layout; the art director's facts and style come from their sources. Membership checks for `speaker`, beat and unit subjects, `evidenceIds` and `{statement, source}` provenance drop unknown values with a limitation. The reviewer prompt's `orderedPixelInputs` is supplied or removed.                                                                                                                                                                                                                                                                       | Package 0.5.0         |
-| V6    | 5. Claims shown to the creator | `request_human` character, location and synopsis parts may cite a target and let the app inline the stored text; quoted text that remains is checked against the target's content. The pause reason and milestone labels keep the prompt's no-progress rule; the page keeps showing its own pause messages.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | App and package 0.5.0 |
-
-Class 4 (IDs the model mints) is already checked for format, uniqueness and collisions
-and needs no slice.
-
-**Order.** V1 and V2 together as one checkpoint PR after Fix 1's release; they also
-help the 0.4.0 package, and one Fake journey measures them. V3 joins the R4 app part. V4,
-V5 and the prompt half of V6 join the R4 package, so 0.5.0 is one package round with one
-read-only prompt review (N9), measured by R4's 5 Fake journeys and its real journey.
-
-**Acceptance.** Measured over R4's journeys against the baseline above: refusals at most
-5 % of exchanges, none of class 1 or 2; no field of class 1 to 3 in the audit left
-silently accepted; the V2 test green; and each Fake journey reaching the end or a pause
-the Manager chose. The audit's tables are updated with the outcome.
-
-**Journeys.** 13 of N6's 20 Fake journeys are used with `r3-fix1-1`; V1 and V2 add one
-and R4 keeps its five, leaving one in reserve.
 
 ### Owner inputs, given once before R1
 
@@ -2240,23 +2445,27 @@ limitation and the picture is used.
 English drafts. The other catalog languages are translated in checkpoint 7 and listed in
 its PR.
 
-| Where                                      | Text                                                                                                                                                                                                                               |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Text step                                  | "Writing the concept…", "Writing the outline…", "Writing the manuscript…", "Choosing the style…", "Planning the pictures…"                                                                                                         |
-| Review of a text                           | "Checking the outline…", with the artifact's name                                                                                                                                                                                  |
-| Several questions in one turn (approved)   | "Question 2 of 3"; Arabic "السؤال 2 من 3"                                                                                                                                                                                          |
-| Image step                                 | "Picture 2 of 4"                                                                                                                                                                                                                   |
-| Review of a picture                        | "Checking picture 2 of 4…"                                                                                                                                                                                                         |
-| After 20 s without a change                | "This is taking longer than usual. Your work so far is saved."                                                                                                                                                                     |
-| Charge not yet settled                     | "Confirming the charge…"                                                                                                                                                                                                           |
-| Pause: a step took too long                | "This step took too long, so we stopped it. Your work so far is saved. You were not charged for this step. Press Continue to try again." When no retry is left, the message for a step that cannot be tried again is shown instead |
-| Pause: retries on hold                     | "Several steps are taking too long right now, so we are waiting before trying again. Your work so far is saved. Nothing new was charged. Press Continue again in a little while."                                                  |
-| Pause: not enough credit                   | "You do not have enough credit for the next step. Your work so far is saved. Nothing was charged for it. Add credit, then press Continue."                                                                                         |
-| Pause: a limit of this book is reached     | "This book has reached its limit for this kind of step. Your work so far is saved. Nothing was charged for the step. Contact us to carry on."                                                                                      |
-| Failure: a provider error                  | "Something went wrong while making this step. Your work so far is saved. You were not charged for this step. Press Continue to try again."                                                                                         |
-| Failure: the charge could not be made      | "We could not confirm the charge for this step. Your work so far is saved. Nothing was charged. Press Continue to try again."                                                                                                      |
-| General pause                              | "This book is paused. Your work so far is saved. Nothing new was charged. Press Continue to carry on."                                                                                                                             |
-| Failure: a step that cannot be tried again | "This step failed and cannot be tried again. Your work so far is saved. You were not charged for this step. Contact us to carry on."                                                                                               |
+| Where                                                 | Text                                                                                                                                                                                                                               |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Text step                                             | "Writing the concept…", "Writing the outline…", "Writing the manuscript…", "Choosing the style…", "Planning the pictures…"                                                                                                         |
+| Review of a text                                      | "Checking the outline…", with the artifact's name                                                                                                                                                                                  |
+| Several questions in one turn (approved)              | "Question 2 of 3"; Arabic "السؤال 2 من 3"                                                                                                                                                                                          |
+| Image step                                            | "Picture 2 of 4"                                                                                                                                                                                                                   |
+| Review of a picture                                   | "Checking picture 2 of 4…"                                                                                                                                                                                                         |
+| After 20 s without a change                           | "This is taking longer than usual. Your work so far is saved."                                                                                                                                                                     |
+| Charge not yet settled                                | "Confirming the charge…"                                                                                                                                                                                                           |
+| Pause: a step took too long                           | "This step took too long, so we stopped it. Your work so far is saved. You were not charged for this step. Press Continue to try again." When no retry is left, the message for a step that cannot be tried again is shown instead |
+| Pause: retries on hold                                | "Several steps are taking too long right now, so we are waiting before trying again. Your work so far is saved. Nothing new was charged. Press Continue again in a little while."                                                  |
+| Pause: not enough credit                              | "You do not have enough credit for the next step. Your work so far is saved. Nothing was charged for it. Add credit, then press Continue."                                                                                         |
+| Pause: a limit of this book is reached                | "This book has reached its limit for this kind of step. Your work so far is saved. Nothing was charged for the step. Contact us to carry on."                                                                                      |
+| Failure: a provider error                             | "Something went wrong while making this step. Your work so far is saved. You were not charged for this step. Press Continue to try again."                                                                                         |
+| Failure: the charge could not be made                 | "We could not confirm the charge for this step. Your work so far is saved. Nothing was charged. Press Continue to try again."                                                                                                      |
+| General pause                                         | "This book is paused. Your work so far is saved. Nothing new was charged. Press Continue to carry on."                                                                                                                             |
+| Failure: a step that cannot be tried again            | "This step failed and cannot be tried again. Your work so far is saved. You were not charged for this step. Contact us to carry on."                                                                                               |
+| Pause: the step was refused (P3, proposed 2026-12-17) | "This step could not be completed as planned, so we paused it. Your work so far is saved. Nothing new was charged. Press Continue to try again."                                                                                   |
+| Pause: no progress (P3, proposed)                     | "This step stopped because it was not making progress. Your work so far is saved. Nothing new was charged. Press Continue to try again."                                                                                           |
+| Pause: a picture could not be kept (P3, proposed)     | "The picture for this step could not be kept. Your work so far is saved. Press Continue to make it again."                                                                                                                         |
+| Pause: the same step keeps stopping (P3, proposed)    | "This step has stopped the same way more than once. Your work so far is saved. Nothing new was charged. You can press Continue again later, or contact us."                                                                        |
 
 ### A step stopped for taking too long (D19, R10)
 
