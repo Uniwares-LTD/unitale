@@ -165,7 +165,7 @@ const finding = {
   targetId: "book-concept",
   expected: "Readable",
   observed: "Small",
-  evidenceIds: ["beat-1"],
+  evidenceIds: ["book-concept"],
 };
 
 /** One realistic good output for every operation. */
@@ -474,28 +474,212 @@ test("model defects fail only their own item and name the broken rule", () => {
   const mixed = {
     items: [
       { ...item([concept]).items[0] },
-      { ...item([{ ...concept, kind: "story" }]).items[0], itemId: "item-2" },
+      {
+        ...item([
+          { ...concept, content: { ...concept.content, audience: { age: 5 } } },
+        ]).items[0],
+        itemId: "item-2",
+      },
     ],
   };
   const packed = pack("story-planner", two, mixed);
   assert.equal(packed.status, "partial");
   assert.equal(packed.items[0].status, "succeeded");
-  assert.match(packed.items[1].limitations[0], /^contract: proposal kind must be concept/);
+  assert.match(
+    packed.items[1].limitations[0],
+    /^contract: concept\.audience must be a string/,
+  );
 
-  const cases: [Role, any, { kind: string; subjectId: string; content: any }[], RegExp][] = [
-    ["story-planner", request("story-planner", "concept"), [{ ...concept, content: { ...concept.content, audience: { age: 5 } } }], /concept\.audience must be a string/],
-    ["story-planner", request("story-planner", "concept"), [{ ...concept, subjectId: "the book" }], /subjectId/],
-    ["story-planner", request("story-planner", "outline"), [{ kind: "outline", subjectId: "book", content: { summary: "s", beats: [{ id: 1 }] } }], /every beat needs a valid string id/],
-    ["story-planner", request("story-planner", "cast", { constraints: { maxCharacters: 2 } }), [{ kind: "description", subjectId: "c", content: description("location") }, { kind: "roster", subjectId: "book", content: { subjectIds: ["c"] } }], /subjectKind must be character/],
-    ["story-planner", request("story-planner", "cast", { constraints: { maxCharacters: 2 } }), [{ kind: "description", subjectId: "c", content: { ...description("character"), establishedFacts: [{ fact: "x" }] } }, { kind: "roster", subjectId: "book", content: { subjectIds: ["c"] } }], /strings or \{statement\} objects/],
-    ["story-planner", request("story-planner", "cast", { constraints: { maxCharacters: 2 } }), [{ kind: "description", subjectId: "c", content: description("character") }, { kind: "roster", subjectId: "book", content: { subjectIds: [] } }], /listed in the roster/],
-    ["manuscript", request("manuscript", "write"), [{ kind: "manuscript", subjectId: "book", content: { units: [{ id: "u", texts: [{ id: "t", kind: "sfx", text: "Bang" }] }] } }], /text\.kind must be one of/],
-    ["manuscript", request("manuscript", "write"), [{ kind: "manuscript", subjectId: "book", content: { units: [{ id: "u" }] } }], /texts array/],
-    ["manuscript", request("manuscript", "write"), [{ kind: "manuscript", subjectId: "book", content: { units: [{ id: "u", texts: [{ id: "t", kind: "dialogue", text: "Hi", speaker: "Ryan the brave" }] }] } }], /speaker must be a subject ID/],
-    ["art-director", request("art-director", "sample_spec"), [{ kind: "sample_spec", subjectId: "s", content: { purpose: "p", requiredFeatures: [], style: {} } }], /proposal kind must be image-spec/],
-    ["art-director", request("art-director", "style"), [{ kind: "style", subjectId: "book", content: { direction: { mood: "soft" }, letteringDirection: "l", exclusions: [] } }], /style\.direction must be a string/],
-    ["quality-reviewer", sent(good.at(-1)!), [{ kind: "assessment", subjectId: "book-concept", content: { ...good.at(-1)!.proposals[0].content, limitations: ["Could not see page 2"] } }], /pass needs an empty limitations array/],
-    ["quality-reviewer", sent(good.at(-1)!), [{ kind: "assessment", subjectId: "book-concept", content: { ...good.at(-1)!.proposals[0].content, findings: [{ ...finding, targetId: "beat-1" }] } }], /targetId must be one of coverage\.targetIds/],
+  const cases: [
+    Role,
+    any,
+    { kind: string; subjectId: string; content: any }[],
+    RegExp,
+  ][] = [
+    [
+      "story-planner",
+      request("story-planner", "concept"),
+      [{ ...concept, content: { ...concept.content, audience: { age: 5 } } }],
+      /concept\.audience must be a string/,
+    ],
+    [
+      "story-planner",
+      request("story-planner", "cast", { constraints: { maxCharacters: 2 } }),
+      [
+        {
+          kind: "description",
+          subjectId: "the cast",
+          content: description("character"),
+        },
+      ],
+      /subjectId/,
+    ],
+    [
+      "story-planner",
+      request("story-planner", "outline"),
+      [
+        {
+          kind: "outline",
+          subjectId: "book",
+          content: { summary: "s", beats: [{ id: 1 }] },
+        },
+      ],
+      /every beat needs a valid string id/,
+    ],
+    [
+      "story-planner",
+      request("story-planner", "cast", { constraints: { maxCharacters: 2 } }),
+      [
+        {
+          kind: "description",
+          subjectId: "c",
+          content: description("location"),
+        },
+        { kind: "roster", subjectId: "book", content: { subjectIds: ["c"] } },
+      ],
+      /subjectKind must be character/,
+    ],
+    [
+      "story-planner",
+      request("story-planner", "cast", { constraints: { maxCharacters: 2 } }),
+      [
+        {
+          kind: "description",
+          subjectId: "c",
+          content: {
+            ...description("character"),
+            establishedFacts: [{ fact: "x" }],
+          },
+        },
+        { kind: "roster", subjectId: "book", content: { subjectIds: ["c"] } },
+      ],
+      /strings or \{statement\} objects/,
+    ],
+    [
+      "story-planner",
+      request("story-planner", "cast", { constraints: { maxCharacters: 2 } }),
+      [
+        {
+          kind: "description",
+          subjectId: "c",
+          content: description("character"),
+        },
+        { kind: "roster", subjectId: "book", content: { subjectIds: [] } },
+      ],
+      /listed in the roster/,
+    ],
+    [
+      "manuscript",
+      request("manuscript", "write"),
+      [
+        {
+          kind: "manuscript",
+          subjectId: "book",
+          content: {
+            units: [
+              { id: "u", texts: [{ id: "t", kind: "sfx", text: "Bang" }] },
+            ],
+          },
+        },
+      ],
+      /text\.kind must be one of/,
+    ],
+    [
+      "manuscript",
+      request("manuscript", "write"),
+      [
+        {
+          kind: "manuscript",
+          subjectId: "book",
+          content: { units: [{ id: "u" }] },
+        },
+      ],
+      /texts array/,
+    ],
+    [
+      "manuscript",
+      request("manuscript", "write"),
+      [
+        {
+          kind: "manuscript",
+          subjectId: "book",
+          content: {
+            units: [
+              {
+                id: "u",
+                texts: [
+                  {
+                    id: "t",
+                    kind: "dialogue",
+                    text: "Hi",
+                    speaker: "Ryan the brave",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      /speaker must be a subject ID/,
+    ],
+    [
+      "story-planner",
+      request("story-planner", "cast", { constraints: { maxCharacters: 2 } }),
+      [
+        {
+          kind: "character",
+          subjectId: "c",
+          content: description("character"),
+        },
+      ],
+      /proposal kind must be description or roster for cast/,
+    ],
+    [
+      "art-director",
+      request("art-director", "style"),
+      [
+        {
+          kind: "style",
+          subjectId: "book",
+          content: {
+            direction: { mood: "soft" },
+            letteringDirection: "l",
+            exclusions: [],
+          },
+        },
+      ],
+      /style\.direction must be a string/,
+    ],
+    [
+      "quality-reviewer",
+      sent(good.at(-1)!),
+      [
+        {
+          kind: "assessment",
+          subjectId: "book-concept",
+          content: {
+            ...good.at(-1)!.proposals[0].content,
+            limitations: ["Could not see page 2"],
+          },
+        },
+      ],
+      /pass needs an empty limitations array/,
+    ],
+    [
+      "quality-reviewer",
+      sent(good.at(-1)!),
+      [
+        {
+          kind: "assessment",
+          subjectId: "book-concept",
+          content: {
+            ...good.at(-1)!.proposals[0].content,
+            findings: [{ ...finding, targetId: "beat-1" }],
+          },
+        },
+      ],
+      /targetId must be one of coverage\.targetIds/,
+    ],
   ];
   for (const [role, r, proposals, rule] of cases) assert.match(broken(role, r, item(proposals)), rule);
   // Truncated or non-JSON content is a model defect too.
@@ -535,12 +719,519 @@ test("lossless tolerance: null optional fields are dropped and reviewer identity
   assert.match(packed.items[0].limitations[1], /^contract: proposals ignored/);
 });
 
-test("identity and integrity violations still raise", () => {
+test("a wrong item list or a revision outside its target fails items, never the run", () => {
   const r = request("story-planner", "concept");
   const concept = good[0].proposals[0];
-  assert.throws(() => pack("story-planner", r, { items: [] }), /Missing\/duplicate\/unrequested/);
-  const revise = { ...r, intent: "revise", items: [{ itemId: "item-1", targetId: "book", baseline: {}, feedback: {}, input: {} }] };
-  assert.throws(() => pack("story-planner", revise, item([{ ...concept, subjectId: "other" }])), /Revision escaped target/);
+  const none = pack("story-planner", r, { items: [] });
+  assert.equal(none.status, "failed");
+  assert.match(
+    none.items[0].limitations[0],
+    /^contract: no result was returned/,
+  );
+  // Not JSON at all is a model defect as well.
+  assert.equal(
+    JSON.parse(
+      run("story-planner", "pack", {
+        request: JSON.stringify(r),
+        response: "not json",
+      }).result,
+    ).status,
+    "failed",
+  );
+  const revise = {
+    ...request("story-planner", "cast", { constraints: { maxCharacters: 2 } }),
+    intent: "revise",
+    items: [
+      {
+        itemId: "item-1",
+        targetIds: ["c1"],
+        baseline: {},
+        feedback: {},
+        input: {},
+      },
+    ],
+  };
+  assert.match(
+    broken(
+      "story-planner",
+      revise,
+      item([
+        {
+          kind: "description",
+          subjectId: "other",
+          content: description("character"),
+        },
+      ]),
+    ),
+    /Revision escaped target/,
+  );
+  // The concept's subject is the request's target, so a wrong echo cannot escape it.
+  const revised = {
+    ...r,
+    intent: "revise",
+    items: [
+      {
+        itemId: "item-1",
+        targetId: "book",
+        baseline: {},
+        feedback: {},
+        input: {},
+      },
+    ],
+  };
+  assert.equal(
+    pack("story-planner", revised, item([{ ...concept, subjectId: "other" }]))
+      .items[0].proposals[0].subjectId,
+    "book",
+  );
+});
+
+test("items match by itemId when they are the requested set, otherwise by position with a limitation", () => {
+  const r = request("story-planner", "concept");
+  r.items.push({ itemId: "item-2", targetId: "book", input: {} });
+  const concept = good[0].proposals[0];
+  const [a, b] = [
+    item([concept]).items[0],
+    { ...item([concept]).items[0], itemId: "item-2" },
+  ];
+  // The same set in another order is matched by ID and returned in request order.
+  const swapped = pack("story-planner", r, { items: [b, a] });
+  assert.deepEqual(
+    swapped.items.map((i: any) => i.itemId),
+    ["item-1", "item-2"],
+  );
+  assert.equal(swapped.status, "succeeded");
+  assert.deepEqual(
+    swapped.items.map((i: any) => i.limitations),
+    [[], []],
+  );
+  // A wrong ID matches by position, and the item says so.
+  const misnamed = pack("story-planner", r, {
+    items: [{ ...a, itemId: "first" }, b],
+  });
+  assert.equal(misnamed.status, "succeeded");
+  assert.match(
+    misnamed.items[0].limitations[0],
+    /^contract: matched by position: the returned itemId first/,
+  );
+  assert.deepEqual(misnamed.items[1].limitations, []);
+  // A missing result fails only that item; an extra one is ignored.
+  const short = pack("story-planner", r, {
+    items: [{ ...a, itemId: "first" }],
+  });
+  assert.equal(short.status, "partial");
+  assert.equal(short.items[1].status, "failed");
+  assert.equal(
+    pack("story-planner", r, { items: [a, b, { ...b, itemId: "item-3" }] })
+      .items.length,
+    2,
+  );
+  // An unknown status fails its item.
+  assert.match(
+    broken("story-planner", request("story-planner", "concept"), {
+      items: [{ ...a, status: "done" }],
+    }),
+    /item status must be/,
+  );
+  // A position match keeps its note when the item then fails.
+  const bad = item([{ ...concept, content: { ...concept.content, tone: 5 } }])
+    .items[0];
+  const both = pack("story-planner", request("story-planner", "concept"), {
+    items: [{ ...bad, itemId: "x" }],
+  });
+  assert.equal(both.items[0].limitations.length, 2);
+  assert.match(both.items[0].limitations[0], /matched by position/);
+});
+
+test("code fills the kind and the subject where the operation allows only one", () => {
+  const concept = good[0].proposals[0];
+  const r = request("story-planner", "concept");
+  const wrong = pack(
+    "story-planner",
+    r,
+    item([
+      {
+        kind: "story",
+        subjectId: "the book",
+        content: { ...concept.content, kind: "outline" },
+      },
+    ]),
+  );
+  assert.equal(wrong.status, "succeeded");
+  assert.deepEqual(
+    [wrong.items[0].proposals[0].kind, wrong.items[0].proposals[0].subjectId],
+    ["concept", "book"],
+  );
+  assert.equal(wrong.items[0].proposals[0].content.kind, "concept");
+  // Two kinds are possible for cast, and the minted subject IDs stay the model's.
+  const cast = good.find((c) => c.operation === "cast")!;
+  const castResult = pack(
+    "story-planner",
+    sent(cast),
+    item([
+      {
+        kind: "description",
+        subjectId: "char-new",
+        content: description("character"),
+      },
+      {
+        kind: "roster",
+        subjectId: "book",
+        content: { subjectIds: ["char-new"] },
+      },
+    ]),
+  );
+  assert.deepEqual(
+    castResult.items[0].proposals.map((p: any) => p.subjectId),
+    ["char-new", "book"],
+  );
+  const style = pack(
+    "art-director",
+    request("art-director", "style"),
+    item([
+      {
+        kind: "x",
+        subjectId: "y",
+        content: { direction: "d", letteringDirection: "l", exclusions: [] },
+      },
+    ]),
+  );
+  assert.deepEqual(
+    [style.items[0].proposals[0].kind, style.items[0].proposals[0].subjectId],
+    ["style", "book"],
+  );
+});
+
+test("the story planner and manuscript drop subjects and speakers a cited roster does not hold", () => {
+  const roster = source("roster", {
+    kind: "roster",
+    subjectIds: ["char-ryan"],
+  });
+  const outline = good[1].proposals[0];
+  const packed = pack(
+    "story-planner",
+    request("story-planner", "outline", { sources: [roster] }),
+    item([
+      {
+        ...outline,
+        content: {
+          ...outline.content,
+          beats: [{ id: "beat-1", subjects: ["char-ryan", "Ryan the brave"] }],
+        },
+      },
+    ]),
+  );
+  assert.equal(packed.status, "succeeded");
+  assert.deepEqual(packed.items[0].proposals[0].content.beats[0].subjects, [
+    "char-ryan",
+  ]);
+  assert.match(
+    packed.items[0].limitations[0],
+    /^contract: unknown beat subjects dropped: Ryan the brave/,
+  );
+  // Without a roster nothing is checked.
+  assert.deepEqual(
+    pack("story-planner", request("story-planner", "outline"), item([outline]))
+      .items[0].proposals[0].content.beats[0].subjects,
+    ["Ryan"],
+  );
+
+  const drafted = structuredClone(manuscript);
+  (drafted.units[0].texts[1] as any).speaker = "char-ghost";
+  drafted.units[0].subjects.push("char-ghost");
+  const written = pack(
+    "manuscript",
+    request("manuscript", "write", { sources: [roster] }),
+    item([{ kind: "manuscript", subjectId: "book", content: drafted }]),
+  );
+  assert.equal(written.status, "succeeded");
+  const unit = written.items[0].proposals[0].content.units[0];
+  assert.deepEqual(unit.subjects, ["char-ryan"]);
+  assert.ok(!("speaker" in unit.texts[1]));
+  assert.equal(written.items[0].limitations.length, 2);
+  assert.ok(
+    bookletContentV2Schema.safeParse(written.items[0].proposals[0].content)
+      .success,
+  );
+});
+
+test("the art director's facts and style come from their sources, not from the model's copy", () => {
+  const spec = good.find((c) => c.operation === "character_spec")!;
+  const r = sent(spec);
+  r.sources.push(
+    source("style", {
+      kind: "style",
+      direction: "Soft watercolour.",
+      letteringDirection: "Round.",
+      exclusions: [],
+    }),
+  );
+  const mangled = {
+    kind: "image-spec",
+    subjectId: "subject-1",
+    content: {
+      purpose: "Sheet.",
+      requiredFeatures: [
+        "Wears a green coat.",
+        "Blue shoes.",
+        { statement: "Blue shoes." },
+      ],
+      style: { direction: "Invented." },
+    },
+  };
+  const packed = pack("art-director", r, item([mangled]));
+  assert.equal(
+    packed.status,
+    "succeeded",
+    JSON.stringify(packed.items[0].limitations),
+  );
+  const content = packed.items[0].proposals[0].content;
+  assert.deepEqual(content.requiredFeatures, [
+    "Wears a yellow coat.",
+    { statement: "Is five.", source: "brief" },
+    "Wears a green coat.",
+    "Blue shoes.",
+  ]);
+  assert.equal(content.style.direction, "Soft watercolour.");
+  // The facts arrive even when the model returned none.
+  const bare = pack(
+    "art-director",
+    r,
+    item([
+      {
+        ...mangled,
+        content: { purpose: "Sheet.", requiredFeatures: "none", style: {} },
+      },
+    ]),
+  );
+  assert.equal(bare.items[0].proposals[0].content.requiredFeatures.length, 2);
+});
+
+test("the page composer names only text IDs and offsets; code supplies the rest from the request and manuscript", () => {
+  const paginate = good.find((c) => c.operation === "paginate")!;
+  const r = sent(paginate);
+  const model = {
+    pages: [
+      {
+        id: "wrong-cover",
+        role: "story",
+        panels: [
+          {
+            id: "panel-1",
+            lettering: [{ textId: "text-1", start: 0, end: 20 }],
+          },
+        ],
+      },
+      {
+        id: "wrong-page",
+        role: "cover",
+        panels: [
+          {
+            id: "panel-1",
+            noText: false,
+            lettering: [
+              {
+                textId: "text-2",
+                start: 0,
+                end: 6,
+                text: "Hullo!",
+                kind: "narration",
+                speaker: "someone",
+              },
+            ],
+          },
+          { id: "panel-2", noText: false, lettering: [] },
+        ],
+      },
+    ],
+  };
+  const positional = structuredClone(r);
+  positional.items[0].input.pages = [
+    { id: "page-cover", role: "cover" },
+    { id: "page-1", role: "story" },
+  ];
+  const packed = pack(
+    "page-composer",
+    positional,
+    item([{ kind: "x", subjectId: "y", content: model }]),
+  );
+  assert.equal(
+    packed.status,
+    "succeeded",
+    JSON.stringify(packed.items[0].limitations),
+  );
+  assert.ok(
+    packed.items[0].limitations.some((l: string) =>
+      /set from input\.pages by position/.test(l),
+    ),
+  );
+  const content = packed.items[0].proposals[0].content;
+  assert.deepEqual(
+    [content.canvas, content.direction, packed.items[0].proposals[0].subjectId],
+    [canvas, "ltr", "book"],
+  );
+  assert.deepEqual(
+    content.pages.map((p: any) => [p.id, p.role]),
+    [
+      ["page-1", "story"],
+      ["page-cover", "cover"],
+    ].reverse(),
+  );
+  assert.ok(bookletContentV2Schema.safeParse(content).success);
+  // The same layout with the right IDs is matched by ID, and the model's own text copy is replaced.
+  const right = structuredClone(model);
+  right.pages[0].id = "page-cover";
+  right.pages[0].role = "cover";
+  right.pages[1].id = "page-1";
+  right.pages[1].role = "story";
+  const byId = pack(
+    "page-composer",
+    r,
+    item([{ kind: "book-layout", subjectId: "book", content: right }]),
+  );
+  assert.equal(
+    byId.status,
+    "succeeded",
+    JSON.stringify(byId.items[0].limitations),
+  );
+  assert.deepEqual(byId.items[0].limitations, []);
+  const span =
+    byId.items[0].proposals[0].content.pages[1].panels[0].lettering[0];
+  assert.deepEqual(span, {
+    textId: "text-2",
+    start: 0,
+    end: 6,
+    text: "Hello!",
+    kind: "dialogue",
+    speaker: "char-ryan",
+  });
+  assert.equal(
+    byId.items[0].proposals[0].content.pages[1].panels[1].noText,
+    true,
+  );
+  // An offset outside the manuscript text still fails the item.
+  right.pages[1].panels[0].lettering[0].end = 99;
+  assert.match(
+    broken(
+      "page-composer",
+      r,
+      item([{ kind: "book-layout", subjectId: "book", content: right }]),
+    ),
+    /a span needs textId, kind and text|Invalid code-point range|code-point/,
+  );
+});
+
+test("composing copies each panel's id, noText and lettering from the cited layout", () => {
+  const compose = good.find((c) => c.operation === "compose")!;
+  const r = sent(compose);
+  const model = {
+    pageId: "wrong",
+    panels: [
+      {
+        id: "x",
+        noText: true,
+        lettering: [{ textId: "text-2", start: 0, end: 1 }],
+        action: "A wave.",
+      },
+    ],
+  };
+  const packed = pack(
+    "page-composer",
+    r,
+    item([{ kind: "page-spec", subjectId: "wrong", content: model }]),
+  );
+  assert.equal(
+    packed.status,
+    "succeeded",
+    JSON.stringify(packed.items[0].limitations),
+  );
+  const proposal = packed.items[0].proposals[0];
+  assert.deepEqual(
+    [proposal.subjectId, proposal.content.pageId],
+    ["page-1", "page-1"],
+  );
+  assert.deepEqual(proposal.content.panels, [
+    { ...layout.pages[1].panels[0], action: "A wave." },
+    layout.pages[1].panels[1],
+  ]);
+  assert.match(
+    packed.items[0].limitations.join(" "),
+    /pageId wrong was replaced by the requested page-1/,
+  );
+  assert.ok(bookletContentV2Schema.safeParse(proposal.content).success);
+});
+
+test("the reviewer's coverage comes from its request and unknown evidence IDs are dropped", () => {
+  const review = good.find((c) => c.operation === "image")!;
+  const r = sent(review);
+  const content = {
+    coverage: { targetIds: ["something-else"], referencePositions: [4] },
+    disposition: "pass",
+    limitations: [],
+    findings: [
+      { ...finding, evidenceIds: ["book-concept", "asset-1", "invented-9"] },
+    ],
+  };
+  const packed = pack(
+    "quality-reviewer",
+    r,
+    item([{ kind: "assessment", subjectId: "wrong", content }]),
+  );
+  assert.equal(
+    packed.status,
+    "succeeded",
+    JSON.stringify(packed.items[0].limitations),
+  );
+  const out = packed.items[0].proposals[0].content;
+  assert.deepEqual(
+    [
+      out.coverage.targetIds,
+      out.coverage.referencePositions,
+      out.coverage.continuityPairs,
+      out.coverage.assetIds,
+    ],
+    [["book-concept"], [0], [], ["asset-1"]],
+  );
+  assert.deepEqual(out.findings[0].evidenceIds, ["book-concept", "asset-1"]);
+  assert.match(
+    packed.items[0].limitations[0],
+    /^contract: unknown evidenceIds dropped: invented-9/,
+  );
+  assert.ok(bookletAssessmentV2Schema.safeParse(out).success);
+  // A request with no coverage at all still packs: the model may leave it out.
+  const { coverage: _omitted, ...bare } = content;
+  assert.equal(
+    pack(
+      "quality-reviewer",
+      r,
+      item([{ kind: "assessment", subjectId: "x", content: bare }]),
+    ).status,
+    "succeeded",
+  );
+});
+
+test("the reviewer's three pack nodes are the same code, and its prompt no longer names orderedPixelInputs", () => {
+  const code = ["pack", "pack-picture", "pack-asked"].map(
+    (id) => node("quality-reviewer", id).code as string,
+  );
+  assert.equal(code[1], code[0]);
+  assert.equal(code[2], code[0]);
+  for (const id of ["assess", "assess-picture", "assess-asked"])
+    assert.doesNotMatch(
+      node("quality-reviewer", id).prompt_template[0].text,
+      /orderedPixelInputs/,
+    );
+  assert.match(
+    prompt("quality-reviewer"),
+    /attached originals follow references, counting from zero/,
+  );
+  // The five specialists share one tail: everything from the imports on.
+  const tail = (role: Role, id = "pack") =>
+    (node(role, id).code as string).slice(
+      (node(role, id).code as string).indexOf("import json, re"),
+    );
+  for (const role of roles)
+    assert.equal(tail(role), tail("story-planner"), role);
 });
 
 test("requests missing an operation's inputs are refused before the model runs, naming the field", () => {

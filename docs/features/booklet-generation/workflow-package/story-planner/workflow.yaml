@@ -174,7 +174,7 @@ workflow:
                 Omit an optional field instead of writing null. Content may carry extra descriptive keys beside the required ones unless a rule says otherwise.
                 Content by operation:
                 concept: one proposal, kind "concept", subjectId the book subject. content {title, premise, audience, tone, constraints}: title, premise, audience and tone are strings (write audience and reading needs as one string), constraints is an array of strings.
-                outline: one proposal, kind "outline", subjectId the book subject. content {summary, beats}: summary is a string that sums up the whole story; beats is an ordered array of objects, each with a unique string id (for example "beat-1") plus your own keys such as action, subjects and emotionalProgression. Both summary and beats are required.
+                outline: one proposal, kind "outline", subjectId the book subject. content {summary, beats}: summary is a string that sums up the whole story; beats is an ordered array of objects, each with a unique string id (for example "beat-1") plus your own keys such as action, subjects and emotionalProgression. When a roster is supplied, a subject that is not in it is dropped by the workflow. Both summary and beats are required.
                 cast and locations: kind is exactly "description" or "roster". A description has subjectId = that character's or location's ID or new key and content {name, subjectKind, description, establishedFacts, continuityConstraints}: name and description are strings; subjectKind is "character" for cast and "location" for locations; establishedFacts and continuityConstraints are arrays (empty when there are none) whose entries are strings or objects {statement, source} with statement a string. A roster has subjectId = the book subject and content {subjectIds}: the array of every character (cast) or location (locations) ID in the book, including every subject you describe here, without duplicates and at most maxCharacters or maxLocations long. Return one description per subject.
             - id: input
               role: user
@@ -283,14 +283,40 @@ workflow:
                 need(len(set(described)) == len(described), "one description per subject")
                 need(len(described) <= limit, "more descriptions than the package limit of " + str(limit))
                 need(not rosters or set(described).issubset(rosters[0]), "every described subject must be listed in the roster")
-            def identify(want, p):
-                pass
+            def roster(r):
+                # Subject IDs of the cited roster, or of cited descriptions that name their subject; empty when none is cited.
+                known = set()
+                for s in r.get("sources", []):
+                    c = s.get("content")
+                    if isinstance(c, dict) and c.get("kind") == "roster" and isinstance(c.get("subjectIds"), list):
+                        known.update(x for x in c["subjectIds"] if isinstance(x, str))
+                    if isinstance(c, dict) and c.get("kind") == "description" and isinstance(s.get("subjectId"), str):
+                        known.add(s["subjectId"])
+                return known
+            def only_known(values, known, what):
+                kept = [v for v in values if v in known]
+                if len(kept) != len(values):
+                    note("unknown " + what + " dropped: " + ", ".join(str(v) for v in values if v not in known)[:150])
+                return kept
+            def identify(r, want, p, scope, n):
+                if r["operation"] in ("concept", "outline") and isinstance(want.get("targetId"), str):
+                    p["subjectId"] = want["targetId"]
+                known = roster(r)
+                beats = p["content"].get("beats") if r["operation"] == "outline" else None
+                if known and isinstance(beats, list):
+                    for beat in beats:
+                        if isinstance(beat, dict) and isinstance(beat.get("subjects"), list):
+                            beat["subjects"] = only_known(beat["subjects"], known, "beat subjects")
             import json, re
             ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
             class Contract(Exception):
                 # A rule the model's output broke. The item is returned as failed with the rule,
                 # instead of raising and ending the Manager's run (#64, child run c0296478).
                 pass
+            NOTES = []
+            def note(text):
+                # A correction made in code, recorded on the item as a limitation.
+                NOTES.append(str(text)[:200])
             def need(ok, rule):
                 if not ok:
                     raise Contract(rule)
@@ -312,8 +338,8 @@ workflow:
             def fail(item, rule):
                 item["status"] = "failed"
                 item["proposals"] = []
-                item["limitations"] = ["contract: " + str(rule)[:200]]
-            def decode(r, want, p):
+                item["limitations"] = ["contract: " + n for n in NOTES] + ["contract: " + str(rule)[:200]]
+            def decode(r, want, p, scope, n):
                 need(isinstance(p, dict), "a proposal must be an object")
                 if isinstance(p.get("content"), str):
                     try:
@@ -321,42 +347,76 @@ workflow:
                     except ValueError:
                         raise Contract("proposal content must be one JSON object")
                 need(isinstance(p.get("content"), dict), "proposal content must be one JSON object")
-                need(isinstance(p.get("kind"), str) and p["kind"] in KINDS[r["operation"]], "proposal kind must be " + " or ".join(KINDS[r["operation"]]) + " for " + r["operation"])
+                kinds = KINDS[r["operation"]]
+                if len(kinds) == 1:
+                    # One kind is possible, so code sets it.
+                    p["kind"] = kinds[0]
+                identify(r, want, p, scope, n)
+                need(isinstance(p.get("kind"), str) and p["kind"] in kinds, "proposal kind must be " + " or ".join(kinds) + " for " + r["operation"])
                 need(is_id(p.get("subjectId")), "proposal.subjectId must be a valid subject ID")
                 kind = p["kind"]
                 if kind != "assessment":
                     # An assessment is recorded exactly as packed and carries no kind of its own.
-                    need(p["content"].get("kind", kind) == kind, "content.kind differs from the proposal kind")
+                    need(len(kinds) == 1 or p["content"].get("kind", kind) == kind, "content.kind differs from the proposal kind")
                     p["content"]["kind"] = kind
                 missing = [k for k in FIELDS[kind] if k not in p["content"]]
                 need(not missing, kind + " content is missing " + ", ".join(missing))
-                if r["intent"] == "revise" and p["subjectId"] not in want.get("targetIds", [want.get("targetId")]):
-                    raise ValueError("Revision escaped target")
+                if r["intent"] == "revise":
+                    need(p["subjectId"] in want.get("targetIds", [want.get("targetId")]), "Revision escaped target")
                 shape(r, p["content"])
                 p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
+            def matched(r, value):
+                # The result items in request order, each with the notes made while matching it. By itemId
+                # when the returned IDs are exactly the requested set; otherwise by position (#64).
+                asked = [i["itemId"] for i in r["items"]]
+                given = value.get("items") if isinstance(value, dict) else None
+                given = [i for i in given if isinstance(i, dict)] if isinstance(given, list) else []
+                ids = [i.get("itemId") for i in given]
+                if len(ids) == len(asked) and set(ids) == set(asked):
+                    by = {i["itemId"]: i for i in given}
+                    return [(by[a], []) for a in asked]
+                out = []
+                for position, a in enumerate(asked):
+                    if position < len(given):
+                        i = given[position]
+                        out.append((i, ["matched by position: the returned itemId " + str(i.get("itemId"))[:40] + " is not a requested item"] if i.get("itemId") != a else []))
+                        i["itemId"] = a
+                    else:
+                        out.append(({"itemId": a, "status": "failed", "proposals": [], "limitations": ["contract: no result was returned for this item"]}, None))
+                return out
             def main(request, response):
                 r = json.loads(request)
-                value = response if isinstance(response, dict) else json.loads(response)
-                items = value.get("items", [])
+                try:
+                    value = response if isinstance(response, dict) else json.loads(response)
+                except (ValueError, TypeError):
+                    value = {}
                 expected = {i["itemId"]: i for i in r["items"]}
-                if len(items) != len(expected) or {i.get("itemId") for i in items} != set(expected):
-                    raise ValueError("Missing/duplicate/unrequested result item")
                 scope = prepare(r)
-                for i in items:
-                    if i["status"] not in ("succeeded", "needs_input", "failed"):
-                        raise ValueError("Unsupported item status")
-                    if i["status"] != "succeeded":
+                items = []
+                for i, prior in matched(r, value):
+                    items.append(i)
+                    if prior is None:
+                        continue
+                    del NOTES[:]
+                    NOTES.extend(prior)
+                    status = i.get("status")
+                    kept = [x for x in (i.get("limitations") if isinstance(i.get("limitations"), list) else []) if isinstance(x, str)]
+                    if status not in ("succeeded", "needs_input", "failed"):
+                        fail(i, "item status must be succeeded, needs_input or failed")
+                        continue
+                    if status != "succeeded":
                         # Only a succeeded item carries proposals; keep the model's own explanation.
                         if i.get("proposals"):
-                            i["limitations"] = [x for x in (i.get("limitations") or []) if isinstance(x, str)] + ["contract: proposals ignored because the item status is " + i["status"]]
+                            kept.append("contract: proposals ignored because the item status is " + status)
+                        i["limitations"] = kept + ["contract: " + n for n in NOTES]
                         i["proposals"] = []
                         continue
                     try:
                         need(isinstance(i.get("proposals"), list) and i["proposals"], "a succeeded item needs at least one proposal")
-                        for p in i["proposals"]:
-                            identify(expected[i["itemId"]], p)
-                            decode(r, expected[i["itemId"]], p)
+                        for n, p in enumerate(i["proposals"]):
+                            decode(r, expected[i["itemId"]], p, scope, n)
                         check(r, expected[i["itemId"]], i, scope)
+                        i["limitations"] = kept + ["contract: " + n for n in NOTES]
                     except Contract as broken:
                         fail(i, broken)
                     except (KeyError, TypeError, AttributeError, IndexError) as broken:
