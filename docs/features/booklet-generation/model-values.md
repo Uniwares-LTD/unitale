@@ -3,7 +3,7 @@
 An audit of every value the booklet Manager and the six specialists produce, made for
 issue #64 on 2026-12-17 at revision `90e8fa0`. It classifies each value by where it
 should come from, records what happens when the model gets it wrong, and is the
-inventory behind the [model-value slices](responsiveness-plan.md#model-value-slices-proposed-2026-12-17)
+inventory behind the [remaining checkpoints](responsiveness-plan.md#remaining-checkpoints-2026-12-17)
 of the responsiveness plan.
 
 **The rule.** The model is never the source of a value the system already knows. A

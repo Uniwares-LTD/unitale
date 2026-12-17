@@ -43,14 +43,14 @@ fails the suite. No credentials should be added to fix an offline failure.
 
 ## Compatibility report
 
-| Identity | Evidence |
-| --- | --- |
-| Source revision | `baa9dda25c041b2d7a77853f9f6c3daa73161217` |
-| Candidate graph identity | `unitale-booklet-candidates@1` |
-| Fake adapter identity | `unitale-offline-adapters@1` |
-| Fake models | `fake-text-v1`, `fake-image-v1`, `fake-reviewer-v1` |
-| Local runtime exercised | Node 24.16.0; installed TypeScript/tsx and T01 Zod contracts |
-| Dify engine versions tested here | None |
+| Identity                                | Evidence                                                                                             |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Source revision                         | `baa9dda25c041b2d7a77853f9f6c3daa73161217`                                                           |
+| Candidate graph identity                | `unitale-booklet-candidates@1`                                                                       |
+| Fake adapter identity                   | `unitale-offline-adapters@1`                                                                         |
+| Fake models                             | `fake-text-v1`, `fake-image-v1`, `fake-reviewer-v1`                                                  |
+| Local runtime exercised                 | Node 24.16.0; installed TypeScript/tsx and T01 Zod contracts                                         |
+| Dify engine versions tested here        | None                                                                                                 |
 | Dify/plugin versions reported by source | Dify 1.17.1; source image candidate targets `openai_tool` 0.2.2; neither installed nor tested by T02 |
 
 Source patterns come from
@@ -68,18 +68,18 @@ when their incompatible wire contracts change. Native-file objects use an explic
 offline byte carrier; they are not a claim about installed Dify SDK serialization.
 The reviewer envelope is provisional until T19 and reuses T01's typed quality record.
 
-| Capability | Offline evidence |
-| --- | --- |
-| Parent-only application start | Transport allowlist accepts one parent publication; child arguments come from parent graph bindings |
-| Private boundary | MCP and Human Input occur only on parent; child strict envelopes reject private fields |
-| Structured output | Generated selectors deliver objects to executed Code nodes; string output fails |
-| Invocation binding | Operation, invocation, publication, fingerprint and provider-observed child ID mismatches fail |
-| Native files | A fully decoded one-pixel PNG; ordered native IDs and SHA-256 checks; absent/null/altered/oversized files fail |
-| Reviewer | Original asset, exact target revision and approved sources are bound; contradictory quality findings fail |
-| Human Input | Start → pause → native form → response → stream/retrieve same parent; exactly one generation POST |
-| Unknown outcomes | Lost start response, incomplete SSE and uncertain human submission surface without automatic replay |
-| Bounds | Required adapter fields, timeout ceiling, byte limits, no-retry configuration and finite Code-node step budget |
-| Measurements | Deterministic provider/model/request ID, token counts and duration; provider cost remains unknown |
+| Capability                    | Offline evidence                                                                                               |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Parent-only application start | Transport allowlist accepts one parent publication; child arguments come from parent graph bindings            |
+| Private boundary              | MCP and Human Input occur only on parent; child strict envelopes reject private fields                         |
+| Structured output             | Generated selectors deliver objects to executed Code nodes; string output fails                                |
+| Invocation binding            | Operation, invocation, publication, fingerprint and provider-observed child ID mismatches fail                 |
+| Native files                  | A fully decoded one-pixel PNG; ordered native IDs and SHA-256 checks; absent/null/altered/oversized files fail |
+| Reviewer                      | Original asset, exact target revision and approved sources are bound; contradictory quality findings fail      |
+| Human Input                   | Start → pause → native form → response → stream/retrieve same parent; exactly one generation POST              |
+| Unknown outcomes              | Lost start response, incomplete SSE and uncertain human submission surface without automatic replay            |
+| Bounds                        | Required adapter fields, timeout ceiling, byte limits, no-retry configuration and finite Code-node step budget |
+| Measurements                  | Deterministic provider/model/request ID, token counts and duration; provider cost remains unknown              |
 
 The finite step guard tests budget exhaustion; it does not execute a Dify Loop
 node or simulate a Dify scheduler. The fake provider returns fixed results and
