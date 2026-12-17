@@ -263,11 +263,11 @@ retained as reference/tested provider code, not an authorized routine Actions ro
 
 ## Environment flows
 
-| Environment | Entry point | Identity and services |
-| --- | --- | --- |
-| Local | `npm run dev` | Tracked local defaults, private overrides, Firebase Auth Emulator and local MongoDB; no cloud credentials |
-| Staging | `_staging` push or manual Release | Shared staging Firebase account pool, app-specific web registration, database/user, Redis, Nginx port and Compose project |
-| Production | `_prod` push or manual Release | App-specific Firebase project, database/user, Redis, Nginx port and Compose project |
+| Environment | Entry point                       | Identity and services                                                                                                     |
+| ----------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Local       | `npm run dev`                     | Tracked local defaults, private overrides, Firebase Auth Emulator and local MongoDB; no cloud credentials                 |
+| Staging     | `_staging` push or manual Release | Shared staging Firebase account pool, app-specific web registration, database/user, Redis, Nginx port and Compose project |
+| Production  | `_prod` push or manual Release    | App-specific Firebase project, database/user, Redis, Nginx port and Compose project                                       |
 
 All public hostnames use the existing host Cloudflare connector. Staging uses direct SSH to the verified VPS on port 22 with the restricted account.
 Production uses the restricted controller and pinned SSH path once its own bindings are configured; it is not activated. This project
@@ -353,13 +353,13 @@ Redis and Nginx are retained. Infrastructure's
 [current release record](https://github.com/Uniwares-LTD/infrastructure/blob/main/docs/operations.md#current-unibase-release--2026-10-25)
 owns source, image digest and installed control/configuration identity.
 
-| Checkpoint | Verified state | Remaining action |
-| --- | --- | --- |
-| Provider preparation | Dedicated app `9a7a43be-7513-490b-9cbc-8099f9d0d345`, tag `app:unibase-staging`; staging MCP connection authorized with four read-only tools; published version `e23dcf70-f1a3-464c-9efe-c9c056b24b1b` registered successfully | Recheck affected bindings after provider/configuration changes |
-| Private configuration | Dedicated execution/MCP/encryption keys installed; all five protected exports exist and pass format checks | Confirm secure Credentials channel handoff of the new exports |
-| Release and access | Restricted check passes for app, Redis and both workers; public readiness returns the expected commit; fresh administrator sign-in verified | No additional release needed for the saved application settings |
-| Dify acceptance | One application Run succeeded with a successful MCP reference fetch and persisted summary; `gpt-4.1-mini` output capped at 256 tokens | Revalidate after changes affecting the workflow |
-| Persona acceptance | One Parent completion succeeded in the same Run; response persisted, 270 total tokens reported; model output capped at 256 tokens | Revalidate after changes affecting completion settings |
+| Checkpoint            | Verified state                                                                                                                                                                                                                 | Remaining action                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| Provider preparation  | Dedicated app `9a7a43be-7513-490b-9cbc-8099f9d0d345`, tag `app:unibase-staging`; staging MCP connection authorized with four read-only tools; published version `e23dcf70-f1a3-464c-9efe-c9c056b24b1b` registered successfully | Recheck affected bindings after provider/configuration changes  |
+| Private configuration | Dedicated execution/MCP/encryption keys installed; all five protected exports exist and pass format checks                                                                                                                     | Confirm secure Credentials channel handoff of the new exports   |
+| Release and access    | Restricted check passes for app, Redis and both workers; public readiness returns the expected commit; fresh administrator sign-in verified                                                                                    | No additional release needed for the saved application settings |
+| Dify acceptance       | One application Run succeeded with a successful MCP reference fetch and persisted summary; `gpt-4.1-mini` output capped at 256 tokens                                                                                          | Revalidate after changes affecting the workflow                 |
+| Persona acceptance    | One Parent completion succeeded in the same Run; response persisted, 270 total tokens reported; model output capped at 256 tokens                                                                                              | Revalidate after changes affecting completion settings          |
 
 Live acceptance on 2026-10-25 used
 [Run 936a7ec8](https://unibase-staging.uniwares.co.uk/runs/936a7ec8978784c6d4a8ba3c97126ede25888dfe25413a8478c490f7b2402359).
@@ -505,21 +505,21 @@ With `--github --host-key-file <verified-public-record>` the reviewed apply uplo
 provider and GitHub apply: provider reconciliation returns first and requires a fresh
 preview. No Actions variables or new runtime-secret interfaces are created.
 
-| File in the protected directory | Purpose and reuse |
-| --- | --- |
-| `firebase-staging-service-account.json` | Shared staging Admin identity; reuse after project/permission checks |
-| `atlas-discovery.json` | Atlas API key (`publicKey`/`privateKey`) or service account (`clientId`/`clientSecret`); verify setup permissions |
-| `cloudflare-discovery.json` | Scoped read token; never tunnel/DNS write authority |
-| `uniwares-deploy-user` | Shared deploy private key; operator private key is not uploaded |
-| `<project>-staging-web.json` | Child's own Firebase registration; Unibase preserves `firebase-staging-web.json` |
-| `<project>-staging-database.json` | Child database/user/password; never copy Unibase's file |
-| `<project>-staging-host-input.json` | Provider-prepared base input; assembled from verified cluster endpoint and app registration |
-| `<project>/staging/staging-redis-password.txt` | Generated once for a new app; preserve it and refuse replacement |
-| `<project>/staging/staging-mcp-token-dify.txt` | Dedicated generated MCP bearer token |
-| `<project>/staging/staging-dify-credential-encryption.txt` | Dedicated 64-hex encryption key; retain with DB backups |
-| `<project>/staging/staging-dify-management.txt` | Explicitly selected shared Dify management access |
-| `<project>/staging/staging-dify-execution-<project>.txt` | Dedicated app execution key obtained from that app, never `DIFY_KEY_TEST` |
-| `<project>/staging/staging-persona-completion.txt` | Selected Persona provider API credential |
+| File in the protected directory                            | Purpose and reuse                                                                                                 |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `firebase-staging-service-account.json`                    | Shared staging Admin identity; reuse after project/permission checks                                              |
+| `atlas-discovery.json`                                     | Atlas API key (`publicKey`/`privateKey`) or service account (`clientId`/`clientSecret`); verify setup permissions |
+| `cloudflare-discovery.json`                                | Scoped read token; never tunnel/DNS write authority                                                               |
+| `uniwares-deploy-user`                                     | Shared deploy private key; operator private key is not uploaded                                                   |
+| `<project>-staging-web.json`                               | Child's own Firebase registration; Unibase preserves `firebase-staging-web.json`                                  |
+| `<project>-staging-database.json`                          | Child database/user/password; never copy Unibase's file                                                           |
+| `<project>-staging-host-input.json`                        | Provider-prepared base input; assembled from verified cluster endpoint and app registration                       |
+| `<project>/staging/staging-redis-password.txt`             | Generated once for a new app; preserve it and refuse replacement                                                  |
+| `<project>/staging/staging-mcp-token-dify.txt`             | Dedicated generated MCP bearer token                                                                              |
+| `<project>/staging/staging-dify-credential-encryption.txt` | Dedicated 64-hex encryption key; retain with DB backups                                                           |
+| `<project>/staging/staging-dify-management.txt`            | Explicitly selected shared Dify management access                                                                 |
+| `<project>/staging/staging-dify-execution-<project>.txt`   | Dedicated app execution key obtained from that app, never `DIFY_KEY_TEST`                                         |
+| `<project>/staging/staging-persona-completion.txt`         | Selected Persona provider API credential                                                                          |
 
 Initially preview/apply with optional providers disabled to generate the app's MCP,
 encryption and Redis files. Create the dedicated Dify document-summary app, set its

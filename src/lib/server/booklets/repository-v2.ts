@@ -3155,8 +3155,7 @@ export function bookletRepositoryV2(
               "Read the context again and retry: the checkpoint changed.",
             );
           p.checkpoint = value.state;
-          if (value.discarded)
-            p.discardedImages += value.discarded;
+          if (value.discarded) p.discardedImages += value.discarded;
           p.checkpointVersion++;
           p.fenceCounter++;
           p.mutationLease = null;

@@ -1444,7 +1444,8 @@ test("the reviewer's coverage comes from its request and unknown evidence IDs ar
   );
   assert.ok(bookletAssessmentV2Schema.safeParse(out).success);
   // A request with no coverage at all still packs: the model may leave it out.
-  const { coverage: _omitted, ...bare } = content;
+  const bare = { ...content };
+  delete (bare as { coverage?: unknown }).coverage;
   assert.equal(
     pack(
       "quality-reviewer",

@@ -510,3 +510,15 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
 
   The plan's P5 line still carries the old exit wording; the owner's new wording is
   recorded above, and the plan file is not edited.
+
+- **2026-12-17, P5 exit met (1 call, owner-approved; ledger 728 of 800).** With the
+  correction template's change, decision `…reviews-that-fail…#4` now sends the
+  manuscript's revise work (`service:manuscript.write`). The answer is acceptable and
+  the app refuses nothing. With the 24-call rerun, every refused corpus decision now
+  passes: no app refusal and no class 1 or 2 refusal, the owner's exit for P5. This is a
+  single sample of one decision; P7's Fake journeys carry the rest of the risk under
+  the abort rule.
+- **2026-12-17, P6 validation.** `validate:changed` against `main` formatted the changed
+  files prettier flagged: the five specialist workflow YAMLs (parsed content unchanged,
+  manifest hashes refreshed), `repository-v2.ts` and `deployment.md`. It also removed one
+  unused binding.
