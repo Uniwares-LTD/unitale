@@ -7,7 +7,7 @@ import { fingerprint as hash } from "../../src/lib/server/foundation/canonical";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { parse } from "yaml";
-import { compareGuard, managerRev29Path } from "./guard-compare";
+import { managerRev29Path } from "./guard-compare";
 import { parseResult } from "../../src/lib/contracts/runs";
 import { inspectDifyWorkflow } from "../../src/lib/server/runs/dify-capabilities";
 import { humanRequestInputV2Schema } from "../../src/lib/server/booklets/documents-v2";
@@ -46,26 +46,9 @@ function code(role: string, id: string) {
     role === "manager" ? managerRev29 : apps[role]
   ).workflow.graph.nodes.find((n: any) => n.id === id).data.code as string;
 }
-let guardComparisons = 0;
 function run(role: string, id: string, args: Record<string, unknown>) {
-  if (role === "manager" && id === "guard") {
-    // Every guard fixture also runs through the exchange's port of it (#64, checkpoint 3).
-    let outcome: { result: any } | { error: string };
-    try {
-      outcome = { result: runPython(role, id, args) };
-    } catch (error) {
-      outcome = { error: String((error as Error).message) };
-    }
-    compareGuard(args, outcome);
-    guardComparisons++;
-    if ("error" in outcome) throw new Error(outcome.error);
-    return outcome.result;
-  }
   return runPython(role, id, args);
 }
-test.after(() => {
-  assert.ok(guardComparisons >= 60, "guard comparisons: " + guardComparisons);
-});
 function runPython(role: string, id: string, args: Record<string, unknown>) {
   const result = spawnSync(
     python,

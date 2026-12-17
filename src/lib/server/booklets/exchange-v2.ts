@@ -14,8 +14,10 @@ import {
   exchangeProduction,
   plainTransaction,
   readImmutable,
+  readImmutables,
   sessionDb,
 } from "./session-db";
+import { FillRefusal, fillAction, type FillStore } from "./fills-v2";
 import { readBookletDocumentV2 } from "./read-v2";
 import { bookletMedia } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
@@ -36,6 +38,7 @@ import {
   consumeSuccess,
   fitCheckpoint,
   guardMain as guardMainR29,
+  guardRefused,
   guardServices,
   withGuardOptions,
   type GuardStep,
@@ -251,7 +254,7 @@ export function asksTwoChecks(request: unknown): boolean {
 }
 /** The refusal of a review that asks for the app's request check (D15), from either tool. */
 export const twoChecksRefusal =
-  "Only the app asks for the request check of a picture; send the request without constraints.checks.";
+  "Send the review without constraints.checks: only the app asks for a picture's request check.";
 class ProductionMoved extends Error {}
 /** A dispatch whose reply would be over the limit: the exchange rolls back, so nothing is dispatched. */
 class ReplyTooLarge extends Error {}
@@ -468,7 +471,7 @@ export function bookletExchangeToolV2(deps: {
     const authorized = context.ownedRun;
     if (!authorized?.run?.target)
       throw bookletConflict(
-        "The exchange needs the Run the handler authorized.",
+        "Pause: the exchange needs the Run the handler authorized.",
       );
     const secret = value.runContext;
     if (
@@ -519,9 +522,9 @@ export function bookletExchangeToolV2(deps: {
         };
       else
         request.unreadable =
-          'The decision\'s actions_json must be a JSON list of 1 to 8 actions, each with an "action" name (' +
+          'Send actions_json as a JSON list of 1 to 8 actions, each with an "action" name: it is not one (' +
           refusalReason(actions.error, raw) +
-          "). Send the actions again as that list.";
+          ").";
     }
     // Marked, so work for this call outside its transaction skips the wallet (D23).
     const db = exchangeCallDb(deps.getDb());
@@ -550,9 +553,11 @@ export function bookletExchangeToolV2(deps: {
     // guard's facts, as revision 29's context node read them at the start of a turn.
     // The production as read here, while nothing has waited or written since.
     let unchanged: Obj | null = null;
+    /** Why a final picture's original could not be kept, when the store refused it. */
+    let retentionFailure: string | null = null;
     if (request.childResult) {
       const started = await readProduction();
-      if (!started) throw bookletConflict("The booklet is unavailable.");
+      if (!started) throw bookletConflict("Pause: the booklet is unavailable.");
       const waited = await waitForResult(
         db,
         actor,
@@ -568,7 +573,8 @@ export function bookletExchangeToolV2(deps: {
         request.childResult.callId,
         outside,
       );
-      if (!waited && !stored) unchanged = started as Obj;
+      retentionFailure = stored.failure;
+      if (!waited && !stored.retained) unchanged = started as Obj;
     }
     const readAnswer = async (requestId: string) =>
       answerOf(
@@ -612,7 +618,10 @@ export function bookletExchangeToolV2(deps: {
       answer = await readAnswer(request.humanResponse.requestId);
     }
     // Network work runs before the transaction: provider readback and original download.
-    const early = new Map<number, { result?: unknown; error?: unknown }>();
+    const early = new Map<
+      number,
+      { result?: unknown; error?: unknown; args?: Obj }
+    >();
     let facts: Obj | null = null;
     // A question's reply carries the context for the decision after the answer: the
     // Manager's Ask branch runs human → model → decide with no exchange between them
@@ -641,7 +650,7 @@ export function bookletExchangeToolV2(deps: {
             ((await readProduction()) as Obj | null)
           : null;
       if ((needsFacts || needsEarly) && !before)
-        throw bookletConflict("The booklet is unavailable.");
+        throw bookletConflict("Pause: the booklet is unavailable.");
       facts = needsFacts
         ? ((await effects.context(
             { aiModeProtocol: 1 },
@@ -653,7 +662,8 @@ export function bookletExchangeToolV2(deps: {
         actions.some((item) => item.action === "request_human")
       ) {
         const current = before ?? ((await readProduction()) as Obj | null);
-        if (!current) throw bookletConflict("The booklet is unavailable.");
+        if (!current)
+          throw bookletConflict("Pause: the booklet is unavailable.");
         // The facts just read are of the same production; they are not read again (#64 F4).
         const text = await decisionContext(
           current,
@@ -673,11 +683,28 @@ export function bookletExchangeToolV2(deps: {
             item.action !== "reconcile_work"
           )
             continue;
-          const { action: name, ...args } = item;
+          const { action: name, ...given } = item;
           const effect = effects[name];
-          early.set(
-            index,
-            await effect(
+          // The arguments are completed once, here; the transaction reuses them.
+          const filled = await fillAction(
+            name,
+            given,
+            fillStore(db, actor.uid, before, null),
+          ).then(
+            (args) => ({ args }),
+            (error) => {
+              if (error instanceof FillRefusal) return { error };
+              throw error;
+            },
+          );
+          if ("error" in filled) {
+            early.set(index, { error: filled.error, args: given });
+            continue;
+          }
+          const args = filled.args;
+          early.set(index, {
+            args,
+            ...(await effect(
               name === "retain_original"
                 ? { ...args, fence: before.fenceCounter }
                 : args,
@@ -685,8 +712,8 @@ export function bookletExchangeToolV2(deps: {
             ).then(
               (result) => ({ result }),
               (error) => ({ error }),
-            ),
-          );
+            )),
+          });
         }
       try {
         let refusedAt: {
@@ -716,6 +743,7 @@ export function bookletExchangeToolV2(deps: {
                 askContents,
                 declared,
                 began,
+                retentionFailure,
               },
               // A refused or moved attempt is timed too.
             ).finally(() =>
@@ -792,7 +820,7 @@ export function bookletExchangeToolV2(deps: {
   async function transaction(
     request: ExchangeRequest,
     facts: Obj | null,
-    early: Map<number, { result?: unknown; error?: unknown }>,
+    early: Map<number, { result?: unknown; error?: unknown; args?: Obj }>,
     answer: Obj | null,
     refusedAt: { index: number; reason: string; action: string } | null,
     attempt: number,
@@ -809,6 +837,8 @@ export function bookletExchangeToolV2(deps: {
       declared?: boolean;
       /** When the exchange began, for the chain's time budget. */
       began?: number;
+      /** The store refused the final picture's original before this transaction. */
+      retentionFailure?: string | null;
     } = { prior: [], setting: Promise.resolve("fast") },
   ): Promise<{ stored: Stored; production: Obj }> {
     const db = exchangeCallDb(deps.getDb());
@@ -909,7 +939,9 @@ export function bookletExchangeToolV2(deps: {
         );
       if (facts && facts.version !== p.version) {
         if (attempt < 2) throw new ProductionMoved();
-        throw bookletConflict("The booklet kept changing during this step.");
+        throw bookletConflict(
+          "Retry the step: the booklet kept changing during it.",
+        );
       }
       const fence = p.fenceCounter;
       let state: Obj = isObj(p.checkpoint) ? structuredClone(p.checkpoint) : {};
@@ -917,6 +949,8 @@ export function bookletExchangeToolV2(deps: {
       const outcomes: Stored["outcomes"] = [];
       let refusal: Stored["refusal"] = null;
       let reply: Partial<Stored> = { next: decides };
+      // Set by every write, so a later fill in the same decision reads what it saved.
+      let stale = false;
       const refresh = () =>
         timed("refresh", async () => {
           s.production = await bookletContext(bound, actor).owned(
@@ -924,6 +958,7 @@ export function bookletExchangeToolV2(deps: {
             session,
             2,
           );
+          stale = false;
         });
       const effectPhases: Record<
         string,
@@ -935,6 +970,7 @@ export function bookletExchangeToolV2(deps: {
         request_human: "ask",
       };
       const run = async (name: string, args: Obj, index: number) => {
+        stale = true;
         const phase =
           name === "begin_work"
             ? args.action === "dispatch"
@@ -1035,7 +1071,7 @@ export function bookletExchangeToolV2(deps: {
         (request.humanResponse &&
         request.decision &&
         outcomes.at(-1)?.action !== "humanResponse"
-          ? "No answer to the question is recorded, so this decision was not applied. Ask the question again or pause."
+          ? "Ask the question again or pause: no answer to it is recorded, so this decision was not applied."
           : null);
       if (unread)
         ({ state, refusal } = refuse(state, "decision", {}, null, {
@@ -1049,7 +1085,7 @@ export function bookletExchangeToolV2(deps: {
         const guardAction =
           name === "service" ? String(args.service ?? "") : name;
         const final = name === "service" && args.final === true;
-        const childArgs = name === "service" ? omit(args, ["final"]) : args;
+        let childArgs = name === "service" ? omit(args, ["final"]) : args;
         if (refusal || reply.next !== decides) {
           outcomes.push({ action: name, status: "skipped" });
           continue;
@@ -1058,7 +1094,7 @@ export function bookletExchangeToolV2(deps: {
           // S4: a specialist, question, wait or pause ends the decision; the actions before it stand.
           ({ state, refusal } = refuse(state, name, args, null, {
             rejected:
-              "A specialist, question, wait or pause must be the decision's last action.",
+              "Put the specialist, question, wait or pause last: another action follows it.",
           }));
           outcomes.push({ action: name, status: "refused" });
           continue;
@@ -1069,7 +1105,7 @@ export function bookletExchangeToolV2(deps: {
         ) {
           ({ state, refusal } = refuse(state, name, args, null, {
             rejected:
-              "service must name a specialist: " +
+              "Name a specialist in service: one of " +
               guardServices.join(", ") +
               ".",
           }));
@@ -1083,6 +1119,28 @@ export function bookletExchangeToolV2(deps: {
           }));
           outcomes.push({ action: name, status: "refused" });
           continue;
+        }
+        // The app completes what the Manager cites from the stored records (P1a).
+        // What it cannot fill is refused as the guard refuses: noted, or a pause on a repeat.
+        let unfilled: string | null = null;
+        const sent = JSON.stringify(childArgs);
+        try {
+          const prepared = early.get(index);
+          if (prepared?.error instanceof FillRefusal) throw prepared.error;
+          if (!prepared && stale) await refresh();
+          childArgs =
+            prepared?.args ??
+            (await timed("fill", () =>
+              fillAction(
+                name,
+                childArgs,
+                fillStore(bound, actor.uid, s.production as Obj, c),
+              ),
+            ));
+          if (name === "service") childArgs.service = guardAction;
+        } catch (error) {
+          if (!(error instanceof FillRefusal)) throw error;
+          unfilled = error.message;
         }
         if (refusedAt?.index === index) {
           const planned = guardPending(
@@ -1106,11 +1164,18 @@ export function bookletExchangeToolV2(deps: {
         c.checkpoint = state;
         let step: GuardStep;
         try {
-          step = guardMain(c, {
-            action: guardAction,
-            request_json: JSON.stringify(childArgs),
-            reason,
-          });
+          step =
+            unfilled === null
+              ? guardMain(c, {
+                  action: guardAction,
+                  request_json: JSON.stringify(childArgs),
+                  reason,
+                })
+              : guardRefused(
+                  c,
+                  { action: guardAction, request_json: sent, reason },
+                  unfilled,
+                );
         } catch (error) {
           if (
             !(error instanceof GuardInvalid) &&
@@ -1399,6 +1464,18 @@ export function bookletExchangeToolV2(deps: {
                 originalAssetId: null,
               })
             : null;
+          if (!asset && sizing.retentionFailure) {
+            // Kept nowhere: pause with the cause; Continue tries to keep it again.
+            reply = {
+              next: "pause",
+              reason:
+                "A finished picture could not be kept: " +
+                sizing.retentionFailure +
+                " Continue the booklet to try again.",
+              code: "retention_failed",
+            };
+            return;
+          }
           if (!asset) {
             // Its original is not stored yet: end this transaction and store it first.
             state = {
@@ -2117,7 +2194,7 @@ export function bookletExchangeToolV2(deps: {
             original.asset.bytes !== ref.bytes
           )
             throw bookletConflict(
-              "Source must match its exact retained original identity.",
+              "Retain the original again: its stored identity differs from the request's.",
             );
           attached.push({
             data: original.bytes,
@@ -2352,7 +2429,8 @@ export function bookletExchangeToolV2(deps: {
     production: Obj,
     callId: string,
     outside: (production: Obj) => Scope,
-  ): Promise<boolean> {
+  ): Promise<{ retained: boolean; failure: string | null }> {
+    const none = { retained: false, failure: null };
     const pending = isObj(production.checkpoint)
       ? production.checkpoint.pending
       : null;
@@ -2362,7 +2440,7 @@ export function bookletExchangeToolV2(deps: {
       pending.action !== "image-executor" ||
       pending.final !== true
     )
-      return false;
+      return none;
     const row = await db
       .collection<WorkV2>("bookletWork")
       .findOne({ ownerId: actor.uid, productionId: production._id, callId });
@@ -2371,7 +2449,7 @@ export function bookletExchangeToolV2(deps: {
       row.operation !== "generate" ||
       !["succeeded", "partial"].includes(row.status)
     )
-      return false;
+      return none;
     const output = z
       .object({
         items: z
@@ -2380,15 +2458,29 @@ export function bookletExchangeToolV2(deps: {
       })
       .safeParse(row.resultPayload);
     const first = output.success ? output.data.items[0].outputs[0] : undefined;
-    if (!first) return false;
-    // A failure leaves the original missing; the chain then stops and the Manager decides.
+    if (!first) return none;
+    // A transient failure leaves the original missing, and the chain tries once more. The
+    // store's refusal (a picture in another size or format than requested) is kept: the step
+    // pauses with that cause rather than send the Manager to pay for another (P1a).
+    let failure: string | null = null;
     await effects
       .retain_original(
         { callId, outputKey: first.outputKey, fence: production.fenceCounter },
         { ...outside(production), retainOnly: true },
       )
-      .catch(() => undefined);
-    return true;
+      .catch((error) => {
+        // Only the store's refusal of the picture itself (its frames, size or format);
+        // a failed download or a stale fence is retried.
+        if (
+          error instanceof AppError &&
+          error.code === "BOOKLET_CONFLICT" &&
+          /^(Use a complete single-frame|Keep the exact prepared|Request a supported picture)/.test(
+            error.message,
+          )
+        )
+          failure = refusalReason(error, {});
+      });
+    return { retained: true, failure };
   }
 
   /**
@@ -2455,6 +2547,83 @@ export function bookletExchangeToolV2(deps: {
       context.phase?.("resultWait", performance.now() - started);
     return waited;
   }
+}
+
+/** The stored records the fills read, through `db` (the transaction's, inside one). */
+function fillStore(
+  db: Db,
+  ownerId: string,
+  production: Obj,
+  facts: Obj | null,
+): FillStore {
+  const owner = {
+    ownerId,
+    productionId: production._id,
+    documentVersion: 2 as const,
+  };
+  return {
+    production,
+    facts,
+    revisions: async (ids) =>
+      (
+        await readImmutables<Obj & { _id: string; ownerId: string }>(
+          db,
+          "bookletRevisions",
+          ownerId,
+          ids,
+        )
+      ).filter((row) => row.productionId === production._id) as never,
+    revisionsWithHash: async (artifactId, contentHash) =>
+      (
+        await db
+          .collection("bookletRevisions")
+          .find(
+            { ...owner, artifactId, contentHash },
+            { projection: { _id: 1 }, limit: 2 },
+          )
+          .toArray()
+      ).map((row) => String(row._id)),
+    work: (callId) =>
+      db.collection<WorkV2>("bookletWork").findOne(
+        { ...owner, callId },
+        {
+          projection: {
+            callId: 1,
+            service: 1,
+            operation: 1,
+            status: 1,
+            targetIds: 1,
+            sources: 1,
+            resultPayload: 1,
+          },
+        },
+      ) as never,
+    findings: async (ids) => {
+      const rows = await db
+        .collection<AssessmentV2>("bookletAssessments")
+        .find(
+          {
+            ownerId,
+            productionId: production._id,
+            "assessment.findings": {
+              $elemMatch: { id: { $in: ids }, classification: "confirmed" },
+            },
+          },
+          { projection: { "assessment.findings": 1 }, sort: { createdAt: -1 } },
+        )
+        .toArray();
+      const found: Obj[] = [];
+      for (const row of rows)
+        for (const finding of row.assessment.findings)
+          if (
+            ids.includes(finding.id) &&
+            finding.classification === "confirmed" &&
+            !found.some((f) => f.id === finding.id)
+          )
+            found.push(finding);
+      return found;
+    },
+  };
 }
 
 /**

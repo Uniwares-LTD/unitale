@@ -20,14 +20,14 @@ import { id, mutationSchema, type Mutation } from "./documents";
 import { requireCorrectionFindingV2 } from "./guards";
 import { bookletAssessmentV2Schema } from "../../../project/booklets/contracts-v2";
 
-const imageTargets = {
+const bookletImageTargetsV2 = {
   "style-sample": ["reference"],
   character: ["reference"],
   location: ["reference"],
   page: ["page-image"],
 } as const;
 // Creative responsibilities; Reviewer operations use explicit immutable scopes below.
-const operations = {
+export const bookletOperationsV2 = {
   "story-planner": {
     concept: { book: ["concept"] },
     outline: { book: ["outline"] },
@@ -50,8 +50,8 @@ const operations = {
     compose: { page: ["page-spec"] },
   },
   "image-executor": {
-    prepare: imageTargets,
-    generate: imageTargets,
+    prepare: bookletImageTargetsV2,
+    generate: bookletImageTargetsV2,
   },
 } as const;
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -148,7 +148,7 @@ export async function registerBookletWorkV2(
     .parse(mutation);
   if (mutation.holderId !== jobId || containsPrivate(raw))
     throw bookletConflict(
-      "Private bindings or a foreign Run cannot register child work.",
+      "Pause: private bindings or a foreign Run cannot register child work.",
     );
   const repo = bookletRepositoryV2(db, actor, undefined, {
     atomicMutations: true,
@@ -187,14 +187,18 @@ export async function registerBookletWorkV2(
   );
   const request = value.childRequest;
   if (Buffer.byteLength(JSON.stringify(request)) > 256 * 1024)
-    throw bookletConflict("Child request exceeds its accepted capacity.");
+    throw bookletConflict(
+      "Reduce the request: it exceeds its accepted capacity (fewer items, sources or targets).",
+    );
   const review = request.service === "quality-reviewer";
   const prepare =
     request.service === "image-executor" && request.operation === "prepare";
   const generate =
     request.service === "image-executor" && request.operation === "generate";
   const supported = (
-    review ? {} : operations[request.service as keyof typeof operations]
+    review
+      ? {}
+      : bookletOperationsV2[request.service as keyof typeof bookletOperationsV2]
   ) as Record<string, Readonly<Record<string, readonly string[]>>>;
   const reviewModes = [
     "text",
@@ -212,7 +216,7 @@ export async function registerBookletWorkV2(
     // Naming the choices lets the Manager correct the request (stage 2a, 2026-12-16:
     // a review sent as "create" was refused twice without them).
     throw bookletConflict(
-      `Unsupported child operation ${JSON.stringify(String(request.operation)).slice(0, 80)} for ${JSON.stringify(String(request.service)).slice(0, 80)}. Use one of: ${(review ? reviewModes : Object.keys(supported ?? {})).join(", ") || "none"}.`,
+      `Use a supported operation: ${JSON.stringify(String(request.operation)).slice(0, 80)} is not available for ${JSON.stringify(String(request.service)).slice(0, 80)}. Choices: ${(review ? reviewModes : Object.keys(supported ?? {})).join(", ") || "none"}.`,
     );
   const responsibilities = supported[request.operation];
   if (prepare) {
@@ -252,7 +256,9 @@ export async function registerBookletWorkV2(
     new Set(request.items.map((item) => item.itemId)).size !==
     request.items.length
   )
-    throw bookletConflict("Duplicate child item identity.");
+    throw bookletConflict(
+      "Give each item its own itemId: two items share an identity.",
+    );
   for (const item of request.items) {
     const selected = item.targetIds ?? (item.targetId ? [item.targetId] : []);
     if (
@@ -260,12 +266,14 @@ export async function registerBookletWorkV2(
       (!selected.length || !item.baseline || !item.feedback)
     )
       throw bookletConflict(
-        "Revision requires its selected target, baseline and feedback.",
+        "Give the revision its selected target, baseline and feedback: one is missing.",
       );
   }
   for (const source of request.sources)
     if (fingerprint(source.content) !== source.contentHash)
-      throw bookletConflict("Child source content changed.");
+      throw bookletConflict(
+        "Cite the source unchanged: its content differs from its stored revision.",
+      );
   const sourceKeys = request.sources.map((source) =>
     review
       ? fingerprint([source.artifactId, source.revisionId, source.contentHash])
@@ -274,8 +282,8 @@ export async function registerBookletWorkV2(
   if (new Set(sourceKeys).size !== request.sources.length)
     throw bookletConflict(
       review
-        ? "Duplicate immutable review source."
-        : "Select one immutable revision per source artifact.",
+        ? "Remove the duplicate review source: it is cited twice."
+        : "Select one immutable revision per source artifact: several are cited for one.",
     );
   const meaningful = {
     ...request,
@@ -288,10 +296,10 @@ export async function registerBookletWorkV2(
   const requestHash = fingerprint(meaningful);
   if (value.requestHash !== undefined && value.requestHash !== requestHash)
     throw bookletConflict(
-      "Child request hash differs from its actual payload.",
+      "Correct the request hash: it differs from the actual payload.",
     );
   if (p.lifecycleState !== "in-progress")
-    throw bookletConflict("Child work requires an admitted production.");
+    throw bookletConflict("Pause: child work requires an admitted production.");
   async function requirePreparation(raw: unknown, targets: string[]) {
     const prepared = z
       .object({ callId: id, requestHash: hash })
@@ -334,14 +342,16 @@ export async function registerBookletWorkV2(
   }
   if (generate) {
     if (request.items.length !== 1 || value.targets.length !== 1)
-      throw bookletConflict("Generate requires one image target.");
+      throw bookletConflict(
+        "Send one image target: Generate takes exactly one.",
+      );
     const prepared = await requirePreparation(
       request.items[0].input.prepared,
       value.targets,
     );
     if (prepared.callId === request.callId)
       throw bookletConflict(
-        "Generate requires a distinct call identity from Prepare.",
+        "Use a new callId for Generate: it must differ from the retained Prepare's.",
       );
   }
   const targetSubjects = new Set<string>();
@@ -369,7 +379,9 @@ export async function registerBookletWorkV2(
           assets: { $elemMatch: { assetId: ref.assetId, sha256: ref.sha256 } },
         })))
     )
-      throw bookletConflict("Original identity differs from owned bytes.");
+      throw bookletConflict(
+        "Cite the original's exact retained identity: it differs from the owned bytes.",
+      );
   }
   if (review) {
     const requested = [
@@ -391,7 +403,7 @@ export async function registerBookletWorkV2(
         !scope.referencePositions.length
       )
         throw bookletConflict(
-          "Actual original pixels are required for this review.",
+          "Include the actual original pixels: this review requires them.",
         );
       if (request.operation === "image_request") {
         const prepared = await requirePreparation(
@@ -408,7 +420,7 @@ export async function registerBookletWorkV2(
         );
         if (!selectedManifest)
           throw bookletConflict(
-            "Whole-book review requires its selected immutable manifest source.",
+            "Cite the selected immutable manifest as a source: the whole-book review requires it.",
           );
         const manifest = await db.collection("bookletRevisions").findOne({
           _id: selectedManifest.revisionId as never,
@@ -555,7 +567,7 @@ export async function registerBookletWorkV2(
               fingerprint([...scope.targetIds].sort())
           )
             throw bookletConflict(
-              "A request check needs the exact retained preparation of its picture.",
+              "Include the exact retained preparation of its picture: a request check needs it.",
             );
         }
         if (
@@ -572,7 +584,7 @@ export async function registerBookletWorkV2(
             (scope.visual && scope.referencePositions.length < 2))
         )
           throw bookletConflict(
-            "Correction review needs exact before/after sources and original findings.",
+            "Cite exact before and after sources and the original findings: the correction review needs them.",
           );
         if (request.operation === "correction") {
           const before = request.sources.filter(
@@ -594,7 +606,7 @@ export async function registerBookletWorkV2(
             );
             if (fingerprint(finding) !== fingerprint(original.finding))
               throw bookletConflict(
-                "Correction review changed its original confirmed finding.",
+                "Keep the original confirmed finding unchanged: the correction review altered it.",
               );
           }
         }
@@ -612,15 +624,15 @@ export async function registerBookletWorkV2(
     // the generic refusal didn't tell it what to correct (it repeated the request).
     if (!subject || !artifact)
       throw bookletConflict(
-        "A registration target is not in the production index. Index that artifact first, then send the work.",
+        "Index that artifact first, then send the work: a registration target is not in the production index.",
       );
     if (!responsibilities[subject.kind]?.includes(artifact.kind))
       throw bookletConflict(
-        "Creative target must identify an artifact responsibility for the selected operation.",
+        "Choose a creative target with a responsibility for the selected operation: this one has none.",
       );
     if (prepare && request.items[0].input.imageKind !== subject.kind)
       throw bookletConflict(
-        "Prepared image kind differs from its registered target.",
+        "Match the prepared image kind to its registered target: they differ.",
       );
     targetSubjects.add(subject.id);
     if (request.intent === "create" && artifact.kind === "roster")
@@ -645,7 +657,7 @@ export async function registerBookletWorkV2(
       )
     )
       throw bookletConflict(
-        "Child subject escapes the registered artifact scope.",
+        "Keep the work inside the registered artifact scope: a subject lies outside it.",
       );
   }
   // Name the input a specialist would otherwise fail on after dispatch (#64).
@@ -725,7 +737,9 @@ export async function registerBookletWorkV2(
 /** Fill what the app already knows, so the Manager model need not supply it (#64):
  * empty references and constraints, package limits for the operations whose
  * specialists read them, original byte counts, and a review's registered targets.
- * Supplied values are kept and still checked. The completed request is hashed. */
+ * Supplied values are kept and still checked. The completed request is hashed. In an
+ * exchange, `fills-v2.ts` has already completed the request, the purchased picture
+ * settings and the pack's constraints included. */
 async function completeRequest(
   raw: unknown,
   p: Awaited<
@@ -750,7 +764,7 @@ async function completeRequest(
       "story-planner:cast": { maxCharacters: pack.maxCharacters },
       "story-planner:locations": { maxLocations: pack.maxLocations },
       "page-composer:paginate": {
-        canvas: pack.canvas,
+        canvas: { width: pack.canvas.width, height: pack.canvas.height },
         direction: p.brief.language.direction,
         storyPages: pack.storyPages,
         includeCover: pack.includeCover,
@@ -761,32 +775,6 @@ async function completeRequest(
       ...known[String(child.service) + ":" + String(child.operation)],
       ...child.constraints,
     };
-  }
-  // A picture's canvas and format are the purchased ones: the manifest accepts nothing
-  // else. The Manager copied the canvas's mime ("image/png") as the format, which
-  // generation accepted and retention refused (r3-fix1-1, 2026-12-17).
-  if (
-    !complete &&
-    child.service === "image-executor" &&
-    child.operation === "prepare" &&
-    Array.isArray(child.items)
-  ) {
-    const { width, height, mime } = p.creativeConfigSnapshot.canvas;
-    child.items = child.items.map((item: unknown) =>
-      record(item) && record(item.input) && record(item.input.settings)
-        ? {
-            ...item,
-            input: {
-              ...item.input,
-              settings: {
-                ...item.input.settings,
-                canvas: { width, height },
-                format: mime.slice("image/".length),
-              },
-            },
-          }
-        : item,
-    );
   }
   if (!complete && Array.isArray(child.references))
     child.references = await Promise.all(
@@ -902,7 +890,7 @@ async function completeSources(
       if (!parsedSource.success) {
         const issue = parsedSource.error.issues[0];
         throw bookletConflict(
-          `${["childRequest", "sources", position, ...(issue?.path ?? [])].join(".")}: ${issue?.message ?? "Invalid input"}. Copy the exact artifactId, revisionId and contentHash that save_revision or the index returned.`,
+          `Copy each source exactly as save_revision or the index returned it: ${["childRequest", "sources", position, ...(issue?.path ?? [])].join(".")} ${issue?.message ?? "Invalid input"}.`,
         );
       }
       const cited = parsedSource.data;
@@ -922,7 +910,7 @@ async function completeSources(
           );
           if (matches.length === 1) return readRevision(matches[0]);
           throw bookletConflict(
-            `childRequest.sources.${position}.revisionId ${JSON.stringify(String(cited.revisionId)).slice(0, 80)} is not a revision of this production${matches.length ? ", and several revisions have its contentHash" : ""}. Copy the exact revisionId that save_revision or the index returned for artifact ${JSON.stringify(String(cited.artifactId)).slice(0, 80)}.`,
+            `Copy the exact revisionId that save_revision or the index returned for artifact ${JSON.stringify(String(cited.artifactId)).slice(0, 80)}: childRequest.sources.${position}.revisionId ${JSON.stringify(String(cited.revisionId)).slice(0, 80)} is not a revision of this production${matches.length ? ", and several revisions have its contentHash" : ""}.`,
           );
         },
       );
@@ -931,7 +919,7 @@ async function completeSources(
         revision.contentHash !== cited.contentHash
       )
         throw bookletConflict(
-          "Cited source does not match its stored revision.",
+          "Cite the source exactly as stored: it does not match its stored revision.",
         );
       storedContents.add(revision.content);
       return { ...source, revisionId: revision._id, content: revision.content };

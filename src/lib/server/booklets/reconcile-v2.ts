@@ -101,7 +101,7 @@ export async function reconcileBookletWorkV2(
     const row = await db
       .collection<WorkV2>("bookletWork")
       .findOne({ ownerId: actor.uid, productionId, callId });
-    if (!row) throw bookletMissing();
+    if (!row) throw bookletMissing("work callId", callId);
     return workV2Schema.parse(row);
   };
   const before = await readWork();
@@ -154,7 +154,7 @@ export async function reconcileBookletWorkV2(
       (locator.nodeId && locator.nodeId !== nodeId))
   )
     throw bookletConflict(
-      "Locator differs from the registered native execution.",
+      "Use the locator registered for the native execution: it differs.",
     );
   if (known) return summary(before);
   if (!parent.runId || !parent.run?.orchestrator.workflowId)
@@ -279,7 +279,9 @@ export async function reconcileBookletWorkV2(
           { session },
         ))
       )
-        throw bookletConflict("Readback claim expired or changed.");
+        throw bookletConflict(
+          "Retry the readback: the claim expired or changed.",
+        );
       for (const event of nodes)
         if (event.type === "node-observation") {
           signal.throwIfAborted();

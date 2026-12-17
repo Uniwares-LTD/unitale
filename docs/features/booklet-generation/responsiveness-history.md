@@ -335,3 +335,43 @@ max-age=31536000, immutable`. Checks: `tsc`, eslint on the changed files, unit
   - **C2, a long Start input:** a `paragraph` input of 4,000 to 100,000 characters was
     accepted on draft runs. The service-API path the worker uses is confirmed by the
     first 0.5.0 run.
+- **One-package work started (2026-12-17):** the owner approved the five gates of the
+  [one-package plan](responsiveness-plan.md#remaining-work-as-one-package-2026-12-17)
+  ("1 Staging reset, 2 and 3 N9 and N5 wider, 4 Paid replay, 5 Pause messages"): the
+  `booklets:0008-reset` migration on staging, applied by the owner or Infrastructure; N9
+  widened to P4's and P5's package changes; N5 widened to sync and publish the story
+  planner, manuscript, art director and page composer; one paid replay round; the
+  proposed pause wording. Plan fingerprint `3cd524f9…5c94c9219c78b9e45da2e3bb89186f5c8b`.
+  Working notes for P1a: the fills run in an async step before the guard (the guard is
+  synchronous and its `emit` needs full source tuples), with one batched revision read;
+  the Python guard's differential test is retired first. Until P6 updates the scripted
+  Manager and the Fake results, a cited `revisionId` and `contentHash` stay optional and
+  are refused only when they disagree with the stored revision; **P6 removes them from
+  the input** for a current revision.
+- **P1a built (2026-12-17):** `fills-v2.ts` completes each Manager action before the guard
+  from the stored records, in one batched revision read (`readImmutables`, remembered for
+  the single reads after it): sources and question targets from an artifact ID (an older
+  revision only by `revisionId`; a supplied hash or content is replaced), registration
+  targets and item IDs from each item's subject and operation, a review's mode, sources,
+  hash, originals and positions from what it reviews, a whole-book window from the
+  manifest, a correction's before, after and findings, a revise's baseline, Generate's
+  preparation by its `callId`, acceptance and completion from their reviews, a single
+  picture output's key, a saved original's mutation key, and the derived invocation ID.
+  Overrides: the purchased canvas, format and constraints win (maxima take the smaller
+  value), picture settings are created and their count capped, a page's lettering and
+  canvas come from its specification and layout, a fence never reaches a child, compose
+  pages and description revisions must exist, and an index naming a story planner's
+  `callId` must use its proposals' subject IDs. A store refusal of a finished picture
+  pauses with `retention_failed` and its cause. What cannot be filled is refused through
+  the guard's own refusal path, so repeats still pause. Every refusal an exchange can send
+  now starts with what to do within 100 characters (`refusal-hints.test.ts` scans them),
+  `bookletMissing` names the record and ID, and the refusal note starts "Refused <action>:".
+  The Python guard's differential test is retired. `fills.test.ts` replays the refused
+  requests of `r2-after-1` and `r3-fix1-1` with artifact IDs only. Whole-book continuity
+  pairs are chosen by the page IDs a pair names (the pairs are opaque JSON).
+  Review round 1 fixes: a fill after a write in the same decision refreshes the
+  production first, so a revision saved earlier in that decision resolves; a field of the
+  wrong shape is refused as the guard did, never thrown; a picture's request check takes
+  its hash from the prepared request and cites no unsaved picture; and `retention_failed`
+  covers only the store's refusal of the picture itself (frames, size or format). The
+  same-decision refresh has no exchange test yet: P6's scripted journey covers it.

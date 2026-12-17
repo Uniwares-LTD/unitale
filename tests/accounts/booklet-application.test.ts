@@ -679,23 +679,26 @@ test("booklet application facade", async (t) => {
         assert.equal(original.mime, "image/png");
         assert.ok(original.bytes.equals(png));
         const strangerApp = bookletApplication(db, stranger, { types });
-        await assert.rejects(strangerApp.view(productionId), /not found/);
+        await assert.rejects(
+          strangerApp.view(productionId),
+          /not found|not in this booklet/,
+        );
         await assert.rejects(
           strangerApp.original(productionId, "asset-cover"),
-          /not found/,
+          /not found|not in this booklet/,
         );
         // Another owned production cannot read this production's media.
         await assert.rejects(
           app.original(other.productionId, "asset-cover"),
-          /not found/,
+          /not found|not in this booklet/,
         );
         await assert.rejects(
           app.original(productionId, "asset-staging"),
-          /not found/,
+          /not found|not in this booklet/,
         );
         await assert.rejects(
           app.original(productionId, "missing"),
-          /not found/,
+          /not found|not in this booklet/,
         );
       },
     );
@@ -977,7 +980,7 @@ test("booklet application facade", async (t) => {
           // Ownership is checked before the wait...
           await assert.rejects(
             bookletApplication(db, stranger, { types }).changes(id, ""),
-            /not found/i,
+            /not found|not in this booklet/i,
           );
           // ...and again after it.
           const during = app.changes(id, woke.stamp!);
@@ -989,7 +992,7 @@ test("booklet application facade", async (t) => {
               { $set: { "deletion.deletedAt": new Date() } },
             );
           await signalBooklet(db, id);
-          await assert.rejects(during, /not found/i);
+          await assert.rejects(during, /not found|not in this booklet/i);
           await db
             .collection("bookletBooks")
             .updateOne(
@@ -1883,9 +1886,12 @@ test("booklet application facade", async (t) => {
           bookletApplication(db, stranger, { types }).history(productionId, {
             kind: "runs",
           }),
-          /not found/,
+          /not found|not in this booklet/,
         );
-        await assert.rejects(app.view("../bad id"), /not found/);
+        await assert.rejects(
+          app.view("../bad id"),
+          /not found|not in this booklet/,
+        );
 
         // Artifact revisions: selected and current versus historical.
         await db.collection("bookletProductions").updateOne(
@@ -1955,7 +1961,7 @@ test("booklet application facade", async (t) => {
             kind: "revisions",
             artifactId: "missing",
           }),
-          /not found/,
+          /not found|not in this booklet/,
         );
         const versions = await app.history(productionId, { kind: "versions" });
         assert.deepEqual(
@@ -2847,7 +2853,7 @@ test("booklet application facade", async (t) => {
         const foreign = bookletApplication(db, stranger, { types });
         await assert.rejects(
           foreign.command(id, { action: "continue", key: randomUUID() }),
-          /not found/,
+          /not found|not in this booklet/,
         );
         await assert.rejects(
           foreign.command(id, {
@@ -2857,7 +2863,7 @@ test("booklet application facade", async (t) => {
             category: "story",
             subjects: [],
           }),
-          /not found/,
+          /not found|not in this booklet/,
         );
         const busy = randomUUID();
         await assert.rejects(
@@ -2894,7 +2900,7 @@ test("booklet application facade", async (t) => {
             key: randomUUID(),
             callId: "missing",
           }),
-          /not found/,
+          /not found|not in this booklet/,
         );
 
         // Revision: quote binds scope; consent must match; exact replay.

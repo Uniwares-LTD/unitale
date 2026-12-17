@@ -1396,7 +1396,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         assert.equal(unindexed.isError, true);
         assert.match(
           JSON.stringify(unindexed),
-          /not in the production index\. Index that artifact first/,
+          /Index that artifact first, then send the work: a registration target is not in the production index/,
         );
         const registered = await successful("begin_work", registration);
         assert.deepEqual(registered, {
@@ -4892,7 +4892,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             });
             assert.match(
               JSON.stringify(repeat.content),
-              /Reuse or reconcile existing work before retry/,
+              /Reconcile existing work, or reuse it, before retrying/,
             );
             const second = await successful("begin_work", {
               action: "register",
@@ -4913,7 +4913,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             });
             assert.match(
               JSON.stringify(third.content),
-              /Reuse or reconcile existing work before retry/,
+              /Reconcile existing work, or reuse it, before retrying/,
             );
             // record_acceptance derives sources and the passing review as evidence.
             const selection = (await db
@@ -6860,7 +6860,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
                 },
                 smaller,
               ),
-              /dimensions differ/,
+              /the original's differ from the prepared request/,
             );
             const jpeg = await sharp(bytes).jpeg().toBuffer();
             await assert.rejects(

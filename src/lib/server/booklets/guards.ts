@@ -24,40 +24,101 @@ export async function requireCorrectionFindingV2(
   session?: ClientSession,
 ) {
   const baselines = sources.flatMap((source) => {
-    const parent = p.subjects.find((subject) => subject.artifacts.some((artifact) => artifact.id === source.artifactId));
-    const targets = targetIds.filter((target) => target === source.artifactId || target === parent?.id);
-    return targets.length ? [{ source, targets, aliases: [source.artifactId, ...(parent ? [parent.id] : [])] }] : [];
+    const parent = p.subjects.find((subject) =>
+      subject.artifacts.some((artifact) => artifact.id === source.artifactId),
+    );
+    const targets = targetIds.filter(
+      (target) => target === source.artifactId || target === parent?.id,
+    );
+    return targets.length
+      ? [
+          {
+            source,
+            targets,
+            aliases: [source.artifactId, ...(parent ? [parent.id] : [])],
+          },
+        ]
+      : [];
   });
-  if (baselines.length) for await (const assessment of db.collection<AssessmentV2>("bookletAssessments").find({
-    ownerId: p.ownerId, productionId: p._id,
-    $or: baselines.map(({ source, aliases }) => ({
-      "assessment.sources": { $elemMatch: source },
-      "assessment.findings": { $elemMatch: { id: findingId, classification: "confirmed", targetId: { $in: aliases } } },
-    })),
-  }, { session }).batchSize(1)) {
-    const finding = assessment.assessment.findings.find((finding) => finding.id === findingId && finding.classification === "confirmed")!;
-    const reviewedTargets = assessment.assessment.sources.filter((source) =>
-      assessment.assessment.coverage.targetIds.includes(source.artifactId) || p.subjects.some((subject) =>
-        assessment.assessment.coverage.targetIds.includes(subject.id) && subject.artifacts.some((artifact) => artifact.id === source.artifactId)));
-    const groupMatches = fingerprint(reviewedTargets) === assessment.assessment.targetHash;
-    const targets: string[] = [];
-    for (const baseline of baselines) {
-      if (!baseline.aliases.includes(finding.targetId) || !assessment.assessment.sources.some((observed) =>
-        fingerprint(observed) === fingerprint(baseline.source))) continue;
-      let reviewed = baseline.source.contentHash === assessment.assessment.targetHash || groupMatches;
-      if (assessment.assessment.mode === "whole_book") {
-        const row = await db.collection<RevisionV2>("bookletRevisions").findOne({
-          _id: baseline.source.revisionId, ownerId: p.ownerId, productionId: p._id,
-          artifactId: baseline.source.artifactId, contentHash: baseline.source.contentHash,
-        }, { session });
-        reviewed = row?.content.kind === "page-image" &&
-          (assessment.assessment.coverage.assetIds ?? []).includes(row.content.asset.assetId);
+  if (baselines.length)
+    for await (const assessment of db
+      .collection<AssessmentV2>("bookletAssessments")
+      .find(
+        {
+          ownerId: p.ownerId,
+          productionId: p._id,
+          $or: baselines.map(({ source, aliases }) => ({
+            "assessment.sources": { $elemMatch: source },
+            "assessment.findings": {
+              $elemMatch: {
+                id: findingId,
+                classification: "confirmed",
+                targetId: { $in: aliases },
+              },
+            },
+          })),
+        },
+        { session },
+      )
+      .batchSize(1)) {
+      const finding = assessment.assessment.findings.find(
+        (finding) =>
+          finding.id === findingId && finding.classification === "confirmed",
+      )!;
+      const reviewedTargets = assessment.assessment.sources.filter(
+        (source) =>
+          assessment.assessment.coverage.targetIds.includes(
+            source.artifactId,
+          ) ||
+          p.subjects.some(
+            (subject) =>
+              assessment.assessment.coverage.targetIds.includes(subject.id) &&
+              subject.artifacts.some(
+                (artifact) => artifact.id === source.artifactId,
+              ),
+          ),
+      );
+      const groupMatches =
+        fingerprint(reviewedTargets) === assessment.assessment.targetHash;
+      const targets: string[] = [];
+      for (const baseline of baselines) {
+        if (
+          !baseline.aliases.includes(finding.targetId) ||
+          !assessment.assessment.sources.some(
+            (observed) =>
+              fingerprint(observed) === fingerprint(baseline.source),
+          )
+        )
+          continue;
+        let reviewed =
+          baseline.source.contentHash === assessment.assessment.targetHash ||
+          groupMatches;
+        if (assessment.assessment.mode === "whole_book") {
+          const row = await db
+            .collection<RevisionV2>("bookletRevisions")
+            .findOne(
+              {
+                _id: baseline.source.revisionId,
+                ownerId: p.ownerId,
+                productionId: p._id,
+                artifactId: baseline.source.artifactId,
+                contentHash: baseline.source.contentHash,
+              },
+              { session },
+            );
+          reviewed =
+            row?.content.kind === "page-image" &&
+            (assessment.assessment.coverage.assetIds ?? []).includes(
+              row.content.asset.assetId,
+            );
+        }
+        if (reviewed) targets.push(...baseline.targets);
       }
-      if (reviewed) targets.push(...baseline.targets);
+      if (targets.length) return { finding, targetIds: [...new Set(targets)] };
     }
-    if (targets.length) return { finding, targetIds: [...new Set(targets)] };
-  }
-  throw bookletConflict("Correction requires a confirmed finding on its exact selected baseline source.");
+  throw bookletConflict(
+    "Record a confirmed finding on the exact selected baseline source first: the correction requires it.",
+  );
 }
 
 export async function resolveReusedSource(
@@ -68,7 +129,7 @@ export async function resolveReusedSource(
 ) {
   if (!p.sourceProductionId)
     throw bookletConflict(
-      "Cross-production reuse requires explicit human acceptance.",
+      "Ask the creator to accept the reuse: cross-production reuse requires explicit human acceptance.",
     );
   const acceptance = await db.collection("bookletReuseAcceptances").findOne(
     {
@@ -95,7 +156,7 @@ export async function resolveReusedSource(
   );
   if (!acceptance || !source || !row)
     throw bookletConflict(
-      "Cross-production reuse requires explicit human acceptance.",
+      "Ask the creator to accept the reuse: cross-production reuse requires explicit human acceptance.",
     );
   return revisionDocumentSchema.parse(row);
 }
@@ -137,7 +198,7 @@ async function reusedRevision(
       return row;
   }
   throw bookletConflict(
-    "Reused content must exactly match the accepted source revision.",
+    "Copy the accepted source revision's content exactly: the reused content differs.",
   );
 }
 
@@ -163,7 +224,7 @@ export async function guardBookletAppend(
     !order.activeWorkflow ||
     (order.value.expiresAt && new Date(order.value.expiresAt) <= new Date())
   )
-    throw bookletConflict("An active paid workflow is required.");
+    throw bookletConflict("Pause: an active paid workflow is required.");
   const job = await db.collection<AiJob>("aiJobs").findOne(
     {
       _id: value.provenance.runId,
@@ -180,7 +241,9 @@ export async function guardBookletAppend(
     job.run.target.id !== p._id ||
     job.run.answerer
   )
-    throw bookletConflict("Revision Run is not the active booklet workflow.");
+    throw bookletConflict(
+      "Pause: the revision Run is not the active booklet workflow.",
+    );
   const subject = p.subjects.find((s) =>
     s.artifacts.some((a) => a.id === value.artifactId),
   )!;
@@ -196,7 +259,7 @@ export async function guardBookletAppend(
     (story && p.stageLocks.story) ||
     (value.content.kind === "style" && p.stageLocks.style)
   )
-    throw bookletConflict("Creative stage is locked.");
+    throw bookletConflict("Pause: the creative stage is locked.");
   const reused = await reusedRevision(db, p, value, session);
   if (reused) {
     if (
@@ -205,7 +268,7 @@ export async function guardBookletAppend(
       reused.subjectId !== subject.id
     )
       throw bookletConflict(
-        "Reuse requires an empty matching responsibility and stable subject identity.",
+        "Use an empty matching responsibility and a stable subject identity: reuse requires both.",
       );
     if (
       value.content.kind === "reference" &&
@@ -213,7 +276,7 @@ export async function guardBookletAppend(
         ? p.stageLocks.style
         : p.stageLocks.references)
     )
-      throw bookletConflict("Reference stage is locked.");
+      throw bookletConflict("Pause: the reference stage is locked.");
     for (const asset of value.assets) {
       if (
         !(await db.collection<BookletAsset>("bookletAssets").findOne(
@@ -231,7 +294,9 @@ export async function guardBookletAppend(
           { session },
         ))
       )
-        throw bookletConflict("Accepted source original is unavailable.");
+        throw bookletConflict(
+          "Pause: the accepted source original is unavailable.",
+        );
     }
     return;
   }
@@ -253,7 +318,7 @@ export async function guardBookletAppend(
         ))
       )
         throw bookletConflict(
-          "A revision allocation is required for changed creative content.",
+          "Add a revision allocation: changed creative content requires one.",
         );
     }
     return;
@@ -270,7 +335,7 @@ export async function guardBookletAppend(
   );
   if (!op || fingerprint(op.sources) !== fingerprint(value.sources))
     throw bookletConflict(
-      "Image result must match the authorized generation and exact sources.",
+      "Match the image result to the authorized generation and exact sources: it differs.",
     );
   if (op.runId !== value.provenance.runId) {
     // Keep the generation's original Run immutable. A later active Run may
@@ -300,12 +365,12 @@ export async function guardBookletAppend(
       ))
     )
       throw bookletConflict(
-        "Original generation Run must have verified termination before recovery.",
+        "Wait for verified termination of the original generation Run: recovery requires it.",
       );
   }
   if (value.assets.length !== 1)
     throw bookletConflict(
-      "Image revisions require exactly one retained original.",
+      "Use exactly one retained original: image revisions require it.",
     );
   for (const asset of value.assets) {
     const retained = await db.collection<BookletAsset>("bookletAssets").findOne(
@@ -329,7 +394,9 @@ export async function guardBookletAppend(
       retained.height !== p.creativeConfigSnapshot.canvas.height ||
       retained.mime !== p.creativeConfigSnapshot.canvas.mime
     )
-      throw bookletConflict("Original does not match the purchased canvas.");
+      throw bookletConflict(
+        "Match the original to the purchased canvas: it differs.",
+      );
   }
 }
 

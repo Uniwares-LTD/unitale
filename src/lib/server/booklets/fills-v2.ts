@@ -1,0 +1,1028 @@
+import "server-only";
+import { fingerprint } from "../foundation/canonical";
+import { bookletOperationsV2 } from "./work-v2";
+
+/**
+ * What the exchange fills in before the guard checks a Manager action (#64, one-package
+ * plan P1a). The rule: the model is never the source of a value the system already
+ * knows. The Manager names artifacts, subjects and work by their IDs; the app fills in
+ * revisions, hashes, item and target identities, copied contents and the purchased
+ * settings, and replaces a supplied copy with the stored value. Each refusal starts with
+ * what to do, within 100 characters.
+ */
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type J = any;
+type Obj = Record<string, J>;
+
+/** A value the app cannot fill: the Manager reads the message and corrects the action. */
+export class FillRefusal extends Error {}
+
+export type FillRevision = {
+  _id: string;
+  artifactId: string;
+  subjectId: string;
+  kind: string;
+  contentHash: string;
+  content: Obj;
+  assets: { assetId: string; sha256: string }[];
+};
+export type FillWork = {
+  callId: string;
+  service: string;
+  operation: string;
+  status: string;
+  targetIds: string[];
+  sources: { artifactId: string; revisionId: string; contentHash: string }[];
+  resultPayload?: unknown;
+};
+/** The stored records the fills read; the exchange binds them to its transaction. */
+export type FillStore = {
+  /** The production as it stands now: subjects, purchase and brief. */
+  production: Obj;
+  /** The guard's facts (acceptanceReview, manifestReview, usage), when read. */
+  facts: Obj | null;
+  /** Revisions of this production by ID, in one read. */
+  revisions(ids: string[]): Promise<FillRevision[]>;
+  /** IDs of this production's revisions of an artifact with a content hash. */
+  revisionsWithHash(artifactId: string, contentHash: string): Promise<string[]>;
+  work(callId: string): Promise<FillWork | null>;
+  /** Confirmed findings with these IDs, from this production's assessments. */
+  findings(ids: string[]): Promise<Obj[]>;
+};
+
+export const defaultImageModel = "gpt-image-2.5-sunburst";
+const imageModels = [
+  "gpt-image-2",
+  "gpt-image-2.5-flare",
+  "gpt-image-2.5-sunburst",
+  "gpt-image-2.5-sunburst-2026-09-08",
+];
+const reviewModes = [
+  "text",
+  "specification",
+  "image_request",
+  "image",
+  "whole_book",
+  "correction",
+];
+const textKinds = [
+  "concept",
+  "outline",
+  "description",
+  "roster",
+  "manuscript",
+  "style",
+];
+const specKinds = ["image-spec", "book-layout", "page-spec"];
+const imageKinds = ["reference", "page-image"];
+
+const isObj = (v: unknown): v is Obj =>
+  v !== null && typeof v === "object" && !Array.isArray(v);
+const quote = (v: unknown) => JSON.stringify(String(v)).slice(0, 80);
+const short = (v: unknown) => quote(v).slice(1, -1);
+
+/** The subjects and artifacts of the production, by ID. */
+function indexOf(production: Obj) {
+  const subjects = new Map<string, Obj>();
+  const artifacts = new Map<string, { artifact: Obj; subject: Obj }>();
+  for (const subject of Array.isArray(production.subjects)
+    ? production.subjects
+    : []) {
+    if (!isObj(subject)) continue;
+    subjects.set(subject.id, subject);
+    for (const artifact of Array.isArray(subject.artifacts)
+      ? subject.artifacts
+      : [])
+      if (isObj(artifact)) artifacts.set(artifact.id, { artifact, subject });
+  }
+  return { subjects, artifacts };
+}
+
+/** Each action's arguments, completed from stored records. */
+export async function fillAction(
+  action: string,
+  raw: Obj,
+  store: FillStore,
+): Promise<Obj> {
+  const args: Obj = structuredClone(raw);
+  // The app adds each write's fence; a fence in an action never reaches a child request.
+  delete args.fence;
+  try {
+    const fill = new Filler(store);
+    if (action === "service") return await fill.service(args);
+    if (action === "request_human") return await fill.requestHuman(args);
+    if (action === "record_acceptance") return await fill.acceptance(args);
+    if (action === "complete") return await fill.complete(args);
+    if (action === "retain_original") return await fill.retain(args);
+    if (action === "save_revision") return await fill.save(args);
+    if (action === "index") return await fill.index(args);
+  } catch (error) {
+    // A field of the wrong shape is the Manager's to correct, as the guard treats it.
+    if (error instanceof TypeError || error instanceof RangeError)
+      throw new FillRefusal(
+        `Check every field of ${action} against its documented shape: ${error.message}.`,
+      );
+    throw error;
+  }
+  return args;
+}
+
+class Filler {
+  private readonly subjects: Map<string, Obj>;
+  private readonly artifacts: Map<string, { artifact: Obj; subject: Obj }>;
+  private readonly read = new Map<string, FillRevision>();
+  constructor(private readonly store: FillStore) {
+    ({ subjects: this.subjects, artifacts: this.artifacts } = indexOf(
+      store.production,
+    ));
+  }
+
+  /** Read every revision these IDs name that is not read yet, in one command. */
+  private async load(ids: (string | null | undefined)[]) {
+    const wanted = [
+      ...new Set(
+        ids.filter(
+          (v): v is string => typeof v === "string" && !this.read.has(v),
+        ),
+      ),
+    ];
+    if (wanted.length)
+      for (const row of await this.store.revisions(wanted))
+        this.read.set(row._id, row);
+  }
+
+  private artifact(artifactId: string, where: string) {
+    const found = this.artifacts.get(artifactId);
+    if (!found)
+      throw new FillRefusal(
+        `Index ${quote(artifactId)} first, or cite an indexed artifact: ${where} is not in the index.`,
+      );
+    return found;
+  }
+
+  private current(artifactId: string, where: string) {
+    const { artifact } = this.artifact(artifactId, where);
+    if (typeof artifact.currentRevisionId !== "string")
+      throw new FillRefusal(
+        `Save ${quote(artifactId)} before citing it: ${where} has no saved revision yet.`,
+      );
+    return artifact.currentRevisionId as string;
+  }
+
+  /**
+   * Citations as stored identities. Each entry names an artifact (a string or
+   * {artifactId}) and cites its current revision, or an older one by revisionId. A
+   * supplied hash or content is replaced by the stored one.
+   */
+  private async cite(entries: unknown, where: string) {
+    if (entries === undefined || entries === null) return [];
+    if (!Array.isArray(entries))
+      throw new FillRefusal(
+        `Send ${where} as a list of artifact IDs or {artifactId} objects.`,
+      );
+    const wanted = entries.map((entry, position) => {
+      const at = `${where}.${position}`;
+      const artifactId =
+        typeof entry === "string"
+          ? entry
+          : isObj(entry)
+            ? entry.artifactId
+            : undefined;
+      if (typeof artifactId !== "string")
+        throw new FillRefusal(
+          `Name the artifact in ${at}: give its artifactId.`,
+        );
+      const given =
+        isObj(entry) && typeof entry.revisionId === "string"
+          ? entry.revisionId
+          : null;
+      const hash =
+        isObj(entry) && typeof entry.contentHash === "string"
+          ? entry.contentHash
+          : null;
+      return {
+        artifactId,
+        at,
+        given,
+        hash,
+        current: given ? null : this.current(artifactId, at),
+      };
+    });
+    await this.load(wanted.flatMap((w) => [w.given, w.current]));
+    const tuples: {
+      artifactId: string;
+      revisionId: string;
+      contentHash: string;
+    }[] = [];
+    for (const w of wanted) {
+      let revision = this.read.get((w.given ?? w.current)!);
+      if (w.given && (!revision || revision.artifactId !== w.artifactId)) {
+        // A mistyped revisionId (r2-after-1): the artifact and its hash may still name one revision.
+        const matches = w.hash
+          ? await this.store.revisionsWithHash(w.artifactId, w.hash)
+          : [];
+        if (matches.length === 1) {
+          await this.load(matches);
+          revision = this.read.get(matches[0]);
+        } else {
+          const { artifact } = this.artifact(w.artifactId, w.at);
+          throw new FillRefusal(
+            `Omit revisionId in ${w.at} to cite the current revision: ${quote(w.given)} is not a revision of ${quote(w.artifactId)}` +
+              (typeof artifact.currentRevisionId === "string"
+                ? ` (current: ${quote(artifact.currentRevisionId)}).`
+                : "."),
+          );
+        }
+      }
+      if (!revision)
+        throw new FillRefusal(
+          `Save ${quote(w.artifactId)} again: its revision in ${w.at} is unavailable.`,
+        );
+      const tuple = {
+        artifactId: revision.artifactId,
+        revisionId: revision._id,
+        contentHash: revision.contentHash,
+      };
+      if (!tuples.some((t) => t.revisionId === tuple.revisionId))
+        tuples.push(tuple);
+    }
+    return tuples;
+  }
+
+  private revision(revisionId: string) {
+    return this.read.get(revisionId)!;
+  }
+
+  async service(args: Obj): Promise<Obj> {
+    const service = String(args.service ?? "");
+    const review = service === "quality-reviewer";
+    const registration: Obj = isObj(args.registration)
+      ? { ...args.registration }
+      : {};
+    delete registration.fence;
+    args.contractVersion = 2;
+    args.intent ??= "create";
+    args.references ??= [];
+    args.constraints = isObj(args.constraints) ? args.constraints : {};
+    if (!Array.isArray(args.items)) args.items = [{}];
+    if (!args.items.every(isObj))
+      throw new FillRefusal(
+        "Send each item in service.items as an object: one of them is not.",
+      );
+    args.items = args.items.map((item: Obj) => ({ ...item }));
+    // The call ID is the Manager's own handle; the invocation is derived from it, so a
+    // resent request hashes the same.
+    if (typeof args.callId === "string")
+      args.invocationId = "inv-" + args.callId.slice(0, 124);
+    if (review) await this.review(args, registration);
+    else await this.creative(args, registration);
+    // Stable item IDs from each item's subject and operation, unless the Manager named one.
+    const used = new Set<string>();
+    args.items.forEach((item: Obj, position: number) => {
+      if (!isObj(item)) return;
+      if (typeof item.itemId !== "string") {
+        const subject =
+          item.targetId ??
+          (Array.isArray(item.targetIds) && item.targetIds.length === 1
+            ? item.targetIds[0]
+            : null) ??
+          (isObj(item.input) &&
+          Array.isArray(item.input.targetIds) &&
+          item.input.targetIds.length === 1
+            ? item.input.targetIds[0]
+            : null);
+        let itemId =
+          (typeof subject === "string" ? subject : "item") +
+          "." +
+          String(args.operation ?? "work");
+        if (used.has(itemId)) itemId += "." + (position + 1);
+        item.itemId = itemId.slice(0, 128);
+      }
+      used.add(item.itemId);
+    });
+    args.registration = registration;
+    return args;
+  }
+
+  /** Creative work: targets, sources and inputs from the subjects the items name. */
+  private async creative(args: Obj, registration: Obj) {
+    const service = String(args.service);
+    const operation = String(args.operation ?? "");
+    const table = (bookletOperationsV2 as Obj)[service] as Obj | undefined;
+    const responsibilities: Obj | undefined = table?.[operation];
+    if (!responsibilities)
+      throw new FillRefusal(
+        `Use an operation of ${short(service)}: ${Object.keys(table ?? {}).join(", ") || "none"} (not ${quote(operation)}).`,
+      );
+    // An item that names no subject takes the operation's one subject (the book's work).
+    const kinds = Object.keys(responsibilities);
+    const only =
+      kinds.length === 1
+        ? [...this.subjects.values()].filter((s) => s.kind === kinds[0])
+        : [];
+    for (const item of args.items as Obj[]) {
+      if (!isObj(item)) continue;
+      if (
+        item.targetId === undefined &&
+        item.targetIds === undefined &&
+        only.length === 1
+      )
+        item.targetId = only[0].id;
+      item.input = isObj(item.input) ? item.input : {};
+    }
+    const named = (item: Obj): string[] =>
+      Array.isArray(item.targetIds)
+        ? item.targetIds
+        : typeof item.targetId === "string"
+          ? [item.targetId]
+          : [];
+    if (service === "image-executor" && operation === "generate") {
+      // Generate draws exactly what its preparation retained: named by the preparation's callId.
+      const item = (args.items as Obj[])[0];
+      const reference = isObj(item?.input?.prepared)
+        ? item.input.prepared.callId
+        : (item?.input?.prepared ?? item?.input?.preparedCallId);
+      if (typeof reference === "string") {
+        const work = await this.store.work(reference);
+        const prepared = isObj(work?.resultPayload)
+          ? (work!.resultPayload as Obj).items?.[0]?.prepared
+          : undefined;
+        if (
+          !work ||
+          work.service !== "image-executor" ||
+          work.operation !== "prepare" ||
+          work.status !== "succeeded" ||
+          !isObj(prepared)
+        )
+          throw new FillRefusal(
+            `Prepare the picture first: ${quote(reference)} is not a finished image preparation.`,
+          );
+        item.input = { ...item.input, prepared };
+        delete item.input.preparedCallId;
+        args.sources = prepared.sources;
+        args.references = prepared.references;
+        if (
+          !Array.isArray(registration.targets) ||
+          !registration.targets.length
+        )
+          registration.targets = work.targetIds;
+        return;
+      }
+    }
+    if (!Array.isArray(registration.targets) || !registration.targets.length) {
+      const targets: string[] = [];
+      for (const item of args.items as Obj[])
+        for (const subjectId of named(item)) {
+          const subject = this.subjects.get(subjectId);
+          // A new character or place proposed by cast or locations is not indexed yet.
+          if (!subject) continue;
+          for (const artifact of subject.artifacts ?? [])
+            if (
+              (responsibilities[subject.kind] ?? []).includes(artifact.kind) &&
+              !targets.includes(artifact.id)
+            )
+              targets.push(artifact.id);
+        }
+      // Cast and locations write the book's roster as well as the new subjects.
+      if (["cast", "locations"].includes(operation))
+        for (const subject of this.subjects.values())
+          if (subject.kind === "book")
+            for (const artifact of subject.artifacts ?? [])
+              if (artifact.kind === "roster" && !targets.includes(artifact.id))
+                targets.push(artifact.id);
+      if (!targets.length)
+        throw new FillRefusal(
+          `Index the artifact ${operation} writes, then name its subject: no target (${Object.entries(
+            responsibilities,
+          )
+            .map(([k, v]) => k + " " + (v as string[]).join("/"))
+            .join(", ")}).`,
+        );
+      registration.targets = targets;
+    }
+    // Constraints: the purchase wins; a maximum takes the smaller value.
+    const pack = this.store.production.creativeConfigSnapshot ?? {};
+    const direction = this.store.production.brief?.language?.direction;
+    const fixed: Obj = {
+      "page-composer:paginate": {
+        canvas: pack.canvas
+          ? { width: pack.canvas.width, height: pack.canvas.height }
+          : undefined,
+        direction,
+        storyPages: pack.storyPages,
+        includeCover: pack.includeCover,
+      },
+    };
+    const maxima: Obj = {
+      "story-planner:cast": { maxCharacters: pack.maxCharacters },
+      "story-planner:locations": { maxLocations: pack.maxLocations },
+      "page-composer:paginate": { maxPanelsPerPage: pack.maxPanelsPerPage },
+    };
+    const key = service + ":" + operation;
+    for (const [name, value] of Object.entries(fixed[key] ?? {}))
+      if (value !== undefined) args.constraints[name] = value;
+    for (const [name, value] of Object.entries(maxima[key] ?? {}))
+      if (typeof value === "number")
+        args.constraints[name] =
+          typeof args.constraints[name] === "number"
+            ? Math.min(args.constraints[name], value)
+            : value;
+    const cited: unknown[] = Array.isArray(args.sources)
+      ? [...args.sources]
+      : [];
+    const citesArtifact = (artifactId: string) =>
+      cited.some(
+        (s) =>
+          (typeof s === "string" ? s : isObj(s) ? s.artifactId : null) ===
+          artifactId,
+      );
+    const book = [...this.subjects.values()].find((s) => s.kind === "book");
+    const bookArtifact = (kind: string) =>
+      (book?.artifacts ?? []).find(
+        (a: Obj) => a.kind === kind && typeof a.currentRevisionId === "string",
+      );
+    // Each derivation names the source it reads, adding it when the Manager left it out.
+    const ensure = (artifact: Obj | undefined) => {
+      if (
+        artifact &&
+        typeof artifact.currentRevisionId === "string" &&
+        !citesArtifact(artifact.id)
+      )
+        cited.push(artifact.id);
+    };
+    if (service === "page-composer" && operation === "compose")
+      for (const item of args.items as Obj[]) {
+        const pageIds = Array.isArray(item.input.pageIds)
+          ? item.input.pageIds
+          : named(item);
+        const pages = [...this.subjects.values()]
+          .filter((s) => s.kind === "page")
+          .map((s) => s.id);
+        const unknown = pageIds.filter(
+          (id: unknown) => !pages.includes(id as string),
+        );
+        if (!pageIds.length || unknown.length)
+          throw new FillRefusal(
+            `Use page subject IDs in compose pageIds (${pages.slice(0, 8).join(", ") || "none indexed"}): ${unknown.map(quote).join(", ") || "none given"}.`,
+          );
+        item.input.pageIds = pageIds;
+        ensure(bookArtifact("book-layout"));
+      }
+    if (
+      service === "art-director" &&
+      ["character_spec", "location_spec"].includes(operation)
+    )
+      for (const item of args.items as Obj[]) {
+        const subject = this.subjects.get(named(item)[0]);
+        const description = (subject?.artifacts ?? []).find(
+          (a: Obj) => a.kind === "description",
+        );
+        if (!description || typeof description.currentRevisionId !== "string")
+          throw new FillRefusal(
+            `Save the description of ${quote(named(item)[0])} first: ${operation} reads it.`,
+          );
+        ensure(description);
+        if (typeof item.input.descriptionRevisionId !== "string")
+          item.input.descriptionRevisionId = description.currentRevisionId;
+      }
+    if (service === "image-executor" && operation === "prepare") {
+      const item = (args.items as Obj[])[0];
+      const subject = item ? this.subjects.get(named(item)[0]) : undefined;
+      if (subject) {
+        item.input.imageKind = subject.kind;
+        ensure(
+          (subject.artifacts ?? []).find(
+            (a: Obj) => a.kind === "image-spec" || a.kind === "page-spec",
+          ),
+        );
+        ensure(bookArtifact("style"));
+        if (subject.kind === "page") ensure(bookArtifact("book-layout"));
+      }
+    }
+    if (args.intent === "revise")
+      for (const item of args.items as Obj[]) {
+        if (item.baseline !== undefined) continue;
+        const subject = this.subjects.get(named(item)[0]);
+        const artifact = (subject?.artifacts ?? []).find((a: Obj) =>
+          (registration.targets as string[]).includes(a.id),
+        );
+        if (artifact && typeof artifact.currentRevisionId === "string")
+          item.baseline = artifact.currentRevisionId;
+      }
+    args.sources = await this.cite(cited, "sources");
+    if (service === "image-executor" && operation === "prepare")
+      this.prepare(args);
+  }
+
+  /** A picture's settings are the purchased ones; a page's lettering and canvas are its specification's. */
+  private prepare(args: Obj) {
+    const item = (args.items as Obj[])[0];
+    if (!item) return;
+    const pack = this.store.production.creativeConfigSnapshot ?? {};
+    const contents = (args.sources as { revisionId: string }[]).map(
+      (s) => this.revision(s.revisionId).content,
+    );
+    const given: Obj = isObj(item.input.settings) ? item.input.settings : {};
+    const settings: Obj = {
+      ...given,
+      mode: (args.references as unknown[]).length ? "edit" : "generate",
+      model: imageModels.includes(given.model)
+        ? given.model
+        : defaultImageModel,
+      count: Math.max(
+        1,
+        Math.min(
+          Number.isInteger(given.count) ? given.count : 1,
+          this.imagesLeft(),
+        ),
+      ),
+      quality: typeof given.quality === "string" ? given.quality : "high",
+      background:
+        typeof given.background === "string" ? given.background : "opaque",
+    };
+    if (pack.canvas) {
+      settings.canvas = {
+        width: pack.canvas.width,
+        height: pack.canvas.height,
+      };
+      settings.format = String(pack.canvas.mime ?? "image/png").slice(
+        "image/".length,
+      );
+    }
+    if (item.input.imageKind === "page") {
+      const spec = contents.find((c) => c.kind === "page-spec");
+      const layout = contents.find((c) => c.kind === "book-layout");
+      if (layout) settings.canvas = layout.canvas;
+      if (spec)
+        item.input.lettering = (spec.panels ?? []).flatMap(
+          (panel: Obj) => panel.lettering ?? [],
+        );
+    } else delete item.input.lettering;
+    item.input.settings = settings;
+  }
+
+  /** How many pictures the purchase still allows, at least one. */
+  private imagesLeft() {
+    const limit =
+      this.store.production.creativeConfigSnapshot?.execution?.maxImageCalls;
+    const used = this.store.facts?.usage?.workAttempts?.paidImage;
+    return typeof limit === "number" && typeof used === "number"
+      ? Math.max(1, limit - used)
+      : 1;
+  }
+
+  /** A review: its targets, sources, hash, originals and positions from what it reviews. */
+  private async review(args: Obj, registration: Obj) {
+    for (const item of args.items as Obj[])
+      if (isObj(item)) item.input = isObj(item.input) ? item.input : {};
+    const items = args.items as Obj[];
+    const targetsOf = (item: Obj): string[] =>
+      Array.isArray(item.input.targetIds)
+        ? item.input.targetIds
+        : Array.isArray(registration.targets)
+          ? registration.targets
+          : typeof item.targetId === "string"
+            ? [item.targetId]
+            : [];
+    for (const item of items) item.input.targetIds = targetsOf(item);
+    const all = [
+      ...new Set(items.flatMap((item) => item.input.targetIds as string[])),
+    ];
+    if (!all.length)
+      throw new FillRefusal(
+        "Name what to review in items[].input.targetIds: the artifact IDs.",
+      );
+    // The kind of what is reviewed decides the review's mode, unless the Manager chose one.
+    const operation = String(args.operation ?? "");
+    if (!reviewModes.includes(operation)) {
+      const kinds = new Set(
+        all.map(
+          (id) =>
+            this.artifacts.get(id)?.artifact.kind ??
+            this.subjects.get(id)?.kind,
+        ),
+      );
+      const mode = [...kinds].every((k) => textKinds.includes(k))
+        ? "text"
+        : [...kinds].every((k) => specKinds.includes(k))
+          ? "specification"
+          : [...kinds].every((k) => imageKinds.includes(k))
+            ? "image"
+            : [...kinds].every((k) => k === "book-manifest")
+              ? "whole_book"
+              : null;
+      if (!mode)
+        throw new FillRefusal(
+          `Set the review operation: one of ${reviewModes.join(", ")} (not ${quote(operation)}).`,
+        );
+      args.operation = mode;
+    }
+    if (args.operation === "whole_book")
+      return this.wholeBook(args, registration);
+    // What is reviewed comes first in the sources, then what it was made from.
+    const cited: unknown[] = Array.isArray(args.sources)
+      ? [...args.sources]
+      : [];
+    const citedIds = cited.map((s) =>
+      typeof s === "string" ? s : isObj(s) ? s.artifactId : null,
+    );
+    // A picture's request check reviews the prepared request: its picture has no revision yet.
+    const request = args.operation === "image_request";
+    const missing = request
+      ? []
+      : all.filter((id) => this.artifacts.has(id) && !citedIds.includes(id));
+    args.sources = await this.cite([...missing, ...cited], "sources");
+    const sources = args.sources as {
+      artifactId: string;
+      revisionId: string;
+      contentHash: string;
+    }[];
+    registration.targets = all;
+    const references: Obj[] =
+      Array.isArray(args.references) && args.references.length
+        ? args.references
+        : [];
+    for (const item of items) {
+      const targets: string[] = item.input.targetIds;
+      const selected = sources.filter(
+        (s) =>
+          targets.includes(s.artifactId) ||
+          targets.includes(this.artifacts.get(s.artifactId)?.subject.id),
+      );
+      if (request) {
+        if (
+          isObj(item.input.prepared) &&
+          typeof item.input.prepared.requestHash === "string"
+        )
+          item.input.targetHash = item.input.prepared.requestHash;
+      } else if (selected.length)
+        item.input.targetHash =
+          selected.length === 1
+            ? selected[0].contentHash
+            : fingerprint(selected);
+      const image = ["image", "correction"].includes(args.operation);
+      if (image) {
+        // Exactly the reviewed revisions' originals, in order; supplied positions are replaced.
+        const assets = selected.flatMap(
+          (s) => this.revision(s.revisionId).assets,
+        );
+        for (const asset of assets)
+          if (!references.some((r) => r.assetId === asset.assetId))
+            references.push({ assetId: asset.assetId, sha256: asset.sha256 });
+        item.input.referencePositions = assets.map((asset) =>
+          references.findIndex((r) => r.assetId === asset.assetId),
+        );
+      } else item.input.referencePositions ??= [];
+      item.input.continuityPairs ??= [];
+      if (args.operation === "correction")
+        await this.correction(args, item, selected, registration);
+    }
+    args.references = references;
+  }
+
+  /** A correction review compares the corrected revision with its baseline on the original findings. */
+  private async correction(
+    args: Obj,
+    item: Obj,
+    selected: { revisionId: string }[],
+    registration: Obj,
+  ) {
+    if (item.input.after === undefined && selected.length === 1)
+      item.input.after = this.revision(selected[0].revisionId).content;
+    if (item.input.before === undefined) {
+      const baselineId =
+        typeof item.input.baselineRevisionId === "string"
+          ? item.input.baselineRevisionId
+          : typeof item.baseline === "string"
+            ? item.baseline
+            : null;
+      if (baselineId) {
+        await this.load([baselineId]);
+        const baseline = this.read.get(baselineId);
+        if (!baseline)
+          throw new FillRefusal(
+            `Cite the corrected revision's baseline by revisionId: ${quote(baselineId)} is unknown.`,
+          );
+        item.input.before = baseline.content;
+        const tuple = {
+          artifactId: baseline.artifactId,
+          revisionId: baseline._id,
+          contentHash: baseline.contentHash,
+        };
+        if (
+          !(args.sources as Obj[]).some(
+            (s) => s.revisionId === tuple.revisionId,
+          )
+        )
+          args.sources.push(tuple);
+        delete item.input.baselineRevisionId;
+      }
+    }
+    if (item.input.findings === undefined) {
+      const ids = Array.isArray(item.input.findingIds)
+        ? item.input.findingIds
+        : Array.isArray(registration.correction?.findingIds)
+          ? registration.correction.findingIds
+          : [];
+      if (ids.length) {
+        const findings = await this.store.findings(ids);
+        const unknown = ids.filter(
+          (id: string) => !findings.some((f) => f.id === id),
+        );
+        if (unknown.length)
+          throw new FillRefusal(
+            `Use confirmed finding IDs from the review: ${unknown.map(quote).join(", ")} not found.`,
+          );
+        item.input.findings = ids.map((id: string) =>
+          findings.find((f) => f.id === id),
+        );
+        delete item.input.findingIds;
+      }
+    }
+  }
+
+  /** A whole-book window: the manifest, its pages' pictures and originals. */
+  private async wholeBook(args: Obj, registration: Obj) {
+    const book = [...this.subjects.values()].find((s) => s.kind === "book");
+    const manifest = (book?.artifacts ?? []).find(
+      (a: Obj) => a.kind === "book-manifest",
+    );
+    if (!manifest)
+      throw new FillRefusal(
+        "Index and save the book manifest first: a whole-book review reads it.",
+      );
+    const manifestId = this.current(manifest.id, "the book manifest");
+    await this.load([manifestId]);
+    const content = this.revision(manifestId).content;
+    const pages: Obj[] = Array.isArray(content.pages) ? content.pages : [];
+    const pageImages: string[] = [];
+    const references: Obj[] = [];
+    for (const item of args.items as Obj[]) {
+      const pageIds: string[] = Array.isArray(item.input.pageIds)
+        ? item.input.pageIds
+        : (item.input.targetIds as string[]).filter((id) =>
+            pages.some((p) => p.pageId === id),
+          );
+      const unknown = pageIds.filter(
+        (id) => !pages.some((p) => p.pageId === id),
+      );
+      if (!pageIds.length || pageIds.length > 4 || unknown.length)
+        throw new FillRefusal(
+          `Review 1 to 4 manifest pages per window (${pages
+            .slice(0, 8)
+            .map((p) => p.pageId)
+            .join(
+              ", ",
+            )}): ${unknown.map(quote).join(", ") || pageIds.length + " given"}.`,
+        );
+      item.input.pageIds = pageIds;
+      item.input.targetIds = pageIds;
+      for (const pageId of pageIds) {
+        const image = (this.subjects.get(pageId)?.artifacts ?? []).find(
+          (a: Obj) => a.kind === "page-image",
+        );
+        if (image && !pageImages.includes(image.id)) pageImages.push(image.id);
+      }
+      const shown = new Set(pageIds);
+      item.input.continuityPairs ??= (
+        Array.isArray(content.continuityPairs) ? content.continuityPairs : []
+      ).filter((pair: unknown) => {
+        const named =
+          JSON.stringify(pair)
+            .match(/"[^"]*"/g)
+            ?.map((s) => JSON.parse(s))
+            .filter((s) => pages.some((p) => p.pageId === s)) ?? [];
+        return named.length > 0 && named.every((s) => shown.has(s));
+      });
+    }
+    const cited: unknown[] = Array.isArray(args.sources) ? args.sources : [];
+    args.sources = await this.cite(
+      [
+        manifest.id,
+        ...pageImages,
+        ...cited.filter(
+          (s) =>
+            s !== manifest.id && !(isObj(s) && s.artifactId === manifest.id),
+        ),
+      ],
+      "sources",
+    );
+    const manifestHash = this.revision(manifestId).contentHash;
+    for (const item of args.items as Obj[]) {
+      item.input.targetHash = manifestHash;
+      const assets = (item.input.pageIds as string[]).map(
+        (id) => pages.find((p) => p.pageId === id)!.assetId,
+      );
+      for (const assetId of assets)
+        if (!references.some((r) => r.assetId === assetId)) {
+          const holder = (args.sources as Obj[])
+            .map((s) => this.revision(s.revisionId))
+            .find((r) => r.assets.some((a) => a.assetId === assetId));
+          const asset = holder?.assets.find((a) => a.assetId === assetId);
+          if (asset) references.push({ assetId, sha256: asset.sha256 });
+        }
+      item.input.referencePositions = assets.map((assetId) =>
+        references.findIndex((r) => r.assetId === assetId),
+      );
+    }
+    args.references = references;
+    registration.targets = [
+      ...new Set((args.items as Obj[]).flatMap((item) => item.input.pageIds)),
+    ];
+  }
+
+  /** A question's targets: the current revisions its parts name. */
+  async requestHuman(args: Obj): Promise<Obj> {
+    args.responseContract ??= { mode: "raw-v1" };
+    args.presentation ??= { version: 1, cards: [] };
+    const parts: Obj[] =
+      isObj(args.turn) && Array.isArray(args.turn.parts) ? args.turn.parts : [];
+    const named: unknown[] = [];
+    const nameOf = (target: unknown) =>
+      typeof target === "string"
+        ? target
+        : isObj(target)
+          ? target.artifactId
+          : undefined;
+    for (const part of parts) {
+      if (!isObj(part)) continue;
+      if (part.target !== undefined) named.push(part.target);
+      if (Array.isArray(part.options))
+        for (const option of part.options)
+          if (isObj(option) && option.target !== undefined)
+            named.push(option.target);
+    }
+    for (const target of Array.isArray(args.targets) ? args.targets : [])
+      named.push(target);
+    const unique: unknown[] = [];
+    for (const target of named) {
+      const key =
+        nameOf(target) + "@" + (isObj(target) ? (target.revisionId ?? "") : "");
+      if (
+        !unique.some(
+          (u) =>
+            nameOf(u) + "@" + (isObj(u) ? (u.revisionId ?? "") : "") === key,
+        )
+      )
+        unique.push(target);
+    }
+    const tuples = await this.cite(unique, "targets");
+    const tupleOf = (target: unknown) => {
+      const artifactId = nameOf(target);
+      const revisionId =
+        isObj(target) && typeof target.revisionId === "string"
+          ? target.revisionId
+          : null;
+      return (
+        tuples.find(
+          (t) =>
+            t.artifactId === artifactId &&
+            (!revisionId || t.revisionId === revisionId),
+        ) ?? tuples.find((t) => t.artifactId === artifactId)
+      );
+    };
+    const withAsset = (holder: Obj) => {
+      const tuple = tupleOf(holder.target);
+      if (!tuple) return;
+      holder.target = tuple;
+      if (holder.assetId === undefined && "assetId" in holder === false) {
+        const assets = this.revision(tuple.revisionId).assets;
+        if (
+          assets.length === 1 &&
+          ["image", "styles"].includes(String(holder.type ?? "styles"))
+        )
+          holder.assetId = assets[0].assetId;
+      }
+    };
+    for (const part of parts) {
+      if (!isObj(part)) continue;
+      if (part.target !== undefined) withAsset(part);
+      if (Array.isArray(part.options))
+        for (const option of part.options)
+          if (isObj(option) && option.target !== undefined) withAsset(option);
+    }
+    args.targets = tuples;
+    return args;
+  }
+
+  /** An acceptance names the revision its passing review names. */
+  async acceptance(args: Obj): Promise<Obj> {
+    const review = this.store.facts?.acceptanceReview;
+    if (!isObj(review)) return args;
+    const named = typeof args.artifactId === "string" ? args.artifactId : null;
+    if (
+      named &&
+      this.artifacts.get(named)?.artifact.currentRevisionId !==
+        review.revisionId &&
+      args.revisionId === undefined
+    )
+      throw new FillRefusal(
+        `Review ${quote(named)} before accepting it: the passing review is of ${quote(review.revisionId)}.`,
+      );
+    delete args.artifactId;
+    args.revisionId ??= review.revisionId;
+    if (args.revisionId === review.revisionId) {
+      args.contentHash = review.contentHash;
+      args.targetIds ??= review.targetIds;
+      args.assetIds ??= review.assetIds;
+    }
+    return args;
+  }
+
+  /** Completion names the current manifest, and only once its whole-book review covers it. */
+  async complete(args: Obj): Promise<Obj> {
+    const review = this.store.facts?.manifestReview;
+    const book = [...this.subjects.values()].find((s) => s.kind === "book");
+    const manifest = (book?.artifacts ?? []).find(
+      (a: Obj) => a.kind === "book-manifest",
+    );
+    const current = manifest?.currentRevisionId;
+    args.manifestRevisionId ??= isObj(review)
+      ? review.manifestRevisionId
+      : current;
+    if (typeof current === "string" && args.manifestRevisionId !== current)
+      throw new FillRefusal(
+        `Complete the current manifest ${quote(current)}: ${quote(args.manifestRevisionId)} is an older revision.`,
+      );
+    return args;
+  }
+
+  /** A picture with one output is retained without naming its output key. */
+  async retain(args: Obj): Promise<Obj> {
+    if (typeof args.callId !== "string" || args.outputKey !== undefined)
+      return args;
+    const work = await this.store.work(args.callId);
+    const outputs = isObj(work?.resultPayload)
+      ? (work!.resultPayload as Obj).items?.[0]?.outputs
+      : undefined;
+    if (!work || !Array.isArray(outputs))
+      throw new FillRefusal(
+        `Retain a finished picture's output: ${quote(args.callId)} has no outputs.`,
+      );
+    if (outputs.length !== 1)
+      throw new FillRefusal(
+        `Name the outputKey: ${quote(args.callId)} has ${outputs.length} outputs (${outputs
+          .slice(0, 4)
+          .map((o: Obj) => quote(o.outputKey))
+          .join(", ")}).`,
+      );
+    args.outputKey = outputs[0].outputKey;
+    return args;
+  }
+
+  /** A saved original's mutation key is derived from what it saves. */
+  async save(args: Obj): Promise<Obj> {
+    if (
+      isObj(args.content) &&
+      typeof args.content.callId !== "string" &&
+      args.mutationKey === undefined
+    )
+      args.mutationKey =
+        "save-" +
+        fingerprint([
+          "save-revision",
+          args.artifactId ?? null,
+          args.content,
+          args.revalidatedFrom ?? null,
+        ]).slice(0, 48);
+    return args;
+  }
+
+  /** Indexing a story planner's proposals uses the subject IDs the proposals use. */
+  async index(args: Obj): Promise<Obj> {
+    if (typeof args.callId !== "string") return args;
+    const callId = args.callId;
+    delete args.callId;
+    const work = await this.store.work(callId);
+    if (!work || work.service !== "story-planner")
+      throw new FillRefusal(
+        `Name a story planner's work in index callId: ${quote(callId)} is not one.`,
+      );
+    const proposed = new Set<string>();
+    for (const item of isObj(work.resultPayload) &&
+    Array.isArray((work.resultPayload as Obj).items)
+      ? (work.resultPayload as Obj).items
+      : [])
+      for (const proposal of Array.isArray(item?.proposals)
+        ? item.proposals
+        : [])
+        if (
+          isObj(proposal) &&
+          typeof proposal.subjectId === "string" &&
+          proposal.kind === "description"
+        )
+          proposed.add(proposal.subjectId);
+    for (const subject of Array.isArray(args.subjects) ? args.subjects : [])
+      if (
+        isObj(subject) &&
+        ["character", "location"].includes(subject.kind) &&
+        !this.subjects.has(subject.id) &&
+        !proposed.has(subject.id)
+      )
+        throw new FillRefusal(
+          `Index the proposal's own subject ID (${[...proposed].slice(0, 8).join(", ") || "none"}), not ${quote(subject.id)}.`,
+        );
+    return args;
+  }
+}

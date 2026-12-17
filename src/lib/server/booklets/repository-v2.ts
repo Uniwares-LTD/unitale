@@ -49,7 +49,13 @@ import {
 import { bookletMedia, type BookletAsset } from "./media";
 import type { AiJob } from "../ai/jobs";
 import { isLiveManagerJob, liveManagerStatuses } from "./live-run";
-import { bookletWorkUsageV2, bookletNativeCostsV2, bookletRunBoundsV2, bookletUsageFromCountersV2, countDispatchV2 } from "./usage-v2";
+import {
+  bookletWorkUsageV2,
+  bookletNativeCostsV2,
+  bookletRunBoundsV2,
+  bookletUsageFromCountersV2,
+  countDispatchV2,
+} from "./usage-v2";
 import { requireCorrectionFindingV2 } from "./guards";
 import { readAiModes } from "./ai-modes";
 import {
@@ -58,7 +64,14 @@ import {
   simulatedEvidenceId,
 } from "./call-origins";
 import { fakeResult } from "./fake-results";
-import { exchangeProduction, exchangeRead, exchangeSession, inExchangeCall, readImmutable, rememberImmutable } from "./session-db";
+import {
+  exchangeProduction,
+  exchangeRead,
+  exchangeSession,
+  inExchangeCall,
+  readImmutable,
+  rememberImmutable,
+} from "./session-db";
 
 type CreateInput = Parameters<
   ReturnType<typeof bookletRepository>["createProduction"]
@@ -104,7 +117,13 @@ export async function createBookletV2Indexes(db: Db) {
     correctionRootId: 1,
     status: 1,
   });
-  await db.collection("bookletWork").createIndex({ status: 1, "reconciliation.nextAt": 1, "reconciliation.leaseUntil": 1 });
+  await db
+    .collection("bookletWork")
+    .createIndex({
+      status: 1,
+      "reconciliation.nextAt": 1,
+      "reconciliation.leaseUntil": 1,
+    });
   await db.collection("bookletAssessments").createIndex({
     ownerId: 1,
     productionId: 1,
@@ -123,25 +142,61 @@ export async function createBookletV2Indexes(db: Db) {
 // (for example the generic Run page). The typed turn stays authoritative.
 function turnFallbackCards(turn: BookletTurn) {
   const lines: string[] = [];
-  const cards: { id: string; content: { type: string; version: number; data: unknown } }[] = [];
+  const cards: {
+    id: string;
+    content: { type: string; version: number; data: unknown };
+  }[] = [];
   for (const part of turn.parts) {
     if (part.type === "prose") lines.push(part.text);
     if (part.type === "milestone") lines.push(part.label);
-    if (part.type === "overview") lines.push(part.title, ...part.facts.map((f) => `${f.label}: ${f.value}`));
+    if (part.type === "overview")
+      lines.push(
+        part.title,
+        ...part.facts.map((f) => `${f.label}: ${f.value}`),
+      );
     if (part.type === "synopsis") lines.push(part.title, part.body);
-    if (part.type === "character" || part.type === "location") lines.push(`${part.name}: ${part.description}`);
+    if (part.type === "character" || part.type === "location")
+      lines.push(`${part.name}: ${part.description}`);
     if (part.type === "image") lines.push(part.alt);
-    if (part.type === "approval") lines.push(`Approve ${part.subject}, or describe the changes you want.`);
+    if (part.type === "approval")
+      lines.push(`Approve ${part.subject}, or describe the changes you want.`);
     if (part.type === "question" || part.type === "styles")
       // Questions asked together keep unique card IDs; a single question's stays "turn-question".
-      cards.push({ id: cards.length ? "turn-question-" + (cards.length + 1) : "turn-question", content: { type: "question", version: 1, data: {
-        kind: part.type === "styles" ? "single" : part.kind, title: part.prompt, explanation: "",
-        options: part.options.map((o) => ({ id: o.id, label: o.label })),
-      } } });
+      cards.push({
+        id: cards.length
+          ? "turn-question-" + (cards.length + 1)
+          : "turn-question",
+        content: {
+          type: "question",
+          version: 1,
+          data: {
+            kind: part.type === "styles" ? "single" : part.kind,
+            title: part.prompt,
+            explanation: "",
+            options: part.options.map((o) => ({ id: o.id, label: o.label })),
+          },
+        },
+      });
   }
   const text = lines.join("\n\n");
-  return [...(text ? [{ id: "turn-details", content: { type: "summary", version: 1,
-    data: { title: "Details", body: text.length > 10000 ? text.slice(0, 9999) + "…" : text } } }] : []), ...cards];
+  return [
+    ...(text
+      ? [
+          {
+            id: "turn-details",
+            content: {
+              type: "summary",
+              version: 1,
+              data: {
+                title: "Details",
+                body: text.length > 10000 ? text.slice(0, 9999) + "…" : text,
+              },
+            },
+          },
+        ]
+      : []),
+    ...cards,
+  ];
 }
 
 // Explicit v2 entry point. Reuse v1 admission validation for newly created records
@@ -167,30 +222,68 @@ export function bookletRepositoryV2(
     ? mutationSchema.extend({ fence: z.number().int().nonnegative().safe() })
     : mutationSchema;
   const ids = z.array(id).refine((v) => new Set(v).size === v.length);
-  async function guardEvidence(p: ProductionV2, evidenceIds: string[], session: ClientSession) {
+  async function guardEvidence(
+    p: ProductionV2,
+    evidenceIds: string[],
+    session: ClientSession,
+  ) {
     for (const evidenceId of evidenceIds) {
-      const observed = await work.findOne({ ownerId: actor.uid, productionId: p._id,
-        evidenceIds: evidenceId }, { session, projection: { _id: 1 } });
-      const assessment = observed ? null :
-        await readImmutable<AssessmentV2>(db, "bookletAssessments", actor.uid, evidenceId, session);
+      const observed = await work.findOne(
+        { ownerId: actor.uid, productionId: p._id, evidenceIds: evidenceId },
+        { session, projection: { _id: 1 } },
+      );
+      const assessment = observed
+        ? null
+        : await readImmutable<AssessmentV2>(
+            db,
+            "bookletAssessments",
+            actor.uid,
+            evidenceId,
+            session,
+          );
       if (!observed && assessment?.productionId !== p._id)
-        throw bookletConflict("Evidence does not belong to this production.");
+        throw bookletConflict(
+          "Cite evidence from this production: the given evidence belongs elsewhere.",
+        );
     }
   }
   function boundState(row: object) {
     if (BSON.calculateObjectSize(row) > 4 * 1024 * 1024)
       throw bookletConflict(
-        "Manager state exceeds its storage limit; retain large bodies in evidence storage.",
+        "Retain large bodies in evidence storage: the Manager state exceeds its storage limit.",
       );
   }
-  async function retryTime(row: Pick<WorkV2, "runId" | "productionId" | "retryOrdinal" | "updatedAt">,
-    session: ClientSession, retryAfterMs = 0) {
-    const job = await db.collection<AiJob>("aiJobs").findOne({ _id: row.runId, uid: actor.uid,
-      "run.target.adapter": "booklet", "run.target.version": "2", "run.target.id": row.productionId },
-    { session, projection: { "run.retryBaseSeconds": 1, "run.retryMaxSeconds": 1 } });
+  async function retryTime(
+    row: Pick<WorkV2, "runId" | "productionId" | "retryOrdinal" | "updatedAt">,
+    session: ClientSession,
+    retryAfterMs = 0,
+  ) {
+    const job = await db
+      .collection<AiJob>("aiJobs")
+      .findOne(
+        {
+          _id: row.runId,
+          uid: actor.uid,
+          "run.target.adapter": "booklet",
+          "run.target.version": "2",
+          "run.target.id": row.productionId,
+        },
+        {
+          session,
+          projection: { "run.retryBaseSeconds": 1, "run.retryMaxSeconds": 1 },
+        },
+      );
     const maximum = (job?.run?.retryMaxSeconds ?? 60) * 1000;
-    const delay = Math.min(maximum, (job?.run?.retryBaseSeconds ?? 2) * 1000 * 2 ** Math.min(row.retryOrdinal, 30));
-    return new Date(row.updatedAt.getTime() + Math.max(delay, Math.min(retryAfterMs, maximum)));
+    const delay = Math.min(
+      maximum,
+      (job?.run?.retryBaseSeconds ?? 2) *
+        1000 *
+        2 ** Math.min(row.retryOrdinal, 30),
+    );
+    return new Date(
+      row.updatedAt.getTime() +
+        Math.max(delay, Math.min(retryAfterMs, maximum)),
+    );
   }
   const correctionLimit = (p: ProductionV2, family: "llm" | "image") =>
     family === "image"
@@ -230,7 +323,9 @@ export function bookletRepositoryV2(
       ))
       if (correctionRoot(p, row, charge._id) === row.correctionRootId)
         return charge._id;
-    throw bookletConflict("Correction funding identity is unavailable.");
+    throw bookletConflict(
+      "Pause: the correction funding identity is unavailable.",
+    );
   }
   async function correctionHistory(
     p: ProductionV2,
@@ -260,26 +355,72 @@ export function bookletRepositoryV2(
    * image assessment that carries the prepared request's hash, from a review with
    * `constraints.checks: 2`, which only the exchange sends (revision 29's image reviews
    * carry the hash too, and their repair still asks for correction metadata). */
-  async function discardedPictures(p: ProductionV2, history: WorkV2[], session: ClientSession) {
+  async function discardedPictures(
+    p: ProductionV2,
+    history: WorkV2[],
+    session: ClientSession,
+  ) {
     const byHash = new Map<string, string>();
     for (const previous of history) {
-      if (previous.service !== "image-executor" || previous.operation !== "generate") continue;
-      const prepared = z.object({ items: z.array(z.object({ input: z.object({
-        prepared: z.object({ requestHash: z.string() }) }) })).length(1) }).safeParse(previous.requestPayload);
-      if (prepared.success) byHash.set(prepared.data.items[0].input.prepared.requestHash, previous.callId);
+      if (
+        previous.service !== "image-executor" ||
+        previous.operation !== "generate"
+      )
+        continue;
+      const prepared = z
+        .object({
+          items: z
+            .array(
+              z.object({
+                input: z.object({
+                  prepared: z.object({ requestHash: z.string() }),
+                }),
+              }),
+            )
+            .length(1),
+        })
+        .safeParse(previous.requestPayload);
+      if (prepared.success)
+        byHash.set(
+          prepared.data.items[0].input.prepared.requestHash,
+          previous.callId,
+        );
     }
     if (!byHash.size) return new Set<string>();
-    const found = await assessments.find({
-      ownerId: actor.uid, productionId: p._id, "assessment.mode": "image",
-      "assessment.requestHash": { $in: [...byHash.keys()] }, "assessment.disposition": "repair",
-    }, { session, projection: { "assessment.requestHash": 1, callId: 1 } }).toArray();
+    const found = await assessments
+      .find(
+        {
+          ownerId: actor.uid,
+          productionId: p._id,
+          "assessment.mode": "image",
+          "assessment.requestHash": { $in: [...byHash.keys()] },
+          "assessment.disposition": "repair",
+        },
+        { session, projection: { "assessment.requestHash": 1, callId: 1 } },
+      )
+      .toArray();
     if (!found.length) return new Set<string>();
-    const checked = new Set((await work.find({
-      ownerId: actor.uid, productionId: p._id, service: "quality-reviewer",
-      callId: { $in: found.map((row) => row.callId) }, "requestPayload.constraints.checks": 2,
-    }, { session, projection: { callId: 1 } }).toArray()).map((row) => row.callId));
-    return new Set(found.filter((row) => checked.has(row.callId))
-      .map((row) => byHash.get(String(row.assessment.requestHash))!));
+    const checked = new Set(
+      (
+        await work
+          .find(
+            {
+              ownerId: actor.uid,
+              productionId: p._id,
+              service: "quality-reviewer",
+              callId: { $in: found.map((row) => row.callId) },
+              "requestPayload.constraints.checks": 2,
+            },
+            { session, projection: { callId: 1 } },
+          )
+          .toArray()
+      ).map((row) => row.callId),
+    );
+    return new Set(
+      found
+        .filter((row) => checked.has(row.callId))
+        .map((row) => byHash.get(String(row.assessment.requestHash))!),
+    );
   }
   function correctionActions(history: WorkV2[], targetId: string) {
     return new Set(
@@ -316,11 +457,20 @@ export function bookletRepositoryV2(
       };
       // Each read once per exchange transaction (#64): nothing inside an exchange
       // writes jobs or workflows (see exchangeRead). The checks below run every time.
-      const job = await exchangeRead(db, "aiJobs", JSON.stringify(jobFilter), () =>
-        db.collection<AiJob>("aiJobs").findOne(jobFilter, { session }),
+      const job = await exchangeRead(
+        db,
+        "aiJobs",
+        JSON.stringify(jobFilter),
+        () => db.collection<AiJob>("aiJobs").findOne(jobFilter, { session }),
       );
-      const flow = await exchangeRead(db, "consumptionWorkflows", JSON.stringify(flowFilter), () =>
-        db.collection("consumptionWorkflows").findOne(flowFilter, { session }),
+      const flow = await exchangeRead(
+        db,
+        "consumptionWorkflows",
+        JSON.stringify(flowFilter),
+        () =>
+          db
+            .collection("consumptionWorkflows")
+            .findOne(flowFilter, { session }),
       );
       if (
         !job ||
@@ -330,7 +480,7 @@ export function bookletRepositoryV2(
         job.run?.answerer
       )
         throw bookletConflict(
-          "An active owned prepaid Manager Run is required.",
+          "Pause: an active owned prepaid Manager Run is required.",
         );
     }
   }
@@ -340,10 +490,14 @@ export function bookletRepositoryV2(
     session: ClientSession,
   ) {
     for (const targetId of targetIds) {
-      const subject = p.subjects.find((s) => s.artifacts.some((a) => a.id === targetId));
+      const subject = p.subjects.find((s) =>
+        s.artifacts.some((a) => a.id === targetId),
+      );
       const artifact = subject?.artifacts.find((a) => a.id === targetId);
       if (!subject || !artifact)
-        throw bookletConflict("Creative target is unavailable.");
+        throw bookletConflict(
+          "Choose an available creative target: this one is unavailable.",
+        );
       const story = [
         "concept",
         "outline",
@@ -361,7 +515,9 @@ export function bookletRepositoryV2(
         (style && p.stageLocks.style) ||
         (reference && p.stageLocks.references)
       )
-        throw bookletConflict("This revision stage is locked.");
+        throw bookletConflict(
+          "Choose a target in an open stage: this revision stage is locked.",
+        );
       if (p.revisionChargeId) {
         const category = style
           ? "style"
@@ -391,13 +547,11 @@ export function bookletRepositoryV2(
               (artifact.kind === "style" &&
                 p.subjects
                   .filter((s) => s.kind === "style-sample")
-                  .every((s) =>
-                    allocated.some((a) => a.subjectId === s.id),
-                  )),
+                  .every((s) => allocated.some((a) => a.subjectId === s.id))),
           )
         )
           throw bookletConflict(
-            "Revision is outside the current financial consent.",
+            "Pause: the revision is outside the current financial consent.",
           );
       }
     }
@@ -424,19 +578,21 @@ export function bookletRepositoryV2(
       p.subjects.filter((s) => s.kind === subject.kind).length >=
       limits[subject.kind]
     )
-      throw bookletConflict("Subject capacity exceeded.");
+      throw bookletConflict("Reduce the subjects: their capacity is exceeded.");
     if (
       subject.pageRole === "cover" &&
       (!p.creativeConfigSnapshot.includeCover ||
         p.subjects.some((s) => s.pageRole === "cover"))
     )
-      throw bookletConflict("Cover capacity exceeded.");
+      throw bookletConflict("Reduce the covers: their capacity is exceeded.");
     if (
       subject.pageRole === "story" &&
       p.subjects.filter((s) => s.pageRole === "story").length >=
         p.creativeConfigSnapshot.storyPages
     )
-      throw bookletConflict("Story page capacity exceeded.");
+      throw bookletConflict(
+        "Reduce the story pages: their capacity is exceeded.",
+      );
     p.subjects.push({ ...subject, artifacts: [] });
   }
   function insertArtifact(
@@ -444,7 +600,7 @@ export function bookletRepositoryV2(
     entry: z.infer<typeof indexArtifact>,
   ) {
     const subject = p.subjects.find((s) => s.id === entry.subjectId);
-    if (!subject) throw bookletMissing();
+    if (!subject) throw bookletMissing("subject", entry.subjectId);
     const kinds: Record<typeof subject.kind, readonly string[]> = {
       book: [
         "concept",
@@ -461,9 +617,13 @@ export function bookletRepositoryV2(
       page: ["page-spec", "page-image"],
     };
     if (!kinds[subject.kind].includes(entry.kind))
-      throw bookletConflict("Artifact responsibility mismatch.");
+      throw bookletConflict(
+        "Match the artifact to its subject's responsibility: they differ.",
+      );
     if (subject.artifacts.some((artifact) => artifact.kind === entry.kind))
-      throw bookletConflict("Duplicate responsibility for subject.");
+      throw bookletConflict(
+        "Give the subject one artifact per responsibility: this one is duplicated.",
+      );
     subject.artifacts.push({
       id: entry.artifactId,
       kind: entry.kind,
@@ -474,18 +634,45 @@ export function bookletRepositoryV2(
   async function owned(productionId: string, session: ClientSession) {
     return context.owned(id.parse(productionId), session, 2);
   }
-  async function readRevision(p: ProductionV2, revisionId: string, session: ClientSession) {
+  async function readRevision(
+    p: ProductionV2,
+    revisionId: string,
+    session: ClientSession,
+  ) {
     // Revisions never change once inserted, so a row is read by id once per exchange
     // transaction attempt, and one this exchange inserted is not read at all (#64).
-    const found = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, id.parse(revisionId), session);
-    const row = found && (found.productionId === p._id || found.productionId === p.sourceProductionId) ? found : null;
-    if (!row) throw bookletMissing();
-    const source = row.productionId === p._id ? p : await owned(row.productionId, session);
-    const artifact = source.subjects.find((s) => s.id === row.subjectId)?.artifacts.find((a) => a.id === row.artifactId && a.kind === row.kind);
-    if (source.bookletId !== p.bookletId || !artifact) throw bookletMissing();
-    if (source._id !== p._id && artifact.acceptedRevisionId !== row._id &&
-      !await revisions.findOne({ ownerId: actor.uid, productionId: p._id, revalidatedFrom: row._id }, { session }))
-      throw bookletConflict("Predecessor revision is not selected for reuse.");
+    const found = await readImmutable<RevisionV2>(
+      db,
+      "bookletRevisions",
+      actor.uid,
+      id.parse(revisionId),
+      session,
+    );
+    const row =
+      found &&
+      (found.productionId === p._id ||
+        found.productionId === p.sourceProductionId)
+        ? found
+        : null;
+    if (!row) throw bookletMissing("revision", revisionId);
+    const source =
+      row.productionId === p._id ? p : await owned(row.productionId, session);
+    const artifact = source.subjects
+      .find((s) => s.id === row.subjectId)
+      ?.artifacts.find((a) => a.id === row.artifactId && a.kind === row.kind);
+    if (source.bookletId !== p.bookletId || !artifact)
+      throw bookletMissing("revision", revisionId);
+    if (
+      source._id !== p._id &&
+      artifact.acceptedRevisionId !== row._id &&
+      !(await revisions.findOne(
+        { ownerId: actor.uid, productionId: p._id, revalidatedFrom: row._id },
+        { session },
+      ))
+    )
+      throw bookletConflict(
+        "Select the predecessor revision before reusing it: it is not selected.",
+      );
     return revisionV2Schema.parse(row);
   }
   function mutable(
@@ -499,7 +686,9 @@ export function bookletRepositoryV2(
       (p.lifecycleState === "completed" && !terminalMetadata) ||
       (p.expiresAt && p.expiresAt <= now())
     )
-      throw bookletConflict("Production changed or is not mutable.");
+      throw bookletConflict(
+        "Read the context again and retry: the production changed or is not mutable.",
+      );
   }
   function fenced(p: ProductionV2, value: Mutation, terminalMetadata = false) {
     mutable(p, value.expectedVersion, terminalMetadata);
@@ -509,7 +698,9 @@ export function bookletRepositoryV2(
       p.mutationLease.fence !== value.fence ||
       p.mutationLease.expiresAt <= now()
     )
-      throw bookletConflict("Production mutation lease expired or changed.");
+      throw bookletConflict(
+        "Retry with the current fence: the production mutation lease expired or changed.",
+      );
   }
   /** The next version of `p`, checked as `save` writes it. */
   function advance(p: ProductionV2, previousVersion: number) {
@@ -517,16 +708,24 @@ export function bookletRepositoryV2(
     p.updatedAt = now();
     productionV2Schema.parse(p);
     if (BSON.calculateObjectSize(p) > 1024 * 1024)
-      throw bookletConflict("Production exceeds its storage limit.");
+      throw bookletConflict(
+        "Reduce the stored content: the production exceeds its storage limit.",
+      );
   }
-  async function write(p: ProductionV2, previousVersion: number, session: ClientSession) {
+  async function write(
+    p: ProductionV2,
+    previousVersion: number,
+    session: ClientSession,
+  ) {
     const result = await productions.replaceOne(
       { _id: p._id, ownerId: actor.uid, version: previousVersion },
       p,
       { session },
     );
     if (result.modifiedCount !== 1)
-      throw bookletConflict("Production changed.");
+      throw bookletConflict(
+        "Read the context again and retry: the production changed.",
+      );
   }
   async function save(
     p: ProductionV2,
@@ -602,7 +801,9 @@ export function bookletRepositoryV2(
       const prior = await receipts.findOne({ _id: identity }, { session });
       if (prior) {
         if (prior.inputHash !== inputHash)
-          throw bookletConflict("Changed idempotency payload.");
+          throw bookletConflict(
+            "Use a new mutationKey for changed content: this key was used with a different payload.",
+          );
         return prior.result;
       }
       if (options.atomicMutations) {
@@ -614,7 +815,7 @@ export function bookletRepositoryV2(
           (p.mutationLease && p.mutationLease.expiresAt > now())
         )
           throw bookletConflict(
-            "Mutation fence changed or production is leased.",
+            "Read the context again for a fresh fence: the fence changed or the production is leased.",
           );
         p.fenceCounter++;
         p.mutationLease = null;
@@ -668,7 +869,9 @@ export function bookletRepositoryV2(
         if (existing) {
           const p = await owned(input.id, session);
           if (p.creationHash !== creationHash)
-            throw bookletConflict("Changed production creation payload.");
+            throw bookletConflict(
+              "Use a new key for changed creation content: this key was used with a different payload.",
+            );
           return { id: p._id, version: p.version };
         }
         if (input.sourceProductionId) {
@@ -685,18 +888,20 @@ export function bookletRepositoryV2(
           storedProductionSchema.parse(source);
           // Checked in this transaction: overlapping requests can all pass an
           // earlier check, but only one may replace the current version.
-          const book = await db.collection<BookDocument>("bookletBooks").findOne(
-            {
-              _id: source.bookletId,
-              ownerId: actor.uid,
-              "deletion.deletedAt": null,
-            },
-            { session },
-          );
+          const book = await db
+            .collection<BookDocument>("bookletBooks")
+            .findOne(
+              {
+                _id: source.bookletId,
+                ownerId: actor.uid,
+                "deletion.deletedAt": null,
+              },
+              { session },
+            );
           if (!book) throw bookletMissing();
           if (book.currentProductionId !== source._id)
             throw bookletConflict(
-              "Only the latest finished version can start a new version.",
+              "Start the new version from the latest finished version: this is not it.",
             );
         }
         // Source ownership was checked with the mixed reader above. V1 validation
@@ -714,7 +919,9 @@ export function bookletRepositoryV2(
           sourceProductionId: sourceProductionId ?? null,
           creationHash,
           retryPolicy,
-          ...(snapshot.imageChecks === undefined ? {} : { imageChecks: snapshot.imageChecks }),
+          ...(snapshot.imageChecks === undefined
+            ? {}
+            : { imageChecks: snapshot.imageChecks }),
           checkpointVersion: 0,
           checkpoint: null,
         });
@@ -724,7 +931,7 @@ export function bookletRepositoryV2(
           { session },
         );
         if (result.modifiedCount !== 1)
-          throw bookletConflict("Production creation changed.");
+          throw bookletConflict("Retry: the production creation changed.");
         return { id: p._id, version: p.version };
       });
     },
@@ -738,7 +945,7 @@ export function bookletRepositoryV2(
           { ownerId: actor.uid, productionId: p._id, callId: id.parse(callId) },
           { session },
         );
-        if (!row) throw bookletMissing();
+        if (!row) throw bookletMissing("work callId", callId);
         return workV2Schema.parse(row);
       });
     },
@@ -748,37 +955,103 @@ export function bookletRepositoryV2(
       const value = z.strictObject({ callId: id, key: id }).parse(raw);
       return context.transaction(async (session) => {
         const p = await owned(productionId, session);
-        const identity = fingerprint([actor.uid, "retry-authorization-v2", p._id, value.key]);
+        const identity = fingerprint([
+          actor.uid,
+          "retry-authorization-v2",
+          p._id,
+          value.key,
+        ]);
         const inputHash = fingerprint(value);
         const prior = await receipts.findOne({ _id: identity }, { session });
         if (prior) {
-          if (prior.inputHash !== inputHash) throw bookletConflict("Changed retry authorization.");
+          if (prior.inputHash !== inputHash)
+            throw bookletConflict("Pause: the retry authorization changed.");
           return prior.result;
         }
-        if (p.lifecycleState !== "in-progress" || (p.expiresAt && p.expiresAt <= now()))
-          throw bookletConflict("Only unfinished entitled work can be retried.");
+        if (
+          p.lifecycleState !== "in-progress" ||
+          (p.expiresAt && p.expiresAt <= now())
+        )
+          throw bookletConflict(
+            "Choose unfinished entitled work: only that can be retried.",
+          );
         await context.entitled(p, session);
-        const rawWork = await work.findOne({ ownerId: actor.uid, productionId: p._id, callId: value.callId }, { session });
-        if (!rawWork) throw bookletMissing();
+        const rawWork = await work.findOne(
+          { ownerId: actor.uid, productionId: p._id, callId: value.callId },
+          { session },
+        );
+        if (!rawWork) throw bookletMissing("work callId", value.callId);
         const row = workV2Schema.parse(rawWork);
-        const latest = await work.findOne({ ownerId: actor.uid, productionId: p._id, actionKey: row.actionKey },
-          { session, sort: { retryOrdinal: -1 } });
-        if (latest?.callId !== row.callId || row.status !== "failed" || !row.retryable || row.requestPayload === undefined ||
-          row.retryOrdinal < p.retryPolicy[row.category] || row.retryAuthorization ||
-          row.correctionRootId !== correctionRoot(p, row, p.revisionChargeId ?? "platform"))
-          throw bookletConflict("Retry requires the latest confirmed retriable failure after automatic allowance exhaustion.");
+        const latest = await work.findOne(
+          { ownerId: actor.uid, productionId: p._id, actionKey: row.actionKey },
+          { session, sort: { retryOrdinal: -1 } },
+        );
+        if (
+          latest?.callId !== row.callId ||
+          row.status !== "failed" ||
+          !row.retryable ||
+          row.requestPayload === undefined ||
+          row.retryOrdinal < p.retryPolicy[row.category] ||
+          row.retryAuthorization ||
+          row.correctionRootId !==
+            correctionRoot(p, row, p.revisionChargeId ?? "platform")
+        )
+          throw bookletConflict(
+            "Retry requires the latest confirmed retriable failure after automatic allowance exhaustion.",
+          );
         const result = { id: row.callId, version: p.version };
         const timestamp = now();
-        const updated = await work.updateOne({ _id: row._id, ownerId: actor.uid, productionId: p._id, status: "failed", retryable: true,
-          retryAuthorization: { $exists: false } }, { $set: { retryAuthorization: {
-            key: value.key, authorizedAt: timestamp, consumedByCallId: null,
-          } } }, { session });
-        if (!updated.modifiedCount) throw bookletConflict("Retry authorization changed.");
-        await receipts.insertOne({ _id: identity, ownerId: actor.uid, productionId: p._id,
-          scope: "production-v2-retry:" + p._id, key: value.key, inputHash, result, createdAt: timestamp }, { session });
-        await db.collection("auditEvents").insertOne({ _id: identity as never, event: "booklet-action-retry-authorized",
-          actorUid: actor.uid, productionId: p._id, callId: row.callId, runId: row.runId,
-          category: row.category, retryOrdinal: row.retryOrdinal, timestamp }, { session });
+        const updated = await work.updateOne(
+          {
+            _id: row._id,
+            ownerId: actor.uid,
+            productionId: p._id,
+            status: "failed",
+            retryable: true,
+            retryAuthorization: { $exists: false },
+          },
+          {
+            $set: {
+              retryAuthorization: {
+                key: value.key,
+                authorizedAt: timestamp,
+                consumedByCallId: null,
+              },
+            },
+          },
+          { session },
+        );
+        if (!updated.modifiedCount)
+          throw bookletConflict("Retry authorization changed.");
+        await receipts.insertOne(
+          {
+            _id: identity,
+            ownerId: actor.uid,
+            productionId: p._id,
+            scope: "production-v2-retry:" + p._id,
+            key: value.key,
+            inputHash,
+            result,
+            createdAt: timestamp,
+          },
+          { session },
+        );
+        await db
+          .collection("auditEvents")
+          .insertOne(
+            {
+              _id: identity as never,
+              event: "booklet-action-retry-authorized",
+              actorUid: actor.uid,
+              productionId: p._id,
+              callId: row.callId,
+              runId: row.runId,
+              category: row.category,
+              retryOrdinal: row.retryOrdinal,
+              timestamp,
+            },
+            { session },
+          );
         return result;
       });
     },
@@ -796,7 +1069,7 @@ export function bookletRepositoryV2(
           },
           { session },
         );
-        if (!row) throw bookletMissing();
+        if (!row) throw bookletMissing("correction rootId", rootId);
         const family = row.category === "paidImage" ? "image" : "llm";
         const funding = await correctionFunding(p, row, session);
         const history = await correctionHistory(p, row, funding, session);
@@ -832,7 +1105,9 @@ export function bookletRepositoryV2(
             value.requestPayload !== undefined &&
             fingerprint(value.requestPayload) !== value.requestHash
           )
-            throw bookletConflict("Stored request differs from its hash.");
+            throw bookletConflict(
+              "Pause: the stored request differs from its hash.",
+            );
           const expectedCategory =
             value.service === "image-executor"
               ? value.operation === "prepare"
@@ -843,7 +1118,7 @@ export function bookletRepositoryV2(
                 : "paidLlm";
           if (value.category !== expectedCategory)
             throw bookletConflict(
-              "Work category differs from its bound service.",
+              "Match the work category to its bound service: they differ.",
             );
           if (
             value.service === "quality-reviewer" &&
@@ -878,16 +1153,26 @@ export function bookletRepositoryV2(
             p.subjects.flatMap((s) => [s.id, ...s.artifacts.map((a) => a.id)]),
           );
           if (value.targetIds.some((target) => !targets.has(target)))
-            throw bookletConflict("Work target is not registered.");
+            throw bookletConflict(
+              "Register the work target first: it is not registered.",
+            );
           for (const source of value.sources) {
-            const row = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, source.revisionId, session);
+            const row = await readImmutable<RevisionV2>(
+              db,
+              "bookletRevisions",
+              actor.uid,
+              source.revisionId,
+              session,
+            );
             if (
               !row ||
               row.productionId !== p._id ||
               row.artifactId !== source.artifactId ||
               row.contentHash !== source.contentHash
             )
-              throw bookletConflict("Work source identity mismatch.");
+              throw bookletConflict(
+                "Cite the registered source identity: the work source differs.",
+              );
           }
           const previousRaw = await work
             .find(
@@ -909,11 +1194,16 @@ export function bookletRepositoryV2(
               !previous.retryable
             )
               throw bookletConflict(
-                "Reuse or reconcile existing work before retry.",
+                "Reconcile existing work, or reuse it, before retrying: unresolved work exists.",
               );
-            if (previous.retryOrdinal >= p.retryPolicy[previous.category] &&
-              (!previous.retryAuthorization || previous.retryAuthorization.consumedByCallId !== null))
-              throw bookletConflict("Action retry allowance exhausted.");
+            if (
+              previous.retryOrdinal >= p.retryPolicy[previous.category] &&
+              (!previous.retryAuthorization ||
+                previous.retryAuthorization.consumedByCallId !== null)
+            )
+              throw bookletConflict(
+                "Pause: the action retry allowance is exhausted.",
+              );
             if (
               fingerprint([
                 previous.service,
@@ -946,13 +1236,22 @@ export function bookletRepositoryV2(
               value.correction.family !== family
             )
               throw bookletConflict(
-                "Correction task, target or funding identity changed.",
+                "Read the context again and retry: the correction task, target or funding identity changed.",
               );
             const coveredTargets = new Set<string>();
             for (const findingId of value.correction.findingIds) {
               if (value.requestPayload !== undefined) {
-                const confirmed = await requireCorrectionFindingV2(db, p, findingId, value.targetIds, value.sources, session);
-                confirmed.targetIds.forEach((target) => coveredTargets.add(target));
+                const confirmed = await requireCorrectionFindingV2(
+                  db,
+                  p,
+                  findingId,
+                  value.targetIds,
+                  value.sources,
+                  session,
+                );
+                confirmed.targetIds.forEach((target) =>
+                  coveredTargets.add(target),
+                );
                 continue;
               }
               const finding = await assessments.findOne(
@@ -971,7 +1270,7 @@ export function bookletRepositoryV2(
               );
               if (!finding)
                 throw bookletConflict(
-                  "Correction requires scoped confirmed findings.",
+                  "Record confirmed findings for the scope first: the correction needs them.",
                 );
               for (const item of finding.assessment.findings)
                 if (
@@ -982,13 +1281,22 @@ export function bookletRepositoryV2(
             }
             if (value.targetIds.some((target) => !coveredTargets.has(target)))
               throw bookletConflict(
-                "Correction requires confirmed findings for every target.",
+                "Record confirmed findings for every target first: the correction needs them.",
               );
           }
           if (previous?.retryAuthorization?.consumedByCallId === null) {
-            const consumed = await work.updateOne({ _id: previous._id, ownerId: actor.uid, productionId: p._id, "retryAuthorization.consumedByCallId": null },
-              { $set: { "retryAuthorization.consumedByCallId": value.callId } }, { session });
-            if (!consumed.modifiedCount) throw bookletConflict("Retry authorization already consumed.");
+            const consumed = await work.updateOne(
+              {
+                _id: previous._id,
+                ownerId: actor.uid,
+                productionId: p._id,
+                "retryAuthorization.consumedByCallId": null,
+              },
+              { $set: { "retryAuthorization.consumedByCallId": value.callId } },
+              { session },
+            );
+            if (!consumed.modifiedCount)
+              throw bookletConflict("Retry authorization already consumed.");
           }
           const row = workV2Schema.parse({
             ...registration,
@@ -998,7 +1306,13 @@ export function bookletRepositoryV2(
             productionId: p._id,
             status: "registered",
             retryOrdinal: previous ? previous.retryOrdinal + 1 : 0,
-            ...(previous ? { retryNotBefore: previous.retryNotBefore ?? await retryTime(previous, session) } : {}),
+            ...(previous
+              ? {
+                  retryNotBefore:
+                    previous.retryNotBefore ??
+                    (await retryTime(previous, session)),
+                }
+              : {}),
             correctionRootId,
             retryable: false,
             evidenceIds: [],
@@ -1043,17 +1357,23 @@ export function bookletRepositoryV2(
           );
           if (!row)
             throw bookletConflict(
-              "Work already dispatched, changed or unresolved.",
+              "Read the context again: the work is already dispatched, changed or unresolved.",
             );
           await activeManager(p, value.holderId, value.holderId, session);
           // Only paid work is bounded, so non-paid work reads none of the totals (#64).
           // Inside an exchange the costs and bounds are read once per transaction (usage-v2).
           // D21 (#64 R3): an exchange checks the production's counters instead.
           if (row.category !== "nonPaid") {
-            const counted = inExchangeCall(db) ? bookletUsageFromCountersV2(p) : null;
-            const usage = counted?.workAttempts ?? await bookletWorkUsageV2(db, p, session);
-            const costs = counted?.costs ?? await bookletNativeCostsV2(db, p, session);
-            const bounds = counted?.execution ?? await bookletRunBoundsV2(db, p, session);
+            const counted = inExchangeCall(db)
+              ? bookletUsageFromCountersV2(p)
+              : null;
+            const usage =
+              counted?.workAttempts ??
+              (await bookletWorkUsageV2(db, p, session));
+            const costs =
+              counted?.costs ?? (await bookletNativeCostsV2(db, p, session));
+            const bounds =
+              counted?.execution ?? (await bookletRunBoundsV2(db, p, session));
             const limits = p.creativeConfigSnapshot.execution;
             if (
               (row.category === "paidLlm" &&
@@ -1064,7 +1384,7 @@ export function bookletRepositoryV2(
               bounds.overLimit
             )
               throw bookletConflict(
-                "Production call or reported spending ceiling reached, or native execution bound exhausted.",
+                "Pause: the production call or spending ceiling is reached, or the native execution bound is exhausted.",
               );
           }
           if (
@@ -1076,7 +1396,9 @@ export function bookletRepositoryV2(
             await guardCreativeTargets(p, row.targetIds, session);
           const funding = p.revisionChargeId ?? "platform";
           if (row.correctionRootId !== correctionRoot(p, row, funding))
-            throw bookletConflict("Work funding identity changed.");
+            throw bookletConflict(
+              "Read the context again and retry: the work funding identity changed.",
+            );
           if (
             row.category !== "nonPaid" &&
             row.service !== "manager" &&
@@ -1085,7 +1407,9 @@ export function bookletRepositoryV2(
             const history = await correctionHistory(p, row, funding, session);
             // D15: a picture its request check discarded leaves nothing to correct, so its
             // replacement is a first attempt. Read only once a booklet has discarded one.
-            const discarded = p.discardedImages ? await discardedPictures(p, history, session) : new Set<string>();
+            const discarded = p.discardedImages
+              ? await discardedPictures(p, history, session)
+              : new Set<string>();
             // A step that failed without any result left nothing to correct: a changed
             // request for the same target is a first attempt, not a correction. A
             // returned failed result was produced and paid for, so it still needs
@@ -1096,21 +1420,32 @@ export function bookletRepositoryV2(
               history.some(
                 (previous) =>
                   previous.actionKey !== row.actionKey &&
-                  !(previous.status === "failed" && previous.resultPayload === undefined) &&
+                  !(
+                    previous.status === "failed" &&
+                    previous.resultPayload === undefined
+                  ) &&
                   !discarded.has(previous.callId),
               )
             )
               throw bookletConflict(
-                "Correction metadata required for an already attempted creative target.",
+                "Add correction metadata: the creative target was already attempted.",
               );
-            const unresolved = await work.findOne({
-              _id: { $ne: row._id }, ownerId: actor.uid, productionId: p._id,
-              targetIds: { $in: row.targetIds }, status: { $in: ["dispatching", "unknown"] },
-              category: { $in: ["paidLlm", "paidImage"] },
-              service: { $nin: ["manager", "quality-reviewer"] },
-            }, { session, projection: { _id: 1 } });
+            const unresolved = await work.findOne(
+              {
+                _id: { $ne: row._id },
+                ownerId: actor.uid,
+                productionId: p._id,
+                targetIds: { $in: row.targetIds },
+                status: { $in: ["dispatching", "unknown"] },
+                category: { $in: ["paidLlm", "paidImage"] },
+                service: { $nin: ["manager", "quality-reviewer"] },
+              },
+              { session, projection: { _id: 1 } },
+            );
             if (unresolved)
-              throw bookletConflict("Reconcile unresolved creative work before another attempt.");
+              throw bookletConflict(
+                "Reconcile unresolved creative work before another attempt.",
+              );
             if (row.correction) {
               for (const targetId of row.targetIds) {
                 const used = correctionActions(history, targetId);
@@ -1118,20 +1453,38 @@ export function bookletRepositoryV2(
                   !used.has(row.actionKey) &&
                   used.size >= correctionLimit(p, row.correction.family)
                 )
-                  throw bookletConflict("Correction allowance exhausted.");
+                  throw bookletConflict(
+                    "Pause: the correction allowance is exhausted.",
+                  );
               }
             }
           }
           if (row.retryNotBefore && row.retryNotBefore > now())
             throw bookletConflict("Retry backoff is still pending.");
-          if (row.service === "image-executor" && row.operation === "generate" && row.category === "paidImage") {
-            for (const subject of p.subjects.filter((subject) => subject.artifacts.some((artifact) => row.targetIds.includes(artifact.id)))) {
-              const stages: (keyof ProductionV2["stageLocks"])[] = subject.kind === "style-sample"
-                ? ["story"] : subject.kind === "page" ? ["story", "style", "references"] : ["story", "style"];
-              for (const stage of stages) p.stageLocks[stage] ??= {
-                operationId: row.callId, lockedAt: now(),
-                sourceRevisionIds: [...new Set(row.sources.map((source) => source.revisionId))],
-              };
+          if (
+            row.service === "image-executor" &&
+            row.operation === "generate" &&
+            row.category === "paidImage"
+          ) {
+            for (const subject of p.subjects.filter((subject) =>
+              subject.artifacts.some((artifact) =>
+                row.targetIds.includes(artifact.id),
+              ),
+            )) {
+              const stages: (keyof ProductionV2["stageLocks"])[] =
+                subject.kind === "style-sample"
+                  ? ["story"]
+                  : subject.kind === "page"
+                    ? ["story", "style", "references"]
+                    : ["story", "style"];
+              for (const stage of stages)
+                p.stageLocks[stage] ??= {
+                  operationId: row.callId,
+                  lockedAt: now(),
+                  sourceRevisionIds: [
+                    ...new Set(row.sources.map((source) => source.revisionId)),
+                  ],
+                };
             }
           }
           // Each dispatch reads the modes, so a switch applies to the next step
@@ -1178,7 +1531,7 @@ export function bookletRepositoryV2(
           );
           if (!dispatched)
             throw bookletConflict(
-              "Work already dispatched, changed or unresolved.",
+              "Read the context again: the work is already dispatched, changed or unresolved.",
             );
           // Counted in this dispatch's production write, so the call limits stay exact (D21).
           countDispatchV2(p, row);
@@ -1217,9 +1570,24 @@ export function bookletRepositoryV2(
         value,
         async (p, session) => {
           const timestamp = now();
-          const previous = value.retryable ? await work.findOne({ ownerId: actor.uid, productionId: p._id,
-            callId: value.callId, status: { $in: ["dispatching", "unknown"] } }, { session }) : null;
-          const retryNotBefore = previous ? await retryTime({ ...previous, updatedAt: timestamp }, session, value.retryAfterMs) : null;
+          const previous = value.retryable
+            ? await work.findOne(
+                {
+                  ownerId: actor.uid,
+                  productionId: p._id,
+                  callId: value.callId,
+                  status: { $in: ["dispatching", "unknown"] },
+                },
+                { session },
+              )
+            : null;
+          const retryNotBefore = previous
+            ? await retryTime(
+                { ...previous, updatedAt: timestamp },
+                session,
+                value.retryAfterMs,
+              )
+            : null;
           const result = await work.updateOne(
             {
               ownerId: actor.uid,
@@ -1240,7 +1608,7 @@ export function bookletRepositoryV2(
           );
           if (result.modifiedCount !== 1)
             throw bookletConflict(
-              "Work outcome is terminal or was never dispatched.",
+              "Check callId: its work outcome is terminal or it was never dispatched.",
             );
         },
       );
@@ -1348,7 +1716,7 @@ export function bookletRepositoryV2(
               fingerprint(value.assessment.sources)
           )
             throw bookletConflict(
-              "Assessment is not bound to observed review work.",
+              "Record an assessment bound to observed review work: this one is not.",
             );
           if (request) {
             const matches = retained!.items
@@ -1364,7 +1732,7 @@ export function bookletRepositoryV2(
               fingerprint(matches[0].content) !== fingerprint(value.assessment)
             )
               throw bookletConflict(
-                "Assessment differs from its retained native proposal.",
+                "Match the assessment to its retained native proposal: they differ.",
               );
             // D5, D15: a review with two image checks passes only when both pass, so a
             // picture one check failed can never show a passing assessment.
@@ -1383,7 +1751,7 @@ export function bookletRepositoryV2(
               )
             )
               throw bookletConflict(
-                "Both image checks must pass before either passing check is recorded; record the check that failed.",
+                "Record the check that failed first: both image checks must pass before either passing check is recorded.",
               );
           }
           if (
@@ -1392,7 +1760,7 @@ export function bookletRepositoryV2(
             )
           )
             throw bookletConflict(
-              "Assessment evidence differs from observed review work.",
+              "Match the assessment evidence to the observed review work: it differs.",
             );
           if (
             value.assessment.coverage.targetIds.some(
@@ -1411,7 +1779,9 @@ export function bookletRepositoryV2(
                 ),
             )
           )
-            throw bookletConflict("Assessment invented unobserved coverage.");
+            throw bookletConflict(
+              "Remove coverage the review did not observe: the assessment invented it.",
+            );
           const complete =
             fingerprint(scope.targetIds) ===
               fingerprint(value.assessment.coverage.targetIds) &&
@@ -1422,7 +1792,9 @@ export function bookletRepositoryV2(
             fingerprint(scope.continuityPairs) ===
               fingerprint(value.assessment.coverage.continuityPairs ?? []);
           if (value.assessment.disposition === "pass" && !complete)
-            throw bookletConflict("Assessment pass omitted inspected scope.");
+            throw bookletConflict(
+              "Include the inspected scope: a passing assessment omitted it.",
+            );
           const row = assessmentDocumentV2Schema.parse({
             _id: fingerprint([actor.uid, p._id, "assessment", value.key]),
             documentVersion: 2,
@@ -1445,53 +1817,128 @@ export function bookletRepositoryV2(
     },
     requestHuman(
       productionId: string,
-      input: Mutation & z.input<typeof humanRequestInputV2Schema> & { runId: string },
+      input: Mutation &
+        z.input<typeof humanRequestInputV2Schema> & { runId: string },
     ) {
-      const value = humanRequestInputV2Schema.extend({ ...mutationInput.shape, runId: id }).parse(input);
-      return mutate(productionId, value, "requestHuman", value, async (p, session) => {
-        if (p.lifecycleState !== "in-progress") throw bookletConflict("Human requests require an admitted production.");
-        await activeManager(p, value.runId, value.holderId, session);
-        if (new Set(value.targets.map((target) => fingerprint(target))).size !== value.targets.length)
-          throw bookletConflict("Duplicate human request target.");
-        const retained = new Map<string, string[]>();
-        for (const target of value.targets) {
-          const artifact = p.subjects.flatMap((subject) => subject.artifacts).find((artifact) => artifact.id === target.artifactId);
-          const revision = artifact?.currentRevisionId === target.revisionId ? await revisions.findOne({
-            ownerId: actor.uid, productionId: p._id, _id: target.revisionId,
-            artifactId: target.artifactId, contentHash: target.contentHash,
-          }, { session, projection: { _id: 1, assets: 1 } }) : null;
-          if (!revision) throw bookletConflict("Human request targets must match current owned revisions.");
-          retained.set(target.revisionId, z.array(z.object({ assetId: z.string() }))
-            .parse(revision.assets ?? []).map((asset) => asset.assetId));
-        }
-        if (value.turn) {
-          if (value.presentation.cards.length)
-            throw bookletConflict("A conversational turn derives its own fallback cards.");
-          // Every shown revision is a request target and every shown image is
-          // retained by that exact revision; Manager text never names other media.
-          for (const { target, assetId } of turnReferences(value.turn))
-            if (!value.targets.some((t) => fingerprint(t) === fingerprint(target)) ||
-              (assetId !== null && !retained.get(target.revisionId)?.includes(assetId)))
-              throw bookletConflict("Turn parts must show request targets and their retained images.");
-        }
-        const requestId = randomUUID();
-        const presentation = uiPayloadSchema.parse({ version: 1, cards: [{
-          id: "request-" + requestId, content: { type: "summary", version: 1,
-            data: { title: value.question.slice(0, 500), body: value.question.length > 500 ? value.question : "" } },
-        }, ...(value.turn ? turnFallbackCards(value.turn) : value.presentation.cards)] });
-        // The native Human Input node appends the response placeholder once. A
-        // turn travels in its own fenced block, so the exact native form matched
-        // by human_response also binds the typed conversation turn.
-        const formContent = "```unibase-ui\n" + JSON.stringify(presentation) + "\n```" +
-          (value.turn ? "\n```" + turnFence + "\n" + JSON.stringify(value.turn) + "\n```" : "");
-        const humanRequest = humanRequestV2Schema.parse({ requestId, runId: value.runId,
-          targets: value.targets, responseContract: value.responseContract,
-          turn: value.turn ?? null, formContent,
-          presentationHash: fingerprint(formContent + "\n{{#$output.response#}}"),
-        });
-        boundState(humanRequest);
-        return { humanRequest };
-      });
+      const value = humanRequestInputV2Schema
+        .extend({ ...mutationInput.shape, runId: id })
+        .parse(input);
+      return mutate(
+        productionId,
+        value,
+        "requestHuman",
+        value,
+        async (p, session) => {
+          if (p.lifecycleState !== "in-progress")
+            throw bookletConflict(
+              "Pause: human requests require an admitted production.",
+            );
+          await activeManager(p, value.runId, value.holderId, session);
+          if (
+            new Set(value.targets.map((target) => fingerprint(target))).size !==
+            value.targets.length
+          )
+            throw bookletConflict(
+              "Remove the duplicate human request target: it is listed twice.",
+            );
+          const retained = new Map<string, string[]>();
+          for (const target of value.targets) {
+            const artifact = p.subjects
+              .flatMap((subject) => subject.artifacts)
+              .find((artifact) => artifact.id === target.artifactId);
+            const revision =
+              artifact?.currentRevisionId === target.revisionId
+                ? await revisions.findOne(
+                    {
+                      ownerId: actor.uid,
+                      productionId: p._id,
+                      _id: target.revisionId,
+                      artifactId: target.artifactId,
+                      contentHash: target.contentHash,
+                    },
+                    { session, projection: { _id: 1, assets: 1 } },
+                  )
+                : null;
+            if (!revision)
+              throw bookletConflict(
+                "Match human request targets to the current owned revisions: they differ.",
+              );
+            retained.set(
+              target.revisionId,
+              z
+                .array(z.object({ assetId: z.string() }))
+                .parse(revision.assets ?? [])
+                .map((asset) => asset.assetId),
+            );
+          }
+          if (value.turn) {
+            if (value.presentation.cards.length)
+              throw bookletConflict(
+                "Leave the cards empty: a conversational turn derives its own fallback cards.",
+              );
+            // Every shown revision is a request target and every shown image is
+            // retained by that exact revision; Manager text never names other media.
+            for (const { target, assetId } of turnReferences(value.turn))
+              if (
+                !value.targets.some(
+                  (t) => fingerprint(t) === fingerprint(target),
+                ) ||
+                (assetId !== null &&
+                  !retained.get(target.revisionId)?.includes(assetId))
+              )
+                throw bookletConflict(
+                  "Include every request target and its retained images in the turn parts: some are missing.",
+                );
+          }
+          const requestId = randomUUID();
+          const presentation = uiPayloadSchema.parse({
+            version: 1,
+            cards: [
+              {
+                id: "request-" + requestId,
+                content: {
+                  type: "summary",
+                  version: 1,
+                  data: {
+                    title: value.question.slice(0, 500),
+                    body: value.question.length > 500 ? value.question : "",
+                  },
+                },
+              },
+              ...(value.turn
+                ? turnFallbackCards(value.turn)
+                : value.presentation.cards),
+            ],
+          });
+          // The native Human Input node appends the response placeholder once. A
+          // turn travels in its own fenced block, so the exact native form matched
+          // by human_response also binds the typed conversation turn.
+          const formContent =
+            "```unibase-ui\n" +
+            JSON.stringify(presentation) +
+            "\n```" +
+            (value.turn
+              ? "\n```" +
+                turnFence +
+                "\n" +
+                JSON.stringify(value.turn) +
+                "\n```"
+              : "");
+          const humanRequest = humanRequestV2Schema.parse({
+            requestId,
+            runId: value.runId,
+            targets: value.targets,
+            responseContract: value.responseContract,
+            turn: value.turn ?? null,
+            formContent,
+            presentationHash: fingerprint(
+              formContent + "\n{{#$output.response#}}",
+            ),
+          });
+          boundState(humanRequest);
+          return { humanRequest };
+        },
+      );
     },
     recordAcceptance(
       productionId: string,
@@ -1520,9 +1967,18 @@ export function bookletRepositoryV2(
         "recordAcceptance",
         value,
         async (p, session) => {
-          const found = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, value.revisionId, session);
+          const found = await readImmutable<RevisionV2>(
+            db,
+            "bookletRevisions",
+            actor.uid,
+            value.revisionId,
+            session,
+          );
           const revision =
-            found?.productionId === p._id && found.contentHash === value.contentHash ? found : null;
+            found?.productionId === p._id &&
+            found.contentHash === value.contentHash
+              ? found
+              : null;
           const subject = p.subjects.find((s) => s.id === revision?.subjectId);
           const artifact = subject?.artifacts.find(
             (a) => a.id === revision?.artifactId,
@@ -1538,10 +1994,13 @@ export function bookletRepositoryV2(
             fingerprint([...value.assetIds].sort()) !==
               fingerprint(revision.assets.map((a) => a.assetId).sort())
           )
-            throw bookletConflict("Acceptance identity mismatch.");
+            throw bookletConflict(
+              "Accept the revision context.acceptanceReview names: the revision, hash or targets differ.",
+            );
           if (p.lifecycleState === "in-progress") {
             await activeManager(p, value.runId, value.holderId, session);
-            if (revision.kind !== "book-manifest") await guardCreativeTargets(p, [revision.artifactId], session);
+            if (revision.kind !== "book-manifest")
+              await guardCreativeTargets(p, [revision.artifactId], session);
             await guardEvidence(p, value.evidenceIds, session);
           }
           const row = acceptanceDocumentV2Schema.parse({
@@ -1564,83 +2023,221 @@ export function bookletRepositoryV2(
         },
       );
     },
-    async complete(productionId: string, input: Mutation & { runId: string; manifestRevisionId: string }) {
-      const value = mutationInput.extend({ runId: id, manifestRevisionId: id }).parse(input);
+    async complete(
+      productionId: string,
+      input: Mutation & { runId: string; manifestRevisionId: string },
+    ) {
+      const value = mutationInput
+        .extend({ runId: id, manifestRevisionId: id })
+        .parse(input);
       // Replay precedes byte I/O; an already committed result needs no storage retry.
       const snapshot = await context.transaction(async (session) => {
         const p = await owned(productionId, session);
-        const prior = await receipts.findOne({ _id: fingerprint([actor.uid, "production-v2", p._id, value.key]) }, { session });
+        const prior = await receipts.findOne(
+          { _id: fingerprint([actor.uid, "production-v2", p._id, value.key]) },
+          { session },
+        );
         if (prior) {
-          if (prior.inputHash !== fingerprint({ method: "complete", input: value })) throw bookletConflict("Changed idempotency payload.");
+          if (
+            prior.inputHash !==
+            fingerprint({ method: "complete", input: value })
+          )
+            throw bookletConflict(
+              "Use a new mutationKey for changed content: this key was used with a different payload.",
+            );
           return { replay: prior.result };
         }
-        const draft = await revisions.findOne({ ownerId: actor.uid, productionId: p._id, _id: value.manifestRevisionId }, { session });
-        const artifact = p.subjects.flatMap((subject) => subject.artifacts).find((artifact) => artifact.id === draft?.artifactId);
-        if (p.lifecycleState !== "in-progress" || draft?.content.kind !== "book-manifest" || artifact?.acceptedRevisionId !== draft._id)
-          throw bookletConflict("Completion requires the Manager-selected immutable manifest.");
-        if (draft.content.pages.length !== p.creativeConfigSnapshot.storyPages + Number(p.creativeConfigSnapshot.includeCover))
-          throw bookletConflict("Manifest does not contain the purchased pages.");
+        const draft = await revisions.findOne(
+          {
+            ownerId: actor.uid,
+            productionId: p._id,
+            _id: value.manifestRevisionId,
+          },
+          { session },
+        );
+        const artifact = p.subjects
+          .flatMap((subject) => subject.artifacts)
+          .find((artifact) => artifact.id === draft?.artifactId);
+        if (
+          p.lifecycleState !== "in-progress" ||
+          draft?.content.kind !== "book-manifest" ||
+          artifact?.acceptedRevisionId !== draft._id
+        )
+          throw bookletConflict(
+            "Select the immutable manifest before completing: completion requires it.",
+          );
+        if (
+          draft.content.pages.length !==
+          p.creativeConfigSnapshot.storyPages +
+            Number(p.creativeConfigSnapshot.includeCover)
+        )
+          throw bookletConflict(
+            "Include every purchased page in the manifest: some are missing.",
+          );
         return { draft, config: p.creativeConfigSnapshot };
       });
       if ("replay" in snapshot) return snapshot.replay!;
       const { draft, config } = snapshot;
-      if (draft.content.kind !== "book-manifest") throw bookletConflict("Invalid manifest.");
+      if (draft.content.kind !== "book-manifest")
+        throw bookletConflict("Correct the manifest: it is invalid.");
       // Verify unchanged original bytes outside the short metadata transaction.
       for (const page of draft.content.pages) {
-        const original = (await bookletMedia(db, actor, { documentVersion: 2 }).read(productionId, page.assetId)).asset;
-        if (original.originalAssetId || !draft.assets.some((asset) => asset.assetId === page.assetId && asset.sha256 === original.sha256) ||
-          original.width !== config.canvas.width || original.height !== config.canvas.height || original.mime !== config.canvas.mime)
-          throw bookletConflict("Manifest requires exact original bytes with the purchased canvas and format.");
+        const original = (
+          await bookletMedia(db, actor, { documentVersion: 2 }).read(
+            productionId,
+            page.assetId,
+          )
+        ).asset;
+        if (
+          original.originalAssetId ||
+          !draft.assets.some(
+            (asset) =>
+              asset.assetId === page.assetId &&
+              asset.sha256 === original.sha256,
+          ) ||
+          original.width !== config.canvas.width ||
+          original.height !== config.canvas.height ||
+          original.mime !== config.canvas.mime
+        )
+          throw bookletConflict(
+            "Use exact original bytes with the purchased canvas and format: the manifest's differ.",
+          );
       }
-      return mutate(productionId, value, "complete", value, async (p, session) => {
-        await activeManager(p, value.runId, value.holderId, session);
-        const entries = new Map(p.subjects.flatMap((subject) => subject.artifacts.map((artifact) => [artifact.id, { subject, artifact }] as const)));
-        if (entries.get(draft.artifactId)?.artifact.acceptedRevisionId !== draft._id)
-          throw bookletConflict("Selected manifest changed before completion.");
-        const selected = new Map<string, RevisionV2>();
-        const pending = draft.sources.filter((source) => source.artifactId !== draft.artifactId);
-        while (pending.length) {
-          const source = pending.pop()!;
-          const entry = entries.get(source.artifactId);
-          if (entry?.artifact.acceptedRevisionId !== source.revisionId)
-            throw bookletConflict("Manifest dependencies must identify exact Manager-selected revisions.");
-          const row = selected.get(source.revisionId) ?? await revisions.findOne({ ownerId: actor.uid, productionId: p._id,
-            _id: source.revisionId, artifactId: source.artifactId, contentHash: source.contentHash,
-          }, { session });
-          if (!row || row.contentHash !== source.contentHash || row.artifactId !== source.artifactId ||
-            row.kind !== entry.artifact.kind || row.subjectId !== entry.subject.id)
-            throw bookletConflict("Manifest dependency identity differs from its owned revision.");
-          if (selected.has(row._id)) continue;
-          selected.set(row._id, row);
-          // Same-artifact predecessor sources are historical lineage, not current dependencies.
-          pending.push(...row.sources.filter((dependency) => dependency.artifactId !== row.artifactId));
-        }
-        const layout = [...selected.values()].find((row) => row.content.kind === "book-layout");
-        const manifest = draft.content;
-        if (manifest.kind !== "book-manifest" || layout?.content.kind !== "book-layout" ||
-          layout.content.canvas.width !== config.canvas.width || layout.content.canvas.height !== config.canvas.height ||
-          layout.content.direction !== p.brief.language.direction ||
-          fingerprint(layout.content.pages.map((page) => page.id)) !== fingerprint(manifest.pages.map((page) => page.pageId)) ||
-          layout.content.pages.filter((page) => page.role === "story").length !== config.storyPages ||
-          layout.content.pages.filter((page) => page.role === "cover").length !== Number(config.includeCover) ||
-          layout.content.pages.some((page) => page.panels.length > config.maxPanelsPerPage ||
-            !p.subjects.some((subject) => subject.id === page.id && subject.kind === "page" && subject.pageRole === page.role)))
-          throw bookletConflict("Manifest order, layout, roles, canvas or panel capacity differs from the purchased structure.");
-        for (const page of manifest.pages) {
-          const image = [...selected.values()].find((row) => row.subjectId === page.pageId && row.content.kind === "page-image");
-          if (image?.content.kind !== "page-image") throw bookletConflict("Manifest page has no selected original revision.");
-          const original = image.content.asset;
-          if (original.assetId !== page.assetId ||
-            !draft.assets.some((asset) => asset.assetId === page.assetId && asset.sha256 === original.sha256))
-            throw bookletConflict("Manifest page differs from its selected original revision.");
-        }
-        if (await work.findOne({ ownerId: actor.uid, productionId: p._id, category: { $in: ["paidLlm", "paidImage"] },
-          status: { $in: ["dispatching", "unknown"] } }, { session, projection: { _id: 1 } }))
-          throw bookletConflict("Reconcile unresolved paid work before completion.");
-        p.lifecycleState = "completed";
-        p.currentManifestRevisionId = draft._id;
-        return { revisionId: draft._id };
-      });
+      return mutate(
+        productionId,
+        value,
+        "complete",
+        value,
+        async (p, session) => {
+          await activeManager(p, value.runId, value.holderId, session);
+          const entries = new Map(
+            p.subjects.flatMap((subject) =>
+              subject.artifacts.map(
+                (artifact) => [artifact.id, { subject, artifact }] as const,
+              ),
+            ),
+          );
+          if (
+            entries.get(draft.artifactId)?.artifact.acceptedRevisionId !==
+            draft._id
+          )
+            throw bookletConflict(
+              "Read the context again and retry: the selected manifest changed before completion.",
+            );
+          const selected = new Map<string, RevisionV2>();
+          const pending = draft.sources.filter(
+            (source) => source.artifactId !== draft.artifactId,
+          );
+          while (pending.length) {
+            const source = pending.pop()!;
+            const entry = entries.get(source.artifactId);
+            if (entry?.artifact.acceptedRevisionId !== source.revisionId)
+              throw bookletConflict(
+                "Cite exact Manager-selected revisions as manifest dependencies: they are not identified.",
+              );
+            const row =
+              selected.get(source.revisionId) ??
+              (await revisions.findOne(
+                {
+                  ownerId: actor.uid,
+                  productionId: p._id,
+                  _id: source.revisionId,
+                  artifactId: source.artifactId,
+                  contentHash: source.contentHash,
+                },
+                { session },
+              ));
+            if (
+              !row ||
+              row.contentHash !== source.contentHash ||
+              row.artifactId !== source.artifactId ||
+              row.kind !== entry.artifact.kind ||
+              row.subjectId !== entry.subject.id
+            )
+              throw bookletConflict(
+                "Match the manifest dependency identity to its owned revision: it differs.",
+              );
+            if (selected.has(row._id)) continue;
+            selected.set(row._id, row);
+            // Same-artifact predecessor sources are historical lineage, not current dependencies.
+            pending.push(
+              ...row.sources.filter(
+                (dependency) => dependency.artifactId !== row.artifactId,
+              ),
+            );
+          }
+          const layout = [...selected.values()].find(
+            (row) => row.content.kind === "book-layout",
+          );
+          const manifest = draft.content;
+          if (
+            manifest.kind !== "book-manifest" ||
+            layout?.content.kind !== "book-layout" ||
+            layout.content.canvas.width !== config.canvas.width ||
+            layout.content.canvas.height !== config.canvas.height ||
+            layout.content.direction !== p.brief.language.direction ||
+            fingerprint(layout.content.pages.map((page) => page.id)) !==
+              fingerprint(manifest.pages.map((page) => page.pageId)) ||
+            layout.content.pages.filter((page) => page.role === "story")
+              .length !== config.storyPages ||
+            layout.content.pages.filter((page) => page.role === "cover")
+              .length !== Number(config.includeCover) ||
+            layout.content.pages.some(
+              (page) =>
+                page.panels.length > config.maxPanelsPerPage ||
+                !p.subjects.some(
+                  (subject) =>
+                    subject.id === page.id &&
+                    subject.kind === "page" &&
+                    subject.pageRole === page.role,
+                ),
+            )
+          )
+            throw bookletConflict(
+              "Match the manifest to the purchased structure: its order, layout, roles, canvas or panel capacity differs.",
+            );
+          for (const page of manifest.pages) {
+            const image = [...selected.values()].find(
+              (row) =>
+                row.subjectId === page.pageId &&
+                row.content.kind === "page-image",
+            );
+            if (image?.content.kind !== "page-image")
+              throw bookletConflict(
+                "Select an original revision for every manifest page: one has none.",
+              );
+            const original = image.content.asset;
+            if (
+              original.assetId !== page.assetId ||
+              !draft.assets.some(
+                (asset) =>
+                  asset.assetId === page.assetId &&
+                  asset.sha256 === original.sha256,
+              )
+            )
+              throw bookletConflict(
+                "Match the manifest page to its selected original revision: it differs.",
+              );
+          }
+          if (
+            await work.findOne(
+              {
+                ownerId: actor.uid,
+                productionId: p._id,
+                category: { $in: ["paidLlm", "paidImage"] },
+                status: { $in: ["dispatching", "unknown"] },
+              },
+              { session, projection: { _id: 1 } },
+            )
+          )
+            throw bookletConflict(
+              "Reconcile unresolved paid work before completion.",
+            );
+          p.lifecycleState = "completed";
+          p.currentManifestRevisionId = draft._id;
+          return { revisionId: draft._id };
+        },
+      );
     },
     getRevision(productionId: string, revisionId: string) {
       return context.transaction(async (session) => {
@@ -1682,7 +2279,7 @@ export function bookletRepositoryV2(
               existing.pageRole !== subject.pageRole
             )
               throw bookletConflict(
-                `Subject ${JSON.stringify(existing.id)} is already indexed as kind ${existing.kind}, label ${JSON.stringify(existing.label)}, pageRole ${JSON.stringify(existing.pageRole)}; repeat it exactly or leave it out.`,
+                `Leave it out or repeat it exactly: subject ${JSON.stringify(existing.id)} is already indexed as kind ${existing.kind}, label ${JSON.stringify(existing.label)}, pageRole ${JSON.stringify(existing.pageRole)}.`,
               );
           } else insertSubject(p, subject);
         }
@@ -1696,7 +2293,7 @@ export function bookletRepositoryV2(
           if (existing) {
             if (parent?.id !== entry.subjectId || existing.kind !== entry.kind)
               throw bookletConflict(
-                `Artifact ${JSON.stringify(entry.artifactId)} is already indexed under subject ${JSON.stringify(parent?.id)} as kind ${existing.kind}; repeat it exactly or leave it out.`,
+                `Leave it out or repeat it exactly: artifact ${JSON.stringify(entry.artifactId)} is already indexed under subject ${JSON.stringify(parent?.id)} as kind ${existing.kind}.`,
               );
           } else insertArtifact(p, entry);
         }
@@ -1761,75 +2358,216 @@ export function bookletRepositoryV2(
           const artifact = subject?.artifacts.find(
             (a) => a.id === value.artifactId,
           );
-          if (!subject || !artifact) throw bookletMissing();
+          if (!subject || !artifact)
+            throw bookletMissing("artifact", value.artifactId);
           if (artifact.kind !== value.content.kind)
-            throw bookletConflict("Revision kind mismatch.");
+            throw bookletConflict(
+              "Match the revision kind to its artifact: they differ.",
+            );
           let content = value.content;
           let sources = value.sources;
           let reused: RevisionV2 | null = null;
           let preservedRevision: RevisionV2 | null = null;
-          const image = content.kind === "reference" || content.kind === "page-image";
+          const image =
+            content.kind === "reference" || content.kind === "page-image";
           const manifest = content.kind === "book-manifest";
-          if (content.kind === "book-manifest" && p.lifecycleState === "in-progress") {
-            await activeManager(p, value.provenance.runId, value.holderId, session);
+          if (
+            content.kind === "book-manifest" &&
+            p.lifecycleState === "in-progress"
+          ) {
+            await activeManager(
+              p,
+              value.provenance.runId,
+              value.holderId,
+              session,
+            );
             await guardEvidence(p, value.provenance.evidenceIds, session);
             const pageAssets = new Map<string, string>();
             for (const page of content.pages) {
-              const parent = p.subjects.find((subject) => subject.kind === "page" && subject.id === page.pageId);
-              const artifact = parent?.artifacts.find((artifact) => artifact.kind === "page-image");
-              const source = sources.find((source) => source.artifactId === artifact?.id);
-              const selected = source && await revisions.findOne({ ownerId: actor.uid, productionId: p._id,
-                _id: source.revisionId, artifactId: source.artifactId, contentHash: source.contentHash, kind: "page-image",
-              }, { session });
-              if (selected?.content.kind !== "page-image" || selected.content.asset.assetId !== page.assetId)
-                throw bookletConflict("Manifest pages must identify their owned immutable page-image sources.");
+              const parent = p.subjects.find(
+                (subject) =>
+                  subject.kind === "page" && subject.id === page.pageId,
+              );
+              const artifact = parent?.artifacts.find(
+                (artifact) => artifact.kind === "page-image",
+              );
+              const source = sources.find(
+                (source) => source.artifactId === artifact?.id,
+              );
+              const selected =
+                source &&
+                (await revisions.findOne(
+                  {
+                    ownerId: actor.uid,
+                    productionId: p._id,
+                    _id: source.revisionId,
+                    artifactId: source.artifactId,
+                    contentHash: source.contentHash,
+                    kind: "page-image",
+                  },
+                  { session },
+                ));
+              if (
+                selected?.content.kind !== "page-image" ||
+                selected.content.asset.assetId !== page.assetId
+              )
+                throw bookletConflict(
+                  "Cite the owned immutable page-image sources for manifest pages: they are not identified.",
+                );
               pageAssets.set(page.assetId, selected.content.asset.sha256);
             }
-            if (pageAssets.size !== value.assets.length || value.assets.some((asset) => pageAssets.get(asset.assetId) !== asset.sha256))
-              throw bookletConflict("Manifest attachments must match its selected page originals.");
+            if (
+              pageAssets.size !== value.assets.length ||
+              value.assets.some(
+                (asset) => pageAssets.get(asset.assetId) !== asset.sha256,
+              )
+            )
+              throw bookletConflict(
+                "Match the manifest attachments to its selected page originals: they differ.",
+              );
             if (!value.revalidatedFrom) {
-              const prior = await revisions.findOne({ ownerId: actor.uid, productionId: p._id, artifactId: artifact.id,
-                contentHash: fingerprint(content), sources, assets: value.assets,
-              }, { session });
-              if (prior) return { revisionId: prior._id, ordinal: prior.ordinal };
+              const prior = await revisions.findOne(
+                {
+                  ownerId: actor.uid,
+                  productionId: p._id,
+                  artifactId: artifact.id,
+                  contentHash: fingerprint(content),
+                  sources,
+                  assets: value.assets,
+                },
+                { session },
+              );
+              if (prior)
+                return { revisionId: prior._id, ordinal: prior.ordinal };
             }
           }
           if (value.revalidatedFrom) {
-            await activeManager(p, value.provenance.runId, value.holderId, session);
-            if (!manifest) await guardCreativeTargets(p, [artifact.id], session);
-            const previous = await readRevision(p, value.revalidatedFrom, session);
+            await activeManager(
+              p,
+              value.provenance.runId,
+              value.holderId,
+              session,
+            );
+            if (!manifest)
+              await guardCreativeTargets(p, [artifact.id], session);
+            const previous = await readRevision(
+              p,
+              value.revalidatedFrom,
+              session,
+            );
             preservedRevision = previous;
-            if (previous.artifactId !== artifact.id || previous.subjectId !== subject.id || previous.kind !== artifact.kind || fingerprint(previous.content) !== fingerprint(content) ||
+            if (
+              previous.artifactId !== artifact.id ||
+              previous.subjectId !== subject.id ||
+              previous.kind !== artifact.kind ||
+              fingerprint(previous.content) !== fingerprint(content) ||
               fingerprint(previous.assets) !== fingerprint(value.assets) ||
-              value.sources.some((source) => source.artifactId === artifact.id))
-              throw bookletConflict("Revalidation must preserve exact content/assets and select replacement dependency sources.");
+              value.sources.some((source) => source.artifactId === artifact.id)
+            )
+              throw bookletConflict(
+                "Keep the exact content and assets, and select replacement dependency sources: revalidation requires both.",
+              );
             if (previous.productionId !== p._id) {
-              const prior = await revisions.findOne({ ownerId: actor.uid, productionId: p._id, artifactId: artifact.id,
-                revalidatedFrom: previous._id, sources: value.sources }, { session });
-              if (prior) return { revisionId: prior._id, ordinal: prior.ordinal };
-              if (artifact.currentRevisionId) throw bookletConflict("Predecessor reuse requires an empty responsibility.");
+              const prior = await revisions.findOne(
+                {
+                  ownerId: actor.uid,
+                  productionId: p._id,
+                  artifactId: artifact.id,
+                  revalidatedFrom: previous._id,
+                  sources: value.sources,
+                },
+                { session },
+              );
+              if (prior)
+                return { revisionId: prior._id, ordinal: prior.ordinal };
+              if (artifact.currentRevisionId)
+                throw bookletConflict(
+                  "Leave the responsibility empty: predecessor reuse requires it.",
+                );
               reused = previous;
             }
-            const expectedSources = [{ artifactId: previous.artifactId, revisionId: previous._id, contentHash: previous.contentHash }, ...value.sources];
-            const retainedProducer = value.provenance.operationId === previous.provenance.operationId &&
-              value.provenance.evidenceIds.every((evidence) => previous.provenance.evidenceIds.includes(evidence));
-            const origin = retainedProducer && previous.provenance.operationId.startsWith("reuse:")
-              ? await readRevision(p, previous.provenance.operationId.slice(6), session) : null;
-            const retainedReuse = origin && origin.productionId !== p._id && origin.contentHash === previous.contentHash &&
+            const expectedSources = [
+              {
+                artifactId: previous.artifactId,
+                revisionId: previous._id,
+                contentHash: previous.contentHash,
+              },
+              ...value.sources,
+            ];
+            const retainedProducer =
+              value.provenance.operationId ===
+                previous.provenance.operationId &&
+              value.provenance.evidenceIds.every((evidence) =>
+                previous.provenance.evidenceIds.includes(evidence),
+              );
+            const origin =
+              retainedProducer &&
+              previous.provenance.operationId.startsWith("reuse:")
+                ? await readRevision(
+                    p,
+                    previous.provenance.operationId.slice(6),
+                    session,
+                  )
+                : null;
+            const retainedReuse =
+              origin &&
+              origin.productionId !== p._id &&
+              origin.contentHash === previous.contentHash &&
               fingerprint(origin.assets) === fingerprint(previous.assets);
-            const assessed = manifest ? null : await assessments.findOne({ ownerId: actor.uid, productionId: p._id,
-              callId: value.provenance.operationId, complete: true, "assessment.targetHash": previous.contentHash,
-              evidenceIds: { $all: value.provenance.evidenceIds },
-            }, { session });
-            if (!reused && !manifest && ((!value.provenance.evidenceIds.length && !retainedReuse) || (!retainedProducer && (!assessed ||
-              fingerprint(assessed.assessment.sources) !== fingerprint(expectedSources) ||
-              !assessed.assessment.coverage.targetIds.some((target) => target === artifact.id || target === subject.id)))))
-              throw bookletConflict("Revalidation requires retained producer evidence or recorded review of the exact replacement context.");
-            if (!reused && !retainedProducer && image && (!['image', 'correction'].includes(assessed!.assessment.mode) || previous.assets.some((asset) =>
-              !(assessed!.assessment.coverage.assetIds ?? []).includes(asset.assetId))))
-              throw bookletConflict("Image revalidation requires inspection of its retained original pixels.");
-            const prior = await revisions.findOne({ ownerId: actor.uid, productionId: p._id, artifactId: artifact.id,
-              revalidatedFrom: previous._id, sources: value.sources }, { session });
+            const assessed = manifest
+              ? null
+              : await assessments.findOne(
+                  {
+                    ownerId: actor.uid,
+                    productionId: p._id,
+                    callId: value.provenance.operationId,
+                    complete: true,
+                    "assessment.targetHash": previous.contentHash,
+                    evidenceIds: { $all: value.provenance.evidenceIds },
+                  },
+                  { session },
+                );
+            if (
+              !reused &&
+              !manifest &&
+              ((!value.provenance.evidenceIds.length && !retainedReuse) ||
+                (!retainedProducer &&
+                  (!assessed ||
+                    fingerprint(assessed.assessment.sources) !==
+                      fingerprint(expectedSources) ||
+                    !assessed.assessment.coverage.targetIds.some(
+                      (target) =>
+                        target === artifact.id || target === subject.id,
+                    ))))
+            )
+              throw bookletConflict(
+                "Add retained producer evidence or a review of the exact replacement context: revalidation requires one.",
+              );
+            if (
+              !reused &&
+              !retainedProducer &&
+              image &&
+              (!["image", "correction"].includes(assessed!.assessment.mode) ||
+                previous.assets.some(
+                  (asset) =>
+                    !(assessed!.assessment.coverage.assetIds ?? []).includes(
+                      asset.assetId,
+                    ),
+                ))
+            )
+              throw bookletConflict(
+                "Review the retained original pixels: image revalidation requires an inspection.",
+              );
+            const prior = await revisions.findOne(
+              {
+                ownerId: actor.uid,
+                productionId: p._id,
+                artifactId: artifact.id,
+                revalidatedFrom: previous._id,
+                sources: value.sources,
+              },
+              { session },
+            );
             if (prior) return { revisionId: prior._id, ordinal: prior.ordinal };
           } else if (p.lifecycleState !== "draft" && !manifest) {
             await activeManager(
@@ -1852,8 +2590,11 @@ export function bookletRepositoryV2(
               !observed ||
               !(await hasTrustedResult(db, observed, session)) ||
               (image
-                ? observed.category !== "paidImage" || observed.service !== "image-executor" || observed.operation !== "generate"
-                : observed.category !== "paidLlm" || ![
+                ? observed.category !== "paidImage" ||
+                  observed.service !== "image-executor" ||
+                  observed.operation !== "generate"
+                : observed.category !== "paidLlm" ||
+                  ![
                     "story-planner",
                     "manuscript",
                     "art-director",
@@ -1869,23 +2610,62 @@ export function bookletRepositoryV2(
               (!image && value.assets.length)
             )
               throw bookletConflict(
-                "Revision requires matching retained creative work and funding.",
+                "Use matching retained creative work and funding: the revision requires them.",
               );
-            let proposals: { subjectId: string; kind: string; content: unknown }[];
+            let proposals: {
+              subjectId: string;
+              kind: string;
+              content: unknown;
+            }[];
             if (content.kind === "reference" || content.kind === "page-image") {
-              if (value.assets.length !== 1 || fingerprint(content) !== fingerprint({ kind: content.kind, asset: value.assets[0] }))
-                throw bookletConflict("Image revision requires exactly its selected original identity.");
-              const original = await db.collection<BookletAsset>("bookletAssets").findOne({
-                _id: content.asset.assetId, ownerId: actor.uid, productionId: p._id, operationId: observed.callId,
-                sha256: content.asset.sha256, originalAssetId: null, state: "ready",
-              }, { session });
-              const result = z.object({ items: z.array(z.object({ outputs: z.array(z.object({ outputKey: id })) })).length(1) })
+              if (
+                value.assets.length !== 1 ||
+                fingerprint(content) !==
+                  fingerprint({ kind: content.kind, asset: value.assets[0] })
+              )
+                throw bookletConflict(
+                  "Cite exactly the selected original identity: the image revision requires it.",
+                );
+              const original = await db
+                .collection<BookletAsset>("bookletAssets")
+                .findOne(
+                  {
+                    _id: content.asset.assetId,
+                    ownerId: actor.uid,
+                    productionId: p._id,
+                    operationId: observed.callId,
+                    sha256: content.asset.sha256,
+                    originalAssetId: null,
+                    state: "ready",
+                  },
+                  { session },
+                );
+              const result = z
+                .object({
+                  items: z
+                    .array(
+                      z.object({
+                        outputs: z.array(z.object({ outputKey: id })),
+                      }),
+                    )
+                    .length(1),
+                })
                 .safeParse(observed.resultPayload);
-              if (!original || !result.success || result.data.items[0].outputs.filter((output) => output.outputKey === original.outputKey).length !== 1)
-                throw bookletConflict("Image revision requires a retained original from the observed Generate output.");
+              if (
+                !original ||
+                !result.success ||
+                result.data.items[0].outputs.filter(
+                  (output) => output.outputKey === original.outputKey,
+                ).length !== 1
+              )
+                throw bookletConflict(
+                  "Retain an original from the observed Generate output first: the image revision requires one.",
+                );
               // The image identity comes from the verified output receipt; the
               // Image Executor returns files, not a model-authored text proposal.
-              proposals = [{ subjectId: subject.id, kind: content.kind, content }];
+              proposals = [
+                { subjectId: subject.id, kind: content.kind, content },
+              ];
             } else {
               const envelope = z
                 .object({
@@ -1925,7 +2705,7 @@ export function bookletRepositoryV2(
               fingerprint(observedContent.data) !== fingerprint(content)
             )
               throw bookletConflict(
-                "Revision content differs from the observed proposal.",
+                "Use the observed proposal's content: the revision content differs.",
               );
             const rosterKind =
               // Planner outputs are roster deltas; book storage keeps both kinds.
@@ -1957,7 +2737,9 @@ export function bookletRepositoryV2(
                 subject.kind === rosterKind &&
                 artifact.kind === "description" &&
                 proposals.some((proposal) => {
-                  const roster = bookletContentV2Schema.safeParse(proposal.content);
+                  const roster = bookletContentV2Schema.safeParse(
+                    proposal.content,
+                  );
                   return (
                     roster.success &&
                     roster.data.kind === "roster" &&
@@ -1967,7 +2749,7 @@ export function bookletRepositoryV2(
               )
             )
               throw bookletConflict(
-                "Revision escaped the registered artifact scope.",
+                "Keep the revision inside the registered artifact scope: it escaped.",
               );
             await guardCreativeTargets(p, [artifact.id], session);
             const priorWrite = await revisions.findOne(
@@ -1976,7 +2758,10 @@ export function bookletRepositoryV2(
                 productionId: p._id,
                 artifactId: artifact.id,
                 "provenance.operationId": observed.callId,
-                ...(content.kind === "reference" || content.kind === "page-image" ? { "assets.assetId": content.asset.assetId } : {}),
+                ...(content.kind === "reference" ||
+                content.kind === "page-image"
+                  ? { "assets.assetId": content.asset.assetId }
+                  : {}),
               },
               { session },
             );
@@ -1997,7 +2782,7 @@ export function bookletRepositoryV2(
                 )
               )
                 throw bookletConflict(
-                  "Roster delta has unregistered or wrong-kind subjects.",
+                  "Register the roster delta subjects with the right kind: some are unregistered or wrong-kind.",
                 );
               const previous = artifact.currentRevisionId
                 ? await revisions.findOne(
@@ -2028,7 +2813,7 @@ export function bookletRepositoryV2(
                     selected.contentHash !== previous.contentHash)
                 )
                   throw bookletConflict(
-                    "Roster source changed before applying its delta.",
+                    "Read the context again and retry: the roster source changed before its delta applied.",
                   );
                 if (!selected)
                   sources = [
@@ -2046,19 +2831,50 @@ export function bookletRepositoryV2(
               };
             }
           }
-          if (p.lifecycleState !== "draft" && content.kind === "page-spec" && content.panels.length > p.creativeConfigSnapshot.maxPanelsPerPage)
-            throw bookletConflict("Page exceeds its purchased panel capacity.");
-          if (p.lifecycleState !== "draft" && content.kind === "roster" && content.subjectIds.some((id) =>
-            !p.subjects.some((s) => s.id === id && ["character", "location"].includes(s.kind))))
-            throw bookletConflict("Roster has unregistered or wrong-kind subjects.");
+          if (
+            p.lifecycleState !== "draft" &&
+            content.kind === "page-spec" &&
+            content.panels.length > p.creativeConfigSnapshot.maxPanelsPerPage
+          )
+            throw bookletConflict(
+              "Reduce the panels on the page: it exceeds its purchased panel capacity.",
+            );
+          if (
+            p.lifecycleState !== "draft" &&
+            content.kind === "roster" &&
+            content.subjectIds.some(
+              (id) =>
+                !p.subjects.some(
+                  (s) =>
+                    s.id === id && ["character", "location"].includes(s.kind),
+                ),
+            )
+          )
+            throw bookletConflict(
+              "Register the roster subjects with the right kind: some are unregistered or wrong-kind.",
+            );
           if (content.kind === "book-layout" && p.lifecycleState !== "draft") {
             const config = p.creativeConfigSnapshot;
-            if (content.pages.length !== config.storyPages + Number(config.includeCover) ||
-              content.canvas.width !== config.canvas.width || content.canvas.height !== config.canvas.height ||
-              content.direction !== p.brief.language.direction || content.pages.some((page) =>
-                page.panels.length > config.maxPanelsPerPage || !p.subjects.some((s) =>
-                  s.id === page.id && s.kind === "page" && s.pageRole === page.role)))
-              throw bookletConflict("Layout differs from purchased pages, canvas, direction or panel capacity.");
+            if (
+              content.pages.length !==
+                config.storyPages + Number(config.includeCover) ||
+              content.canvas.width !== config.canvas.width ||
+              content.canvas.height !== config.canvas.height ||
+              content.direction !== p.brief.language.direction ||
+              content.pages.some(
+                (page) =>
+                  page.panels.length > config.maxPanelsPerPage ||
+                  !p.subjects.some(
+                    (s) =>
+                      s.id === page.id &&
+                      s.kind === "page" &&
+                      s.pageRole === page.role,
+                  ),
+              )
+            )
+              throw bookletConflict(
+                "Match the layout to the purchased pages, canvas, direction and panel capacity: it differs.",
+              );
           }
           if (
             new Set(value.sources.map((s) => s.artifactId)).size !==
@@ -2066,16 +2882,26 @@ export function bookletRepositoryV2(
             new Set(value.assets.map((a) => a.assetId)).size !==
               value.assets.length
           )
-            throw bookletConflict("Duplicate source or asset identity.");
+            throw bookletConflict(
+              "Remove the duplicate source or asset identity: one is listed twice.",
+            );
           for (const source of sources) {
-            const row = await readImmutable<RevisionV2>(db, "bookletRevisions", actor.uid, source.revisionId, session);
+            const row = await readImmutable<RevisionV2>(
+              db,
+              "bookletRevisions",
+              actor.uid,
+              source.revisionId,
+              session,
+            );
             if (
               !row ||
               row.productionId !== p._id ||
               row.artifactId !== source.artifactId ||
               row.contentHash !== source.contentHash
             )
-              throw bookletConflict("Source identity or hash mismatch.");
+              throw bookletConflict(
+                "Cite the source's exact identity and hash: they differ.",
+              );
           }
           for (const asset of value.assets) {
             const row = await db
@@ -2087,15 +2913,26 @@ export function bookletRepositoryV2(
                   sha256: asset.sha256,
                   state: "ready",
                   originalAssetId: null,
-                  ...(preservedRevision ? { attachments: preservedRevision._id } : { productionId: p._id }),
+                  ...(preservedRevision
+                    ? { attachments: preservedRevision._id }
+                    : { productionId: p._id }),
                 },
                 { session },
               );
             if (!row)
-              throw bookletConflict("Original asset identity mismatch.");
-            if (reused && content.kind === "page-image" && (row.width !== p.creativeConfigSnapshot.canvas.width ||
-              row.height !== p.creativeConfigSnapshot.canvas.height || row.mime !== p.creativeConfigSnapshot.canvas.mime))
-              throw bookletConflict("Reused page original differs from the purchased canvas or format.");
+              throw bookletConflict(
+                "Cite the original asset's exact identity: it differs.",
+              );
+            if (
+              reused &&
+              content.kind === "page-image" &&
+              (row.width !== p.creativeConfigSnapshot.canvas.width ||
+                row.height !== p.creativeConfigSnapshot.canvas.height ||
+                row.mime !== p.creativeConfigSnapshot.canvas.mime)
+            )
+              throw bookletConflict(
+                "Use a page original with the purchased canvas and format: the reused one differs.",
+              );
           }
           if (
             value.content.kind === "reference" ||
@@ -2109,7 +2946,9 @@ export function bookletRepositoryV2(
                   a.sha256 === original.sha256,
               )
             )
-              throw bookletConflict("Content original is not attached.");
+              throw bookletConflict(
+                "Add the original to the content: it is not attached.",
+              );
           }
           if (
             (value.content.kind === "description" &&
@@ -2117,7 +2956,9 @@ export function bookletRepositoryV2(
             (value.content.kind === "page-spec" &&
               value.content.pageId !== subject.id)
           )
-            throw bookletConflict("Content subject identity mismatch.");
+            throw bookletConflict(
+              "Match the content's subject identity to its artifact: it differs.",
+            );
           const prior = await revisions
             .find(
               {
@@ -2143,19 +2984,27 @@ export function bookletRepositoryV2(
             sources,
             assets: value.assets,
             provenance: value.provenance,
-            ...(value.revalidatedFrom ? { revalidatedFrom: value.revalidatedFrom } : {}),
+            ...(value.revalidatedFrom
+              ? { revalidatedFrom: value.revalidatedFrom }
+              : {}),
             contentHash: fingerprint(content),
             createdAt: now(),
           });
           if (BSON.calculateObjectSize(row) > 4 * 1024 * 1024)
-            throw bookletConflict("Revision exceeds its storage limit.");
+            throw bookletConflict(
+              "Reduce the revision content: it exceeds its storage limit.",
+            );
           await revisions.insertOne(row, { session });
           rememberImmutable(db, "bookletRevisions", row);
           for (const asset of value.assets)
             await db
               .collection<BookletAsset>("bookletAssets")
               .updateOne(
-                { _id: asset.assetId, ownerId: actor.uid, sha256: asset.sha256 },
+                {
+                  _id: asset.assetId,
+                  ownerId: actor.uid,
+                  sha256: asset.sha256,
+                },
                 { $addToSet: { attachments: row._id } },
                 { session },
               );
@@ -2166,7 +3015,9 @@ export function bookletRepositoryV2(
     },
     refreshFence(productionId: string, input: Mutation) {
       if (!options.atomicMutations)
-        throw bookletConflict("Fence refresh requires atomic gateway writes.");
+        throw bookletConflict(
+          "Pause: a fence refresh requires atomic gateway writes.",
+        );
       const value = mutationInput.parse(input);
       return mutate(
         productionId,
@@ -2207,14 +3058,18 @@ export function bookletRepositoryV2(
         const prior = await receipts.findOne({ _id: identity }, { session });
         if (prior) {
           if (prior.inputHash !== inputHash)
-            throw bookletConflict("Changed idempotency payload.");
+            throw bookletConflict(
+              "Use a new mutationKey for changed content: this key was used with a different payload.",
+            );
           return prior.result;
         }
         // A completed Manager still checkpoints and releases its short lease.
         // Every creative mutation keeps the normal closed-state guard.
         mutable(p, value.expectedVersion, true);
         if (p.mutationLease && p.mutationLease.expiresAt > now())
-          throw bookletConflict("Production already leased.");
+          throw bookletConflict(
+            "Wait for the current holder: the production is already leased.",
+          );
         p.fenceCounter++;
         p.mutationLease = {
           holderId: value.holderId,
@@ -2251,7 +3106,9 @@ export function bookletRepositoryV2(
         .parse(input);
       return mutate(productionId, value, "checkpoint", value, (p) => {
         if (p.checkpointVersion !== value.expectedCheckpointVersion)
-          throw bookletConflict("Checkpoint changed.");
+          throw bookletConflict(
+            "Read the context again and retry: the checkpoint changed.",
+          );
         p.checkpoint = value.state;
         p.checkpointVersion++;
       });
@@ -2259,28 +3116,54 @@ export function bookletRepositoryV2(
     /** Inside an exchange only: save its checkpoint and advance the fence once (#64). */
     closeExchange(
       productionId: string,
-      input: { fence: number; expectedCheckpointVersion: number; state: unknown; discarded?: number },
+      input: {
+        fence: number;
+        expectedCheckpointVersion: number;
+        state: unknown;
+        discarded?: number;
+      },
     ) {
-      if (!exchangeSession(db)) throw new Error("closeExchange runs inside a booklet exchange.");
-      const value = z.strictObject({
-        fence: z.number().int().nonnegative().safe(),
-        expectedCheckpointVersion: z.number().int().nonnegative().safe(),
-        state: z.json(),
-        // D15: pictures this exchange discarded, counted in the same write as its checkpoint.
-        discarded: z.number().int().min(1).max(2).optional(),
-      }).parse(input);
-      return mutate(productionId, { key: "exchange", holderId: "exchange", fence: value.fence, expectedVersion: 0 },
-        "checkpoint", value, (p) => {
-          if (p.fenceCounter !== value.fence || (p.mutationLease && p.mutationLease.expiresAt > now()))
-            throw bookletConflict("Mutation fence changed or production is leased.");
+      if (!exchangeSession(db))
+        throw new Error("closeExchange runs inside a booklet exchange.");
+      const value = z
+        .strictObject({
+          fence: z.number().int().nonnegative().safe(),
+          expectedCheckpointVersion: z.number().int().nonnegative().safe(),
+          state: z.json(),
+          // D15: pictures this exchange discarded, counted in the same write as its checkpoint.
+          discarded: z.number().int().min(1).max(2).optional(),
+        })
+        .parse(input);
+      return mutate(
+        productionId,
+        {
+          key: "exchange",
+          holderId: "exchange",
+          fence: value.fence,
+          expectedVersion: 0,
+        },
+        "checkpoint",
+        value,
+        (p) => {
+          if (
+            p.fenceCounter !== value.fence ||
+            (p.mutationLease && p.mutationLease.expiresAt > now())
+          )
+            throw bookletConflict(
+              "Read the context again for a fresh fence: the fence changed or the production is leased.",
+            );
           if (p.checkpointVersion !== value.expectedCheckpointVersion)
-            throw bookletConflict("Checkpoint changed.");
+            throw bookletConflict(
+              "Read the context again and retry: the checkpoint changed.",
+            );
           p.checkpoint = value.state;
-          if (value.discarded) p.discardedImages = (p.discardedImages ?? 0) + value.discarded;
+          if (value.discarded)
+            p.discardedImages = (p.discardedImages ?? 0) + value.discarded;
           p.checkpointVersion++;
           p.fenceCounter++;
           p.mutationLease = null;
-        });
+        },
+      );
     },
     releaseLease(productionId: string, input: Mutation) {
       const value = mutationInput.parse(input);

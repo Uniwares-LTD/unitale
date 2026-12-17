@@ -534,7 +534,7 @@ test("booklet lifecycle and original media use real transaction paths", async (t
           .updateMany({ chargeId: origin }, { $set: { revoked: true } });
         await assert.rejects(
           f.append("story", content),
-          /revision allocation is required/,
+          /Add a revision allocation/,
         );
         await f.db
           .collection("consumptionAllocations")
@@ -561,7 +561,7 @@ test("booklet lifecycle and original media use real transaction paths", async (t
         );
         await assert.rejects(
           f.append("story", content),
-          /revision allocation is required/,
+          /Add a revision allocation/,
         );
         await f.append("style", {
           ...f.style.revision.content,
@@ -1101,7 +1101,7 @@ test("booklet lifecycle and original media use real transaction paths", async (t
             ...g.input,
             operationId: "changed",
           }),
-          /idempotency/,
+          /this key was used with a different payload/,
         );
         assert.ok((await f.repo.getProduction("production")).stageLocks.story);
         await assert.rejects(

@@ -1019,7 +1019,7 @@ test("booklet exchange", async (t) => {
             },
           });
           assert.equal(capped.refusal?.action, "service", brief(capped));
-          assert.match(capped.refusal!.reason, /ceiling reached/);
+          assert.match(capped.refusal!.reason, /ceiling is reached/);
           assert.equal(
             await db
               .collection("bookletWork")
@@ -1733,7 +1733,7 @@ test("booklet exchange", async (t) => {
         );
         assert.match(
           accepted.refusal.reason,
-          /context\.acceptanceReview must show a complete pass/,
+          /context\.acceptanceReview shows no complete pass/,
         );
         assert.notEqual(
           (await production()).subjects[0].artifacts[0].acceptedRevisionId,
@@ -3032,7 +3032,7 @@ test("booklet exchange", async (t) => {
           assert.equal(forced.isError, true, JSON.stringify(forced));
           assert.match(
             JSON.stringify(forced.content),
-            /Both image checks must pass/,
+            /[Bb]oth image checks must pass/,
           );
           const mixedOutput = (await production()).subjects
             .find((s: any) => s.id === "mixed-sample")
@@ -3082,7 +3082,7 @@ test("booklet exchange", async (t) => {
           assert.equal(sent.refusal?.action, "service", brief(sent));
           assert.match(
             sent.refusal.reason,
-            /Only the app asks for the request check of a picture/,
+            /only the app asks for a picture's request check/,
           );
           const outside = await call("booklet_begin_work_v2", {
             action: "register",
@@ -3096,7 +3096,7 @@ test("booklet exchange", async (t) => {
           assert.equal(outside.isError, true, JSON.stringify(outside));
           assert.match(
             JSON.stringify(outside.content),
-            /Only the app asks for the request check of a picture/,
+            /only the app asks for a picture's request check/,
           );
           assert.equal(
             await db
@@ -3717,14 +3717,20 @@ test("booklet exchange", async (t) => {
     await t.test(
       "a refused registration repeated unchanged pauses, as revision 29 does; service names a specialist",
       async () => {
-        const bad = { ...write("call-unregistered", true), registration: {} };
+        // A subject with nothing to write: the app finds no target to register (P1a).
+        const unwritten = write("call-unregistered", true);
+        const bad = {
+          ...unwritten,
+          items: [{ ...unwritten.items[0], targetId: "no-such-subject" }],
+          registration: {},
+        };
         const first = await exchange({
           fence: await fenceNow(),
           decision: { reason: "Write.", actions: [bad] },
         });
         assert.equal(first.refusal?.action, "service", brief(first));
-        assert.match(first.refusal.reason, /registration\.targets/);
-        // The guard rejects it before rewriting, so it is recorded under the service.
+        assert.match(first.refusal.reason, /no target \(book manuscript\)/);
+        // Refused before it is registered, so it is recorded under the service.
         assert.equal(
           (await production()).checkpoint.refusals.at(-1).action,
           "manuscript",
@@ -3763,7 +3769,7 @@ test("booklet exchange", async (t) => {
           },
         });
         assert.equal(wrong.refusal?.action, "service", brief(wrong));
-        assert.match(wrong.refusal.reason, /service must name a specialist/);
+        assert.match(wrong.refusal.reason, /Name a specialist in service/);
         assert.equal(
           await db
             .collection("bookletWork")
@@ -4459,7 +4465,7 @@ test("booklet exchange", async (t) => {
         assert.equal(unreadable.refusal?.action, "decision", brief(unreadable));
         assert.match(
           unreadable.refusal.reason,
-          /actions_json must be a JSON list/,
+          /Send actions_json as a JSON list/,
         );
         assert.equal(unreadable.next, "decide-strong");
         assert.equal(unreadable.fence, indexed.fence + 1);
@@ -4484,7 +4490,7 @@ test("booklet exchange", async (t) => {
           );
           assert.match(
             unanswered.refusal.reason,
-            /No answer to the question is recorded/,
+            /no answer to it is recorded/,
           );
           assert.deepEqual(
             unanswered.outcomes.map((o: any) => o.status),

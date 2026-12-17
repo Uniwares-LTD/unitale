@@ -29,8 +29,16 @@ type OrderDocument = Awaited<
 
 export const bookletConflict = (message: string) =>
   new AppError("BOOKLET_CONFLICT", message, 409);
-export const bookletMissing = () =>
-  new AppError("BOOKLET_NOT_FOUND", "Booklet record not found.", 404);
+/** A missing record. Named, the message says which one and what to use instead, so the
+ * booklet Manager can correct the request (one-package P1a). */
+export const bookletMissing = (record?: string, id?: unknown) =>
+  new AppError(
+    "BOOKLET_NOT_FOUND",
+    record
+      ? `Use an existing ${record}: ${JSON.stringify(String(id)).slice(0, 80)} is not in this booklet.`
+      : "Booklet record not found.",
+    404,
+  );
 export function bookletContext(
   db: Db,
   actor: CreditActor,
@@ -105,7 +113,7 @@ export function bookletContext(
         { _id: revisionId, ownerId: actor.uid, productionId: p._id },
         { session },
       );
-    if (!row) throw bookletMissing();
+    if (!row) throw bookletMissing("revision", revisionId);
     return revisionDocumentSchema.parse(row);
   }
   function artifact(p: ProductionDocument, artifactId: string) {
@@ -113,7 +121,7 @@ export function bookletContext(
       const artifact = subject.artifacts.find((a) => a.id === artifactId);
       if (artifact) return { subject, artifact };
     }
-    throw bookletMissing();
+    throw bookletMissing("artifact", artifactId);
   }
   async function entitled(
     p: Pick<ProductionDocument, "_id" | "orderId" | "lifecycleState">,
@@ -141,7 +149,9 @@ export function bookletContext(
       (order.value.expiresAt && new Date(order.value.expiresAt) <= now()) ||
       p.lifecycleState === "closed"
     )
-      throw bookletConflict("Production entitlement is unavailable.");
+      throw bookletConflict(
+        "Pause: the production entitlement is unavailable.",
+      );
     consumptionOrderSchema.parse(order.value);
     return order;
   }
@@ -157,7 +167,9 @@ export function bookletContext(
       p.mutationLease.fence !== value.fence ||
       p.mutationLease.expiresAt <= now()
     )
-      throw bookletConflict("Production changed or mutation lease expired.");
+      throw bookletConflict(
+        "Read the context again and retry: the production changed or the mutation lease expired.",
+      );
   }
   async function save(
     p: ProductionDocument | ProductionV2,
@@ -190,7 +202,9 @@ export function bookletContext(
         )
       ).modifiedCount
     )
-      throw bookletConflict("Production changed.");
+      throw bookletConflict(
+        "Read the context again and retry: the production changed.",
+      );
   }
   async function write<T>(
     p: ProductionDocument,
@@ -212,7 +226,9 @@ export function bookletContext(
     const prior = await rows.findOne({ _id: identity }, { session });
     if (prior) {
       if (prior.inputHash !== inputHash)
-        throw bookletConflict("Changed idempotency payload.");
+        throw bookletConflict(
+          "Use a new mutationKey for changed content: this key was used with a different payload.",
+        );
       return prior.result;
     }
     const result = await effect();
