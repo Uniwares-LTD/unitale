@@ -45,6 +45,7 @@ import {
   type AcceptanceV2,
   humanRequestInputV2Schema,
   humanRequestV2Schema,
+  onlyAskedForInput,
 } from "./documents-v2";
 import { bookletMedia, type BookletAsset } from "./media";
 import type { AiJob } from "../ai/jobs";
@@ -328,29 +329,6 @@ export function bookletRepositoryV2(
         return charge._id;
     throw bookletConflict(
       "Pause: the correction funding identity is unavailable.",
-    );
-  }
-  /** A result whose every item asked for input and proposed nothing: nothing was made,
-   * so the next request for its target is a first attempt, not a correction (#64, P7
-   * real journey 1: a concept sent without its brief answered needs_input). */
-  function onlyAskedForInput(result: unknown) {
-    const items =
-      result !== null && typeof result === "object" && "items" in result
-        ? (result as { items?: unknown }).items
-        : undefined;
-    return (
-      Array.isArray(items) &&
-      items.length > 0 &&
-      items.every(
-        (item) =>
-          item !== null &&
-          typeof item === "object" &&
-          (item as { status?: unknown }).status === "needs_input" &&
-          !(
-            Array.isArray((item as { proposals?: unknown }).proposals) &&
-            (item as { proposals: unknown[] }).proposals.length > 0
-          ),
-      )
     );
   }
   async function correctionHistory(

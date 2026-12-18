@@ -322,3 +322,27 @@ export const humanRequestV2Schema = z.strictObject({
   presentationHash: z.string().regex(/^[a-f0-9]{64}$/),
   formContent: z.string().max(100000 - "\n{{#$output.response#}}".length),
 });
+
+/** A result whose every item asked for input and proposed nothing: nothing was made,
+ * so the next request for its target is a first attempt, not a correction (#64, P7
+ * real journey 1: a concept sent without its brief answered needs_input). */
+export function onlyAskedForInput(result: unknown) {
+  const items =
+    result !== null && typeof result === "object" && "items" in result
+      ? (result as { items?: unknown }).items
+      : undefined;
+  return (
+    Array.isArray(items) &&
+    items.length > 0 &&
+    items.every(
+      (item) =>
+        item !== null &&
+        typeof item === "object" &&
+        (item as { status?: unknown }).status === "needs_input" &&
+        !(
+          Array.isArray((item as { proposals?: unknown }).proposals) &&
+          (item as { proposals: unknown[] }).proposals.length > 0
+        ),
+    )
+  );
+}

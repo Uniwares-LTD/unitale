@@ -136,7 +136,10 @@ export async function reconcileBookletWorkV2(
   const known =
     before.status === "registered" ||
     before.status === "failed" ||
-    (before.resultPayload !== undefined && before.status === "succeeded");
+    // A partial result is retained as well: reading the provider again changes nothing
+    // and cost about 2.5 s a call (#64, P7 real journey 1).
+    (before.resultPayload !== undefined &&
+      (before.status === "succeeded" || before.status === "partial"));
   if (known && !readback.executionLocator) return summary(before);
   const jobs = db.collection<AiJob>("aiJobs");
   const parent = await jobs.findOne({

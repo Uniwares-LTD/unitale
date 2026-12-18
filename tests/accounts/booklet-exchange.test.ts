@@ -1479,6 +1479,48 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
+      "a final result that only asked for input saves nothing and goes to the Manager",
+      async () => {
+        // #64, P7 real journey 1: the chain's save of a needs_input result was refused,
+        // and the Manager read that refusal as its own mistake.
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", service: "manuscript" });
+        const before = (await production()).subjects[0].artifacts[0];
+        const sent = await exchange({
+          fence: await fenceNow(),
+          decision: { reason: "Write.", actions: [write("call-ask", true)] },
+        });
+        assert.equal(sent.next, "child:manuscript", brief(sent));
+        await observe(
+          "child-manuscript",
+          "manuscript-execution",
+          pack("manuscript", sent.request, {
+            items: [
+              {
+                itemId: "item-1",
+                status: "needs_input",
+                proposals: [],
+                limitations: ["The child's age is not known."],
+              },
+            ],
+          }),
+        );
+        const back = await exchange({
+          fence: sent.fence,
+          childResult: { callId: "call-ask" },
+        });
+        assert.equal(back.next, "decide", brief(back));
+        assert.deepEqual(
+          back.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["childResult:ok"],
+        );
+        assert.equal(back.refusal ?? null, null, brief(back));
+        const after = (await production()).subjects[0].artifacts[0];
+        assert.equal(after.currentRevisionId, before.currentRevisionId);
+      },
+    );
+    await t.test(
       "a result still missing is read back from the provider, then the Manager decides",
       async () => {
         const saved = { ...exchangeResultWait };

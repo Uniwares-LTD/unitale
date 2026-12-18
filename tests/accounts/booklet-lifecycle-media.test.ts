@@ -1396,18 +1396,34 @@ test("booklet lifecycle and original media use real transaction paths", async (t
                     objects.delete(ref.key);
                   },
                 };
+          // Retaining writes the bytes once and reads none back (#64, P7 real journey 1).
+          const findBeforeRetain = Collection.prototype.find;
+          const retainSpy = t.mock.method(
+            Collection.prototype,
+            "find",
+            function (
+              this: Collection,
+              ...args: Parameters<Collection["find"]>
+            ) {
+              if (this.collectionName === "bookletAssetBytes") reads++;
+              return findBeforeRetain.apply(this, args);
+            },
+          );
           const asset = await bookletMedia(f.db, actor, {
             store,
-          }).retainOriginal(
-            "production",
-            {
-              operationId: "image-op",
-              outputKey: "original",
-              mime: "image/png",
-              sha256: sha(bytes),
-            },
-            bytes,
-          );
+          })
+            .retainOriginal(
+              "production",
+              {
+                operationId: "image-op",
+                outputKey: "original",
+                mime: "image/png",
+                sha256: sha(bytes),
+              },
+              bytes,
+            )
+            .finally(() => retainSpy.mock.restore());
+          assert.equal(reads, 0, backend + ": retaining read bytes back");
           reads = 0;
           const originalFind = Collection.prototype.find;
           const spy = t.mock.method(
