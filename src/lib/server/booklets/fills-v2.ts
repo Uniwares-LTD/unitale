@@ -92,6 +92,49 @@ const isObj = (v: unknown): v is Obj =>
 const quote = (v: unknown) => JSON.stringify(String(v)).slice(0, 80);
 const short = (v: unknown) => quote(v).slice(1, -1);
 
+/** The creator's answers to the latest questions, each with its question's prompt: only
+ * question parts, so an approval or a style choice adds nothing; [] when unanswered. */
+function creatorAnswers(
+  asked: unknown,
+): { question: string; answer: string }[] {
+  if (!isObj(asked)) return [];
+  let reply: unknown = asked.response;
+  if (typeof reply === "string")
+    try {
+      reply = JSON.parse(reply);
+    } catch {
+      return [];
+    }
+  if (!isObj(reply)) return [];
+  const words = (r: unknown) =>
+    isObj(r)
+      ? [
+          ...(Array.isArray(r.choices) ? r.choices.map(String) : []),
+          ...(typeof r.text === "string" && r.text.trim() ? [r.text] : []),
+        ]
+          .join("; ")
+          .slice(0, 2000)
+      : "";
+  const questions = (
+    Array.isArray(asked.questions) ? asked.questions : [asked.part]
+  ).filter(
+    (part): part is Obj =>
+      isObj(part) &&
+      part.type === "question" &&
+      typeof part.prompt === "string",
+  );
+  const replies =
+    reply.kind === "answers" && Array.isArray(reply.items)
+      ? reply.items.map((item) => (isObj(item) ? item.reply : null))
+      : [reply];
+  return questions
+    .map((part, i) => ({
+      question: part.prompt as string,
+      answer: words(replies[i]),
+    }))
+    .filter((pair) => pair.answer);
+}
+
 /** The subjects and artifacts of the production, by ID. */
 function indexOf(production: Obj) {
   const subjects = new Map<string, Obj>();
@@ -550,6 +593,32 @@ class Filler {
           typeof args.constraints[name] === "number"
             ? Math.min(args.constraints[name], value)
             : value;
+    // The creative specialists develop the book from its brief, so the app sends it:
+    // the model never copies it (#64, P7 real journey 1: a concept with no brief came
+    // back needs_input). The creator's answers to the latest questions travel with it, so
+    // an answer, delegation included, reaches the work that follows.
+    const brief = this.store.production.brief;
+    if (
+      ["story-planner", "manuscript", "art-director"].includes(service) &&
+      isObj(brief)
+    ) {
+      args.constraints.brief = Object.fromEntries(
+        [
+          "idea",
+          "audience",
+          "language",
+          "characters",
+          "locations",
+          "visualPreferences",
+        ]
+          .filter((name) => brief[name] !== undefined)
+          .map((name) => [name, brief[name]]),
+      );
+      const answers = creatorAnswers(
+        this.store.production.checkpoint?.humanInteraction,
+      );
+      if (answers.length) args.constraints.creatorAnswers = answers;
+    }
     const cited: unknown[] = Array.isArray(args.sources)
       ? [...args.sources]
       : [];

@@ -4284,6 +4284,36 @@ test("booklet repositories preserve embedded identities and transactional bounda
           ),
           /Add correction metadata/,
         );
+        // A result that only asked for input made nothing, so the changed request is a first
+        // attempt (#64, P7 real journey 1).
+        const asked = {
+          items: [{ itemId: "item", status: "needs_input", proposals: [] }],
+        };
+        const kept = (await f.db
+          .collection("bookletWork")
+          .findOne({ callId: initial.callId }))!.resultPayload;
+        await f.db
+          .collection("bookletWork")
+          .updateOne(
+            { callId: initial.callId },
+            { $set: { resultPayload: asked } },
+          );
+        await f.write((m) =>
+          f.v2.dispatchWork("production-v2", {
+            ...m,
+            callId: disguised.callId,
+            requestHash: disguised.requestHash,
+          }),
+        );
+        await outcome(disguised.callId, "succeeded");
+        await f.db
+          .collection("bookletWork")
+          .updateOne(
+            { callId: initial.callId },
+            kept === undefined
+              ? { $unset: { resultPayload: "" } }
+              : { $set: { resultPayload: kept } },
+          );
         const separateTask = {
           ...initial,
           callId: "reconcile-cast",
