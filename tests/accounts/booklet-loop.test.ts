@@ -725,10 +725,19 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
     await named(
       "a text step whose review passes: 1 decision, 3 exchanges, 15 nodes (with children)",
       async () => {
+        const idea = (await production()).brief.idea;
         const run = await journey({
           decisions: [writeFinal("loop-story"), pause],
           children: {
-            manuscript: (request) => story(request, "Once upon a time."),
+            manuscript: (request) => {
+              // The app sends the brief and the creator's latest answer; the model copies neither.
+              const { constraints } = JSON.parse(request);
+              assert.equal(constraints.brief.idea, idea);
+              assert.deepEqual(constraints.creatorAnswers, [
+                { question: "How old is she?", answer: "Six" },
+              ]);
+              return story(request, "Once upon a time.");
+            },
             "quality-reviewer": (request) => verdict(request, "pass"),
           },
         });
