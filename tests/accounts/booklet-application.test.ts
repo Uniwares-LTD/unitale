@@ -2457,9 +2457,28 @@ test("booklet application facade", async (t) => {
             .pendingLateReply,
           null,
         );
+        // A Continue answers a pause: the pause and its reason leave the checkpoint,
+        // the rest stays (#64, P7 real journey 2).
+        await db.collection("bookletProductions").updateOne(
+          { _id: productionId as never },
+          {
+            $set: {
+              checkpoint: {
+                lastAction: "begin_work",
+                lastResult: { callId: "fix-1", status: "registered" },
+                pending: { action: "pause", reason: "Blocked then." },
+              },
+            },
+          },
+        );
         // The next continuation without a late reply removes it.
         await lifecycle.continue(productionId, randomUUID());
         assert.equal("pendingLateReply" in (await raw())!, false);
+        assert.deepEqual((await raw())!.checkpoint, {
+          lastAction: "begin_work",
+          lastResult: { callId: "fix-1", status: "registered" },
+          pending: null,
+        });
       },
     );
 
