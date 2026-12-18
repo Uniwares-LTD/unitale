@@ -661,6 +661,114 @@ workflow:
           selected: false
           isInLoop: true
           loop_id: actions
+      - id: bind
+        type: custom
+        position:
+          x: 990
+          y: 80
+        parentId: actions
+        extent: parent
+        data:
+          type: code
+          title: bind
+          desc: "Names each attached original by its Dify file, in order, as the children check (revision 29's bind-originals)."
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          code_language: python3
+          code: |
+            import json
+            def main(request, files=None):
+                r = json.loads(request)
+                files = files or []
+                refs = r.get("references", [])
+                if len(files) != len(refs):
+                    raise ValueError("Missing or additional original image")
+                for i, ref in enumerate(refs):
+                    f = files[i] if isinstance(files[i], dict) else {}
+                    native = f.get("related_id") or f.get("id")
+                    if not native:
+                        raise ValueError("Native original handle missing")
+                    ref["nativeFileId"] = native
+                return {"request": json.dumps(r, ensure_ascii=False, separators=(",", ":"))}
+          variables:
+            - variable: request
+              value_selector:
+                - exchange
+                - request
+            - variable: files
+              value_selector:
+                - exchange
+                - files
+          outputs:
+            request:
+              type: string
+              children: null
+      - id: route-child
+        type: custom
+        position:
+          x: 1300
+          y: 80
+        parentId: actions
+        extent: parent
+        data:
+          type: if-else
+          title: route-child
+          cases:
+            - case_id: child-story-planner
+              logical_operator: and
+              conditions:
+                - id: child:story-planner
+                  variable_selector:
+                    - exchange
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:story-planner
+            - case_id: child-manuscript
+              logical_operator: and
+              conditions:
+                - id: child:manuscript
+                  variable_selector:
+                    - exchange
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:manuscript
+            - case_id: child-art-director
+              logical_operator: and
+              conditions:
+                - id: child:art-director
+                  variable_selector:
+                    - exchange
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:art-director
+            - case_id: child-page-composer
+              logical_operator: and
+              conditions:
+                - id: child:page-composer
+                  variable_selector:
+                    - exchange
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:page-composer
+            - case_id: child-image-executor
+              logical_operator: and
+              conditions:
+                - id: child:image-executor
+                  variable_selector:
+                    - exchange
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:image-executor
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
       - id: child-story-planner
         type: custom
         position:
@@ -684,7 +792,7 @@ workflow:
             request:
               type: variable
               value:
-                - exchange
+                - bind
                 - request
             references:
               type: variable
@@ -721,7 +829,7 @@ workflow:
             request:
               type: variable
               value:
-                - exchange
+                - bind
                 - request
             references:
               type: variable
@@ -758,7 +866,7 @@ workflow:
             request:
               type: variable
               value:
-                - exchange
+                - bind
                 - request
             references:
               type: variable
@@ -795,7 +903,7 @@ workflow:
             request:
               type: variable
               value:
-                - exchange
+                - bind
                 - request
             references:
               type: variable
@@ -832,7 +940,7 @@ workflow:
             request:
               type: variable
               value:
-                - exchange
+                - bind
                 - request
             references:
               type: variable
@@ -869,7 +977,7 @@ workflow:
             request:
               type: variable
               value:
-                - exchange
+                - bind
                 - request
             references:
               type: variable
@@ -1230,9 +1338,21 @@ workflow:
         target: uncertain
         sourceHandle: fail-branch
         targetHandle: target
-      - id: route-child-story-planner-child-story-planner
+      - id: bind-source-route-child
+        type: custom
+        source: bind
+        target: route-child
+        sourceHandle: source
+        targetHandle: target
+      - id: route-child-story-planner-bind
         type: custom
         source: route
+        target: bind
+        sourceHandle: child-story-planner
+        targetHandle: target
+      - id: route-child-child-story-planner-child-story-planner
+        type: custom
+        source: route-child
         target: child-story-planner
         sourceHandle: child-story-planner
         targetHandle: target
@@ -1248,9 +1368,15 @@ workflow:
         target: specialist-failed
         sourceHandle: fail-branch
         targetHandle: target
-      - id: route-child-manuscript-child-manuscript
+      - id: route-child-manuscript-bind
         type: custom
         source: route
+        target: bind
+        sourceHandle: child-manuscript
+        targetHandle: target
+      - id: route-child-child-manuscript-child-manuscript
+        type: custom
+        source: route-child
         target: child-manuscript
         sourceHandle: child-manuscript
         targetHandle: target
@@ -1266,9 +1392,15 @@ workflow:
         target: specialist-failed
         sourceHandle: fail-branch
         targetHandle: target
-      - id: route-child-art-director-child-art-director
+      - id: route-child-art-director-bind
         type: custom
         source: route
+        target: bind
+        sourceHandle: child-art-director
+        targetHandle: target
+      - id: route-child-child-art-director-child-art-director
+        type: custom
+        source: route-child
         target: child-art-director
         sourceHandle: child-art-director
         targetHandle: target
@@ -1284,9 +1416,15 @@ workflow:
         target: specialist-failed
         sourceHandle: fail-branch
         targetHandle: target
-      - id: route-child-page-composer-child-page-composer
+      - id: route-child-page-composer-bind
         type: custom
         source: route
+        target: bind
+        sourceHandle: child-page-composer
+        targetHandle: target
+      - id: route-child-child-page-composer-child-page-composer
+        type: custom
+        source: route-child
         target: child-page-composer
         sourceHandle: child-page-composer
         targetHandle: target
@@ -1302,9 +1440,15 @@ workflow:
         target: specialist-failed
         sourceHandle: fail-branch
         targetHandle: target
-      - id: route-child-image-executor-child-image-executor
+      - id: route-child-image-executor-bind
         type: custom
         source: route
+        target: bind
+        sourceHandle: child-image-executor
+        targetHandle: target
+      - id: route-child-child-image-executor-child-image-executor
+        type: custom
+        source: route-child
         target: child-image-executor
         sourceHandle: child-image-executor
         targetHandle: target
@@ -1320,11 +1464,17 @@ workflow:
         target: specialist-failed
         sourceHandle: fail-branch
         targetHandle: target
-      - id: route-child-quality-reviewer-child-quality-reviewer
+      - id: route-child-quality-reviewer-bind
         type: custom
         source: route
-        target: child-quality-reviewer
+        target: bind
         sourceHandle: child-quality-reviewer
+        targetHandle: target
+      - id: route-child-false-child-quality-reviewer
+        type: custom
+        source: route-child
+        target: child-quality-reviewer
+        sourceHandle: "false"
         targetHandle: target
       - id: child-quality-reviewer-source-store-child
         type: custom

@@ -538,7 +538,11 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
               token,
             );
             replies.push(result.structuredContent);
-            return { structured: result.structuredContent, files: [] };
+            // Dify turns each attached original into a file, in order.
+            const files = ((result.content ?? []) as { type: string }[])
+              .filter((part) => part.type === "image")
+              .map((_, i) => ({ id: "file-" + i, related_id: "file-" + i }));
+            return { structured: result.structuredContent, files };
           }
           const service = node.id.slice("child-".length);
           const respond = script.children?.[service];
@@ -723,7 +727,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
     );
 
     await named(
-      "a text step whose review passes: 1 decision, 3 exchanges, 15 nodes (with children)",
+      "a text step whose review passes: 1 decision, 3 exchanges, 19 nodes (bind and route-child on the child path) (with children)",
       async () => {
         const idea = (await production()).brief.idea;
         const run = await journey({
@@ -746,7 +750,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           after(run, "route"),
           (next) => next === "decide" || next === "decide-strong",
         );
-        assert.deepEqual(step, { decisions: 1, exchanges: 3, nodes: 15 });
+        assert.deepEqual(step, { decisions: 1, exchanges: 3, nodes: 19 });
         references.textPass = step;
         const artifact = (await production()).subjects[0].artifacts[0];
         assert.equal(artifact.acceptedRevisionId, artifact.currentRevisionId);
@@ -772,7 +776,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         const step = counts(run, after(run, "route"), (next) =>
           next.startsWith("decide"),
         );
-        assert.deepEqual(step, { decisions: 1, exchanges: 3, nodes: 15 });
+        assert.deepEqual(step, { decisions: 1, exchanges: 3, nodes: 19 });
         references.textFail = step;
       },
     );
@@ -1115,7 +1119,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           const step = counts(run, after(run, "route", 1), (next) =>
             next.startsWith("decide"),
           );
-          assert.deepEqual(step, { decisions: 1, exchanges: 2, nodes: 10 });
+          assert.deepEqual(step, { decisions: 1, exchanges: 2, nodes: 12 });
           references.imageFake = step;
           const output = (await production()).subjects
             .find((subject: any) => subject.id === "loop-sample")
@@ -1294,7 +1298,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           );
           assert.deepEqual(
             step,
-            { decisions: 1, exchanges: 4, nodes: 20 },
+            { decisions: 1, exchanges: 4, nodes: 26 },
             JSON.stringify([
               downloads,
               run.replies.map((r) => [
@@ -1397,12 +1401,8 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         ];
         const reviewerTraces: string[][] = [];
         const reviewer = async (request: string) => {
+          // The Manager's bind node named each original by its Dify file.
           const r = JSON.parse(request);
-          // Dify attaches the originals as files; the request names them.
-          r.references = r.references.map((ref: any, i: number) => ({
-            ...ref,
-            nativeFileId: "file-" + i,
-          }));
           const dispositions = verdicts.shift()!;
           const sim = simulator(
             reviewerGraph,
@@ -1579,8 +1579,8 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           assert.deepEqual(
             [discarded, replaced],
             [
-              { decisions: 1, exchanges: 4, nodes: 20 },
-              { decisions: 1, exchanges: 4, nodes: 20 },
+              { decisions: 1, exchanges: 4, nodes: 26 },
+              { decisions: 1, exchanges: 4, nodes: 26 },
             ],
             JSON.stringify(run.replies.map((r) => r.next)),
           );
