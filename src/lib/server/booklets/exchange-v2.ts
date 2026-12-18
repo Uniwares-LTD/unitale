@@ -1386,6 +1386,21 @@ export function bookletExchangeToolV2(deps: {
               fact,
               ...(c.work ?? []).filter((w: Obj) => w.callId !== fact.callId),
             ];
+            // The facts were read before this correction was registered: its chain's
+            // allowance is read now, or the guard finds none and pauses (#64, P7 real
+            // journey 2: a first correction paused as "exhausted").
+            if (row.correction && row.correctionRootId) {
+              const chain = await bookletRepositoryV2(
+                bound,
+                actor,
+              ).getCorrection(p._id, row.correctionRootId);
+              c.corrections = [
+                chain,
+                ...((c.corrections as Obj[] | undefined) ?? []).filter(
+                  (x) => x.rootId !== chain.rootId,
+                ),
+              ];
+            }
           }
           c.checkpoint = state;
           const decision = carriedDecision(JSON.stringify(child), c, {
