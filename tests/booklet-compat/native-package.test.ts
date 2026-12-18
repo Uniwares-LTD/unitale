@@ -42,9 +42,15 @@ const python =
 // Revision 29's code nodes run from the frozen fixture; 0.4.0 removes them (#64).
 const managerRev29 = parse(readFileSync(managerRev29Path, "utf8"));
 function code(role: string, id: string) {
+  // Revision 29's Manager code nodes run from the frozen fixture; the current
+  // Manager's own code nodes (bind) from the package.
+  const find = (app: any) =>
+    app.workflow.graph.nodes.find((n: any) => n.id === id);
   return (
-    role === "manager" ? managerRev29 : apps[role]
-  ).workflow.graph.nodes.find((n: any) => n.id === id).data.code as string;
+    role === "manager"
+      ? (find(managerRev29) ?? find(apps.manager))
+      : find(apps[role])
+  ).data.code as string;
 }
 function run(role: string, id: string, args: Record<string, unknown>) {
   return runPython(role, id, args);
@@ -3466,12 +3472,13 @@ test("package 0.5.0's loop: one exchange per iteration, a branch per next, and a
       ["reason", "string", ""],
     ],
   );
-  // No code node remains: the app words the outcome (item 7), the loop keeps the last reply's.
+  // The only code node binds a child's originals to Dify's files, which the app cannot
+  // name; the app words the outcome (item 7), the loop keeps the last reply's.
   assert.deepEqual(
     graph.nodes
       .filter((n: any) => n.data.type === "code")
       .map((n: any) => n.id),
-    [],
+    ["bind"],
   );
   assert.deepEqual(to("actions"), ["end"]);
   assert.deepEqual(
@@ -3526,13 +3533,57 @@ test("package 0.5.0's loop: one exchange per iteration, a branch per next, and a
   assert.deepEqual(nexts.map(branch), [
     ["decide"],
     ["decide-strong"],
-    ...nexts.slice(2, 8).map((n) => ["child-" + n.slice(6)]),
+    ...nexts.slice(2, 8).map(() => ["bind"]),
     ["human"],
     ["retry-wait"],
     ["stop"],
     ["stop"],
   ]);
   assert.deepEqual(to("route", "false"), ["uncertain"]);
+  // A child's originals are named by their Dify files, in order, before it runs: the
+  // children check each reference's nativeFileId (#64, P7 real journey 2).
+  assert.deepEqual(
+    node("bind").variables.map((v: any) => [v.variable, v.value_selector]),
+    [
+      ["request", ["exchange", "request"]],
+      ["files", ["exchange", "files"]],
+    ],
+  );
+  // A missing file is an integrity fault the model cannot cause: it ends the Run.
+  assert.equal(node("bind").error_strategy, undefined);
+  assert.deepEqual(to("bind"), ["route-child"]);
+  // Only child nexts reach route-child: the last child is its else branch.
+  assert.deepEqual(
+    node("route-child").cases.map((c: any) =>
+      c.conditions.map((x: any) => [x.variable_selector.join("."), x.value]),
+    ),
+    nexts.slice(2, 7).map((next) => [["exchange.next", next]]),
+  );
+  assert.deepEqual(to("route-child", "false"), ["child-quality-reviewer"]);
+  for (const next of nexts.slice(2, 7))
+    assert.deepEqual(
+      to(
+        "route-child",
+        node("route-child").cases.find(
+          (c: any) => c.conditions[0].value === next,
+        ).case_id,
+      ),
+      ["child-" + next.slice(6)],
+    );
+  const bound = (request: object, files: object[]) =>
+    JSON.parse(
+      run("manager", "bind", { request: JSON.stringify(request), files })
+        .request,
+    );
+  assert.deepEqual(
+    bound({ references: [{ assetId: "a" }, { assetId: "b" }] }, [
+      { related_id: "file-a" },
+      { id: "file-b" },
+    ]).references.map((ref: any) => ref.nativeFileId),
+    ["file-a", "file-b"],
+  );
+  assert.deepEqual(bound({ items: [] }, []), { items: [] });
+  assert.throws(() => bound({ references: [{ assetId: "a" }] }, []));
   // Ask: the answer resumes into the model choice the exchange named, then a decision.
   assert.equal(
     node("human").form_content,
@@ -3595,7 +3646,7 @@ test("package 0.5.0's loop: one exchange per iteration, a branch per next, and a
   for (const service of nexts.slice(2, 8).map((n) => n.slice(6))) {
     const child = node("child-" + service);
     assert.deepEqual(child.tool_parameters, {
-      request: { type: "variable", value: ["exchange", "request"] },
+      request: { type: "variable", value: ["bind", "request"] },
       references: { type: "variable", value: ["exchange", "files"] },
     });
     assert.deepEqual(
