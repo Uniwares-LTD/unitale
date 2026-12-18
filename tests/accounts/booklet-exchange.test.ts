@@ -1479,6 +1479,113 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
+      "a correction registered in the exchange is dispatched within its allowance",
+      async () => {
+        // #64, P7 real journey 2: the first correction of a manuscript paused with
+        // "its correction allowance is exhausted": the exchange checked it against
+        // correction facts read before the correction was registered.
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", service: "manuscript" });
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { subjects: p.subjects } },
+          );
+        const sent = await exchange({
+          fence: await fenceNow(),
+          decision: { reason: "Write.", actions: [write("call-fix-0", true)] },
+        });
+        assert.equal(sent.next, "child:manuscript", brief(sent));
+        await observe(
+          "child-manuscript",
+          "manuscript-correct",
+          story(sent.request, "Owl said hello"),
+        );
+        const reviewing = await exchange({
+          fence: sent.fence,
+          childResult: { callId: "call-fix-0" },
+        });
+        assert.equal(
+          reviewing.next,
+          "child:quality-reviewer",
+          brief(reviewing),
+        );
+        const review = JSON.parse(reviewing.request);
+        await observe(
+          "child-quality-reviewer",
+          "review-correct",
+          pack("quality-reviewer", reviewing.request, {
+            items: [
+              {
+                itemId: review.items[0].itemId,
+                status: "succeeded",
+                proposals: [
+                  {
+                    kind: "assessment",
+                    subjectId: "story",
+                    content: {
+                      coverage: {
+                        targetIds: ["story"],
+                        referencePositions: [],
+                      },
+                      disposition: "repair",
+                      limitations: [],
+                      findings: [
+                        {
+                          id: "finding-1",
+                          classification: "confirmed",
+                          criterion: "punctuation",
+                          targetId: "story",
+                          expected: "Dialogue ends with punctuation",
+                          observed: "Owl said hello",
+                          correction: "End the dialogue with a full stop.",
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+        const back = await exchange({
+          fence: reviewing.fence,
+          childResult: { callId: review.callId },
+        });
+        assert.equal(back.next, "decide", brief(back));
+        const fixing = await exchange({
+          fence: back.fence,
+          decision: {
+            reason: "Correct the confirmed finding.",
+            actions: [
+              {
+                ...write("call-fix-1", false),
+                intent: "revise",
+                items: [
+                  {
+                    itemId: "item-1",
+                    targetId: "book-subject",
+                    feedback: "End the dialogue with a full stop.",
+                    input: { instruction: "Correct the finding." },
+                  },
+                ],
+                // The corrected revision is the baseline the finding is bound to.
+                sources: ["story"],
+                registration: {
+                  targets: ["story"],
+                  correction: { family: "llm", findingIds: ["finding-1"] },
+                },
+              },
+            ],
+          },
+        });
+        assert.equal(fixing.next, "child:manuscript", brief(fixing));
+        assert.equal(JSON.parse(fixing.request).callId, "call-fix-1");
+      },
+    );
+    await t.test(
       "a final result that only asked for input saves nothing and goes to the Manager",
       async () => {
         // #64, P7 real journey 1: the chain's save of a needs_input result was refused,
