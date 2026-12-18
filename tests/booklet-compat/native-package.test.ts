@@ -3762,8 +3762,9 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
   // per action shape make 0.5.0's larger, and this is its deliberate cap. The stage-lock rule (#64,
   // P7 journey 2: a style sample drawn after a reference picture was refused) added about 370;
   // the rules for P7 journeys 3-5's recurring refusals (index before save, one prepare item,
-  // the callId's place in index, revising attempted work, accepting the manifest) about 210.
-  assert.ok(prompt.length <= 20000, prompt.length + " characters");
+  // the callId's place in index, revising attempted work, accepting the manifest) about 210;
+  // resending work that came back needs_input (P7 real journey 1) about 180.
+  assert.ok(prompt.length <= 20200, prompt.length + " characters");
 });
 
 test("manifest.json's sha256 and bytes are those of each workflow file", () => {
