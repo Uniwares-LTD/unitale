@@ -165,6 +165,17 @@ export function bookletLifecycleV2(
           else delete live.pendingLateReply;
           // D23: this paying transaction checked the account; a new Run starts unflagged.
           delete live.stopRequested;
+          // A Continue answers the pause: its reason described the book then, and a stale
+          // one kept the Manager pausing on a gate that had opened (#64, P7 real journey 2).
+          const checkpoint = live.checkpoint;
+          if (
+            checkpoint !== null &&
+            typeof checkpoint === "object" &&
+            !Array.isArray(checkpoint) &&
+            (checkpoint.pending as { action?: unknown } | null | undefined)
+              ?.action === "pause"
+          )
+            live.checkpoint = { ...checkpoint, pending: null };
           await c.save(live, live.version, session);
         },
       );
