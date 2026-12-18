@@ -1619,9 +1619,11 @@ export function createBookletMcpToolsV2(
           state: "ready",
           originalAssetId: null,
         });
+        // Already retained: its receipt is the answer; reading its bytes again cost a slow
+        // store a whole transfer (#64, P7 real journey 1).
         if (prior)
           return {
-            asset: (await media.read(s.production._id, assetId)).asset,
+            asset: media.view(prior as never),
             fence: receipt.fence,
           };
         const payload = z
