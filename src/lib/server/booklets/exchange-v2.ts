@@ -31,7 +31,11 @@ import { readManagerModel, type ManagerModel } from "./manager-model";
 import { refreshBookletUsageV2 } from "./usage-v2";
 import { dbMeter } from "../mongo";
 import { id } from "./documents";
-import type { AssessmentV2, WorkV2 } from "./documents-v2";
+import {
+  onlyAskedForInput,
+  type AssessmentV2,
+  type WorkV2,
+} from "./documents-v2";
 import {
   GuardInvalid,
   carriedDecision,
@@ -1510,6 +1514,9 @@ export function bookletExchangeToolV2(deps: {
           return reviewed(row, null, index);
         if (row.service === "image-executor" && row.operation === "prepare")
           return generate(row, index);
+        // A specialist that only asked for input made nothing to save; its childResult
+        // outcome hands the request to the Manager, not a refused save (#64, P7 real journey 1).
+        if (onlyAskedForInput(row.resultPayload)) return;
         const revisions: Obj[] = [];
         if (row.service === "image-executor") {
           const output = z

@@ -446,17 +446,25 @@ export function bookletMedia(
     if (receipt.storage.kind === "object") {
       if (!backend || backend.id !== receipt.storage.object.storeId)
         throw bookletConflict("Pause: retained storage configuration changed.");
-      // Same immutable key and same verified bytes make uncertain writes retryable.
-      await backend.put(
-        receipt.storage.object.key,
-        bytes,
-        receipt.mime,
-        receipt.sha256,
-      );
-      await backend.get(receipt.storage.object, {
-        bytes: receipt.bytes,
-        digest: receipt.sha256,
-      });
+      // Same immutable key and same verified bytes make uncertain writes retryable: an
+      // object an earlier attempt stored is kept, since the put refuses to overwrite it.
+      if (!(await backend.head(receipt.storage.object)))
+        await backend.put(
+          receipt.storage.object.key,
+          bytes,
+          receipt.mime,
+          receipt.sha256,
+        );
+      // Confirm the stored object's size and digest without downloading it again: the
+      // bytes were hashed in memory, and every later read verifies them (#64, P7 real
+      // journey 1: a picture's full read-back cost as much as its write).
+      const stored = await backend.head(receipt.storage.object);
+      if (
+        !stored ||
+        stored.bytes !== receipt.bytes ||
+        stored.digest !== receipt.sha256
+      )
+        throw bookletConflict("Retry later: the original was not stored.");
     } else {
       for (
         let offset = 0, index = 0;
@@ -477,6 +485,12 @@ export function bookletMedia(
           { upsert: true },
         );
       }
+      // Every part is acknowledged; count them rather than read the bytes back.
+      if (
+        (await chunks.countDocuments({ assetId })) !==
+        Math.ceil(bytes.length / PART)
+      )
+        throw bookletConflict("Retry later: the original image is incomplete.");
     }
     await c.transaction(async (s) => {
       await ownedProduction(productionId, s);
@@ -486,9 +500,11 @@ export function bookletMedia(
         { session: s },
       );
     });
-    return (await read(productionId, assetId)).asset;
+    return view(receipt);
   }
   return {
+    /** The receipt of a retained original, without reading its bytes. */
+    view: (row: BookletAsset) => view(row),
     retainOriginal: (
       productionId: string,
       input: Parameters<typeof retain>[1],
