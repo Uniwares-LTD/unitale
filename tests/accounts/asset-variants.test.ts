@@ -9,8 +9,11 @@ import { MongoMemoryReplSet } from "mongodb-memory-server";
 import sharp from "sharp";
 import { buildAssetVariants } from "../../src/lib/server/runs/asset-variants";
 import { scheduleAssetDeletion } from "../../src/lib/server/runs/assets";
+import { fingerprint, type AiJob } from "../../src/lib/server/ai/jobs";
 import {
   ensureAssetVariants,
+  replaceEvidenceImages,
+  uuid,
   readRunAsset,
   runAssetDigest,
   type RunAsset,
@@ -237,6 +240,100 @@ test("pictures in the file store keep no variant bytes and rebuild them on view"
     assert.equal(again.mime, "image/webp");
     const original = await readRunAsset(db, "owner", "asset-fs");
     assert.ok(original.bytes.equals(png));
+  } finally {
+    for (const name of ["APP_ENV", "ASSET_STORE", "ASSET_FS_ROOT"])
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    await rm(root, { recursive: true, force: true });
+    await client.close();
+    await repl.stop();
+  }
+});
+
+test("Run evidence swaps embedded images for digest and link only with a store", async () => {
+  const repl = await MongoMemoryReplSet.create({
+    binary: { downloadDir: ".cache/mongodb-binaries" },
+    replSet: { count: 1 },
+  });
+  const client = new MongoClient(repl.getUri()),
+    db = client.db("evidence-fs");
+  const root = await mkdtemp(join(tmpdir(), "evidence-fs-"));
+  const previous = { ...process.env };
+  const png = await photo(64, 64);
+  const providerId = "00000000-0000-4000-8000-0000000000aa";
+  const embedded = JSON.stringify({
+    version: 1,
+    outcome: "success",
+    text: "",
+    cards: [],
+    images: [{ id: providerId, name: "panel", base64: png.toString("base64") }],
+  });
+  const job = { _id: "job-e", uid: "owner" } as AiJob;
+  const assetId = uuid(fingerprint([job._id, providerId]));
+  const run = async () => {
+    const session = client.startSession();
+    try {
+      await session.withTransaction(() =>
+        replaceEvidenceImages(db, job, session),
+      );
+    } finally {
+      await session.endSession();
+    }
+    return (await db.collection("aiJobs").findOne({ _id: job._id } as never))
+      ?.execution.outputs.result as string;
+  };
+  try {
+    const store = fsObjectStore({ mode: "fs", root });
+    const object = await store.put(
+      store.key(assetId),
+      png,
+      "image/png",
+      digest(png),
+    );
+    await db.collection<RunAsset>("runAssets").insertOne({
+      ...asset(assetId, "owner", png),
+      jobId: job._id,
+      base64: undefined,
+      object,
+    });
+    await db.collection("aiJobs").insertOne({
+      _id: job._id,
+      uid: "owner",
+      execution: { outputs: { result: embedded } },
+    } as never);
+
+    // Without a store (legacy Mongo mode) the evidence is unchanged.
+    Object.assign(process.env, { ASSET_STORE: "mongo" });
+    assert.equal(await run(), embedded);
+
+    Object.assign(process.env, {
+      APP_ENV: "local",
+      ASSET_STORE: "fs",
+      ASSET_FS_ROOT: root,
+    });
+    const replaced = JSON.parse(await run());
+    assert.deepEqual(replaced.images, [
+      {
+        id: providerId,
+        name: "panel",
+        base64: "",
+        sha256: digest(png),
+        assetId,
+      },
+    ]);
+    const row = await db
+      .collection<RunAsset>("runAssets")
+      .findOne({ _id: assetId });
+    assert.ok(
+      (
+        await store.get(row!.object!, {
+          bytes: png.length,
+          digest: digest(png),
+        })
+      ).equals(png),
+    );
+    // Repeating is harmless.
+    assert.deepEqual(JSON.parse(await run()), replaced);
   } finally {
     for (const name of ["APP_ENV", "ASSET_STORE", "ASSET_FS_ROOT"])
       if (previous[name] === undefined) delete process.env[name];

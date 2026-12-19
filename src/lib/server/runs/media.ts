@@ -36,7 +36,7 @@ export type RunAsset = {
   status: "staged" | "ready";
   createdAt: Date;
 };
-function uuid(hash: string) {
+export function uuid(hash: string) {
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 export async function prepareResult(
@@ -222,7 +222,7 @@ export async function prepareResult(
 }
 // With a private object store the embedded provider images are replaced in the
 // Run evidence by the digest of, and a link to, the stored copy.
-async function replaceEvidenceImages(
+export async function replaceEvidenceImages(
   db: Db,
   job: AiJob,
   session: ClientSession,
