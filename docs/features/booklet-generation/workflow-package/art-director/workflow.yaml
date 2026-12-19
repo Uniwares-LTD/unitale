@@ -176,7 +176,7 @@ workflow:
                 Omit an optional field instead of writing null. Content may carry extra descriptive keys beside the required ones unless a rule says otherwise.
                 Content by operation; return exactly one proposal per item:
                 style: kind "style", subjectId the book subject. content {direction, letteringDirection, exclusions}: direction and letteringDirection are strings, exclusions is an array of strings. Put structured detail such as a palette or a style module under additional keys, never inside those three.
-                sample_spec, character_spec and location_spec: kind "image-spec" (never the operation name), subjectId the targeted style-sample, character or location subject. content {purpose, requiredFeatures, style}: purpose is a string; requiredFeatures is an array whose entries are strings or objects {statement, source} with statement a string; style is the selected style content or a reference to it; the workflow replaces it with the selected style source when one is supplied.
+                sample_spec, character_spec and location_spec: kind "image-spec" (never the operation name), subjectId the targeted style-sample, character or location subject. content {purpose, requiredFeatures, style}: purpose is a string; requiredFeatures is an array whose entries are strings or objects {statement, source} with statement a string; when the sources hold exactly one style, omit style: the workflow copies that style source into it; otherwise style is a short reference to the style it follows, never a copy of style content.
                 For character_spec and location_spec, item.input.descriptionRevisionId identifies the immutable description in sources. The workflow puts its establishedFacts and continuityConstraints first in requiredFeatures; add your own design choices as further entries and do not repeat those facts.
             - id: input
               role: user
@@ -333,8 +333,8 @@ workflow:
                 if isinstance(p.get("content"), str):
                     try:
                         p["content"] = json.loads(p["content"])
-                    except ValueError:
-                        raise Contract("proposal content must be one JSON object")
+                    except ValueError as broken:
+                        raise Contract("proposal content must be one JSON object (" + str(broken) + ")")
                 need(isinstance(p.get("content"), dict), "proposal content must be one JSON object")
                 kinds = KINDS[r["operation"]]
                 if len(kinds) == 1:

@@ -429,8 +429,8 @@ workflow:
                 if isinstance(p.get("content"), str):
                     try:
                         p["content"] = json.loads(p["content"])
-                    except ValueError:
-                        raise Contract("proposal content must be one JSON object")
+                    except ValueError as broken:
+                        raise Contract("proposal content must be one JSON object (" + str(broken) + ")")
                 need(isinstance(p.get("content"), dict), "proposal content must be one JSON object")
                 kinds = KINDS[r["operation"]]
                 if len(kinds) == 1:

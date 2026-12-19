@@ -1002,7 +1002,10 @@ export function bookletRepositoryV2(
         if (
           latest?.callId !== row.callId ||
           row.status !== "failed" ||
-          !row.retryable ||
+          // Observers mark an exhausted failure not retryable (no automatic attempt
+          // is left); only the Manager's own failures and step-limit stops are final.
+          row.service === "manager" ||
+          row.stop !== undefined ||
           row.requestPayload === undefined ||
           row.retryOrdinal < p.retryPolicy[row.category] ||
           row.retryAuthorization ||
@@ -1020,11 +1023,12 @@ export function bookletRepositoryV2(
             ownerId: actor.uid,
             productionId: p._id,
             status: "failed",
-            retryable: true,
             retryAuthorization: { $exists: false },
           },
           {
             $set: {
+              // The grant makes the failure retryable again for exactly one attempt.
+              retryable: true,
               retryAuthorization: {
                 key: value.key,
                 authorizedAt: timestamp,
@@ -1199,14 +1203,17 @@ export function bookletRepositoryV2(
             .next();
           const previous = previousRaw ? workV2Schema.parse(previousRaw) : null;
           if (previous) {
-            if (
-              previous.callId !== value.retryOf ||
-              previous.status !== "failed" ||
-              !previous.retryable
-            )
-              throw bookletConflict(
+            const unresolved = () =>
+              bookletConflict(
                 "Reconcile existing work, or reuse it, before retrying: unresolved work exists.",
               );
+            if (
+              previous.callId !== value.retryOf ||
+              previous.status !== "failed"
+            )
+              throw unresolved();
+            // An exhausted failure is stored not retryable, so the allowance is named
+            // before the flag; the creator's grant makes it retryable again.
             if (
               previous.retryOrdinal >= p.retryPolicy[previous.category] &&
               (!previous.retryAuthorization ||
@@ -1215,6 +1222,7 @@ export function bookletRepositoryV2(
               throw bookletConflict(
                 "Pause: the action retry allowance is exhausted.",
               );
+            if (!previous.retryable) throw unresolved();
             if (
               fingerprint([
                 previous.service,

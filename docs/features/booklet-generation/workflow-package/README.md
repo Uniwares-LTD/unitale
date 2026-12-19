@@ -220,6 +220,13 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   cannot cause. Turn everything else into the `rejected` turn, which reaches the model
   as a refusal note, or into a pause with a code. See
   [integration handoff](integration-handoff.md#checkpoint-07-storage-boundary).
+- **A child's originals need their Dify file IDs.** The exchange attaches each original
+  as an image; Dify turns them into files only after the tool returns, so the app can't
+  name them. The Manager's `bind` Code node, on the child path only, copies each file's
+  `related_id` (or `id`) into the request's `references[i].nativeFileId`, in order, and
+  every child checks it. Package 0.4.0 dropped revision 29's `bind-originals` step, and
+  the first real picture review failed with "Original identity missing" (#64, P7 real
+  journey 2). A count mismatch is an integrity fault and ends the Run.
 - **Keep the loop inside Dify's 500 node executions.** Packages 0.4.0 and 0.5.0 loop at most
   71 iterations of at most 7 nodes (revision 29: 20 turns of at most 24). A test in
   `tests/booklet-compat/native-package.test.ts` recomputes this from the graph, so
