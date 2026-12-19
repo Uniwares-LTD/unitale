@@ -784,7 +784,12 @@ export function bookletApplication(
             ownerId: actor.uid,
             productionId: p._id,
             status: "failed",
-            retryable: true,
+            // Observers store retryable false once the allowance is used, so the
+            // creator's retry is found by the allowance below, not by that flag.
+            // The Manager's own failures and step-limit stops keep their rules.
+            service: { $ne: "manager" },
+            stop: { $exists: false },
+            requestPayload: { $exists: true },
             retryAuthorization: { $exists: false },
           },
           {
@@ -795,7 +800,8 @@ export function bookletApplication(
               retryOrdinal: 1,
             },
             sort: { updatedAt: -1 },
-            limit: 5,
+            // Superseded attempts of retried actions also match; leave room past them.
+            limit: 25,
           },
         )
         .toArray();
