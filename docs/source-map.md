@@ -24,6 +24,9 @@ and the adapter; the table does not require unrelated suites for every task.
 
 ## Components
 
+- [Decisions](decisions/0001-binary-data-in-object-storage.md): binary data lives in object
+  storage; MongoDB keeps metadata and references (ADR 0001).
+
 - [Pre-launch decisions](features/booklet-generation/prelaunch-decisions.md) own the
   accepted MVP creator-journey choices, starting revision values and Real/Fake
   test-mode decisions (issues #41 and #59, and Unibase issue #86).

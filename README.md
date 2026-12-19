@@ -270,8 +270,10 @@ under the normal authorization boundary. See [template details](src/lib/server/r
 Saved artifact revisions are expandable, with the latest revision open by
 default. Each revision displays its own retained images and approval/source Run.
 
-Use the existing `ASSET_STORE=s3` and `ASSET_S3_*` settings for a private bucket;
-MongoDB storage remains the local default. Run `npm run db:indexes` for the new
+Use `ASSET_STORE=s3` and the `ASSET_S3_*` settings for a private bucket; for local work
+only, `ASSET_STORE=fs` with an absolute `ASSET_FS_ROOT` stores files in a folder. Binary data
+belongs outside the database ([ADR 0001](docs/decisions/0001-binary-data-in-object-storage.md));
+MongoDB byte storage is legacy and is still the default until migration is done. Run `npm run db:indexes` for the new
 collections. Keep encryption secrets stable to resume accepted attempts. See
 [Runs](docs/runs.md) and [MCP](docs/mcp.md) for ownership, billing and callback rules.
 
@@ -670,8 +672,8 @@ The local production build supports the local emulator, with no script unsafe-ev
 Files supports the existing TXT, PDF, PNG/JPEG/WebP, MP3/WAV and MP4 allowlist.
 Saved upload quotas remain authoritative; defaults are 20 MiB/file, 100 files and
 100 MiB/account, counting legacy provider-only uploads. Images are decoded and
-normalized; other downloads are attachments. Local managed files use GridFS;
-S3 uses the existing private asset configuration. Deletion remains pending until
+normalized; other downloads are attachments. Files go to the configured
+private store (S3, or the local file store); GridFS remains only as the legacy default. Deletion remains pending until
 the maintenance worker confirms storage deletion. Referenced files cannot be
 removed; terminal-history cleanup releases Run references.
 

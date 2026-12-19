@@ -8,7 +8,7 @@ import { parseResult } from "@/lib/contracts/runs";
 import { cardRegistry } from "@/lib/runs/cards";
 import { limits } from "@/lib/limits";
 import { validatedImage } from "./image";
-import { s3ObjectStore, type ObjectReference } from "./object-store";
+import { configuredObjectStore, type ObjectReference } from "./object-store";
 import { aiJobs, fingerprint, type AiJob } from "../ai/jobs";
 import type { ProviderExecution } from "../ai/types";
 import { providerImages, downloadProviderImage } from "./provider-images";
@@ -16,6 +16,7 @@ import { renewProviderImage } from "./image-renewal";
 import {
   buildAssetVariants,
   type AssetSize,
+  type AssetVariant,
   type AssetVariants,
 } from "./asset-variants";
 
@@ -36,7 +37,7 @@ export type RunAsset = {
   status: "staged" | "ready";
   createdAt: Date;
 };
-function uuid(hash: string) {
+export function uuid(hash: string) {
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 export async function prepareResult(
@@ -75,6 +76,12 @@ export async function prepareResult(
     const collection = db.collection<RunAsset>("runAssets");
     const prior = await collection.findOne({ _id: id });
     if (image.file && prior) {
+      if (prior.uid !== job.uid || prior.jobId !== job._id)
+        throw new AppError("INVALID_RESULT", "Result image ownership changed.");
+      continue;
+    }
+    // Evidence already holds a link instead of the embedded image.
+    if (!image.file && !image.base64 && prior) {
       if (prior.uid !== job.uid || prior.jobId !== job._id)
         throw new AppError("INVALID_RESULT", "Result image ownership changed.");
       continue;
@@ -121,14 +128,13 @@ export async function prepareResult(
       bytes: normalized.bytes.length,
       digest,
       // A variant failure never fails the result; the original is served.
-      variants: await buildAssetVariants(normalized.bytes).catch(() => ({})),
+      variants: await generateVariants(id, normalized.bytes).catch(() => ({})),
       status: "staged",
       createdAt: new Date(),
     };
-    if (config.mode === "mongo")
-      asset.base64 = normalized.bytes.toString("base64");
+    const store = configuredObjectStore(config);
+    if (!store) asset.base64 = normalized.bytes.toString("base64");
     else {
-      const store = s3ObjectStore(config);
       const key = store.key(id);
       // Record intent before external writes. Conditional put/head make retries safe.
       await db
@@ -210,6 +216,69 @@ export async function prepareResult(
       { upsert: true },
     );
 }
+// With a private object store the embedded provider images are replaced in the
+// Run evidence by the digest of, and a link to, the stored copy.
+export async function replaceEvidenceImages(
+  db: Db,
+  job: AiJob,
+  session: ClientSession,
+) {
+  if (!configuredObjectStore(parseAssetConfig(process.env))) return;
+  const current = await aiJobs(db).findOne(
+    { _id: job._id, uid: job.uid },
+    { session, projection: { "execution.outputs": 1 } },
+  );
+  const outputs = current?.execution?.outputs;
+  if (!outputs) return;
+  const key =
+    "result" in outputs
+      ? "result"
+      : Object.keys(outputs).length === 1 && "draft_result" in outputs
+        ? "draft_result"
+        : null;
+  if (!key) return;
+  const embedded = outputs[key];
+  let envelope: unknown = embedded;
+  if (typeof embedded === "string") {
+    try {
+      envelope = JSON.parse(embedded);
+    } catch {
+      return;
+    }
+  }
+  const images =
+    envelope && typeof envelope === "object" && "images" in envelope
+      ? (envelope as { images: unknown }).images
+      : null;
+  if (!Array.isArray(images) || !images.some((image) => image?.base64)) return;
+  const stored = new Map(
+    (
+      await db
+        .collection<RunAsset>("runAssets")
+        .find({ jobId: job._id, uid: job.uid })
+        .project<{ _id: string; digest: string }>({ digest: 1 })
+        .toArray()
+    ).map((asset) => [asset._id, asset.digest]),
+  );
+  const replaced = images.map((image) => {
+    if (!image || typeof image !== "object" || !image.base64) return image;
+    const assetId = uuid(fingerprint([job._id, String(image.id)]));
+    const sha256 = stored.get(assetId);
+    // An image without a stored copy keeps its embedded form.
+    return sha256 ? { ...image, base64: "", sha256, assetId } : image;
+  });
+  const next = { ...(envelope as object), images: replaced };
+  await aiJobs(db).updateOne(
+    { _id: job._id, uid: job.uid },
+    {
+      $set: {
+        [`execution.outputs.${key}`]:
+          typeof embedded === "string" ? JSON.stringify(next) : next,
+      },
+    },
+    { session },
+  );
+}
 export async function attachResult(db: Db, job: AiJob, session: ClientSession) {
   if (!job.run) return;
   await db
@@ -226,6 +295,7 @@ export async function attachResult(db: Db, job: AiJob, session: ClientSession) {
       { $set: { state: "published" } },
       { session },
     );
+  await replaceEvidenceImages(db, job, session);
   const { queueResultApplication } = await import("../domain-results");
   const current = await aiJobs(db).findOne(
     { _id: job._id, uid: job.uid },
@@ -264,14 +334,14 @@ export async function readOriginalAsset(asset: RunAsset) {
   let bytes: Buffer;
   if (asset.base64) bytes = Buffer.from(asset.base64, "base64");
   else {
-    const config = parseAssetConfig(process.env);
-    if (config.mode !== "s3" || !asset.object)
+    const store = configuredObjectStore(parseAssetConfig(process.env));
+    if (!store || !asset.object)
       throw new AppError(
         "ASSET_UNAVAILABLE",
         "Image storage unavailable.",
         503,
       );
-    bytes = await s3ObjectStore(config).get(asset.object, asset);
+    bytes = await store.get(asset.object, asset);
   }
   if (
     bytes.length !== asset.bytes ||
@@ -297,6 +367,69 @@ async function limited<T>(work: () => Promise<T>) {
     else generating--;
   }
 }
+// With a private store each variant is its own object under a key derived from
+// the asset and the variant digest; Mongo keeps only facts and the reference.
+// Without one (legacy) the bytes stay on the record.
+async function generateVariants(
+  assetId: string,
+  original: Buffer,
+  // Receives the freshly built bytes of every size, stored or not.
+  built?: Partial<Record<AssetSize, Buffer>>,
+) {
+  const store = configuredObjectStore(parseAssetConfig(process.env));
+  const variants = await buildAssetVariants(original, true);
+  const stored: AssetVariants = {};
+  for (const [size, variant] of Object.entries(variants) as [
+    AssetSize,
+    AssetVariant,
+  ][]) {
+    const { base64, ...facts } = variant;
+    const bytes = Buffer.from(base64!, "base64");
+    if (built) built[size] = bytes;
+    if (!store) {
+      stored[size] = variant;
+      continue;
+    }
+    const reference = {
+      storeId: store.id,
+      key: store.key(
+        uuid(fingerprint([assetId, "variant", size, variant.digest])),
+      ),
+    };
+    const matches = async () => {
+      const found = await store.head(reference).catch(() => null);
+      return !!found &&
+        found.digest === variant.digest &&
+        found.bytes === variant.bytes
+        ? found
+        : null;
+    };
+    try {
+      const put = () =>
+        store.put(reference.key, bytes, variant.mime, variant.digest);
+      const present = await matches();
+      const versionId = present
+        ? present.versionId
+        : (
+            await put().catch(async () => {
+              // A concurrent writer may have won, or a damaged object sits here.
+              const winner = await matches();
+              if (winner) return winner;
+              await store.remove(reference);
+              return put();
+            })
+          ).versionId;
+      stored[size] = {
+        ...facts,
+        object: { ...reference, ...(versionId ? { versionId } : {}) },
+      };
+    } catch {
+      // This size stays unrecorded (the original is served for it); the
+      // other sizes are kept.
+    }
+  }
+  return stored;
+}
 // Generates and stores missing variants once. A processing failure is
 // recorded as no variants, so the original is served without retrying.
 export async function ensureAssetVariants(
@@ -306,9 +439,9 @@ export async function ensureAssetVariants(
 ) {
   if (asset.variants) return asset.variants;
   const original = await readOriginalAsset(asset);
-  const variants = await limited(() => buildAssetVariants(original)).catch(
-    (): AssetVariants => ({}),
-  );
+  const variants = await limited(() =>
+    generateVariants(asset._id, original),
+  ).catch((): AssetVariants => ({}));
   // Only a still-ready, still-owned asset receives variants, so generation
   // racing a deletion never writes image data back onto a removed record.
   const source = assetSources.find((entry) => entry.collection === collection)!;
@@ -357,13 +490,61 @@ export async function readRunAsset(
       variants = await ensureAssetVariants(db, found.collection, asset);
     }
     const variant = variants?.[size];
-    if (variant) {
+    if (variant?.base64) {
       const bytes = Buffer.from(variant.base64, "base64");
       if (
         bytes.length === variant.bytes &&
         createHash("sha256").update(bytes).digest("hex") === variant.digest
       )
         return { bytes, mime: variant.mime, digest: variant.digest };
+    } else if (variant) {
+      const store = configuredObjectStore(parseAssetConfig(process.env));
+      if (store && variant.object)
+        try {
+          const bytes = await store.get(variant.object, variant);
+          return { bytes, mime: variant.mime, digest: variant.digest };
+        } catch {
+          /* Missing or damaged: rebuild below. */
+        }
+      // Rebuild from the original, store it again and record the new facts so
+      // the digest served always matches the recorded one.
+      const { asset } = await findRunAsset(db, uid, id, { variants: 0 });
+      const bytesBySize: Partial<Record<AssetSize, Buffer>> = {};
+      const rebuilt = (
+        await limited(async () =>
+          generateVariants(
+            asset._id,
+            await readOriginalAsset(asset),
+            bytesBySize,
+          ),
+        ).catch((): AssetVariants => ({}))
+      )[size];
+      const fresh = bytesBySize[size];
+      if (rebuilt && fresh) {
+        const source = assetSources.find(
+          (entry) => entry.collection === found.collection,
+        )!;
+        // Recorded only while the asset is still ready and owned; otherwise
+        // the object just written is removed again.
+        const recorded = await db
+          .collection<RunAsset>(found.collection)
+          .updateOne(
+            { _id: asset._id, uid, ...source.filter },
+            { $set: { [`variants.${size}`]: rebuilt } },
+          );
+        if (!recorded.matchedCount && rebuilt.object)
+          await configuredObjectStore(parseAssetConfig(process.env))
+            ?.remove(rebuilt.object)
+            .catch(() => undefined);
+        return { bytes: fresh, mime: rebuilt.mime, digest: rebuilt.digest };
+      }
+      // Storing failed: serve the rebuilt bytes for this request only.
+      if (fresh)
+        return {
+          bytes: fresh,
+          mime: "image/webp",
+          digest: createHash("sha256").update(fresh).digest("hex"),
+        };
     }
   }
   const { asset } = await findRunAsset(db, uid, id, { variants: 0 });
