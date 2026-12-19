@@ -1090,16 +1090,55 @@ test("Reviewer rejects unseen coverage, uncertain pass and advisory-only repair"
       observed: "Ambiguous",
     },
   ];
-  assert.match(
-    broken("quality-reviewer", { request: JSON.stringify(r), response }),
-    /uncertain/,
-  );
+  const packed = () =>
+    JSON.parse(
+      run("quality-reviewer", "pack", { request: JSON.stringify(r), response })
+        .result,
+    ).items[0];
+  // B: the pack normalises its own malformed output instead of failing the item.
+  let item = packed();
+  assert.equal(item.status, "succeeded");
+  assert.equal(item.proposals[0].content.disposition, "inconclusive");
+  assert.match(item.limitations.join(" "), /became inconclusive/);
   content.findings[0].classification = "advisory";
   content.disposition = "repair";
-  assert.match(
-    broken("quality-reviewer", { request: JSON.stringify(r), response }),
-    /confirmed/,
+  item = packed();
+  assert.equal(item.proposals[0].content.disposition, "inconclusive");
+  assert.match(item.limitations.join(" "), /without a confirmed finding/);
+  // A pass with limitations is inconclusive.
+  content.disposition = "pass";
+  content.limitations = ["could not see the corner"];
+  assert.equal(packed().proposals[0].content.disposition, "inconclusive");
+  // A finding on a target that is not under review becomes a limitation.
+  content.limitations = [];
+  content.findings = [
+    {
+      ...content.findings[0],
+      id: "f-1",
+      targetId: "page-9",
+      classification: "confirmed",
+    },
+    { ...content.findings[0], id: "f-2", targetId: "page-1" },
+  ];
+  item = packed();
+  const moved = item.proposals[0].content;
+  assert.deepEqual(
+    moved.findings.map((f: any) => f.id),
+    ["f-2"],
   );
+  assert.match(moved.limitations[0], /page-9/);
+  assert.equal(moved.disposition, "inconclusive");
+  // Duplicate finding ids are made unique.
+  const base = { ...content.findings[1], id: "f-1" };
+  content.limitations = [];
+  content.disposition = "pass";
+  content.findings = [{ ...base }, { ...base }];
+  item = packed();
+  assert.deepEqual(
+    item.proposals[0].content.findings.map((f: any) => f.id),
+    ["f-1", "f-1-2"],
+  );
+  assert.equal(item.proposals[0].content.disposition, "pass");
 });
 
 function imageRequest(): any {
@@ -3831,4 +3870,138 @@ test("manifest.json's sha256 and bytes are those of each workflow file", () => {
     );
     assert.equal(bytes.length, workflow.bytes, workflow.path);
   }
+});
+
+function layoutPack(text: string, spans: any[], storyPages = 1, pages?: any[]) {
+  const r = request("page-composer", "paginate");
+  r.sources = [
+    {
+      artifactId: "manuscript",
+      revisionId: "m1",
+      contentHash: "h",
+      content: {
+        kind: "manuscript",
+        units: [
+          {
+            id: "unit-1",
+            texts: [{ id: "text-1", kind: "narration", text }],
+          },
+        ],
+      },
+    },
+  ];
+  r.constraints = {
+    storyPages,
+    includeCover: false,
+    maxPanelsPerPage: 8,
+    canvas: { width: 1024, height: 1536 },
+    direction: "ltr",
+  };
+  const content = {
+    pages: (pages ?? [{ id: "page-1", role: "story" }]).map((p, n) => ({
+      ...p,
+      panels:
+        n === 0
+          ? spans.map((s, k) => ({ id: "panel-" + k, lettering: [s] }))
+          : [{ id: "panel-0", lettering: [] }],
+    })),
+    canvas: r.constraints.canvas,
+    direction: "ltr",
+  };
+  const response = {
+    items: [
+      {
+        itemId: "item-1",
+        status: "succeeded",
+        proposals: [{ kind: "book-layout", subjectId: "book", content }],
+        limitations: [],
+      },
+    ],
+  };
+  return JSON.parse(
+    run("page-composer", "pack", { request: JSON.stringify(r), response })
+      .result,
+  ).items[0];
+}
+
+test("C: a span names a sentence or paragraph by index and code derives its offsets", () => {
+  const text = 'One day. Was it "fine?" Yes!\nNext line.\nLast.';
+  const item = layoutPack(text, [
+    { textId: "text-1", sentence: 0 },
+    { textId: "text-1", sentence: 1 },
+    { textId: "text-1", sentence: 2 },
+    { textId: "text-1", sentence: 3 },
+    { textId: "text-1", sentence: 4 },
+  ]);
+  assert.equal(item.status, "succeeded", JSON.stringify(item.limitations));
+  const spans = item.proposals[0].content.pages[0].panels.map(
+    (p: any) => p.lettering[0],
+  );
+  assert.equal(spans.map((s: any) => s.text).join(""), text);
+  assert.equal(spans.length, 5);
+  const para = layoutPack(text, [
+    { textId: "text-1", paragraph: 0 },
+    { textId: "text-1", paragraph: 1 },
+    { textId: "text-1", paragraph: 2 },
+  ]);
+  assert.equal(para.status, "succeeded", JSON.stringify(para.limitations));
+  const out = layoutPack(text, [{ textId: "text-1", sentence: 9 }]);
+  assert.equal(out.status, "failed");
+  assert.match(
+    out.limitations[0],
+    /span\.sentence must be a whole index from 0 to 4/,
+  );
+});
+
+test("D: a wrong page count fails the item naming both counts", () => {
+  const two = [
+    { id: "page-1", role: "story" },
+    { id: "page-2", role: "story" },
+  ];
+  const item = layoutPack("A.", [{ textId: "text-1" }], 1, two);
+  assert.equal(item.status, "failed");
+  assert.match(
+    item.limitations[0],
+    /page count mismatch: the layout has 2 story pages but storyPages is 1/,
+  );
+});
+
+test("E: the art director's style comes from exactly one style source", () => {
+  const r = request("art-director", "sample_spec");
+  const style = (n: number) => ({
+    artifactId: "style-" + n,
+    revisionId: "style-rev-" + n,
+    contentHash: "h",
+    content: { kind: "style", direction: "d" + n },
+  });
+  const pack = (sources: any[], spec: any) =>
+    JSON.parse(
+      run("art-director", "pack", {
+        request: JSON.stringify({ ...r, sources }),
+        response: {
+          items: [
+            {
+              itemId: "item-1",
+              status: "succeeded",
+              proposals: [
+                { kind: "image-spec", subjectId: "s", content: spec },
+              ],
+              limitations: [],
+            },
+          ],
+        },
+      }).result,
+    ).items[0];
+  const spec = { purpose: "p", requiredFeatures: [], style: "mine" };
+  assert.deepEqual(
+    pack([style(1)], spec).proposals[0].content.style,
+    style(1).content,
+  );
+  const none = pack([], { ...spec, style: undefined });
+  assert.equal(none.status, "failed");
+  assert.match(none.limitations[0], /no style source/);
+  assert.equal(pack([], spec).proposals[0].content.style, "mine");
+  const many = pack([style(1), style(2)], spec);
+  assert.equal(many.status, "failed");
+  assert.match(many.limitations[0], /ambiguous style: sources hold 2/);
 });

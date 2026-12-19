@@ -259,6 +259,8 @@ workflow:
                     return
                 strings(c, ("purpose",), "image-spec")
                 statements(c["requiredFeatures"], "image-spec.requiredFeatures")
+            def normalize(want, content):
+                return None
             def prepare(r):
                 if r["operation"] not in ("character_spec", "location_spec"):
                     return None
@@ -294,8 +296,14 @@ workflow:
                             facts = facts + [f]
                     content["requiredFeatures"] = facts
                 styles = [s["content"] for s in r.get("sources", []) if isinstance(s.get("content"), dict) and s["content"].get("kind") == "style"]
-                if len(styles) == 1:
-                    content["style"] = styles[0]
+                # The style is the one selected style source's, never the model's: none or several is refused by name.
+                if not styles:
+                    # Without a style source the model's own style object stands, and the item says so; without either it fails.
+                    need(content.get("style"), "no style source: sources must hold the selected style revision for " + r["operation"])
+                    note("no style source was cited; the model's own style was kept")
+                    return
+                need(len(styles) == 1, "ambiguous style: sources hold " + str(len(styles)) + " style revisions; cite exactly one")
+                content["style"] = styles[0]
             import json, re
             ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
             class Contract(Exception):
@@ -352,6 +360,7 @@ workflow:
                 need(not missing, kind + " content is missing " + ", ".join(missing))
                 if r["intent"] == "revise":
                     need(p["subjectId"] in want.get("targetIds", [want.get("targetId")]), "Revision escaped target")
+                normalize(want, p["content"])
                 shape(r, p["content"])
                 p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
             def matched(r, value):

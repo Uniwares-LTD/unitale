@@ -179,7 +179,7 @@ workflow:
                 Every id you author (new subject keys, beat, unit, text, panel and page ids) is a string of 1-128 letters, digits, "_", ".", ":" or "-" that starts with a letter or digit: never a number, a name with spaces or non-Latin text. Copy supplied IDs unchanged.
                 Omit an optional field instead of writing null. Content may carry extra descriptive keys beside the required ones unless a rule says otherwise.
                 Content by operation:
-                paginate: one proposal, kind "book-layout", subjectId the book subject. content {pages}: the workflow sets canvas and direction from constraints.canvas and constraints.direction, so do not write them. pages is the ordered array of {id, role, panels}: role is "cover" or "story"; when item.input.pages is supplied, use exactly those page ids and roles, otherwise author unique page ids. Each page has 1 to constraints.maxPanelsPerPage panels {id, lettering}, with panel ids unique within the page; the workflow sets noText, true exactly when lettering is []. Each lettering entry is a span {textId}, or {textId, start, end} only to split one text across panels: textId is the manuscript text's id. A text placed whole in one panel, the usual case, is {textId} alone; the workflow sets its start and end. When splitting, start is inclusive and end exclusive, counted in Unicode code points of that manuscript text, with start < end. The workflow fills each span's text, kind and speaker from the manuscript, so do not write them. Spans follow manuscript text order, a text is finished before the next begins, and the spans of one text cover it from 0 to its length with no gap or overlap. A manuscript text with kind "title" or "credit" goes on the cover when there is one; no other kind may.
+                paginate: one proposal, kind "book-layout", subjectId the book subject. content {pages}: the workflow sets canvas and direction from constraints.canvas and constraints.direction, so do not write them. pages is the ordered array of {id, role, panels}: role is "cover" or "story"; when item.input.pages is supplied, use exactly those page ids and roles, otherwise author unique page ids. Each page has 1 to constraints.maxPanelsPerPage panels {id, lettering}, with panel ids unique within the page; the workflow sets noText, true exactly when lettering is []. Each lettering entry is a span {textId}, or {textId, sentence: k} or {textId, paragraph: k} (k counts from 0) only to split one text across panels: textId is the manuscript text's id. A text placed whole in one panel, the usual case, is {textId} alone; the workflow sets its start and end, and for a sentence or paragraph index it finds that piece. Never count characters yourself; split only at sentence or paragraph boundaries. Explicit {textId, start, end} (code points, end exclusive) is still accepted but avoid it. The workflow fills each span's text, kind and speaker from the manuscript, so do not write them. Spans follow manuscript text order, a text is finished before the next begins, and the spans of one text cover it from 0 to its length with no gap or overlap. A manuscript text with kind "title" or "credit" goes on the cover when there is one; no other kind may.
                 compose: for each ID in item.input.pageIds one proposal, kind "page-spec", subjectId that pageId. content {pageId, panels}: panels lists the selected layout page's panels in the same order, one object per layout panel with that panel's id and your own keys. The workflow copies each panel's id, noText and lettering from the layout, so do not write noText or lettering. Put composition, action, emotion and typography in other panel keys or other content keys.
             - id: input
               role: user
@@ -277,6 +277,8 @@ workflow:
                 for page in c["pages"]:
                     need(page.get("role") in ("cover", "story"), "page.role must be cover or story")
                     panels(page.get("panels"))
+            def normalize(want, content):
+                return None
             def prepare(r):
                 sources = [s["content"] for s in r.get("sources", []) if isinstance(s["content"], dict)]
                 if r["operation"] == "paginate":
@@ -307,8 +309,12 @@ workflow:
                 need(len(i["proposals"]) == 1, "paginate returns exactly one book-layout per item")
                 layout = i["proposals"][0]["content"]
                 pages = layout["pages"]
-                need(len([p for p in pages if p["role"] == "story"]) == constraints["storyPages"] and len([p for p in pages if p["role"] == "cover"]) == int(constraints["includeCover"]), "the layout needs exactly storyPages story pages and one cover only when includeCover is true")
+                story, cover = len([p for p in pages if p["role"] == "story"]), len([p for p in pages if p["role"] == "cover"])
+                need(story == constraints["storyPages"], "page count mismatch: the layout has " + str(story) + " story pages but storyPages is " + str(constraints["storyPages"]))
+                need(cover == int(constraints["includeCover"]), "page count mismatch: the layout has " + str(cover) + " cover pages but includeCover is " + str(constraints["includeCover"]).lower())
                 supplied = want["input"].get("pages")
+                if isinstance(supplied, list) and supplied:
+                    need(len(supplied) == len(pages), "page count mismatch: the layout has " + str(len(pages)) + " pages but input.pages names " + str(len(supplied)))
                 if isinstance(supplied, list) and supplied:
                     need(sorted((p["id"], p["role"]) for p in pages) == sorted((str(p.get("id")), str(p.get("role"))) for p in supplied if isinstance(p, dict)), "use exactly the supplied input.pages ids and roles")
                 coverage = {key: [] for key in texts}
@@ -375,6 +381,11 @@ workflow:
                         panel["lettering"] = [{k: v for k, v in span.items() if not (k == "speaker" and v is None)} for span in theirs["lettering"]]
                         panels.append(panel)
                     content["panels"] = panels
+            def pieces(text, unit):
+                # Contiguous (start, end) pieces that cover the whole text: a sentence runs to the whitespace after its
+                # . ! ? terminator, a paragraph to the line break that ends it.
+                pattern = r"[^\n]*\n+|[^\n]+$" if unit == "paragraph" else r"[\s\S]*?[.!?\u2026\u06d4\u061f\u3002\uff01\uff1f]+[\"'\u201d\u00bb)\]]*(?:\s+|$)|[\s\S]+$"
+                return [m.span() for m in re.finditer(pattern, text) if m.end() > m.start()]
             def letter(panel, texts):
                 # A span's text, kind and speaker are the manuscript's: the model names only textId, start and end.
                 if not isinstance(panel, dict) or not isinstance(panel.get("lettering"), list):
@@ -385,8 +396,18 @@ workflow:
                         continue
                     t = texts.get(span.get("textId")) if isinstance(span.get("textId"), str) else None
                     if t is not None and "start" not in span and "end" not in span:
-                        # A span with only its textId is the whole text: the offsets are the manuscript's, never the model's count.
-                        span["start"], span["end"] = 0, len(t["text"])
+                        # A span with only its textId is the whole text, and one with a sentence or paragraph index is that piece:
+                        # the offsets are the manuscript's, never the model's count.
+                        unit = [k for k in ("sentence", "paragraph") if k in span]
+                        if unit:
+                            cuts = pieces(t["text"], unit[0])
+                            index = span.pop(unit[0])
+                            for k in unit[1:]:
+                                span.pop(k)
+                            need(type(index) is int and 0 <= index < len(cuts), "span." + unit[0] + " must be a whole index from 0 to " + str(len(cuts) - 1) + " for text " + str(span["textId"])[:40])
+                            span["start"], span["end"] = cuts[index]
+                        else:
+                            span["start"], span["end"] = 0, len(t["text"])
                     ok = t is not None and type(span.get("start")) is int and type(span.get("end")) is int and 0 <= span["start"] < span["end"] <= len(t["text"])
                     need(ok, "span textId/start/end invalid: " + str((span.get("textId"), span.get("start"), span.get("end")))[:80] + "; use a manuscript text ID and code-point offsets inside its text")
                     span["text"] = t["text"][span["start"]:span["end"]]
@@ -451,6 +472,7 @@ workflow:
                 need(not missing, kind + " content is missing " + ", ".join(missing))
                 if r["intent"] == "revise":
                     need(p["subjectId"] in want.get("targetIds", [want.get("targetId")]), "Revision escaped target")
+                normalize(want, p["content"])
                 shape(r, p["content"])
                 p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
             def matched(r, value):
