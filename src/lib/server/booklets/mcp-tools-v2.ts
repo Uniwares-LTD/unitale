@@ -697,8 +697,11 @@ export function createBookletMcpToolsV2(
         const repo = bookletRepositoryV2(s.db, s.actor);
         const correctionRoots = [
           ...new Set(
+            // Only paid work spends a correction allowance: a picture's preparation
+            // carries its correction for the Generate, whose own chain is the one counted
+            // (P7 real journey 3: the preparation's chain read "used 1 of 1" and paused).
             workFacts
-              .filter((row) => row.correction)
+              .filter((row) => row.correction && row.category !== "nonPaid")
               .map((row) => row.correctionRootId as string),
           ),
         ];
