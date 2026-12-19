@@ -264,6 +264,8 @@ workflow:
                     statements(c["continuityConstraints"], "description.continuityConstraints")
                 else:
                     need(isinstance(c["subjectIds"], list) and all(is_id(x) for x in c["subjectIds"]) and len(set(c["subjectIds"])) == len(c["subjectIds"]), "roster.subjectIds must be unique valid subject IDs")
+            def normalize(want, content):
+                return None
             def prepare(r):
                 if r["operation"] not in ("cast", "locations"):
                     return None
@@ -363,6 +365,7 @@ workflow:
                 need(not missing, kind + " content is missing " + ", ".join(missing))
                 if r["intent"] == "revise":
                     need(p["subjectId"] in want.get("targetIds", [want.get("targetId")]), "Revision escaped target")
+                normalize(want, p["content"])
                 shape(r, p["content"])
                 p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
             def matched(r, value):

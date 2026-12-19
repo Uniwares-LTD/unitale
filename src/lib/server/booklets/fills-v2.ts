@@ -1068,11 +1068,26 @@ class Filler {
         return named.length > 0 && named.every((s) => shown.has(s));
       });
     }
+    // The pages are judged beside the book's character and location reference pictures,
+    // which the app knows (P7 real journey 3: whole-book reviews were inconclusive
+    // without them, and the Manager could not attach them).
+    const referencePictures = [...this.subjects.values()]
+      .filter((s) => s.kind === "character" || s.kind === "location")
+      .flatMap((s) => (s.artifacts ?? []) as Obj[])
+      .filter(
+        (a) =>
+          a.kind === "reference" && typeof a.currentRevisionId === "string",
+      )
+      .map((a) => a.id as string);
     const cited: unknown[] = Array.isArray(args.sources) ? args.sources : [];
     args.sources = await this.cite(
       [
         manifest.id,
         ...pageImages,
+        ...referencePictures.filter(
+          (id) =>
+            !cited.some((s) => s === id || (isObj(s) && s.artifactId === id)),
+        ),
         ...cited.filter(
           (s) =>
             s !== manifest.id && !(isObj(s) && s.artifactId === manifest.id),
@@ -1097,6 +1112,18 @@ class Filler {
       item.input.referencePositions = assets.map((assetId) =>
         references.findIndex((r) => r.assetId === assetId),
       );
+    }
+    // Reference pictures follow the pages' originals; only the pages are reviewed. One
+    // picture per reference, at most four, so a large cast stays within the reply's size.
+    let attached = 0;
+    for (const source of args.sources as Obj[]) {
+      const row = this.revision(source.revisionId);
+      const asset = row?.kind === "reference" ? row.assets[0] : undefined;
+      if (!asset || attached >= 4) continue;
+      if (!references.some((r) => r.assetId === asset.assetId)) {
+        references.push({ assetId: asset.assetId, sha256: asset.sha256 });
+        attached++;
+      }
     }
     args.references = references;
     registration.targets = [
@@ -1382,36 +1409,76 @@ class Filler {
    * their originals its assets and each page's assetId, so the Manager names the pages.
    */
   private async manifest(args: Obj) {
-    const pages: Obj[] = Array.isArray(args.content.pages)
-      ? args.content.pages
-      : [];
-    const named = args.sources === undefined;
-    if (named) {
-      const pictures = pages.map((page) => {
-        const subject = this.subjects.get(String(page?.pageId));
-        const picture = (subject?.artifacts ?? []).find(
-          (a: Obj) => a.kind === "page-image",
-        );
-        if (!picture)
-          throw new FillRefusal(
-            `Index and save the picture of page ${quote(page?.pageId)} first: the manifest lists it.`,
-          );
-        return picture.id as string;
-      });
-      args.sources = pictures;
+    if (args.content.pages !== undefined && !Array.isArray(args.content.pages))
+      throw new FillRefusal(
+        "Leave content.pages out, or send a list of {pageId}: the app lists the page subjects in reading order.",
+      );
+    // The pages are the production's page subjects in reading order, so the Manager need
+    // not list them: the book layout's order when one is saved, else the cover first.
+    if (!Array.isArray(args.content.pages)) {
+      const pageSubjects = [...this.subjects.values()].filter(
+        (s) => s.kind === "page",
+      );
+      const book = [...this.subjects.values()].find((s) => s.kind === "book");
+      const layout = (book?.artifacts ?? []).find(
+        (a: Obj) => a.kind === "book-layout",
+      );
+      const layoutRevision = layout?.currentRevisionId ?? null;
+      let order: string[] = [];
+      if (typeof layoutRevision === "string") {
+        await this.load([layoutRevision]);
+        const laid = this.read.get(layoutRevision)?.content;
+        if (isObj(laid) && Array.isArray(laid.pages))
+          order = laid.pages
+            .map((page: Obj) => page?.id)
+            .filter((id: unknown): id is string => typeof id === "string");
+      }
+      const rank = (s: Obj) => {
+        const at = order.indexOf(s.id);
+        return at === -1 ? order.length : at;
+      };
+      const first = (s: Obj) => (s.pageRole === "cover" ? 0 : 1);
+      args.content.pages = pageSubjects
+        .map((s, index) => ({ s, index }))
+        .sort(
+          (x, y) =>
+            first(x.s) - first(y.s) ||
+            rank(x.s) - rank(y.s) ||
+            x.index - y.index,
+        )
+        .map(({ s }) => ({ pageId: s.id }));
     }
+    args.content.continuityPairs ??= [];
+    const pages: Obj[] = args.content.pages;
+    const pictureOf = (page: Obj) => {
+      const subject = this.subjects.get(String(page?.pageId));
+      const picture = (subject?.artifacts ?? []).find(
+        (a: Obj) => a.kind === "page-image",
+      );
+      if (!picture)
+        throw new FillRefusal(
+          `Index and save the picture of page ${quote(page?.pageId)} first: the manifest lists it.`,
+        );
+      return picture.id as string;
+    };
+    const pictures = pages.map(pictureOf);
+    if (args.sources === undefined) args.sources = pictures;
     args.sources = await this.cite(args.sources, "sources");
-    // Each page's assetId is its picture's original: the Manager names the page only.
-    if (named)
-      pages.forEach((page, index) => {
-        const original = this.revision(
-          (args.sources as { revisionId: string }[])[index].revisionId,
-        ).assets[0];
-        if (isObj(page) && page.assetId === undefined && original)
-          page.assetId = original.assetId;
-      });
+    const cited = args.sources as { artifactId: string; revisionId: string }[];
+    // Each page's assetId is its picture's original, whoever named the sources: the
+    // Manager names the page only, and a page whose picture is not cited is refused.
+    pages.forEach((page, index) => {
+      const source = cited.find((c) => c.artifactId === pictures[index]);
+      if (!source)
+        throw new FillRefusal(
+          `Cite the picture of page ${quote(page?.pageId)} (${quote(pictures[index])}) in the manifest's sources, or leave sources out.`,
+        );
+      const original = this.revision(source.revisionId).assets[0];
+      if (isObj(page) && page.assetId === undefined && original)
+        page.assetId = original.assetId;
+    });
     if (args.assets === undefined)
-      args.assets = (args.sources as { revisionId: string }[]).flatMap(
+      args.assets = cited.flatMap(
         (source) => this.revision(source.revisionId).assets,
       );
     args.evidence ??= [];
