@@ -128,6 +128,13 @@ samples. Consume once per request, never per retry. Clarifications and automatic
 repairs do not consume customer revisions. Page edits preserve locked sources.
 Lock transactionally before downstream authorization; failure/unknown does not unlock.
 
+A change the creator types at an open question (a checkpoint, or "request changes" on an
+approval) is a revision of what that question shows, under these same gates (owner
+decision 2026-12-19). The book page prices it first: the package's included change, or
+credits. Only the creator's confirmation sends the reply; the waiting Run then ends and
+the revision starts, with the reply as the question's answer. A question that shows
+nothing revisable, or whose stage is locked, takes typed text as an ordinary answer.
+
 ### R07 — MCP security and operations
 
 One configured service credential covers the catalog; automatic scoped Run context

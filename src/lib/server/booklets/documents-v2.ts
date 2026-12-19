@@ -51,7 +51,12 @@ export const productionV2Schema = productionDocumentSchema
     // The next exchange reads it and ends the Run with a pause; start, Continue and a
     // page edit clear it after their own account check. Missing means not flagged.
     stopRequested: z
-      .strictObject({ at: z.date(), reason: z.enum(["account", "run"]) })
+      // "change": the creator asked for a change at a question, which starts as a
+      // revision once the waiting Run has ended (R06).
+      .strictObject({
+        at: z.date(),
+        reason: z.enum(["account", "run", "change"]),
+      })
       .optional(),
     // D21 (#64 R3): the usage totals an exchange checks its limits against, instead of
     // aggregating the usage records on every call. Text, image and non-paid call

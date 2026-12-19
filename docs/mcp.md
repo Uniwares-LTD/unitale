@@ -338,7 +338,7 @@ capability and Firebase account check), `accountCheck` (only the Firebase lookup
 `scope` minus `scopeRead` is the transaction's setup),
 the booklet context sections (each recorded when it ends: `suite`, `facts`, `preflight`,
 `corrections`, `review` for the focused revision, acceptance and whole-book reviews,
-`usage`, `costs` and `bounds`; `suiteRead` and `boundsEvents` time the stored-policy read inside `suite` (with its check; about 0 ms when the exchange transaction has already read it) and the Run-event count inside `bounds`; `resultWait` is a brief context waiting for a specialist result), and `run` (the whole tool call after authorization, so it includes `scope` and the context sections). Phases
+`usage`, `costs` and `bounds`; `suiteRead` and `boundsEvents` time the stored-policy read inside `suite` (with its check; about 0 ms when the exchange transaction has already read it) and the Run-event count inside `bounds`; `resultWait` is a brief context waiting for a specialist result; `retain` is the exchange storing a drawn picture's original before its transaction: download, checks and the object store put), and `run` (the whole tool call after authorization, so it includes `scope` and the context sections). Phases
 overlap and need not add up to `durationMs`. `run` is recorded only when the tool
 returns. In a timed-out call the record keeps only the phases that had finished, so the
 first missing phase shows where the time went; with no `phases` at all, authorization
@@ -986,7 +986,8 @@ Manager no longer waits for it. The exchange:
   settlement. Booklet work outside the transaction in the same call also uses it.
 - does not read or bump `accountAccess` (D23). A suspension and a booklet Run's
   cancellation set `stopRequested` on the account's or the Run's `in-progress`
-  productions in their own transaction, through the `accessRevoked` and `runCancelled`
+  productions in their own transaction (the application sets it too, with reason
+  `change`, when the creator confirms a change at an open question, R06), through the `accessRevoked` and `runCancelled`
   server-extension hooks ([services](services.md)). The exchange declares `stopFlag`, so
   the handler skips its account read; it reads the flag and ends the Run with a
   `stop_requested` pause. Its production write is version-guarded, so a suspension that
