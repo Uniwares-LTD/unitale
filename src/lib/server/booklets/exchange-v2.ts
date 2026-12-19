@@ -2574,9 +2574,11 @@ export function bookletExchangeToolV2(deps: {
       pending.final !== true
     )
       return none;
-    const row = await db
-      .collection<WorkV2>("bookletWork")
-      .findOne({ ownerId: actor.uid, productionId: production._id, callId });
+    const row = await db.collection<WorkV2>("bookletWork").findOne(
+      { ownerId: actor.uid, productionId: production._id, callId },
+      // The request is large and unused here: only the generate result is read.
+      { projection: { operation: 1, status: 1, resultPayload: 1 } },
+    );
     if (
       !row ||
       row.operation !== "generate" ||
@@ -2630,9 +2632,11 @@ export function bookletExchangeToolV2(deps: {
       : null;
     if (!isObj(pending) || pending.callId !== callId) return false;
     const read = () =>
-      db
-        .collection<WorkV2>("bookletWork")
-        .findOne({ ownerId: actor.uid, productionId: production._id, callId });
+      db.collection<WorkV2>("bookletWork").findOne(
+        { ownerId: actor.uid, productionId: production._id, callId },
+        // Polled every pollMs: only the status, service and result are looked at.
+        { projection: { status: 1, service: 1, resultPayload: 1 } },
+      );
     let row = await read();
     const waiting = () =>
       row?.status === "dispatching" &&
