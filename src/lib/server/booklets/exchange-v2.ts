@@ -7,7 +7,7 @@ import type { RegisteredTool, ToolContext } from "../mcp/tools";
 import { refusalReason } from "../mcp/refusal";
 import { fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict } from "./context";
-import { bookletRepositoryV2 } from "./repository-v2";
+import { bookletRepositoryV2, correctionRootOf } from "./repository-v2";
 import { signalBooklet } from "./signals";
 import {
   exchangeCallDb,
@@ -1694,9 +1694,19 @@ export function bookletExchangeToolV2(deps: {
           prepare.targetIds,
           { final: true },
           index,
+          // Its task is the Generate's: the root names that operation, as registration checks.
           prepare.correction
             ? {
                 correction: {
+                  rootId: correctionRootOf(
+                    s.production._id,
+                    {
+                      service: "image-executor",
+                      operation: "generate",
+                      targetIds: prepare.targetIds,
+                    },
+                    s.production.revisionChargeId ?? "platform",
+                  ),
                   family: prepare.correction.family,
                   findingIds: prepare.correction.findingIds,
                 },
@@ -1721,11 +1731,15 @@ export function bookletExchangeToolV2(deps: {
         // A picture is judged beside the reference pictures it was made from: its cited
         // character and location references follow its own originals (real journey 2: the
         // cover review was inconclusive without them). Only its own originals are reviewed.
-        const cited = image
-          ? revision.sources
-              .map((source) => source.revisionId)
-              .filter((id) => id !== revision._id)
-          : [];
+        // A corrected picture cites its own earlier version as the finding's baseline; an
+        // image review judges only this version, so the baseline is left to the correction
+        // review (its originals would otherwise be selected but never reviewed).
+        const sources = revision.sources.filter(
+          (source) =>
+            source.revisionId !== revision._id &&
+            !(image && source.artifactId === revision.artifactId),
+        );
+        const cited = image ? sources.map((source) => source.revisionId) : [];
         // Sequential: `bound` is one transaction session, which takes one operation at a time.
         const earlier = await bound.collection("bookletWork").countDocuments({
           ownerId: actor.uid,
@@ -1828,9 +1842,7 @@ export function bookletExchangeToolV2(deps: {
               revisionId: revision._id,
               contentHash: revision.contentHash,
             },
-            ...revision.sources.filter(
-              (source) => source.revisionId !== revision._id,
-            ),
+            ...sources,
           ],
           references,
           // A repeat review of the same version carries the attempt marker (commitment 2);
@@ -2281,6 +2293,7 @@ export function bookletExchangeToolV2(deps: {
             media.read(String(production._id), ref.assetId),
           ),
         );
+        context.signal.throwIfAborted();
         for (const [index, ref] of references.data.entries()) {
           const original = originals[index];
           if (

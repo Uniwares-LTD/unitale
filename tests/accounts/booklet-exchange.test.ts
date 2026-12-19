@@ -3117,6 +3117,7 @@ test("booklet exchange", async (t) => {
             quality: string,
             name = "checked",
             cited: any[] = [],
+            correction: any = null,
           ) => {
             const specification = name === "checked" ? spec : mixedSpec;
             const reply = await exchange({
@@ -3163,7 +3164,10 @@ test("booklet exchange", async (t) => {
                     ),
                     references: [],
                     constraints: {},
-                    registration: { targets: [name + "-output"] },
+                    registration: {
+                      targets: [name + "-output"],
+                      ...(correction ? { correction } : {}),
+                    },
                   },
                 ],
               },
@@ -3557,6 +3561,40 @@ test("booklet exchange", async (t) => {
             }),
             3,
           );
+          // A corrected redraw: the preparation names the mixed picture's confirmed finding,
+          // and its chained Generate carries the same correction under the Generate's own
+          // task (real journey 2). Its paid call is extra to the later tests' image budget.
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $inc: { "creativeConfigSnapshot.execution.maxImageCalls": 1 } },
+            );
+          await picture(
+            await fenceNow(),
+            "mixed-2",
+            "medium",
+            "mixed",
+            [mixedRevision],
+            {
+              family: "image",
+              findingIds: ["finding-1"],
+            },
+          );
+          const redrawn = (await db.collection("bookletWork").findOne({
+            callId: fingerprint(["exchange-generate", "mixed-2"]),
+          }))!;
+          assert.deepEqual(redrawn.correction, {
+            rootId: fingerprint([
+              "production",
+              "image-executor",
+              "generate",
+              ["mixed-output"],
+              "platform",
+            ]),
+            family: "image",
+            findingIds: ["finding-1"],
+          });
         } finally {
           globalThis.fetch = previousFetch;
           if (previousMode === undefined) delete process.env.DIFY_MODE;

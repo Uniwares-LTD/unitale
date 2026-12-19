@@ -1085,7 +1085,10 @@ export function bookletRepositoryV2(
           { session },
         );
         if (!row) throw bookletMissing("correction rootId", rootId);
-        const family = row.category === "paidImage" ? "image" : "llm";
+        const family =
+          row.category === "paidImage" || row.service === "image-executor"
+            ? "image"
+            : "llm";
         const funding = await correctionFunding(p, row, session);
         const history = await correctionHistory(p, row, funding, session);
         return {
@@ -1251,7 +1254,13 @@ export function bookletRepositoryV2(
           } else if (value.retryOf)
             throw bookletConflict("Retry predecessor is unavailable.");
           if (value.correction) {
-            const family = value.category === "paidImage" ? "image" : "llm";
+            // A picture's correction is one image correction from its preparation through
+            // its Generate, so both carry the image family.
+            const family =
+              value.category === "paidImage" ||
+              value.service === "image-executor"
+                ? "image"
+                : "llm";
             if (
               value.service === "quality-reviewer" ||
               !value.targetIds.length ||
