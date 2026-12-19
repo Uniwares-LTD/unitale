@@ -27,6 +27,7 @@ lifecycle behavior over existing fields, so the JSON and diagrams need no furthe
 An exhausted confirmed retriable failure can now carry optional
 `retryAuthorization {key, authorizedAt, consumedByCallId}`. The authenticated owner
 grants one extra attempt through an application service; Manager cannot grant it.
+A retry row's `retryOf` names the failed call of the same action that it retries.
 Existing repository receipts deduplicate the click, and an audit event records it.
 Registration consumes the grant atomically and increments the existing retry ordinal;
 automatic and correction allowances are not reset. Observers store an exhausted failure
@@ -100,6 +101,9 @@ atomic; existing v1 records are never converted. Strict v1 readers remain unchan
 mixed readers discriminate documentVersion. Production v2 adds creation identity,
 a snapshotted retry policy and a versioned opaque checkpoint capped at 64 KiB.
 The JSON example includes an independent v2 draft beside unchanged v1 examples.
+`checkpoint.humanInteraction` holds the one open or latest question: its request id,
+the creator's `response` once answered, and `acted: true` once an exchange carried a
+decision after the answer that was not refused. A new question overwrites it.
 
 V2 content preserves exact manuscript text and useful JSON creative fields. It adds
 native image-spec/book-layout/page-spec variants and source contentHash identities;
@@ -691,9 +695,9 @@ execution admission requirements; these services make no provider calls.
 `bookletAssets` stores originals and derivatives as separate records. Metadata
 includes hash, byte count, MIME, dimensions, generation/source provenance, durable
 storage choice, staging/ready state, revision attachments and a reference fence.
-Original bytes are never normalized. Local bytes live in 1 MiB binary parts in
-`bookletAssetBytes`; configured private S3 storage uses the existing object-store
-adapter. Retention accepts a complete bounded buffer (default 64 MiB and 16 million
+Original bytes are never normalized. Configured private storage uses the object-store adapter,
+whether `ASSET_STORE=s3` or, for local work and tests, `ASSET_STORE=fs`; only an
+unconfigured fallback writes 1 MiB binary parts to `bookletAssetBytes`. Retention accepts a complete bounded buffer (default 64 MiB and 16 million
 pixels), verifies decoding and hash, and resumes the same immutable storage key.
 A generation has one original receipt. Display derivatives retain `originalAssetId`
 and never substitute for source images. Owned display derivatives remain available after revision entitlement expiry. There is no upload or URL-fetch endpoint.

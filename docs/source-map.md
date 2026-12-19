@@ -60,6 +60,9 @@ and the adapter; the table does not require unrelated suites for every task.
   owns the checkpoints that implement it, with its status table and the rules for
   unattended work; [its history](features/booklet-generation/responsiveness-history.md)
   holds the dated build diary.
+  [Booklet package review](features/booklet-generation/package-review.md) records the
+  conflicts and gaps between the built #64 package and its documents, and the plan to
+  close them.
   [Values the booklet models produce](features/booklet-generation/model-values.md)
   classifies every value the Manager and the specialists produce, what happens when one
   is wrong, and the refusal baseline behind the plan's model-value slices.

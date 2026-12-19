@@ -325,7 +325,8 @@ nor read something new; at 8 the Run pauses with code `loop_guard`, and Continue
 it. A success removes only that action's refusals. A checkpoint without these keys is
 accepted. When the checkpoint would exceed 64 KiB, `lastRead` and then `journal` are dropped.
 
-The loop runs at most 20 turns. The longest turn executes 24 nodes, so a Run ends with
+The loop (revision 29) runs at most 20 turns. The longest turn executes 24 nodes. Packages
+0.4.0 and 0.5.0 run at most 71 iterations of at most 7 nodes. Either way a Run ends with
 `status: partial` and code `step_budget` before Dify's limit of 500 node executions.
 Every stop carries a code: `paused`, `loop_guard`, `app_refused`, `usage_gate`,
 `step_budget`, `uncertain` or `child_failed`. `finish` shows fixed text per code, and

@@ -280,7 +280,26 @@ stopped, so one slow stop cannot hold the others back.
 A guard stop that the Manager's own request caused (`app_refused`, `loop_guard`) shows the
 creator a plain message of what kind of stop it was; the same refusal across Runs shows that
 the step keeps stopping (#64 P3). A finished picture the store refuses (frames, size or
-format) pauses with `retention_failed` and the stored cause. The refusal notes the Manager
+format), or whose download link expired before it was stored, pauses with
+`retention_failed` and the stored cause.
+
+A picture that was drawn but never stored is handled at the start of the next Run (#64,
+2026-12-19). The Run's first exchange stores it when its file can still be fetched, and
+otherwise marks its work row failed with the lost-picture `failureReason`, with
+`resultAvailable` false. Such a row always counts as a failure the creator may continue
+from. Continue grants one more attempt to a failed step that was not stopped at its
+limit, once its allowance is used, so the picture allowance of 0 above does not block
+this redraw. When the Manager then sends the same preparation again for that picture
+(same intent, feedback and correction findings), the exchange draws it again itself as a
+retry of the lost call. A preparation with a different intent, feedback or correction
+findings is new work; changed sources alone do not stop the redraw. A retry does not
+spend its correction's allowance a second time. The redraw is one more picture call
+against the booklet's picture-call limit; the creator pays nothing more.
+
+A Run that ends at its own step budget (`step_budget`) is not a failure. The open book
+page continues it without a press (owner decision 2026-12-19). When 4 Runs in a row have
+each ended at the step budget, the page stops continuing and the creator presses Continue. Nothing continues a booklet while its page is
+closed. The refusal notes the Manager
 reads are never shown. `scripts/dify/refusal-scan.mjs` and `scripts/staging/journey.mjs`
 report refusals by class and the exchange timings for a measured journey.
 
