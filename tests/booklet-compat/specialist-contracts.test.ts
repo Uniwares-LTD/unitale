@@ -1242,6 +1242,61 @@ test("the art director's facts and style come from their sources, not from the m
   assert.equal(bare.items[0].proposals[0].content.requiredFeatures.length, 2);
 });
 
+test("an image spec without a style takes the one style source; broken content names the parser error", () => {
+  // Real journey 2: the model copied the nested style into the encoded content and dropped a brace.
+  const spec = good.find((c) => c.operation === "character_spec")!;
+  const r = sent(spec);
+  // sent() copies shallowly, so an earlier test's pushed style may be present: keep exactly one.
+  r.sources = [
+    ...r.sources.filter((s: any) => s.content?.kind !== "style"),
+    source("style", {
+      kind: "style",
+      direction: "Soft watercolour.",
+      letteringDirection: "Round.",
+      exclusions: [],
+    }),
+  ];
+  const proposal = (content: object) => ({
+    kind: "image-spec",
+    subjectId: "subject-1",
+    content,
+  });
+  const packed = pack(
+    "art-director",
+    r,
+    item([proposal({ purpose: "Sheet.", requiredFeatures: [] })]),
+  );
+  assert.equal(
+    packed.status,
+    "succeeded",
+    JSON.stringify(packed.items[0].limitations),
+  );
+  assert.equal(
+    packed.items[0].proposals[0].content.style.direction,
+    "Soft watercolour.",
+  );
+  const broken = pack("art-director", r, {
+    items: [
+      {
+        ...item([]).items[0],
+        proposals: [
+          {
+            ...proposal({}),
+            // item() would encode it; this is the model's own string, one brace short.
+            content:
+              '{"purpose":"Sheet.","requiredFeatures":[],"style":{"a":{}}',
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(broken.items[0].status, "failed");
+  assert.match(
+    broken.items[0].limitations.at(-1),
+    /must be one JSON object \(Expecting ',' delimiter: line 1 column \d+/,
+  );
+});
+
 test("the page composer names only text IDs and offsets; code supplies the rest from the request and manuscript", () => {
   const paginate = good.find((c) => c.operation === "paginate")!;
   const r = sent(paginate);
