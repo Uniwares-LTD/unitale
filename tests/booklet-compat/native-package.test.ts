@@ -1090,16 +1090,55 @@ test("Reviewer rejects unseen coverage, uncertain pass and advisory-only repair"
       observed: "Ambiguous",
     },
   ];
-  assert.match(
-    broken("quality-reviewer", { request: JSON.stringify(r), response }),
-    /uncertain/,
-  );
+  const packed = () =>
+    JSON.parse(
+      run("quality-reviewer", "pack", { request: JSON.stringify(r), response })
+        .result,
+    ).items[0];
+  // B: the pack normalises its own malformed output instead of failing the item.
+  let item = packed();
+  assert.equal(item.status, "succeeded");
+  assert.equal(item.proposals[0].content.disposition, "inconclusive");
+  assert.match(item.limitations.join(" "), /became inconclusive/);
   content.findings[0].classification = "advisory";
   content.disposition = "repair";
-  assert.match(
-    broken("quality-reviewer", { request: JSON.stringify(r), response }),
-    /confirmed/,
+  item = packed();
+  assert.equal(item.proposals[0].content.disposition, "inconclusive");
+  assert.match(item.limitations.join(" "), /without a confirmed finding/);
+  // A pass with limitations is inconclusive.
+  content.disposition = "pass";
+  content.limitations = ["could not see the corner"];
+  assert.equal(packed().proposals[0].content.disposition, "inconclusive");
+  // A finding on a target that is not under review becomes a limitation.
+  content.limitations = [];
+  content.findings = [
+    {
+      ...content.findings[0],
+      id: "f-1",
+      targetId: "page-9",
+      classification: "confirmed",
+    },
+    { ...content.findings[0], id: "f-2", targetId: "page-1" },
+  ];
+  item = packed();
+  const moved = item.proposals[0].content;
+  assert.deepEqual(
+    moved.findings.map((f: any) => f.id),
+    ["f-2"],
   );
+  assert.match(moved.limitations[0], /page-9/);
+  assert.equal(moved.disposition, "inconclusive");
+  // Duplicate finding ids are made unique.
+  const base = { ...content.findings[1], id: "f-1" };
+  content.limitations = [];
+  content.disposition = "pass";
+  content.findings = [{ ...base }, { ...base }];
+  item = packed();
+  assert.deepEqual(
+    item.proposals[0].content.findings.map((f: any) => f.id),
+    ["f-1", "f-1-2"],
+  );
+  assert.equal(item.proposals[0].content.disposition, "pass");
 });
 
 function imageRequest(): any {
@@ -3791,7 +3830,7 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
     "Artifact kinds by subject kind: book holds concept, outline, manuscript, roster, style, book-layout, book-manifest",
     'Page roles: "cover" or "story"',
     "Review operations by what is reviewed",
-    '"kind":"book-manifest","pages":[{"pageId"',
+    '"kind":"book-manifest"}',
     // The audience question belongs to the package (D22).
     'brief.audience reads "Not stated" and the idea names no audience, ask',
   ])
@@ -3831,4 +3870,233 @@ test("manifest.json's sha256 and bytes are those of each workflow file", () => {
     );
     assert.equal(bytes.length, workflow.bytes, workflow.path);
   }
+});
+
+function layoutPack(text: string, spans: any[], storyPages = 1, pages?: any[]) {
+  const r = request("page-composer", "paginate");
+  r.sources = [
+    {
+      artifactId: "manuscript",
+      revisionId: "m1",
+      contentHash: "h",
+      content: {
+        kind: "manuscript",
+        units: [
+          {
+            id: "unit-1",
+            texts: [{ id: "text-1", kind: "narration", text }],
+          },
+        ],
+      },
+    },
+  ];
+  r.constraints = {
+    storyPages,
+    includeCover: false,
+    maxPanelsPerPage: 8,
+    canvas: { width: 1024, height: 1536 },
+    direction: "ltr",
+  };
+  const content = {
+    pages: (pages ?? [{ id: "page-1", role: "story" }]).map((p, n) => ({
+      ...p,
+      panels:
+        n === 0
+          ? spans.map((s, k) => ({ id: "panel-" + k, lettering: [s] }))
+          : [{ id: "panel-0", lettering: [] }],
+    })),
+    canvas: r.constraints.canvas,
+    direction: "ltr",
+  };
+  const response = {
+    items: [
+      {
+        itemId: "item-1",
+        status: "succeeded",
+        proposals: [{ kind: "book-layout", subjectId: "book", content }],
+        limitations: [],
+      },
+    ],
+  };
+  return JSON.parse(
+    run("page-composer", "pack", { request: JSON.stringify(r), response })
+      .result,
+  ).items[0];
+}
+
+test("C: a span names a paragraph by index, shown to the model by the validate node, and code derives its offsets", () => {
+  const text =
+    "\n\nA Heading\nDr. Smith left. He did not say why.\n\nLast one.";
+  const item = layoutPack(text, [
+    { textId: "text-1", paragraph: 0 },
+    { textId: "text-1", paragraph: 1 },
+    { textId: "text-1", paragraph: 2 },
+  ]);
+  assert.equal(item.status, "succeeded", JSON.stringify(item.limitations));
+  const spans = item.proposals[0].content.pages[0].panels.map(
+    (p: any) => p.lettering[0],
+  );
+  // Contiguous, covering the text, with the leading breaks in the first piece.
+  assert.equal(spans.map((s: any) => s.text).join(""), text);
+  assert.equal(spans[0].start, 0);
+  assert.ok(spans[0].text.startsWith("\n\nA Heading"));
+  const out = layoutPack(text, [{ textId: "text-1", paragraph: 9 }]);
+  assert.equal(out.status, "failed");
+  assert.match(
+    out.limitations[0],
+    /span\.paragraph must be a whole index from 0 to 2/,
+  );
+  const sentence = layoutPack(text, [{ textId: "text-1", sentence: 0 }]);
+  assert.equal(sentence.status, "failed");
+  assert.match(sentence.limitations[0], /sentence is not supported/);
+  // The model sees each multi-paragraph text's numbered openings.
+  const r = request("page-composer", "paginate");
+  r.sources = [
+    {
+      artifactId: "manuscript",
+      revisionId: "m1",
+      contentHash: "h",
+      content: {
+        kind: "manuscript",
+        units: [
+          {
+            id: "unit-1",
+            texts: [
+              { id: "text-1", kind: "narration", text },
+              { id: "text-2", kind: "title", text: "Whole" },
+            ],
+          },
+        ],
+      },
+    },
+  ];
+  r.constraints = {
+    storyPages: 1,
+    includeCover: false,
+    maxPanelsPerPage: 8,
+    canvas: { width: 1024, height: 1536 },
+    direction: "ltr",
+  };
+  const seen = JSON.parse(
+    run("page-composer", "validate", {
+      request: JSON.stringify(r),
+      references: [],
+      execution_ready: "true",
+    }).request,
+  );
+  assert.deepEqual(seen.items[0].input.paragraphs, {
+    "text-1": ["A Heading", "Dr. Smith left. He did not say why.", "Last one."],
+  });
+});
+
+test("C: CRLF, whitespace-only lines and Persian text make no phantom paragraphs; ids are guarded; each item lists its own texts", () => {
+  const cases: [string, number][] = [
+    ["a\r\n\r\nb", 2],
+    ["a\n  \n\t\nb\n   ", 2],
+    [
+      "\u0633\u0644\u0627\u0645\n\n\u062c\u0647\u0627\u0646\u060c \u062e\u0648\u0628\u06cc\u061f",
+      2,
+    ],
+  ];
+  for (const [text, count] of cases) {
+    const spans = Array.from({ length: count }, (_, k) => ({
+      textId: "text-1",
+      paragraph: k,
+    }));
+    const item = layoutPack(text, spans);
+    assert.equal(item.status, "succeeded", JSON.stringify(item.limitations));
+    const out = item.proposals[0].content.pages[0].panels.map(
+      (p: any) => p.lettering[0],
+    );
+    assert.equal(out.map((x: any) => x.text).join(""), text);
+    assert.equal(
+      layoutPack(text, [...spans, { textId: "text-1", paragraph: count }])
+        .status,
+      "failed",
+    );
+  }
+  const source = (texts: any[]) => [
+    {
+      artifactId: "manuscript",
+      revisionId: "m1",
+      contentHash: "h",
+      content: { kind: "manuscript", units: [{ id: "u", texts }] },
+    },
+  ];
+  const r = request("page-composer", "paginate");
+  r.constraints = {
+    storyPages: 1,
+    includeCover: false,
+    maxPanelsPerPage: 8,
+    canvas: { width: 1024, height: 1536 },
+    direction: "ltr",
+  };
+  const validate = (req: any) =>
+    run("page-composer", "validate", {
+      request: JSON.stringify(req),
+      references: [],
+      execution_ready: "true",
+    });
+  r.sources = source([
+    { id: "t1", kind: "narration", text: "a\r\n\r\nb" },
+    { id: "t2", kind: "narration", text: "c\n\nd" },
+  ]);
+  r.items[0].input = { textIds: ["t2"] };
+  const seen = JSON.parse(validate(r).request);
+  assert.deepEqual(seen.items[0].input.paragraphs, { t2: ["c", "d"] });
+  r.sources = source([{ kind: "narration", text: "a" }]);
+  assert.throws(() => validate(r), /needs a string id and text/);
+});
+
+test("D: a wrong page count fails the item naming both counts", () => {
+  const two = [
+    { id: "page-1", role: "story" },
+    { id: "page-2", role: "story" },
+  ];
+  const item = layoutPack("A.", [{ textId: "text-1" }], 1, two);
+  assert.equal(item.status, "failed");
+  assert.match(
+    item.limitations[0],
+    /page count mismatch: the layout has 2 story pages but storyPages is 1/,
+  );
+});
+
+test("E: the art director's style comes from exactly one style source", () => {
+  const r = request("art-director", "sample_spec");
+  const style = (n: number) => ({
+    artifactId: "style-" + n,
+    revisionId: "style-rev-" + n,
+    contentHash: "h",
+    content: { kind: "style", direction: "d" + n },
+  });
+  const pack = (sources: any[], spec: any) =>
+    JSON.parse(
+      run("art-director", "pack", {
+        request: JSON.stringify({ ...r, sources }),
+        response: {
+          items: [
+            {
+              itemId: "item-1",
+              status: "succeeded",
+              proposals: [
+                { kind: "image-spec", subjectId: "s", content: spec },
+              ],
+              limitations: [],
+            },
+          ],
+        },
+      }).result,
+    ).items[0];
+  const spec = { purpose: "p", requiredFeatures: [], style: "mine" };
+  assert.deepEqual(
+    pack([style(1)], spec).proposals[0].content.style,
+    style(1).content,
+  );
+  const none = pack([], { ...spec, style: undefined });
+  assert.equal(none.status, "failed");
+  assert.match(none.limitations[0], /no style source/);
+  assert.equal(pack([], spec).proposals[0].content.style, "mine");
+  const many = pack([style(1), style(2)], spec);
+  assert.equal(many.status, "failed");
+  assert.match(many.limitations[0], /ambiguous style: sources hold 2/);
 });

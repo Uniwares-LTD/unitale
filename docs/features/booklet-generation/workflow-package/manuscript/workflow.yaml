@@ -262,6 +262,8 @@ workflow:
                     need(isinstance(t.get("text"), str) and t["text"] != "", "every text needs non-empty text")
                     drop_null(t, "speaker")
                     need("speaker" not in t or is_id(t["speaker"]), "text.speaker must be a subject ID, or be omitted")
+            def normalize(want, content):
+                return None
             def prepare(r):
                 return None
             def check(r, want, i, scope):
@@ -359,6 +361,7 @@ workflow:
                 need(not missing, kind + " content is missing " + ", ".join(missing))
                 if r["intent"] == "revise":
                     need(p["subjectId"] in want.get("targetIds", [want.get("targetId")]), "Revision escaped target")
+                normalize(want, p["content"])
                 shape(r, p["content"])
                 p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
             def matched(r, value):
