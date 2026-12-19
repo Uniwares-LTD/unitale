@@ -988,6 +988,38 @@ test("a correction names its findings: the app adds the task's family and rootId
   assert.match(picture.registration.correction.rootId, /^[a-f0-9]{64}$/);
 });
 
+test("a correction cites the revision its findings were confirmed on, without the Manager naming it", async () => {
+  // P7 real journey 3: a picture correction that cited only its specification and references
+  // was refused for want of its baseline, twice, and the booklet paused.
+  reviews.push({
+    reviewed: [{ artifactId: "book-style", revisionId: "rev-style-0" }],
+    findings: [{ id: "finding-base", classification: "confirmed" }],
+  });
+  try {
+    const filled = await fillAction(
+      "service",
+      {
+        service: "art-director",
+        callId: "fix-style-baseline",
+        operation: "style",
+        intent: "revise",
+        items: [{ targetId: "book", feedback: "Softer colours." }],
+        registration: { correction: { findingIds: ["finding-base"] } },
+      },
+      store(),
+    );
+    assert.ok(
+      filled.sources.some(
+        (s: any) =>
+          s.artifactId === "book-style" && s.revisionId === "rev-style-0",
+      ),
+      JSON.stringify(filled.sources),
+    );
+  } finally {
+    reviews.pop();
+  }
+});
+
 test("a correction review names its findings: the app adds the baseline they were found on", async () => {
   const finding = {
     id: "finding-1",
