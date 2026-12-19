@@ -8,7 +8,7 @@ import { parseAssetConfig } from "../../config/assets";
 import type { CreditActor } from "../store/credit-types";
 import { fingerprint } from "../foundation/canonical";
 import {
-  s3ObjectStore,
+  configuredObjectStore,
   type ObjectReference,
   type PrivateObjectStore,
 } from "../runs/object-store";
@@ -117,7 +117,7 @@ export function bookletMedia(
   function store() {
     if (options.store !== undefined) return options.store;
     const config = parseAssetConfig(process.env);
-    return config.mode === "s3" ? s3ObjectStore(config) : null;
+    return configuredObjectStore(config);
   }
   async function owned(
     productionId: string,

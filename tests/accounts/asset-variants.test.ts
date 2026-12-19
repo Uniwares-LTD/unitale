@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { MongoClient } from "mongodb";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import sharp from "sharp";
@@ -12,6 +15,7 @@ import {
   runAssetDigest,
   type RunAsset,
 } from "../../src/lib/server/runs/media";
+import { fsObjectStore } from "../../src/lib/server/runs/object-store";
 import { coreMigrations } from "../../src/lib/server/core-migrations";
 
 // A noisy photo-like PNG compresses poorly, like generated result images.
@@ -51,7 +55,7 @@ test("variants are bounded WebP renditions smaller than the original", async () 
     assert.equal(variant.mime, "image/webp");
     assert.ok(variant.width <= limit && variant.height <= limit);
     assert.ok(variant.bytes < png.length);
-    const bytes = Buffer.from(variant.base64, "base64");
+    const bytes = Buffer.from(variant.base64!, "base64");
     assert.equal(bytes.length, variant.bytes);
     assert.equal(digest(bytes), variant.digest);
     assert.equal((await sharp(bytes).metadata()).format, "webp");
@@ -192,6 +196,52 @@ test("asset reads serve variants lazily, revalidate by digest and stay owned", a
       {},
     );
   } finally {
+    await client.close();
+    await repl.stop();
+  }
+});
+
+test("pictures in the file store keep no variant bytes and rebuild them on view", async () => {
+  const repl = await MongoMemoryReplSet.create({
+    binary: { downloadDir: ".cache/mongodb-binaries" },
+    replSet: { count: 1 },
+  });
+  const client = new MongoClient(repl.getUri()),
+    db = client.db("asset-variants-fs");
+  const root = await mkdtemp(join(tmpdir(), "asset-fs-"));
+  const previous = { ...process.env };
+  Object.assign(process.env, {
+    APP_ENV: "local",
+    ASSET_STORE: "fs",
+    ASSET_FS_ROOT: root,
+  });
+  try {
+    const png = await photo(900, 600);
+    const store = fsObjectStore({ mode: "fs", root });
+    const key = store.key("00000000-0000-4000-8000-000000000001");
+    const object = await store.put(key, png, "image/png", digest(png));
+    const { base64: _omit, ...stored } = asset("asset-fs", "owner", png);
+    await db.collection<RunAsset>("runAssets").insertOne({ ...stored, object });
+
+    const thumb = await readRunAsset(db, "owner", "asset-fs", "thumb");
+    assert.equal(thumb.mime, "image/webp");
+    assert.ok(thumb.bytes.length < png.length);
+    assert.equal(digest(thumb.bytes), thumb.digest);
+    const row = await db
+      .collection<RunAsset>("runAssets")
+      .findOne({ _id: "asset-fs" });
+    assert.equal(row?.base64, undefined);
+    assert.ok(row?.variants?.thumb && !row.variants.thumb.base64);
+    assert.equal(row.variants.preview?.base64, undefined);
+    const again = await readRunAsset(db, "owner", "asset-fs", "preview");
+    assert.equal(again.mime, "image/webp");
+    const original = await readRunAsset(db, "owner", "asset-fs");
+    assert.ok(original.bytes.equals(png));
+  } finally {
+    for (const name of ["APP_ENV", "ASSET_STORE", "ASSET_FS_ROOT"])
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    await rm(root, { recursive: true, force: true });
     await client.close();
     await repl.stop();
   }

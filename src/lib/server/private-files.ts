@@ -10,7 +10,10 @@ import { readWallet } from "./store/credits";
 import type { CreditActor } from "./store/credit-types";
 import { validateAiFile, validateFileKind } from "./ai/files";
 import { validatedImage } from "./runs/image";
-import { s3ObjectStore, type ObjectReference } from "./runs/object-store";
+import {
+  configuredObjectStore,
+  type ObjectReference,
+} from "./runs/object-store";
 import { PAGE_SIZE, pageCursor, readCursor } from "./pagination";
 
 /** Resumable files keep their bytes as fixed-size parts after finalization. */
@@ -176,7 +179,7 @@ export async function saveFile(
     JSON.stringify([file.name, file.type, hash(original)]),
   );
   const config = parseAssetConfig(process.env);
-  const store = config.mode === "s3" ? s3ObjectStore(config) : undefined;
+  const store = configuredObjectStore(config) ?? undefined;
   let created = false;
   await readWallet(db, actor.uid, {
     actor,
@@ -260,8 +263,9 @@ const storageUnavailable = () =>
   new AppError("SERVICE_UNAVAILABLE", "File storage unavailable.", 503);
 function objectStore() {
   const config = parseAssetConfig(process.env);
-  if (config.mode !== "s3") throw storageUnavailable();
-  return s3ObjectStore(config);
+  const store = configuredObjectStore(config);
+  if (!store) throw storageUnavailable();
+  return store;
 }
 async function writeGrid(
   db: Db,
@@ -416,7 +420,7 @@ export async function startUpload(
     JSON.stringify(["parts", input.name, input.mime, input.bytes]),
   );
   const config = parseAssetConfig(process.env);
-  const store = config.mode === "s3" ? s3ObjectStore(config) : undefined;
+  const store = configuredObjectStore(config) ?? undefined;
   await readWallet(db, actor.uid, {
     actor,
     persist: async (session) => {

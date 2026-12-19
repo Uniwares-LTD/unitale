@@ -710,7 +710,9 @@ settlement failures show reconciliation and preserve terminal evidence and credi
 holds. Browser results never include provider download links.
 
 `productAssets` promotes validated Run images and tracks domain references,
-reusing the existing MongoDB bytes or private S3 object. Promotion, reference
+reusing the existing private object (or legacy MongoDB bytes). Binary data lives in
+object storage ([ADR 0001](decisions/0001-binary-data-in-object-storage.md)); variants are
+rebuilt on view and Run evidence links to stored copies by digest. Promotion, reference
 removal and cleanup share transactional lifecycle checks. Run cleanup preserves
 referenced objects and defers content cleanup while product application is pending
 or failed. The last product reference permits exact-object deletion after Run
@@ -780,7 +782,7 @@ compatibility exports retain existing imports and persisted artifact association
 
 Private-file reservations share the account wallet transaction fence with legacy
 provider uploads, preventing concurrent quota over-admission. Durable staging
-records precede GridFS/S3 writes. Ready records retain digest, byte count and owned
+records precede object-store (legacy: GridFS) writes. Ready records retain digest, byte count and owned
 references; deleted tombstones preserve retry identity. A fenced maintenance
 consumer reclaims abandoned stages after 24 hours and releases quota only after
 storage removal. Run admission and file-bearing decisions acquire references in

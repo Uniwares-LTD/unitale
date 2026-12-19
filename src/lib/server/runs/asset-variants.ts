@@ -15,13 +15,14 @@ export type AssetVariant = {
   digest: string;
   width: number;
   height: number;
-  base64: string;
+  // Present only while derived bytes are stored; otherwise rebuilt on view.
+  base64?: string;
 };
 export type AssetVariants = Partial<Record<AssetSize, AssetVariant>>;
 
 // Input is already validated and normalized. A size is omitted when it would
 // not be smaller than the original; callers then serve the original.
-export async function buildAssetVariants(original: Buffer) {
+export async function buildAssetVariants(original: Buffer, keepBytes = true) {
   const variants: AssetVariants = {};
   for (const [size, { width, quality }] of Object.entries(assetSizes)) {
     const { data, info } = await sharp(original)
@@ -35,7 +36,7 @@ export async function buildAssetVariants(original: Buffer) {
       digest: createHash("sha256").update(data).digest("hex"),
       width: info.width,
       height: info.height,
-      base64: data.toString("base64"),
+      ...(keepBytes ? { base64: data.toString("base64") } : {}),
     };
   }
   return variants;
