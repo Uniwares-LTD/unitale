@@ -1192,18 +1192,34 @@ export function bookletRepositoryV2(
                 "Cite the registered source identity: the work source differs.",
               );
           }
-          const previousRaw = await work
+          // The same read finds work this callId already names: the Manager's context lists
+          // only recent work, so a reused callId reaches here (real journey 2), and its
+          // insert would otherwise fail inside the transaction as an unexplained app error.
+          const workId = fingerprint([actor.uid, p._id, value.callId]);
+          const related = await work
             .find(
               {
                 ownerId: actor.uid,
                 productionId: p._id,
-                actionKey: value.actionKey,
+                $or: [{ actionKey: value.actionKey }, { _id: workId }],
               },
               { session },
             )
-            .sort({ retryOrdinal: -1 })
-            .limit(1)
-            .next();
+            .toArray();
+          const named = related.find(
+            (row) =>
+              row._id === workId &&
+              (row.actionKey !== value.actionKey ||
+                value.retryOf === value.callId),
+          );
+          if (named)
+            throw bookletConflict(
+              `Use a new callId for new work: ${value.callId} already names existing ${named.service} work (${named.status}).`,
+            );
+          const previousRaw =
+            related
+              .filter((row) => row.actionKey === value.actionKey)
+              .sort((a, b) => b.retryOrdinal - a.retryOrdinal)[0] ?? null;
           const previous = previousRaw ? workV2Schema.parse(previousRaw) : null;
           if (previous) {
             // Name the existing work, so the Manager can reuse or reconcile it (real journey 2:
@@ -1332,7 +1348,7 @@ export function bookletRepositoryV2(
           }
           const row = workV2Schema.parse({
             ...registration,
-            _id: fingerprint([actor.uid, p._id, value.callId]),
+            _id: workId,
             documentVersion: 2,
             ownerId: actor.uid,
             productionId: p._id,

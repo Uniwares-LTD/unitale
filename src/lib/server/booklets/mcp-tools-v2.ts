@@ -82,6 +82,11 @@ export type Scope = {
   parallel?: boolean;
   /** Before an exchange's transaction: store the original, leaving the fence to the exchange. */
   retainOnly?: boolean;
+  /** The originals this exchange stored, so its reply attaches them without reading them back. */
+  retained?: Map<
+    string,
+    { data: Buffer; mime: string; sha256: string; bytes: number }
+  >;
 };
 
 /** Argument paths and fixed messages of a refused shape, never values. */
@@ -1693,6 +1698,13 @@ export function createBookletMcpToolsV2(
           },
           bytes,
         );
+        if (!asset.originalAssetId)
+          s.retained?.set(asset.id, {
+            data: Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes),
+            mime: asset.mime,
+            sha256: asset.sha256,
+            bytes: asset.bytes,
+          });
         return { asset, fence: receipt.fence };
       },
     ),
