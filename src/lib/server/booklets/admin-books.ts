@@ -59,8 +59,9 @@ const writes = new Set([
   "dropSearchIndex",
   "updateSearchIndex",
 ]);
-// Database-level calls that could write past the collection guard.
+// Database-level calls that could write past or escape the collection guard.
 const dbWrites = new Set([
+  "admin",
   "command",
   "createCollection",
   "dropCollection",
@@ -79,33 +80,66 @@ const writesInPipeline = (pipeline: unknown) =>
       ("$out" in stage || "$merge" in stage),
   );
 
-/** A view of `db` whose collections refuse every write. */
+function guardCollection(col: Collection, name: string): Collection {
+  return new Proxy(col, {
+    get(c, key, r) {
+      if (key === "client" || key === "s" || key === "db")
+        return refuse(String(key), name);
+      if (typeof key === "string" && writes.has(key)) return refuse(key, name);
+      if (key === "aggregate")
+        return (pipeline?: unknown, ...rest: unknown[]) => {
+          if (writesInPipeline(pipeline))
+            refuse("aggregate $out/$merge", name)();
+          return (c.aggregate as (...a: unknown[]) => unknown).call(
+            c,
+            pipeline,
+            ...rest,
+          );
+        };
+      const member = Reflect.get(c, key, r);
+      return typeof member === "function" ? member.bind(c) : member;
+    },
+  });
+}
+
+/** A view of `db` that refuses writes on collections, database calls, aggregates, and client escapes. */
 export function readOnlyDb(db: Db): Db {
   return new Proxy(db, {
     get(target, property, receiver) {
       const value = Reflect.get(target, property, receiver);
+      if (property === "client") {
+        // `plainTransaction` needs `client.startSession()` for snapshot reads;
+        // refuse `client.db(...)` and any other escape hatch off the database proxy.
+        return new Proxy(target.client, {
+          get(client, key) {
+            if (key === "then") return undefined;
+            if (key === "startSession") return client.startSession.bind(client);
+            return refuse(String(key), "the database client");
+          },
+        });
+      }
       if (typeof property === "string" && dbWrites.has(property))
         return refuse(property, "the database");
+      if (property === "aggregate")
+        return (pipeline?: unknown, ...rest: unknown[]) => {
+          if (writesInPipeline(pipeline))
+            refuse("aggregate $out/$merge", "the database")();
+          return (target.aggregate as (...a: unknown[]) => unknown).call(
+            target,
+            pipeline,
+            ...rest,
+          );
+        };
+      if (property === "collections")
+        return async (...args: unknown[]) => {
+          const list = (await (
+            target.collections as (...a: unknown[]) => Promise<Collection[]>
+          ).apply(target, args)) as Collection[];
+          return list.map((col) => guardCollection(col, col.collectionName));
+        };
       if (property === "collection")
         return (name: string, options?: object) =>
-          new Proxy(target.collection(name, options) as Collection, {
-            get(c, key, r) {
-              if (typeof key === "string" && writes.has(key))
-                return refuse(key, name);
-              if (key === "aggregate")
-                return (pipeline?: unknown, ...rest: unknown[]) => {
-                  if (writesInPipeline(pipeline))
-                    refuse("aggregate $out/$merge", name)();
-                  return (c.aggregate as (...a: unknown[]) => unknown).call(
-                    c,
-                    pipeline,
-                    ...rest,
-                  );
-                };
-              const member = Reflect.get(c, key, r);
-              return typeof member === "function" ? member.bind(c) : member;
-            },
-          });
+          guardCollection(target.collection(name, options) as Collection, name);
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
@@ -126,7 +160,9 @@ function pathId(value: string) {
 function ownerReader(db: Db, ownerId: string) {
   return bookletApplication(
     readOnlyDb(exchangeCallDb(db)),
-    // Read scope only: the owner's records, never the owner's session or access.
+    // Intentional read-only scope: reads the owner's records without creating
+    // or checking an owner session. Admin auth and revocation were already checked
+    // by `requireAdmin` on the caller; this never mutates or returns session state.
     { uid: ownerId, authTime: Number.MAX_SAFE_INTEGER },
     { types: extensionProductTypes(serverExtensions, moduleEnabled) },
   );
@@ -145,13 +181,21 @@ export async function adminBookletList(
 ) {
   await requireAdmin(db, actor);
   const filters = adminBookletListSchema.parse(raw);
+  // Allow finding a book by an older production ID, not only its current one.
+  const matchedBookIds: string[] = [];
+  if (filters.book && id.safeParse(filters.book).success) {
+    const prod = await db
+      .collection<{ _id: string; bookletId?: string }>("bookletProductions")
+      .findOne({ _id: filters.book }, { projection: { bookletId: 1 } });
+    if (prod?.bookletId) matchedBookIds.push(prod.bookletId);
+  }
   const rows = await db
     .collection<{
       _id: string;
       ownerId: string;
       title: string;
       currentProductionId: string | null;
-      updatedAt: Date;
+      updatedAt?: Date | null;
     }>("bookletBooks")
     .find(
       {
@@ -163,6 +207,9 @@ export async function adminBookletList(
               $or: [
                 { _id: filters.book },
                 { currentProductionId: filters.book },
+                ...(matchedBookIds.length
+                  ? [{ _id: { $in: matchedBookIds } }]
+                  : []),
               ],
             }
           : {}),
@@ -187,13 +234,23 @@ export async function adminBookletList(
       productionId: row.currentProductionId!,
       ownerId: row.ownerId,
       title: row.title,
-      updatedAt: row.updatedAt.toISOString(),
+      updatedAt:
+        row.updatedAt instanceof Date ? row.updatedAt.toISOString() : null,
     })),
   };
 }
 
 export const defaultViewReason = "Support review";
-const reasonSchema = z.string().trim().max(200);
+const maxViewReasonLength = 200;
+
+function normalizeViewReason(raw?: string | null) {
+  if (typeof raw !== "string") return defaultViewReason;
+  const trimmed = Array.from(raw.trim())
+    .slice(0, maxViewReasonLength)
+    .join("")
+    .trim();
+  return trimmed || defaultViewReason;
+}
 
 /** Reads the booklet as its owner would, then records who opened it, when and why. */
 export async function adminBookletView(
@@ -204,8 +261,7 @@ export async function adminBookletView(
 ) {
   requireModule("booklets");
   pathId(productionId);
-  const reason =
-    reasonSchema.catch("").parse(rawReason ?? "") || defaultViewReason;
+  const reason = normalizeViewReason(rawReason);
   await requireAdmin(db, actor);
   const row = await db
     .collection<{ _id: string; ownerId: string }>("bookletProductions")

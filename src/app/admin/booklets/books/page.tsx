@@ -117,14 +117,25 @@ export default async function Page({
                       <p className="font-medium">
                         <bdi>{row.title}</bdi>
                       </p>
-                      <p className="font-mono text-xs text-muted-foreground">
-                        <bdi>{row.productionId.slice(0, 16)}</bdi>
+                      <p
+                        className="font-mono text-xs text-muted-foreground"
+                        title={row.productionId}
+                      >
+                        <bdi>
+                          {row.productionId.length > 16
+                            ? `${row.productionId.slice(0, 16)}…`
+                            : row.productionId}
+                        </bdi>
                       </p>
                       {/* Phones fold owner and date under the title. */}
                       <p className="mt-1 break-all text-xs text-muted-foreground md:hidden">
                         Owner <bdi>{row.ownerId}</bdi>
                         {" · "}
-                        <DateLabel value={row.updatedAt} />
+                        {row.updatedAt ? (
+                          <DateLabel value={row.updatedAt} />
+                        ) : (
+                          "—"
+                        )}
                       </p>
                     </TableCell>
                     <TableCell className="hidden max-w-48 break-all whitespace-normal md:table-cell">
@@ -136,7 +147,11 @@ export default async function Page({
                       </Link>
                     </TableCell>
                     <TableCell className="hidden md:table-cell">
-                      <DateLabel value={row.updatedAt} />
+                      {row.updatedAt ? (
+                        <DateLabel value={row.updatedAt} />
+                      ) : (
+                        "—"
+                      )}
                     </TableCell>
                     <TableCell>
                       <Button variant="outline" size="sm" asChild>
@@ -160,10 +175,15 @@ export default async function Page({
               </p>
             )}
           </>
-        ) : (
+        ) : filters.owner || filters.book ? (
           <EmptyState
             title="No matching books."
             description="Check the owner UID or the book or production ID."
+          />
+        ) : (
+          <EmptyState
+            title="No books yet."
+            description="Books appear here once users start creating them."
           />
         )}
       </div>

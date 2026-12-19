@@ -77,7 +77,9 @@ export default async function Page({
           <dt className="text-muted-foreground">State</dt>
           <dd>
             <StateLabel value={conversation.state} />
-            {conversation.completed ? " · finished" : ""}
+            {conversation.completed && conversation.state !== "completed"
+              ? " · finished"
+              : ""}
           </dd>
           <dt className="text-muted-foreground">Book language</dt>
           <dd>
@@ -87,7 +89,10 @@ export default async function Page({
         {/* The admin frame stays English; the book keeps its own direction. */}
         <div
           lang={conversation.language}
-          dir={conversation.language === "ar" ? "rtl" : "ltr"}
+          dir={
+            conversation.reader?.direction ??
+            (conversation.language === "ar" ? "rtl" : "ltr")
+          }
         >
           <AdminBookView data={conversation} />
         </div>

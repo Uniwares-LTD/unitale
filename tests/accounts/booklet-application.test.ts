@@ -794,7 +794,32 @@ test("booklet application facade", async (t) => {
           (await adminBookletView(db, admin, productionId, "  ")).reason,
           "Support review",
         );
-        assert.equal((await audits()).length, 2);
+        // Overlong reasons are truncated rather than silently replaced.
+        const longReason = "r".repeat(250);
+        assert.equal(
+          (await adminBookletView(db, admin, productionId, longReason)).reason,
+          "r".repeat(200),
+        );
+        assert.equal((await audits()).length, 3);
+
+        // Older production IDs still find their live book.
+        const olderProductionId = "f".repeat(64);
+        await db.collection("bookletProductions").insertOne({
+          _id: olderProductionId as never,
+          ownerId: owner.uid,
+          bookletId: (await db
+            .collection("bookletBooks")
+            .findOne({ currentProductionId: productionId }))!._id,
+        });
+        assert.deepEqual(
+          (
+            await adminBookletList(db, admin, { book: olderProductionId })
+          ).rows.map((row) => row.productionId),
+          [productionId],
+        );
+        await db
+          .collection("bookletProductions")
+          .deleteOne({ _id: olderProductionId as never });
 
         // Non-administrators are refused and leave no audit row.
         const member = { uid: stranger.uid, auth_time: 1 };
@@ -807,7 +832,7 @@ test("booklet application facade", async (t) => {
           adminBookletPicture(db, member, productionId, "asset-cover"),
           forbidden,
         );
-        assert.equal((await audits()).length, 2);
+        assert.equal((await audits()).length, 3);
 
         // Missing or malformed IDs and unattached pictures are not found.
         for (const id of ["0".repeat(64), "../books", ""])
@@ -822,7 +847,7 @@ test("booklet application facade", async (t) => {
             adminBookletPicture(db, admin, production, asset),
             notFound,
           );
-        assert.equal((await audits()).length, 2);
+        assert.equal((await audits()).length, 3);
         assert.equal(await snapshot(), before);
 
         // A suspended owner's book still opens for review.
@@ -865,8 +890,32 @@ test("booklet application facade", async (t) => {
             guarded.collection("auditEvents").aggregate([{ $merge: "x" }]),
           refused,
         );
+        assert.throws(() => guarded.aggregate([{ $out: "x" }]), refused);
+        assert.throws(() => guarded.aggregate([{ $merge: "x" }]), refused);
         assert.throws(
           () => guarded.collection("auditEvents").dropIndexes(),
+          refused,
+        );
+        assert.throws(
+          () => guarded.collection("auditEvents").initializeOrderedBulkOp(),
+          refused,
+        );
+        assert.throws(
+          () => guarded.collection("auditEvents").initializeUnorderedBulkOp(),
+          refused,
+        );
+        const cols = await guarded.collections();
+        assert.ok(cols.length > 0);
+        assert.throws(() => cols[0].dropIndexes(), refused);
+        assert.throws(() => guarded.client.db("other"), refused);
+        assert.throws(() => guarded.admin(), refused);
+        assert.throws(
+          () =>
+            (
+              guarded.collection("auditEvents") as unknown as {
+                client: () => void;
+              }
+            ).client(),
           refused,
         );
         assert.throws(() => guarded.command({ ping: 1 }), refused);
