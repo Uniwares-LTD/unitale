@@ -3612,7 +3612,32 @@ test("booklet exchange", async (t) => {
               mixedRevision.assets.some((a: any) => a.assetId === ref.assetId),
             ),
           );
-          await decided(redraw, { review: "pass", request: "pass" });
+          const afterRedraw = await decided(redraw, {
+            review: "pass",
+            request: "pass",
+          });
+          // Only the Generate's chain spends the picture's correction: the preparation's
+          // own chain is not listed as "used 1 of 1" (real journey 3).
+          const listed: any[] =
+            JSON.parse(afterRedraw.context || "{}").corrections ?? [];
+          assert.ok(
+            !listed.some(
+              (chain) =>
+                chain.rootId ===
+                fingerprint([
+                  "production",
+                  "image-executor",
+                  "prepare",
+                  ["mixed-output"],
+                  "platform",
+                ]),
+            ),
+            JSON.stringify(listed),
+          );
+          assert.ok(
+            listed.some((chain) => chain.rootId === redrawn.correction.rootId),
+            JSON.stringify(listed),
+          );
         } finally {
           globalThis.fetch = previousFetch;
           if (previousMode === undefined) delete process.env.DIFY_MODE;
