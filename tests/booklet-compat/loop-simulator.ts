@@ -27,22 +27,48 @@ import { runCode } from "./guard-compare";
 export type Graph = { nodes: any[]; edges: any[] };
 export type Handlers = {
   /** A tool node: structured content and optional files, or throw to fail it. */
-  tool(node: { id: string; toolName: string; params: Record<string, unknown> }): Promise<{
-    structured?: Record<string, unknown>; text?: string; files?: unknown[];
+  tool(node: {
+    id: string;
+    toolName: string;
+    params: Record<string, unknown>;
+  }): Promise<{
+    structured?: Record<string, unknown>;
+    text?: string;
+    files?: unknown[];
   }>;
   /** An LLM node: its structured output, from the rendered prompt messages. */
-  llm(node: { id: string; messages: { role: string; text: string }[] }): Promise<Record<string, unknown>>;
+  llm(node: {
+    id: string;
+    messages: { role: string; text: string }[];
+  }): Promise<Record<string, unknown>>;
   /** A Human Input pause: the user action and the form's inputs, or a timeout. */
-  human(node: { id: string; form: string }): Promise<{ action: string; inputs: Record<string, string> } | "timeout">;
+  human(node: {
+    id: string;
+    form: string;
+  }): Promise<{ action: string; inputs: Record<string, string> } | "timeout">;
 };
-export type Trace = { node: string; type: string; handle?: string; iteration?: number }[];
+export type Trace = {
+  node: string;
+  type: string;
+  handle?: string;
+  iteration?: number;
+}[];
 
 export class SelectorMissing extends Error {}
-const pattern = /\{\{#([a-zA-Z0-9_]{1,50}(?:\.[a-zA-Z_$][a-zA-Z0-9_]{0,29}){1,10})#\}\}/g;
+const pattern =
+  /\{\{#([a-zA-Z0-9_]{1,50}(?:\.[a-zA-Z_$][a-zA-Z0-9_]{0,29}){1,10})#\}\}/g;
 
-export function simulator(graph: Graph, environment: Record<string, string>, inputs: Record<string, unknown>) {
+export function simulator(
+  graph: Graph,
+  environment: Record<string, string>,
+  inputs: Record<string, unknown>,
+) {
   const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
-  const pool = new Map<string, Record<string, unknown>>([["env", environment], ["start", inputs], ["sys", {}]]);
+  const pool = new Map<string, Record<string, unknown>>([
+    ["env", environment],
+    ["start", inputs],
+    ["sys", {}],
+  ]);
   const trace: Trace = [];
   let executions = 0;
 
@@ -50,14 +76,20 @@ export function simulator(graph: Graph, environment: Record<string, string>, inp
     let value: any = pool.get(selector[0]);
     for (const key of selector.slice(1)) {
       // Object keys only: a list such as `json` has none.
-      if (value === null || typeof value !== "object" || Array.isArray(value) || !(key in value))
+      if (
+        value === null ||
+        typeof value !== "object" ||
+        Array.isArray(value) ||
+        !(key in value)
+      )
         throw new SelectorMissing(selector.join("."));
       value = value[key];
     }
     if (value === undefined) throw new SelectorMissing(selector.join("."));
     return value;
   }
-  const text = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
+  const text = (value: unknown) =>
+    typeof value === "string" ? value : JSON.stringify(value);
   /** A tool parameter or form template: a missing selector stays as its text. */
   function template(source: string) {
     return source.replace(pattern, (whole, path: string) => {
@@ -71,28 +103,52 @@ export function simulator(graph: Graph, environment: Record<string, string>, inp
   }
   /** An LLM prompt: every selector must resolve; the context slot may be empty. */
   function prompt(source: string, context: string) {
-    return source.replace("{{#context#}}", context).replace(pattern, (_, path: string) => text(select(path.split("."))));
+    return source
+      .replace("{{#context#}}", context)
+      .replace(pattern, (_, path: string) => text(select(path.split("."))));
   }
   const outgoing = (id: string, handle: string) =>
-    graph.edges.filter((e) => e.source === id && e.sourceHandle === handle).map((e) => e.target as string);
+    graph.edges
+      .filter((e) => e.source === id && e.sourceHandle === handle)
+      .map((e) => e.target as string);
 
   function condition(c: any) {
     const value = select(c.variable_selector);
     switch (c.comparison_operator) {
-      case "is": return value === c.value;
-      case "is not": return value !== c.value;
-      case "not empty": return value !== "" && value !== null && !(Array.isArray(value) && !value.length);
-      case "empty": return value === "" || value === null || (Array.isArray(value) && !value.length);
-      default: throw new Error("Unsupported comparison " + c.comparison_operator);
+      case "is":
+        return value === c.value;
+      case "is not":
+        return value !== c.value;
+      case "not empty":
+        return (
+          value !== "" &&
+          value !== null &&
+          !(Array.isArray(value) && !value.length)
+        );
+      case "empty":
+        return (
+          value === "" ||
+          value === null ||
+          (Array.isArray(value) && !value.length)
+        );
+      default:
+        throw new Error("Unsupported comparison " + c.comparison_operator);
     }
   }
   function assignValue(loopVariable: any, item: any) {
-    const value = item.input_type === "constant" ? item.value : select(item.value);
+    const value =
+      item.input_type === "constant" ? item.value : select(item.value);
     const kind = loopVariable.var_type;
     // Over-write keeps the variable's type (assigner v2 helpers).
-    if ((kind === "string" && typeof value !== "string") || (kind === "boolean" && typeof value !== "boolean") ||
-      (kind === "number" && typeof value !== "number") || (kind === "object" && (typeof value !== "object" || Array.isArray(value))))
-      throw new Error(`Assigner ${item.variable_selector.join(".")}: a ${kind} cannot take ${JSON.stringify(value)}`);
+    if (
+      (kind === "string" && typeof value !== "string") ||
+      (kind === "boolean" && typeof value !== "boolean") ||
+      (kind === "number" && typeof value !== "number") ||
+      (kind === "object" && (typeof value !== "object" || Array.isArray(value)))
+    )
+      throw new Error(
+        `Assigner ${item.variable_selector.join(".")}: a ${kind} cannot take ${JSON.stringify(value)}`,
+      );
     return value;
   }
 
@@ -102,13 +158,23 @@ export function simulator(graph: Graph, environment: Record<string, string>, inp
     if (!node) throw new Error("Missing node " + id);
     const data = node.data;
     executions++;
-    if (executions > 500) throw new Error("Dify's 500 node executions exceeded");
+    if (executions > 500)
+      throw new Error("Dify's 500 node executions exceeded");
     const record = (handle: string) => {
-      trace.push({ node: id, type: data.type, handle, ...(iteration === undefined ? {} : { iteration }) });
+      trace.push({
+        node: id,
+        type: data.type,
+        handle,
+        ...(iteration === undefined ? {} : { iteration }),
+      });
       return handle;
     };
     const fail = (error: unknown) => {
-      if (data.error_strategy === "fail-branch" && outgoing(id, "fail-branch").length) return record("fail-branch");
+      if (
+        data.error_strategy === "fail-branch" &&
+        outgoing(id, "fail-branch").length
+      )
+        return record("fail-branch");
       throw error;
     };
     switch (data.type) {
@@ -116,18 +182,35 @@ export function simulator(graph: Graph, environment: Record<string, string>, inp
       case "loop-start":
         return record("source");
       case "end":
-        pool.set(id, Object.fromEntries(data.outputs.map((o: any) => [o.variable, select(o.value_selector)])));
+        pool.set(
+          id,
+          Object.fromEntries(
+            data.outputs.map((o: any) => [
+              o.variable,
+              select(o.value_selector),
+            ]),
+          ),
+        );
         return record("source");
       case "if-else": {
-        const hit = data.cases.find((c: any) => (c.logical_operator === "or" ? c.conditions.some(condition) : c.conditions.every(condition)));
+        const hit = data.cases.find((c: any) =>
+          c.logical_operator === "or"
+            ? c.conditions.some(condition)
+            : c.conditions.every(condition),
+        );
         return record(hit ? hit.case_id : "false");
       }
       case "assigner": {
         for (const item of data.items) {
           const [loopId, name] = item.variable_selector;
           const loop = nodes.get(loopId)!.data;
-          const variable = loop.loop_variables.find((v: any) => v.label === name);
-          if (!variable || item.operation !== "over-write") throw new Error("Unsupported assignment " + item.variable_selector.join("."));
+          const variable = loop.loop_variables.find(
+            (v: any) => v.label === name,
+          );
+          if (!variable || item.operation !== "over-write")
+            throw new Error(
+              "Unsupported assignment " + item.variable_selector.join("."),
+            );
           pool.get(loopId)![name] = assignValue(variable, item);
         }
         return record("source");
@@ -135,11 +218,27 @@ export function simulator(graph: Graph, environment: Record<string, string>, inp
       case "tool": {
         let params: Record<string, unknown>;
         try {
-          params = Object.fromEntries(Object.entries(data.tool_parameters).map(([name, input]: [string, any]) =>
-            [name, input.type === "variable" ? select(input.value) : template(String(input.value))]));
-          const result = await handlers.tool({ id, toolName: data.tool_name, params });
-          pool.set(id, { ...(result.structured ?? {}), text: result.text ?? JSON.stringify(result.structured ?? {}),
-            files: result.files ?? [], json: [result.structured ?? {}] });
+          params = Object.fromEntries(
+            Object.entries(data.tool_parameters).map(
+              ([name, input]: [string, any]) => [
+                name,
+                input.type === "variable"
+                  ? select(input.value)
+                  : template(String(input.value)),
+              ],
+            ),
+          );
+          const result = await handlers.tool({
+            id,
+            toolName: data.tool_name,
+            params,
+          });
+          pool.set(id, {
+            ...(result.structured ?? {}),
+            text: result.text ?? JSON.stringify(result.structured ?? {}),
+            files: result.files ?? [],
+            json: [result.structured ?? {}],
+          });
         } catch (error) {
           return fail(error);
         }
@@ -155,16 +254,24 @@ export function simulator(graph: Graph, environment: Record<string, string>, inp
               if (!(error instanceof SelectorMissing)) throw error;
             }
           }
-          const messages = data.prompt_template.map((m: any) => ({ role: m.role, text: prompt(m.text, context) }));
+          const messages = data.prompt_template.map((m: any) => ({
+            role: m.role,
+            text: prompt(m.text, context),
+          }));
           const structured = await handlers.llm({ id, messages });
-          pool.set(id, { text: JSON.stringify(structured), structured_output: structured });
+          pool.set(id, {
+            text: JSON.stringify(structured),
+            structured_output: structured,
+          });
         } catch (error) {
           return fail(error);
         }
         return record("source");
       }
       case "human-input": {
-        const form = template(data.form_content.replace("{{#$output.response#}}", "")).replace(/\n$/, "");
+        const form = template(
+          data.form_content.replace("{{#$output.response#}}", ""),
+        ).replace(/\n$/, "");
         const answer = await handlers.human({ id, form });
         // A pause ends this run of Dify's limits; the resume starts them again.
         executions = 0;
@@ -182,12 +289,18 @@ export function simulator(graph: Graph, environment: Record<string, string>, inp
             if (!(error instanceof SelectorMissing)) throw error;
           }
         }
-        if (output === undefined) throw new Error("Aggregator " + id + " found none of its variables");
+        if (output === undefined)
+          throw new Error("Aggregator " + id + " found none of its variables");
         pool.set(id, { output });
         return record("source");
       }
       case "code": {
-        const args = Object.fromEntries(data.variables.map((v: any) => [v.variable, select(v.value_selector)]));
+        const args = Object.fromEntries(
+          data.variables.map((v: any) => [
+            v.variable,
+            select(v.value_selector),
+          ]),
+        );
         let result: Record<string, unknown>;
         try {
           result = runCode(data.code, args, 30000);
@@ -195,27 +308,37 @@ export function simulator(graph: Graph, environment: Record<string, string>, inp
           return fail(error);
         }
         for (const output of Object.keys(data.outputs))
-          if (!(output in result)) throw new Error(`Code ${id} did not return ${output}`);
+          if (!(output in result))
+            throw new Error(`Code ${id} did not return ${output}`);
         pool.set(id, result);
         return record("source");
       }
       case "loop": {
         const variables: Record<string, unknown> = {};
-        for (const v of data.loop_variables) variables[v.label] = v.value_type === "constant" ? v.value : select(v.value);
+        for (const v of data.loop_variables)
+          variables[v.label] =
+            v.value_type === "constant" ? v.value : select(v.value);
         pool.set(id, variables);
-        const inLoop = graph.nodes.filter((n) => n.parentId === id).map((n) => n.id as string);
+        const inLoop = graph.nodes
+          .filter((n) => n.parentId === id)
+          .map((n) => n.id as string);
         for (let index = 0; index < data.loop_count; index++) {
           // Only loop variables cross an iteration.
           for (const inner of inLoop) pool.delete(inner);
           await walk(data.start_node_id, index);
-          const stop = (data.break_conditions ?? []).length &&
-            (data.logical_operator === "or" ? data.break_conditions.some(condition) : data.break_conditions.every(condition));
+          const stop =
+            (data.break_conditions ?? []).length &&
+            (data.logical_operator === "or"
+              ? data.break_conditions.some(condition)
+              : data.break_conditions.every(condition));
           if (stop) break;
         }
         return record("source");
       }
       default:
-        throw new Error("The simulator does not run " + data.type + " nodes (" + id + ")");
+        throw new Error(
+          "The simulator does not run " + data.type + " nodes (" + id + ")",
+        );
     }
   }
 
@@ -223,13 +346,21 @@ export function simulator(graph: Graph, environment: Record<string, string>, inp
   async function walk(id: string, iteration?: number) {
     const scope = nodes.get(id)?.parentId;
     const inScope = (nodeId: string) => nodes.get(nodeId)?.parentId === scope;
-    const edges = graph.edges.filter((e) => inScope(e.source) && inScope(e.target));
+    const edges = graph.edges.filter(
+      (e) => inScope(e.source) && inScope(e.target),
+    );
     const state = new Map<object, "taken" | "skipped">();
     const done = new Set<string>([id]);
     let ready: string[] = [id];
     const resolve = (source: string, handle: string | null) => {
-      for (const e of edges.filter((x) => x.source === source)) state.set(e, handle !== null && e.sourceHandle === handle ? "taken" : "skipped");
-      for (const target of new Set(edges.filter((x) => x.source === source).map((x) => x.target as string))) {
+      for (const e of edges.filter((x) => x.source === source))
+        state.set(
+          e,
+          handle !== null && e.sourceHandle === handle ? "taken" : "skipped",
+        );
+      for (const target of new Set(
+        edges.filter((x) => x.source === source).map((x) => x.target as string),
+      )) {
         if (done.has(target)) continue;
         const incoming = edges.filter((x) => x.target === target);
         if (!incoming.every((x) => state.has(x))) continue;
@@ -242,7 +373,11 @@ export function simulator(graph: Graph, environment: Record<string, string>, inp
       const batch = ready;
       ready = [];
       // Parallel branches run side by side; each node's edges resolve when it ends.
-      await Promise.all(batch.map(async (current) => resolve(current, await step(current, iteration))));
+      await Promise.all(
+        batch.map(async (current) =>
+          resolve(current, await step(current, iteration)),
+        ),
+      );
     }
   }
 

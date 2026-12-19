@@ -290,6 +290,48 @@ workflow:
                     need(is_id(finding["id"]), "finding.id must be a valid id string")
                     need("correction" not in finding or isinstance(finding["correction"], str), "finding.correction must be a string, or be omitted")
                 need(len({f["id"] for f in c["findings"]}) == len(c["findings"]), "duplicate finding id")
+            def normalize(want, content):
+                # The model's own malformed output is corrected here, in code, and noted (#64).
+                targets = want["input"]["targetIds"]
+                findings = content.get("findings")
+                if isinstance(findings, list):
+                    kept, seen = [], set()
+                    for f in findings:
+                        if not isinstance(f, dict):
+                            kept.append(f)
+                            continue
+                        target = f.get("targetId")
+                        if isinstance(target, str) and target not in targets:
+                            # Its target is not one under review: keep what it says as a limitation, not a finding.
+                            note("finding " + str(f.get("id"))[:40] + " named " + target[:40] + ", which is not a review target; moved to limitations")
+                            if f.get("classification") != "advisory" and isinstance(content.get("limitations"), list):
+                                content["limitations"].append("unreviewed target " + target[:60] + ": " + str(f.get("observed"))[:200])
+                            continue
+                        fid = f.get("id")
+                        if isinstance(fid, str) and fid:
+                            if fid in seen:
+                                n = 2
+                                while fid[:100] + "-" + str(n) in seen:
+                                    n += 1
+                                f["id"] = fid[:100] + "-" + str(n)
+                                note("duplicate finding id " + fid[:40] + " renamed " + f["id"])
+                            seen.add(f["id"])
+                        kept.append(f)
+                    content["findings"] = kept
+                    findings = kept
+                limits = content.get("limitations")
+                if isinstance(findings, list) and isinstance(limits, list):
+                    classes = [f.get("classification") for f in findings if isinstance(f, dict)]
+                    if content.get("disposition") == "pass" and "confirmed" in classes:
+                        content["disposition"] = "repair"
+                        note("a pass with a confirmed finding became repair")
+                    elif content.get("disposition") == "pass" and (limits or "uncertain" in classes):
+                        content["disposition"] = "inconclusive"
+                        note("a pass with limitations or an uncertain finding became inconclusive")
+                    elif content.get("disposition") == "repair" and "confirmed" not in classes:
+                        content["disposition"] = "inconclusive"
+                        limits.append("a repair needs a confirmed finding; none was confirmed")
+                        note("a repair without a confirmed finding became inconclusive")
             def prepare(r):
                 return None
             def ids_in(value, known):
@@ -398,6 +440,7 @@ workflow:
                 need(not missing, kind + " content is missing " + ", ".join(missing))
                 if r["intent"] == "revise":
                     need(p["subjectId"] in want.get("targetIds", [want.get("targetId")]), "Revision escaped target")
+                normalize(want, p["content"])
                 shape(r, p["content"])
                 p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
             def matched(r, value):
@@ -660,6 +703,48 @@ workflow:
                     need(is_id(finding["id"]), "finding.id must be a valid id string")
                     need("correction" not in finding or isinstance(finding["correction"], str), "finding.correction must be a string, or be omitted")
                 need(len({f["id"] for f in c["findings"]}) == len(c["findings"]), "duplicate finding id")
+            def normalize(want, content):
+                # The model's own malformed output is corrected here, in code, and noted (#64).
+                targets = want["input"]["targetIds"]
+                findings = content.get("findings")
+                if isinstance(findings, list):
+                    kept, seen = [], set()
+                    for f in findings:
+                        if not isinstance(f, dict):
+                            kept.append(f)
+                            continue
+                        target = f.get("targetId")
+                        if isinstance(target, str) and target not in targets:
+                            # Its target is not one under review: keep what it says as a limitation, not a finding.
+                            note("finding " + str(f.get("id"))[:40] + " named " + target[:40] + ", which is not a review target; moved to limitations")
+                            if f.get("classification") != "advisory" and isinstance(content.get("limitations"), list):
+                                content["limitations"].append("unreviewed target " + target[:60] + ": " + str(f.get("observed"))[:200])
+                            continue
+                        fid = f.get("id")
+                        if isinstance(fid, str) and fid:
+                            if fid in seen:
+                                n = 2
+                                while fid[:100] + "-" + str(n) in seen:
+                                    n += 1
+                                f["id"] = fid[:100] + "-" + str(n)
+                                note("duplicate finding id " + fid[:40] + " renamed " + f["id"])
+                            seen.add(f["id"])
+                        kept.append(f)
+                    content["findings"] = kept
+                    findings = kept
+                limits = content.get("limitations")
+                if isinstance(findings, list) and isinstance(limits, list):
+                    classes = [f.get("classification") for f in findings if isinstance(f, dict)]
+                    if content.get("disposition") == "pass" and "confirmed" in classes:
+                        content["disposition"] = "repair"
+                        note("a pass with a confirmed finding became repair")
+                    elif content.get("disposition") == "pass" and (limits or "uncertain" in classes):
+                        content["disposition"] = "inconclusive"
+                        note("a pass with limitations or an uncertain finding became inconclusive")
+                    elif content.get("disposition") == "repair" and "confirmed" not in classes:
+                        content["disposition"] = "inconclusive"
+                        limits.append("a repair needs a confirmed finding; none was confirmed")
+                        note("a repair without a confirmed finding became inconclusive")
             def prepare(r):
                 return None
             def ids_in(value, known):
@@ -768,6 +853,7 @@ workflow:
                 need(not missing, kind + " content is missing " + ", ".join(missing))
                 if r["intent"] == "revise":
                     need(p["subjectId"] in want.get("targetIds", [want.get("targetId")]), "Revision escaped target")
+                normalize(want, p["content"])
                 shape(r, p["content"])
                 p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
             def matched(r, value):
@@ -1009,6 +1095,48 @@ workflow:
                     need(is_id(finding["id"]), "finding.id must be a valid id string")
                     need("correction" not in finding or isinstance(finding["correction"], str), "finding.correction must be a string, or be omitted")
                 need(len({f["id"] for f in c["findings"]}) == len(c["findings"]), "duplicate finding id")
+            def normalize(want, content):
+                # The model's own malformed output is corrected here, in code, and noted (#64).
+                targets = want["input"]["targetIds"]
+                findings = content.get("findings")
+                if isinstance(findings, list):
+                    kept, seen = [], set()
+                    for f in findings:
+                        if not isinstance(f, dict):
+                            kept.append(f)
+                            continue
+                        target = f.get("targetId")
+                        if isinstance(target, str) and target not in targets:
+                            # Its target is not one under review: keep what it says as a limitation, not a finding.
+                            note("finding " + str(f.get("id"))[:40] + " named " + target[:40] + ", which is not a review target; moved to limitations")
+                            if f.get("classification") != "advisory" and isinstance(content.get("limitations"), list):
+                                content["limitations"].append("unreviewed target " + target[:60] + ": " + str(f.get("observed"))[:200])
+                            continue
+                        fid = f.get("id")
+                        if isinstance(fid, str) and fid:
+                            if fid in seen:
+                                n = 2
+                                while fid[:100] + "-" + str(n) in seen:
+                                    n += 1
+                                f["id"] = fid[:100] + "-" + str(n)
+                                note("duplicate finding id " + fid[:40] + " renamed " + f["id"])
+                            seen.add(f["id"])
+                        kept.append(f)
+                    content["findings"] = kept
+                    findings = kept
+                limits = content.get("limitations")
+                if isinstance(findings, list) and isinstance(limits, list):
+                    classes = [f.get("classification") for f in findings if isinstance(f, dict)]
+                    if content.get("disposition") == "pass" and "confirmed" in classes:
+                        content["disposition"] = "repair"
+                        note("a pass with a confirmed finding became repair")
+                    elif content.get("disposition") == "pass" and (limits or "uncertain" in classes):
+                        content["disposition"] = "inconclusive"
+                        note("a pass with limitations or an uncertain finding became inconclusive")
+                    elif content.get("disposition") == "repair" and "confirmed" not in classes:
+                        content["disposition"] = "inconclusive"
+                        limits.append("a repair needs a confirmed finding; none was confirmed")
+                        note("a repair without a confirmed finding became inconclusive")
             def prepare(r):
                 return None
             def ids_in(value, known):
@@ -1117,6 +1245,7 @@ workflow:
                 need(not missing, kind + " content is missing " + ", ".join(missing))
                 if r["intent"] == "revise":
                     need(p["subjectId"] in want.get("targetIds", [want.get("targetId")]), "Revision escaped target")
+                normalize(want, p["content"])
                 shape(r, p["content"])
                 p["sources"] = [{k: s[k] for k in ("artifactId", "revisionId", "contentHash")} for s in r.get("sources", [])]
             def matched(r, value):

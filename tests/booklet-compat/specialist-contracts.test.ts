@@ -825,36 +825,6 @@ test("model defects fail only their own item and name the broken rule", () => {
       ],
       /style\.direction must be a string/,
     ],
-    [
-      "quality-reviewer",
-      sent(good.at(-1)!),
-      [
-        {
-          kind: "assessment",
-          subjectId: "book-concept",
-          content: {
-            ...good.at(-1)!.proposals[0].content,
-            limitations: ["Could not see page 2"],
-          },
-        },
-      ],
-      /pass needs an empty limitations array/,
-    ],
-    [
-      "quality-reviewer",
-      sent(good.at(-1)!),
-      [
-        {
-          kind: "assessment",
-          subjectId: "book-concept",
-          content: {
-            ...good.at(-1)!.proposals[0].content,
-            findings: [{ ...finding, targetId: "beat-1" }],
-          },
-        },
-      ],
-      /targetId must be one of coverage\.targetIds/,
-    ],
   ];
   for (const [role, r, proposals, rule] of cases)
     assert.match(broken(role, r, item(proposals)), rule);
