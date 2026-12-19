@@ -26,6 +26,7 @@ import { productionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { bookDocumentSchema } from "../../src/lib/server/booklets/documents";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
+import { lostPicture } from "../../src/lib/server/booklets/media";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
 import {
   createCreditIndexes,
@@ -3699,6 +3700,129 @@ test("booklet exchange", async (t) => {
             listed.some((chain) => chain.rootId === redrawn.correction.rootId),
             JSON.stringify(listed),
           );
+
+          // A drawn picture lost before it was stored (#64, real journey 4): the Manager can
+          // send only a Prepare, which repeats the one that succeeded, so the app draws the
+          // failed Generate again from that preparation, once the creator's Continue allowed it.
+          const works = db.collection("bookletWork");
+          const lostId = fingerprint(["exchange-generate", "checked-3"]);
+          const prepareRow = (await works.findOne({
+            productionId: "production",
+            callId: "checked-3",
+          }))!;
+          const lostAgain = (callId: string, fence: number, change: any = {}) =>
+            exchange({
+              fence,
+              decision: {
+                reason: "Draw the lost picture again.",
+                actions: [
+                  {
+                    ...(prepareRow.requestPayload as any),
+                    ...change,
+                    action: "service",
+                    final: true,
+                    invocationId: callId + "-invocation",
+                    callId,
+                    registration: {
+                      targets: prepareRow.targetIds,
+                      retryOf: lostId,
+                    },
+                  },
+                ],
+              },
+            });
+          await works.updateOne(
+            { productionId: "production", callId: lostId },
+            {
+              $set: {
+                status: "failed",
+                retryable: false,
+                failureReason: lostPicture.reason,
+                // Long enough ago that the retry's backoff has passed.
+                updatedAt: new Date(Date.now() - 60_000),
+              },
+            },
+          );
+          await works.updateMany(
+            {
+              productionId: "production",
+              service: "image-executor",
+              targetIds: prepareRow.targetIds,
+              callId: { $ne: lostId },
+            },
+            { $set: { updatedAt: new Date(Date.now() - 120_000) } },
+          );
+          // Lost, without the creator's grant: the allowance for a paid picture is used.
+          const ungranted = await lostAgain("lost-retry-1", afterRedraw.fence);
+          assert.match(
+            JSON.stringify(ungranted),
+            /retry allowance is exhausted/,
+            brief(ungranted),
+          );
+          // A revision the Manager sends instead is its own new work, not the lost picture's.
+          const revised = await lostAgain(
+            "lost-retry-revise",
+            await fenceNow(),
+            {
+              intent: "revise",
+              items: (prepareRow.requestPayload as any).items.map(
+                (item: any) => ({
+                  ...item,
+                  feedback: "Make the sky brighter.",
+                }),
+              ),
+            },
+          );
+          assert.ok(
+            !revised.outcomes.some((o: any) => o.result?.retryOf === lostId),
+            brief(revised),
+          );
+          await works.deleteMany({ callId: "lost-retry-revise" });
+          const retryId = fingerprint(["exchange-generate-retry", lostId]);
+          assert.equal(await works.countDocuments({ callId: retryId }), 0);
+          await works.updateOne(
+            { productionId: "production", callId: lostId },
+            {
+              $set: {
+                retryable: true,
+                retryAuthorization: {
+                  key: "lost-grant",
+                  authorizedAt: new Date(),
+                  consumedByCallId: null,
+                },
+              },
+            },
+          );
+          // Its paid call is extra to the later tests' image budget.
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $inc: { "creativeConfigSnapshot.execution.maxImageCalls": 1 } },
+            );
+          const drawnAgain = await lostAgain("lost-retry-2", await fenceNow());
+          assert.equal(
+            drawnAgain.next,
+            "child:image-executor",
+            brief(drawnAgain),
+          );
+          assert.equal(JSON.parse(drawnAgain.request).callId, retryId);
+          assert.equal(JSON.parse(drawnAgain.request).operation, "generate");
+          const retried = (await works.findOne({ callId: retryId }))!;
+          assert.equal(retried.retryOf, lostId);
+          assert.equal(retried.retryOrdinal, 1);
+          assert.equal(
+            (await works.findOne({ callId: lostId }))!.retryAuthorization
+              .consumedByCallId,
+            retryId,
+          );
+          // The Manager's own Prepare registered nothing.
+          assert.equal(
+            await works.countDocuments({
+              callId: { $in: ["lost-retry-1", "lost-retry-2"] },
+            }),
+            0,
+          );
         } finally {
           globalThis.fetch = previousFetch;
           if (previousMode === undefined) delete process.env.DIFY_MODE;
@@ -5180,15 +5304,35 @@ test("booklet exchange", async (t) => {
         let pending: Promise<any> | undefined;
         try {
           // What changeAccess does: the access change and the flag in one transaction.
-          session.startTransaction();
-          await db
-            .collection("accountAccess")
-            .updateOne(
-              { _id: "owner" as never },
-              { $set: { status: "suspended" } },
-              { session },
-            );
-          await bookletsServerExtension.accessRevoked!(db, "owner", session);
+          // The test's own transaction can meet a transient WriteConflict from a
+          // concurrent writer under load: restart it, as a caller of changeAccess would.
+          for (let attempt = 1; ; attempt++) {
+            session.startTransaction();
+            try {
+              await db
+                .collection("accountAccess")
+                .updateOne(
+                  { _id: "owner" as never },
+                  { $set: { status: "suspended" } },
+                  { session },
+                );
+              await bookletsServerExtension.accessRevoked!(
+                db,
+                "owner",
+                session,
+              );
+              break;
+            } catch (error: any) {
+              await session.abortTransaction().catch(() => undefined);
+              if (
+                attempt >= 8 ||
+                !error?.hasErrorLabel?.("TransientTransactionError")
+              ) {
+                throw error;
+              }
+              await new Promise((resolve) => setTimeout(resolve, 50 * attempt));
+            }
+          }
           pending = call("booklet_exchange_v2", { fence, decision: raced });
           await new Promise((resolve) => setTimeout(resolve, 300));
           await session.commitTransaction();
