@@ -253,6 +253,16 @@ Made by the product owner on 2026-12-11, after the review:
   cannot be stopped and may still finish. That result is never used, the platform bears
   its cost, and the [plan](responsiveness-plan.md#7-page-experience-and-long-waits)
   records each case.
+  A second exception, accepted on 2026-12-20: a result is trusted only through its observed
+  native execution, except Fake results and the app-computed picture preparation. The app
+  computes a picture's Prepare itself inside the exchange that dispatches it (pure code, no model or provider
+  call; the package's own check is ported and a parity test compares both). Its work row is succeeded
+  with its result, no observation, no usage record and the call origin `app-prepare`; the
+  trust check accepts that origin for an `image-executor` `prepare` row only. The Generate
+  child still runs its own checks, including the attached original files. The Prepare's
+  own check of the originals' Dify file IDs is not repeated: the app attaches each original
+  itself, so the Manager cannot cause a mismatch, and a store failure is refused when the
+  exchange attaches the originals to the Generate reply.
   Speed comes from removing and merging steps, not from dropping these checks.
 
 ## Strengthenings (accepted)
@@ -578,6 +588,14 @@ inside a Run resumes in 2.48 s (8.83 s worst timed answer) instead of 0.3 s.
 | Conversation round that starts a Run    | 4.1 s            | about 4.5 s            | 4.1 s / 5 s (accepted) |
 | Text step, review passes                | 5.3 s            | about 7.4 s            | 5.5 s / 8 s            |
 | Image step, one check, Prepare included | 6.4 s            | about 9.5 s            | 6.5 s / 10 s           |
+
+**Implemented afterwards (#64, 2026-12-20):** the app computes a picture's Prepare itself
+inside the exchange that dispatches it, so an image step with its review counts 3 exchanges, 3 loop
+iterations and 2 child calls, not 4, 4 and 3 (the picture alone, up to its stored original and
+the dispatched review, goes from 3 exchanges and 2 child calls to 2 and 1), and the Prepare's Dify run is gone. On the
+figures above that is about 2.1 s (one exchange, one iteration, one child call); the
+study behind the change estimated about 5 s a picture from staging timings. Neither is
+measured after the change. The table rows above are the figures before it.
 
 The table uses the 1 s decision of a faster model. The setting ships as Strong, with a
 measured 2.1 s decision, which adds 1.1 s to each row; the plan's

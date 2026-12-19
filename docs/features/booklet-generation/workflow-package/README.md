@@ -144,7 +144,11 @@ the Manager does not change.
 ## Configuration and limits
 
 All model execution defaults to disabled through `execution_ready=false`. Prepare is
-unpaid and can run independently. Manager's managed MCP and six Workflow Tool provider
+unpaid and can run independently. The app does not need to start it: inside a booklet
+exchange it computes the same result itself (a TypeScript port of this package's
+`validate` code, kept equal by a parity test) and goes straight on to the Generate. The
+package's Prepare route stays for a dispatch outside an exchange and for a Prepare
+already running. Manager's managed MCP and six Workflow Tool provider
 IDs contain explicit `BINDING_REQUIRED` slots. Disposable copies have passed import
 and semantic graph readback; these are not integrated or paid-accepted publications.
 The empty DSL dependency
