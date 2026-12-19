@@ -4909,9 +4909,10 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               childRequest: review("derived-review-2"),
               fence: focused.fence,
             });
+            // The refusal names the work to reuse and how to mark a deliberate repeat (real journey 2).
             assert.match(
               JSON.stringify(repeat.content),
-              /Reconcile existing work, or reuse it, before retrying/,
+              /Reuse the existing result: this exact work already ran as derived-review \(succeeded\).*constraints\.attempt/,
             );
             const second = await successful("begin_work", {
               action: "register",
@@ -4932,7 +4933,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             });
             assert.match(
               JSON.stringify(third.content),
-              /Reconcile existing work, or reuse it, before retrying/,
+              /Reconcile existing work, or reuse it, before retrying: derived-review-2 is registered/,
             );
             // record_acceptance derives sources and the passing review as evidence.
             const selection = (await db

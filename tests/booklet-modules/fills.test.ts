@@ -1063,6 +1063,41 @@ test("a correction review names its findings: the app adds the baseline they wer
   }
 });
 
+test("a picture's review attaches its cited reference pictures after its own, and reviews only its own (real journey 2)", async () => {
+  const nour = {
+    kind: "reference",
+    asset: { assetId: "asset-nour", sha256: "d".repeat(64) },
+  };
+  rows.push(
+    revision("rev-nour-picture", "nour-reference", "nour", nour, [nour.asset]),
+  );
+  const subject = production.subjects.find((s) => s.id === "nour")!;
+  subject.artifacts.push(
+    artifact("nour-reference", "reference", "rev-nour-picture"),
+  );
+  try {
+    const filled = await fillAction(
+      "service",
+      {
+        service: "quality-reviewer",
+        callId: "review-sample-picture",
+        operation: "image",
+        items: [{ input: { targetIds: ["style-sample-1-reference"] } }],
+        sources: ["style-sample-1-reference", "nour-reference"],
+      },
+      store(),
+    );
+    assert.deepEqual(
+      filled.references.map((r: any) => r.assetId),
+      [picture.asset.assetId, "asset-nour"],
+    );
+    assert.deepEqual(filled.items[0].input.referencePositions, [0]);
+  } finally {
+    subject.artifacts.pop();
+    rows.pop();
+  }
+});
+
 test("a picture's correction review compares both originals, the baseline's first", async () => {
   const older = {
     kind: "reference",
