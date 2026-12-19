@@ -3570,7 +3570,7 @@ test("booklet exchange", async (t) => {
               { _id: "production" as never },
               { $inc: { "creativeConfigSnapshot.execution.maxImageCalls": 1 } },
             );
-          await picture(
+          const redraw = await picture(
             await fenceNow(),
             "mixed-2",
             "medium",
@@ -3595,6 +3595,20 @@ test("booklet exchange", async (t) => {
             family: "image",
             findingIds: ["finding-1"],
           });
+          // Its automatic review judges only the redraw: the cited earlier version (the
+          // finding's baseline) is left to the correction review.
+          const redrawReview = JSON.parse(redraw.request);
+          assert.ok(
+            !redrawReview.sources.some(
+              (source: any) => source.revisionId === mixedRevision._id,
+            ),
+          );
+          assert.ok(
+            !redrawReview.references.some((ref: any) =>
+              mixedRevision.assets.some((a: any) => a.assetId === ref.assetId),
+            ),
+          );
+          await decided(redraw, { review: "pass", request: "pass" });
         } finally {
           globalThis.fetch = previousFetch;
           if (previousMode === undefined) delete process.env.DIFY_MODE;
