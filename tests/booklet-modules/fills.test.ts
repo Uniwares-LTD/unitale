@@ -1310,6 +1310,123 @@ test("a whole-book review names its pages only: pageIds become its targets (#64 
   }
 });
 
+test("continuity pairs name a reference: the app stores its original, and a whole-book review attaches it (P7 real journey 3)", async () => {
+  const picture = {
+    kind: "page-image",
+    asset: { assetId: "asset-page-1", sha256: "b".repeat(64) },
+  };
+  const nour = {
+    kind: "reference",
+    asset: { assetId: "asset-nour-pair", sha256: "e".repeat(64) },
+  };
+  rows.push(
+    revision("rev-page-image", "page-1-image", "page-1", picture, [
+      picture.asset,
+    ]),
+    revision("rev-nour-pair", "nour-reference", "nour", nour, [nour.asset]),
+  );
+  const pageImage = production.subjects[3].artifacts[1];
+  pageImage.currentRevisionId = "rev-page-image";
+  const character = production.subjects.find((s) => s.id === "nour")!;
+  character.artifacts.push(
+    artifact("nour-reference", "reference", "rev-nour-pair"),
+  );
+  const withBook = (manifestRevision: string | null) => ({
+    ...production,
+    subjects: production.subjects.map((subject) =>
+      subject.id === "book"
+        ? {
+            ...subject,
+            artifacts: [
+              ...subject.artifacts,
+              artifact("book-manifest", "book-manifest", manifestRevision),
+            ],
+          }
+        : subject,
+    ),
+  });
+  const save = (continuityPairs: unknown) =>
+    fillAction(
+      "save_revision",
+      {
+        artifactId: "book-manifest",
+        content: { kind: "book-manifest", continuityPairs },
+      },
+      { ...store(), production: withBook(null) },
+    );
+  const review = () =>
+    fillAction(
+      "service",
+      {
+        service: "quality-reviewer",
+        callId: "review-pairs",
+        operation: "whole_book",
+        final: false,
+        items: [{ input: { pageIds: ["page-1"] } }],
+      },
+      { ...store(), production: withBook("rev-manifest-pairs") },
+    );
+  try {
+    // The reference's artifact, subject or original all name the same picture.
+    for (const named of [
+      { referenceAssetId: "nour-reference" },
+      { referenceId: "nour" },
+      { referenceAssetId: "asset-nour-pair" },
+    ]) {
+      const saved = await save([{ pageId: "page-1", ...named }]);
+      assert.deepEqual(saved.content.continuityPairs, [
+        { pageId: "page-1", referenceAssetId: "asset-nour-pair" },
+      ]);
+    }
+    await refused(
+      save([{ pageId: "page-1", referenceAssetId: "page-1-image" }]),
+      /^Name a character or location reference in content\.continuityPairs\.0\.referenceId: "nour-reference", or leave/,
+    );
+    await refused(
+      save([{ pageId: "page-9", referenceId: "nour" }]),
+      /^Name a manifest page in content\.continuityPairs\.0\.pageId/,
+    );
+    // A manifest saved before pairs were resolved is saved again.
+    const legacy = {
+      kind: "book-manifest",
+      pages: [{ pageId: "page-1", assetId: "asset-page-1" }],
+      continuityPairs: [
+        { pageId: "page-1", referenceAssetId: "nour-reference" },
+      ],
+    };
+    rows.push(revision("rev-manifest-pairs", "book-manifest", "book", legacy));
+    await refused(
+      review(),
+      /^Save the book manifest again, .*"nour-reference", which is not a current reference original\.$/,
+    );
+    rows.pop();
+    const resolved = {
+      ...legacy,
+      continuityPairs: [
+        { pageId: "page-1", referenceAssetId: "asset-nour-pair" },
+      ],
+    };
+    rows.push(
+      revision("rev-manifest-pairs", "book-manifest", "book", resolved),
+    );
+    const filled = await review();
+    assert.deepEqual(
+      filled.items[0].input.continuityPairs,
+      resolved.continuityPairs,
+    );
+    assert.deepEqual(
+      filled.references.map((r: any) => r.assetId),
+      ["asset-page-1", "asset-nour-pair"],
+    );
+    rows.pop();
+  } finally {
+    rows.pop();
+    rows.pop();
+    character.artifacts.pop();
+    pageImage.currentRevisionId = null;
+  }
+});
+
 test("the manifest is accepted by naming its artifact: the app takes the revision, hash and originals its whole-book review covers (#64 P6)", async () => {
   const picture = {
     kind: "page-image",

@@ -253,8 +253,15 @@ export const resultSchema = z.strictObject({
     .array(
       z.strictObject({
         id: z.string().uuid(),
+        // Empty once the stored copy replaced the embedded image in the Run
+        // evidence; sha256 and assetId then identify that copy.
         base64: z.string().max(12 * 1024 * 1024),
         name: z.string().max(100),
+        sha256: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
+        assetId: z.string().uuid().optional(),
       }),
     )
     .max(10)

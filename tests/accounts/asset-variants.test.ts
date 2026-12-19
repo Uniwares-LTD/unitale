@@ -1,17 +1,24 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { MongoClient } from "mongodb";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import sharp from "sharp";
 import { buildAssetVariants } from "../../src/lib/server/runs/asset-variants";
 import { scheduleAssetDeletion } from "../../src/lib/server/runs/assets";
+import { fingerprint, type AiJob } from "../../src/lib/server/ai/jobs";
 import {
   ensureAssetVariants,
+  replaceEvidenceImages,
+  uuid,
   readRunAsset,
   runAssetDigest,
   type RunAsset,
 } from "../../src/lib/server/runs/media";
+import { fsObjectStore } from "../../src/lib/server/runs/object-store";
 import { coreMigrations } from "../../src/lib/server/core-migrations";
 
 // A noisy photo-like PNG compresses poorly, like generated result images.
@@ -51,7 +58,7 @@ test("variants are bounded WebP renditions smaller than the original", async () 
     assert.equal(variant.mime, "image/webp");
     assert.ok(variant.width <= limit && variant.height <= limit);
     assert.ok(variant.bytes < png.length);
-    const bytes = Buffer.from(variant.base64, "base64");
+    const bytes = Buffer.from(variant.base64!, "base64");
     assert.equal(bytes.length, variant.bytes);
     assert.equal(digest(bytes), variant.digest);
     assert.equal((await sharp(bytes).metadata()).format, "webp");
@@ -192,6 +199,194 @@ test("asset reads serve variants lazily, revalidate by digest and stay owned", a
       {},
     );
   } finally {
+    await client.close();
+    await repl.stop();
+  }
+});
+
+test("pictures in the file store keep variants as objects and rebuild a missing one", async () => {
+  const repl = await MongoMemoryReplSet.create({
+    binary: { downloadDir: ".cache/mongodb-binaries" },
+    replSet: { count: 1 },
+  });
+  const client = new MongoClient(repl.getUri()),
+    db = client.db("asset-variants-fs");
+  const root = await mkdtemp(join(tmpdir(), "asset-fs-"));
+  const previous = { ...process.env };
+  Object.assign(process.env, {
+    APP_ENV: "local",
+    ASSET_STORE: "fs",
+    ASSET_FS_ROOT: root,
+  });
+  try {
+    const png = await photo(900, 600);
+    const store = fsObjectStore({ mode: "fs", root });
+    const key = store.key("00000000-0000-4000-8000-000000000001");
+    const object = await store.put(key, png, "image/png", digest(png));
+    const { base64: _omit, ...stored } = asset("asset-fs", "owner", png);
+    await db.collection<RunAsset>("runAssets").insertOne({ ...stored, object });
+
+    const thumb = await readRunAsset(db, "owner", "asset-fs", "thumb");
+    assert.equal(thumb.mime, "image/webp");
+    assert.ok(thumb.bytes.length < png.length);
+    assert.equal(digest(thumb.bytes), thumb.digest);
+    const row = await db
+      .collection<RunAsset>("runAssets")
+      .findOne({ _id: "asset-fs" });
+    assert.equal(row?.base64, undefined);
+    const recorded = row?.variants?.thumb;
+    assert.ok(recorded?.object && !recorded.base64);
+    assert.equal(recorded.digest, thumb.digest);
+    assert.equal(row?.variants?.preview?.base64, undefined);
+    // Served from the store, not rebuilt: same bytes on a second read.
+    assert.ok(
+      (await readRunAsset(db, "owner", "asset-fs", "thumb")).bytes.equals(
+        thumb.bytes,
+      ),
+    );
+    // A missing variant object is rebuilt, stored and recorded consistently.
+    await store.remove(recorded.object);
+    const rebuilt = await readRunAsset(db, "owner", "asset-fs", "thumb");
+    assert.equal(digest(rebuilt.bytes), rebuilt.digest);
+    assert.equal(
+      await runAssetDigest(db, "owner", "asset-fs", "thumb"),
+      rebuilt.digest,
+    );
+    const after = (
+      await db.collection<RunAsset>("runAssets").findOne({ _id: "asset-fs" })
+    )?.variants?.thumb;
+    assert.ok(after?.object && (await store.head(after.object)));
+    // A damaged object at the variant's key is replaced, not served.
+    await writeFile(join(root, after.object.key), Buffer.from("damaged"));
+    const healed = await readRunAsset(db, "owner", "asset-fs", "thumb");
+    assert.equal(digest(healed.bytes), healed.digest);
+    const healedRow = (
+      await db.collection<RunAsset>("runAssets").findOne({ _id: "asset-fs" })
+    )?.variants?.thumb;
+    assert.equal(healedRow?.digest, healed.digest);
+    assert.ok(
+      (
+        await store.get(healedRow!.object!, {
+          bytes: healed.bytes.length,
+          digest: healed.digest,
+        })
+      ).equals(healed.bytes),
+    );
+    // Two views rebuilding at once both succeed with one consistent object.
+    await store.remove(healedRow!.object!);
+    const both = await Promise.all([
+      readRunAsset(db, "owner", "asset-fs", "thumb"),
+      readRunAsset(db, "owner", "asset-fs", "thumb"),
+    ]);
+    for (const view of both) assert.equal(digest(view.bytes), view.digest);
+    assert.equal(both[0].digest, both[1].digest);
+    const racedRow = (
+      await db.collection<RunAsset>("runAssets").findOne({ _id: "asset-fs" })
+    )?.variants?.thumb;
+    assert.ok(racedRow?.object && (await store.head(racedRow.object)));
+    const again = await readRunAsset(db, "owner", "asset-fs", "preview");
+    assert.equal(again.mime, "image/webp");
+    const original = await readRunAsset(db, "owner", "asset-fs");
+    assert.ok(original.bytes.equals(png));
+  } finally {
+    for (const name of ["APP_ENV", "ASSET_STORE", "ASSET_FS_ROOT"])
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    await rm(root, { recursive: true, force: true });
+    await client.close();
+    await repl.stop();
+  }
+});
+
+test("Run evidence swaps embedded images for digest and link only with a store", async () => {
+  const repl = await MongoMemoryReplSet.create({
+    binary: { downloadDir: ".cache/mongodb-binaries" },
+    replSet: { count: 1 },
+  });
+  const client = new MongoClient(repl.getUri()),
+    db = client.db("evidence-fs");
+  const root = await mkdtemp(join(tmpdir(), "evidence-fs-"));
+  const previous = { ...process.env };
+  const png = await photo(64, 64);
+  const providerId = "00000000-0000-4000-8000-0000000000aa";
+  const embedded = JSON.stringify({
+    version: 1,
+    outcome: "success",
+    text: "",
+    cards: [],
+    images: [{ id: providerId, name: "panel", base64: png.toString("base64") }],
+  });
+  const job = { _id: "job-e", uid: "owner" } as AiJob;
+  const assetId = uuid(fingerprint([job._id, providerId]));
+  const run = async () => {
+    const session = client.startSession();
+    try {
+      await session.withTransaction(() =>
+        replaceEvidenceImages(db, job, session),
+      );
+    } finally {
+      await session.endSession();
+    }
+    return (await db.collection("aiJobs").findOne({ _id: job._id } as never))
+      ?.execution.outputs.result as string;
+  };
+  try {
+    const store = fsObjectStore({ mode: "fs", root });
+    const object = await store.put(
+      store.key(assetId),
+      png,
+      "image/png",
+      digest(png),
+    );
+    await db.collection<RunAsset>("runAssets").insertOne({
+      ...asset(assetId, "owner", png),
+      jobId: job._id,
+      base64: undefined,
+      object,
+    });
+    await db.collection("aiJobs").insertOne({
+      _id: job._id,
+      uid: "owner",
+      execution: { outputs: { result: embedded } },
+    } as never);
+
+    // Without a store (legacy Mongo mode) the evidence is unchanged.
+    Object.assign(process.env, { ASSET_STORE: "mongo" });
+    assert.equal(await run(), embedded);
+
+    Object.assign(process.env, {
+      APP_ENV: "local",
+      ASSET_STORE: "fs",
+      ASSET_FS_ROOT: root,
+    });
+    const replaced = JSON.parse(await run());
+    assert.deepEqual(replaced.images, [
+      {
+        id: providerId,
+        name: "panel",
+        base64: "",
+        sha256: digest(png),
+        assetId,
+      },
+    ]);
+    const row = await db
+      .collection<RunAsset>("runAssets")
+      .findOne({ _id: assetId });
+    assert.ok(
+      (
+        await store.get(row!.object!, {
+          bytes: png.length,
+          digest: digest(png),
+        })
+      ).equals(png),
+    );
+    // Repeating is harmless.
+    assert.deepEqual(JSON.parse(await run()), replaced);
+  } finally {
+    for (const name of ["APP_ENV", "ASSET_STORE", "ASSET_FS_ROOT"])
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    await rm(root, { recursive: true, force: true });
     await client.close();
     await repl.stop();
   }

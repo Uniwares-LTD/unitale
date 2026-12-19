@@ -67,6 +67,11 @@ contracts and run `npm run docs:booklet-model` followed by `npm run check:docs`.
   [authoring rules](docs/features/booklet-generation/workflow-package/README.md#authoring-rules-from-staging-acceptance).
   What the Manager asks, when and in which order belongs to the package, never to app
   code (D22): no start-form field or app marker that decides a question.
+- Binary data (pictures, variants, product copies, private files, evidence images)
+  is stored in the object store (`ASSET_STORE=s3`) or, for local work and tests only,
+  the file store (`ASSET_STORE=fs`); MongoDB keeps metadata, digests and references.
+  Never add base64, byte chunks or GridFS for new data. See
+  [ADR 0001](docs/decisions/0001-binary-data-in-object-storage.md).
 - Public UI uses typed catalogs, page-scoped dictionaries and logical RTL styles;
   administration stays English/LTR without changing the public language preference.
   Preserve CSP nonces during navigation. Reuse shadcn primitives through the CLI

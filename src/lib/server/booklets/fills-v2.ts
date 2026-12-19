@@ -1071,14 +1071,9 @@ class Filler {
     // The pages are judged beside the book's character and location reference pictures,
     // which the app knows (P7 real journey 3: whole-book reviews were inconclusive
     // without them, and the Manager could not attach them).
-    const referencePictures = [...this.subjects.values()]
-      .filter((s) => s.kind === "character" || s.kind === "location")
-      .flatMap((s) => (s.artifacts ?? []) as Obj[])
-      .filter(
-        (a) =>
-          a.kind === "reference" && typeof a.currentRevisionId === "string",
-      )
-      .map((a) => a.id as string);
+    const referencePictures = this.referenceArtifacts().map(
+      (r) => r.artifact.id as string,
+    );
     const cited: unknown[] = Array.isArray(args.sources) ? args.sources : [];
     args.sources = await this.cite(
       [
@@ -1113,8 +1108,34 @@ class Filler {
         references.findIndex((r) => r.assetId === assetId),
       );
     }
-    // Reference pictures follow the pages' originals; only the pages are reviewed. One
-    // picture per reference, at most four, so a large cast stays within the reply's size.
+    // A continuity pair's reference original is always attached: the reviewer compares it.
+    // A manifest saved before the app resolved pairs may name an artifact instead, or a
+    // reference may have changed since; the Manager saves the manifest again.
+    for (const item of args.items as Obj[])
+      for (const pair of Array.isArray(item.input.continuityPairs)
+        ? (item.input.continuityPairs as unknown[])
+        : []) {
+        const assetId = isObj(pair) ? pair.referenceAssetId : undefined;
+        if (
+          typeof assetId !== "string" ||
+          references.some((r) => r.assetId === assetId)
+        )
+          continue;
+        const asset = (args.sources as Obj[])
+          .map((s) => this.revision(s.revisionId))
+          .filter((r) => r.kind === "reference")
+          .flatMap((r) => r.assets)
+          .find((a) => a.assetId === assetId);
+        if (!asset)
+          throw new FillRefusal(
+            `Save the book manifest again, its continuityPairs naming references: the pair for ${quote(
+              isObj(pair) ? pair.pageId : undefined,
+            )} names ${quote(assetId)}, which is not a current reference original.`,
+          );
+        references.push({ assetId, sha256: asset.sha256 });
+      }
+    // Other reference pictures follow; only the pages are reviewed. One picture per
+    // reference, at most four, so a large cast stays within the reply's size.
     let attached = 0;
     for (const source of args.sources as Obj[]) {
       const row = this.revision(source.revisionId);
@@ -1477,11 +1498,90 @@ class Filler {
       if (isObj(page) && page.assetId === undefined && original)
         page.assetId = original.assetId;
     });
+    args.content.continuityPairs = await this.continuityPairs(
+      args.content.continuityPairs,
+      pages,
+    );
     if (args.assets === undefined)
       args.assets = cited.flatMap(
         (source) => this.revision(source.revisionId).assets,
       );
     args.evidence ??= [];
+  }
+
+  /** The production's character and location reference artifacts with a saved revision. */
+  private referenceArtifacts() {
+    return [...this.subjects.values()]
+      .filter((s) => s.kind === "character" || s.kind === "location")
+      .flatMap((subject) =>
+        ((subject.artifacts ?? []) as Obj[])
+          .filter(
+            (a) =>
+              a.kind === "reference" && typeof a.currentRevisionId === "string",
+          )
+          .map((artifact) => ({ subject, artifact })),
+      );
+  }
+
+  /**
+   * A manifest's continuity pairs compare a page with a character or location reference.
+   * The Manager names the reference (its artifact or subject ID, in referenceId or
+   * referenceAssetId) and the app stores that reference's current original (P7 real
+   * journey 3: artifact IDs saved as referenceAssetId matched no attached picture, so
+   * every whole-book review was inconclusive).
+   */
+  private async continuityPairs(given: unknown, pages: Obj[]) {
+    if (!Array.isArray(given))
+      throw new FillRefusal(
+        'Send content.continuityPairs as a list of {"pageId","referenceId"}, or leave it out.',
+      );
+    const references = this.referenceArtifacts();
+    await this.load(references.map((r) => r.artifact.currentRevisionId));
+    const listed = references.map((r) => quote(r.artifact.id)).join(", ");
+    const resolved: Obj[] = [];
+    given.forEach((pair, index) => {
+      const at = `content.continuityPairs.${index}`;
+      if (!isObj(pair) || !pages.some((p) => p.pageId === pair.pageId))
+        throw new FillRefusal(
+          `Name a manifest page in ${at}.pageId: ${pages
+            .slice(0, 8)
+            .map((p) => quote(p.pageId))
+            .join(", ")}.`,
+        );
+      const named = [pair.referenceId, pair.referenceAssetId].filter(
+        (v): v is string => typeof v === "string",
+      );
+      const match = references.find(({ subject, artifact }) =>
+        named.some(
+          (n) =>
+            n === artifact.id ||
+            n === subject.id ||
+            this.revision(artifact.currentRevisionId).assets.some(
+              (a) => a.assetId === n,
+            ),
+        ),
+      );
+      const original = match
+        ? this.revision(match.artifact.currentRevisionId).assets[0]
+        : undefined;
+      if (!original)
+        throw new FillRefusal(
+          references.length
+            ? `Name a character or location reference in ${at}.referenceId: ${listed}, or leave the pair out.`
+            : `Leave ${at} out: the book has no saved character or location reference to compare with.`,
+        );
+      if (
+        !resolved.some(
+          (r) =>
+            r.pageId === pair.pageId && r.referenceAssetId === original.assetId,
+        )
+      )
+        resolved.push({
+          pageId: pair.pageId,
+          referenceAssetId: original.assetId,
+        });
+    });
+    return resolved;
   }
 
   /** Indexing a story planner's proposals uses the subject IDs the proposals use. */

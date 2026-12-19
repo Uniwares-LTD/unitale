@@ -52,3 +52,22 @@ test("private asset config defaults to Mongo and validates explicit server-only 
     parseAssetConfig({ ...env, ASSET_S3_ENDPOINT: "http://127.0.0.1:9000" }),
   );
 });
+
+test("the file store is selected only locally with an absolute root", () => {
+  const env = {
+    APP_ENV: "local",
+    ASSET_STORE: "fs",
+    ASSET_FS_ROOT: process.cwd(),
+  };
+  const config = parseAssetConfig(env);
+  assert.equal(config.mode, "fs");
+  assert.equal(assetByteLimit(config), 64 * 1024 * 1024);
+  for (const override of [
+    { ASSET_FS_ROOT: "" },
+    { ASSET_FS_ROOT: "relative/path" },
+    { APP_ENV: undefined },
+    { APP_ENV: "staging" },
+    { APP_ENV: "production" },
+  ])
+    assert.throws(() => parseAssetConfig({ ...env, ...override }));
+});

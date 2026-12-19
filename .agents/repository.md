@@ -23,6 +23,12 @@ recorded; do not promote to it until the owner records it here. The release work
 remote is Unibase and is used only for template updates: never push or open pull
 requests there. Preserve existing work branches; see the [adapter](repository-adapter.md).
 
+## Binary data
+
+Owner decision, 2026-12-19: images and files are stored in object storage (`ASSET_STORE=s3`;
+`ASSET_STORE=fs` for local work and tests), never as new bytes in MongoDB. See
+[ADR 0001](../docs/decisions/0001-binary-data-in-object-storage.md).
+
 ## Template imports
 
 Import reviewed Unibase revisions on a clean branch from current `origin/main` and
