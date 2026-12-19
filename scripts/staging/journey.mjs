@@ -165,16 +165,25 @@ try {
     productionId = idea.slice(7);
     await open(page, ORIGIN + "/books/" + productionId);
     const cont = page.getByRole("button", { name: "Continue", exact: true });
-    // After the automatic allowance is used the page offers "Retry failed step";
+    // After the automatic allowance is used Book details offers "Retry failed step";
     // the creator presses that instead of Continue.
     const retry = page.getByRole("button", {
       name: "Retry failed step",
       exact: true,
     });
-    await cont.or(retry).first().waitFor({ timeout: 30000 });
+    await cont.waitFor({ timeout: 30000 });
     await shot(page, "before-continue");
-    const retrying = await retry.isVisible();
-    await (retrying ? retry : cont).click();
+    // The retry lives in Book details; the pause notice offers only Continue.
+    await page.getByRole("button", { name: "Book details" }).click();
+    const retrying = await retry
+      .waitFor({ timeout: 5000 })
+      .then(() => true)
+      .catch(() => false);
+    if (retrying) await retry.click();
+    else {
+      await page.keyboard.press("Escape");
+      await cont.click();
+    }
     log({ event: retrying ? "retried" : "continued", productionId });
   } else {
     await open(page, ORIGIN + "/books/new");

@@ -1399,6 +1399,30 @@ test("the page composer names only text IDs and offsets; code supplies the rest 
     byId.items[0].proposals[0].content.pages[1].panels[1].noText,
     true,
   );
+  // A span naming only its text is the whole text (real journey 2: the model's own
+  // counts were off by up to 28 code points).
+  const whole: any = structuredClone(right);
+  for (const page of whole.pages)
+    for (const panel of page.panels)
+      panel.lettering = panel.lettering.map(({ textId }: any) => ({ textId }));
+  const filled = pack(
+    "page-composer",
+    r,
+    item([{ kind: "book-layout", subjectId: "book", content: whole }]),
+  );
+  assert.equal(
+    filled.status,
+    "succeeded",
+    JSON.stringify(filled.items[0].limitations),
+  );
+  assert.deepEqual(
+    filled.items[0].proposals[0].content.pages.flatMap((p: any) =>
+      p.panels.flatMap((x: any) => x.lettering),
+    ),
+    byId.items[0].proposals[0].content.pages.flatMap((p: any) =>
+      p.panels.flatMap((x: any) => x.lettering),
+    ),
+  );
   // An offset outside the manuscript text still fails the item.
   right.pages[1].panels[0].lettering[0].end = 99;
   assert.match(
