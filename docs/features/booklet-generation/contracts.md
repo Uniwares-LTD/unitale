@@ -25,7 +25,7 @@ booklet's calls in flight when it is read; the step and elapsed-time ceilings li
 non-blocking checks of [checkpoint 9](responsiveness-plan.md#9-remove-then-slim-owner-review-2026-12-14)
 are built as far as item 9: the production's `usage` counters replace the cost, bounds and
 usage aggregates in the exchange's checks and are refreshed after each reply, and
-`stopRequested` pauses it on a suspension or cancellation (D23). The read model (item 10)
+`stopRequested` pauses it on a suspension, a cancellation (D23) or a change the creator confirmed at an open question (R06). The read model (item 10)
 was dropped and the HTTP node measurement (item 11) kept the MCP node
 ([D17](response-times.md#decisions-accepted)). The Manager's request checks
 are the app's own (`fills-v2.ts`, then `guard-v2.ts`); the frozen Python guard is retired.

@@ -64,8 +64,9 @@ booklets) and its stop count is under `runs.stoppedStepRetries`. The JSON exampl
 these fields and the complete diagram includes them; see [stopped steps](../../runs.md#stopped-steps).
 
 Issue #64 R3 adds two optional v2 production fields; neither needs a migration or an index.
-`stopRequested {at, reason: "account" | "run"}` (D23) is set by a suspension or a booklet
-Run's cancellation on the account's (or the Run's) `in-progress` productions, in that
+`stopRequested {at, reason: "account" | "run" | "change"}` (D23) is set by a suspension or a booklet
+Run's cancellation on the account's (or the Run's) `in-progress` productions, or with
+`"change"` when the creator confirms a change at an open question (R06), in that
 change's own transaction, which also moves `version`. The next exchange reads it and ends
 the Run with a `stop_requested` pause; start, Continue and a page edit remove it in the
 paying transaction that checks the account. Missing means not flagged. `usage` (D21)

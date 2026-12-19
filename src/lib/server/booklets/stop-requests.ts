@@ -11,7 +11,7 @@ import type { ClientSession, Db } from "mongodb";
 export async function requestBookletStop(
   db: Db,
   target: { ownerId: string; productionId?: string },
-  reason: "account" | "run",
+  reason: "account" | "run" | "change",
   session: ClientSession,
 ) {
   await db.collection("bookletProductions").updateMany(

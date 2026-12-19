@@ -65,6 +65,11 @@ export const bookletProductionCommandSchema = z.discriminatedUnion("action", [
     ...revisionScope,
     quoteHash: hash,
     acceptedCredits: count,
+    // R06 at a question: the creator's typed change is their reply to the open question.
+    // The waiting Run ends on it, then the revision starts at the accepted price.
+    question: z
+      .strictObject({ key, requestId: z.uuid(), reply: bookletReplySchema })
+      .optional(),
   }),
   z.strictObject({ action: z.literal("retry"), key, callId: id }),
   z.strictObject({
@@ -420,6 +425,15 @@ export const bookletConversationSchema = z.object({
         .min(1),
     })
     .nullable(),
+  // R06 at a question: the scope a change typed at the open turn would revise. Null when
+  // the turn shows nothing revisable, so typed text is an ordinary answer.
+  change: z
+    .object({
+      category,
+      subjects: z.array(z.object({ id, label: z.string() })).max(100),
+    })
+    .nullable()
+    .default(null),
   turns: z.array(
     z.object({
       requestId: z.uuid(),

@@ -253,6 +253,9 @@ const mcpPhaseNames = [
   // The reads inside "scope"; the rest of "scope" is the transaction's setup (#64).
   "scopeRead",
   "resultWait",
+  // Storing a drawn picture's original before the transaction: download, checks and the
+  // object store put (#64, real journey 4: this exchange neared the 10 s limit unmeasured).
+  "retain",
   "suiteRead",
   "suite",
   "facts",
