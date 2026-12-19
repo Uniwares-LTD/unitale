@@ -299,8 +299,7 @@ workflow:
                 # The style is the one selected style source's, never the model's: none or several is refused by name.
                 if not styles:
                     # Without a style source the model's own style object stands, and the item says so; without either it fails.
-                    need(content.get("style"), "no style source: sources must hold the selected style revision for " + r["operation"])
-                    note("no style source was cited; the model's own style was kept")
+                    need(content.get("style") is not None, "no style source: sources must hold the selected style revision for " + r["operation"])
                     return
                 need(len(styles) == 1, "ambiguous style: sources hold " + str(len(styles)) + " style revisions; cite exactly one")
                 content["style"] = styles[0]
