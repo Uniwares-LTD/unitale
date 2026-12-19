@@ -1252,6 +1252,18 @@ test("a whole-book review names its pages only: pageIds become its targets (#64 
   );
   const pageImage = production.subjects[3].artifacts[1];
   pageImage.currentRevisionId = "rev-page-image";
+  // The book's character reference pictures travel with the pages (P7 real journey 3).
+  const nour = {
+    kind: "reference",
+    asset: { assetId: "asset-nour-book", sha256: "e".repeat(64) },
+  };
+  rows.push(
+    revision("rev-nour-book", "nour-reference", "nour", nour, [nour.asset]),
+  );
+  const character = production.subjects.find((s) => s.id === "nour")!;
+  character.artifacts.push(
+    artifact("nour-reference", "reference", "rev-nour-book"),
+  );
   const withManifest = {
     ...production,
     subjects: production.subjects.map((subject) =>
@@ -1282,12 +1294,18 @@ test("a whole-book review names its pages only: pageIds become its targets (#64 
     assert.deepEqual(filled.registration.targets, ["page-1"]);
     assert.deepEqual(
       filled.sources.map((s: any) => s.artifactId),
-      ["book-manifest", "page-1-image"],
+      ["book-manifest", "page-1-image", "nour-reference"],
     );
     assert.deepEqual(filled.items[0].input.referencePositions, [0]);
+    assert.deepEqual(
+      filled.references.map((r: any) => r.assetId),
+      ["asset-page-1", "asset-nour-book"],
+    );
   } finally {
     rows.pop();
     rows.pop();
+    rows.pop();
+    character.artifacts.pop();
     pageImage.currentRevisionId = null;
   }
 });

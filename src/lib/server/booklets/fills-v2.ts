@@ -1068,11 +1068,26 @@ class Filler {
         return named.length > 0 && named.every((s) => shown.has(s));
       });
     }
+    // The pages are judged beside the book's character and location reference pictures,
+    // which the app knows (P7 real journey 3: whole-book reviews were inconclusive
+    // without them, and the Manager could not attach them).
+    const referencePictures = [...this.subjects.values()]
+      .filter((s) => s.kind === "character" || s.kind === "location")
+      .flatMap((s) => (s.artifacts ?? []) as Obj[])
+      .filter(
+        (a) =>
+          a.kind === "reference" && typeof a.currentRevisionId === "string",
+      )
+      .map((a) => a.id as string);
     const cited: unknown[] = Array.isArray(args.sources) ? args.sources : [];
     args.sources = await this.cite(
       [
         manifest.id,
         ...pageImages,
+        ...referencePictures.filter(
+          (id) =>
+            !cited.some((s) => s === id || (isObj(s) && s.artifactId === id)),
+        ),
         ...cited.filter(
           (s) =>
             s !== manifest.id && !(isObj(s) && s.artifactId === manifest.id),
@@ -1097,6 +1112,18 @@ class Filler {
       item.input.referencePositions = assets.map((assetId) =>
         references.findIndex((r) => r.assetId === assetId),
       );
+    }
+    // Reference pictures follow the pages' originals; only the pages are reviewed. One
+    // picture per reference, at most four, so a large cast stays within the reply's size.
+    let attached = 0;
+    for (const source of args.sources as Obj[]) {
+      const row = this.revision(source.revisionId);
+      const asset = row?.kind === "reference" ? row.assets[0] : undefined;
+      if (!asset || attached >= 4) continue;
+      if (!references.some((r) => r.assetId === asset.assetId)) {
+        references.push({ assetId: asset.assetId, sha256: asset.sha256 });
+        attached++;
+      }
     }
     args.references = references;
     registration.targets = [
