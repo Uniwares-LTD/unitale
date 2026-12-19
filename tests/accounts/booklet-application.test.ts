@@ -764,7 +764,7 @@ test("booklet application facade", async (t) => {
           productionId: id,
           callId: "failed-call",
           runId: "run-failed",
-          actionKey: "a1",
+          actionKey: "a".repeat(64),
           requestHash: "e".repeat(64),
           requestPayload: {},
           service: "story-planner",
