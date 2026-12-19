@@ -215,6 +215,43 @@ export function correctionRootOf(
   ]);
 }
 
+/**
+ * Whether the creator may be granted one more attempt for this failed step. One
+ * predicate for the page's offer and for `authorizeRetry`, so the page never offers
+ * a retry the command refuses. `newestCallId` is the latest attempt of the action;
+ * the caller checks that the row kept its request. Observers mark an exhausted
+ * failure not retryable, so the allowance, not that flag, decides; only the
+ * Manager's own failures and step-limit stops are final.
+ */
+export function retryGrantable(
+  p: Pick<ProductionV2, "_id" | "retryPolicy" | "revisionChargeId">,
+  row: Pick<
+    WorkV2,
+    | "callId"
+    | "status"
+    | "service"
+    | "operation"
+    | "targetIds"
+    | "category"
+    | "retryOrdinal"
+    | "correctionRootId"
+    | "stop"
+    | "retryAuthorization"
+  >,
+  newestCallId: string | null,
+) {
+  return (
+    newestCallId === row.callId &&
+    row.status === "failed" &&
+    row.service !== "manager" &&
+    row.stop === undefined &&
+    row.retryOrdinal >= p.retryPolicy[row.category] &&
+    !row.retryAuthorization &&
+    row.correctionRootId ===
+      correctionRootOf(p._id, row, p.revisionChargeId ?? "platform")
+  );
+}
+
 export function bookletRepositoryV2(
   db: Db,
   actor: CreditActor,
@@ -1000,17 +1037,8 @@ export function bookletRepositoryV2(
           { session, sort: { retryOrdinal: -1 } },
         );
         if (
-          latest?.callId !== row.callId ||
-          row.status !== "failed" ||
-          // Observers mark an exhausted failure not retryable (no automatic attempt
-          // is left); only the Manager's own failures and step-limit stops are final.
-          row.service === "manager" ||
-          row.stop !== undefined ||
-          row.requestPayload === undefined ||
-          row.retryOrdinal < p.retryPolicy[row.category] ||
-          row.retryAuthorization ||
-          row.correctionRootId !==
-            correctionRoot(p, row, p.revisionChargeId ?? "platform")
+          !retryGrantable(p, row, latest?.callId ?? null) ||
+          row.requestPayload === undefined
         )
           throw bookletConflict(
             "Retry requires the latest confirmed retriable failure after automatic allowance exhaustion.",

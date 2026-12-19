@@ -23,7 +23,10 @@ import type { AiJob } from "../../src/lib/server/ai/jobs";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import { creativeFieldsSchema } from "../../src/lib/server/booklets/documents";
 import { bookletApplication } from "../../src/lib/server/booklets/application";
-import { bookletRepositoryV2 } from "../../src/lib/server/booklets/repository-v2";
+import {
+  bookletRepositoryV2,
+  correctionRootOf,
+} from "../../src/lib/server/booklets/repository-v2";
 import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
 import { enqueueBookletRun } from "../../src/lib/server/booklets/runs";
 import {
@@ -748,18 +751,54 @@ test("booklet application facade", async (t) => {
           },
         ]);
         assert.equal((await app.view(id)).actions.retry, null);
-        await db.collection("bookletWork").insertOne({
+        // A failure whose correction root no longer matches the production's is
+        // refused by the grant, so the page must not offer it (F).
+        const production = await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never });
+        const failedRow = {
+          _id: "f".repeat(64),
+          documentVersion: 2,
+          createdAt: new Date(),
           ownerId: owner.uid,
           productionId: id,
           callId: "failed-call",
+          runId: "run-failed",
           actionKey: "a1",
+          requestHash: "e".repeat(64),
+          requestPayload: {},
+          service: "story-planner",
+          operation: "plan",
+          targetIds: ["story-1"],
+          sources: [],
+          category: "paidLlm",
+          retryOf: null,
+          reviewScope: null,
+          correction: null,
           status: "failed",
           retryable: false,
-          requestPayload: {},
-          category: "paidLlm",
           retryOrdinal: 1,
+          evidenceIds: [],
           updatedAt: new Date(),
-        });
+        };
+        const rootId = correctionRootOf(
+          id,
+          failedRow as never,
+          String(production?.revisionChargeId ?? "platform"),
+        );
+        await db
+          .collection("bookletWork")
+          .insertOne({
+            ...failedRow,
+            correctionRootId: "0".repeat(64),
+          } as never);
+        assert.equal((await app.view(id)).actions.retry, null);
+        await db
+          .collection("bookletWork")
+          .updateOne(
+            { callId: "failed-call" },
+            { $set: { correctionRootId: rootId } },
+          );
         assert.deepEqual((await app.view(id)).actions.retry, {
           callId: "failed-call",
         });
@@ -778,6 +817,14 @@ test("booklet application facade", async (t) => {
         assert.equal(clicks.filter((c) => c.status === "fulfilled").length, 1);
         assert.equal(await jobs(db), before + 1);
         assert.equal(await charges(db), 1);
+        // Continue is the creator's grant for the failed step (2026-12-19): the
+        // step carries the authorization and the page no longer offers Retry.
+        const granted = await db
+          .collection("bookletWork")
+          .findOne({ callId: "failed-call" });
+        assert.ok(granted?.retryAuthorization);
+        assert.equal(granted.retryable, true);
+        assert.equal((await app.view(id)).actions.retry, null);
 
         // Revision: exact replay returns the same Run; a second request while
         // that Run is active is refused without another charge.
