@@ -31,9 +31,10 @@ Existing repository receipts deduplicate the click, and an audit event records i
 Registration consumes the grant atomically and increments the existing retry ordinal;
 automatic and correction allowances are not reset. Observers store an exhausted failure
 with `retryable: false`, since no automatic attempt is left; the grant sets it back to
-`true` for its one attempt. Unknown outcomes, the Manager's own failures, step-limit
-stops and missing request bodies remain ineligible. Work DTOs expose the timestamp/consuming call
-without the authorization key. The JSON example notes this optional field and the
+`true` for its one attempt, so exhaustion, not the flag, decides eligibility.
+Unknown outcomes, the Manager's own failures, step-limit stops and missing request
+bodies remain ineligible. Work DTOs expose the timestamp/consuming call without the
+authorization key. The JSON example notes this optional field and the
 complete Mermaid includes it; the regenerated core Mermaid's abbreviated fields are unchanged.
 
 Failed work may carry `failureReason`: at most 300 characters, redacted, set by the
