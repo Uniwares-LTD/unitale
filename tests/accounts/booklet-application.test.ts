@@ -704,6 +704,141 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
+      "Continue grants a retry only for the failure that caused the pause",
+      async () => {
+        const { db, catalog, app } = await fixture();
+        const started = await app.start(start(catalog));
+        const id = started.productionId;
+        const production = await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never });
+        const funding = String(production?.revisionChargeId ?? "platform");
+        let n = 0;
+        const row = (over: Record<string, unknown> = {}) => {
+          n += 1;
+          const base = {
+            _id: String(n).repeat(64).slice(0, 64),
+            documentVersion: 2,
+            createdAt: new Date(),
+            ownerId: owner.uid,
+            productionId: id,
+            callId: "call-" + n,
+            runId: "run-failed",
+            actionKey: String(n + 4)
+              .repeat(64)
+              .slice(0, 64),
+            requestHash: "e".repeat(64),
+            requestPayload: {},
+            service: "story-planner",
+            operation: "plan",
+            targetIds: ["story-" + n],
+            sources: [],
+            category: "paidLlm",
+            retryOf: null,
+            reviewScope: null,
+            correction: null,
+            status: "failed",
+            retryable: false,
+            retryOrdinal: 1,
+            evidenceIds: [],
+            updatedAt: new Date(Date.now() + n * 1000),
+            ...over,
+          };
+          return {
+            correctionRootId: correctionRootOf(id, base as never, funding),
+            ...base,
+          };
+        };
+        const named = (callId: string | null) => ({
+          pending: { action: "pause", reason: "A step failed." },
+          lastResult: callId ? { document: { kind: "work", id: callId } } : {},
+        });
+        // [name, rows, checkpoint, offered, granted callId]
+        const cases: [
+          string,
+          Record<string, unknown>[],
+          Record<string, unknown>,
+          boolean,
+        ][] = [
+          ["the pause names the failed step", [row()], named("call-1"), true],
+          [
+            "a pause for another cause, an older failure stays",
+            [row()],
+            named(null),
+            false,
+          ],
+          [
+            "not paused by the Manager",
+            [row()],
+            { pending: null, lastResult: { document: { id: "call-3" } } },
+            false,
+          ],
+          [
+            "a newer step limit stop than the failure",
+            [row(), row({ stop: { reason: "step-limit" } })],
+            named("call-4"),
+            false,
+          ],
+          [
+            "a step limit stop alone",
+            [row({ stop: { reason: "step-limit" } })],
+            named("call-6"),
+            false,
+          ],
+          [
+            "the Manager's own failure",
+            [row({ service: "manager" })],
+            named("call-7"),
+            false,
+          ],
+          [
+            "no stored request",
+            [(({ requestPayload: _, ...rest }) => rest)(row())],
+            named("call-8"),
+            false,
+          ],
+          [
+            "a correction root that no longer matches",
+            [{ ...row(), correctionRootId: "0".repeat(64) }],
+            named("call-9"),
+            false,
+          ],
+          [
+            "a picture step with no automatic attempt",
+            [
+              row({
+                service: "image-executor",
+                operation: "generate",
+                category: "paidImage",
+                retryOrdinal: 0,
+              }),
+            ],
+            named("call-10"),
+            true,
+          ],
+        ];
+        for (const [name, rows, checkpoint, expected] of cases) {
+          await db.collection("bookletWork").deleteMany({ ownerId: owner.uid });
+          await db.collection("bookletWork").insertMany(rows as never[]);
+          await db
+            .collection("bookletProductions")
+            .updateOne({ _id: id as never }, { $set: { checkpoint } });
+          // What Retry would offer, with no pause condition.
+          const offered = (await app.view(id)).actions.retry !== null;
+          await settle(db, started.runId, "failed");
+          await app.command(id, { action: "continue", key: randomUUID() });
+          const granted =
+            (await db
+              .collection("bookletWork")
+              .countDocuments({ retryAuthorization: { $exists: true } })) === 1;
+          assert.equal(granted, expected, name);
+          // A grant only ever goes to a step the page also offered to retry.
+          if (granted) assert.equal(offered, true, name);
+        }
+      },
+    );
+
+    await t.test(
       "recovery and revision actions never replay or double charge",
       async () => {
         const { db, catalog, app } = await fixture();
@@ -779,7 +914,7 @@ test("booklet application facade", async (t) => {
           retryable: false,
           retryOrdinal: 1,
           evidenceIds: [],
-          updatedAt: new Date(),
+          updatedAt: new Date(Date.now() + 2000),
         };
         const rootId = correctionRootOf(
           id,
@@ -801,6 +936,18 @@ test("booklet application facade", async (t) => {
           callId: "failed-call",
         });
 
+        // The Manager paused on that failure, so Continue may grant its retry.
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              checkpoint: {
+                pending: { action: "pause", reason: "A step failed." },
+                lastResult: { document: { kind: "work", id: "failed-call" } },
+              },
+            },
+          },
+        );
         // Verified failure: two concurrent Continue clicks (different keys)
         // admit exactly one new attempt.
         await settle(db, started.runId, "failed");

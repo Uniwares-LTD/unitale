@@ -831,6 +831,40 @@ export function bookletApplication(
     return null;
   }
 
+  /**
+   * Whether the booklet is paused because of this failed step, so a Continue may
+   * grant its retry: the Manager paused, the step is the newest work of a specialist,
+   * and the checkpoint names it (its last result, or a recent journal entry). A pause
+   * for a usage gate, a question or a step limit grants nothing.
+   */
+  async function pausedOnFailure(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+    callId: string,
+  ): Promise<boolean> {
+    const state = p.checkpoint as {
+      pending?: { action?: unknown } | null;
+      lastResult?: { document?: { id?: unknown }; callId?: unknown };
+      journal?: { ref?: unknown }[];
+    } | null;
+    if (state?.pending?.action !== "pause") return false;
+    const named =
+      state.lastResult?.document?.id === callId ||
+      state.lastResult?.callId === callId ||
+      (state.journal ?? []).some((entry) => entry?.ref === callId);
+    if (!named) return false;
+    const newest = await db
+      .collection<{ callId: string }>("bookletWork")
+      .findOne(
+        {
+          ownerId: actor.uid,
+          productionId: p._id,
+          service: { $ne: "manager" },
+        },
+        { sort: { updatedAt: -1 }, projection: { callId: 1 } },
+      );
+    return newest?.callId === callId;
+  }
+
   /** Advisory eligibility for the UI. Commands remain authoritative. */
   async function availableActions(
     p: Awaited<ReturnType<typeof repo.getProduction>>,
@@ -2008,11 +2042,19 @@ export function bookletApplication(
                 (await unboundFlow(p.orderId)) === null
               ) {
                 const grant = await retryCandidate(p);
-                if (grant)
-                  await repo.authorizeRetry(productionId, {
-                    callId: grant.callId,
-                    key: command.key,
-                  });
+                if (grant && (await pausedOnFailure(p, grant.callId)))
+                  try {
+                    await repo.authorizeRetry(productionId, {
+                      callId: grant.callId,
+                      key: command.key,
+                    });
+                  } catch (error) {
+                    // A concurrent Continue granted it first: the grant is done.
+                    const row = await repo
+                      .getWork(productionId, grant.callId)
+                      .catch(() => null);
+                    if (!row?.retryAuthorization) throw error;
+                  }
               }
             }
             return continueWith(productionId, command.key, command.lateReply);
