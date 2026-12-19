@@ -627,6 +627,8 @@ export function bookletExchangeToolV2(deps: {
     let unchanged: Obj | null = null;
     /** Why a final picture's original could not be kept, when the store refused it. */
     let retentionFailure: string | null = null;
+    /** The originals stored in this exchange, attached to its reply without a read-back. */
+    const retained: NonNullable<Scope["retained"]> = new Map();
     if (request.childResult) {
       const started = await readProduction();
       if (!started) throw bookletConflict("Pause: the booklet is unavailable.");
@@ -644,6 +646,7 @@ export function bookletExchangeToolV2(deps: {
         started as Obj,
         request.childResult.callId,
         outside,
+        retained,
       );
       retentionFailure = stored.failure;
       if (!waited && !stored.retained) unchanged = started as Obj;
@@ -779,7 +782,7 @@ export function bookletExchangeToolV2(deps: {
               name === "retain_original"
                 ? { ...args, fence: before.fenceCounter }
                 : args,
-              { ...outside(before), retainOnly: true },
+              { ...outside(before), retainOnly: true, retained },
             ).then(
               (result) => ({ result }),
               (error) => ({ error }),
@@ -866,6 +869,7 @@ export function bookletExchangeToolV2(deps: {
               context,
               await setting,
               value.executionReady,
+              retained,
             ).finally(() =>
               context.phase?.("finish", performance.now() - finishing),
             );
@@ -2185,6 +2189,7 @@ export function bookletExchangeToolV2(deps: {
     context: ToolContext,
     setting: ManagerModel,
     executionReady: string | undefined,
+    retained: NonNullable<Scope["retained"]>,
   ) {
     const model = managerModel(setting, stored.refusal !== null);
     const decide = stored.next === decides;
@@ -2288,10 +2293,23 @@ export function bookletExchangeToolV2(deps: {
         // Outside the exchange transaction, so the originals are read side by side; each
         // read keeps its own access check and recheck, and the order is the request's.
         context.signal.throwIfAborted();
+        // An original this exchange just stored is attached from memory (its bytes were
+        // hashed when stored); the others are read, each with its own access check.
         const originals = await Promise.all(
-          references.data.map((ref) =>
-            media.read(String(production._id), ref.assetId),
-          ),
+          references.data.map((ref) => {
+            const kept = retained.get(ref.assetId);
+            return kept
+              ? {
+                  bytes: kept.data,
+                  asset: {
+                    originalAssetId: undefined,
+                    sha256: kept.sha256,
+                    bytes: kept.bytes,
+                    mime: kept.mime,
+                  },
+                }
+              : media.read(String(production._id), ref.assetId);
+          }),
         );
         context.signal.throwIfAborted();
         for (const [index, ref] of references.data.entries()) {
@@ -2530,6 +2548,7 @@ export function bookletExchangeToolV2(deps: {
     production: Obj,
     callId: string,
     outside: (production: Obj) => Scope,
+    retained: NonNullable<Scope["retained"]>,
   ): Promise<{ retained: boolean; failure: string | null }> {
     const none = { retained: false, failure: null };
     const pending = isObj(production.checkpoint)
@@ -2567,7 +2586,7 @@ export function bookletExchangeToolV2(deps: {
     await effects
       .retain_original(
         { callId, outputKey: first.outputKey, fence: production.fenceCounter },
-        { ...outside(production), retainOnly: true },
+        { ...outside(production), retainOnly: true, retained },
       )
       .catch((error) => {
         // Only the store's refusal of the picture itself (its frames, size or format);
