@@ -519,7 +519,8 @@ zero. The core catalog version is unchanged; these project-extension contracts a
 versioned in their names. Dispatch accepts registered creative text, image generation,
 all six review modes and unpaid preparation with bounded owned original references. Paid work checks
 configured suite, ownership, funding, locks, attempts, reported cost and native execution
-bounds; unpaid preparation uses the same durable dispatch and native-result retention.
+bounds; unpaid preparation uses the same durable dispatch and native-result retention, except that
+inside an exchange the app computes a picture's Prepare itself (see Pictures below).
 Image-request review must match an exact retained preparation, including target, source
 tuples and ordered original identities; image generation uses that same retained
 preparation guard. Context separates text (`canDispatch`) and image (`canDispatchImage`)
@@ -804,8 +805,7 @@ secrets or paid calls. Live Dify acceptance remains T28.
 ### Booklet exchange (#64)
 
 `booklet_exchange_v2` runs one Manager turn in one call and one booklet transaction.
-Nothing calls it until Manager package 0.4.0 is registered, and that package needs the
-app release that adds it; the other v2 tools are unchanged. It is in the v2 list, under `extension:booklets:write`, so the catalog
+Manager packages 0.4.0 and later call it (0.5.0 is the registered one); the other v2 tools are unchanged. It is in the v2 list, under `extension:booklets:write`, so the catalog
 version stays the same. Refresh the Dify catalog when the package that uses it is
 imported.
 
@@ -819,13 +819,29 @@ imported.
   There is no `contextContract` input (P2): the excerpted context below is the only one,
   so revision 31 no longer runs against this app. The answer itself is read from the app's record, not from `response`; a Run's first exchange
   takes a late answer to the open question.
+  A Run's first exchange also takes up what the previous Run left (2026-12-19): a
+  specialist result that was never read is read as if its `childResult` had arrived, and a
+  drawn picture that was never stored is stored, or its row is marked failed as lost when
+  its file is gone (the Run then pauses with `retention_failed`). An exchange that
+  carries a decision after the creator's answer sets `humanInteraction.acted` on the
+  checkpoint, so the context shows the answer as dealt with.
   A decision has 1 to 8 actions: `save_revision`, `index`, `request_human`,
   `record_acceptance`, `complete`, `service` (register and dispatch together, with
   `final`), `retain_original`, `reconcile_work`, `wait` and `pause`. Each action takes
   the same fields as the tool it replaces, without `fence`. A specialist, question,
   wait or pause must be the last action.
-- **Checks:** the app runs revision 29's `guard` checks with their messages, except
-  that Generate needs no passing image-request review (D5). The actions run in order;
+- **Checks:** the app runs its own checks (`guard-v2.ts`, ported from revision 29's
+  `guard` node with its messages), except
+  that Generate needs no passing image-request review (D5). A `record_acceptance` needs a
+  complete passing review of that exact revision and `complete` needs whole-book coverage
+  of the current manifest (D14 as amended 2026-12-20). A Prepare for a picture whose last
+  attempt failed as lost is answered by drawing that picture again as a retry, when the
+  preparation is the same task; `retryOf` and `callId` in the request are not needed. A
+  retry (`retryOrdinal` above 0) keeps its correction key and is not counted against the
+  correction allowance again. A review whose context pictures exceed 8 MiB is sent
+  without its trailing context pictures that no item positions or pairs, and those
+  pictures are no longer cited as sources of the review. Trimming stops at the first
+  picture that is positioned or paired, so such a review can still be larger. The actions run in order;
   the first refusal keeps the actions before it and skips the rest. A refusal inside the
   review chain counts as one for the action that started it: the chain's earlier steps
   in that exchange roll back with it. A refused service is recorded under `begin_work`,
@@ -895,6 +911,21 @@ imported.
   A Fake specialist's result exists at dispatch, so the chain continues in the same
   call. A picture's original is stored before the transaction that saves it, so a
   Fake picture takes two steps in one call, and the reply lists both.
+- **Pictures:** a picture's Prepare is pure code, so `begin_work` dispatch inside an
+  exchange computes its result in the app (`prepare-v2`, a port of the image executor's
+  `validate` code) and returns `{ status: "succeeded", appResult: true, result }` (never
+  `simulated`). The row is succeeded at once with call origin `app-prepare`, no
+  observation, no usage record and its own evidence ID; a failed check refuses the dispatch
+  and stores nothing. A final Prepare therefore replies with the Generate child request in
+  the same exchange. Counting an image step with its review, that is 3 exchanges and 2
+  child calls, not 4 and 3 (the picture alone, up to its stored original and the dispatched
+  review: 2 exchanges and 1 child call, not 3 and 2). A non-final Prepare returns to the
+  Manager in the same exchange with `appResult: true` and the result in the context's
+  latest work result; the Manager decides next. The context trims the request hash and the
+  sources' hashes of that result, as it did for a native Prepare. A `begin_work` dispatch outside an
+  exchange, and a Prepare already `dispatching`, still run natively. Under Fake the Generate
+  is simulated at dispatch too, so a Fake picture runs no child; only its Generate marks
+  the book fake.
 - **Time budget:** the chain starts a step only when, judged by the longest leg between
   two chain starts so far, the exchange should still answer within 7 s of its start. A
   picture's Generate always starts, because its Prepare is already consumed. Otherwise it replies `decide`

@@ -27,6 +27,7 @@ lifecycle behavior over existing fields, so the JSON and diagrams need no furthe
 An exhausted confirmed retriable failure can now carry optional
 `retryAuthorization {key, authorizedAt, consumedByCallId}`. The authenticated owner
 grants one extra attempt through an application service; Manager cannot grant it.
+A retry row's `retryOf` names the failed call of the same action that it retries.
 Existing repository receipts deduplicate the click, and an audit event records it.
 Registration consumes the grant atomically and increments the existing retry ordinal;
 automatic and correction allowances are not reset. Observers store an exhausted failure
@@ -100,6 +101,9 @@ atomic; existing v1 records are never converted. Strict v1 readers remain unchan
 mixed readers discriminate documentVersion. Production v2 adds creation identity,
 a snapshotted retry policy and a versioned opaque checkpoint capped at 64 KiB.
 The JSON example includes an independent v2 draft beside unchanged v1 examples.
+`checkpoint.humanInteraction` holds the one open or latest question: its request id,
+the creator's `response` once answered, and `acted: true` once an exchange carried a
+decision after the answer that was not refused. A new question overwrites it.
 
 V2 content preserves exact manuscript text and useful JSON creative fields. It adds
 native image-spec/book-layout/page-spec variants and source contentHash identities;
@@ -305,7 +309,8 @@ Issue 59 (local only; decisions D1-D12 approved) adds `bookletCallOrigins` and t
 index-only migration `booklets:0005-call-origins`. Each dispatched call, specialist or
 native Prepare, gets one row, written in its dispatch transaction: `source` (`real` or
 `fake`), why it was chosen (for example `placeholder-review`, `native-prepare` for
-Prepare, which uses no AI model and so stores null modes, or `placeholder-reference`
+Prepare, which uses no AI model and so stores null modes, `app-prepare` for a
+picture Prepare the app computed itself inside an exchange (#64, below), or `placeholder-reference`
 when a real creative or edit call uses a placeholder as a reference, D3), the
 two modes, the settings version and `simulated`. The row is never edited. Older calls
 have no row and count as Real (D8). Any fake call marks its book version, even if its
@@ -320,9 +325,15 @@ index-only migration `booklets:0006-fake-runs` adds the partial `aiJobs` index
 for that lookup; the `aiJobs` shape is unchanged. The admin summary lists versions
 excluded by simulated calls or by fake-provider Runs. A fake result also needs its
 saved `resultPayload`, no `resultObservation`, and only `simulated:<row id>` as
-evidence, so it can never look like an observed provider result. Existing work,
+evidence, so it can never look like an observed provider result. The one other
+result without an observation is a picture Prepare computed by the app (reason
+`app-prepare`, source `real`, `simulated` false): it needs its `resultPayload`, no
+`resultObservation` and exactly `app-prepare:<row id>` as evidence, and the trust check
+accepts it only for an `image-executor` `prepare` row. Existing work,
 assessment, revision and asset shapes are unchanged. The example and both diagrams
-include the new row.
+include the new row. The `app-prepare` reason changes none of
+them: the JSON example, both Mermaid files, model-values.md, contracts.md and services.md do
+not enumerate origin reasons, so they are unaffected.
 
 Issue 64 checkpoint 1 adds `responsivenessRounds` and the index-only migration
 `booklets:0007-responsiveness`. The book page times each conversation round on its
@@ -691,9 +702,9 @@ execution admission requirements; these services make no provider calls.
 `bookletAssets` stores originals and derivatives as separate records. Metadata
 includes hash, byte count, MIME, dimensions, generation/source provenance, durable
 storage choice, staging/ready state, revision attachments and a reference fence.
-Original bytes are never normalized. Local bytes live in 1 MiB binary parts in
-`bookletAssetBytes`; configured private S3 storage uses the existing object-store
-adapter. Retention accepts a complete bounded buffer (default 64 MiB and 16 million
+Original bytes are never normalized. Configured private storage uses the object-store adapter,
+whether `ASSET_STORE=s3` or, for local work and tests, `ASSET_STORE=fs`; only an
+unconfigured fallback writes 1 MiB binary parts to `bookletAssetBytes`. Retention accepts a complete bounded buffer (default 64 MiB and 16 million
 pixels), verifies decoding and hash, and resumes the same immutable storage key.
 A generation has one original receipt. Display derivatives retain `originalAssetId`
 and never substitute for source images. Owned display derivatives remain available after revision entitlement expiry. There is no upload or URL-fetch endpoint.

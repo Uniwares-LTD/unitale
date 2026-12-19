@@ -1636,13 +1636,16 @@ export function bookletExchangeToolV2(deps: {
           ...(final ? { final: true } : {}),
           ...extra,
         };
-        if (dispatched.simulated === true) {
-          // Fake: the app finished this step at dispatch; the exchange goes on in the same call.
+        if (dispatched.simulated === true || dispatched.appResult === true) {
+          // The app finished this step at dispatch (Fake, or a picture's Prepare it computed itself, #64);
+          // the exchange goes on in the same call.
           const saved = {
             document: { kind: "work", id: first.request.callId },
             requestHash: dispatched.requestHash,
             status: dispatched.status,
-            simulated: true,
+            ...(dispatched.simulated === true
+              ? { simulated: true }
+              : { appResult: true }),
           };
           state = consumeSuccess(
             state,

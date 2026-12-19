@@ -28,7 +28,7 @@ local connected journeys are verified through 09.6, with final 09.7 review compl
 
 ## Test/Fake steps (Issue 59)
 
-Only the Manager is involved; the six specialists stay byte-for-byte the same. Under the
+Only the Manager is involved; the six specialists stay byte-for-byte the same in 0.4.0 (later checkpoints changed them, see below). Under the
 approved D1 = C, the Manager keeps its real `decide` call. When an admin sets Text or Image
 to Fake, the app finishes the specialist or image step itself, so no child workflow runs.
 
@@ -51,7 +51,10 @@ tests that run its Code nodes read them from there. The
   tool) → `route` → one branch → its `store*` assigner. The branches are `decide` or
   `decide-strong`, a `child-<service>` workflow tool, `human` (one question turn),
   `retry-wait`, `stop` (pause or finish) and the constant `uncertain` and
-  `specialist-failed` stops. `loop_count` is 71: the smaller of 100 (staging's
+  `specialist-failed` stops. The `model` if-else node after `human` routes the next
+  decision to `decide` or `decide-strong` from the previous exchange's `exchange.model`
+  (`fast` goes to `decide`, anything else to `decide-strong`); `route` also reaches either
+  directly. `loop_count` is 71: the smaller of 100 (staging's
   `LOOP_NODE_MAX_COUNT`) and 499 divided by the longest iteration's 7 nodes.
 - **The app authors the loop's state.** The exchange takes the carried request, the
   decision and its reason, `executionReady` and the Run context, and replies with the
@@ -87,7 +90,7 @@ counts decisions and keeps its value; `maxTextCalls`, `spendingCeiling` and
 `retryDefaults` are unchanged; `maxImageCalls` becomes the purchased pictures plus
 the correction allowance plus 2 for discards (D15).
 
-## Manager package 0.5.0 (#64, one-package plan P5, unreleased)
+## Manager package 0.5.0 (#64, one-package plan P5; merged and released to staging 2026-12-20)
 
 `packageVersion` is `0.5.0`. It is built with the app's P1 and released with it (the
 [plan](../responsiveness-plan.md)); 0.4.0 stays frozen at
@@ -144,7 +147,11 @@ the Manager does not change.
 ## Configuration and limits
 
 All model execution defaults to disabled through `execution_ready=false`. Prepare is
-unpaid and can run independently. Manager's managed MCP and six Workflow Tool provider
+unpaid and can run independently. The app does not need to start it: inside a booklet
+exchange it computes the same result itself (a TypeScript port of this package's
+`validate` code, kept equal by a parity test) and goes straight on to the Generate. The
+package's Prepare route stays for a dispatch outside an exchange and for a Prepare
+already running. Manager's managed MCP and six Workflow Tool provider
 IDs contain explicit `BINDING_REQUIRED` slots. Disposable copies have passed import
 and semantic graph readback; these are not integrated or paid-accepted publications.
 The empty DSL dependency
@@ -189,8 +196,8 @@ or `mcp-tool` event and time window.
 Staging acceptance (#21, #64) found defects that the local checks didn't catch. Apply
 these rules to any change to the Manager, a specialist or the booklet tools:
 
-- **No required public Start inputs on the Manager.** Booklet Runs start with
-  `inputs: {}`. Policy provisioning and the storefront refuse a Manager with a required
+- **No public Start input on the Manager.** Its Start has one required private `context`
+  input (the application capability); booklet Runs start with `inputs: {}`. Policy provisioning and the storefront refuse a Manager with a required
   public input (#51). Intent and the brief come from `booklet_context_v2` and the
   production document. The test "the Manager registers with no browser inputs" in
   `tests/accounts/booklet-mcp.test.ts` checks this.
@@ -217,10 +224,12 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   `read_document` and `lease`. `lease` never holds anything and always returns
   `leaseHeld: false`, which the model read as a lease it still needed (#53). Don't offer
   an action whose result can't change the facts the model decides on. Keep the
-  prompt's action list, the `decide` output enum and `guard` `ACTIONS` identical.
+  prompt's "Allowed actions" line identical to `exchangeActions`; a test in
+  `tests/booklet-compat/native-package.test.ts` compares them. Revision 29 also kept a
+  `decide` output enum and `guard` `ACTIONS`; 0.5.0 has neither node.
 - **A model mistake must not fail the Run.** A Code node has no error branch, so an
-  exception ends the Run (#64). In `guard`, raise only for integrity faults the model
-  cannot cause. Turn everything else into the `rejected` turn, which reaches the model
+  exception ends the Run (#64). In the app's own checks (`src/lib/server/booklets/guard-v2.ts`), raise only for
+  integrity faults the model cannot cause. Turn everything else into the `rejected` turn, which reaches the model
   as a refusal note, or into a pause with a code. See
   [integration handoff](integration-handoff.md#checkpoint-07-storage-boundary).
 - **A child's originals need their Dify file IDs.** The exchange attaches each original
@@ -321,9 +330,9 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   for an unresolved selector, and `graph_engine/loop_container_handler.py` clears the
   outputs of every in-loop node before each iteration; only loop variables such as
   `carry` persist. Don't rely on either across engine versions: when a node reads from
-  exclusive branches, choose by a value that is current for this turn. `guard` takes the
-  carried decision only when the loop's `carry` is set, and `consume` picks the tool text
-  by action name (#114).
+  exclusive branches, choose by a value that is current for this turn. In
+  revision 29, `guard` took the carried decision only when the loop's `carry` was set, and
+  `consume` picked the tool text by action name (#114); 0.5.0 has neither node.
 - **Publishing the Manager in Dify changes nothing in the app.** Unitale runs the Manager
   version registered in Administration → Orchestrators. A prompt published on 2026-12-09
   never ran; the book kept using the version registered the day before. Follow
@@ -348,7 +357,8 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   rare answer, replay the same request many times to get a rate before and after the
   change.
 - **Refresh `sha256` and `bytes` together in `manifest.json`** after any change to a
-  `workflow.yaml`. No test guards them yet (#114 review).
+  `workflow.yaml`. The test "manifest.json's sha256 and bytes are those of each workflow file" in
+  `tests/booklet-compat/native-package.test.ts` checks them (#114 review).
 - **Run the whole native package suite.** `tests/booklet-compat/*.test.ts` covers the
   package's Code nodes and Start inputs. Run it with `tests/accounts/booklet-mcp.test.ts`
   for every package change. #51 skipped it and left a stale expectation on `main`.
@@ -416,7 +426,7 @@ stop deterministically for reconciliation; successful siblings are preserved.
 The [checkpoint 11 validation record](../implementation-plan.md#checkpoint-11-local-validation)
 tracks the current local application and package evidence.
 
-Checkpoint 09 checks: **46 compatibility tests** (11 preserved v1 and 35 native), **32 MCP**
+Checkpoint 09 checks: the compatibility tests (`tests/booklet-compat`; the count changes with every checkpoint), **32 MCP**
 and **38 repository tests** pass, plus production build, post-build typecheck,
 scoped ESLint, model generation, docs/i18n/skills checks and hash/disabled-gate audit.
 Two consecutive clean same-agent read-only whole-package review passes found no
@@ -453,11 +463,12 @@ The managed MCP/tool publication slots and execution gates remain disabled. Acti
 only after both web and AI worker use the matching v2 domain registration and the
 separately authorized target checks pass. No deployment or paid call is claimed.
 
-Current implementation SHA-256:
+Implementation SHA-256 at that checkpoint (historical; not recomputed since):
 `b10028f3205c200e78bae889767cfdfafebc03ad1b51cb540e0cb0268a9cae70`.
-The existing 13-path algorithm described below covers native YAML, five fixtures and
+The 13-path algorithm described below covered native YAML, five fixtures and
 the compatibility test; application code and documentation are outside that digest.
-Seven YAML files total 253,664 bytes.
+The seven YAML files totalled 253,664 bytes then and total 341,994 bytes now (the sum of
+the `bytes` recorded in `manifest.json`, which a compatibility test checks).
 
 Checkpoint 10C.3 adds typed conversation turns to the Manager's existing native
 Human Input path. The Manager sends each new question or approval in

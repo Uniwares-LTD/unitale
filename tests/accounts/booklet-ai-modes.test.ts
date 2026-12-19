@@ -1263,7 +1263,9 @@ test("the same journey works in all four modes through the real tools", async (t
         ],
       });
       await b.register(prepare, ["a-sample"]);
-      assert.equal((await b.dispatch(prepare)).status, "dispatching"); // Never simulated.
+      // Never simulated. Outside an exchange it also stays native (inside one the app
+      // computes a picture's Prepare itself, #64).
+      assert.equal((await b.dispatch(prepare)).status, "dispatching");
       const prepared = JSON.parse(
         runNativeCode("image-executor", "validate", {
           request: JSON.stringify(prepare),

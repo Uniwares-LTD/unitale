@@ -156,6 +156,11 @@ The image executor has no model. The other five share one envelope.
 | Reviewer                                | `subjectId`                                                          | 1     | Replaced only when not ID-shaped: a wrong ID is **accepted**           |
 | Reviewer                                | `findings[].evidenceIds`                                             | 3     | **Accepted** unchecked, in the package and the app                     |
 
+Reviewer `continuityPairs`: when the sender gives none, a whole-book review window takes
+the saved manifest's pairs that name the pages shown, and the app resolves them against
+its references (`src/lib/server/booklets/fills-v2.ts`). Any other review gets an empty
+list.
+
 Inputs: specialists see the full request; nothing is excerpted. The reviewer prompt
 refers to `orderedPixelInputs`, which nothing supplies. A request over 256 KiB fails the
 whole run; the app refuses it at registration first.

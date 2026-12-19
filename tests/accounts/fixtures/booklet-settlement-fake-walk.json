@@ -415,8 +415,8 @@
   "production": {
     "lifecycleState": "in-progress",
     "discardedImages": 0,
-    "fenceCounter": 54,
-    "checkpointVersion": 54
+    "fenceCounter": 53,
+    "checkpointVersion": 53
   },
   "usage": {
     "paidLlm": 11,

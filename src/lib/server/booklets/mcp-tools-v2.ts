@@ -2376,7 +2376,8 @@ export function createBookletMcpToolsV2(
               : {}),
           });
           // Read what dispatch saved, so a repeat after a switch answers the same.
-          if ((await readCallOrigin(s.db, work))?.simulated) {
+          const origin = await readCallOrigin(s.db, work);
+          if (origin?.simulated || origin?.reason === "app-prepare") {
             const saved = await repo.getWork(s.production._id, request.callId);
             if (!(await hasTrustedResult(s.db, saved)))
               throw bookletConflict(
@@ -2386,7 +2387,8 @@ export function createBookletMcpToolsV2(
               callId: request.callId,
               requestHash: request.requestHash,
               status: saved.status,
-              simulated: true,
+              // The app's own picture preparation is not a simulation (#64).
+              ...(origin.simulated ? { simulated: true } : { appResult: true }),
               result: saved.resultPayload,
               fence: receipt.fence,
             };
