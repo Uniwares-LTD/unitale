@@ -741,9 +741,13 @@ also shows these internal collections:
   kind/bytes/hash, creation Date and a transaction fence. Evidence transfers bind
   `evidenceInputHash` before use and retain `completedEvidence {inputHash, result}`
   for response-loss retries.
-- `bookletMcpTransferParts`: deterministic transfer/index identity, SHA-256 and
-  optional BSON Binary `data` of at most 8 KiB. Completing diagnostic retention
-  removes raw `data` atomically with its receipt; hashes remain for retry checks.
+- `bookletMcpTransferParts`: deterministic transfer/index identity, SHA-256
+  only. The part bytes (at most 8 KiB each) are stored in Redis under a key derived
+  from transfer and index, with a 2 hour expiry (an in-process map with the same
+  expiry when `REDIS_URL` is unset in a local environment). A read whose bytes expired
+  or are missing is refused and the Manager sends the transfer again. Completing
+  diagnostic retention deletes the stored bytes with its receipt; hashes remain for
+  retry checks.
   Redacted logs then live only in the existing execution-evidence store.
 - `bookletMcpTransferBudgets`: one deterministic owner/production row with cumulative
   reserved `bytes`. Concurrent reservations serialize on this row and cannot
