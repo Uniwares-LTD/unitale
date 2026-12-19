@@ -100,6 +100,18 @@ saves a replacement through `PUT /api/admin/booklets` with
 under the current workflow policy. A stale selection or quote requires fresh
 consent for a new conversation. A saved order resumes with its accepted terms.
 
+`/admin/booklets/books` lists live books (newest 50, filtered by owner UID or book or
+production ID). Opening one at `/admin/booklets/books/[productionId]` is read-only (#228):
+it first runs the owner's conversation reader on a database view that refuses writes
+(collection writes, `$out`/`$merge` pipelines, bulk builders and database commands) and
+skips the wallet transaction, then writes one `auditEvents` record (`event:
+"booklet-admin-view"`, `actorUid`, `targetUid` as the owner, `productionId`, `reason`,
+`timestamp`; the reason defaults to "Support review"). A missing or deleted book records
+nothing. The audit write goes through the admin access transaction, so it also advances
+the shared `control` access tick. Pictures come from
+`GET /api/admin/booklets/[productionId]/assets/[assetId]` and are not audited one by one.
+No owner session is created, and the stored booklet model is unchanged.
+
 ## Versioning
 
 Persist `schemaVersion: 1`; catalog/profile/policy revisions identify immutable

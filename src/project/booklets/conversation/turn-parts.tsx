@@ -17,8 +17,13 @@ import type {
 } from "../turn-contract";
 import { turnQuestions } from "../turn-contract";
 
-export const assetUrl = (productionId: string, assetId: string) =>
-  `/api/booklets/${encodeURIComponent(productionId)}/assets/${encodeURIComponent(assetId)}`;
+/** The owner's picture route by default; the admin read-only view passes its own base (#228). */
+export const assetUrl = (
+  productionId: string,
+  assetId: string,
+  base = "/api/booklets",
+) =>
+  `${base}/${encodeURIComponent(productionId)}/assets/${encodeURIComponent(assetId)}`;
 
 const prose = "text-body whitespace-pre-line [overflow-wrap:anywhere]";
 const reviewCard = "gap-3 bg-muted/20 shadow-none ring-0";
@@ -45,8 +50,11 @@ export function TurnParts({
   revealCount,
   lang,
   simulatedParts,
+  assetBase,
 }: {
   productionId: string;
+  /** Picture route base; the owner's route when absent. */
+  assetBase?: string;
   /** The book's picture size: a picture keeps its place before it loads. */
   canvas?: { width: number; height: number } | null;
   turn: BookletTurn;
@@ -76,6 +84,7 @@ export function TurnParts({
       <Part
         key={index}
         productionId={productionId}
+        assetBase={assetBase}
         canvas={canvas}
         part={part}
         artwork={artwork}
@@ -98,12 +107,14 @@ export function TurnParts({
 
 function Part({
   productionId,
+  assetBase,
   canvas,
   part,
   artwork,
   simulated,
 }: {
   productionId: string;
+  assetBase?: string;
   canvas?: { width: number; height: number } | null;
   part: BookletTurnPart;
   artwork: ArtworkLabels;
@@ -168,7 +179,7 @@ function Part({
             {part.assetId && (
               <ArtworkViewer
                 image={{
-                  src: assetUrl(productionId, part.assetId),
+                  src: assetUrl(productionId, part.assetId, assetBase),
                   alt: part.name,
                   width: 320,
                   height: 320,
@@ -194,7 +205,7 @@ function Part({
           {badge}
           <ArtworkViewer
             image={{
-              src: assetUrl(productionId, part.assetId),
+              src: assetUrl(productionId, part.assetId, assetBase),
               alt: part.alt,
               width: canvas?.width ?? 640,
               height: canvas?.height ?? 640,
@@ -259,7 +270,10 @@ export function ReplyText({
               >
                 {question?.prompt}
               </span>
-              <AnswerText options={question?.options ?? []} reply={item.reply} />
+              <AnswerText
+                options={question?.options ?? []}
+                reply={item.reply}
+              />
             </span>
           );
         })}
