@@ -18,8 +18,9 @@ seconds. Readers are cancelled on overflow, disconnect or timeout.
 New accounts default to 20 MiB per file, 100 files and 100 MiB total; saved limits
 are preserved. The existing image/document/audio/video allowlist applies. Images
 are normalized; other files download as attachments with safe filenames and
-nosniff. Local files use GridFS; configured private S3 storage retains digest and
-version checks. Provider-only legacy uploads are not listed as downloadable files.
+nosniff. Files use the configured private store (S3, or the local file store with
+`ASSET_STORE=fs`) with digest and version checks; GridFS is the legacy fallback while
+`ASSET_STORE=mongo` ([ADR 0001](decisions/0001-binary-data-in-object-storage.md)). Provider-only legacy uploads are not listed as downloadable files.
 
 Quota is reserved transactionally before finalization. The account/upload retry
 key deduplicates retries and rejects changed content. Maintenance reclaims stages

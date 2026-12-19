@@ -66,7 +66,8 @@ image files and keeps ledger, consumption and audit records; production holds no
 changes nothing there. Before it runs on staging: take the backup, make sure no booklet
 Run is active and no credit hold of one is open (it refuses otherwise and settles
 nothing), and run it with the staging private storage configured (`ASSET_STORE` and
-`ASSET_S3_*`) so the image files can be removed; it refuses when stored files belong
+`ASSET_S3_*`; binary data stays in object storage, see
+[ADR 0001](decisions/0001-binary-data-in-object-storage.md)) so the image files can be removed; it refuses when stored files belong
 to a storage it does not know. It is safe to repeat after a failure. Reverting the app
 afterwards starts normally (startup does not read the ledger and the previous release's
 runner ignores the recorded id), but the read-only status and the release gate list it

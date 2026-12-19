@@ -1,7 +1,7 @@
 import "server-only";
 import type { Db, Document } from "mongodb";
 import { parseAssetConfig } from "@/lib/config/assets";
-import { s3ObjectStore } from "./object-store";
+import { configuredObjectStore } from "./object-store";
 
 export async function processOneAssetDeletion(db: Db) {
   const now = new Date();
@@ -32,8 +32,8 @@ export async function processOneAssetDeletion(db: Db) {
     )
       throw new Error("Product reference changed");
     const config = parseAssetConfig(process.env);
-    if (config.mode !== "s3") throw new Error("Storage unavailable");
-    const store = s3ObjectStore(config);
+    const store = configuredObjectStore(config);
+    if (!store) throw new Error("Storage unavailable");
     if (stage.storeId !== store.id) throw new Error("Storage changed");
     const reference = {
       storeId: stage.storeId,

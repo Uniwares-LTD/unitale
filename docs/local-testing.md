@@ -3,7 +3,7 @@
 This is the detailed account guide. Start with [the full feature test plan](test-plan.md)
 for admin, credits, AI, pricing, themes and production-like acceptance.
 
-This guide covers manual account testing and the automated security checks. Local Firebase accounts, Google identities, and email actions are simulated. MongoDB runs locally; no real Firebase project, email inbox, or Atlas credentials are needed.
+This guide covers manual account testing and the automated security checks. Local Firebase accounts, Google identities, and email actions are simulated. MongoDB runs locally; for pictures and files set `ASSET_STORE=fs` and an absolute `ASSET_FS_ROOT` (local only, see [ADR 0001](decisions/0001-binary-data-in-object-storage.md)); no real Firebase project, email inbox, or Atlas credentials are needed.
 
 ## Start the app and services
 
@@ -53,7 +53,7 @@ Use a fresh address such as `qa-alice-01@example.test` and a disposable password
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Registration            | On Account, choose **Create an account**, enter email/password, and submit.                                                                           | The verification screen appears. Protected profile access is unavailable.                                         |
 | Verification and resend | Click **Resend email**. Open the latest verification link as described below. Return to the app and click **I’ve verified my email**.                 | The verified account's profile opens.                                                                             |
-| Profile persistence     | Save the display name with **Save profile** on Account; save appearance with **Save preferences** on Preferences. Reload both pages.                                                  | Saved name and appearance remain associated with this account.                                                    |
+| Profile persistence     | Save the display name with **Save profile** on Account; save appearance with **Save preferences** on Preferences. Reload both pages.                  | Saved name and appearance remain associated with this account.                                                    |
 | Invalid login           | Sign out. Try a wrong password and a nonexistent email address. Inspect the emulator account list.                                                    | Login fails; no new account is created by a failed sign-in.                                                       |
 | Email login             | Sign in with the registered email and correct password.                                                                                               | The same saved profile returns.                                                                                   |
 | Password reset          | Sign out, choose **Forgot password?**, enter the email, and submit. Complete the emulator reset action below. Try the old password, then the new one. | A generic reset confirmation is shown. The old password fails and the new password restores the existing profile. |

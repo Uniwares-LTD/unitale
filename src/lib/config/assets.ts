@@ -1,8 +1,10 @@
+import { isAbsolute, resolve } from "node:path";
 export const MONGO_ASSET_LIMIT = 8 * 1024 * 1024;
 export const OBJECT_ASSET_LIMIT = 64 * 1024 * 1024;
 export const IMAGE_PIXEL_LIMIT = 16_000_000;
 export type AssetConfig =
   | { mode: "mongo" }
+  | { mode: "fs"; root: string }
   | {
       mode: "s3";
       endpoint: string;
@@ -19,6 +21,21 @@ export function parseAssetConfig(
 ): AssetConfig {
   const mode = env.ASSET_STORE ?? "mongo";
   if (mode === "mongo") return { mode };
+  if (mode === "fs") {
+    // Local work and tests only: a shared or deployed environment uses "s3".
+    const root = env.ASSET_FS_ROOT ?? "";
+    if (
+      env.APP_ENV !== "local" ||
+      !root ||
+      root.length > 400 ||
+      /[\x00-\x1f\x7f]/.test(root) ||
+      !isAbsolute(root)
+    )
+      throw new Error(
+        "Invalid private asset configuration: ASSET_STORE=fs needs an absolute ASSET_FS_ROOT and is allowed only when APP_ENV is explicitly local.",
+      );
+    return { mode, root: resolve(root) };
+  }
   if (mode !== "s3") throw new Error("Invalid ASSET_STORE.");
   try {
     const endpoint = new URL(env.ASSET_S3_ENDPOINT ?? "");
@@ -69,6 +86,6 @@ export function parseAssetConfig(
   }
 }
 export const assetByteLimit = (config: AssetConfig) =>
-  config.mode === "s3" ? OBJECT_ASSET_LIMIT : MONGO_ASSET_LIMIT;
+  config.mode !== "mongo" ? OBJECT_ASSET_LIMIT : MONGO_ASSET_LIMIT;
 export const imageByteLimit = (config: AssetConfig) =>
   Math.min(assetByteLimit(config), 20 * 1024 * 1024);

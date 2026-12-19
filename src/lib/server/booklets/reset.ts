@@ -2,7 +2,7 @@ import "server-only";
 import type { Db } from "mongodb";
 import { parseAssetConfig } from "../../config/assets";
 import {
-  s3ObjectStore,
+  configuredObjectStore,
   type ObjectReference,
   type PrivateObjectStore,
 } from "../runs/object-store";
@@ -112,7 +112,7 @@ export async function resetBooklets(
         : (() => {
             try {
               const config = parseAssetConfig(process.env);
-              return config.mode === "s3" ? s3ObjectStore(config) : null;
+              return configuredObjectStore(config);
             } catch {
               return null;
             }
