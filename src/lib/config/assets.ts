@@ -25,14 +25,14 @@ export function parseAssetConfig(
     // Local work and tests only: a shared or deployed environment uses "s3".
     const root = env.ASSET_FS_ROOT ?? "";
     if (
-      (env.APP_ENV ?? "local") !== "local" ||
+      env.APP_ENV !== "local" ||
       !root ||
       root.length > 400 ||
       /[\x00-\x1f\x7f]/.test(root) ||
       !isAbsolute(root)
     )
       throw new Error(
-        "Invalid private asset configuration: ASSET_STORE=fs needs an absolute ASSET_FS_ROOT and is allowed only when APP_ENV is local.",
+        "Invalid private asset configuration: ASSET_STORE=fs needs an absolute ASSET_FS_ROOT and is allowed only when APP_ENV is explicitly local.",
       );
     return { mode, root: resolve(root) };
   }

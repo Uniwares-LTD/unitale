@@ -2,14 +2,14 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import {
   link,
+  lstat,
   mkdir,
+  open,
   readFile,
   rm,
-  stat,
   unlink,
-  writeFile,
 } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import {
   S3Client,
   PutObjectCommand,
@@ -223,7 +223,9 @@ export function fsObjectStore(config: FsConfig): PrivateObjectStore {
     )
       throw unavailable();
     const path = resolve(root, ...reference.key.split("/"));
-    if (!path.startsWith(root + sep)) throw unavailable();
+    const inside = relative(root, path);
+    if (!inside || inside.startsWith("..") || isAbsolute(inside))
+      throw unavailable();
     return path;
   };
   const sha = (bytes: Buffer) =>
@@ -238,7 +240,8 @@ export function fsObjectStore(config: FsConfig): PrivateObjectStore {
   ): Promise<ObjectInfo | null> => {
     const path = pathOf(reference);
     try {
-      const info = await stat(path);
+      const info = await lstat(path);
+      // lstat: a symbolic link is never followed.
       if (!info.isFile() || info.size > OBJECT_ASSET_LIMIT || !info.size)
         throw unavailable();
       return { bytes: info.size, digest: sha(await readFile(path)) };
@@ -262,7 +265,14 @@ export function fsObjectStore(config: FsConfig): PrivateObjectStore {
       const temporary = `${path}.${randomUUID()}.tmp`;
       try {
         await mkdir(dirname(path), { recursive: true });
-        await writeFile(temporary, bytes, { flag: "wx" });
+        if ((await lstat(dirname(path))).isSymbolicLink()) throw unavailable();
+        const handle = await open(temporary, "wx");
+        try {
+          await handle.writeFile(bytes);
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
         // A hard link fails when the name exists, so a put never overwrites.
         await link(temporary, path);
         return reference;
@@ -281,7 +291,7 @@ export function fsObjectStore(config: FsConfig): PrivateObjectStore {
       )
         throw unavailable();
       try {
-        const info = await stat(path);
+        const info = await lstat(path);
         if (!info.isFile() || info.size !== expected.bytes) throw unavailable();
         const bytes = await readFile(path);
         if (bytes.length !== expected.bytes || sha(bytes) !== expected.digest)

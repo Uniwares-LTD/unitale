@@ -65,6 +65,7 @@ test("the file store is selected only locally with an absolute root", () => {
   for (const override of [
     { ASSET_FS_ROOT: "" },
     { ASSET_FS_ROOT: "relative/path" },
+    { APP_ENV: undefined },
     { APP_ENV: "staging" },
     { APP_ENV: "production" },
   ])

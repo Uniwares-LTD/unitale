@@ -712,7 +712,7 @@ holds. Browser results never include provider download links.
 `productAssets` promotes validated Run images and tracks domain references,
 reusing the existing private object (or legacy MongoDB bytes). Binary data lives in
 object storage ([ADR 0001](decisions/0001-binary-data-in-object-storage.md)); variants are
-rebuilt on view and Run evidence links to stored copies by digest. Promotion, reference
+stored as objects (rebuilt only when missing) and Run evidence keeps the digest and stored asset id. Promotion, reference
 removal and cleanup share transactional lifecycle checks. Run cleanup preserves
 referenced objects and defers content cleanup while product application is pending
 or failed. The last product reference permits exact-object deletion after Run

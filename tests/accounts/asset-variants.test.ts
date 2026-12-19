@@ -204,7 +204,7 @@ test("asset reads serve variants lazily, revalidate by digest and stay owned", a
   }
 });
 
-test("pictures in the file store keep no variant bytes and rebuild them on view", async () => {
+test("pictures in the file store keep variants as objects and rebuild a missing one", async () => {
   const repl = await MongoMemoryReplSet.create({
     binary: { downloadDir: ".cache/mongodb-binaries" },
     replSet: { count: 1 },
@@ -234,8 +234,28 @@ test("pictures in the file store keep no variant bytes and rebuild them on view"
       .collection<RunAsset>("runAssets")
       .findOne({ _id: "asset-fs" });
     assert.equal(row?.base64, undefined);
-    assert.ok(row?.variants?.thumb && !row.variants.thumb.base64);
-    assert.equal(row.variants.preview?.base64, undefined);
+    const recorded = row?.variants?.thumb;
+    assert.ok(recorded?.object && !recorded.base64);
+    assert.equal(recorded.digest, thumb.digest);
+    assert.equal(row?.variants?.preview?.base64, undefined);
+    // Served from the store, not rebuilt: same bytes on a second read.
+    assert.ok(
+      (await readRunAsset(db, "owner", "asset-fs", "thumb")).bytes.equals(
+        thumb.bytes,
+      ),
+    );
+    // A missing variant object is rebuilt, stored and recorded consistently.
+    await store.remove(recorded.object);
+    const rebuilt = await readRunAsset(db, "owner", "asset-fs", "thumb");
+    assert.equal(digest(rebuilt.bytes), rebuilt.digest);
+    assert.equal(
+      await runAssetDigest(db, "owner", "asset-fs", "thumb"),
+      rebuilt.digest,
+    );
+    const after = (
+      await db.collection<RunAsset>("runAssets").findOne({ _id: "asset-fs" })
+    )?.variants?.thumb;
+    assert.ok(after?.object && (await store.head(after.object)));
     const again = await readRunAsset(db, "owner", "asset-fs", "preview");
     assert.equal(again.mime, "image/webp");
     const original = await readRunAsset(db, "owner", "asset-fs");

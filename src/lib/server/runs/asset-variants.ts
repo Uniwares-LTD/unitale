@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
+import type { ObjectReference } from "./object-store";
 
 // Display copies of a normalized result image. The original PNG stays the
 // reference; variants are smaller WebP renditions for lists and viewers.
@@ -15,8 +16,10 @@ export type AssetVariant = {
   digest: string;
   width: number;
   height: number;
-  // Present only while derived bytes are stored; otherwise rebuilt on view.
+  // Legacy bytes kept on the record; with a private store the bytes are an
+  // object instead and only this reference stays in Mongo.
   base64?: string;
+  object?: ObjectReference;
 };
 export type AssetVariants = Partial<Record<AssetSize, AssetVariant>>;
 

@@ -16,6 +16,7 @@ import { renewProviderImage } from "./image-renewal";
 import {
   buildAssetVariants,
   type AssetSize,
+  type AssetVariant,
   type AssetVariants,
 } from "./asset-variants";
 
@@ -127,12 +128,7 @@ export async function prepareResult(
       bytes: normalized.bytes.length,
       digest,
       // A variant failure never fails the result; the original is served.
-      // Pictures held outside the database keep variant facts only; the
-      // variant bytes are rebuilt when viewed.
-      variants: await buildAssetVariants(
-        normalized.bytes,
-        config.mode === "mongo",
-      ).catch(() => ({})),
+      variants: await generateVariants(id, normalized.bytes).catch(() => ({})),
       status: "staged",
       createdAt: new Date(),
     };
@@ -371,6 +367,42 @@ async function limited<T>(work: () => Promise<T>) {
     else generating--;
   }
 }
+// With a private store each variant is its own object under a key derived from
+// the asset and the variant digest; Mongo keeps only facts and the reference.
+// Without one (legacy) the bytes stay on the record.
+async function generateVariants(assetId: string, original: Buffer) {
+  const store = configuredObjectStore(parseAssetConfig(process.env));
+  const built = await buildAssetVariants(original, true);
+  if (!store) return built;
+  const stored: AssetVariants = {};
+  for (const [size, variant] of Object.entries(built) as [
+    AssetSize,
+    AssetVariant,
+  ][]) {
+    const { base64, ...facts } = variant;
+    const key = store.key(
+      uuid(fingerprint([assetId, "variant", size, variant.digest])),
+    );
+    const existing = await store.head({ storeId: store.id, key });
+    const object =
+      existing &&
+      existing.digest === variant.digest &&
+      existing.bytes === variant.bytes
+        ? {
+            storeId: store.id,
+            key,
+            ...(existing.versionId ? { versionId: existing.versionId } : {}),
+          }
+        : await store.put(
+            key,
+            Buffer.from(base64!, "base64"),
+            variant.mime,
+            variant.digest,
+          );
+    stored[size] = { ...facts, object };
+  }
+  return stored;
+}
 // Generates and stores missing variants once. A processing failure is
 // recorded as no variants, so the original is served without retrying.
 export async function ensureAssetVariants(
@@ -381,10 +413,7 @@ export async function ensureAssetVariants(
   if (asset.variants) return asset.variants;
   const original = await readOriginalAsset(asset);
   const variants = await limited(() =>
-    buildAssetVariants(
-      original,
-      parseAssetConfig(process.env).mode === "mongo",
-    ),
+    generateVariants(asset._id, original),
   ).catch((): AssetVariants => ({}));
   // Only a still-ready, still-owned asset receives variants, so generation
   // racing a deletion never writes image data back onto a removed record.
@@ -442,19 +471,40 @@ export async function readRunAsset(
       )
         return { bytes, mime: variant.mime, digest: variant.digest };
     } else if (variant) {
-      // Derived copies are not stored; rebuild this one from the original.
+      const store = configuredObjectStore(parseAssetConfig(process.env));
+      if (store && variant.object)
+        try {
+          const bytes = await store.get(variant.object, variant);
+          return { bytes, mime: variant.mime, digest: variant.digest };
+        } catch {
+          /* Missing or damaged: rebuild below. */
+        }
+      // Rebuild from the original, store it again and record the new facts so
+      // the digest served always matches the recorded one.
       const { asset } = await findRunAsset(db, uid, id, { variants: 0 });
       const rebuilt = (
         await limited(async () =>
-          buildAssetVariants(await readOriginalAsset(asset), true),
+          generateVariants(asset._id, await readOriginalAsset(asset)),
         ).catch((): AssetVariants => ({}))
       )[size];
-      if (rebuilt?.base64)
-        return {
-          bytes: Buffer.from(rebuilt.base64, "base64"),
-          mime: rebuilt.mime,
-          digest: rebuilt.digest,
-        };
+      if (rebuilt) {
+        const source = assetSources.find(
+          (entry) => entry.collection === found.collection,
+        )!;
+        await db
+          .collection<RunAsset>(found.collection)
+          .updateOne(
+            { _id: asset._id, uid, ...source.filter },
+            { $set: { [`variants.${size}`]: rebuilt } },
+          );
+        const stored = rebuilt.object
+          ? await configuredObjectStore(parseAssetConfig(process.env))!.get(
+              rebuilt.object,
+              rebuilt,
+            )
+          : Buffer.from(rebuilt.base64!, "base64");
+        return { bytes: stored, mime: rebuilt.mime, digest: rebuilt.digest };
+      }
     }
   }
   const { asset } = await findRunAsset(db, uid, id, { variants: 0 });

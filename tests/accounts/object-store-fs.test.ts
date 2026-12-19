@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -69,6 +69,19 @@ test("file store never overwrites, verifies reads and confines keys to its root"
     }
     await assert.rejects(store.head({ ...ref, storeId: "other" }));
     await assert.rejects(store.head({ ...ref, versionId: "1" }));
+
+    // A symbolic link in place of an object is never followed.
+    const linked = { storeId: store.id, key: store.key(randomUUID()) };
+    const outside = join(root, "outside.bin");
+    await writeFile(outside, bytes);
+    const linkable = await symlink(outside, join(root, linked.key)).then(
+      () => true,
+      () => false, // Creating links may need a privilege on Windows.
+    );
+    if (linkable) {
+      await assert.rejects(store.head(linked));
+      await assert.rejects(store.get(linked, { bytes: bytes.length, digest }));
+    }
 
     await store.remove(ref);
     assert.equal(await store.head(ref), null);

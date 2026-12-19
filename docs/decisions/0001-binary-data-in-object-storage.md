@@ -20,7 +20,8 @@ images) is stored outside the database. Every future implementation follows this
 
 - Shared environments use the object store: `ASSET_STORE=s3` (R2 on staging).
 - Local work and tests only may use a file store: `ASSET_STORE=fs` with an absolute
-  `ASSET_FS_ROOT`. It is refused unless `APP_ENV=local`.
+  `ASSET_FS_ROOT`. It is refused unless `APP_ENV` is explicitly `local` (an unset
+  `APP_ENV` does not count). The store never follows symbolic links.
 - MongoDB holds metadata, byte counts, SHA-256 digests and object references
   (`storeId`, `key`, optional `versionId`) only. Never `base64`, byte chunks or GridFS
   for new data.
@@ -33,16 +34,19 @@ Owner decisions recorded with it:
 - Old staging booklets are discarded, not migrated; their pictures are not moved.
 - MCP transfer parts of large files move to Redis with an expiry (chunk storage in
   `mcp-transfers.ts` stops using Mongo).
-- Execution evidence keeps digests plus links to the stored objects, not embedded
+- Execution evidence keeps the digest plus the stored `assetId` instead of embedded
   images; the stored copy is the single holder of the bytes.
-- Derived variants (thumbnail, preview) are not stored. They are rebuilt from the
-  original when viewed; only their size, dimensions and digest facts are recorded.
+- Derived variants (thumbnail, preview) are objects too: each is stored under a key
+  derived from the asset and its digest, and Mongo keeps only its facts and the
+  object reference. A variant whose object is missing or damaged is rebuilt from the
+  original, stored again and recorded, so the digest served matches the recorded one.
 
 ## Implementation status
 
 Implemented (checkpoints 1 and 2): the file store backend; every new write uses the
 configured store (booklet originals, Run images, product copies, private files and
-their parts) and variants keep no bytes when a store is configured; with a store
+their parts) and variants are stored as their own objects when a store is configured (staging
+included: thumbnails and previews are served from R2 without re-decoding the original); with a store
 configured, Run evidence replaces embedded images with the stored copy's digest and
 asset id after the result is attached.
 
@@ -56,7 +60,7 @@ removal of old Mongo data, and changing deployment tooling that selects `mongo`
 
 Documents stay small and queries fast; bytes can be verified by digest and removed
 with their owner. Local runs need a writable folder instead of only Mongo. Variant
-views cost a decode per view until a cache is justified. Removing the Mongo path later
+objects are not yet removed with their asset (follow-up). Removing the Mongo path later
 is a separate, announced checkpoint.
 
 ## Alternatives considered
