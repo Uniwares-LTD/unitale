@@ -786,12 +786,10 @@ test("booklet application facade", async (t) => {
           failedRow as never,
           String(production?.revisionChargeId ?? "platform"),
         );
-        await db
-          .collection("bookletWork")
-          .insertOne({
-            ...failedRow,
-            correctionRootId: "0".repeat(64),
-          } as never);
+        await db.collection("bookletWork").insertOne({
+          ...failedRow,
+          correctionRootId: "0".repeat(64),
+        } as never);
         assert.equal((await app.view(id)).actions.retry, null);
         await db
           .collection("bookletWork")
