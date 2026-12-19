@@ -924,7 +924,9 @@ export function carriedDecision(
     )
       return pause("paid dispatch is currently blocked.");
     const correction = get(work || {}, "correction");
-    if (truthy(correction)) {
+    // A retry is the same attempt of its correction, as registration counts it: the
+    // failed call it retries already used the allowance.
+    if (truthy(correction) && !(get(work || {}, "retryOrdinal", 0) > 0)) {
       const chain = (get(c, "corrections", []) as Obj[]).find(
         (x) =>
           get(x, "rootId") === get(correction, "rootId") &&

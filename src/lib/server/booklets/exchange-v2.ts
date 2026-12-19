@@ -5,7 +5,7 @@ import { AppError } from "../../auth-policy";
 import type { AiJob } from "../ai/jobs";
 import type { RegisteredTool, ToolContext } from "../mcp/tools";
 import { refusalReason } from "../mcp/refusal";
-import { fingerprint } from "../foundation/canonical";
+import { canonical, fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict } from "./context";
 import { bookletRepositoryV2, correctionRootOf } from "./repository-v2";
 import { signalBooklet } from "./signals";
@@ -1347,6 +1347,26 @@ export function bookletExchangeToolV2(deps: {
           if (!(error instanceof FillRefusal)) throw error;
           unfilled = error.message;
         }
+        if (
+          guardAction === "image-executor" &&
+          childArgs.operation === "prepare" &&
+          unfilled === null &&
+          refusedAt?.index !== index
+        ) {
+          // A drawn picture lost before it was stored is drawn again from its own
+          // preparation: the Manager can send only a Prepare, which would repeat the
+          // one that succeeded, so the app retries the failed Generate itself.
+          const lost = await lostGenerate(childArgs);
+          if (lost) {
+            outcomes.push({
+              action: name,
+              status: "ok",
+              result: { retryOf: lost.failed.callId },
+            });
+            await generate(lost.prepare, index, lost.failed);
+            continue;
+          }
+        }
         if (refusedAt?.index === index) {
           const planned = guardPending(
             c,
@@ -1788,8 +1808,71 @@ export function bookletExchangeToolV2(deps: {
             if (artifact.id === artifactId) return artifact;
         return undefined;
       }
+      /** The Generate whose picture was lost for this Prepare's one target, and its Prepare. */
+      async function lostGenerate(args: Obj) {
+        const registration = isObj(args.registration) ? args.registration : {};
+        // The registered targets, as the app completed them.
+        const targets: unknown[] = Array.isArray(registration.targets)
+          ? registration.targets
+          : [];
+        if (targets.length !== 1 || typeof targets[0] !== "string") return null;
+        const rows = await bound
+          .collection<WorkV2>("bookletWork")
+          .find({
+            ownerId: actor.uid,
+            productionId: p._id,
+            service: "image-executor",
+            targetIds: targets,
+          })
+          .sort({ updatedAt: -1 })
+          .toArray();
+        // The newest picture work for the target: a later Prepare or Generate stands.
+        const failed = rows[0];
+        if (
+          failed?.operation !== "generate" ||
+          failed.status !== "failed" ||
+          failed.failureReason !== lostPicture.reason
+        )
+          return null;
+        let root = failed;
+        for (let hop = 0; root.retryOf && hop < rows.length; hop++) {
+          const before = rows.find((row) => row.callId === root.retryOf);
+          if (!before) return null;
+          root = before;
+        }
+        const prepare = rows.find(
+          (row) =>
+            row.operation === "prepare" &&
+            row.status === "succeeded" &&
+            fingerprint(["exchange-generate", row.callId]) === root.callId,
+        );
+        if (!prepare) return null;
+        // Only the same task is the lost picture's: a revision or correction the Manager
+        // sends now is new work, registered as any other. Changed sources of the same
+        // task still draw the paid, lost preparation again.
+        const before = isObj(prepare.requestPayload)
+          ? (prepare.requestPayload as Obj)
+          : {};
+        const task = (request: Obj, correction: unknown) =>
+          canonical([
+            request.intent ?? null,
+            (Array.isArray(request.items) ? request.items : [])
+              .filter(isObj)
+              .map((item: Obj) => item.feedback ?? null),
+            isObj(correction) ? (correction.findingIds ?? null) : null,
+          ]);
+        return task(args, registration.correction) ===
+          task(before, prepare.correction)
+          ? { failed, prepare }
+          : null;
+      }
+
       /** A Prepare's final request goes on to its Generate under its own callId. */
-      async function generate(prepare: WorkV2, index: number) {
+      async function generate(
+        prepare: WorkV2,
+        index: number,
+        retryOf?: WorkV2,
+      ) {
         const result = z
           .object({
             items: z
@@ -1816,11 +1899,16 @@ export function bookletExchangeToolV2(deps: {
         );
         const child = {
           ...request,
-          invocationId: fingerprint([
-            "exchange-generate-invocation",
-            prepare.callId,
-          ]),
-          callId: fingerprint(["exchange-generate", prepare.callId]),
+          // A retry is new work of the same action: its own call, naming the one it retries.
+          invocationId: retryOf
+            ? fingerprint([
+                "exchange-generate-retry-invocation",
+                retryOf.callId,
+              ])
+            : fingerprint(["exchange-generate-invocation", prepare.callId]),
+          callId: retryOf
+            ? fingerprint(["exchange-generate-retry", retryOf.callId])
+            : fingerprint(["exchange-generate", prepare.callId]),
           operation: "generate",
           items: [
             {
@@ -1837,23 +1925,26 @@ export function bookletExchangeToolV2(deps: {
           { final: true },
           index,
           // Its task is the Generate's: the root names that operation, as registration checks.
-          prepare.correction
-            ? {
-                correction: {
-                  rootId: correctionRootOf(
-                    s.production._id,
-                    {
-                      service: "image-executor",
-                      operation: "generate",
-                      targetIds: prepare.targetIds,
-                    },
-                    s.production.revisionChargeId ?? "platform",
-                  ),
-                  family: prepare.correction.family,
-                  findingIds: prepare.correction.findingIds,
-                },
-              }
-            : {},
+          {
+            ...(retryOf ? { retryOf: retryOf.callId } : {}),
+            ...(prepare.correction
+              ? {
+                  correction: {
+                    rootId: correctionRootOf(
+                      s.production._id,
+                      {
+                        service: "image-executor",
+                        operation: "generate",
+                        targetIds: prepare.targetIds,
+                      },
+                      s.production.revisionChargeId ?? "platform",
+                    ),
+                    family: prepare.correction.family,
+                    findingIds: prepare.correction.findingIds,
+                  },
+                }
+              : {}),
+          },
         );
       }
       /** Review one saved revision; the others wait in the review's queue. */
