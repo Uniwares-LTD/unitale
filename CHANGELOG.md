@@ -20,6 +20,9 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
 
 ### Changes
 
+- **Agent command gates**: agent clients no longer prompt for `git push`,
+  `git branch -D`, `gh pr merge`, `gh pr create`, `gh pr review`, `gh pr close`, `gh pr reopen` or
+  `gh project item-archive`, following the shared Handbook gate list.
 - **Administration overview**: problems come first in a left column, each with its
   own button to the page that fixes it, and a calm empty state when nothing is
   wrong. Health (workers, AI jobs, payments, errors) and account numbers are large
