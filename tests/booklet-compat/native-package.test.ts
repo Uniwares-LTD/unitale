@@ -3989,6 +3989,65 @@ test("C: a span names a paragraph by index, shown to the model by the validate n
   });
 });
 
+test("C: CRLF, whitespace-only lines and Persian text make no phantom paragraphs; ids are guarded; each item lists its own texts", () => {
+  const cases: [string, number][] = [
+    ["a\r\n\r\nb", 2],
+    ["a\n  \n\t\nb\n   ", 2],
+    [
+      "\u0633\u0644\u0627\u0645\n\n\u062c\u0647\u0627\u0646\u060c \u062e\u0648\u0628\u06cc\u061f",
+      2,
+    ],
+  ];
+  for (const [text, count] of cases) {
+    const spans = Array.from({ length: count }, (_, k) => ({
+      textId: "text-1",
+      paragraph: k,
+    }));
+    const item = layoutPack(text, spans);
+    assert.equal(item.status, "succeeded", JSON.stringify(item.limitations));
+    const out = item.proposals[0].content.pages[0].panels.map(
+      (p: any) => p.lettering[0],
+    );
+    assert.equal(out.map((x: any) => x.text).join(""), text);
+    assert.equal(
+      layoutPack(text, [...spans, { textId: "text-1", paragraph: count }])
+        .status,
+      "failed",
+    );
+  }
+  const source = (texts: any[]) => [
+    {
+      artifactId: "manuscript",
+      revisionId: "m1",
+      contentHash: "h",
+      content: { kind: "manuscript", units: [{ id: "u", texts }] },
+    },
+  ];
+  const r = request("page-composer", "paginate");
+  r.constraints = {
+    storyPages: 1,
+    includeCover: false,
+    maxPanelsPerPage: 8,
+    canvas: { width: 1024, height: 1536 },
+    direction: "ltr",
+  };
+  const validate = (req: any) =>
+    run("page-composer", "validate", {
+      request: JSON.stringify(req),
+      references: [],
+      execution_ready: "true",
+    });
+  r.sources = source([
+    { id: "t1", kind: "narration", text: "a\r\n\r\nb" },
+    { id: "t2", kind: "narration", text: "c\n\nd" },
+  ]);
+  r.items[0].input = { textIds: ["t2"] };
+  const seen = JSON.parse(validate(r).request);
+  assert.deepEqual(seen.items[0].input.paragraphs, { t2: ["c", "d"] });
+  r.sources = source([{ kind: "narration", text: "a" }]);
+  assert.throws(() => validate(r), /needs a string id and text/);
+});
+
 test("D: a wrong page count fails the item naming both counts", () => {
   const two = [
     { id: "page-1", role: "story" },

@@ -114,19 +114,24 @@ workflow:
                 if execution_ready != "true":
                     raise ValueError("Activation pending: E1-E4 must pass before model execution")
                 if r["operation"] == "paginate":
-                    # The model indexes the paragraphs it can see: each multi-paragraph text's numbered openings.
+                    # The model indexes the paragraphs it can see: each item's multi-paragraph texts, with numbered openings.
                     listed = {}
                     for s in r.get("sources", []):
                         if isinstance(s["content"], dict) and s["content"].get("kind") == "manuscript":
                             for u in s["content"].get("units", []):
                                 for t in u.get("texts", []):
-                                    cuts = [m for m in re.finditer(r"\n*[^\n]+\n*", t["text"])] if isinstance(t, dict) and isinstance(t.get("text"), str) else []
+                                    if not isinstance(t, dict) or not isinstance(t.get("id"), str) or not isinstance(t.get("text"), str):
+                                        raise ValueError("Every manuscript text needs a string id and text")
+                                    cuts = [m.group().strip() for m in re.finditer(r"\s*\S[^\n]*\s*", t["text"])]
                                     if len(cuts) > 1:
-                                        listed[t["id"]] = [(m.group().strip() if len(m.group().strip()) <= 60 else m.group().strip()[:40] + "\u2026") for m in cuts]
+                                        listed[t["id"]] = [(c if len(c) <= 60 else c[:40] + "\u2026") for c in cuts]
                     if listed:
                         for item in items:
-                            item["input"]["paragraphs"] = listed
+                            ours = item["input"].get("textIds")
+                            item["input"]["paragraphs"] = {k: v for k, v in listed.items() if not isinstance(ours, list) or k in ours}
                         request = json.dumps(r, ensure_ascii=False)
+                        if len(request.encode("utf-8")) > 262144:
+                            raise ValueError("Request capacity exceeded with the paragraph listing; Manager must repartition")
                 return {"request": request}
           variables:
             - variable: request
@@ -398,7 +403,7 @@ workflow:
             def pieces(text):
                 # Contiguous (start, end) paragraphs that cover the whole text: each runs through the line breaks after it,
                 # and breaks before the first line belong to it.
-                return [m.span() for m in re.finditer(r"\n*[^\n]+\n*", text)]
+                return [m.span() for m in re.finditer(r"\s*\S[^\n]*\s*", text)]
             def letter(panel, texts):
                 # A span's text, kind and speaker are the manuscript's: the model names only textId, start and end.
                 if not isinstance(panel, dict) or not isinstance(panel.get("lettering"), list):
