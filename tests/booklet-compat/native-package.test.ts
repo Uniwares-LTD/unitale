@@ -3924,33 +3924,69 @@ function layoutPack(text: string, spans: any[], storyPages = 1, pages?: any[]) {
   ).items[0];
 }
 
-test("C: a span names a sentence or paragraph by index and code derives its offsets", () => {
-  const text = 'One day. Was it "fine?" Yes!\nNext line.\nLast.';
+test("C: a span names a paragraph by index, shown to the model by the validate node, and code derives its offsets", () => {
+  const text =
+    "\n\nA Heading\nDr. Smith left. He did not say why.\n\nLast one.";
   const item = layoutPack(text, [
-    { textId: "text-1", sentence: 0 },
-    { textId: "text-1", sentence: 1 },
-    { textId: "text-1", sentence: 2 },
-    { textId: "text-1", sentence: 3 },
-    { textId: "text-1", sentence: 4 },
+    { textId: "text-1", paragraph: 0 },
+    { textId: "text-1", paragraph: 1 },
+    { textId: "text-1", paragraph: 2 },
   ]);
   assert.equal(item.status, "succeeded", JSON.stringify(item.limitations));
   const spans = item.proposals[0].content.pages[0].panels.map(
     (p: any) => p.lettering[0],
   );
+  // Contiguous, covering the text, with the leading breaks in the first piece.
   assert.equal(spans.map((s: any) => s.text).join(""), text);
-  assert.equal(spans.length, 5);
-  const para = layoutPack(text, [
-    { textId: "text-1", paragraph: 0 },
-    { textId: "text-1", paragraph: 1 },
-    { textId: "text-1", paragraph: 2 },
-  ]);
-  assert.equal(para.status, "succeeded", JSON.stringify(para.limitations));
-  const out = layoutPack(text, [{ textId: "text-1", sentence: 9 }]);
+  assert.equal(spans[0].start, 0);
+  assert.ok(spans[0].text.startsWith("\n\nA Heading"));
+  const out = layoutPack(text, [{ textId: "text-1", paragraph: 9 }]);
   assert.equal(out.status, "failed");
   assert.match(
     out.limitations[0],
-    /span\.sentence must be a whole index from 0 to 4/,
+    /span\.paragraph must be a whole index from 0 to 2/,
   );
+  const sentence = layoutPack(text, [{ textId: "text-1", sentence: 0 }]);
+  assert.equal(sentence.status, "failed");
+  assert.match(sentence.limitations[0], /sentence is not supported/);
+  // The model sees each multi-paragraph text's numbered openings.
+  const r = request("page-composer", "paginate");
+  r.sources = [
+    {
+      artifactId: "manuscript",
+      revisionId: "m1",
+      contentHash: "h",
+      content: {
+        kind: "manuscript",
+        units: [
+          {
+            id: "unit-1",
+            texts: [
+              { id: "text-1", kind: "narration", text },
+              { id: "text-2", kind: "title", text: "Whole" },
+            ],
+          },
+        ],
+      },
+    },
+  ];
+  r.constraints = {
+    storyPages: 1,
+    includeCover: false,
+    maxPanelsPerPage: 8,
+    canvas: { width: 1024, height: 1536 },
+    direction: "ltr",
+  };
+  const seen = JSON.parse(
+    run("page-composer", "validate", {
+      request: JSON.stringify(r),
+      references: [],
+      execution_ready: "true",
+    }).request,
+  );
+  assert.deepEqual(seen.items[0].input.paragraphs, {
+    "text-1": ["A Heading", "Dr. Smith left. He did not say why.", "Last one."],
+  });
 });
 
 test("D: a wrong page count fails the item naming both counts", () => {

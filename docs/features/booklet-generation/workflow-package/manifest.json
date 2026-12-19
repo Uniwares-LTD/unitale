@@ -60,8 +60,8 @@
     {
       "service": "page-composer",
       "path": "page-composer/workflow.yaml",
-      "sha256": "02214c0bcb06dfa950693f366cdec9304ac52fdeb8f8f8ec80fdce98d6c8aecc",
-      "bytes": 39735,
+      "sha256": "f5ab405b5a051c444933502997394f67329a479d665f7ecbfeb85df19d2937bd",
+      "bytes": 40584,
       "publicationId": null,
       "workflowToolId": null
     },

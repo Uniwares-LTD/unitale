@@ -1352,3 +1352,94 @@ test("a service writing an artifact index lacks gets the app's index just before
     { subjectId: "book", artifactId: "book-roster", kind: "roster" },
   ]);
 });
+
+test("G: a manifest's pages follow the layout's order with the cover first, and its sources fill each assetId", async () => {
+  const pictureOf = (n: string) => ({
+    kind: "page-image",
+    asset: { assetId: "asset-" + n, sha256: "c".repeat(64) },
+  });
+  const added = ["a", "b", "cover"].map((n) =>
+    revision("rev-img-" + n, "img-" + n, "page-" + n, pictureOf(n), [
+      pictureOf(n).asset,
+    ]),
+  );
+  const layoutRow = revision("rev-layout-order", "book-layout", "book", {
+    ...layout,
+    pages: ["b", "a"].map((n) => ({ ...layout.pages[0], id: "page-" + n })),
+  });
+  rows.push(...added, layoutRow);
+  try {
+    const page = (n: string, role: string) => ({
+      id: "page-" + n,
+      kind: "page",
+      pageRole: role,
+      artifacts: [artifact("img-" + n, "page-image", "rev-img-" + n)],
+    });
+    const ordered = {
+      ...production,
+      subjects: [
+        {
+          ...production.subjects[0],
+          artifacts: [
+            ...production.subjects[0].artifacts.filter(
+              (a) => a.kind !== "book-layout",
+            ),
+            artifact("book-layout", "book-layout", "rev-layout-order"),
+            artifact("book-manifest", "book-manifest"),
+          ],
+        },
+        page("a", "story"),
+        page("b", "story"),
+        page("cover", "cover"),
+      ],
+    };
+    const filled = await fillAction(
+      "save_revision",
+      { artifactId: "book-manifest", content: { kind: "book-manifest" } },
+      { ...store(), production: ordered },
+    );
+    assert.deepEqual(
+      filled.content.pages.map((p: any) => p.pageId),
+      ["page-cover", "page-b", "page-a"],
+    );
+    // Named sources still give every page its assetId.
+    const named = await fillAction(
+      "save_revision",
+      {
+        artifactId: "book-manifest",
+        sources: ["img-a"],
+        content: { kind: "book-manifest", pages: [{ pageId: "page-a" }] },
+      },
+      { ...store(), production: ordered },
+    );
+    assert.deepEqual(named.content.pages, [
+      { pageId: "page-a", assetId: "asset-a" },
+    ]);
+    // A page whose picture the sources leave out, and a non-list of pages, are refused by name.
+    await refused(
+      fillAction(
+        "save_revision",
+        {
+          artifactId: "book-manifest",
+          sources: ["img-a"],
+          content: { kind: "book-manifest", pages: [{ pageId: "page-b" }] },
+        },
+        { ...store(), production: ordered },
+      ),
+      /^Cite the picture of page "page-b"/,
+    );
+    await refused(
+      fillAction(
+        "save_revision",
+        {
+          artifactId: "book-manifest",
+          content: { kind: "book-manifest", pages: "all" },
+        },
+        { ...store(), production: ordered },
+      ),
+      /^Leave content\.pages out/,
+    );
+  } finally {
+    rows.splice(rows.length - 4, 4);
+  }
+});
