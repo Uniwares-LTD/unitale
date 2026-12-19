@@ -54,7 +54,10 @@ Implemented: MCP transfer parts are stored in Redis with a 2 hour expiry (an
 in-process map with the same expiry only when `REDIS_URL` is unset in a local
 environment); `bookletMcpTransferParts` keeps digests only.
 
-Not yet implemented, decided: the evidence chunk storage (issue #64 follow-up), the startup refusal of the Mongo byte store, migration or
+Not yet implemented, decided: replacing the images embedded in the evidence of failed or
+cancelled Runs (only a successful Run's evidence images are replaced by references
+today), removing the Run images (`runAssets`, `runAssetStages` and their objects) of
+booklet Runs that `booklets:0008-reset` deletes, the startup refusal of the Mongo byte store, migration or
 removal of old Mongo data, and changing deployment tooling that selects `mongo`
 (`scripts/deploy/prepare-host.py`, `staging-setup.py`, `deploy/environments/production.json`,
 `scripts/integration.mjs`, `scripts/project-initializer.ts`).

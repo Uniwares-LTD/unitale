@@ -61,8 +61,11 @@ installation, approval-claim acceptance, recovery rehearsal and a separately aut
 staging run remain gates. The existing manual host sequence stays deferred. No live
 ledger or serving-release change is claimed here.
 
-Migration `booklets:0008-reset` (#64 P2, before release) deletes all booklet data and
-image files and keeps ledger, consumption and audit records; production holds none, so it
+Migration `booklets:0008-reset` (#64 P2, before release) deletes the booklet records
+and the object files of `bookletAssets`, and keeps ledger, consumption and audit records.
+It does not delete the `runAssets` and `runAssetStages` rows, or their objects, of the
+deleted booklet Runs (`src/lib/server/booklets/reset.ts`); removing them is left to a
+follow-up; production holds none, so it
 changes nothing there. Before it runs on staging: take the backup, make sure no booklet
 Run is active and no credit hold of one is open (it refuses otherwise and settles
 nothing), and run it with the staging private storage configured (`ASSET_STORE` and
@@ -624,6 +627,14 @@ Nginx is the only app ingress. The shared host connector routes to its loopback
 port; Nginx trusts CF-Connecting-IP only from that bridge's host gateway and overwrites
 forwarded headers. Redis has no published port. The public production app remains
 accessible without the operator SSH Access login.
+
+Booklet upload parts are held in Redis for up to 2 hours, as base64
+(`src/lib/server/booklets/mcp-transfers.ts`). Redis runs without persistence and without
+`maxmemory` (`deploy/compose.yml`; the container limit is 128 MB), so a Redis restart
+loses open transfers (the Manager resends them) and memory must allow for the largest
+open transfers. With `REDIS_URL` unset outside local, transfer calls fail with the
+rate-limit configuration error (`src/lib/config/rate-limits.ts`). With Redis down they
+answer 409 "Transfer storage is unavailable; retry the same call."
 
 ## Local verification and staging acceptance
 
