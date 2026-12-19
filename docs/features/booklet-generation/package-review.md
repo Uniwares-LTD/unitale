@@ -44,6 +44,10 @@ Recorded here because the plan is not edited.
   dropped with backward compatibility; the app's guard is the only one.
 - **The status row** that a step-budget stop "shows as a pause to continue" predates
   auto-continue.
+- **An image step's counts** (4 exchanges, 3 child calls, 26 nodes) and "Prepare is native
+  work that Dify runs in every mode" changed on 2026-12-20: the app computes the
+  preparation inside the exchange, so an image step with its review takes 3 exchanges
+  and 2 child calls.
 - **A review's references** are no longer always the target's originals plus all cited
   context: over 8 MiB the trailing context pictures that no item positions or pairs are
   left out of the request and of its cited sources.
@@ -77,8 +81,9 @@ Each is a place where the code, not the document, should change.
   close first.
 - G4. Evidence images are replaced by references only for successful Runs. Whether a
   failed Run's evidence carries images is unverified.
-- G5. Preparation inside the exchange (approved 2026-12-20) is being built. Storing
-  pictures in the worker waits for `retain` timings from a real book.
+- G5. Storing pictures in the worker waits for `retain` timings from a real book.
+  Preparation inside the exchange (approved 2026-12-20) is built; its saving is not yet
+  measured.
 
 **Promised to the creator, partly built**
 
@@ -175,8 +180,8 @@ affected checks and two read-only reviews, as the #64 session rules require.
 - Browser check of the typed-change confirmation, progress lines, auto-continue and the
   three checkpoints on a new real book (journey 5 of 8); a test for the character picker;
   a count test for the first exchange with a left result.
-- G5 is in progress outside this plan: preparation inside the exchange is reviewed and
-  released as its own change, and its timings are read on the same journey.
+- G5: the timings of preparation inside the exchange and of the `retain` phase are read
+  on the same journey; the worker-storage decision follows from them.
 - Gate: a real journey is paid; journeys 5 to 8 are inside the owner's allowance of 8.
 
 ### K8 — Continue with the page closed (decision first)

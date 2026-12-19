@@ -27,6 +27,10 @@ import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { bookDocumentSchema } from "../../src/lib/server/booklets/documents";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import { lostPicture } from "../../src/lib/server/booklets/media";
+import {
+  appPrepareEvidenceId,
+  hasTrustedResult,
+} from "../../src/lib/server/booklets/call-origins";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
 import {
   createCreditIndexes,
@@ -2640,7 +2644,7 @@ test("booklet exchange", async (t) => {
           await db
             .collection("bookletRevisions")
             .insertMany(sources.map(({ row }) => row) as never);
-          const reply = await exchange({
+          const pictureCall = {
             fence: indexed.fence,
             decision: {
               reason: "Draw the style sample.",
@@ -2696,10 +2700,17 @@ test("booklet exchange", async (t) => {
                 },
               ],
             },
-          });
-          // Prepare is unpaid native work: Dify runs it in every AI mode.
-          assert.equal(reply.next, "child:image-executor", brief(reply));
-          const sent = JSON.parse(reply.request);
+          };
+          // #64: the app computes Prepare itself inside the exchange, in every AI mode, and
+          // Fake finishes the Generate at dispatch: a Fake picture runs no child.
+          const drawn = await exchange(pictureCall);
+          assert.equal(drawn.refusal, null, brief(drawn));
+          assert.equal(drawn.next, "decide", brief(drawn));
+          const sentPrepare = (await db.collection("bookletWork").findOne({
+            productionId: "production",
+            callId: "picture-prepare",
+          }))!;
+          const sent = sentPrepare.requestPayload as any;
           assert.deepEqual(
             sent.sources.map((source: any) => source.revisionId),
             ["picture-source-0", "picture-source-1"],
@@ -2712,41 +2723,33 @@ test("booklet exchange", async (t) => {
             ],
             [{ width: 8, height: 8 }, "png"],
           );
-          const graph = parseYaml(
-            readFileSync(
-              "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
-              "utf8",
-            ),
-          ).workflow.graph;
-          const prepared = JSON.parse(
-            runCode(
-              graph.nodes.find((node: any) => node.id === "validate").data.code,
-              { request: reply.request },
-              30000,
-            ).result,
+          // The preparation is the app's own, recorded like a native one but with its own origin.
+          assert.equal(sentPrepare.status, "succeeded");
+          assert.equal(sentPrepare.resultObservation, undefined);
+          assert.equal(
+            (await db
+              .collection("bookletCallOrigins")
+              .findOne({ callId: "picture-prepare" }))!.reason,
+            "app-prepare",
           );
-          await observe(
-            "child-image-executor",
-            "picture-prepare-execution",
-            prepared,
+          assert.equal(
+            await db.collection("bookletCallOrigins").countDocuments({
+              callId: "picture-prepare",
+              simulated: true,
+            }),
+            0,
           );
-          const drawn = await exchange({
-            fence: reply.fence,
-            childResult: { callId: "picture-prepare" },
-          });
           t.diagnostic(
             JSON.stringify(
               drawn.outcomes.map((o: any) => o.action + ":" + o.status),
             ),
           );
-          assert.equal(drawn.refusal, null, brief(drawn));
-          assert.equal(drawn.next, "decide", brief(drawn));
           // D5: the Fake Generate is dispatched with no passing review of its prepared request; its
           // original is stored before a second step saves and reviews it.
           assert.deepEqual(
             drawn.outcomes.map((o: any) => o.action),
             [
-              "childResult",
+              "service",
               "chain:image-executor",
               "childResult",
               "chain:save_revision",
@@ -2771,14 +2774,8 @@ test("booklet exchange", async (t) => {
             ],
             [["review"], {}],
           );
-          // A resend replays both steps.
-          assert.deepEqual(
-            await exchange({
-              fence: reply.fence,
-              childResult: { callId: "picture-prepare" },
-            }),
-            drawn,
-          );
+          // A resend replays the whole decision.
+          assert.deepEqual(await exchange(pictureCall), drawn);
           const output = (await production()).subjects
             .find((subject: any) => subject.id === "sample-prepare")
             .artifacts.find((artifact: any) => artifact.id === "sample-output");
@@ -2933,6 +2930,7 @@ test("booklet exchange", async (t) => {
             registration: { targets: ["chain-output"] },
           };
           // A Prepare that is not final returns to the Manager.
+          const usageBefore = await db.collection("aiUsage").countDocuments({});
           const reply = await exchange({
             fence: indexed.fence,
             decision: {
@@ -2969,33 +2967,30 @@ test("booklet exchange", async (t) => {
               ],
             },
           });
-          assert.equal(reply.next, "child:image-executor", brief(reply));
-          const graph = parseYaml(
-            readFileSync(
-              "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
-              "utf8",
-            ),
-          ).workflow.graph;
-          const prepared = JSON.parse(
-            runCode(
-              graph.nodes.find((node: any) => node.id === "validate").data.code,
-              { request: reply.request },
-              30000,
-            ).result,
+          // #64: the app computes the Prepare itself; a non-final one returns to the Manager
+          // in the same exchange, its result available.
+          assert.equal(reply.next, "decide", brief(reply));
+          assert.equal(reply.outcomes[0].result.appResult, true, brief(reply));
+          const back = reply;
+          // The app-computed Prepare writes no usage record.
+          assert.equal(
+            await db.collection("aiUsage").countDocuments({}),
+            usageBefore,
           );
-          await observe(
-            "child-image-executor",
-            "chain-prepare-execution",
-            prepared,
-          );
-          const back = await exchange({
-            fence: reply.fence,
-            childResult: { callId: "chain-prepare" },
-          });
-          assert.equal(back.next, "decide", brief(back));
           const row = (await db
             .collection("bookletWork")
             .findOne({ productionId: "production", callId: "chain-prepare" }))!;
+          // The Manager can send the Generate from what the reply gives it: the context carries
+          // the latest work result, so its prepared request is in it.
+          // (The context trims the request hash and the sources' hashes, as it did for a native
+          // Prepare; the final Prepare, the normal path, needs none of it.)
+          const shown = JSON.parse(back.context).latest.result.items[0]
+            .prepared;
+          assert.equal(
+            shown.prompt,
+            (row.resultPayload as any).items[0].prepared.prompt,
+          );
+          assert.equal(shown.callId, "chain-prepare");
           // The Manager's final Generate, beside the carry as the graph sends it: Fake finishes
           // it at dispatch, so the exchange chains on to store its original.
           const generate = [
@@ -3055,6 +3050,217 @@ test("booklet exchange", async (t) => {
               targetIds: "chain-output",
             }),
             1,
+          );
+          // The Fake picture ran no child: its Prepare is the app's own, its Generate simulated.
+          assert.deepEqual(
+            (
+              await db
+                .collection("bookletCallOrigins")
+                .find({ callId: { $in: ["chain-prepare", "chain-generate"] } })
+                .sort({ callId: 1 })
+                .toArray()
+            ).map((o: any) => [o.callId, o.reason, o.simulated]),
+            [
+              ["chain-generate", "mode", true],
+              ["chain-prepare", "app-prepare", false],
+            ],
+          );
+          const { registration: _unused, ...base } = picture;
+          void _unused;
+          const settings = {
+            mode: "generate",
+            model: "gpt-image-2.5-sunburst",
+            count: 1,
+            canvas: { width: 8, height: 8 },
+            quality: "high",
+            background: "opaque",
+            format: "png",
+          };
+          const prepareOf = (callId: string, mode: string) => ({
+            ...base,
+            invocationId: callId + "-invocation",
+            callId,
+            operation: "prepare",
+            items: [
+              {
+                itemId: callId + "-item",
+                targetId: "chain-sample",
+                input: {
+                  imageKind: "style-sample",
+                  specification: contents[0],
+                  style: contents[1],
+                  settings: { ...settings, mode },
+                },
+              },
+            ],
+          });
+          // A Prepare the app's check refuses is covered by the parity corpus: registration derives
+          // the same inputs, so no registered request reaches the refusal through an exchange.
+          // A dispatch outside an exchange stays native; a Prepare already dispatching still chains.
+          const registered = await call("booklet_begin_work_v2", {
+            action: "register",
+            fence: drawn.fence,
+            // A revision, so it is not the exact work the Fake picture already ran.
+            childRequest: (() => {
+              const request = prepareOf("direct-prepare", "generate");
+              request.intent = "revise";
+              (request.items[0] as any).feedback = "Warmer light.";
+              (request.items[0] as any).baseline = contents[0];
+              return request;
+            })(),
+            targets: ["chain-output"],
+          });
+          assert.notEqual(registered.isError, true, JSON.stringify(registered));
+          const reg = (registered.structuredContent as any).result;
+          const dispatched = await call("booklet_begin_work_v2", {
+            action: "dispatch",
+            callId: "direct-prepare",
+            requestHash: reg.requestHash,
+            fence: reg.fence,
+          });
+          assert.notEqual(dispatched.isError, true, JSON.stringify(dispatched));
+          assert.equal(
+            (dispatched.structuredContent as any).result.status,
+            "dispatching",
+          );
+          assert.equal(
+            (dispatched.structuredContent as any).result.appResult,
+            undefined,
+          );
+          assert.equal(
+            (await db
+              .collection("bookletCallOrigins")
+              .findOne({ callId: "direct-prepare" }))!.reason,
+            "native-prepare",
+          );
+          // The legacy native path: a Prepare already dispatching when this shipped still
+          // completes through childResult, with an observation, and is trusted as native.
+          const nativeGraph = parseYaml(
+            readFileSync(
+              "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
+              "utf8",
+            ),
+          ).workflow.graph;
+          await observe(
+            "child-image-executor",
+            "direct-prepare-execution",
+            JSON.parse(
+              runCode(
+                nativeGraph.nodes.find((node: any) => node.id === "validate")
+                  .data.code,
+                { request: JSON.stringify(reg.childRequest) },
+                30000,
+              ).result,
+            ),
+          );
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                "checkpoint.pending": {
+                  action: "image-executor",
+                  callId: "direct-prepare",
+                  invocationId: "direct-prepare-invocation",
+                  requestHash: reg.requestHash,
+                  reason: "Prepare it.",
+                  sources: [],
+                  itemIds: ["direct-prepare-item"],
+                  final: true,
+                },
+              },
+            },
+          );
+          const chained = await exchange({
+            fence: (dispatched.structuredContent as any).result.fence,
+            childResult: { callId: "direct-prepare" },
+          });
+          assert.equal(
+            chained.outcomes[0].action,
+            "childResult",
+            brief(chained),
+          );
+          assert.equal(chained.outcomes[0].status, "ok", brief(chained));
+          const nativeRow = (await db
+            .collection("bookletWork")
+            .findOne({ callId: "direct-prepare" }))!;
+          assert.equal(nativeRow.status, "succeeded");
+          assert.ok(nativeRow.resultObservation);
+          assert.equal(await hasTrustedResult(db, nativeRow as never), true);
+          // The chain reached the Generate; this target was already drawn, so it is refused
+          // without spending a paid call.
+          assert.equal(
+            await db.collection("bookletWork").countDocuments({
+              callId: fingerprint(["exchange-generate", "direct-prepare"]),
+              status: { $ne: "registered" },
+            }),
+            0,
+          );
+          // hasTrustedResult accepts the app's preparation only on its exact terms.
+          const originOf = (work: any, reason: string) =>
+            db.collection("bookletCallOrigins").insertOne({
+              _id: fingerprint([
+                work.ownerId,
+                work.productionId,
+                work.callId,
+                "origin",
+              ]),
+              ownerId: work.ownerId,
+              productionId: work.productionId,
+              callId: work.callId,
+              requestHash: work.requestHash,
+              source: "real",
+              reason,
+              textMode: null,
+              imageMode: null,
+              modeVersion: "v",
+              simulated: false,
+              createdAt: new Date(),
+            } as never);
+          const seeded = async (
+            callId: string,
+            reason: string | null,
+            change: Record<string, unknown>,
+          ) => {
+            const work: any = {
+              ...nativeRow,
+              callId,
+              resultObservation: undefined,
+              evidenceIds: undefined,
+              resultPayload: { items: [] },
+              ...change,
+            };
+            work.evidenceIds ??= [appPrepareEvidenceId(work)];
+            if (reason) await originOf(work, reason);
+            return hasTrustedResult(db, work);
+          };
+          assert.equal(await seeded("trust-ok", "app-prepare", {}), true);
+          assert.equal(
+            await seeded("trust-other-operation", "app-prepare", {
+              operation: "generate",
+            }),
+            false,
+          );
+          assert.equal(
+            await seeded("trust-other-service", "app-prepare", {
+              service: "quality-reviewer",
+            }),
+            false,
+          );
+          assert.equal(
+            await seeded("trust-observed", "app-prepare", {
+              resultObservation: nativeRow.resultObservation,
+            }),
+            false,
+          );
+          assert.equal(
+            await seeded("trust-forged", null, {
+              evidenceIds: ["app-prepare:" + "0".repeat(64)],
+            }),
+            false,
+          );
+          assert.equal(
+            await seeded("trust-native-origin", "native-prepare", {}),
+            false,
           );
         } finally {
           await db
@@ -3244,22 +3450,10 @@ test("booklet exchange", async (t) => {
                 ],
               },
             });
+            // #64: the app computes the Prepare itself, so the first exchange replies with the Generate.
             assert.equal(reply.next, "child:image-executor", brief(reply));
-            await observe(
-              "child-image-executor",
-              "checked-" + ++executions,
-              JSON.parse(
-                runCode(
-                  imageCode("validate"),
-                  { request: reply.request },
-                  30000,
-                ).result,
-              ),
-            );
-            const drawing = await exchange({
-              fence: reply.fence,
-              childResult: { callId },
-            });
+            assert.equal(JSON.parse(reply.request).operation, "generate");
+            const drawing = reply;
             assert.equal(drawing.next, "child:image-executor", brief(drawing));
             await observe(
               "child-image-executor",
@@ -3473,6 +3667,43 @@ test("booklet exchange", async (t) => {
             productionId: "production",
             callId: fingerprint(["exchange-generate", "checked-1"]),
           }))!;
+          // #64: one exchange stored the app's Prepare and replied with the Generate (two work rows).
+          const firstPrepare = (await db
+            .collection("bookletWork")
+            .findOne({ productionId: "production", callId: "checked-1" }))!;
+          assert.equal(firstPrepare.status, "succeeded");
+          assert.equal(firstPrepare.category, "nonPaid");
+          assert.equal(firstPrepare.resultObservation, undefined);
+          assert.match(firstPrepare.evidenceIds[0], /^app-prepare:/);
+          assert.deepEqual(
+            await db
+              .collection("bookletCallOrigins")
+              .findOne(
+                { callId: "checked-1" },
+                { projection: { _id: 0, source: 1, reason: 1, simulated: 1 } },
+              ),
+            { source: "real", reason: "app-prepare", simulated: false },
+          );
+          assert.deepEqual(
+            (
+              await db
+                .collection("bookletWork")
+                .find({
+                  productionId: "production",
+                  targetIds: "checked-output",
+                  service: "image-executor",
+                  callId: { $in: ["checked-1", generate.callId] },
+                })
+                .toArray()
+            )
+              .map((row: any) => row.operation)
+              .sort(),
+            ["generate", "prepare"],
+          );
+          assert.deepEqual(
+            (firstPrepare.resultPayload as any).items[0].prepared,
+            (generate.requestPayload as any).items[0].input.prepared,
+          );
           assert.deepEqual(
             review.items[1].input.prepared,
             (generate.requestPayload as any).items[0].input.prepared,
@@ -4031,15 +4262,6 @@ test("booklet exchange", async (t) => {
             { _id: "production" as never },
             { $inc: { "creativeConfigSnapshot.styleSamples": 3 } },
           );
-        const imageGraph = parseYaml(
-          readFileSync(
-            "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
-            "utf8",
-          ),
-        ).workflow.graph;
-        const prepareCode = imageGraph.nodes.find(
-          (node: any) => node.id === "validate",
-        ).data.code;
         const template = (await db
           .collection("bookletRevisions")
           .findOne({ productionId: "production", artifactId: "sample-spec" }))!;
@@ -4147,17 +4369,8 @@ test("booklet exchange", async (t) => {
               ],
             },
           });
-          await observe(
-            "child-image-executor",
-            name + "-execution",
-            JSON.parse(
-              runCode(prepareCode, { request: reply.request }, 30000).result,
-            ),
-          );
-          const drawn = await exchange({
-            fence: reply.fence,
-            childResult: { callId: name + "-prepare" },
-          });
+          // #64: the first exchange computed the Prepare and finished the Fake picture.
+          const drawn = reply;
           const after = await usage();
           const rows = await db
             .collection("bookletWork")
@@ -4985,22 +5198,8 @@ test("booklet exchange", async (t) => {
               ],
             },
           });
-          assert.equal(prepare.next, "child:image-executor", brief(prepare));
-          await observe(
-            "child-image-executor",
-            "sized-prepare-execution",
-            JSON.parse(
-              runCode(
-                imageCode("validate"),
-                { request: prepare.request },
-                30000,
-              ).result,
-            ),
-          );
-          const drawing = await exchange({
-            fence: prepare.fence,
-            childResult: { callId: "sized-prepare" },
-          });
+          // #64: the first exchange computed the Prepare and replies with the Generate.
+          const drawing = prepare;
           assert.equal(drawing.next, "child:image-executor", brief(drawing));
           await observe(
             "child-image-executor",

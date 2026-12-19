@@ -60,11 +60,13 @@ import {
 import { requireCorrectionFindingV2 } from "./guards";
 import { readAiModes } from "./ai-modes";
 import {
+  appPrepareEvidenceId,
   hasTrustedResult,
   recordCallOrigin,
   simulatedEvidenceId,
 } from "./call-origins";
 import { fakeResult } from "./fake-results";
+import { prepareResult } from "./prepare-v2";
 import {
   exchangeProduction,
   exchangeRead,
@@ -1571,12 +1573,24 @@ export function bookletRepositoryV2(
           // Each dispatch reads the modes, so a switch applies to the next step
           // even mid-book. One that began before the switch may keep the old mode.
           // The source is saved with the dispatch and never changes afterwards.
+          // #64: inside an exchange the app computes a picture's Prepare itself, so the
+          // exchange can go straight on to the Generate. A failed check refuses the
+          // dispatch and nothing is stored. Outside an exchange it stays native.
+          const appPrepared =
+            row.service === "image-executor" &&
+            row.operation === "prepare" &&
+            inExchangeCall(db)
+              ? workV2Schema.shape.resultPayload.parse(
+                  prepareResult(row.requestPayload),
+                )
+              : null;
           const origin = await recordCallOrigin(
             db,
             row,
             await readAiModes(db, session),
             value.aiModeProtocol,
             session,
+            appPrepared !== null,
           );
           const simulated = origin.simulated
             ? {
@@ -1585,7 +1599,12 @@ export function bookletRepositoryV2(
                 ),
                 evidenceIds: [simulatedEvidenceId(row)],
               }
-            : null;
+            : appPrepared
+              ? {
+                  resultPayload: appPrepared,
+                  evidenceIds: [appPrepareEvidenceId(row)],
+                }
+              : null;
           // The filter requires "registered" and the update always changes the status,
           // so a returned row means exactly one modified. It is kept as stored, and
           // begin_work's read of it is answered without a command (#64).

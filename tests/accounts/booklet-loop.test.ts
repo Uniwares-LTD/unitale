@@ -979,7 +979,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
       },
     );
     await named(
-      "an image step with one check, Prepare included: Prepare runs as a child, the rest inside the app (Fake)",
+      "an image step with one check, Prepare included: Prepare and the rest run inside the app, no child (Fake)",
       async () => {
         await db
           .collection("bookletSettings")
@@ -1119,7 +1119,9 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           const step = counts(run, after(run, "route", 1), (next) =>
             next.startsWith("decide"),
           );
-          assert.deepEqual(step, { decisions: 1, exchanges: 2, nodes: 12 });
+          // #64: the app computes the Prepare inside the first exchange and Fake finishes the Generate, so
+          // a Fake picture runs no child and takes one exchange.
+          assert.deepEqual(step, { decisions: 1, exchanges: 1, nodes: 5 });
           references.imageFake = step;
           const output = (await production()).subjects
             .find((subject: any) => subject.id === "loop-sample")
@@ -1136,7 +1138,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
       },
     );
     await named(
-      "an image step with one check, with children: Prepare, Generate and the review run as children",
+      "an image step with one check, with children: Generate and the review run as children, Prepare inside the app",
       async () => {
         const graphOf = (role: string) =>
           parseYaml(
@@ -1298,7 +1300,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           );
           assert.deepEqual(
             step,
-            { decisions: 1, exchanges: 4, nodes: 26 },
+            { decisions: 1, exchanges: 3, nodes: 19 },
             JSON.stringify([
               downloads,
               run.replies.map((r) => [
@@ -1573,14 +1575,16 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           const discarded = counts(run, after(run, "route", 1), (next) =>
             next.startsWith("decide"),
           );
-          const replaced = counts(run, after(run, "route", 5), (next) =>
+          // The discarded picture takes 3 exchanges (Prepare is the app's), so the replacement
+          // decision is the fourth route.
+          const replaced = counts(run, after(run, "route", 4), (next) =>
             next.startsWith("decide"),
           );
           assert.deepEqual(
             [discarded, replaced],
             [
-              { decisions: 1, exchanges: 4, nodes: 26 },
-              { decisions: 1, exchanges: 4, nodes: 26 },
+              { decisions: 1, exchanges: 3, nodes: 19 },
+              { decisions: 1, exchanges: 3, nodes: 19 },
             ],
             JSON.stringify(run.replies.map((r) => r.next)),
           );

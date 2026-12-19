@@ -519,7 +519,8 @@ zero. The core catalog version is unchanged; these project-extension contracts a
 versioned in their names. Dispatch accepts registered creative text, image generation,
 all six review modes and unpaid preparation with bounded owned original references. Paid work checks
 configured suite, ownership, funding, locks, attempts, reported cost and native execution
-bounds; unpaid preparation uses the same durable dispatch and native-result retention.
+bounds; unpaid preparation uses the same durable dispatch and native-result retention, except that
+inside an exchange the app computes a picture's Prepare itself (see Pictures below).
 Image-request review must match an exact retained preparation, including target, source
 tuples and ordered original identities; image generation uses that same retained
 preparation guard. Context separates text (`canDispatch`) and image (`canDispatchImage`)
@@ -910,6 +911,21 @@ imported.
   A Fake specialist's result exists at dispatch, so the chain continues in the same
   call. A picture's original is stored before the transaction that saves it, so a
   Fake picture takes two steps in one call, and the reply lists both.
+- **Pictures:** a picture's Prepare is pure code, so `begin_work` dispatch inside an
+  exchange computes its result in the app (`prepare-v2`, a port of the image executor's
+  `validate` code) and returns `{ status: "succeeded", appResult: true, result }` (never
+  `simulated`). The row is succeeded at once with call origin `app-prepare`, no
+  observation, no usage record and its own evidence ID; a failed check refuses the dispatch
+  and stores nothing. A final Prepare therefore replies with the Generate child request in
+  the same exchange. Counting an image step with its review, that is 3 exchanges and 2
+  child calls, not 4 and 3 (the picture alone, up to its stored original and the dispatched
+  review: 2 exchanges and 1 child call, not 3 and 2). A non-final Prepare returns to the
+  Manager in the same exchange with `appResult: true` and the result in the context's
+  latest work result; the Manager decides next. The context trims the request hash and the
+  sources' hashes of that result, as it did for a native Prepare. A `begin_work` dispatch outside an
+  exchange, and a Prepare already `dispatching`, still run natively. Under Fake the Generate
+  is simulated at dispatch too, so a Fake picture runs no child; only its Generate marks
+  the book fake.
 - **Time budget:** the chain starts a step only when, judged by the longest leg between
   two chain starts so far, the exchange should still answer within 7 s of its start. A
   picture's Generate always starts, because its Prepare is already consumed. Otherwise it replies `decide`

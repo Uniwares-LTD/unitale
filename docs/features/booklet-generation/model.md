@@ -309,7 +309,8 @@ Issue 59 (local only; decisions D1-D12 approved) adds `bookletCallOrigins` and t
 index-only migration `booklets:0005-call-origins`. Each dispatched call, specialist or
 native Prepare, gets one row, written in its dispatch transaction: `source` (`real` or
 `fake`), why it was chosen (for example `placeholder-review`, `native-prepare` for
-Prepare, which uses no AI model and so stores null modes, or `placeholder-reference`
+Prepare, which uses no AI model and so stores null modes, `app-prepare` for a
+picture Prepare the app computed itself inside an exchange (#64, below), or `placeholder-reference`
 when a real creative or edit call uses a placeholder as a reference, D3), the
 two modes, the settings version and `simulated`. The row is never edited. Older calls
 have no row and count as Real (D8). Any fake call marks its book version, even if its
@@ -324,9 +325,15 @@ index-only migration `booklets:0006-fake-runs` adds the partial `aiJobs` index
 for that lookup; the `aiJobs` shape is unchanged. The admin summary lists versions
 excluded by simulated calls or by fake-provider Runs. A fake result also needs its
 saved `resultPayload`, no `resultObservation`, and only `simulated:<row id>` as
-evidence, so it can never look like an observed provider result. Existing work,
+evidence, so it can never look like an observed provider result. The one other
+result without an observation is a picture Prepare computed by the app (reason
+`app-prepare`, source `real`, `simulated` false): it needs its `resultPayload`, no
+`resultObservation` and exactly `app-prepare:<row id>` as evidence, and the trust check
+accepts it only for an `image-executor` `prepare` row. Existing work,
 assessment, revision and asset shapes are unchanged. The example and both diagrams
-include the new row.
+include the new row. The `app-prepare` reason changes none of
+them: the JSON example, both Mermaid files, model-values.md, contracts.md and services.md do
+not enumerate origin reasons, so they are unaffected.
 
 Issue 64 checkpoint 1 adds `responsivenessRounds` and the index-only migration
 `booklets:0007-responsiveness`. The book page times each conversation round on its

@@ -15,6 +15,7 @@ import {
   type RevisionV2,
 } from "./documents-v2";
 import { AppError } from "../../auth-policy";
+import { hasTrustedResult } from "./call-origins";
 import { bookletConflict } from "./context";
 import { id, mutationSchema, type Mutation } from "./documents";
 import { requireCorrectionFindingV2 } from "./guards";
@@ -324,7 +325,8 @@ export async function registerBookletWorkV2(
       .safeParse(preparation?.resultPayload);
     if (
       fingerprint(body) !== requestHash ||
-      !preparation?.resultObservation ||
+      !preparation ||
+      !(await hasTrustedResult(db, preparation)) ||
       !retained.success ||
       fingerprint(retained.data.items[0].prepared) !== fingerprint(prepared) ||
       fingerprint([...preparation.targetIds].sort()) !==
