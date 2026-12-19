@@ -3830,7 +3830,7 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
     "Artifact kinds by subject kind: book holds concept, outline, manuscript, roster, style, book-layout, book-manifest",
     'Page roles: "cover" or "story"',
     "Review operations by what is reviewed",
-    '"kind":"book-manifest","pages":[{"pageId"',
+    '"kind":"book-manifest"}',
     // The audience question belongs to the package (D22).
     'brief.audience reads "Not stated" and the idea names no audience, ask',
   ])

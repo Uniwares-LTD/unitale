@@ -923,6 +923,16 @@ test("a book manifest cites its pages' pictures: the Manager names pages and ass
     assert.deepEqual(bare.content.pages, [
       { pageId: "page-1", assetId: "asset-page-1" },
     ]);
+    // G: a manifest that names no pages lists the page subjects, and its continuity pairs default to none.
+    const derived = await fillAction(
+      "save_revision",
+      { artifactId: "book-manifest", content: { kind: "book-manifest" } },
+      { ...s, production: withPicture },
+    );
+    assert.deepEqual(derived.content.pages, [
+      { pageId: "page-1", assetId: "asset-page-1" },
+    ]);
+    assert.deepEqual(derived.content.continuityPairs, []);
     assert.deepEqual(filled.assets, [picture.asset]);
     assert.deepEqual(filled.evidence, []);
     assert.match(filled.mutationKey, /^save-[a-f0-9]{48}$/);

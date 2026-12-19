@@ -1355,9 +1355,19 @@ class Filler {
    * their originals its assets and each page's assetId, so the Manager names the pages.
    */
   private async manifest(args: Obj) {
-    const pages: Obj[] = Array.isArray(args.content.pages)
-      ? args.content.pages
-      : [];
+    // The pages are the production's page subjects in reading order, cover first, so the
+    // Manager need not list them; its continuity pairs default to none.
+    if (!Array.isArray(args.content.pages)) {
+      const pageSubjects = [...this.subjects.values()].filter(
+        (s) => s.kind === "page",
+      );
+      args.content.pages = [
+        ...pageSubjects.filter((s) => s.pageRole === "cover"),
+        ...pageSubjects.filter((s) => s.pageRole !== "cover"),
+      ].map((s) => ({ pageId: s.id }));
+    }
+    args.content.continuityPairs ??= [];
+    const pages: Obj[] = args.content.pages;
     const named = args.sources === undefined;
     if (named) {
       const pictures = pages.map((page) => {
