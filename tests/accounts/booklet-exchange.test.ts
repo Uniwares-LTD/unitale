@@ -3116,6 +3116,8 @@ test("booklet exchange", async (t) => {
             callId: string,
             quality: string,
             name = "checked",
+            cited: any[] = [],
+            correction: any = null,
           ) => {
             const specification = name === "checked" ? spec : mixedSpec;
             const reply = await exchange({
@@ -3152,15 +3154,20 @@ test("booklet exchange", async (t) => {
                         },
                       },
                     ],
-                    sources: [specification, style].map((row: any) => ({
-                      artifactId: row.artifactId,
-                      revisionId: row._id,
-                      contentHash: row.contentHash,
-                      content: row.content,
-                    })),
+                    sources: [specification, style, ...cited].map(
+                      (row: any) => ({
+                        artifactId: row.artifactId,
+                        revisionId: row._id,
+                        contentHash: row.contentHash,
+                        content: row.content,
+                      }),
+                    ),
                     references: [],
                     constraints: {},
-                    registration: { targets: [name + "-output"] },
+                    registration: {
+                      targets: [name + "-output"],
+                      ...(correction ? { correction } : {}),
+                    },
                   },
                 ],
               },
@@ -3511,8 +3518,21 @@ test("booklet exchange", async (t) => {
           );
 
           // After two discards the booklet uses one check, and a failing picture is an ordinary failed review.
-          const third = await picture(again.fence, "checked-3", "low");
+          // It cites the accepted mixed picture: the review attaches that reference after the
+          // picture it judges, and reviews only the picture (real journey 2).
+          const third = await picture(
+            again.fence,
+            "checked-3",
+            "low",
+            "checked",
+            [mixedRevision],
+          );
           const single = JSON.parse(third.request);
+          assert.deepEqual(
+            single.references.map((r: any) => r.assetId).slice(1),
+            mixedRevision.assets.map((a: any) => a.assetId),
+          );
+          assert.deepEqual(single.items[0].input.referencePositions, [0]);
           assert.deepEqual(
             single.items.map((item: any) => item.itemId),
             ["review"],
@@ -3541,6 +3561,54 @@ test("booklet exchange", async (t) => {
             }),
             3,
           );
+          // A corrected redraw: the preparation names the mixed picture's confirmed finding,
+          // and its chained Generate carries the same correction under the Generate's own
+          // task (real journey 2). Its paid call is extra to the later tests' image budget.
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $inc: { "creativeConfigSnapshot.execution.maxImageCalls": 1 } },
+            );
+          const redraw = await picture(
+            await fenceNow(),
+            "mixed-2",
+            "medium",
+            "mixed",
+            [mixedRevision],
+            {
+              family: "image",
+              findingIds: ["finding-1"],
+            },
+          );
+          const redrawn = (await db.collection("bookletWork").findOne({
+            callId: fingerprint(["exchange-generate", "mixed-2"]),
+          }))!;
+          assert.deepEqual(redrawn.correction, {
+            rootId: fingerprint([
+              "production",
+              "image-executor",
+              "generate",
+              ["mixed-output"],
+              "platform",
+            ]),
+            family: "image",
+            findingIds: ["finding-1"],
+          });
+          // Its automatic review judges only the redraw: the cited earlier version (the
+          // finding's baseline) is left to the correction review.
+          const redrawReview = JSON.parse(redraw.request);
+          assert.ok(
+            !redrawReview.sources.some(
+              (source: any) => source.revisionId === mixedRevision._id,
+            ),
+          );
+          assert.ok(
+            !redrawReview.references.some((ref: any) =>
+              mixedRevision.assets.some((a: any) => a.assetId === ref.assetId),
+            ),
+          );
+          await decided(redraw, { review: "pass", request: "pass" });
         } finally {
           globalThis.fetch = previousFetch;
           if (previousMode === undefined) delete process.env.DIFY_MODE;

@@ -1085,7 +1085,10 @@ export function bookletRepositoryV2(
           { session },
         );
         if (!row) throw bookletMissing("correction rootId", rootId);
-        const family = row.category === "paidImage" ? "image" : "llm";
+        const family =
+          row.category === "paidImage" || row.service === "image-executor"
+            ? "image"
+            : "llm";
         const funding = await correctionFunding(p, row, session);
         const history = await correctionHistory(p, row, funding, session);
         return {
@@ -1203,9 +1206,13 @@ export function bookletRepositoryV2(
             .next();
           const previous = previousRaw ? workV2Schema.parse(previousRaw) : null;
           if (previous) {
+            // Name the existing work, so the Manager can reuse or reconcile it (real journey 2:
+            // a repeat review of an unchanged picture paused on an unnamed "unresolved" work).
             const unresolved = () =>
               bookletConflict(
-                "Reconcile existing work, or reuse it, before retrying: unresolved work exists.",
+                ["succeeded", "partial"].includes(previous.status)
+                  ? `Reuse the existing result: this exact work already ran as ${previous.callId} (${previous.status}); read it instead of repeating it${previous.service === "quality-reviewer" ? ", or mark a deliberate repeat review with constraints.attempt" : ""}.`
+                  : `Reconcile existing work, or reuse it, before retrying: ${previous.callId} is ${previous.status}.`,
               );
             if (
               previous.callId !== value.retryOf ||
@@ -1247,7 +1254,13 @@ export function bookletRepositoryV2(
           } else if (value.retryOf)
             throw bookletConflict("Retry predecessor is unavailable.");
           if (value.correction) {
-            const family = value.category === "paidImage" ? "image" : "llm";
+            // A picture's correction is one image correction from its preparation through
+            // its Generate, so both carry the image family.
+            const family =
+              value.category === "paidImage" ||
+              value.service === "image-executor"
+                ? "image"
+                : "llm";
             if (
               value.service === "quality-reviewer" ||
               !value.targetIds.length ||
@@ -1438,21 +1451,21 @@ export function bookletRepositoryV2(
             // returned failed result was produced and paid for, so it still needs
             // correction metadata. Correction counters count only rows that carry
             // correction metadata, so they are unaffected.
-            if (
-              !row.correction &&
-              history.some(
-                (previous) =>
-                  previous.actionKey !== row.actionKey &&
-                  !(
-                    previous.status === "failed" &&
-                    previous.resultPayload === undefined
-                  ) &&
-                  !onlyAskedForInput(previous.resultPayload) &&
-                  !discarded.has(previous.callId),
-              )
-            )
+            const attempted = row.correction
+              ? undefined
+              : history.find(
+                  (previous) =>
+                    previous.actionKey !== row.actionKey &&
+                    !(
+                      previous.status === "failed" &&
+                      previous.resultPayload === undefined
+                    ) &&
+                    !onlyAskedForInput(previous.resultPayload) &&
+                    !discarded.has(previous.callId),
+                );
+            if (attempted)
               throw bookletConflict(
-                "Add correction metadata: the creative target was already attempted.",
+                `Add correction metadata: the creative target was already attempted by ${attempted.callId} (${attempted.status}). Review or accept that result, or replace it with registration.correction {family, findingIds} naming a confirmed finding.`,
               );
             const unresolved = await work.findOne(
               {
