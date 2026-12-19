@@ -323,7 +323,9 @@ Public controls:
   attempt; one authenticated click authorizes one additional attempt, never resets
   automatic counters or bypasses existing financial safeguards. Duplicate clicks are
   idempotent. If the original workflow has terminated, execute it through the same
-  verified successor path as Continue, scoped to the failed action.
+  verified successor path as Continue, scoped to the failed action. Continue on a
+  pause after such a failure grants the same one retry itself (owner decision
+  2026-12-19), under the same eligibility.
 - **Continue booklet:** verified predecessor termination, same production/prepaid scope,
   checkpoint and known results; no duplicate charge. If termination is unknown, do not
   offer a successor even if the worker has stopped waiting.

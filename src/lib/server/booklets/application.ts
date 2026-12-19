@@ -51,7 +51,8 @@ import { AppError } from "../../auth-policy";
 import { bookletConflict, bookletMissing } from "./context";
 import { creativeFieldsSchema, id } from "./documents";
 import { bookletRepository } from "./repository";
-import { bookletRepositoryV2 } from "./repository-v2";
+import { bookletRepositoryV2, retryGrantable } from "./repository-v2";
+import type { WorkV2 } from "./documents-v2";
 import { bookletLifecycleV2 } from "./lifecycle-v2";
 import { bookletStageLocked } from "./lifecycle";
 import { enqueueBookletRun } from "./runs";
@@ -755,6 +756,115 @@ export function bookletApplication(
     return covers;
   }
 
+  /**
+   * The failed step the creator may be granted one more attempt for: the same
+   * eligibility `authorizeRetry` enforces (one shared predicate), found without
+   * reading the large request. The page's Retry button and Continue both use it.
+   */
+  async function retryCandidate(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+  ): Promise<{ callId: string } | null> {
+    const failed = await db
+      .collection<
+        Pick<
+          WorkV2,
+          | "callId"
+          | "actionKey"
+          | "category"
+          | "retryOrdinal"
+          | "service"
+          | "operation"
+          | "targetIds"
+          | "correctionRootId"
+          | "status"
+          | "stop"
+          | "retryAuthorization"
+        >
+      >("bookletWork")
+      .find(
+        {
+          ownerId: actor.uid,
+          productionId: p._id,
+          status: "failed",
+          // Observers store retryable false once the allowance is used, so the
+          // creator's retry is found by the allowance below, not by that flag.
+          // The Manager's own failures and step-limit stops keep their rules.
+          service: { $ne: "manager" },
+          stop: { $exists: false },
+          requestPayload: { $exists: true },
+          retryAuthorization: { $exists: false },
+        },
+        {
+          projection: {
+            callId: 1,
+            actionKey: 1,
+            category: 1,
+            retryOrdinal: 1,
+            service: 1,
+            operation: 1,
+            targetIds: 1,
+            correctionRootId: 1,
+            status: 1,
+            stop: 1,
+            retryAuthorization: 1,
+          },
+          sort: { updatedAt: -1 },
+          // Superseded attempts of retried actions also match; leave room past them.
+          limit: 25,
+        },
+      )
+      .toArray();
+    for (const row of failed) {
+      const newest = await db
+        .collection<{ callId: string }>("bookletWork")
+        .findOne(
+          {
+            ownerId: actor.uid,
+            productionId: p._id,
+            actionKey: row.actionKey,
+          },
+          { sort: { retryOrdinal: -1 }, projection: { callId: 1 } },
+        );
+      if (retryGrantable(p, row, newest?.callId ?? null))
+        return { callId: row.callId };
+    }
+    return null;
+  }
+
+  /**
+   * Whether the booklet is paused because of this failed step, so a Continue may
+   * grant its retry: the Manager paused, the step is the newest work of a specialist,
+   * and the checkpoint names it (its last result, or a recent journal entry). A pause
+   * for a usage gate, a question or a step limit grants nothing.
+   */
+  async function pausedOnFailure(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+    callId: string,
+  ): Promise<boolean> {
+    const state = p.checkpoint as {
+      pending?: { action?: unknown } | null;
+      lastResult?: { document?: { id?: unknown }; callId?: unknown };
+      journal?: { ref?: unknown }[];
+    } | null;
+    if (state?.pending?.action !== "pause") return false;
+    const named =
+      state.lastResult?.document?.id === callId ||
+      state.lastResult?.callId === callId ||
+      (state.journal ?? []).some((entry) => entry?.ref === callId);
+    if (!named) return false;
+    const newest = await db
+      .collection<{ callId: string }>("bookletWork")
+      .findOne(
+        {
+          ownerId: actor.uid,
+          productionId: p._id,
+          service: { $ne: "manager" },
+        },
+        { sort: { updatedAt: -1 }, projection: { callId: 1 } },
+      );
+    return newest?.callId === callId;
+  }
+
   /** Advisory eligibility for the UI. Commands remain authoritative. */
   async function availableActions(
     p: Awaited<ReturnType<typeof repo.getProduction>>,
@@ -770,61 +880,7 @@ export function bookletApplication(
     const live =
       p.lifecycleState === "in-progress" &&
       !(p.expiresAt && p.expiresAt <= new Date());
-    let retry: BookletView["actions"]["retry"] = null;
-    if (live) {
-      const failed = await db
-        .collection<{
-          callId: string;
-          actionKey: string;
-          category: "paidLlm" | "paidImage" | "nonPaid";
-          retryOrdinal: number;
-        }>("bookletWork")
-        .find(
-          {
-            ownerId: actor.uid,
-            productionId: p._id,
-            status: "failed",
-            // Observers store retryable false once the allowance is used, so the
-            // creator's retry is found by the allowance below, not by that flag.
-            // The Manager's own failures and step-limit stops keep their rules.
-            service: { $ne: "manager" },
-            stop: { $exists: false },
-            requestPayload: { $exists: true },
-            retryAuthorization: { $exists: false },
-          },
-          {
-            projection: {
-              callId: 1,
-              actionKey: 1,
-              category: 1,
-              retryOrdinal: 1,
-            },
-            sort: { updatedAt: -1 },
-            // Superseded attempts of retried actions also match; leave room past them.
-            limit: 25,
-          },
-        )
-        .toArray();
-      for (const row of failed) {
-        const newest = await db
-          .collection<{ callId: string }>("bookletWork")
-          .findOne(
-            {
-              ownerId: actor.uid,
-              productionId: p._id,
-              actionKey: row.actionKey,
-            },
-            { sort: { retryOrdinal: -1 }, projection: { callId: 1 } },
-          );
-        if (
-          newest?.callId === row.callId &&
-          row.retryOrdinal >= p.retryPolicy[row.category]
-        ) {
-          retry = { callId: row.callId };
-          break;
-        }
-      }
-    }
+    const retry = live ? await retryCandidate(p) : null;
     const revisions: BookletView["actions"]["revisions"] = [];
     if (
       !running &&
@@ -1971,14 +2027,38 @@ export function bookletApplication(
                   : null,
             };
           }
-          case "continue":
-            if (
-              !command.lateReply &&
-              (await repo.getProduction(productionId)).lifecycleState ===
-                "completed"
-            )
-              return await retryCharge(productionId);
+          case "continue": {
+            if (!command.lateReply) {
+              const p = await repo.getProduction(productionId);
+              if (p.lifecycleState === "completed")
+                return await retryCharge(productionId);
+              // The pause says "Press Continue": that press is the creator's grant
+              // for the failed step's one more attempt (owner decision 2026-12-19).
+              const latest = await latestRun(productionId);
+              if (
+                p.lifecycleState === "in-progress" &&
+                latest &&
+                canStartNewAttempt(latest) &&
+                (await unboundFlow(p.orderId)) === null
+              ) {
+                const grant = await retryCandidate(p);
+                if (grant && (await pausedOnFailure(p, grant.callId)))
+                  try {
+                    await repo.authorizeRetry(productionId, {
+                      callId: grant.callId,
+                      key: command.key,
+                    });
+                  } catch (error) {
+                    // A concurrent Continue granted it first: the grant is done.
+                    const row = await repo
+                      .getWork(productionId, grant.callId)
+                      .catch(() => null);
+                    if (!row?.retryAuthorization) throw error;
+                  }
+              }
+            }
             return continueWith(productionId, command.key, command.lateReply);
+          }
           case "resume":
             return resumeFlow(productionId);
           case "reply":
