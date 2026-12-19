@@ -60,7 +60,9 @@ removal of old Mongo data, and changing deployment tooling that selects `mongo`
 
 Documents stay small and queries fast; bytes can be verified by digest and removed
 with their owner. Local runs need a writable folder instead of only Mongo. Variant
-objects are not yet removed with their asset (follow-up). Removing the Mongo path later
+objects are not yet removed with their asset (follow-up); orphans come from a lost
+update (a rebuild that loses a race leaves an unreferenced object) and from a deletion
+during a rebuild. Removing the Mongo path later
 is a separate, announced checkpoint.
 
 ## Alternatives considered

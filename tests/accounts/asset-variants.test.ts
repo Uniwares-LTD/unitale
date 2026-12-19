@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MongoClient } from "mongodb";
@@ -256,6 +256,34 @@ test("pictures in the file store keep variants as objects and rebuild a missing 
       await db.collection<RunAsset>("runAssets").findOne({ _id: "asset-fs" })
     )?.variants?.thumb;
     assert.ok(after?.object && (await store.head(after.object)));
+    // A damaged object at the variant's key is replaced, not served.
+    await writeFile(join(root, after.object.key), Buffer.from("damaged"));
+    const healed = await readRunAsset(db, "owner", "asset-fs", "thumb");
+    assert.equal(digest(healed.bytes), healed.digest);
+    const healedRow = (
+      await db.collection<RunAsset>("runAssets").findOne({ _id: "asset-fs" })
+    )?.variants?.thumb;
+    assert.equal(healedRow?.digest, healed.digest);
+    assert.ok(
+      (
+        await store.get(healedRow!.object!, {
+          bytes: healed.bytes.length,
+          digest: healed.digest,
+        })
+      ).equals(healed.bytes),
+    );
+    // Two views rebuilding at once both succeed with one consistent object.
+    await store.remove(healedRow!.object!);
+    const both = await Promise.all([
+      readRunAsset(db, "owner", "asset-fs", "thumb"),
+      readRunAsset(db, "owner", "asset-fs", "thumb"),
+    ]);
+    for (const view of both) assert.equal(digest(view.bytes), view.digest);
+    assert.equal(both[0].digest, both[1].digest);
+    const racedRow = (
+      await db.collection<RunAsset>("runAssets").findOne({ _id: "asset-fs" })
+    )?.variants?.thumb;
+    assert.ok(racedRow?.object && (await store.head(racedRow.object)));
     const again = await readRunAsset(db, "owner", "asset-fs", "preview");
     assert.equal(again.mime, "image/webp");
     const original = await readRunAsset(db, "owner", "asset-fs");

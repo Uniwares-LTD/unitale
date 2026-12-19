@@ -370,36 +370,63 @@ async function limited<T>(work: () => Promise<T>) {
 // With a private store each variant is its own object under a key derived from
 // the asset and the variant digest; Mongo keeps only facts and the reference.
 // Without one (legacy) the bytes stay on the record.
-async function generateVariants(assetId: string, original: Buffer) {
+async function generateVariants(
+  assetId: string,
+  original: Buffer,
+  // Receives the freshly built bytes of every size, stored or not.
+  built?: Partial<Record<AssetSize, Buffer>>,
+) {
   const store = configuredObjectStore(parseAssetConfig(process.env));
-  const built = await buildAssetVariants(original, true);
-  if (!store) return built;
+  const variants = await buildAssetVariants(original, true);
   const stored: AssetVariants = {};
-  for (const [size, variant] of Object.entries(built) as [
+  for (const [size, variant] of Object.entries(variants) as [
     AssetSize,
     AssetVariant,
   ][]) {
     const { base64, ...facts } = variant;
-    const key = store.key(
-      uuid(fingerprint([assetId, "variant", size, variant.digest])),
-    );
-    const existing = await store.head({ storeId: store.id, key });
-    const object =
-      existing &&
-      existing.digest === variant.digest &&
-      existing.bytes === variant.bytes
-        ? {
-            storeId: store.id,
-            key,
-            ...(existing.versionId ? { versionId: existing.versionId } : {}),
-          }
-        : await store.put(
-            key,
-            Buffer.from(base64!, "base64"),
-            variant.mime,
-            variant.digest,
-          );
-    stored[size] = { ...facts, object };
+    const bytes = Buffer.from(base64!, "base64");
+    if (built) built[size] = bytes;
+    if (!store) {
+      stored[size] = variant;
+      continue;
+    }
+    const reference = {
+      storeId: store.id,
+      key: store.key(
+        uuid(fingerprint([assetId, "variant", size, variant.digest])),
+      ),
+    };
+    const matches = async () => {
+      const found = await store.head(reference).catch(() => null);
+      return !!found &&
+        found.digest === variant.digest &&
+        found.bytes === variant.bytes
+        ? found
+        : null;
+    };
+    try {
+      const put = () =>
+        store.put(reference.key, bytes, variant.mime, variant.digest);
+      const present = await matches();
+      const versionId = present
+        ? present.versionId
+        : (
+            await put().catch(async () => {
+              // A concurrent writer may have won, or a damaged object sits here.
+              const winner = await matches();
+              if (winner) return winner;
+              await store.remove(reference);
+              return put();
+            })
+          ).versionId;
+      stored[size] = {
+        ...facts,
+        object: { ...reference, ...(versionId ? { versionId } : {}) },
+      };
+    } catch {
+      // This size stays unrecorded (the original is served for it); the
+      // other sizes are kept.
+    }
   }
   return stored;
 }
@@ -482,29 +509,42 @@ export async function readRunAsset(
       // Rebuild from the original, store it again and record the new facts so
       // the digest served always matches the recorded one.
       const { asset } = await findRunAsset(db, uid, id, { variants: 0 });
+      const bytesBySize: Partial<Record<AssetSize, Buffer>> = {};
       const rebuilt = (
         await limited(async () =>
-          generateVariants(asset._id, await readOriginalAsset(asset)),
+          generateVariants(
+            asset._id,
+            await readOriginalAsset(asset),
+            bytesBySize,
+          ),
         ).catch((): AssetVariants => ({}))
       )[size];
-      if (rebuilt) {
+      const fresh = bytesBySize[size];
+      if (rebuilt && fresh) {
         const source = assetSources.find(
           (entry) => entry.collection === found.collection,
         )!;
-        await db
+        // Recorded only while the asset is still ready and owned; otherwise
+        // the object just written is removed again.
+        const recorded = await db
           .collection<RunAsset>(found.collection)
           .updateOne(
             { _id: asset._id, uid, ...source.filter },
             { $set: { [`variants.${size}`]: rebuilt } },
           );
-        const stored = rebuilt.object
-          ? await configuredObjectStore(parseAssetConfig(process.env))!.get(
-              rebuilt.object,
-              rebuilt,
-            )
-          : Buffer.from(rebuilt.base64!, "base64");
-        return { bytes: stored, mime: rebuilt.mime, digest: rebuilt.digest };
+        if (!recorded.matchedCount && rebuilt.object)
+          await configuredObjectStore(parseAssetConfig(process.env))
+            ?.remove(rebuilt.object)
+            .catch(() => undefined);
+        return { bytes: fresh, mime: rebuilt.mime, digest: rebuilt.digest };
       }
+      // Storing failed: serve the rebuilt bytes for this request only.
+      if (fresh)
+        return {
+          bytes: fresh,
+          mime: "image/webp",
+          digest: createHash("sha256").update(fresh).digest("hex"),
+        };
     }
   }
   const { asset } = await findRunAsset(db, uid, id, { variants: 0 });
