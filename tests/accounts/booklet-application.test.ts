@@ -1338,6 +1338,304 @@ test("booklet application facade", async (t) => {
       },
     );
 
+    // R06 at a question: an open Manager turn on a running book. The turn is
+    // seeded as the question receipt the Manager's exchange would have stored.
+    const outline = {
+      artifactId: "outline",
+      revisionId: "rev-outline",
+      contentHash: "c".repeat(64),
+    };
+    const approvalTurn = {
+      version: 1,
+      parts: [
+        { type: "prose", text: "Here is the outline." },
+        { type: "approval", target: outline, subject: "the story outline" },
+      ],
+    };
+    const textTurn = {
+      version: 1,
+      parts: [
+        {
+          type: "question",
+          kind: "text",
+          prompt: "What is the fox called?",
+          options: [],
+          freeText: true,
+        },
+      ],
+    };
+    async function showBook(db: Db, id: string) {
+      await db.collection("bookletProductions").updateOne(
+        { _id: id as never },
+        {
+          $set: {
+            subjects: [
+              {
+                id: "book",
+                kind: "book",
+                label: "Book",
+                pageRole: null,
+                artifacts: [
+                  {
+                    id: "outline",
+                    kind: "outline",
+                    currentRevisionId: "rev-outline",
+                    acceptedRevisionId: null,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      );
+    }
+    async function ask(db: Db, id: string, turn: object, seconds = 0) {
+      const job = (await db
+        .collection("aiJobs")
+        .findOne({ "run.target.id": id }, { sort: { createdAt: -1 } }))!;
+      const requestId = randomUUID();
+      const formContent = "```unibase-ui\n{}\n```";
+      await db.collection("bookletRepositoryWrites").insertOne({
+        _id: fingerprint(["ask", requestId]) as never,
+        ownerId: owner.uid,
+        productionId: id,
+        scope: "production-v2:" + id,
+        key: "ask-" + requestId,
+        inputHash: "a".repeat(64),
+        result: {
+          id,
+          version: 1,
+          checkpointVersion: 1,
+          fence: 1,
+          humanRequest: {
+            requestId,
+            runId: job._id,
+            targets: [outline],
+            responseContract: { mode: "raw-v1" },
+            turn,
+            presentationHash: fingerprint(
+              formContent + "\n{{#$output.response#}}",
+            ),
+            formContent,
+          },
+        },
+        createdAt: new Date(Date.now() + seconds * 1000),
+      });
+      return requestId;
+    }
+    const changeText = (text: string) => ({
+      version: 1 as const,
+      kind: "changes" as const,
+      target: outline,
+      text,
+    });
+
+    await t.test(
+      "R06 at a question: the conversation names what a typed change would revise",
+      async () => {
+        const { db, catalog, app } = await fixture(100);
+        const id = (await app.start(start(catalog))).productionId;
+        const change = async () => (await app.conversation(id)).change;
+        // No open turn yet.
+        assert.equal(await change(), null);
+        await showBook(db, id);
+        // A plain question shows nothing revisable: typed text is an answer.
+        await ask(db, id, textTurn);
+        assert.equal((await app.conversation(id)).turns.at(-1)?.status, "open");
+        assert.equal(await change(), null);
+        // The outline's approval targets the book's story.
+        await ask(db, id, approvalTurn, 1);
+        assert.equal((await app.conversation(id)).turns.at(-1)?.status, "open");
+        assert.deepEqual(await change(), { category: "story", subjects: [] });
+        // Once the story stage is locked, nothing here can be revised.
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              "stageLocks.story": {
+                operationId: "pictures",
+                lockedAt: new Date(),
+                sourceRevisionIds: [],
+              },
+            },
+          },
+        );
+        assert.equal(await change(), null);
+      },
+    );
+
+    await t.test(
+      "R06 at a question: a change after the Run ended starts the revision at the fresh price",
+      async () => {
+        const { db, catalog, app } = await fixture(100);
+        const started = await app.start(start(catalog));
+        const id = started.productionId;
+        await showBook(db, id);
+        const requestId = await ask(db, id, approvalTurn);
+        await settle(db, started.runId, "failed");
+        const view = await app.view(id);
+        const scope = {
+          requestId: randomUUID(),
+          expectedVersion: view.version,
+          category: "story" as const,
+          subjects: [],
+        };
+        const quote = (await app.command(id, {
+          action: "quote-revision",
+          ...scope,
+        })) as { quoteHash: string; credits: number };
+        const question = {
+          key: randomUUID(),
+          requestId,
+          reply: changeText("Make the fox blue."),
+        };
+        const command = {
+          action: "start-revision" as const,
+          ...scope,
+          quoteHash: quote.quoteHash,
+          acceptedCredits: quote.credits,
+          question,
+        };
+        const before = [await jobs(db), await charges(db)];
+        // The Run ended and the question holds no such reply: it has closed.
+        await assert.rejects(
+          app.command(id, command),
+          (error: unknown) =>
+            (error as { code?: string }).code === "BOOKLET_CONFLICT" &&
+            /This question has closed/.test((error as Error).message),
+        );
+        assert.deepEqual([await jobs(db), await charges(db)], before);
+        // The question holds this very reply (sent while the Run still waited).
+        await db.collection("bookletRepositoryWrites").updateOne(
+          { "result.humanRequest.requestId": requestId },
+          {
+            $set: {
+              reply: {
+                key: question.key,
+                hash: fingerprint(question.reply),
+                response: question.reply,
+                authTime: 1,
+                at: new Date(),
+              },
+            },
+          },
+        );
+        // The price changed since the creator accepted it: nothing starts.
+        await assert.rejects(
+          app.command(id, {
+            ...command,
+            acceptedCredits: quote.credits + 1,
+          }),
+          (error: unknown) =>
+            (error as { code?: string }).code === "BOOKLET_CONFLICT" &&
+            /price of this change is different/.test((error as Error).message),
+        );
+        assert.deepEqual([await jobs(db), await charges(db)], before);
+        // The same change at the accepted price starts the revision. The Run
+        // had ended, so no stop is flagged and the reply is not submitted here.
+        const run = (await app.command(id, command)) as {
+          productionId: string;
+          runId: string;
+        };
+        assert.equal(run.productionId, id);
+        assert.ok(run.runId);
+        assert.equal(await jobs(db), before[0] + 1);
+        const p = await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never });
+        assert.equal(p!.stopRequested?.reason === "change", false);
+        assert.deepEqual(await app.command(id, command), run);
+      },
+    );
+
+    await t.test(
+      "R06 at a question: a change flags the waiting Run to stop, keeps the reply and starts once it ends",
+      async () => {
+        const { db, catalog, app } = await fixture(100);
+        const started = await app.start(start(catalog));
+        const id = started.productionId;
+        const waiting = bookletApplication(db, owner, {
+          types,
+          changeWaitMs: 300,
+        });
+        await showBook(db, id);
+        const older = await ask(db, id, approvalTurn, 0);
+        const latest = await ask(db, id, approvalTurn, 1);
+        const view = await waiting.view(id);
+        const scope = {
+          requestId: randomUUID(),
+          expectedVersion: view.version,
+          category: "story" as const,
+          subjects: [],
+        };
+        const quote = (await waiting.command(id, {
+          action: "quote-revision",
+          ...scope,
+        })) as { quoteHash: string; credits: number };
+        const command = (requestId: string) => ({
+          action: "start-revision" as const,
+          ...scope,
+          quoteHash: quote.quoteHash,
+          acceptedCredits: quote.credits,
+          question: {
+            key: "00000000-0000-4000-8000-000000000001",
+            requestId,
+            reply: changeText("Make the fox blue."),
+          },
+        });
+        const raw = () =>
+          db.collection("bookletProductions").findOne({ _id: id as never });
+        const before = [await jobs(db), await charges(db)];
+        // Only the latest question can take a change: nothing is flagged or sent.
+        await assert.rejects(
+          waiting.command(id, command(older)),
+          /Only the latest question/,
+        );
+        assert.equal((await raw())!.stopRequested, undefined);
+        // A reply the turn cannot take is refused and leaves no stop flag behind.
+        await assert.rejects(
+          waiting.command(id, {
+            ...command(latest),
+            question: {
+              ...command(latest).question,
+              reply: {
+                ...changeText("Make the fox blue."),
+                target: { ...outline, revisionId: "other" },
+              },
+            },
+          }),
+          (error: unknown) =>
+            (error as { code?: string }).code === "BOOKLET_REPLY_INVALID",
+        );
+        const flagged = await raw();
+        assert.equal("stopRequested" in flagged!, false);
+        // The Run never ends: the change is saved and the command asks to retry.
+        await assert.rejects(
+          waiting.command(id, command(latest)),
+          (error: unknown) =>
+            (error as { code?: string }).code === "BOOKLET_START_PENDING" &&
+            /Your change is saved/.test((error as Error).message),
+        );
+        assert.equal((await raw())!.stopRequested.reason, "change");
+        const receipt = await db
+          .collection("bookletRepositoryWrites")
+          .findOne({ "result.humanRequest.requestId": latest });
+        assert.equal(
+          receipt!.reply.key,
+          "00000000-0000-4000-8000-000000000001",
+        );
+        assert.equal(receipt!.reply.response.text, "Make the fox blue.");
+        assert.deepEqual([await jobs(db), await charges(db)], before);
+        // The Run ends; the same command (same ids) now starts the revision.
+        await settle(db, started.runId, "failed");
+        const run = (await waiting.command(id, command(latest))) as {
+          productionId: string;
+        };
+        assert.equal(run.productionId, id);
+        assert.equal(await jobs(db), before[0] + 1);
+      },
+    );
+
     await t.test(
       "R06: a new version creates a successor and keeps the finished book",
       async () => {

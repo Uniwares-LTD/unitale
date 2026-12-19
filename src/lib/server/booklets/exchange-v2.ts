@@ -747,6 +747,7 @@ export function bookletExchangeToolV2(deps: {
         context,
       );
       // A final picture's original is stored before the transaction: storage is not transactional.
+      const retaining = performance.now();
       const stored = await retainPicture(
         db,
         actor,
@@ -754,7 +755,7 @@ export function bookletExchangeToolV2(deps: {
         request.childResult.callId,
         outside,
         retained,
-      );
+      ).finally(() => context.phase?.("retain", performance.now() - retaining));
       retentionFailure = stored.failure;
       if (!waited && !stored.retained) unchanged = started as Obj;
     }
@@ -1091,7 +1092,9 @@ export function bookletExchangeToolV2(deps: {
             pauseReply(
               p.stopRequested.reason === "account"
                 ? "This account can't continue the booklet right now."
-                : "This booklet was stopped. Continue the booklet to carry on.",
+                : p.stopRequested.reason === "change"
+                  ? "This booklet stopped for a change its creator asked for. Continue the booklet to carry on."
+                  : "This booklet was stopped. Continue the booklet to carry on.",
               "stop_requested",
               p.version,
               p.fenceCounter,

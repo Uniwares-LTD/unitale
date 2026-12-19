@@ -60,6 +60,7 @@ import {
 import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
 import { BookChangeDock } from "./change-dock";
+import { QuestionChangeQuote, useQuestionChange } from "./question-change";
 import { useRoundTiming } from "./round-timing";
 import {
   afterLongPoll,
@@ -1129,6 +1130,14 @@ export function BookConversation({
               reviewDrafts={reviewDrafts}
               setReviewDrafts={setReviewDrafts}
               onSend={sendReply}
+              change={open ? data.change : null}
+              onChangeStarted={(reply) => {
+                if (open) setShown({ requestId: open.requestId, reply });
+                clearSubmittedDraft(reply);
+                pinned.current = true;
+                setAwaiting(true);
+                void refresh();
+              }}
               late={expired && !working ? last : null}
               onSendLate={sendLate}
               refocusRef={refocusReply}
@@ -1199,6 +1208,8 @@ function ReplyDock({
   reviewDrafts,
   setReviewDrafts,
   onSend,
+  change,
+  onChangeStarted,
   late,
   onSendLate,
   refocusRef,
@@ -1215,6 +1226,9 @@ function ReplyDock({
   reviewDrafts: ReviewDrafts;
   setReviewDrafts: Dispatch<SetStateAction<ReviewDrafts>>;
   onSend: (turn: Turn, reply: BookletReply) => Promise<null | SendProblem>;
+  // R06: what a change typed at this question would revise, priced before it is sent.
+  change: BookletConversation["change"];
+  onChangeStarted: (reply: BookletReply) => void;
   // The expired last question: Send continues the book with the typed text.
   late: Turn | null;
   onSendLate: (turn: Turn, text: string) => Promise<null | SendProblem>;
@@ -1230,6 +1244,7 @@ function ReplyDock({
   );
   const [attempt, setAttempt] = useState<BookletReply | null>(null);
   const [focused, setFocused] = useState(false);
+  const changing = useQuestionChange(productionId, change, onChangeStarted);
   // Questions asked together show one after another; the answers stay here,
   // with Back, until the last one is sent as one reply. Leaving sends nothing,
   // so it asks first while any answer is unsent (#64, question f); the typed
@@ -1307,6 +1322,22 @@ function ReplyDock({
       return;
     }
     setProblem(null);
+    // A typed change to what the question shows is priced and confirmed first (R06).
+    // Text typed instead of the offered choices, or as changes to an approval: a
+    // question with no choices is answered in text, and a note beside a choice is its note.
+    const typed =
+      checked.reply.kind === "changes" ||
+      (checked.reply.kind === "answer" &&
+        !!checked.reply.text.trim() &&
+        !checked.reply.choices.length &&
+        interaction?.type === "question" &&
+        interaction.options.length > 0);
+    if (changing.offered && typed)
+      return void changing.review({
+        requestId: turn.requestId,
+        key: keyFor(turn.requestId),
+        reply: checked.reply,
+      });
     setAttempt(checked.reply);
     // Send and Approve turn off while the book works, which drops a keyboard
     // user's focus to the page; the next turn's first control takes it.
@@ -1509,6 +1540,7 @@ function ReplyDock({
           {t("mb3f9b4ef46c3")}
         </Button>
       )}
+      <QuestionChangeQuote state={changing} />
       {problem && (
         <div className="flex flex-wrap items-center gap-2" role="alert">
           <p className="text-supporting text-destructive">
@@ -1541,9 +1573,9 @@ function ReplyDock({
           value={draftText}
           onChange={updateDraft}
           onSend={sendTyped}
-          canSend={canSend}
-          pending={sending}
-          readOnly={unconfirmed}
+          canSend={canSend && !changing.quote && !changing.quoting}
+          pending={sending || changing.quoting}
+          readOnly={unconfirmed || !!changing.quote}
           // Typing a change is its own mode: the field takes the emphasis.
           className={editing ? "border-2 border-primary" : undefined}
           disabled={!typingAllowed}

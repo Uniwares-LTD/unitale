@@ -5,6 +5,7 @@ import type { CreditActor } from "../store/credit-types";
 import { fingerprint } from "../foundation/canonical";
 import { requireModule } from "../modules";
 import { aiJobs, canStartNewAttempt, type AiJob } from "../ai/jobs";
+import { requestBookletStop } from "./stop-requests";
 import type { OrchestratorRecord } from "../runs/orchestrators";
 import { publishedCatalog, type ProductType } from "../commerce/catalogs";
 import { queueConsumption } from "../commerce/orders";
@@ -313,8 +314,11 @@ export function bookletApplication(
     loadDecisionForm?: (decision: Decision, job: AiJob) => Promise<unknown>;
     /** The long poll's waits; tests shorten them. */
     longPoll?: { timeoutMs?: number; checkMs?: number };
+    /** How long a change at a question waits for the waiting Run to end; tests shorten it. */
+    changeWaitMs?: number;
   },
 ) {
+  const changeWaitMs = options.changeWaitMs ?? 25_000;
   const base = bookletRepository(db, actor);
   const repo = bookletRepositoryV2(db, actor);
   const lifecycle = bookletLifecycleV2(db, actor);
@@ -940,6 +944,58 @@ export function bookletApplication(
     };
   }
 
+  /**
+   * R06 at a question: what a change typed at the open turn would revise, read from the
+   * artifacts the turn shows. One category, open and in the order's terms, or nothing:
+   * the text is then an ordinary answer.
+   */
+  async function changeScope(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+    last: BookletConversation["turns"][number] | undefined,
+  ): Promise<BookletConversation["change"]> {
+    // Before the book is assembled: afterwards a page changes through the page edit.
+    if (
+      !last ||
+      last.status !== "open" ||
+      p.lifecycleState !== "in-progress" ||
+      p.currentManifestRevisionId !== null
+    )
+      return null;
+    const shown = new Set(
+      turnReferences(last.turn).map(({ target }) => target.artifactId),
+    );
+    if (!shown.size) return null;
+    const found = p.subjects.flatMap((subject) => {
+      const artifact = subject.artifacts.find((a) => shown.has(a.id));
+      if (!artifact) return [];
+      const category =
+        subject.kind === "book"
+          ? artifact.kind === "style"
+            ? "style"
+            : "story"
+          : subject.kind === "style-sample"
+            ? "style"
+            : subject.kind === "page"
+              ? "page"
+              : "reference";
+      return [{ category, id: subject.id, label: subject.label } as const];
+    });
+    const category = found[0]?.category;
+    if (!category || found.some((f) => f.category !== category)) return null;
+    const gate = (await revisionGates(p)).find((g) => g.category === category);
+    if (!gate || gate.locked) return null;
+    const subjects =
+      category === "story"
+        ? []
+        : category === "style"
+          ? p.subjects
+              .filter((s) => s.kind === "style-sample")
+              .map((s) => ({ id: s.id, label: s.label }))
+          : found.map((f) => ({ id: f.id, label: f.label }));
+    if (category !== "story" && !subjects.length) return null;
+    return { category, subjects };
+  }
+
   /** R06 gates for Book details: open/locked per category and what the
    * order's frozen package still includes. Display only; every quote and
    * start rechecks the same locks and allowances. */
@@ -1275,6 +1331,85 @@ export function bookletApplication(
     if (!retried)
       throw bookletConflict("Only unfinished production can continue.");
     return reference;
+  }
+
+  /**
+   * R06 at a question: the creator's change request is their reply to the open question.
+   * The Run waiting on it is flagged to stop, receives the reply and ends at its next
+   * exchange; the reply stays the question's authentic answer, which the revision's
+   * first exchange reads. A repeat finds each step done and only waits.
+   */
+  async function endForChange(
+    productionId: string,
+    question: Extract<
+      z.infer<typeof bookletProductionCommandSchema>,
+      { action: "start-revision" }
+    >["question"] &
+      object,
+  ) {
+    const ended = async () => {
+      const latest = await latestRun(productionId);
+      return (
+        !latest || latest.status === "succeeded" || canStartNewAttempt(latest)
+      );
+    };
+    if (await ended()) {
+      // Nothing waits on the question any more: the change starts only if this reply
+      // is the one the question holds, so the revision never runs without its request.
+      const [asked] = await humanRequestsOf([productionId], question.requestId);
+      const held = asked
+        ? heldReplySchema.safeParse(
+            (await receipts().findOne({ _id: asked.receiptId }))?.reply,
+          )
+        : null;
+      if (!held?.success || held.data.key !== question.key)
+        throw bookletConflict(
+          "This question has closed. Continue the booklet, then ask for the change.",
+        );
+      return;
+    }
+    const p = await repo.getProduction(productionId);
+    if (p.lifecycleState !== "in-progress")
+      throw bookletConflict("Only unfinished production can take this change.");
+    const human = (await humanRequests(productionId)).at(-1)?.human;
+    if (human?.requestId !== question.requestId)
+      throw bookletConflict("Only the latest question can take a change.");
+    if (!p.stopRequested) {
+      const session = db.client.startSession();
+      try {
+        await session.withTransaction(() =>
+          requestBookletStop(
+            db,
+            { ownerId: actor.uid, productionId },
+            "change",
+            session,
+          ),
+        );
+      } finally {
+        await session.endSession();
+      }
+    }
+    try {
+      await reply(productionId, { action: "reply", ...question });
+    } catch (error) {
+      // The reply did not go: the Run still waits, and must not stop on its next answer.
+      await db.collection("bookletProductions").updateOne(
+        {
+          _id: productionId as never,
+          ownerId: actor.uid,
+          "stopRequested.reason": "change",
+        },
+        { $unset: { stopRequested: "" }, $inc: { version: 1 } },
+      );
+      throw error;
+    }
+    for (const started = Date.now(); Date.now() - started < changeWaitMs;) {
+      if (await ended()) return;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    throw pending(
+      "Your change is saved. It starts when the current step ends. Try again.",
+    );
   }
 
   /** A late reply answers only the last question, and only once it expired. */
@@ -1940,10 +2075,30 @@ export function bookletApplication(
               ).pages;
               if (lock) throw bookletConflict(lockMessage(lock));
             }
+            // The step is saved (and paid) with the price quoted then: only its Run starts.
+            if (saved && command.question) return resumeFlow(productionId);
+            let request = revisionRequest(command);
+            let quoteHash = command.quoteHash;
+            if (command.question && !saved) {
+              // The waiting Run ends on the creator's reply; the price they accepted is
+              // then quoted again on the book as that Run left it.
+              await endForChange(productionId, command.question);
+              const p = await repo.getProduction(productionId);
+              request = { ...request, expectedVersion: p.version };
+              const quote = await lifecycle.quoteRevision(
+                productionId,
+                request,
+              );
+              if (quote.credits !== command.acceptedCredits)
+                throw bookletConflict(
+                  "The price of this change is different now. Review it again.",
+                );
+              quoteHash = quote.hash;
+            }
             const workflowId = await lifecycle.startRevision(
               productionId,
-              revisionRequest(command),
-              command.quoteHash,
+              request,
+              quoteHash,
               command.acceptedCredits,
             );
             return enqueue(productionId, runKey, workflowId, null);
@@ -2333,6 +2488,7 @@ export function bookletApplication(
         activity,
         ...progress,
         finished: finishedOf(p.subjects),
+        change: await changeScope(p, turns.at(-1)),
         canvas: {
           width: p.creativeConfigSnapshot.canvas.width,
           height: p.creativeConfigSnapshot.canvas.height,
