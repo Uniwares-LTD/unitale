@@ -180,7 +180,7 @@ generated image and its exact request, reviewed together after generation), so t
 call does not wait for a request review. Where the R10 text above or below differs from
 those decisions, the decisions apply.
 
-Amended for #64 on 2026-12-17 (one-package plan, implemented on the branch, unreleased): the
+Amended for #64 on 2026-12-17 (one-package plan, merged and released to staging by 2026-12-20): the
 Manager package still owns which versions are final and reviewed (D14). The app now fills,
 from stored records and before its checks, a review's mode, sources, target hash, originals
 and positions, and an acceptance or completion from its single candidate review; a
@@ -188,6 +188,15 @@ completion is refused when the reviewed manifest is no longer current. It refuse
 action or stored value that resolves the refusal. This changes who writes the fields, not who
 decides to review. The release order is in the
 [staging runbook](../../staging-first-deployment.md#release-the-one-package-booklet-update-p7-planned).
+
+Amended for #64 on 2026-12-20, to match the implementation
+([D14](response-times.md#decisions-accepted) as amended): "Neither Unitale nor Image
+Executor independently requires a quality pass for progression" holds for generation and
+downstream use, which the Manager orders freely. It does not hold for the two records
+that claim a review happened. Unitale refuses an acceptance without a complete passing
+review of that exact revision, and a completion without a whole-book review that covers
+the current manifest. What is reviewed, and what follows a failed review, stays Manager
+policy.
 
 Review criteria include missing/wrong/unreadable lettering, missing required story
 content, material character/location inconsistency and unusable layout. Manager

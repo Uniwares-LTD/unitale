@@ -119,7 +119,7 @@ subject references, layout, pages, whole-book assessment, selected manifest.
 Amended for #64 on 2026-12-11: image-request review is configurable and no longer gates
 the image call. See the [responsiveness decisions](response-times.md#decisions-accepted).
 
-Amended for #64 on 2026-12-17 (one-package plan, implemented on the branch, unreleased): the
+Amended for #64 on 2026-12-17 (one-package plan, merged and released to staging 2026-12-20): the
 Manager package still owns which versions are final and reviewed (D14). The app now fills,
 from stored records and before its checks, a review's mode, sources, target hash, originals
 and positions, and an acceptance or completion from its single candidate review; a
@@ -128,9 +128,10 @@ action or stored value that resolves the refusal. This changes who writes the fi
 decides to review. The release order is in the
 [staging runbook](../../staging-first-deployment.md#release-the-one-package-booklet-update-p7-planned).
 
-Manager checks artifacts before accepting/downstream use. Before image Generate,
-require a pass for the exact prepared prompt, settings, sources, ordered originals
-and reviewer/policy binding. Meaningful changes invalidate preflight. Review every
+Manager checks artifacts before accepting/downstream use. Image Generate follows
+its exact Prepare: the app chains Prepare to Generate itself and the Manager never
+chooses Generate (amended for #64 above). The prepared prompt, settings, sources and
+ordered originals stay those of the Prepare call. Meaningful changes invalidate preflight. Review every
 image kind after generation. Whole-book acceptance covers all ordered actual pages
 and continuity comparisons. Aesthetic advice/inconclusive evidence does not trigger
 regeneration. Correct only confirmed defects, selecting the smallest affected scope.
@@ -256,9 +257,12 @@ do not silently substitute plain-text parsing for native structured output.
 ### Concrete runtime record and UI decisions
 
 Manager End outputs separate `booklet_result` (the preserved domain envelope) from
-`result` (the existing version-1 Run view). The finish Code node maps only confirmed
+`result` (the existing version-1 Run view). In revision 29 and 0.3.0, the `finish` Code node mapped only confirmed
 `complete` to success, `failed`/`invalid_input` to failed, and other outcomes to
-partial, with fixed bounded summaries and sanitized failure codes. Cards/images are
+partial, with fixed bounded summaries and sanitized failure codes. Package 0.5.0 has no
+`finish` node: the exchange's reply carries `view` and `result`, and `end` returns them
+([README](workflow-package/README.md#manager-package-050-64-one-package-plan-p5-merged-and-released-to-staging-2026-12-20)).
+Cards/images are
 empty and checkpoint null; owned booklet records/assets remain authoritative. The
 generic worker additionally requires native execution success. No shared normalizer
 or second result protocol is needed. This local 09 slice has pure-Code/Run-parser
@@ -323,8 +327,9 @@ decision source. It cannot answer `human`, grant retries, dispatch a child or cr
 a successor. Preserve the registered call during wait/continuation rather than
 polling with reasoning, acquiring a long lease or replaying the workflow.
 
-For a new paid v2 production, `read_document` exposes its direct owned v2 predecessor
-production and selected revisions in the same booklet. Reuse uses the existing
+For a new paid v2 production, the Manager's exchange context carries its direct owned v2
+predecessor as `sourceSubjects` (revision 29 and 0.3.0 read it through `read_document`;
+0.5.0 has no such action), with the selected revisions in the same booklet. Reuse uses the existing
 `save_revision.revalidatedFrom`: matching stable subject/artifact, empty responsibility,
 exact body/assets, local replacement dependencies and no current producer evidence.
 It creates an unaccepted candidate and adds original attachments without copying bytes.
