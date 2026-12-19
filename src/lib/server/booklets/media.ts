@@ -446,23 +446,28 @@ export function bookletMedia(
     if (receipt.storage.kind === "object") {
       if (!backend || backend.id !== receipt.storage.object.storeId)
         throw bookletConflict("Pause: retained storage configuration changed.");
-      // Same immutable key and same verified bytes make uncertain writes retryable: an
-      // object an earlier attempt stored is kept, since the put refuses to overwrite it.
-      if (!(await backend.head(receipt.storage.object)))
+      // Same immutable key and same verified bytes make uncertain writes retryable: the
+      // put refuses to overwrite an object an earlier attempt stored, so only a refused or
+      // uncertain put is confirmed by the stored object's size and digest, without
+      // downloading it again (#64, P7 real journey 2: two HEADs per picture saved).
+      let put = false;
+      try {
         await backend.put(
           receipt.storage.object.key,
           bytes,
           receipt.mime,
           receipt.sha256,
         );
-      // Confirm the stored object's size and digest without downloading it again: the
-      // bytes were hashed in memory, and every later read verifies them (#64, P7 real
-      // journey 1: a picture's full read-back cost as much as its write).
-      const stored = await backend.head(receipt.storage.object);
+        put = true;
+      } catch {
+        // Read below: an earlier attempt may already have stored it.
+      }
+      const stored = put ? null : await backend.head(receipt.storage.object);
       if (
-        !stored ||
-        stored.bytes !== receipt.bytes ||
-        stored.digest !== receipt.sha256
+        !put &&
+        (!stored ||
+          stored.bytes !== receipt.bytes ||
+          stored.digest !== receipt.sha256)
       )
         throw bookletConflict("Retry later: the original was not stored.");
     } else {

@@ -3785,7 +3785,7 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
     "targetId names a subject (never an artifact)",
     "registration.targets are artifacts index lists, so index a missing one first",
     "sources are what it was made from",
-    '"constraints":{"attempt":2} (the app refuses an identical repeat)',
+    '"constraints":{"attempt":2}, then 3 (the app refuses an identical repeat); if attempt 3 is not a pass either, pause',
     // The fixed tables.
     "Operations (service: operation",
     "Artifact kinds by subject kind: book holds concept, outline, manuscript, roster, style, book-layout, book-manifest",

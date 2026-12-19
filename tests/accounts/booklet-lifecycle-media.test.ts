@@ -1532,20 +1532,18 @@ test("booklet lifecycle and original media use real transaction paths", async (t
           sha256: sha(f.imageBytes),
           mime: "image/png",
         };
-        await assert.rejects(
-          media.retainOriginal("production", input, f.imageBytes),
-          /Lost response/,
-        );
-        assert.equal(
-          await f.db
-            .collection("bookletAssets")
-            .countDocuments({ state: "staging" }),
-          1,
-        );
+        // A put whose response is lost is confirmed by the stored object's size and digest.
         const asset = await media.retainOriginal(
           "production",
           input,
           f.imageBytes,
+        );
+        assert.equal(lose, false);
+        assert.equal(objects.size, 1);
+        // Retaining it again returns the same original without another write.
+        assert.equal(
+          (await media.retainOriginal("production", input, f.imageBytes)).id,
+          asset.id,
         );
         assert.equal(objects.size, 1);
         assert.equal(
