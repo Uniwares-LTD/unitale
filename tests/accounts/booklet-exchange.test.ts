@@ -3173,6 +3173,7 @@ test("booklet exchange", async (t) => {
             artifactId: "mixed-spec",
           };
           await db.collection("bookletRevisions").insertOne(mixedSpec as never);
+          const extraSpecs: Record<string, any> = {};
           const picture = async (
             fence: number,
             callId: string,
@@ -3181,8 +3182,15 @@ test("booklet exchange", async (t) => {
             cited: any[] = [],
             correction: any = null,
             feedback: string | null = null,
+            file: typeof nativeFile = nativeFile,
+            unstored = false,
           ) => {
-            const specification = name === "checked" ? spec : mixedSpec;
+            const specification =
+              name === "checked"
+                ? spec
+                : name === "mixed"
+                  ? mixedSpec
+                  : extraSpecs[name];
             const reply = await exchange({
               fence,
               decision: {
@@ -3259,11 +3267,13 @@ test("booklet exchange", async (t) => {
               JSON.parse(
                 runCode(
                   imageCode("generate-result"),
-                  { request: drawing.request, files: [nativeFile] },
+                  { request: drawing.request, files: [file] },
                   30000,
                 ).result,
               ),
             );
+            // The result is recorded and the Run ends before the exchange that stores it.
+            if (unstored) return drawing;
             const reviewing = await exchange({
               fence: drawing.fence,
               childResult: { callId: JSON.parse(drawing.request).callId },
@@ -3822,6 +3832,174 @@ test("booklet exchange", async (t) => {
               callId: { $in: ["lost-retry-1", "lost-retry-2"] },
             }),
             0,
+          );
+
+          // A picture drawn and never stored (#64): the next Run's empty first exchange
+          // stores it, or pauses when its download link has expired.
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $inc: {
+                "creativeConfigSnapshot.execution.maxImageCalls": 2,
+                "creativeConfigSnapshot.styleSamples": 2,
+              },
+            },
+          );
+          // Two fresh subjects: the sample above has attempts that block a new one.
+          const fresh = ["kept", "lost"];
+          const freshIndexed = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Index the unstored samples.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: fresh.map((name) => ({
+                    id: name + "-sample",
+                    kind: "style-sample",
+                    label: name,
+                    pageRole: null,
+                  })),
+                  artifacts: fresh.flatMap((name) => [
+                    {
+                      artifactId: name + "-output",
+                      subjectId: name + "-sample",
+                      kind: "reference",
+                    },
+                    {
+                      artifactId: name + "-spec",
+                      subjectId: name + "-sample",
+                      kind: "image-spec",
+                    },
+                  ]),
+                },
+              ],
+            },
+          });
+          assert.equal(freshIndexed.refusal, null, brief(freshIndexed));
+          for (const name of fresh) {
+            extraSpecs[name] = {
+              ...spec,
+              _id: name + "-spec-revision",
+              subjectId: name + "-sample",
+              artifactId: name + "-spec",
+            };
+            await db
+              .collection("bookletRevisions")
+              .insertOne(extraSpecs[name] as never);
+          }
+          const rowsKnown = (
+            await works
+              .find({ productionId: "production" }, { projection: { _id: 1 } })
+              .toArray()
+          ).map((row) => row._id);
+          const assetsKnown = (
+            await db
+              .collection("bookletAssets")
+              .find({ productionId: "production" }, { projection: { _id: 1 } })
+              .toArray()
+          ).map((row) => row._id);
+          const originals = () =>
+            db
+              .collection("bookletAssets")
+              .countDocuments({ productionId: "production", state: "ready" });
+          // The first exchange of another Run is a new receipt, not a resend.
+          const nextRun = async () => {
+            // A Continue after a pause clears the pending call the Run left.
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $set: { "checkpoint.pending": null } },
+              );
+            await db
+              .collection("bookletRepositoryWrites")
+              .deleteMany({ productionId: "production" });
+            return exchange({});
+          };
+          const generateOf = (callId: string) =>
+            works.findOne({
+              productionId: "production",
+              callId: fingerprint(["exchange-generate", callId]),
+            });
+          await picture(
+            await fenceNow(),
+            "unstored-1",
+            "low",
+            "kept",
+            [],
+            null,
+            null,
+            nativeFile,
+            true,
+          );
+          assert.equal((await generateOf("unstored-1"))!.status, "succeeded");
+          const storedBefore = await originals();
+          const storing = await nextRun();
+          assert.notEqual(storing.next, "pause", brief(storing));
+          assert.equal(await originals(), storedBefore + 1, brief(storing));
+          assert.equal((await generateOf("unstored-1"))!.status, "succeeded");
+          // Already stored: the next empty first exchange stores nothing more and does not pause.
+          const repeated = await nextRun();
+          assert.notEqual(repeated.next, "pause", brief(repeated));
+          assert.doesNotMatch(JSON.stringify(repeated), /retention_failed/);
+          assert.equal(await originals(), storedBefore + 1);
+          assert.equal((await generateOf("unstored-1"))!.status, "succeeded");
+
+          // The link has expired: the work is recorded as failed and the Run pauses.
+          const expiring = randomUUID();
+          const expiredFile = {
+            ...nativeFile,
+            related_id: expiring,
+            url: `https://offline.invalid/files/tools/${expiring}.png?timestamp=1&nonce=fixture&sign=fixture`,
+          };
+          const servedFetch = globalThis.fetch;
+          globalThis.fetch = (async (
+            url: string | URL | Request,
+            options?: RequestInit,
+          ) =>
+            String(url) === expiredFile.url
+              ? new Response("", { status: 403 })
+              : servedFetch(url, options)) as typeof fetch;
+          await picture(
+            await fenceNow(),
+            "unstored-2",
+            "low",
+            "lost",
+            [],
+            null,
+            null,
+            expiredFile,
+            true,
+          );
+          const expiredRun = await nextRun();
+          assert.match(
+            JSON.stringify(expiredRun),
+            /retention_failed/,
+            brief(expiredRun),
+          );
+          assert.match(
+            JSON.stringify(expiredRun),
+            /download link expired before it was stored/,
+          );
+          const lost = (await generateOf("unstored-2"))!;
+          assert.equal(lost.status, "failed");
+          assert.equal(lost.failureReason, lostPicture.reason);
+          assert.equal(await originals(), storedBefore + 1);
+          // Leave the rows and counters as the later tests expect them.
+          await works.deleteMany({
+            productionId: "production",
+            _id: { $nin: rowsKnown },
+          });
+          await db.collection("bookletAssets").deleteMany({
+            productionId: "production",
+            _id: { $nin: assetsKnown },
+          });
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $inc: { "creativeConfigSnapshot.execution.maxImageCalls": -2 },
+            },
           );
         } finally {
           globalThis.fetch = previousFetch;
