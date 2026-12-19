@@ -701,6 +701,33 @@ class Filler {
         if (artifact && typeof artifact.currentRevisionId === "string")
           item.baseline = artifact.currentRevisionId;
       }
+    // A correction cites the revision its findings were confirmed on: the review that
+    // holds them names it, so the Manager never has to (P7 real journey 3: a picture's
+    // correction without its baseline was refused twice and paused).
+    const correcting = isObj(registration.correction)
+      ? registration.correction.findingIds
+      : undefined;
+    if (Array.isArray(correcting) && correcting.length) {
+      // Targets may name a subject: its artifacts are the ones corrected.
+      const corrected = new Set(
+        (registration.targets as string[]).flatMap((target) => [
+          target,
+          ...(this.subjects.get(target)?.artifacts ?? []).map(
+            (a: Obj) => a.id as string,
+          ),
+        ]),
+      );
+      const seen = new Set<string>();
+      for (const r of await this.store.reviewed(correcting))
+        if (
+          !seen.has(r.artifactId) &&
+          corrected.has(r.artifactId) &&
+          !citesArtifact(r.artifactId)
+        ) {
+          seen.add(r.artifactId);
+          cited.push({ artifactId: r.artifactId, revisionId: r.revisionId });
+        }
+    }
     args.sources = await this.cite(cited, "sources");
     if (service === "image-executor" && operation === "prepare")
       this.prepare(args);
