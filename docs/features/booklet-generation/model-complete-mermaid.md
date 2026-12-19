@@ -52,7 +52,7 @@ flowchart TB
   Service_write_receipt["Service write receipt<br/>I: bookletServiceWrites<br/>_id / ownerId / productionId / inputHash / createdAt<br/>result {original typed service response}"]
   Local_asset_part["Local asset part<br/>I: bookletAssetBytes<br/>_id / assetId / index / sha256 / bytes (BSON Binary)<br/>Fixed 1 MiB chunks, final chunk may be shorter"]
   MCP_transfer["MCP transfer<br/>I: T17 bookletMcpTransfers<br/>_id / ownerId / productionId / key / kind / createdAt<br/>bytes / sha256 / fence / evidenceInputHash?<br/>completedEvidence? {inputHash, result}"]
-  MCP_transfer_part["MCP transfer part<br/>I: T17 bookletMcpTransferParts<br/>_id / transferId / index / sha256<br/>data? (BSON Binary, at most 8 KiB)<br/>Evidence completion removes raw data; retry hashes remain"]
+  MCP_transfer_part["MCP transfer part<br/>I: T17 bookletMcpTransferParts<br/>_id / transferId / index / sha256<br/>Bytes (at most 8 KiB) live in Redis with a 2 h expiry, not here<br/>Evidence completion deletes the stored bytes; retry hashes remain"]
   MCP_transfer_budget["MCP transfer budget<br/>I: T17 bookletMcpTransferBudgets<br/>_id / ownerId / productionId / bytes<br/>Cumulative reservation; transactionally enforced"]
   Workflow_policy_binding["Workflow policy binding<br/>I: T17 bookletWorkflowPolicies; provisioning T19/T20<br/>profileId / profileRevision<br/>orchestratorId / configurationRevision<br/>reviewer {id, revision, publicationId}<br/>capacity (immutable per profile revision)<br/>retryDefaults {paidLlm, paidImage, nonPaid}<br/>imageChecks? (1 or 2; 1 when missing)<br/>Server-owned immutable publication binding"]
   Work_attempt -->|"productionId; frozen retry/correction scope"| Production
