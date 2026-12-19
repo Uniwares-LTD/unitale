@@ -869,6 +869,21 @@ class Filler {
         item.input.referencePositions = assets.map((asset) =>
           references.findIndex((r) => r.assetId === asset.assetId),
         );
+        // The cited character and location references follow, so the picture is judged
+        // beside them; they are not reviewed (real journey 2).
+        if (args.operation === "image")
+          for (const source of sources) {
+            if (selected.some((s) => s.revisionId === source.revisionId))
+              continue;
+            const cited = this.revision(source.revisionId);
+            if (cited?.kind !== "reference") continue;
+            for (const asset of cited.assets)
+              if (!references.some((r) => r.assetId === asset.assetId))
+                references.push({
+                  assetId: asset.assetId,
+                  sha256: asset.sha256,
+                });
+          }
       } else item.input.referencePositions ??= [];
       item.input.continuityPairs ??= [];
       if (args.operation === "correction")

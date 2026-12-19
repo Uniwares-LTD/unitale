@@ -1688,7 +1688,21 @@ export function bookletExchangeToolV2(deps: {
             },
           ],
         };
-        await start(child, prepare.targetIds, { final: true }, index);
+        // A corrected preparation's Generate is the same correction (real journey 2).
+        await start(
+          child,
+          prepare.targetIds,
+          { final: true },
+          index,
+          prepare.correction
+            ? {
+                correction: {
+                  family: prepare.correction.family,
+                  findingIds: prepare.correction.findingIds,
+                },
+              }
+            : {},
+        );
       }
       /** Review one saved revision; the others wait in the review's queue. */
       async function review(queue: Obj[], index: number) {
@@ -1704,32 +1718,78 @@ export function bookletExchangeToolV2(deps: {
           : textKinds.includes(revision.kind)
             ? "text"
             : "specification";
+        // A picture is judged beside the reference pictures it was made from: its cited
+        // character and location references follow its own originals (real journey 2: the
+        // cover review was inconclusive without them). Only its own originals are reviewed.
+        const cited = image
+          ? revision.sources
+              .map((source) => source.revisionId)
+              .filter((id) => id !== revision._id)
+          : [];
+        // Sequential: `bound` is one transaction session, which takes one operation at a time.
         const earlier = await bound.collection("bookletWork").countDocuments({
           ownerId: actor.uid,
           productionId: p._id,
           service: "quality-reviewer",
           "reviewScope.targetHash": revision.contentHash,
         });
+        const referenceRevisions = cited.length
+          ? await bound
+              .collection<{ _id: string; assets: { assetId: string }[] }>(
+                "bookletRevisions",
+              )
+              .find(
+                {
+                  _id: { $in: cited },
+                  ownerId: actor.uid,
+                  kind: "reference",
+                },
+                { projection: { assets: 1 } },
+              )
+              .toArray()
+          : [];
         const attempt = earlier + 1;
-        const references: Obj[] = [];
-        for (const asset of revision.assets) {
-          const row = await bound
-            .collection("bookletAssets")
-            .findOne(
-              { _id: asset.assetId as never, ownerId: actor.uid },
-              { projection: { bytes: 1, sha256: 1 } },
-            );
-          if (row)
-            references.push({
-              assetId: asset.assetId,
-              sha256: String(row.sha256),
-              bytes: Number(row.bytes),
-            });
-        }
+        const own = revision.assets.map((asset) => asset.assetId);
+        const beside = cited
+          .flatMap(
+            (id) =>
+              referenceRevisions
+                .find((row) => row._id === id)
+                ?.assets.map((asset) => asset.assetId) ?? [],
+          )
+          .filter((assetId, i, all) => all.indexOf(assetId) === i)
+          .filter((assetId) => !own.includes(assetId));
+        const rows =
+          own.length || beside.length
+            ? await bound
+                .collection<{ _id: string; bytes: number; sha256: string }>(
+                  "bookletAssets",
+                )
+                .find(
+                  { _id: { $in: [...own, ...beside] }, ownerId: actor.uid },
+                  { projection: { bytes: 1, sha256: 1 } },
+                )
+                .toArray()
+            : [];
+        const reference = (assetId: string) => {
+          const row = rows.find((r) => r._id === assetId);
+          return row
+            ? {
+                assetId,
+                sha256: String(row.sha256),
+                bytes: Number(row.bytes),
+              }
+            : null;
+        };
+        const reviewed = own.map(reference).filter((r) => r !== null);
+        const references: Obj[] = [
+          ...reviewed,
+          ...beside.map(reference).filter((r) => r !== null),
+        ];
         const scope = {
           targetIds: [revision.artifactId],
           targetHash: revision.contentHash,
-          referencePositions: references.map((_, position) => position),
+          referencePositions: reviewed.map((_, position) => position),
           continuityPairs: [],
         };
         // D5, D15: with two checks, and fewer than two pictures discarded, the same call also
@@ -1920,6 +1980,7 @@ export function bookletExchangeToolV2(deps: {
         targets: string[],
         extra: Obj,
         index: number,
+        registration: Obj = {},
       ) {
         if (refusal || reply.next !== decides) return;
         const now = performance.now();
@@ -1948,7 +2009,10 @@ export function bookletExchangeToolV2(deps: {
         c.checkpoint = state;
         const step = guardMain(c, {
           action: String(child.service),
-          request_json: JSON.stringify({ ...child, registration: { targets } }),
+          request_json: JSON.stringify({
+            ...child,
+            registration: { ...registration, targets },
+          }),
           reason: "Continue the chain after the previous result.",
         });
         if (step.action === "rejected") {
@@ -2209,12 +2273,16 @@ export function bookletExchangeToolV2(deps: {
             maxBytes: 8 * 1024 * 1024,
           },
         );
-        for (const ref of references.data) {
-          context.signal.throwIfAborted();
-          const original = await media.read(
-            String(production._id),
-            ref.assetId,
-          );
+        // Outside the exchange transaction, so the originals are read side by side; each
+        // read keeps its own access check and recheck, and the order is the request's.
+        context.signal.throwIfAborted();
+        const originals = await Promise.all(
+          references.data.map((ref) =>
+            media.read(String(production._id), ref.assetId),
+          ),
+        );
+        for (const [index, ref] of references.data.entries()) {
+          const original = originals[index];
           if (
             original.asset.originalAssetId ||
             original.asset.sha256 !== ref.sha256 ||
