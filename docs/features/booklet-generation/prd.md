@@ -105,9 +105,12 @@ separate records/concepts. No fixed review mode or personas. Prove generated
 parent/child, bounded loops and Human Input against the deployed Dify version;
 offline fixtures alone do not prove live compatibility.
 
-Common human-review checkpoints remain optional Manager policy. Prefer fewer
-interruptions, combine related questions and ask only when context or the user's
-requested control warrants it. Financial consent remains an app responsibility.
+Human-review checkpoints remain Manager policy. Since 2026-12-19 (owner decision) the
+Manager's prompt asks three by default, each before the work that builds on it: the
+story before any picture, the style before the characters, and the characters before
+the pages. The story and character checkpoints offer "finish the book without more
+questions", which skips the rest; a creator who asks for no questions gets none.
+Otherwise prefer fewer interruptions and combine related questions. Financial consent remains an app responsibility.
 Use the published reference models initially, with model-independent service
 contracts and replaceable versioned model/workflow bindings.
 

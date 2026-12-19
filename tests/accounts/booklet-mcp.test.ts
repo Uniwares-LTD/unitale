@@ -6847,6 +6847,60 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             process.env.DIFY_MODE = "live";
             process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
             try {
+              // A failed download stores nothing. Only an expired link (403) records the work as failed.
+              const workKey = {
+                productionId: production._id,
+                callId: generation.callId,
+              };
+              const stored = (await db
+                .collection("bookletWork")
+                .findOne(workKey))!;
+              const assetsNow = () =>
+                db.collection("bookletAssets").countDocuments({
+                  productionId: production._id,
+                  operationId: generation.callId,
+                });
+              const assetsBefore = await assetsNow();
+              const failing = {
+                callId: originalRequest.callId,
+                outputKey: originalRequest.outputKey,
+                fence: originalRequest.fence,
+              };
+              globalThis.fetch = async () => new Response("", { status: 500 });
+              assert.equal(
+                (await invoke("retain_original", failing)).isError,
+                true,
+              );
+              assert.equal(
+                (await db.collection("bookletWork").findOne(workKey))!.status,
+                stored.status,
+              );
+              globalThis.fetch = async () => new Response("", { status: 403 });
+              const expired = await invoke("retain_original", failing);
+              assert.equal(expired.isError, true);
+              assert.match(
+                JSON.stringify(expired),
+                /Pause: the picture was drawn but its download link expired/,
+              );
+              const failedRow = (await db
+                .collection("bookletWork")
+                .findOne(workKey))!;
+              assert.equal(failedRow.status, "failed");
+              assert.equal(failedRow.retryable, false);
+              assert.match(failedRow.failureReason, /download link expired/);
+              assert.equal(await assetsNow(), assetsBefore);
+              // The rest of the test continues with the work as the provider left it.
+              await db
+                .collection("bookletWork")
+                .replaceOne(workKey, stored as never);
+              globalThis.fetch = async (url, options) => {
+                assert.equal(String(url), nativeFiles[0].url);
+                assert.equal(options?.redirect, "error");
+                downloads++;
+                return new Response(new Uint8Array(bytes), {
+                  headers: { "content-type": "image/png" },
+                });
+              };
               // The observed file is stored with the work: the Manager need not copy its signed link.
               const byOutput = {
                 callId: originalRequest.callId,

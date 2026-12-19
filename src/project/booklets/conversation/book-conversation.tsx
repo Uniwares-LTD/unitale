@@ -73,13 +73,14 @@ import {
 } from "./delivery";
 import {
   continuable,
+  useDoneText,
   useLongWait,
   usePauseText,
   useStepText,
 } from "./page-messages";
 import { bookStages, forwardStage } from "../page-progress";
 import Link from "next/link";
-import { Library } from "lucide-react";
+import { Check, Library } from "lucide-react";
 
 type Turn = BookletConversation["turns"][number];
 type Interaction = Extract<
@@ -109,6 +110,11 @@ export function BookConversation({
   const [data, setData] = useState(initial);
   const [sending, setSending] = useState(false);
   const [continuing, setContinuing] = useState(false);
+  // The Run whose automatic Continue was refused, and the Run it was last sent for.
+  const [autoStopped, setAutoStopped] = useState<string | null>(null);
+  const autoSent = useRef<string | null>(null);
+  // True while the Continue in flight is the automatic one.
+  const autoPress = useRef(false);
   // From a Continue press until the new Run's step line or a new question:
   // the page says at once that the book starts again (#64, question d). Holds
   // the number of turns at the press.
@@ -195,7 +201,17 @@ export function BookConversation({
   const open = data.turns.findLast((turn) => turn.status === "open") ?? null;
   const last = data.turns.at(-1) ?? null;
   // A saved manifest stays readable while a paid/included revision is active.
-  const working = data.working || awaiting || restarting !== null;
+  // A Run that only ran out of steps is continued here without a press (owner decision
+  // 2026-12-19): the page keeps showing the work, not a pause. A Continue that was
+  // refused stops this for that Run, and the pause shows with its button.
+  const auto =
+    data.autoContinue &&
+    data.state === "in-progress" &&
+    last?.status !== "expired" &&
+    // An open question waits for its answer, whatever ended the Run.
+    last?.status !== "open" &&
+    autoStopped !== data.runId;
+  const working = data.working || awaiting || restarting !== null || auto;
   const confirming = data.activity === "confirming";
   // The Run finished; its charge is settling, or could not be made (#64).
   const chargeConfirming = data.charge === "confirming";
@@ -203,7 +219,11 @@ export function BookConversation({
   const expired = last?.status === "expired";
   // Nothing the person can do here moves the book on (expired or stopped).
   const paused =
-    conversationPaused(data) && !awaiting && !sending && restarting === null;
+    conversationPaused(data) &&
+    !awaiting &&
+    !sending &&
+    restarting === null &&
+    !auto;
   // A charge that could not be made replaces the result (S8).
   const reader = chargeFailed ? null : data.reader;
   const cover = Number(reader?.pages[0].cover ?? false);
@@ -247,6 +267,7 @@ export function BookConversation({
   // The step's drafted line (S9), else the stage's text.
   const stepText = useStepText();
   const pauseText = usePauseText();
+  const doneText = useDoneText();
   const waitText =
     restarting !== null
       ? t("m8b6aa6284222")
@@ -681,14 +702,32 @@ export function BookConversation({
     } catch {
       if (!chargeOnly) timing.cancel();
       setRestarting(null);
-      setDetailsFocus(null);
-      setDetailsOpen(true);
+      if (autoPress.current) {
+        // The automatic Continue was refused: show the pause, not Book details.
+        setAutoStopped(data.runId);
+      } else {
+        setDetailsFocus(null);
+        setDetailsOpen(true);
+      }
     } finally {
       posting.current = false;
       await refresh();
       setContinuing(false);
     }
   }
+  const continueAutomatically = useEffectEvent(() => {
+    if (autoSent.current === data.runId || continuing) return;
+    autoSent.current = data.runId;
+    autoPress.current = true;
+    void continueBook().finally(() => {
+      autoPress.current = false;
+    });
+  });
+  // `continuing` is a dependency so a press that was in flight when this became due
+  // is followed by the automatic one.
+  useEffect(() => {
+    if (auto && !continuing) continueAutomatically();
+  }, [auto, continuing, data.runId]);
   async function checkPending() {
     const next = await refresh();
     setRetryAvailable(
@@ -779,6 +818,28 @@ export function BookConversation({
             })()}
           </li>
         ))}
+        {data.state === "in-progress" && data.finished.length > 0 && (
+          // What the book has finished so far, one line each, so the wait reads as progress.
+          <li>
+            <ul
+              aria-label={t("maaec4af67fd1")}
+              className="space-y-1 text-caption text-muted-foreground"
+            >
+              {data.finished.map((done) => (
+                <li
+                  key={`${done.line}:${done.label ?? done.index ?? ""}`}
+                  className="flex items-center gap-2"
+                >
+                  <Check
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-primary"
+                  />
+                  <span>{doneText(done)}</span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        )}
         {waiting && (
           // The next reply's own slot: its glowing mascot becomes that reply's
           // header when the text starts streaming in below it. The announcer
