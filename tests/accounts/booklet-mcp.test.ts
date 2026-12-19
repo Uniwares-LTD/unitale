@@ -4935,6 +4935,20 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               JSON.stringify(third.content),
               /Reconcile existing work, or reuse it, before retrying: derived-review-2 is registered/,
             );
+            // A callId that already names other work is refused by name, not as an app error
+            // (real journey 2: the Manager reused a review's callId for its next attempt).
+            const reused = await invoke("begin_work", {
+              action: "register",
+              childRequest: {
+                ...review("derived-review"),
+                constraints: { attempt: 3 },
+              },
+              fence: second.fence,
+            });
+            assert.match(
+              JSON.stringify(reused.content),
+              /Use a new callId for new work: derived-review already names existing quality-reviewer work \(succeeded\)/,
+            );
             // record_acceptance derives sources and the passing review as evidence.
             const selection = (await db
               .collection("bookletProductions")
