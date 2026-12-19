@@ -523,8 +523,8 @@ documents.push(
     status: "I: T17 bookletMcpTransferParts",
     fields: [
       "_id / transferId / index / sha256",
-      "data? (BSON Binary, at most 8 KiB)",
-      "Evidence completion removes raw data; retry hashes remain",
+      "Bytes (at most 8 KiB) live in Redis with a 2 h expiry, not here",
+      "Evidence completion deletes the stored bytes; retry hashes remain",
     ],
   },
   {

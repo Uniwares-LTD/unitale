@@ -133,7 +133,11 @@ import {
   bookletMcpToolsV2,
   briefResultWait,
 } from "../../src/lib/server/booklets/mcp-tools-v2";
-import { bookletTransfers } from "../../src/lib/server/booklets/mcp-transfers";
+import {
+  bookletTransfers,
+  memoryPartStore,
+  setTransferPartStore,
+} from "../../src/lib/server/booklets/mcp-transfers";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
 import { reconcileBookletWorkV2 } from "../../src/lib/server/booklets/reconcile-v2";
 import { bookletRepositoryV2 } from "../../src/lib/server/booklets/repository-v2";
@@ -2398,6 +2402,62 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               ),
               content,
             );
+            // Parts expire from the store while MongoDB keeps the metadata: the
+            // read says to send again, and resending restores the transfer.
+            let clock = Date.now();
+            setTransferPartStore(memoryPartStore(() => clock));
+            try {
+              for (let i = 0; i < opened.parts; i++)
+                await successful("transfer", {
+                  action: "part",
+                  transferId: opened.transferId,
+                  index: i,
+                  data: content
+                    .subarray(
+                      i * opened.chunkBytes,
+                      (i + 1) * opened.chunkBytes,
+                    )
+                    .toString("base64"),
+                });
+              clock += 3 * 60 * 60 * 1000;
+              await assert.rejects(
+                store.read(
+                  opened.transferId,
+                  "revision",
+                  AbortSignal.timeout(5000),
+                ),
+                /expired or are missing; send the transfer again/,
+              );
+              for (let i = 0; i < opened.parts; i++)
+                await successful("transfer", {
+                  action: "part",
+                  transferId: opened.transferId,
+                  index: i,
+                  data: content
+                    .subarray(
+                      i * opened.chunkBytes,
+                      (i + 1) * opened.chunkBytes,
+                    )
+                    .toString("base64"),
+                });
+              assert.deepEqual(
+                await store.read(
+                  opened.transferId,
+                  "revision",
+                  AbortSignal.timeout(5000),
+                ),
+                content,
+              );
+              assert.equal(
+                await db.collection("bookletMcpTransferParts").countDocuments({
+                  transferId: opened.transferId,
+                  data: { $exists: true },
+                }),
+                0,
+              );
+            } finally {
+              setTransferPartStore(undefined);
+            }
             assert.equal(
               (
                 await invoke("transfer", {

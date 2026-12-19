@@ -156,32 +156,34 @@ export async function registerBookletWorkV2(
   const p = await repo.getProduction(productionId);
   const value = registration.parse(
     derivePrepareInputs(
-      await completeSources(
-        await completeRequest(raw, p, (assetId, sha256) =>
-          db
-            .collection<{ _id: string; bytes?: number }>("bookletAssets")
-            .findOne(
-              {
-                _id: assetId,
-                ownerId: actor.uid,
-                state: "ready",
-                originalAssetId: null,
-                sha256,
-              } as never,
-              { projection: { bytes: 1 } },
-            ),
+      withoutDroppedContext(
+        await completeSources(
+          await completeRequest(raw, p, (assetId, sha256) =>
+            db
+              .collection<{ _id: string; bytes?: number }>("bookletAssets")
+              .findOne(
+                {
+                  _id: assetId,
+                  ownerId: actor.uid,
+                  state: "ready",
+                  originalAssetId: null,
+                  sha256,
+                } as never,
+                { projection: { bytes: 1 } },
+              ),
+          ),
+          (revisionId) => repo.getRevision(productionId, revisionId),
+          async (artifactId, contentHash) =>
+            (
+              await db
+                .collection<RevisionV2>("bookletRevisions")
+                .find(
+                  { ownerId: actor.uid, productionId, artifactId, contentHash },
+                  { projection: { _id: 1 }, limit: 2 },
+                )
+                .toArray()
+            ).map((row) => row._id),
         ),
-        (revisionId) => repo.getRevision(productionId, revisionId),
-        async (artifactId, contentHash) =>
-          (
-            await db
-              .collection<RevisionV2>("bookletRevisions")
-              .find(
-                { ownerId: actor.uid, productionId, artifactId, contentHash },
-                { projection: { _id: 1 }, limit: 2 },
-              )
-              .toArray()
-          ).map((row) => row._id),
       ),
     ),
   );
@@ -824,6 +826,40 @@ async function completeRequest(
  * journey 3: four pages and their references passed it, and the Manager could not
  * repartition). Targets and paired references are never dropped.
  */
+/** The context pictures `trimReviewContext` left out of a request, by its item list. */
+const droppedContext = new WeakMap<object, string[]>();
+
+/**
+ * A reference revision whose picture was left out is no longer cited: the reviewer is
+ * told only about what it is shown (review of #226: a dropped picture stayed a source).
+ */
+export function withoutDroppedContext(raw: unknown) {
+  const record = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === "object" && !Array.isArray(value);
+  if (!record(raw) || !record(raw.childRequest)) return raw;
+  const child = raw.childRequest;
+  const dropped = Array.isArray(child.items)
+    ? droppedContext.get(child.items)
+    : undefined;
+  if (!dropped?.length || !Array.isArray(child.sources)) return raw;
+  return {
+    ...raw,
+    childRequest: {
+      ...child,
+      sources: child.sources.filter(
+        (source: unknown) =>
+          !(
+            record(source) &&
+            record(source.content) &&
+            source.content.kind === "reference" &&
+            record(source.content.asset) &&
+            dropped.includes(String(source.content.asset.assetId))
+          ),
+      ),
+    },
+  };
+}
+
 export function trimReviewContext(child: Record<string, unknown>) {
   const record = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === "object" && !Array.isArray(value);
@@ -866,6 +902,11 @@ export function trimReviewContext(child: Record<string, unknown>) {
     )
       break;
     refs.pop();
+    if (typeof last.assetId === "string")
+      droppedContext.set(child.items, [
+        ...(droppedContext.get(child.items) ?? []),
+        last.assetId,
+      ]);
   }
 }
 

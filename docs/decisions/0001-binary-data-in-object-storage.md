@@ -50,8 +50,11 @@ included: thumbnails and previews are served from R2 without re-decoding the ori
 configured, Run evidence replaces embedded images with the stored copy's digest and
 asset id after the result is attached.
 
-Not yet implemented, decided: Redis transfer parts and the evidence chunk storage
-(issue #64 follow-up), the startup refusal of the Mongo byte store, migration or
+Implemented: MCP transfer parts are stored in Redis with a 2 hour expiry (an
+in-process map with the same expiry only when `REDIS_URL` is unset in a local
+environment); `bookletMcpTransferParts` keeps digests only.
+
+Not yet implemented, decided: the evidence chunk storage (issue #64 follow-up), the startup refusal of the Mongo byte store, migration or
 removal of old Mongo data, and changing deployment tooling that selects `mongo`
 (`scripts/deploy/prepare-host.py`, `staging-setup.py`, `deploy/environments/production.json`,
 `scripts/integration.mjs`, `scripts/project-initializer.ts`).

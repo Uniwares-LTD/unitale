@@ -371,13 +371,7 @@
       "_id": "part_fingerprint",
       "transferId": "transfer_fingerprint",
       "index": 0,
-      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-      "data": {
-        "$binary": {
-          "base64": "e30=",
-          "subType": "00"
-        }
-      }
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
     },
     "bookletMcpTransferBudgets": {
       "_id": "budget_fingerprint",
