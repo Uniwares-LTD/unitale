@@ -1501,6 +1501,20 @@ export function bookletExchangeToolV2(deps: {
         if (name === "complete") reply = { next: "finish" };
       }
 
+      // A decision the app applied has acted on the creator's answer: from here the answer
+      // is history (real journey 4: it was given as the reason for nine later decisions).
+      if (
+        request.decision &&
+        !refusal &&
+        isObj(state.humanInteraction) &&
+        state.humanInteraction.response !== undefined &&
+        state.humanInteraction.acted !== true
+      )
+        state = {
+          ...state,
+          humanInteraction: { ...state.humanInteraction, acted: true },
+        };
+
       /** Register new work, recall registered work, then dispatch it, as the carried node did. */
       async function service(
         first: GuardStep,

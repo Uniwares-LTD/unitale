@@ -223,7 +223,9 @@ export async function registerBookletWorkV2(
   const responsibilities = supported[request.operation];
   if (prepare) {
     if (request.items.length !== 1 || value.targets.length !== 1)
-      throw bookletConflict("Prepare requires one image target.");
+      throw bookletConflict(
+        "Prepare requires one image target: send one Prepare per picture, each as the last action of its own decision.",
+      );
     const data = request.items[0].input;
     // A bare parse loses the field path: stage 2a (2026-12-16) sent artifact IDs here and
     // the Manager only saw "expected object, received string".

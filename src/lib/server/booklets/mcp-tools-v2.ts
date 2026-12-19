@@ -120,8 +120,18 @@ export function workFact(row: WorkV2 & { resultAvailable: boolean }) {
     retryAuthorized: row.retryAuthorization?.consumedByCallId === null,
     correction: row.correction,
     correctionRootId: row.correctionRootId,
-    resultAvailable: row.resultAvailable,
+    // A lost picture's result names a link that no longer works: nothing to read or
+    // reconcile. The fact says what brings the picture back (real journey 4: the Manager
+    // spent turns on reconcile_work and retain_original).
+    resultAvailable:
+      row.resultAvailable && row.failureReason !== lostPicture.reason,
     ...(row.failureReason ? { failureReason: row.failureReason } : {}),
+    ...(row.status === "failed" && row.failureReason === lostPicture.reason
+      ? {
+          recovery:
+            "Send the Prepare for the same target again: the app draws the lost picture again.",
+        }
+      : {}),
     document: { kind: "work", id: row.callId },
     preflight: null as null | {
       mode: string;
