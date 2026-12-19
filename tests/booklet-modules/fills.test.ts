@@ -1020,6 +1020,47 @@ test("a correction cites the revision its findings were confirmed on, without th
   }
 });
 
+test("a picture's correction cites the picture its finding was confirmed on", async () => {
+  reviews.push({
+    reviewed: [
+      {
+        artifactId: "style-sample-1-reference",
+        revisionId: "rev-sample-picture",
+      },
+    ],
+    findings: [{ id: "finding-pic", classification: "confirmed" }],
+  });
+  try {
+    const filled = await fillAction(
+      "service",
+      {
+        service: "image-executor",
+        callId: "fix-picture-baseline",
+        operation: "prepare",
+        intent: "revise",
+        items: [{ targetId: "style-sample-1", feedback: "One owl only." }],
+        sources: ["style-sample-1-spec", "book-style"],
+        registration: { correction: { findingIds: ["finding-pic"] } },
+      },
+      store(),
+    );
+    assert.ok(
+      filled.sources.some((s: any) => s.revisionId === "rev-sample-picture"),
+      JSON.stringify({ sources: filled.sources, reg: filled.registration }),
+    );
+    // A revise item keeps the target, baseline and feedback its work check requires.
+    const item = filled.items[0];
+    assert.ok(
+      (item.targetId || item.targetIds?.length) &&
+        item.baseline === "rev-sample-picture" &&
+        item.feedback,
+      JSON.stringify(item),
+    );
+  } finally {
+    reviews.pop();
+  }
+});
+
 test("a correction review names its findings: the app adds the baseline they were found on", async () => {
   const finding = {
     id: "finding-1",
