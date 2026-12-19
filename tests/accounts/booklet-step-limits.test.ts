@@ -698,6 +698,7 @@ test("booklet step limits", async (t) => {
             pause: null,
             pauseReason: null,
             service: "image-executor",
+            autoContinue: false,
           },
         );
         // paidImage 0: the stopped picture cannot be tried again.
@@ -846,8 +847,54 @@ test("booklet step limits", async (t) => {
             pause: null,
             pauseReason: null,
             service: null,
+            autoContinue: false,
           },
         );
+      },
+    );
+
+    await t.test(
+      "the page continues a Run that ran out of steps itself, until four Runs in a row did",
+      async () => {
+        const db = await fixture();
+        const production = { _id: productionId, subjects: [] };
+        const outcome = (code: string) =>
+          JSON.stringify({ status: "partial", code, reason: "Out of steps." });
+        const make = async (key: string, at: number, code: string) => {
+          const made = await runningJob(db, key, true);
+          await aiJobs(db).updateOne(
+            { _id: made.job._id },
+            {
+              $set: {
+                createdAt: new Date(at),
+                "execution.outputs": { booklet_result: outcome(code) },
+              },
+            },
+          );
+          return (await aiJobs(db).findOne({ _id: made.job._id }))!;
+        };
+        const base = Date.now() - 100_000;
+        const stateOf = (job: AiJob | null) =>
+          bookletPageState(db, uid, production, job, false);
+        // No job, or a running one: nothing to continue.
+        assert.equal((await stateOf(null)).autoContinue, false);
+        const first = await make("auto-1", base, "step_budget");
+        const one = await stateOf(first);
+        assert.equal(one.pause, "general");
+        assert.equal(one.autoContinue, true);
+        const second = await make("auto-2", base + 1000, "step_budget");
+        const third = await make("auto-3", base + 2000, "step_budget");
+        assert.equal((await stateOf(third)).autoContinue, true);
+        // The fourth in a row: the page shows the pause instead.
+        const fourth = await make("auto-4", base + 3000, "step_budget");
+        assert.equal((await stateOf(fourth)).pause, "general");
+        assert.equal((await stateOf(fourth)).autoContinue, false);
+        // A run of other outcomes before it breaks the count.
+        const other = await make("auto-5", base + 4000, "paused");
+        assert.equal((await stateOf(other)).autoContinue, false);
+        const fifth = await make("auto-6", base + 5000, "step_budget");
+        assert.equal((await stateOf(fifth)).autoContinue, true);
+        void second;
       },
     );
 

@@ -12,6 +12,8 @@ import {
 
 /** The longest Manager pause reason the page shows (the contract allows the same). */
 export const pauseReasonMax = 500;
+/** How many Runs in a row may end at the step limit before the page stops continuing itself. */
+export const autoContinueRuns = 4;
 
 /**
  * The book page's progress line and pause message (#64, checkpoint 7). The step
@@ -41,9 +43,16 @@ export async function bookletPageState(
   pause: PauseMessage | null;
   pauseReason: string | null;
   service: string | null;
+  autoContinue: boolean;
 }> {
   if (!latest)
-    return { step: null, pause: null, pauseReason: null, service: null };
+    return {
+      step: null,
+      pause: null,
+      pauseReason: null,
+      service: null,
+      autoContinue: false,
+    };
   const work = db.collection<{
     service: string;
     operation: string;
@@ -72,6 +81,7 @@ export async function bookletPageState(
       pause: null,
       pauseReason: null,
       service,
+      autoContinue: false,
     };
   let stopped: "retryable" | "final" | null = null;
   if (latest.stopReason === "step-limit") {
@@ -132,7 +142,31 @@ export async function bookletPageState(
     typeof outcome.reason === "string"
       ? outcome.reason.trim().slice(0, pauseReasonMax) || null
       : null;
-  return { step: null, service, pauseReason: reason, pause };
+  // A Run that only ran out of steps is carried on without the creator: the page presses
+  // Continue itself, while fewer than `autoContinueRuns` Runs in a row ended that way
+  // (owner decision 2026-12-19). A book that keeps running out shows the pause instead.
+  let autoContinue = false;
+  if (pause === "general" && outcome.code === "step_budget") {
+    const recent = await aiJobs(db)
+      .find(
+        {
+          uid,
+          "run.target.adapter": "booklet",
+          "run.target.version": "2",
+          "run.target.id": production._id,
+        },
+        {
+          sort: { createdAt: -1, _id: -1 },
+          limit: autoContinueRuns,
+          projection: { "execution.outputs.booklet_result": 1 },
+        },
+      )
+      .toArray();
+    autoContinue =
+      recent.length < autoContinueRuns ||
+      recent.some((job) => outcomeOf(job).code !== "step_budget");
+  }
+  return { step: null, service, pauseReason: reason, pause, autoContinue };
 }
 
 /** A Run's `booklet_result` as an object; an unreadable one is empty. */

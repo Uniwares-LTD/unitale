@@ -780,7 +780,18 @@
     "mc3d39be75dae": "This step could not be completed as planned, so we paused it. Your work so far is saved. Nothing new was charged. Press Continue to try again.",
     "m185bba2ce54a": "This step stopped because it was not making progress. Your work so far is saved. Nothing new was charged. Press Continue to try again.",
     "m1148950992ca": "The picture for this step could not be kept. Your work so far is saved. Press Continue to make it again.",
-    "mb55454014a7d": "This step has stopped the same way more than once. Your work so far is saved. Nothing new was charged. You can press Continue again later, or contact us."
+    "mb55454014a7d": "This step has stopped the same way more than once. Your work so far is saved. Nothing new was charged. You can press Continue again later, or contact us.",
+    "maaec4af67fd1": "Finished so far",
+    "m08c35feac5e5": "Story idea ready",
+    "m2a565ed2fc47": "Story outline ready",
+    "md2d5f02a197a": "Characters chosen",
+    "mb892268cb316": "Story written",
+    "ma85088d8e036": "Picture style chosen",
+    "mc624ac8053c2": "Sample picture drawn",
+    "ma7e9c301b1c8": "Pages planned",
+    "m3c59e3d301bb": "Picture of {name} drawn",
+    "m58ae18f2a18e": "Cover drawn",
+    "meabc3d386733": "Page {index} drawn"
   },
   "locale": {
     "heading": "Language and region",

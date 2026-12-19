@@ -56,7 +56,7 @@ import type { WorkV2 } from "./documents-v2";
 import { bookletLifecycleV2 } from "./lifecycle-v2";
 import { bookletStageLocked } from "./lifecycle";
 import { enqueueBookletRun } from "./runs";
-import { bookletMedia } from "./media";
+import { bookletMedia, lostPicture } from "./media";
 import {
   confirmedHumanResponse,
   lateReplies,
@@ -84,6 +84,7 @@ import { accessPermitsSession, accountAccess } from "../store/access";
 import { readWallet } from "../store/credits";
 import { readDefaultBookletPackage } from "./settings";
 import { bookletPageState } from "./page-state";
+import { finishedOf } from "../../../project/booklets/page-progress";
 
 // Trusted application settings on the existing `bookletWorkflowPolicies` row.
 // Capacity is immutable per execution profile revision; retry defaults affect
@@ -846,23 +847,29 @@ export function bookletApplication(
       lastResult?: { document?: { id?: unknown }; callId?: unknown };
       journal?: { ref?: unknown }[];
     } | null;
-    if (state?.pending?.action !== "pause") return false;
-    const named =
-      state.lastResult?.document?.id === callId ||
-      state.lastResult?.callId === callId ||
-      (state.journal ?? []).some((entry) => entry?.ref === callId);
-    if (!named) return false;
     const newest = await db
-      .collection<{ callId: string }>("bookletWork")
+      .collection<{ callId: string; failureReason?: string }>("bookletWork")
       .findOne(
         {
           ownerId: actor.uid,
           productionId: p._id,
           service: { $ne: "manager" },
         },
-        { sort: { updatedAt: -1 }, projection: { callId: 1 } },
+        {
+          sort: { updatedAt: -1 },
+          projection: { callId: 1, failureReason: 1 },
+        },
       );
-    return newest?.callId === callId;
+    if (newest?.callId !== callId) return false;
+    // A drawn picture lost before it was stored: the app paused for it, whatever the
+    // Manager's checkpoint says.
+    if (newest.failureReason === lostPicture.reason) return true;
+    if (state?.pending?.action !== "pause") return false;
+    const named =
+      state.lastResult?.document?.id === callId ||
+      state.lastResult?.callId === callId ||
+      (state.journal ?? []).some((entry) => entry?.ref === callId);
+    return named;
   }
 
   /** Advisory eligibility for the UI. Commands remain authoritative. */
@@ -2325,6 +2332,7 @@ export function bookletApplication(
         working,
         activity,
         ...progress,
+        finished: finishedOf(p.subjects),
         canvas: {
           width: p.creativeConfigSnapshot.canvas.width,
           height: p.creativeConfigSnapshot.canvas.height,

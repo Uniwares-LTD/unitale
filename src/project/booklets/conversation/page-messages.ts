@@ -5,6 +5,8 @@ import { useTranslations } from "next-intl";
 import {
   LONG_WAIT_MS,
   type BookletStep,
+  type DoneLine,
+  type FinishedArtifact,
   type PauseMessage,
   type StepLine,
 } from "../page-progress";
@@ -31,6 +33,25 @@ export function useStepText() {
   };
   return (step: BookletStep | null) =>
     step?.line ? lines[step.line](step) : null;
+}
+
+/** The line for a finished artifact (owner decision 2026-12-19). */
+export function useDoneText() {
+  const t = useTranslations("ui");
+  const lines: Record<DoneLine, (done: FinishedArtifact) => string> = {
+    concept: () => t("m08c35feac5e5"),
+    outline: () => t("m2a565ed2fc47"),
+    characters: () => t("md2d5f02a197a"),
+    manuscript: () => t("mb892268cb316"),
+    style: () => t("ma85088d8e036"),
+    sample: () => t("mc624ac8053c2"),
+    layout: () => t("ma7e9c301b1c8"),
+    character: (done) =>
+      t("m3c59e3d301bb", { name: `\u2068${done.label ?? ""}\u2069` }),
+    cover: () => t("m58ae18f2a18e"),
+    page: (done) => t("meabc3d386733", { index: done.index ?? 1 }),
+  };
+  return (done: FinishedArtifact) => lines[done.line](done);
 }
 
 /** The drafted pause and failure messages (S8): what stopped, that work is saved,

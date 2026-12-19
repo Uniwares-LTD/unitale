@@ -1727,6 +1727,67 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
+      "a Run's first exchange takes up the result the Run before it left, and only once the result is recorded",
+      async () => {
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", service: "manuscript" });
+        // The call ceiling counts every row: leave the rows as they were found.
+        const known = (
+          await db
+            .collection("bookletWork")
+            .find({ productionId: "production" }, { projection: { _id: 1 } })
+            .toArray()
+        ).map((row) => row._id);
+        // No result yet: the first exchange reports no childResult outcome.
+        const waiting = await exchange({
+          fence: await fenceNow(),
+          decision: { reason: "Write.", actions: [write("call-left", true)] },
+        });
+        assert.equal(waiting.next, "child:manuscript", brief(waiting));
+        const early = await exchange({});
+        // The first exchange of another Run is a new receipt, not a resend of this one.
+        await db
+          .collection("bookletRepositoryWrites")
+          .deleteMany({ productionId: "production" });
+        assert.ok(
+          !(early.outcomes ?? []).some((o: any) => o.action === "childResult"),
+          brief(early),
+        );
+        assert.equal(
+          (await production()).checkpoint.pending.callId,
+          "call-left",
+        );
+        // The result is recorded; the Run ended before its exchange. The next Run's empty
+        // first exchange stores it, saves the revision and chains the review.
+        await observe(
+          "child-manuscript",
+          "left-execution",
+          story(waiting.request, "A left story"),
+        );
+        const before = (await production()).subjects[0].artifacts[0]
+          .currentRevisionId;
+        const first = await exchange({});
+        assert.equal(first.next, "child:quality-reviewer", brief(first));
+        assert.deepEqual(
+          first.outcomes.map((o: any) => o.action + ":" + o.status),
+          [
+            "childResult:ok",
+            "chain:save_revision:ok",
+            "chain:quality-reviewer:ok",
+          ],
+          brief(first),
+        );
+        assert.notEqual(
+          (await production()).subjects[0].artifacts[0].currentRevisionId,
+          before,
+        );
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", _id: { $nin: known } });
+      },
+    );
+    await t.test(
       "a failed or inconclusive review replies decide with the review, and a repeat review carries the attempt",
       async () => {
         await db
@@ -4337,6 +4398,14 @@ test("booklet exchange", async (t) => {
           .collection("bookletWork")
           .deleteMany({ productionId: "production", service: "manuscript" });
         const locks = (await production()).stageLocks;
+        // The review the next Run's first exchange dispatches counts against the call bound of
+        // the tests after this one: leave the rows as they were found.
+        const known = (
+          await db
+            .collection("bookletWork")
+            .find({ productionId: "production" }, { projection: { _id: 1 } })
+            .toArray()
+        ).map((row) => row._id);
         await db
           .collection("bookletProductions")
           .updateOne(
@@ -4431,32 +4500,18 @@ test("booklet exchange", async (t) => {
             assert.notEqual(result.isError, true, JSON.stringify(result));
             return result.structuredContent;
           };
+          // The empty first exchange takes up the recorded result: it saves the story and
+          // dispatches its review, as the result's own exchange would have.
           const first = await resume({});
-          assert.equal(first.next, "decide", brief(first));
-          const work = JSON.parse(first.context).work.find(
-            (row: any) => row.callId === "call-chained",
-          );
+          assert.equal(first.next, "child:quality-reviewer", brief(first));
           assert.deepEqual(
-            [work.status, work.resultAvailable],
-            ["succeeded", true],
-          );
-          const saved = await resume({
-            fence: first.fence,
-            decision: {
-              reason: "Save the story.",
-              actions: [
-                {
-                  action: "save_revision",
-                  artifactId: "story",
-                  content: { callId: "call-chained" },
-                },
-              ],
-            },
-          });
-          assert.deepEqual(
-            saved.outcomes.map((o: any) => o.action + ":" + o.status),
-            ["save_revision:ok"],
-            brief(saved),
+            first.outcomes.map((o: any) => o.action + ":" + o.status),
+            [
+              "childResult:ok",
+              "chain:save_revision:ok",
+              "chain:quality-reviewer:ok",
+            ],
+            brief(first),
           );
           assert.notEqual(
             (await production()).subjects[0].artifacts[0].currentRevisionId,
@@ -4472,6 +4527,9 @@ test("booklet exchange", async (t) => {
           await db
             .collection("aiJobs")
             .deleteOne({ _id: "run-chained" as never });
+          await db
+            .collection("bookletWork")
+            .deleteMany({ productionId: "production", _id: { $nin: known } });
           await db
             .collection("bookletProductions")
             .updateOne(

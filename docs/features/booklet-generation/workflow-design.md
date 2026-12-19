@@ -298,17 +298,17 @@ explicitly marked; technical proposals do not imply user approval or live feasib
 
 ### Resolved package preferences
 
-| Choice                           | Recommendation                                                                                                                                     | Status   |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| Creative artifact detail         | Use balanced structured artifacts: preserve useful narrative facts, style, specifications, composition and exact lettering without over-specifying | Accepted |
-| Paid work per focused invocation | Manager owns call grouping and parallelism; initial Manager may choose one call at a time for simplicity; no architectural single-call restriction | Accepted |
-| Minimum UI placement             | Use the existing Run UI; add only the integration needed for booklet interactions, without separate booklet pages                                  | Accepted |
-| Human checkpoints                | Identify common checkpoints, keep all creative reviews optional, and let Manager choose from context with fewer interruptions preferred            | Accepted |
-| Initial models                   | Use published reference models through interchangeable model/workflow bindings; keep service contracts model-independent                           | Accepted |
-| Paid-call safeguards             | Trust Manager controls; app records usage, identifies overages and can block progress at a configured ceiling; no executor-level replay guarantee  | Accepted |
-| Ceiling scope                    | Per paid production/version; continuation and corrections share it, while a new paid production has its own ceiling                                | Accepted |
-| Unknown calls                    | Never blindly replay the uncertain item; Manager may continue independent work                                                                     | Accepted |
-| Cost basis                       | Use reported cost when available, otherwise a clearly labelled estimate with versioned pricing; replace estimates without double counting          | Accepted |
+| Choice                           | Recommendation                                                                                                                                                                                                   | Status   |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| Creative artifact detail         | Use balanced structured artifacts: preserve useful narrative facts, style, specifications, composition and exact lettering without over-specifying                                                               | Accepted |
+| Paid work per focused invocation | Manager owns call grouping and parallelism; initial Manager may choose one call at a time for simplicity; no architectural single-call restriction                                                               | Accepted |
+| Minimum UI placement             | Use the existing Run UI; add only the integration needed for booklet interactions, without separate booklet pages                                                                                                | Accepted |
+| Human checkpoints                | Manager policy. Three default checkpoints since 2026-12-19 (story, style, characters), each skippable by the creator ("finish without more questions"); see [R05](prd.md#r05--orchestration-and-human-decisions) | Accepted |
+| Initial models                   | Use published reference models through interchangeable model/workflow bindings; keep service contracts model-independent                                                                                         | Accepted |
+| Paid-call safeguards             | Trust Manager controls; app records usage, identifies overages and can block progress at a configured ceiling; no executor-level replay guarantee                                                                | Accepted |
+| Ceiling scope                    | Per paid production/version; continuation and corrections share it, while a new paid production has its own ceiling                                                                                              | Accepted |
+| Unknown calls                    | Never blindly replay the uncertain item; Manager may continue independent work                                                                                                                                   | Accepted |
+| Cost basis                       | Use reported cost when available, otherwise a clearly labelled estimate with versioned pricing; replace estimates without double counting                                                                        | Accepted |
 
 Artifact-detail examples illustrating the accepted direction (not final field names):
 
