@@ -29,8 +29,10 @@ An exhausted confirmed retriable failure can now carry optional
 grants one extra attempt through an application service; Manager cannot grant it.
 Existing repository receipts deduplicate the click, and an audit event records it.
 Registration consumes the grant atomically and increments the existing retry ordinal;
-automatic and correction allowances are not reset. Unknown/non-retriable outcomes and
-missing request bodies remain ineligible. Work DTOs expose the timestamp/consuming call
+automatic and correction allowances are not reset. Observers store an exhausted failure
+with `retryable: false`, since no automatic attempt is left; the grant sets it back to
+`true` for its one attempt. Unknown outcomes, the Manager's own failures, step-limit
+stops and missing request bodies remain ineligible. Work DTOs expose the timestamp/consuming call
 without the authorization key. The JSON example notes this optional field and the
 complete Mermaid includes it; the regenerated core Mermaid's abbreviated fields are unchanged.
 

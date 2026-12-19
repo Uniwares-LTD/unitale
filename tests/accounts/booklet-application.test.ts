@@ -717,14 +717,42 @@ test("booklet application facade", async (t) => {
           { running: true, continue: false, revisions: [] },
         );
         assert.equal(actions.retry, null);
-        // A confirmed retriable failure after its automatic allowance is offered.
+        // A confirmed failure after its automatic allowance is offered. Observers
+        // store it as not retryable, since no automatic attempt is left.
+        await db.collection("bookletWork").insertMany([
+          {
+            ownerId: owner.uid,
+            productionId: id,
+            callId: "stopped-call",
+            actionKey: "a2",
+            status: "failed",
+            retryable: false,
+            category: "paidLlm",
+            retryOrdinal: 1,
+            stop: { reason: "step-limit" },
+            updatedAt: new Date(Date.now() + 1000),
+          },
+          {
+            ownerId: owner.uid,
+            productionId: id,
+            callId: "manager-call",
+            actionKey: "a3",
+            service: "manager",
+            status: "failed",
+            retryable: false,
+            category: "paidLlm",
+            retryOrdinal: 1,
+            updatedAt: new Date(Date.now() + 1000),
+          },
+        ]);
+        assert.equal((await app.view(id)).actions.retry, null);
         await db.collection("bookletWork").insertOne({
           ownerId: owner.uid,
           productionId: id,
           callId: "failed-call",
           actionKey: "a1",
           status: "failed",
-          retryable: true,
+          retryable: false,
           category: "paidLlm",
           retryOrdinal: 1,
           updatedAt: new Date(),

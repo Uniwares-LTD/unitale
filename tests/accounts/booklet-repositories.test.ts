@@ -3121,11 +3121,13 @@ test("booklet repositories preserve embedded identities and transactional bounda
           }),
           /latest confirmed/,
         );
+        // The observers store an exhausted failure as not retryable (real journey 2):
+        // the creator's grant must still be available for it.
         await repo.recordWorkOutcome("production-v2", {
           ...(await mutation()),
           callId: "initial",
           status: "failed",
-          retryable: true,
+          retryable: false,
           evidenceIds: ["trusted-outcome"],
         });
         await assert.rejects(

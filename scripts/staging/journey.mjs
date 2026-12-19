@@ -165,10 +165,17 @@ try {
     productionId = idea.slice(7);
     await open(page, ORIGIN + "/books/" + productionId);
     const cont = page.getByRole("button", { name: "Continue", exact: true });
-    await cont.waitFor({ timeout: 30000 });
+    // After the automatic allowance is used the page offers "Retry failed step";
+    // the creator presses that instead of Continue.
+    const retry = page.getByRole("button", {
+      name: "Retry failed step",
+      exact: true,
+    });
+    await cont.or(retry).first().waitFor({ timeout: 30000 });
     await shot(page, "before-continue");
-    await cont.click();
-    log({ event: "continued", productionId });
+    const retrying = await retry.isVisible();
+    await (retrying ? retry : cont).click();
+    log({ event: retrying ? "retried" : "continued", productionId });
   } else {
     await open(page, ORIGIN + "/books/new");
     await page.getByLabel("Your story idea").fill(idea);
