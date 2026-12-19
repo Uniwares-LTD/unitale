@@ -394,3 +394,46 @@ test("a failed read after a change falls back to the 2 s poll", () => {
     fallbackUntil: 5_000 + FALLBACK_MS,
   });
 });
+
+test("finished artifacts list one line each, in the order a book is made, accepted only", async () => {
+  const { finishedOf } = await import("../src/project/booklets/page-progress");
+  const art = (kind: string, accepted: boolean) => ({
+    kind,
+    acceptedRevisionId: accepted ? "rev" : null,
+  });
+  const subject = (
+    id: string,
+    kind: string,
+    pageRole: string | null,
+    artifacts: ReturnType<typeof art>[],
+  ) => ({ id, kind, label: id, pageRole, artifacts });
+  assert.deepEqual(
+    finishedOf([
+      subject("page-2", "page", "story", [art("page-image", true)]),
+      subject("page-1", "page", "story", [art("page-image", false)]),
+      subject("cover", "page", "cover", [art("page-image", true)]),
+      subject("Leo", "character", null, [
+        art("description", true),
+        art("reference", true),
+      ]),
+      subject("Rex", "character", null, [art("reference", false)]),
+      subject("sample", "style-sample", null, [art("reference", true)]),
+      subject("book", "book", null, [
+        art("book-layout", true),
+        art("manuscript", true),
+        art("outline", false),
+        art("concept", true),
+      ]),
+    ]),
+    [
+      { line: "concept", label: null, index: null },
+      { line: "manuscript", label: null, index: null },
+      { line: "sample", label: null, index: null },
+      { line: "layout", label: null, index: null },
+      { line: "character", label: "Leo", index: null },
+      { line: "cover", label: null, index: null },
+      { line: "page", label: null, index: 1 },
+    ],
+  );
+  assert.deepEqual(finishedOf([]), []);
+});

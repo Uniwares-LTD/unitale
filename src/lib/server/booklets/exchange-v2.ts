@@ -24,7 +24,7 @@ import {
   type FillStore,
 } from "./fills-v2";
 import { readBookletDocumentV2 } from "./read-v2";
-import { bookletMedia, pictureRefusals } from "./media";
+import { bookletMedia, lostPicture, pictureRefusals } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
@@ -122,6 +122,8 @@ export type ExchangeRequest = z.infer<typeof exchangeRequest> & {
   unreadable?: string;
   /** The open question a Run's first exchange takes an answer to; not part of the request's hash. */
   inferredAnswer?: string;
+  /** The result a Run's first exchange took up from the Run before; not part of the request's hash. */
+  takenUp?: boolean;
 };
 const decisionActions = exchangeRequest.shape.decision.unwrap().shape.actions;
 
@@ -629,6 +631,40 @@ export function bookletExchangeToolV2(deps: {
     let retentionFailure: string | null = null;
     /** The originals stored in this exchange, attached to its reply without a read-back. */
     const retained: NonNullable<Scope["retained"]> = new Map();
+    // A Run's first exchange takes up the result the Run before it left: its loop ended
+    // (the step limit, a stop) after a specialist answered and before the exchange that
+    // stores the answer. Without this a finished picture waited for the Manager to ask,
+    // and its download link expired meanwhile (2026-12-19: a paid page picture was lost).
+    if (
+      request.fence === undefined &&
+      !request.humanResponse &&
+      !request.childResult &&
+      !request.decision &&
+      !request.unreadable
+    ) {
+      const left = (await readProduction())?.checkpoint?.pending;
+      if (
+        isObj(left) &&
+        typeof left.callId === "string" &&
+        (guardServices as readonly string[]).includes(String(left.action))
+      ) {
+        const row = await db.collection<WorkV2>("bookletWork").findOne(
+          {
+            ownerId: actor.uid,
+            productionId,
+            callId: left.callId,
+            status: { $in: ["succeeded", "partial", "failed"] },
+            resultPayload: { $exists: true },
+          },
+          // The result itself is read by the chain; only its identity is checked here.
+          { projection: { requestHash: 1 } },
+        );
+        if (row && row.requestHash === left.requestHash) {
+          request.childResult = { callId: left.callId };
+          request.takenUp = true;
+        }
+      }
+    }
     if (request.childResult) {
       const started = await readProduction();
       if (!started) throw bookletConflict("Pause: the booklet is unavailable.");
@@ -956,7 +992,14 @@ export function bookletExchangeToolV2(deps: {
         authorized._id,
         request.fence ?? "first",
       ]);
-      const inputHash = fingerprint(omit(request, ["inferredAnswer"]));
+      // A first exchange resent after the left result arrived is the same request.
+      const inputHash = fingerprint(
+        omit(request, [
+          "inferredAnswer",
+          "takenUp",
+          ...(request.takenUp ? (["childResult"] as const) : []),
+        ]),
+      );
       const prior = await receipts.findOne({ _id: key });
       const done = (result: Stored) => {
         // closeExchange writes the production its saves staged; none is left unwritten.
@@ -1101,6 +1144,17 @@ export function bookletExchangeToolV2(deps: {
             saved,
           );
           outcomes.push({ action: "childResult", status: "ok", result: saved });
+          // The picture was drawn but lost before it was stored (its link expired), and
+          // its work is now failed: pause with the cause, so Continue grants the redraw.
+          if (row.status === "failed" && sizing.retentionFailure)
+            reply = {
+              next: "pause",
+              reason:
+                "A finished picture could not be kept: " +
+                sizing.retentionFailure +
+                " Continue the booklet to draw it once more.",
+              code: "retention_failed",
+            };
           // A review's result is always recorded: the exchange has no record_assessment action.
           if (
             available &&
@@ -2609,7 +2663,9 @@ export function bookletExchangeToolV2(deps: {
         if (
           error instanceof AppError &&
           error.code === "BOOKLET_CONFLICT" &&
-          pictureRefusals.some((opening) => error.message.startsWith(opening))
+          [...pictureRefusals, lostPicture.opening].some((opening) =>
+            error.message.startsWith(opening),
+          )
         )
           failure = refusalReason(error, {});
       });

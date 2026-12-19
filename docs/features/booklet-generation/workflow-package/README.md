@@ -199,6 +199,9 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   prompt and the package alone. Don't add a start-form field, an app-side marker or an
   app check that names a question due. A new brief stores its audience as `Not stated`,
   a plain value; the prompt asks when the brief says so and the idea names no audience.
+  The three default creator checkpoints (story, style, characters; owner decision
+  2026-12-19) and their "finish without more questions" option are prompt text too: the
+  app requires no approval and stores no "skip checkpoints" flag.
 - **The model is never the source of a value the system already knows** (D3 to D5, D13).
   Cite by `artifactId`; the app fills revision IDs, hashes, item IDs, registration targets,
   review windows and a Generate's preparation from its `callId` before its checks. Don't

@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { bookStages, pauseMessages, stepLines } from "./page-progress";
+import {
+  bookStages,
+  doneLines,
+  pauseMessages,
+  stepLines,
+} from "./page-progress";
 import { bookletIdSchema, briefSchema } from "./contracts";
 import { bookletReplySchema, bookletTurnSchema } from "./turn-contract";
 
@@ -368,6 +373,18 @@ export const bookletConversationSchema = z.object({
   // The Manager's own words when it paused on purpose: model text, shown as data.
   // The server caps it at the same length (pauseReasonMax in page-state.ts).
   pauseReason: z.string().max(500).nullable().default(null),
+  // The Run only ran out of steps: the page continues it without the creator.
+  autoContinue: z.boolean().default(false),
+  // The finished artifacts the creator would recognise, one chat line each.
+  finished: z
+    .array(
+      z.object({
+        line: z.enum(doneLines),
+        label: z.string().max(160).nullable(),
+        index: z.number().int().positive().nullable(),
+      }),
+    )
+    .default([]),
   // The book's picture size, so a picture's place is kept before it loads (row 8).
   canvas: z
     .object({ width: positive, height: positive })

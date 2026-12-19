@@ -27,6 +27,81 @@ type Subject = {
   kind: string;
   artifacts: { id: string; kind: string }[];
 };
+
+/** A drafted line for an artifact the book has finished (owner decision 2026-12-19). */
+export const doneLines = [
+  "concept",
+  "outline",
+  "characters",
+  "manuscript",
+  "style",
+  "sample",
+  "layout",
+  "character",
+  "cover",
+  "page",
+] as const;
+export type DoneLine = (typeof doneLines)[number];
+export type FinishedArtifact = {
+  line: DoneLine;
+  // A character's or place's own name: the creator's or the model's text, shown as data.
+  label: string | null;
+  // A story page's place among the story pages.
+  index: number | null;
+};
+const bookDone: [string, DoneLine][] = [
+  ["concept", "concept"],
+  ["outline", "outline"],
+  ["roster", "characters"],
+  ["manuscript", "manuscript"],
+  ["style", "style"],
+  ["book-layout", "layout"],
+];
+
+/**
+ * The artifacts the creator would recognise that are finished (accepted), in the order
+ * a book is made: one chat line each. Specifications and descriptions stay unlisted.
+ */
+export function finishedOf(
+  subjects: readonly {
+    id: string;
+    kind: string;
+    label: string;
+    pageRole: string | null;
+    artifacts: { kind: string; acceptedRevisionId: string | null }[];
+  }[],
+): FinishedArtifact[] {
+  const accepted = (subject: (typeof subjects)[number], kind: string) =>
+    subject.artifacts.some((a) => a.kind === kind && a.acceptedRevisionId);
+  const done: FinishedArtifact[] = [];
+  const line = (
+    line: DoneLine,
+    label: string | null = null,
+    index: number | null = null,
+  ) => done.push({ line, label, index });
+  const book = subjects.filter((s) => s.kind === "book");
+  for (const [kind, name] of bookDone.slice(0, 5))
+    if (book.some((s) => accepted(s, kind))) line(name);
+  if (
+    subjects.some((s) => s.kind === "style-sample" && accepted(s, "reference"))
+  )
+    line("sample");
+  if (book.some((s) => accepted(s, "book-layout"))) line("layout");
+  for (const s of subjects)
+    if (
+      (s.kind === "character" || s.kind === "location") &&
+      accepted(s, "reference")
+    )
+      line("character", s.label);
+  const pages = subjects.filter((s) => s.kind === "page");
+  for (const s of pages)
+    if (s.pageRole === "cover" && accepted(s, "page-image")) line("cover");
+  const story = pages.filter((s) => s.pageRole !== "cover");
+  story.forEach((s, at) => {
+    if (accepted(s, "page-image")) line("page", null, at + 1);
+  });
+  return done;
+}
 /** Picture subjects, grouped by the stage whose pictures they are. */
 const pictureGroups: Record<string, string[]> = {
   "style-sample": ["style-sample"],

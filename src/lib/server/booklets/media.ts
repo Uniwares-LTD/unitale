@@ -33,6 +33,11 @@ const readCaches = new WeakMap<
 >();
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 /** The openings of the store's refusals of a picture itself (frames, size or format). */
+/** A drawn picture whose provider link expired before it was stored: its work is failed. */
+export const lostPicture = {
+  opening: "Pause: the picture was drawn but its download link expired",
+  reason: "The picture's download link expired before the picture was stored.",
+} as const;
 export const pictureRefusals = [
   "Use a complete single-frame",
   "Keep the exact prepared",

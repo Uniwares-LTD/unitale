@@ -24,7 +24,7 @@ import {
 import { id, subjectInputSchema } from "./documents";
 import { readBookletDocumentV2 } from "./read-v2";
 import { bookletTransfers, transferSchema } from "./mcp-transfers";
-import { bookletMedia } from "./media";
+import { bookletMedia, lostPicture } from "./media";
 import { downloadProviderImage } from "../runs/provider-images";
 import { parseDifyConfig } from "../../config/dify";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
@@ -1688,7 +1688,40 @@ export function createBookletMcpToolsV2(
             file,
             config.baseUrl,
             8 * 1024 * 1024,
-          );
+          ).catch(async (error) => {
+            if (
+              !(error instanceof AppError) ||
+              error.code !== "PROVIDER_IMAGE_EXPIRED"
+            )
+              throw error;
+            // The provider no longer serves the picture and nothing was stored: the work
+            // made nothing the book can use, so it is recorded as failed. That lets the
+            // creator's Continue grant its one more attempt (2026-12-19: a Run ended
+            // between a page picture and its storage, and the link expired).
+            await s.db.collection("bookletWork").updateOne(
+              {
+                ownerId: s.actor.uid,
+                productionId: s.production._id,
+                callId: work.callId,
+                status: { $in: ["succeeded", "partial"] },
+              } as never,
+              {
+                $set: {
+                  status: "failed",
+                  // As a failed outcome is recorded: retryable while the allowance lasts.
+                  retryable:
+                    work.retryOrdinal <
+                    (s.production.retryPolicy[work.category] ?? 0),
+                  failureReason: lostPicture.reason,
+                  updatedAt: new Date(),
+                },
+              },
+            );
+            throw bookletConflict(
+              lostPicture.opening +
+                " before it was stored, so it is recorded as failed. The creator's Continue allows drawing it once more.",
+            );
+          });
         }
         s.signal.throwIfAborted();
         const asset = await media.retainOriginal(
