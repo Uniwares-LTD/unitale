@@ -77,7 +77,7 @@ export const bookletReferencesV2Schema = z
   .max(16)
   .refine(
     (refs) => refs.reduce((sum, ref) => sum + ref.bytes, 0) <= 8 * 1024 * 1024,
-    "Original transfer exceeds 8 MiB; repartition without resizing.",
+    "Original transfer exceeds 8 MiB: send fewer pictures per call, such as fewer pages per whole-book window, without resizing.",
   );
 const childRequest = z.strictObject({
   contractVersion: z.literal(2),
@@ -792,6 +792,7 @@ async function completeRequest(
           : ref;
       }),
     );
+  if (!complete) trimReviewContext(child);
   let targets = raw.targets;
   if (
     targets === undefined &&
@@ -814,6 +815,58 @@ async function completeRequest(
     childRequest: child,
     ...(targets === undefined ? {} : { targets }),
   };
+}
+
+/**
+ * A review's pictures beside its targets (cited references, a whole-book window's
+ * character and location pictures) are context: trailing ones that no item positions or
+ * pairs with are left out while the originals exceed the 8 MiB transfer (P7 real
+ * journey 3: four pages and their references passed it, and the Manager could not
+ * repartition). Targets and paired references are never dropped.
+ */
+export function trimReviewContext(child: Record<string, unknown>) {
+  const record = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === "object" && !Array.isArray(value);
+  if (
+    child.service !== "quality-reviewer" ||
+    !Array.isArray(child.references) ||
+    !Array.isArray(child.items)
+  )
+    return;
+  const refs = child.references as unknown[];
+  const inputs = child.items
+    .map((item: unknown) => (record(item) ? item.input : undefined))
+    .filter(record);
+  const positioned = new Set(
+    inputs.flatMap((input) =>
+      Array.isArray(input.referencePositions) ? input.referencePositions : [],
+    ),
+  );
+  const paired = new Set(
+    inputs.flatMap((input) =>
+      Array.isArray(input.continuityPairs)
+        ? input.continuityPairs.map((pair: unknown) =>
+            record(pair) ? pair.referenceAssetId : undefined,
+          )
+        : [],
+    ),
+  );
+  const size = () =>
+    refs.reduce<number>(
+      (sum, ref) =>
+        sum + (record(ref) && typeof ref.bytes === "number" ? ref.bytes : 0),
+      0,
+    );
+  while (refs.length && size() > 8 * 1024 * 1024) {
+    const last = refs[refs.length - 1];
+    if (
+      positioned.has(refs.length - 1) ||
+      !record(last) ||
+      paired.has(last.assetId)
+    )
+      break;
+    refs.pop();
+  }
 }
 
 /** Source contents `completeSources` read from stored revisions; only these are
