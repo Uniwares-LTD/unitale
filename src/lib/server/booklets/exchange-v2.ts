@@ -664,6 +664,77 @@ export function bookletExchangeToolV2(deps: {
           request.takenUp = true;
         }
       }
+      // The newest work is a picture that was drawn and never stored (the Run before ended
+      // or paused first): store it now, while its link may still work. A link that has
+      // expired records the work as failed and pauses, so Continue grants the redraw.
+      if (!request.childResult) {
+        const production = await readProduction();
+        const newest = production
+          ? await db.collection<WorkV2>("bookletWork").findOne(
+              {
+                ownerId: actor.uid,
+                productionId,
+                service: { $ne: "manager" },
+              },
+              {
+                sort: { updatedAt: -1 },
+                projection: {
+                  callId: 1,
+                  service: 1,
+                  operation: 1,
+                  status: 1,
+                  resultPayload: 1,
+                },
+              },
+            )
+          : null;
+        const output =
+          newest?.service === "image-executor" &&
+          newest.operation === "generate" &&
+          ["succeeded", "partial"].includes(newest.status)
+            ? z
+                .object({
+                  items: z
+                    .array(
+                      z.object({
+                        outputs: z.array(z.object({ outputKey: id })).min(1),
+                      }),
+                    )
+                    .length(1),
+                })
+                .safeParse(newest.resultPayload)
+            : null;
+        if (production && newest && output?.success) {
+          const outputKey = output.data.items[0].outputs[0].outputKey;
+          const lost = await effects
+            .retain_original(
+              {
+                callId: newest.callId,
+                outputKey,
+                fence: production.fenceCounter,
+              },
+              { ...outside(production as Obj), retainOnly: true, retained },
+            )
+            .then(
+              () => null,
+              (error) =>
+                error instanceof AppError &&
+                error.message.startsWith(lostPicture.opening)
+                  ? error
+                  : null,
+            );
+          if (lost)
+            return {
+              reply: pauseReply(
+                "A finished picture could not be kept: its download link expired before it was stored. Continue the booklet to draw it once more.",
+                "retention_failed",
+                null,
+                null,
+              ),
+              images: [],
+            };
+        }
+      }
     }
     if (request.childResult) {
       const started = await readProduction();
