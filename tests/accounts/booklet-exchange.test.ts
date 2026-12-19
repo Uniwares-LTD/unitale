@@ -3118,6 +3118,7 @@ test("booklet exchange", async (t) => {
             name = "checked",
             cited: any[] = [],
             correction: any = null,
+            feedback: string | null = null,
           ) => {
             const specification = name === "checked" ? spec : mixedSpec;
             const reply = await exchange({
@@ -3133,11 +3134,12 @@ test("booklet exchange", async (t) => {
                     callId,
                     service: "image-executor",
                     operation: "prepare",
-                    intent: "create",
+                    intent: feedback ? "revise" : "create",
                     items: [
                       {
                         itemId: "prepare-item",
                         targetId: name + "-sample",
+                        ...(feedback ? { feedback } : {}),
                         input: {
                           imageKind: "style-sample",
                           specification: specification.content,
@@ -3575,11 +3577,13 @@ test("booklet exchange", async (t) => {
             "mixed-2",
             "medium",
             "mixed",
-            [mixedRevision],
+            // The app cites the version the finding was confirmed on (real journey 3).
+            [],
             {
               family: "image",
               findingIds: ["finding-1"],
             },
+            "Remove the signature.",
           );
           const redrawn = (await db.collection("bookletWork").findOne({
             callId: fingerprint(["exchange-generate", "mixed-2"]),

@@ -1677,6 +1677,18 @@ export function bookletExchangeToolV2(deps: {
           .safeParse(prepare.requestPayload);
         if (!result.success || !asked.success) return;
         const request = asked.data as Obj;
+        // A revise keeps its item's target, baseline and feedback: the Generate is the same
+        // revision, and its work check requires them (P7 real journey 3).
+        const first: Obj = request.items?.[0] ?? {};
+        // Only a revise: a create Generate keeps the request identity it always had.
+        const kept = Object.fromEntries(
+          (request.intent === "revise"
+            ? ["targetId", "targetIds", "baseline", "feedback"]
+            : []
+          )
+            .filter((key) => first[key] !== undefined)
+            .map((key) => [key, first[key]]),
+        );
         const child = {
           ...request,
           invocationId: fingerprint([
@@ -1687,7 +1699,8 @@ export function bookletExchangeToolV2(deps: {
           operation: "generate",
           items: [
             {
-              itemId: request.items?.[0]?.itemId ?? "item-1",
+              itemId: first.itemId ?? "item-1",
+              ...kept,
               input: { prepared: result.data.items[0].prepared },
             },
           ],
