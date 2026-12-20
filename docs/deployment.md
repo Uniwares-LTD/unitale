@@ -469,9 +469,11 @@ review today. Restricted runtime-secret restoration remains **implementation req
 The guided helper below automates a subset of initialization; it does not install hosts.
 
 Backup and restore read the root-private `/etc/unitale/staging/recovery.json`. On staging
-its files and tools were installed on 2026-12-20; no backup has been taken yet, no restore
-was rehearsed (owner decision), and the controller bundle with Infrastructure #21 is not
-verified as installed. The file names the restic repository (the staging bucket
+its files and tools were installed on 2026-12-20. The first backup was taken on 2026-12-20
+through report/prepare/apply (plan `4b46fa4c…`, Infrastructure run 50650665014, restic
+snapshot `e70994f1…`, verified), after Infrastructure #25 pointed the approval executor at a
+client that lists Unitale. No restore was rehearsed (owner decision), and the newest
+installed controller bundle predates Infrastructure #21. The file names the restic repository (the staging bucket
 under `backups/unitale-staging`), the password file `/etc/unitale/staging/restic-password`
 and, by owner decision, the app's own database user and bucket key. The restic password
 encrypts every backup and unlocks nothing else. It has exactly two copies: the host file
