@@ -524,7 +524,10 @@ inside an exchange the app computes a picture's Prepare itself (see Pictures bel
 Image-request review must match an exact retained preparation, including target, source
 tuples and ordered original identities; image generation uses that same retained
 preparation guard. Context separates text (`canDispatch`) and image (`canDispatchImage`)
-call eligibility. All six assessment modes, original retention/publication,
+call eligibility; while pictures cannot be drawn, `usage.imageReason` names why
+(`ai_modes_unavailable` or `production_usage_bound_reached`) and a picture's `usage_gate`
+pause carries it, so the page shows the book-limit message instead of offering a Continue
+that meets the same limit. All six assessment modes, original retention/publication,
 corrective generation and revalidation are locally verified. Whole-book inputs bind
 the selected immutable manifest and actual page-image sources/originals. Registered
 Generate work summaries expose exact preflight facts outside the recent assessment
@@ -778,6 +781,11 @@ media/repository validators may reject tighter pixel, BSON or package limits.
 Each production also has a transactionally reserved cumulative transfer budget:
 64 MiB per allowed image call plus 4 MiB per allowed text call. Failed or abandoned
 reservations remain counted; reuse the original key and chunks after interruption.
+Parts are removed from storage once a call has used them successfully; the identical
+retry (same Run, tool and arguments) returns the saved result, kept small and without bytes.
+Inside a booklet exchange nothing is removed until the exchange has committed: the
+identical retry or the 2 hour expiry removes the parts later. Any other use of that transfer asks you to send the
+parts again, which costs no new budget. Evidence parts follow the same release.
 Active Run capabilities are rejected from transferred bytes, including across chunk
 boundaries. Never send credentials or private context in creative/diagnostic payloads.
 
@@ -809,6 +817,8 @@ Manager packages 0.4.0 and later call it (0.5.0 is the registered one); the othe
 version stays the same. Refresh the Dify catalog when the package that uses it is
 imported.
 
+**Release status (2026-12-20):** staging runs the release of 2026-12-20 (`6bdc551d`, K1 to K8). Described below as "since K9", "since K10" and "since K11", the batched text reviews, page references, several pictures per decision (Manager 0.6.0) and the removal of upload parts after use (G17) are built on the task branch and are not released or published; the released app still draws one picture per decision, reviews each text on its own and keeps upload parts until they expire.
+
 - **Input:** `{runContext, request, decision?, reason?, executionReady?}`. `request` is a
   JSON string of
   `{decision?: {actions, reason}, childResult?: {callId}, humanResponse?: {requestId, response?}, expectedVersion?, fence?}`;
@@ -832,7 +842,9 @@ imported.
   save it already makes; the Manager reads it as the fact that the app started that change.
   A decision has 1 to 8 actions: `save_revision`, `index`, `request_human`,
   `record_acceptance`, `complete`, `service` (register and dispatch together, with
-  `final`), `retain_original`, `reconcile_work`, `wait` and `pause`. Each action takes
+  `final`), `reconcile_work`, `wait` and `pause` (since K11 the app retains every
+  picture itself: `retain_original`, which a 0.5.0 Manager may still send, is refused on
+  its own with what to do, and the decision's other actions run; the tool remains). Each action takes
   the same fields as the tool it replaces, without `fence`. A specialist, question,
   wait or pause must be the last action.
 - **Checks:** the app runs its own checks (`guard-v2.ts`, ported from revision 29's
@@ -917,7 +929,19 @@ imported.
   the review's exchange records the assessment and, on a complete pass, the acceptance.
   A Fake specialist's result exists at dispatch, so the chain continues in the same
   call. A picture's original is stored before the transaction that saves it, so a
-  Fake picture takes two steps in one call, and the reply lists both.
+  Fake picture takes two steps in one call, and the reply lists both. Since K9 the texts
+  or specifications one result saves (for example a cast's descriptions and roster, or a
+  composition's page specifications) are reviewed in one call of up to four versions of
+  the same operation, one item per version with its own target and hash; the sources are
+  each version first, then what they cite, each once, and a request whose contents would
+  exceed 224 KiB gives its last versions back to the queue (the child cap is 256 KiB).
+  A picture is still reviewed alone. The result records each item's assessment and
+  accepts each passing version; any item that is not a complete pass leaves its version,
+  and the queue after the batch, to the Manager with the review in its context. The
+  attempt marker counts, per version, the earlier reviews that named it (by the work's
+  review scope or by its request's items, in one read) and takes the most reviewed
+  version's count; a single version keeps the call identity it had before K9. The batch's
+  versions were saved in the same exchange, so they are read from its memo, not again.
 - **Pictures:** a picture's Prepare is pure code, so `begin_work` dispatch inside an
   exchange computes its result in the app (`prepare-v2`, a port of the image executor's
   `validate` code) and returns `{ status: "succeeded", appResult: true, result }` (never
@@ -932,12 +956,52 @@ imported.
   sources' hashes of that result, as it did for a native Prepare. A `begin_work` dispatch outside an
   exchange, and a Prepare already `dispatching`, still run natively. Under Fake the Generate
   is simulated at dispatch too, so a Fake picture runs no child; only its Generate marks
-  the book fake.
+  the book fake. Since K10 a page's Prepare is drawn beside the reference pictures of the
+  subjects it shows, from the stored records: the references the Manager cited, then the
+  speakers of the page's lettering, then the subjects of the manuscript units its
+  lettering comes from, each once. Each is cited as a source (so the page's image review
+  attaches it beside the page) and its original is added to `references`, which makes the
+  drawing an edit. The references the Manager sent or cited are its own: they are never
+  left out and do not count towards the app's four; the app adds its own only while the
+  total stays at most four. The originals are sized in one read of the owner's ready
+  originals, the same rule the registration reads them by: the app adds a reference only
+  while all of them fit the 8 MiB transfer, and one it leaves out is not cited either. The
+  Manager's own over 8 MiB, or more than 16, are refused, asking for fewer. The
+  registration never trims a request: one whose references do not fit is refused by its
+  schema. One read loads the page's specification, the manuscript, the style, the layout
+  and every reference's current revision; the originals' read is shared by the fill and
+  the registration, so it is one command per Prepare (before K10, one per original).
+  The app does not choose a whole-book review's continuity pairs: that stays the
+  Manager's. Since K11 an image-executor prepare may carry one to four items, one picture of
+  one subject each, in drawing order. The exchange splits them before any fill: the first is
+  prepared and drawn now, the others wait in the checkpoint's `pictures`, bound to the Run:
+  one shared copy of the prepare's other arguments and each waiting item, at most 16 KiB
+  (a larger queue is refused, asking for fewer or shorter pictures). The Manager's context
+  never shows `pictures`. The second is sent as `<callId>.2`, the third as `<callId>.3`,
+  each with its own registration target when the Manager gave one per item. When a picture
+  is accepted, the same exchange starts the next Prepare and Generate. A queued picture
+  the app refuses (at its fill, registration or dispatch) is refused alone: the picture
+  before it, its review and its acceptance stand. A queued picture's start counts in the
+  exchange's time budget, which is carried across the levels of continuing inside one
+  call. A refusal, a failed
+  or discarded picture, a failed retention, a pause, a new decision, the time budget, the
+  last level of continuing inside one call, or a new Run ends the queue. A stop (a
+  cancellation, an account stop or a change) takes no step and leaves the queue to the
+  next Run, which ends it: a result of the earlier Run that it takes up is accepted, and
+  no further queued picture starts. The context then lists as `checkpoint.undrawn` only the pictures
+  whose Generate never ran or was refused; a drawn one (its Generate registered) is the
+  app's to keep, save, review or recover, like any picture. Undrawn targets not sent again
+  stay listed; a prepare removes only the ones it draws, once its step passes the guard (a
+  prepare refused at its fill or guard leaves the list as it was). More than four items, two items for
+  one subject or a subject sent twice is refused before anything runs.
 - **Time budget:** the chain starts a step only when, judged by the longest leg between
   two chain starts so far, the exchange should still answer within 7 s of its start. A
   picture's Generate always starts, because its Prepare is already consumed. Otherwise it replies `decide`
   with a `skipped` outcome naming the targets, and the saved versions wait for the
-  Manager's next turn. The MCP timeout answers Dify but does not stop the app's work, so
+  Manager's next turn. A rerun of an exchange after a refused action measures its legs
+  afresh. While a picture queue is open, a "continue" (a picture whose original is not
+  stored yet) past the budget is not followed in the same call; outside a queue it is
+  followed once, as before K11. The MCP timeout answers Dify but does not stop the app's work, so
   stage 2a's five-page chain (about 4.6 s a page in Fake) ran 30 s after a 10 s timeout.
 - **Result wait:** for `childResult`, the exchange polls the work row every 200 ms,
   starts the provider readback at 300 ms and again at 3.5 s, and stops at 7 s. It then

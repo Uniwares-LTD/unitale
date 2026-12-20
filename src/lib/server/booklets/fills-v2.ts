@@ -59,9 +59,20 @@ export type FillStore = {
   ownerId: string;
   /** A ready original picture of this production by its asset ID. */
   asset(assetId: string): Promise<{ assetId: string; sha256: string } | null>;
+  /**
+   * Bytes of this production's ready originals by asset ID, in one read (K10). Without it
+   * the registration's 8 MiB trim is the only bound.
+   */
+  sizes?(assetIds: string[]): Promise<Map<string, number>>;
 };
+/** K10: the originals a picture is drawn beside travel in one transfer of at most this. */
+export const referenceBytes = 8 * 1024 * 1024;
+/** The image executor takes at most this many reference pictures in one call. */
+export const referenceCount = 16;
 
 export const defaultImageModel = "gpt-image-2.5-sunburst";
+/** K10: reference pictures a page is drawn beside, at most. */
+export const pageReferenceLimit = 4;
 const imageModels = [
   "gpt-image-2",
   "gpt-image-2.5-flare",
@@ -708,7 +719,15 @@ class Filler {
           ),
         );
         ensure(bookArtifact("style"));
-        if (subject.kind === "page") ensure(bookArtifact("book-layout"));
+        if (subject.kind === "page") {
+          ensure(bookArtifact("book-layout"));
+          await this.pageReferences(
+            args,
+            cited,
+            ensure,
+            await this.loadPage(subject, bookArtifact),
+          );
+        }
       }
     }
     if (args.intent === "revise")
@@ -798,6 +817,147 @@ class Filler {
         );
     } else delete item.input.lettering;
     item.input.settings = settings;
+  }
+
+  /**
+   * K10: read, in one command, what a page's preparation reads: its specification, the
+   * manuscript, the style, the layout and every character and location reference's
+   * current revision. The sources read later are then already read.
+   */
+  private async loadPage(
+    page: Obj,
+    bookArtifact: (kind: string) => Obj | undefined,
+  ) {
+    const current = (a: Obj | undefined) =>
+      typeof a?.currentRevisionId === "string"
+        ? (a.currentRevisionId as string)
+        : undefined;
+    const spec = ((page.artifacts ?? []) as Obj[]).find(
+      (a) => a.kind === "page-spec",
+    );
+    const manuscript = bookArtifact("manuscript");
+    const candidates = this.referenceArtifacts();
+    await this.load([
+      current(spec),
+      current(manuscript),
+      current(bookArtifact("style")),
+      current(bookArtifact("book-layout")),
+      ...candidates.map((c) => current(c.artifact)),
+    ]);
+    const content = (a: Obj | undefined) => {
+      const revisionId = current(a);
+      return revisionId ? this.read.get(revisionId)?.content : undefined;
+    };
+    return {
+      spec: content(spec),
+      manuscript: content(manuscript),
+      candidates,
+    };
+  }
+
+  /**
+   * K10: a page is drawn beside the reference pictures of the subjects it shows. They are,
+   * in this order and each once: the references the Manager cited, the speakers of the
+   * page's lettering, and the subjects of the manuscript units its lettering comes from.
+   * The app adds its own only while the total stays at most `pageReferenceLimit`. Each reference is cited as a source, so the picture's
+   * review sees it beside the page, and its original is added to `references`, which makes
+   * the drawing an edit of them. A subject without a stored reference adds nothing.
+   */
+  private async pageReferences(
+    args: Obj,
+    cited: unknown[],
+    ensure: (artifact: Obj | undefined) => void,
+    read: {
+      spec?: Obj;
+      manuscript?: Obj;
+      candidates: { subject: Obj; artifact: Obj }[];
+    },
+  ) {
+    const strings = (value: unknown): string[] =>
+      Array.isArray(value)
+        ? value.filter((v): v is string => typeof v === "string")
+        : [];
+    const objects = (value: unknown): Obj[] =>
+      Array.isArray(value) ? value.filter(isObj) : [];
+    const spans = objects(read.spec?.panels).flatMap((panel) =>
+      objects(panel.lettering),
+    );
+    const textIds = new Set(spans.map((span) => span.textId));
+    const units = objects(read.manuscript?.units).filter((unit) =>
+      objects(unit.texts).some((text) => textIds.has(text.id)),
+    );
+    const named = cited
+      .map((entry) =>
+        typeof entry === "string"
+          ? entry
+          : isObj(entry) && typeof entry.artifactId === "string"
+            ? entry.artifactId
+            : null,
+      )
+      .map((artifactId) =>
+        artifactId === null ? undefined : this.artifacts.get(artifactId),
+      )
+      .filter((found) => found?.artifact.kind === "reference")
+      .map((found) => found!.subject.id as string);
+    const subjects = [
+      ...named,
+      ...strings(spans.map((span) => span.speaker)),
+      ...units.flatMap((unit) => strings(unit.subjects)),
+    ].filter((subjectId, i, all) => all.indexOf(subjectId) === i);
+    const references: Obj[] = Array.isArray(args.references)
+      ? [...args.references]
+      : [];
+    // The Manager's own: the references it sent and those of the artifacts it cited.
+    const candidates: { artifact: Obj; ref: Obj; own: boolean }[] = [];
+    for (const subjectId of subjects) {
+      const found = read.candidates.find((c) => c.subject.id === subjectId);
+      const original = found
+        ? this.read.get(found.artifact.currentRevisionId)?.assets[0]
+        : undefined;
+      if (!found || !original) continue;
+      if (
+        references.some((r) => r.assetId === original.assetId) ||
+        candidates.some((c) => c.ref.assetId === original.assetId)
+      )
+        continue;
+      candidates.push({
+        artifact: found.artifact,
+        ref: { assetId: original.assetId, sha256: original.sha256 },
+        own: named.includes(subjectId),
+      });
+    }
+    // Sized in one read, the app adds a reference only while all of them fit the
+    // transfer; one left out is not cited either. The Manager's own are never left out.
+    const ids = [
+      ...references.map((r) => String(r.assetId)),
+      ...candidates.map((c) => String(c.ref.assetId)),
+    ];
+    const sizes =
+      this.store.sizes && ids.length ? await this.store.sizes(ids) : null;
+    const size = (ref: Obj) => sizes?.get(String(ref.assetId)) ?? 0;
+    let total = references.reduce((sum, ref) => sum + size(ref), 0);
+    for (const c of candidates.filter((c) => c.own)) total += size(c.ref);
+    if (total > referenceBytes)
+      throw new FillRefusal(
+        "Send fewer reference pictures for this page: the ones you cited exceed the 8 MiB a picture is drawn beside.",
+      );
+    // The Manager's own are exempt from the app's limit; the app adds its own only while
+    // the total stays at most `pageReferenceLimit` (K10 review F4).
+    const own = references.length + candidates.filter((c) => c.own).length;
+    if (own > referenceCount)
+      throw new FillRefusal(
+        `Send at most ${referenceCount} reference pictures for this page: you cited ${own}.`,
+      );
+    for (const c of candidates) {
+      if (!c.own) {
+        if (references.length >= pageReferenceLimit) continue;
+        if (total + size(c.ref) > referenceBytes) continue;
+        total += size(c.ref);
+      }
+      ensure(c.artifact);
+      references.push(c.ref);
+    }
+    args.references = references;
   }
 
   /** How many pictures the purchase still allows, at least one. */

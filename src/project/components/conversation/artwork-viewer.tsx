@@ -19,6 +19,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { pictureLoader } from "@/project/booklets/picture-sizes";
 
 export type Artwork = {
   src: string;
@@ -156,7 +157,7 @@ export function ArtworkViewer({
           ) : (
             <ResultImage
               {...image}
-              unoptimized
+              loader={pictureLoader}
               className="block h-auto w-full object-contain"
             />
           )}

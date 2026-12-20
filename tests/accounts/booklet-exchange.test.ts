@@ -883,8 +883,8 @@ test("booklet exchange", async (t) => {
           );
           // The exchange checks the production's usage counters (D21, #64 R3): no
           // cost or bounds aggregate runs in the call. The work rows are read for the
-          // context's exact work counts, at the start and after the chain, and for the
-          // review's count of its earlier attempts.
+          // context's exact work counts, at the start and after the chain; the review's
+          // earlier attempts are one find since K9, counted per version.
           const tally = (name: string) =>
             folds.filter((fold) => fold === name).length;
           assert.deepEqual(
@@ -894,7 +894,7 @@ test("booklet exchange", async (t) => {
               events: tally("aggregate runEvents"),
               work: tally("aggregate bookletWork"),
             },
-            { runs: 0, usage: 0, events: 0, work: 3 },
+            { runs: 0, usage: 0, events: 0, work: 2 },
             folds.join(", "),
           );
           const story = (await production()).subjects[0].artifacts[0];
@@ -928,7 +928,9 @@ test("booklet exchange", async (t) => {
           assert.ok(counts.commands <= 48, "commands: " + counts.commands);
           assert.equal(counts.productionWrites, 1, "production writes");
           assert.equal(counts.walletAndAccess, 0, "wallet and access commands");
-          assert.ok(counts.workReads <= 9, "work reads: " + counts.workReads);
+          // 10 since K9: the review's earlier attempts, an aggregate count before, are one
+          // find now (counted per version); the exchange's commands are unchanged.
+          assert.ok(counts.workReads <= 10, "work reads: " + counts.workReads);
           // The usage read after the reply: 7 measured. Raising it needs a stated reason.
           assert.ok(refreshed.length <= 7, "refresh: " + refreshed.join(", "));
         } finally {
@@ -1483,6 +1485,550 @@ test("booklet exchange", async (t) => {
         assert.equal(after.acceptedRevisionId, story.currentRevisionId);
         // Both results came from the worker's observation: no provider readback.
         assert.deepEqual(readbacks, []);
+      },
+    );
+    // K9: the texts or specifications one result saves are reviewed in one call, one item each.
+    const castIndex = (prefix: string, heroes: number) => ({
+      action: "index",
+      subjects: Array.from({ length: heroes }, (_, n) => ({
+        id: prefix + "-hero-" + n,
+        kind: "character",
+        label: "Hero " + n,
+        pageRole: null,
+      })),
+      artifacts: [
+        {
+          artifactId: prefix + "-roster",
+          subjectId: "book-subject",
+          kind: "roster",
+        },
+        ...Array.from({ length: heroes }, (_, n) => ({
+          artifactId: prefix + "-hero-text-" + n,
+          subjectId: prefix + "-hero-" + n,
+          kind: "description",
+        })),
+      ],
+    });
+    const cast = (prefix: string, heroes: number, callId: string) => ({
+      action: "service",
+      final: true,
+      contractVersion: 2,
+      invocationId: "invocation-" + callId,
+      callId,
+      service: "story-planner",
+      operation: "cast",
+      intent: "create",
+      items: [
+        {
+          itemId: "item-1",
+          targetIds: Array.from(
+            { length: heroes },
+            (_, n) => prefix + "-hero-" + n,
+          ),
+          input: { instruction: "Cast the heroes." },
+        },
+      ],
+      sources: [],
+      references: [],
+      constraints: { maxCharacters: 8 },
+      registration: {
+        targets: [
+          ...Array.from(
+            { length: heroes },
+            (_, n) => prefix + "-hero-text-" + n,
+          ),
+          prefix + "-roster",
+        ],
+      },
+    });
+    // The K9 tests' calls count against the production's call ceiling, which later tests
+    // spend: their work is removed and the usage counters are read again.
+    const forgetK9Work = async () => {
+      await db.collection("bookletWork").deleteMany({
+        productionId: "production",
+        $or: [
+          {
+            callId: {
+              $in: ["call-batch", "call-mid", "call-mid-2", "call-mid-big"],
+            },
+          },
+          { targetIds: { $regex: "^(batch|mid)-" } },
+        ],
+      });
+      await db
+        .collection("bookletProductions")
+        .updateOne(
+          { _id: "production" as never },
+          { $set: { subjects: p.subjects }, $unset: { usage: "" } },
+        );
+    };
+    const artifactNamed = async (artifactId: string) =>
+      (await production()).subjects
+        .flatMap((subject: any) => subject.artifacts)
+        .find((artifact: any) => artifact.id === artifactId);
+    await t.test(
+      "the texts one result saves are reviewed in one call, one item each, and each passing version is accepted (Fake, K9)",
+      async () => {
+        await db
+          .collection("bookletSettings")
+          .updateOne(
+            { _id: "ai-modes" as never },
+            { $set: { text: "fake", image: "fake" } },
+          );
+        let commands = 0;
+        const names: string[] = [];
+        const counted = (event: CommandStartedEvent) => {
+          if (event.command.comment === bookletUsageRefresh.comment) return;
+          commands++;
+          names.push(
+            event.commandName + " " + String(event.command[event.commandName]),
+          );
+        };
+        try {
+          await exchange({
+            fence: await fenceNow(),
+            decision: { reason: "Index.", actions: [castIndex("batch", 1)] },
+          });
+          await bookletUsageRefresh.settled();
+          client.on("commandStarted", counted);
+          const reply = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Cast the heroes.",
+              actions: [cast("batch", 1, "call-batch")],
+            },
+          });
+          client.off("commandStarted", counted);
+          t.diagnostic("commands: " + commands + ": " + names.join(", "));
+          assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
+          assert.deepEqual(
+            reply.outcomes.map((o: any) => o.action + ":" + o.status),
+            [
+              "service:ok",
+              "chain:save_revision:ok",
+              "chain:save_revision:ok",
+              "chain:quality-reviewer:ok",
+              "chain:record_assessment:ok",
+              "chain:record_assessment:ok",
+              "chain:record_acceptance:ok",
+              "chain:record_acceptance:ok",
+            ],
+          );
+          const reviews = await db
+            .collection("bookletWork")
+            .find({
+              service: "quality-reviewer",
+              targetIds: "batch-roster",
+            })
+            .toArray();
+          assert.equal(reviews.length, 1);
+          const items = (reviews[0].requestPayload as any).items;
+          assert.deepEqual(
+            items.map((item: any) => item.input.targetIds),
+            [["batch-hero-text-0"], ["batch-roster"]],
+          );
+          for (const id of ["batch-roster", "batch-hero-text-0"]) {
+            const artifact = await artifactNamed(id);
+            assert.ok(artifact.currentRevisionId, id);
+            assert.equal(
+              artifact.acceptedRevisionId,
+              artifact.currentRevisionId,
+            );
+            // Each item's target hash is its own version's.
+            const revision = await db
+              .collection("bookletRevisions")
+              .findOne({ _id: artifact.currentRevisionId });
+            assert.ok(
+              items.some(
+                (item: any) =>
+                  item.input.targetIds[0] === id &&
+                  item.input.targetHash === revision!.contentHash,
+              ),
+              id,
+            );
+          }
+          // Two reviews in one call (K9), measured 56: the single-review chain's 48 above,
+          // plus what a second version costs however it is reviewed (its save's two reads
+          // and insert, its assessment's insert, its acceptance's work read and insert).
+          // The batch adds none: its other version was just saved, so the exchange's memo
+          // holds it, and its sources are none. Two review calls would instead add a second
+          // registration, dispatch and count, about 8 commands.
+          assert.ok(commands <= 56, "commands: " + commands);
+        } finally {
+          client.off("commandStarted", counted);
+          await forgetK9Work();
+          await db
+            .collection("bookletSettings")
+            .updateOne(
+              { _id: "ai-modes" as never },
+              { $set: { text: "real", image: "real" } },
+            );
+        }
+      },
+    );
+    await t.test(
+      "a batch of four reviews, one failed: the others are accepted, the queue waits and a repeat counts the batch (K9)",
+      async () => {
+        const heroes = 4;
+        // A fresh index: the subjects' capacity holds the four heroes.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { subjects: p.subjects } },
+          );
+        try {
+          const sent = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Cast the heroes.",
+              actions: [
+                castIndex("mid", heroes),
+                cast("mid", heroes, "call-mid"),
+              ],
+            },
+          });
+          assert.equal(sent.next, "child:story-planner", brief(sent));
+          const castResult = (request: string) =>
+            pack("story-planner", request, {
+              items: [
+                {
+                  itemId: "item-1",
+                  status: "succeeded",
+                  proposals: [
+                    ...Array.from({ length: heroes }, (_, n) => ({
+                      subjectId: "mid-hero-" + n,
+                      kind: "description",
+                      content: {
+                        kind: "description",
+                        subjectKind: "character",
+                        name: "Hero " + n,
+                        description: "A brave hero, number " + n + ".",
+                        establishedFacts: [],
+                        continuityConstraints: [],
+                      },
+                    })),
+                    {
+                      subjectId: "book-subject",
+                      kind: "roster",
+                      content: {
+                        kind: "roster",
+                        subjectIds: Array.from(
+                          { length: heroes },
+                          (_, n) => "mid-hero-" + n,
+                        ),
+                      },
+                    },
+                  ],
+                },
+              ],
+            });
+          await observe(
+            "child-story-planner",
+            "mid-cast",
+            castResult(sent.request),
+          );
+          const reviewing = await exchange({
+            fence: sent.fence,
+            childResult: { callId: "call-mid" },
+          });
+          assert.equal(
+            reviewing.next,
+            "child:quality-reviewer",
+            brief(reviewing),
+          );
+          const review = JSON.parse(reviewing.request);
+          // Four of the five versions; the fifth waits in the queue.
+          assert.equal(review.items.length, 4);
+          assert.equal(review.operation, "text");
+          assert.equal(
+            new Set(review.items.map((item: any) => item.input.targetHash))
+              .size,
+            4,
+          );
+          // Each version is a source, first, then what they cite, each once.
+          assert.deepEqual(
+            review.sources.slice(0, 4).map((source: any) => source.contentHash),
+            review.items.map((item: any) => item.input.targetHash),
+          );
+          // A description that did not stand first in the batch.
+          const failing = review.items.find(
+            (item: any, n: number) =>
+              n > 0 &&
+              String(item.input.targetIds[0]).startsWith("mid-hero-text-"),
+          );
+          const assessment = (item: any, pass: boolean) => ({
+            itemId: item.itemId,
+            status: "succeeded",
+            proposals: [
+              {
+                kind: "assessment",
+                subjectId: item.input.targetIds[0],
+                content: {
+                  coverage: {},
+                  disposition: pass ? "pass" : "repair",
+                  limitations: [],
+                  findings: pass
+                    ? []
+                    : [
+                        {
+                          id: "finding-1",
+                          classification: "confirmed",
+                          criterion: "names",
+                          targetId: item.input.targetIds[0],
+                          expected: "A name the roster uses",
+                          observed: "Another name",
+                          correction: "Use the roster's name.",
+                        },
+                      ],
+                },
+              },
+            ],
+          });
+          await observe(
+            "child-quality-reviewer",
+            "mid-review",
+            pack("quality-reviewer", reviewing.request, {
+              items: review.items.map((item: any) =>
+                assessment(item, item !== failing),
+              ),
+            }),
+          );
+          const back = await exchange({
+            fence: reviewing.fence,
+            childResult: { callId: review.callId },
+          });
+          assert.equal(back.next, "decide", brief(back));
+          const tally = (name: string) =>
+            back.outcomes.filter((o: any) => o.action === name).length;
+          assert.equal(tally("chain:record_assessment"), 4);
+          assert.equal(tally("chain:record_acceptance"), 3);
+          // The queue stops at a failure: no second review is sent.
+          assert.equal(tally("chain:quality-reviewer"), 0);
+          for (const item of review.items) {
+            const artifact = await artifactNamed(item.input.targetIds[0]);
+            assert.equal(
+              artifact.acceptedRevisionId === artifact.currentRevisionId,
+              item !== failing,
+              item.input.targetIds[0],
+            );
+          }
+          const waiting = [
+            "mid-roster",
+            ...Array.from({ length: heroes }, (_, n) => "mid-hero-text-" + n),
+          ].find(
+            (id) =>
+              !review.items.some((item: any) => item.input.targetIds[0] === id),
+          )!;
+          const queued = await artifactNamed(waiting);
+          assert.ok(queued.currentRevisionId);
+          assert.equal(queued.acceptedRevisionId, null);
+          // A correction that saves the failed version's content again is a repeat of a
+          // version that stood second in the batch, where the work's own review scope does
+          // not name it: the count finds it by the batch's items.
+          const hero = String(failing.input.targetIds[0]).slice(
+            "mid-hero-text-".length,
+          );
+          const again = await exchange({
+            fence: back.fence,
+            decision: {
+              reason: "Correct the hero.",
+              actions: [
+                {
+                  ...cast("mid", heroes, "call-mid-2"),
+                  intent: "revise",
+                  items: [
+                    {
+                      itemId: "item-1",
+                      targetIds: ["mid-hero-" + hero],
+                      feedback: "Use the roster's name.",
+                      input: { instruction: "Correct the hero." },
+                    },
+                  ],
+                  registration: {
+                    targets: [failing.input.targetIds[0]],
+                    correction: { family: "llm", findingIds: ["finding-1"] },
+                  },
+                },
+              ],
+            },
+          });
+          assert.equal(again.next, "child:story-planner", brief(again));
+          await observe(
+            "child-story-planner",
+            "mid-cast-2",
+            pack("story-planner", again.request, {
+              items: [
+                {
+                  itemId: "item-1",
+                  status: "succeeded",
+                  proposals: [
+                    {
+                      subjectId: "mid-hero-" + hero,
+                      kind: "description",
+                      content: {
+                        kind: "description",
+                        subjectKind: "character",
+                        name: "Hero " + hero,
+                        description: "A brave hero, number " + hero + ".",
+                        establishedFacts: [],
+                        continuityConstraints: [],
+                      },
+                    },
+                  ],
+                },
+              ],
+            }),
+          );
+          const repeat = await exchange({
+            fence: again.fence,
+            childResult: { callId: "call-mid-2" },
+          });
+          assert.equal(repeat.next, "child:quality-reviewer", brief(repeat));
+          const second = JSON.parse(repeat.request);
+          assert.deepEqual(
+            second.items.map((item: any) => item.input.targetHash),
+            [failing.input.targetHash],
+          );
+          assert.equal(
+            second.constraints.attempt,
+            2,
+            JSON.stringify(second.constraints),
+          );
+          assert.notEqual(second.callId, review.callId);
+        } finally {
+          await forgetK9Work();
+        }
+      },
+    );
+    await t.test(
+      "a batch over 224 KiB gives its last version back to the queue, and a reviewer reply with a stray, a repeated or a missing item is never recorded (K9)",
+      async () => {
+        const heroes = 4;
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { subjects: p.subjects } },
+          );
+        try {
+          const sent = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Cast the heroes.",
+              actions: [
+                castIndex("mid", heroes),
+                cast("mid", heroes, "call-mid-big"),
+              ],
+            },
+          });
+          assert.equal(sent.next, "child:story-planner", brief(sent));
+          // Four descriptions of about 60 KiB each: four of them pass the batch's 224 KiB.
+          const long = (n: number) =>
+            ("Hero " + n + " is brave and kind. ").repeat(2400).trim();
+          await observe(
+            "child-story-planner",
+            "big-cast",
+            pack("story-planner", sent.request, {
+              items: [
+                {
+                  itemId: "item-1",
+                  status: "succeeded",
+                  proposals: [
+                    ...Array.from({ length: heroes }, (_, n) => ({
+                      subjectId: "mid-hero-" + n,
+                      kind: "description",
+                      content: {
+                        kind: "description",
+                        subjectKind: "character",
+                        name: "Hero " + n,
+                        description: long(n),
+                        establishedFacts: [],
+                        continuityConstraints: [],
+                      },
+                    })),
+                    {
+                      subjectId: "book-subject",
+                      kind: "roster",
+                      content: {
+                        kind: "roster",
+                        subjectIds: Array.from(
+                          { length: heroes },
+                          (_, n) => "mid-hero-" + n,
+                        ),
+                      },
+                    },
+                  ],
+                },
+              ],
+            }),
+          );
+          const reviewing = await exchange({
+            fence: sent.fence,
+            childResult: { callId: "call-mid-big" },
+          });
+          assert.equal(
+            reviewing.next,
+            "child:quality-reviewer",
+            brief(reviewing),
+          );
+          const review = JSON.parse(reviewing.request);
+          const descriptions = review.items.filter((item: any) =>
+            String(item.input.targetIds[0]).startsWith("mid-hero-text-"),
+          );
+          assert.ok(
+            review.items.length >= 2 && review.items.length < 4,
+            String(review.items.length),
+          );
+          assert.ok(descriptions.length < heroes);
+          assert.ok(Buffer.byteLength(reviewing.request) <= 256 * 1024);
+          // The worker's record of the reply: each malformed one is left unrecorded.
+          const good = pack("quality-reviewer", reviewing.request, {
+            items: review.items.map((item: any) => ({
+              itemId: item.itemId,
+              status: "succeeded",
+              limitations: [],
+              proposals: [
+                {
+                  kind: "assessment",
+                  subjectId: item.input.targetIds[0],
+                  content: {
+                    coverage: {},
+                    disposition: "pass",
+                    limitations: [],
+                    findings: [],
+                  },
+                },
+              ],
+            })),
+          }) as any;
+          const [first, ...others] = good.items;
+          const malformed = [
+            [...good.items, { ...first, itemId: "review-stray" }],
+            [first, first, ...others.slice(1)],
+            others,
+          ];
+          for (const [n, items] of malformed.entries()) {
+            await observe("child-quality-reviewer", "bad-review-" + n, {
+              ...good,
+              items,
+            });
+            const row = (await db
+              .collection("bookletWork")
+              .findOne({ callId: review.callId }))!;
+            assert.equal(row.resultPayload, undefined, "malformed " + n);
+          }
+          await observe("child-quality-reviewer", "good-review", good);
+          const recorded = (await db
+            .collection("bookletWork")
+            .findOne({ callId: review.callId }))!;
+          assert.equal(
+            (recorded.resultPayload as any).items.length,
+            review.items.length,
+          );
+        } finally {
+          await forgetK9Work();
+        }
       },
     );
     await t.test(
@@ -2793,38 +3339,26 @@ test("booklet exchange", async (t) => {
               .findOne({ _id: revision!.assets[0].assetId }))!.state,
             "ready",
           );
-          // The Manager can also retain an original itself; a stored one is returned again.
-          const generated = (await db.collection("bookletWork").findOne({
-            productionId: "production",
-            service: "image-executor",
-            operation: "generate",
-          }))!;
-          const outputKey = (generated.resultPayload as any).items[0].outputs[0]
-            .outputKey;
+          // K11: the app retains and saves every picture itself. A Manager still sending
+          // retain_original (package 0.5.0) has that one action refused with what to do; the
+          // decision is read and its other actions run.
           const retained = await exchange({
             fence: drawn.fence,
             decision: {
               reason: "Keep the original.",
-              actions: [
-                {
-                  action: "retain_original",
-                  callId: generated.callId,
-                  outputKey,
-                },
-              ],
+              actions: [{ action: "retain_original", callId: "any" }],
             },
           });
           assert.deepEqual(
-            retained.outcomes.map((o: any) => o.status),
-            ["ok"],
+            retained.outcomes.map((o: any) => [o.action, o.status]),
+            [["retain_original", "refused"]],
             brief(retained),
           );
-          assert.equal(
-            retained.outcomes[0].result.asset._id ??
-              retained.outcomes[0].result.asset.id,
-            revision!.assets[0].assetId,
-            brief(retained),
+          assert.match(
+            retained.outcomes[0].result.reason,
+            /^The app retains every picture itself: send the same prepare again/,
           );
+          assert.notEqual(retained.next, "pause", brief(retained));
         } finally {
           await db
             .collection("bookletSettings")
@@ -4246,6 +4780,1079 @@ test("booklet exchange", async (t) => {
               { _id: "production" as never },
               { $set: { imageChecks: 1 } },
             );
+        }
+      },
+    );
+    await t.test(
+      "several pictures in one decision are drawn one after another; a lost one ends the queue, a stop holds it, and the Manager sends the rest again; a drawn picture is never listed undrawn (K11)",
+      async () => {
+        const imageGraph = parseYaml(
+          readFileSync(
+            "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
+            "utf8",
+          ),
+        ).workflow.graph;
+        const imageCode = (id: string) =>
+          imageGraph.nodes.find((node: any) => node.id === id).data.code;
+        const fileFor = (related: string) => ({
+          id: "original",
+          type: "image",
+          transfer_method: "tool_file",
+          related_id: related,
+          url: `https://offline.invalid/files/tools/${related}.png?timestamp=1&nonce=fixture&sign=fixture`,
+        });
+        const served = fileFor(randomUUID());
+        const expired = fileFor(randomUUID());
+        const resized = fileFor(randomUUID());
+        const bytes = await sharp({
+          create: { width: 8, height: 8, channels: 3, background: "blue" },
+        })
+          .png()
+          .toBuffer();
+        // Another size than the prepared canvas: the store refuses to keep it.
+        const wrong = await sharp({
+          create: { width: 16, height: 16, channels: 3, background: "red" },
+        })
+          .png()
+          .toBuffer();
+        const previousFetch = globalThis.fetch;
+        const previousMode = process.env.DIFY_MODE,
+          previousBase = process.env.DIFY_BASE_URL;
+        globalThis.fetch = (async (
+          url: string | URL | Request,
+          options?: RequestInit,
+        ) =>
+          String(url) === served.url
+            ? new Response(new Uint8Array(bytes), {
+                headers: { "content-type": "image/png" },
+              })
+            : String(url) === resized.url
+              ? new Response(new Uint8Array(wrong), {
+                  headers: { "content-type": "image/png" },
+                })
+              : String(url) === expired.url
+                ? new Response("", { status: 403 })
+                : previousFetch(url, options)) as typeof fetch;
+        process.env.DIFY_MODE = "live";
+        process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
+        const works = db.collection("bookletWork");
+        const rowsKnown = (
+          await works
+            .find({ productionId: "production" }, { projection: { _id: 1 } })
+            .toArray()
+        ).map((row) => row._id);
+        const assetsKnown = (
+          await db
+            .collection("bookletAssets")
+            .find({ productionId: "production" }, { projection: { _id: 1 } })
+            .toArray()
+        ).map((row) => row._id);
+        const before = await production();
+        const names = [
+          "q1",
+          "q2",
+          "q3",
+          "q4",
+          "q5",
+          "q6",
+          "q7",
+          "q8",
+          "q9",
+          "q10",
+          "q11",
+        ];
+        const budget = exchangeBudget.ms;
+        let executions = 0;
+        await db.collection("bookletProductions").updateOne(
+          { _id: "production" as never },
+          {
+            $inc: {
+              "creativeConfigSnapshot.styleSamples": 11,
+              "creativeConfigSnapshot.execution.maxImageCalls": 12,
+              "creativeConfigSnapshot.execution.maxTextCalls": 10,
+            },
+          },
+        );
+        const checkpoint = async () => (await production()).checkpoint ?? {};
+        // The worker's record of a Generate's result, as the image executor returns it.
+        const drawn = async (reply: any, file: any) => {
+          assert.equal(reply.next, "child:image-executor", brief(reply));
+          const request = JSON.parse(reply.request);
+          assert.equal(request.operation, "generate");
+          await observe(
+            "child-image-executor",
+            "k11-" + ++executions,
+            JSON.parse(
+              runCode(
+                imageCode("generate-result"),
+                { request: reply.request, files: [file] },
+                30000,
+              ).result,
+            ),
+          );
+          return exchange({
+            fence: reply.fence,
+            childResult: { callId: request.callId },
+          });
+        };
+        const passed = async (reply: any) => {
+          assert.equal(reply.next, "child:quality-reviewer", brief(reply));
+          const request = JSON.parse(reply.request);
+          await observe(
+            "child-quality-reviewer",
+            "k11-review-" + ++executions,
+            pack("quality-reviewer", reply.request, {
+              items: request.items.map((item: any) => ({
+                itemId: item.itemId,
+                status: "succeeded",
+                limitations: [],
+                proposals: [
+                  {
+                    kind: "assessment",
+                    subjectId: item.input.targetIds[0],
+                    content: {
+                      coverage: {
+                        targetIds: item.input.targetIds,
+                        referencePositions: item.input.referencePositions,
+                      },
+                      disposition: "pass",
+                      limitations: [],
+                      findings: [],
+                    },
+                  },
+                ],
+              })),
+            }),
+          );
+          return exchange({
+            fence: reply.fence,
+            childResult: { callId: request.callId },
+          });
+        };
+        const prepare = async (
+          callId: string,
+          targets: string[],
+          pad: (n: number) => string | null = () => null,
+        ) =>
+          exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Draw the samples.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  service: "image-executor",
+                  operation: "prepare",
+                  callId,
+                  items: targets.map((name, n) => ({
+                    targetId: name + "-sample",
+                    ...(pad(n) ? { input: { note: pad(n) } } : {}),
+                  })),
+                  sources: [],
+                },
+              ],
+            },
+          });
+        const generates = (name: string) =>
+          works.countDocuments({
+            productionId: "production",
+            service: "image-executor",
+            operation: "generate",
+            targetIds: name + "-output",
+          });
+        try {
+          const indexed = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Index the samples.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: names.map((name) => ({
+                    id: name + "-sample",
+                    kind: "style-sample",
+                    label: name,
+                    pageRole: null,
+                  })),
+                  artifacts: names.flatMap((name) => [
+                    {
+                      artifactId: name + "-output",
+                      subjectId: name + "-sample",
+                      kind: "reference",
+                    },
+                    {
+                      artifactId: name + "-spec",
+                      subjectId: name + "-sample",
+                      kind: "image-spec",
+                    },
+                  ]),
+                },
+              ],
+            },
+          });
+          assert.equal(indexed.refusal, null, brief(indexed));
+          // Each sample's specification and the book's style are current revisions, as the
+          // fills read them: the Manager names only the subjects.
+          const template = (await db.collection("bookletRevisions").findOne({
+            productionId: "production",
+            artifactId: "sample-spec",
+          }))!;
+          const style = (await db.collection("bookletRevisions").findOne({
+            productionId: "production",
+            artifactId: "sample-style",
+          }))!;
+          const specs = names.map((name) => {
+            const row = revisionV2Schema.parse({
+              ...template,
+              _id: name + "-spec-revision",
+              subjectId: name + "-sample",
+              artifactId: name + "-spec",
+              content: { ...template.content, purpose: "Sample " + name },
+            });
+            row.contentHash = fingerprint(row.content);
+            return row;
+          });
+          await db.collection("bookletRevisions").insertMany(specs as never);
+          const now = await production();
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                subjects: now.subjects.map((subject: any) => ({
+                  ...subject,
+                  artifacts: subject.artifacts.map((artifact: any) =>
+                    artifact.id === "sample-style"
+                      ? { ...artifact, currentRevisionId: style._id }
+                      : artifact.id.endsWith("-spec") &&
+                          names.some((n) => artifact.id === n + "-spec")
+                        ? {
+                            ...artifact,
+                            currentRevisionId: artifact.id + "-revision",
+                          }
+                        : artifact,
+                  ),
+                })),
+              },
+            },
+          );
+          // 1. Three pictures, one decision: the first is drawn, the others wait in order.
+          const sent = await prepare("queue", ["q1", "q2", "q3"]);
+          assert.equal(sent.refusal, null, brief(sent));
+          assert.equal(
+            JSON.parse(sent.request).callId,
+            fingerprint(["exchange-generate", "queue"]),
+          );
+          const queued = (await checkpoint()).pictures;
+          assert.deepEqual(queued.current, ["q1-sample"]);
+          assert.deepEqual(
+            queued.queue.map((args: any) => args.callId),
+            ["queue.2", "queue.3"],
+          );
+          // 2. Its original is stored and reviewed; the pass accepts it and starts the next.
+          const second = await passed(await drawn(sent, served));
+          assert.ok(
+            second.outcomes.some(
+              (o: any) => o.action === "chain:record_acceptance",
+            ),
+            brief(second),
+          );
+          assert.equal(
+            JSON.parse(second.request).callId,
+            fingerprint(["exchange-generate", "queue.2"]),
+            brief(second),
+          );
+          assert.deepEqual(
+            (await checkpoint()).pictures.queue.map((args: any) => args.callId),
+            ["queue.3"],
+          );
+          assert.equal(
+            (await works.findOne({ callId: "queue.2" }))!.operation,
+            "prepare",
+          );
+          // 3. Its download link has expired. A stop first: that exchange takes no step.
+          const lostId = JSON.parse(second.request).callId;
+          await observe(
+            "child-image-executor",
+            "k11-" + ++executions,
+            JSON.parse(
+              runCode(
+                imageCode("generate-result"),
+                { request: second.request, files: [expired] },
+                30000,
+              ).result,
+            ),
+          );
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { stopRequested: { at: new Date(), reason: "change" } } },
+            );
+          const stopped = await exchange({
+            fence: second.fence,
+            childResult: { callId: lostId },
+          });
+          assert.equal(stopped.code, "stop_requested", brief(stopped));
+          assert.equal(await works.countDocuments({ callId: "queue.3" }), 0);
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $unset: { stopRequested: "" } },
+            );
+          // The picture is lost: the queue ends, and the Manager sees what is left.
+          const lost = await exchange({
+            fence: second.fence,
+            childResult: { callId: lostId },
+          });
+          assert.notEqual(lost.next, "child:image-executor", brief(lost));
+          assert.equal(
+            (await works.findOne({ callId: lostId }))!.failureReason,
+            lostPicture.reason,
+          );
+          // The lost picture was drawn: it comes back by the lost-picture rule, never as
+          // undrawn; only the third, never drawn, is listed.
+          const ended = await checkpoint();
+          assert.equal(ended.pictures, undefined);
+          assert.deepEqual(ended.undrawn, ["q3-sample"]);
+          assert.equal(await works.countDocuments({ callId: "queue.3" }), 0);
+          // 4. The Manager sends the rest again: the lost picture is drawn again from its
+          // preparation (the creator's Continue granted it), and the third waits.
+          await works.updateOne(
+            { productionId: "production", callId: lostId },
+            {
+              $set: {
+                retryable: true,
+                updatedAt: new Date(Date.now() - 60_000),
+                retryAuthorization: {
+                  key: "k11-grant",
+                  authorizedAt: new Date(),
+                  consumedByCallId: null,
+                },
+              },
+            },
+          );
+          await works.updateMany(
+            {
+              productionId: "production",
+              service: "image-executor",
+              targetIds: ["q2-output"],
+              callId: { $ne: lostId },
+            },
+            { $set: { updatedAt: new Date(Date.now() - 120_000) } },
+          );
+          const again = await prepare("queue-again", ["q2", "q3"]);
+          assert.equal(again.refusal, null, brief(again));
+          assert.equal(
+            JSON.parse(again.request).callId,
+            fingerprint(["exchange-generate-retry", lostId]),
+            brief(again),
+          );
+          assert.ok(
+            again.outcomes.some((o: any) => o.result?.retryOf === lostId),
+            brief(again),
+          );
+          const requeued = await checkpoint();
+          assert.equal(requeued.undrawn, undefined);
+          assert.deepEqual(
+            requeued.pictures.queue.map((args: any) => args.callId),
+            ["queue-again.2"],
+          );
+          // 5. The redraw is accepted, then the third picture, and the queue ends.
+          const third = await passed(await drawn(again, served));
+          assert.equal(
+            JSON.parse(third.request).callId,
+            fingerprint(["exchange-generate", "queue-again.2"]),
+            brief(third),
+          );
+          const finished = await passed(await drawn(third, served));
+          assert.equal(finished.next, "decide", brief(finished));
+          const after = await checkpoint();
+          assert.equal(after.pictures, undefined);
+          assert.equal(after.undrawn, undefined);
+          for (const name of ["q1", "q2", "q3"]) {
+            const output = (await production()).subjects
+              .flatMap((subject: any) => subject.artifacts)
+              .find((artifact: any) => artifact.id === name + "-output");
+            assert.ok(output.currentRevisionId, name);
+            assert.equal(
+              output.acceptedRevisionId,
+              output.currentRevisionId,
+              name,
+            );
+          }
+          // Each picture kept its own Prepare and Generate rows.
+          assert.equal(
+            await works.countDocuments({
+              productionId: "production",
+              service: "image-executor",
+              operation: "prepare",
+              callId: {
+                $in: [
+                  "queue",
+                  "queue.2",
+                  "queue.3",
+                  "queue-again",
+                  "queue-again.2",
+                ],
+              },
+            }),
+            3,
+          );
+          // 6. More than four pictures in one decision are refused with what to do.
+          const many = await prepare("queue-many", [
+            "q1",
+            "q2",
+            "q3",
+            "q1",
+            "q2",
+          ]);
+          assert.match(
+            String(many.refusal?.reason),
+            /^Refused service: Send at most 4 pictures in one prepare/,
+            brief(many),
+          );
+          // 7. A cancellation and an account stop between queued pictures take no step and
+          // keep the queue; the time budget then ends it after a saved picture, which is not
+          // listed undrawn, and the Manager following the prompt draws only the rest.
+          const budgeted = await prepare("queue-budget", ["q4", "q5"]);
+          assert.equal(budgeted.refusal, null, brief(budgeted));
+          const held = (await checkpoint()).pictures;
+          await observe(
+            "child-image-executor",
+            "k11-" + ++executions,
+            JSON.parse(
+              runCode(
+                imageCode("generate-result"),
+                { request: budgeted.request, files: [served] },
+                30000,
+              ).result,
+            ),
+          );
+          const q4Call = JSON.parse(budgeted.request).callId;
+          for (const reason of ["run", "account"]) {
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $set: { stopRequested: { at: new Date(), reason } } },
+              );
+            const stop = await exchange({
+              fence: budgeted.fence,
+              childResult: { callId: q4Call },
+            });
+            assert.equal(stop.code, "stop_requested", brief(stop));
+            if (reason === "account")
+              assert.match(stop.reason, /^This account can't continue/);
+            assert.deepEqual((await checkpoint()).pictures, held);
+            assert.equal(
+              await works.countDocuments({ callId: "queue-budget.2" }),
+              0,
+            );
+          }
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $unset: { stopRequested: "" } },
+            );
+          exchangeBudget.ms = 0;
+          const saved = await exchange({
+            fence: budgeted.fence,
+            childResult: { callId: q4Call },
+          }).finally(() => (exchangeBudget.ms = budget));
+          assert.equal(saved.next, "decide", brief(saved));
+          const q4 = (await production()).subjects
+            .flatMap((subject: any) => subject.artifacts)
+            .find((artifact: any) => artifact.id === "q4-output");
+          assert.ok(q4.currentRevisionId, "the drawn picture is saved");
+          const afterBudget = await checkpoint();
+          assert.equal(afterBudget.pictures, undefined);
+          assert.deepEqual(afterBudget.undrawn, ["q5-sample"]);
+          const rest = await prepare("queue-budget-rest", ["q5"]);
+          assert.equal(rest.refusal, null, brief(rest));
+          assert.equal(JSON.parse(rest.request).operation, "generate");
+          assert.equal((await checkpoint()).undrawn, undefined);
+          assert.deepEqual(
+            [await generates("q4"), await generates("q5")],
+            [1, 1],
+          );
+          await passed(await drawn(rest, served));
+          // 8. A queue over its bound is refused before anything runs; a queue of four stays
+          // inside the 64 KiB checkpoint: one shared copy of the prepare and each waiting item.
+          const oversized = await prepare(
+            "queue-oversized",
+            ["q6", "q7", "q1", "q2"],
+            (n) => (n ? "note ".repeat(1200) : null),
+          );
+          assert.match(
+            String(oversized.refusal?.reason),
+            /Send fewer or shorter pictures in this prepare/,
+            brief(oversized),
+          );
+          assert.equal(
+            await works.countDocuments({ callId: /^queue-oversized/ }),
+            0,
+          );
+          const big = (n: number) => (n ? "note ".repeat(900) : null);
+          const four = await prepare(
+            "queue-four",
+            ["q6", "q7", "q1", "q2"],
+            big,
+          );
+          assert.equal(four.refusal, null, brief(four));
+          const stored = await production();
+          const queue = stored.checkpoint.pictures;
+          assert.deepEqual(
+            queue.queue.map((entry: any) => [entry.callId, entry.items.length]),
+            [
+              ["queue-four.2", 1],
+              ["queue-four.3", 1],
+              ["queue-four.4", 1],
+            ],
+          );
+          assert.equal(queue.shared.items, undefined);
+          assert.ok(
+            Buffer.byteLength(JSON.stringify(stored.checkpoint)) < 64 * 1024,
+          );
+          // 9. Another Run ends the queue: the drawn picture goes on, the rest are listed.
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { "checkpoint.pictures.runId": "another-run" } },
+            );
+          const q6 = await drawn(four, served);
+          const moved = await checkpoint();
+          assert.equal(moved.pictures, undefined);
+          assert.deepEqual(moved.undrawn, [
+            "q7-sample",
+            "q1-sample",
+            "q2-sample",
+          ]);
+          // The Manager never reads the queue itself, only what is left undrawn.
+          const view = JSON.parse(q6.context || "{}").checkpoint ?? {};
+          assert.equal(view.pictures, undefined);
+          await passed(q6);
+          assert.equal(await generates("q6"), 1);
+          // 9b. A queued picture its dispatch refuses (here the style stage locks after the
+          // first is drawn): the accepted picture stays accepted and its review is recorded
+          // once; only the next picture is refused, and it and the rest are listed undrawn
+          // beside the earlier ones (K11 review F1).
+          const capped = await prepare("queue-capped", ["q8", "q9"]);
+          assert.equal(capped.refusal, null, brief(capped));
+          const q8Review = await drawn(capped, served);
+          const locks = (await production()).stageLocks;
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                "stageLocks.style": {
+                  operationId: "k11-style-lock",
+                  lockedAt: new Date(),
+                  sourceRevisionIds: [],
+                },
+              },
+            },
+          );
+          const ceilinged = await passed(q8Review).finally(() =>
+            db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $set: { stageLocks: locks } },
+              ),
+          );
+          const tally = (action: string, status?: string) =>
+            ceilinged.outcomes.filter(
+              (o: any) =>
+                o.action === action && (!status || o.status === status),
+            ).length;
+          assert.deepEqual(
+            [
+              tally("chain:record_assessment"),
+              tally("chain:record_acceptance"),
+              tally("chain:image-executor", "refused"),
+            ],
+            [1, 1, 1],
+            brief(ceilinged),
+          );
+          assert.match(
+            String(ceilinged.refusal?.reason),
+            /style/,
+            brief(ceilinged),
+          );
+          const q8 = (await production()).subjects
+            .flatMap((subject: any) => subject.artifacts)
+            .find((artifact: any) => artifact.id === "q8-output");
+          assert.ok(q8.currentRevisionId, brief(ceilinged));
+          assert.equal(q8.acceptedRevisionId, q8.currentRevisionId);
+          const capEnded = await checkpoint();
+          assert.equal(capEnded.pictures, undefined);
+          assert.deepEqual(capEnded.undrawn, [
+            "q7-sample",
+            "q1-sample",
+            "q2-sample",
+            "q9-sample",
+          ]);
+          assert.equal(await generates("q9"), 0);
+          // 9c. A single prepare refused by its fill keeps its picture listed undrawn: it
+          // leaves the list only once its step passes the guard (K11 review F5).
+          const unfilled = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Draw the sample.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  service: "image-executor",
+                  operation: "prepare",
+                  callId: "single-unfilled",
+                  items: [{ targetId: "q9-sample" }],
+                  sources: ["no-such-artifact"],
+                },
+              ],
+            },
+          });
+          assert.notEqual(unfilled.refusal, null, brief(unfilled));
+          assert.deepEqual((await checkpoint()).undrawn, [
+            "q7-sample",
+            "q1-sample",
+            "q2-sample",
+            "q9-sample",
+          ]);
+          // 10. A picture the store refuses to keep pauses mid-queue: it is drawn, so only the
+          // pictures after it are listed, beside the earlier ones not sent again.
+          const failing = await prepare("queue-kept", ["q7", "q1"]);
+          assert.equal(failing.refusal, null, brief(failing));
+          assert.deepEqual((await checkpoint()).undrawn, [
+            "q2-sample",
+            "q9-sample",
+          ]);
+          const refusedKeep = await drawn(failing, resized);
+          assert.equal(
+            refusedKeep.code,
+            "retention_failed",
+            brief(refusedKeep),
+          );
+          const kept = await checkpoint();
+          assert.equal(kept.pictures, undefined);
+          assert.deepEqual(kept.undrawn, [
+            "q2-sample",
+            "q9-sample",
+            "q1-sample",
+          ]);
+          assert.equal(await generates("q7"), 1);
+          // 11. A result a LATER Run takes up: the review of the picture before is accepted,
+          // but the queue belongs to the Run that sent it, so the next picture is neither
+          // filled, registered nor dispatched, and it is listed undrawn.
+          const later = await prepare("queue-later", ["q10", "q11"]);
+          assert.equal(later.refusal, null, brief(later));
+          const laterReview = await drawn(later, served);
+          assert.ok(
+            (await checkpoint()).pictures,
+            "the queue still waits for the review",
+          );
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { "checkpoint.pictures.runId": "an-earlier-run" } },
+            );
+          const generatesBefore = await works.countDocuments({
+            productionId: "production",
+            service: "image-executor",
+            operation: "generate",
+          });
+          const taken = await passed(laterReview);
+          assert.ok(
+            taken.outcomes.some(
+              (o: any) => o.action === "chain:record_acceptance",
+            ),
+            brief(taken),
+          );
+          assert.notEqual(taken.next, "child:image-executor", brief(taken));
+          assert.equal(
+            await works.countDocuments({ callId: /^queue-later\.2/ }),
+            0,
+          );
+          assert.equal(await generates("q11"), 0);
+          assert.equal(
+            await works.countDocuments({
+              productionId: "production",
+              service: "image-executor",
+              operation: "generate",
+            }),
+            generatesBefore,
+          );
+          const laterEnded = await checkpoint();
+          assert.equal(laterEnded.pictures, undefined);
+          assert.ok(
+            (laterEnded.undrawn ?? []).includes("q11-sample"),
+            JSON.stringify(laterEnded.undrawn),
+          );
+          // 12. Paid image calls at the book's bound while text work is still allowed: a
+          // picture pauses on its own gate and names the usage bound, which the book page
+          // turns into the limit message (no Continue that meets the same gate).
+          const paidImages = await works.countDocuments({
+            productionId: "production",
+            category: "paidImage",
+          });
+          const allowed = JSON.parse(
+            (await exchange({ fence: await fenceNow() })).context ?? "{}",
+          );
+          assert.equal(allowed.usage?.canDispatchImage, true);
+          assert.equal(allowed.usage?.imageReason, undefined);
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                "creativeConfigSnapshot.execution.maxImageCalls": paidImages,
+              },
+            },
+          );
+          const walled = await prepare("queue-walled", ["q9"]);
+          assert.equal(walled.next, "pause", brief(walled));
+          assert.equal(walled.code, "usage_gate", brief(walled));
+          const walledOutcome = JSON.parse(walled.result);
+          assert.equal(walledOutcome.code, "usage_gate");
+          assert.match(
+            String(walledOutcome.reason),
+            /\(production_usage_bound_reached\)/,
+          );
+          assert.equal(
+            usageReasonFromOutcome(walledOutcome),
+            "production_usage_bound_reached",
+          );
+          assert.equal(
+            pauseMessageFor({
+              code: walledOutcome.code,
+              usageReason: usageReasonFromOutcome(walledOutcome),
+            }),
+            "book-limit",
+          );
+          assert.equal(await generates("q9"), 0);
+          // The creator's text carries no raw usage token (K1).
+          assert.ok(
+            !/_bound_reached|ai_modes/.test(JSON.parse(walled.view).text),
+            walled.view,
+          );
+        } finally {
+          exchangeBudget.ms = budget;
+          globalThis.fetch = previousFetch;
+          if (previousMode === undefined) delete process.env.DIFY_MODE;
+          else process.env.DIFY_MODE = previousMode;
+          if (previousBase === undefined) delete process.env.DIFY_BASE_URL;
+          else process.env.DIFY_BASE_URL = previousBase;
+          await works.deleteMany({
+            productionId: "production",
+            _id: { $nin: rowsKnown },
+          });
+          await db.collection("bookletAssets").deleteMany({
+            productionId: "production",
+            _id: { $nin: assetsKnown },
+          });
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                subjects: before.subjects,
+                creativeConfigSnapshot: before.creativeConfigSnapshot,
+                "checkpoint.pending": null,
+              },
+              $unset: {
+                stopRequested: "",
+                usage: "",
+                "checkpoint.pictures": "",
+                "checkpoint.undrawn": "",
+              },
+            },
+          );
+        }
+      },
+    );
+    await t.test(
+      "a page is prepared beside its speaker's stored reference, cited as a source; an original past 8 MiB is neither sent nor cited (K10)",
+      async () => {
+        const previousMode = process.env.DIFY_MODE,
+          previousBase = process.env.DIFY_BASE_URL;
+        process.env.DIFY_MODE = "live";
+        process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
+        const works = db.collection("bookletWork");
+        const revisions = db.collection("bookletRevisions");
+        const assets = db.collection("bookletAssets");
+        const before = await production();
+        const rowsKnown = (
+          await works
+            .find({ productionId: "production" }, { projection: { _id: 1 } })
+            .toArray()
+        ).map((row) => row._id);
+        const assetId = fingerprint(["k10-nour-original"]);
+        const sha256 = fingerprint(["k10-nour-bytes"]);
+        const inserted: string[] = [];
+        try {
+          const indexed = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Index the page.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [
+                    {
+                      id: "k10-page",
+                      kind: "page",
+                      label: "Page",
+                      pageRole: "story",
+                    },
+                    {
+                      id: "k10-nour",
+                      kind: "character",
+                      label: "Nour",
+                      pageRole: null,
+                    },
+                  ],
+                  artifacts: [
+                    {
+                      artifactId: "k10-page-spec",
+                      subjectId: "k10-page",
+                      kind: "page-spec",
+                    },
+                    {
+                      artifactId: "k10-page-image",
+                      subjectId: "k10-page",
+                      kind: "page-image",
+                    },
+                    {
+                      artifactId: "k10-nour-reference",
+                      subjectId: "k10-nour",
+                      kind: "reference",
+                    },
+                    {
+                      artifactId: "k10-layout",
+                      subjectId: "book-subject",
+                      kind: "book-layout",
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+          assert.equal(indexed.refusal, null, brief(indexed));
+          const canvas = (await production()).creativeConfigSnapshot.canvas;
+          // The page's lettering names Nour as its speaker.
+          const panel = {
+            id: "p1",
+            noText: false,
+            lettering: [
+              {
+                textId: "k10-text",
+                kind: "speech",
+                text: "Hi",
+                start: 0,
+                end: 2,
+                speaker: "k10-nour",
+              },
+            ],
+          };
+          const template = (await revisions.findOne({
+            productionId: "production",
+            artifactId: "sample-spec",
+          }))!;
+          const style = (await revisions.findOne({
+            productionId: "production",
+            artifactId: "sample-style",
+          }))!;
+          const revisionOf = (
+            id: string,
+            artifactId: string,
+            subjectId: string,
+            content: Record<string, unknown>,
+            assetsOf: { assetId: string; sha256: string }[] = [],
+          ) => {
+            const row = revisionV2Schema.parse({
+              ...template,
+              _id: id,
+              artifactId,
+              subjectId,
+              kind: content.kind,
+              content,
+              assets: assetsOf,
+            }) as any;
+            row.contentHash = fingerprint(row.content);
+            return row;
+          };
+          const rows = [
+            revisionOf("k10-spec-revision", "k10-page-spec", "k10-page", {
+              kind: "page-spec",
+              pageId: "k10-page",
+              panels: [panel],
+            }),
+            revisionOf("k10-layout-revision", "k10-layout", "book-subject", {
+              kind: "book-layout",
+              canvas: { width: canvas.width, height: canvas.height },
+              direction: "ltr",
+              pages: [{ id: "k10-page", role: "story", panels: [panel] }],
+            }),
+            revisionOf(
+              "k10-reference-revision",
+              "k10-nour-reference",
+              "k10-nour",
+              { kind: "reference", asset: { assetId, sha256 } },
+              [{ assetId, sha256 }],
+            ),
+          ];
+          await revisions.insertMany(rows as never);
+          inserted.push(...rows.map((row) => row._id));
+          await assets.insertOne({
+            _id: assetId as never,
+            ownerId: "owner",
+            productionId: "production",
+            state: "ready",
+            originalAssetId: null,
+            sha256,
+            bytes: 1234,
+            mimeType: "image/png",
+            attachments: ["k10-reference-revision"],
+          });
+          const current: Record<string, string> = {
+            "k10-page-spec": "k10-spec-revision",
+            "k10-layout": "k10-layout-revision",
+            "k10-nour-reference": "k10-reference-revision",
+            "sample-style": String(style._id),
+          };
+          const now = await production();
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                subjects: now.subjects.map((subject: any) => ({
+                  ...subject,
+                  artifacts: subject.artifacts.map((artifact: any) =>
+                    current[artifact.id]
+                      ? { ...artifact, currentRevisionId: current[artifact.id] }
+                      : artifact,
+                  ),
+                })),
+                "checkpoint.pending": null,
+              },
+            },
+          );
+          const draw = (callId: string) =>
+            fenceNow().then((fence) =>
+              exchange({
+                fence,
+                decision: {
+                  reason: "Draw the page.",
+                  actions: [
+                    {
+                      action: "service",
+                      final: true,
+                      service: "image-executor",
+                      operation: "prepare",
+                      callId,
+                      items: [{ targetId: "k10-page" }],
+                      sources: [],
+                    },
+                  ],
+                },
+              }),
+            );
+          // Each Prepare starts afresh: the one before it is not a correction to make.
+          const forget = async () => {
+            await works.deleteMany({
+              productionId: "production",
+              _id: { $nin: rowsKnown },
+            });
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $set: { "checkpoint.pending": null }, $unset: { usage: "" } },
+              );
+          };
+          const prepared = async (callId: string) =>
+            (await works.findOne({ productionId: "production", callId }))!
+              .requestPayload as any;
+          // The speaker's reference is added, cited, and the drawing is an edit of it.
+          const drawn = await draw("k10-draw");
+          assert.equal(drawn.refusal, null, brief(drawn));
+          const first = await prepared("k10-draw");
+          assert.deepEqual(
+            first.references.map((r: any) => [r.assetId, r.sha256]),
+            [[assetId, sha256]],
+          );
+          assert.ok(
+            first.sources.some(
+              (s: any) => s.artifactId === "k10-nour-reference",
+            ),
+          );
+          assert.equal(first.items[0].input.settings.mode, "edit");
+          // An original past the transfer is left out and not cited: the page is generated.
+          await assets.updateOne(
+            { _id: assetId as never },
+            { $set: { bytes: 9 * 1024 * 1024 } },
+          );
+          await forget();
+          const bare = await draw("k10-draw-large");
+          assert.equal(bare.refusal, null, brief(bare));
+          const second = await prepared("k10-draw-large");
+          assert.deepEqual(second.references, []);
+          assert.ok(
+            !second.sources.some(
+              (s: any) => s.artifactId === "k10-nour-reference",
+            ),
+          );
+          assert.equal(second.items[0].input.settings.mode, "generate");
+          // The Manager's own citation of it is refused with what to do, never trimmed.
+          await forget();
+          const cited = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Draw the page beside Nour.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  service: "image-executor",
+                  operation: "prepare",
+                  callId: "k10-draw-cited",
+                  items: [{ targetId: "k10-page" }],
+                  sources: ["k10-nour-reference"],
+                },
+              ],
+            },
+          });
+          assert.match(
+            String(cited.refusal?.reason),
+            /Send fewer reference pictures for this page/,
+            brief(cited),
+          );
+        } finally {
+          if (previousMode === undefined) delete process.env.DIFY_MODE;
+          else process.env.DIFY_MODE = previousMode;
+          if (previousBase === undefined) delete process.env.DIFY_BASE_URL;
+          else process.env.DIFY_BASE_URL = previousBase;
+          await works.deleteMany({
+            productionId: "production",
+            _id: { $nin: rowsKnown },
+          });
+          await revisions.deleteMany({ _id: { $in: inserted as never[] } });
+          await assets.deleteOne({ _id: assetId as never });
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              // A page's Generate locks the style and reference stages.
+              $set: {
+                subjects: before.subjects,
+                stageLocks: before.stageLocks,
+                "checkpoint.pending": null,
+              },
+              $unset: { usage: "" },
+            },
+          );
         }
       },
     );

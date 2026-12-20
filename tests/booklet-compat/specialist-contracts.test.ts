@@ -1505,6 +1505,73 @@ test("the reviewer's coverage comes from its request and unknown evidence IDs ar
   );
 });
 
+test("a batched text review packs each item on its own: one broken item fails alone and the result is partial (K9)", () => {
+  const review = good.find((c) => c.operation === "text")!;
+  const base = sent(review);
+  const targets = ["book-concept", "book-outline", "book-roster"];
+  const r = {
+    ...base,
+    items: targets.map((target, n) => ({
+      itemId: "review-" + (n + 1),
+      input: {
+        targetIds: [target],
+        targetHash: String(n + 1).repeat(64),
+        referencePositions: [],
+        continuityPairs: [],
+      },
+    })),
+  };
+  const verdict = (target: string, disposition: string) => ({
+    kind: "assessment",
+    subjectId: target,
+    content: JSON.stringify({
+      coverage: {},
+      findings: [],
+      disposition,
+      limitations: [],
+    }),
+  });
+  const packed = pack("quality-reviewer", r, {
+    items: [
+      {
+        itemId: "review-1",
+        status: "succeeded",
+        proposals: [verdict("book-concept", "pass")],
+        limitations: [],
+      },
+      // Not one of the four dispositions: this item alone fails.
+      {
+        itemId: "review-2",
+        status: "succeeded",
+        proposals: [verdict("book-outline", "approved")],
+        limitations: [],
+      },
+      {
+        itemId: "review-3",
+        status: "succeeded",
+        proposals: [verdict("book-roster", "pass")],
+        limitations: [],
+      },
+    ],
+  });
+  assert.equal(packed.status, "partial");
+  assert.deepEqual(
+    packed.items.map((i: any) => i.status),
+    ["succeeded", "failed", "succeeded"],
+  );
+  // Each assessment is bound to its own item's target and hash.
+  for (const [n, target] of [0, 2].map((n) => [n, targets[n]] as const)) {
+    const content = packed.items[n].proposals[0].content;
+    assert.deepEqual(content.coverage.targetIds, [target]);
+    assert.ok(bookletAssessmentV2Schema.safeParse(content).success);
+  }
+  for (const id of ["assess", "assess-picture", "assess-asked"])
+    assert.match(
+      node("quality-reviewer", id).prompt_template[0].text,
+      /With several items, judge each item on its own; another item's result never decides this one\./,
+    );
+});
+
 test("the reviewer's three pack nodes are the same code, and its prompt no longer names orderedPixelInputs", () => {
   const code = ["pack", "pack-picture", "pack-asked"].map(
     (id) => node("quality-reviewer", id).code as string,

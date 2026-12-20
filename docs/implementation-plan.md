@@ -116,6 +116,19 @@ T22 private image downloads passed local verification. The
 [booklet delivery map](features/booklet-generation/implementation-plan.md#issue-10-deliverables-and-dependency-map)
 records the browser verification. [Issue #22](https://github.com/Uniwares-LTD/unitale/issues/22)
 
+## Issue 64: booklet responsiveness and package (state of 2026-12-20)
+
+Staging runs the release of 2026-12-20 (`6bdc551d`), which carries checkpoints K1 to K8 of the
+[package review](features/booklet-generation/package-review.md#state-as-of-2026-12-20) and
+migration `booklets:0009-transfer-expiry`, applied by hand the same day. Built on
+`task/64-responsiveness` and not released: picture sizes (G18), removal of upload parts after use
+(G17), K9 to K11 with Manager package 0.6.0 (not published to Dify) and migration
+`booklets:0010-reset`. The real staging journeys continue (journey 5 next, within the owner's
+allowance of 8); the paid replay of the new Manager prompt is open. The
+[responsiveness plan](features/booklet-generation/responsiveness-plan.md) is frozen; the
+[package review](features/booklet-generation/package-review.md) records the current status. Procedure
+and preconditions of the data operations are in [deployment](deployment.md#database-migrations-on-existing-staging).
+
 ## Booklet plan refresh after Unibase 0.5.0 merge
 
 On 2026-11-21 issue branch merge `dfa8d30` incorporated main `99cb6b5`.

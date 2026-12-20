@@ -19,8 +19,8 @@ New accounts default to 20 MiB per file, 100 files and 100 MiB total; saved limi
 are preserved. The existing image/document/audio/video allowlist applies. Images
 are normalized; other files download as attachments with safe filenames and
 nosniff. Files use the configured private store (S3, or the local file store with
-`ASSET_STORE=fs`) with digest and version checks; GridFS is the legacy fallback while
-`ASSET_STORE=mongo`, which is refused outside local work ([ADR 0001](decisions/0001-binary-data-in-object-storage.md)). Provider-only legacy uploads are not listed as downloadable files.
+`ASSET_STORE=fs`) with digest and version checks; GridFS is the local-only fallback while
+`ASSET_STORE=mongo` (also the unset default), which is refused outside local work ([ADR 0001](decisions/0001-binary-data-in-object-storage.md)). Provider-only legacy uploads are not listed as downloadable files.
 
 Quota is reserved transactionally before finalization. The account/upload retry
 key deduplicates retries and rejects changed content. Maintenance reclaims stages
@@ -52,7 +52,7 @@ request path because they are normalized as a whole.
   whole-file SHA-256 and marks the file ready.
 - `DELETE /api/files/[id]` also abandons an unfinished resumable upload.
 
-Parts are stored separately (GridFS files or private S3 objects) at locations
+Parts are stored separately (private S3 objects, or local files or GridFS in local work) at locations
 derived from the file and part number, so deletion also removes bytes from writes
 that never recorded their part. Unfinished resumable uploads are reclaimed after
 24 hours without a stored part. Downloads stream verified parts one at a time; a

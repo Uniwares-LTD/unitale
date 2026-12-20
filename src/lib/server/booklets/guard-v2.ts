@@ -437,20 +437,25 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
     const allowed = image
       ? get(usage, "canDispatchImage", get(usage, "canDispatch"))
       : get(usage, "canDispatch");
-    if (!truthy(allowed))
+    if (!truthy(allowed)) {
+      // A picture's own gate has its own reason while text work is still allowed.
+      const why = truthy(get(usage, "reason"))
+        ? usage.reason
+        : image
+          ? get(usage, "imageReason")
+          : null;
       // Manager turns outlive the specialist budget (#64): pause rather than fail the Run.
       throw new GuardPause(
         "The app cannot run " +
           action +
           " work for this booklet now" +
-          (truthy(get(usage, "reason"))
-            ? " (" + pyStr(usage.reason) + ")"
-            : "") +
+          (truthy(why) ? " (" + pyStr(why) + ")" : "") +
           ": its " +
           (image ? "image" : "text") +
           " calls, spending, limits or AI mode do not allow it. Continue the booklet once that changes.",
         "usage_gate",
       );
+    }
   }
   if (
     action === "index" &&

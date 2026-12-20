@@ -10,6 +10,7 @@ import {
 } from "@/project/components/conversation/artwork-viewer";
 import { wordGroups } from "@/project/components/conversation/prose-reveal";
 import { TestBadge } from "../test-badge";
+import { sizedPictureUrl, type PictureWidth } from "../picture-sizes";
 import type {
   BookletReply,
   BookletTurn,
@@ -17,8 +18,16 @@ import type {
 } from "../turn-contract";
 import { turnQuestions } from "../turn-contract";
 
-export const assetUrl = (productionId: string, assetId: string) =>
-  `/api/booklets/${encodeURIComponent(productionId)}/assets/${encodeURIComponent(assetId)}`;
+// A width asks for a stored smaller copy (strips, covers); none is the original.
+export const assetUrl = (
+  productionId: string,
+  assetId: string,
+  width?: PictureWidth,
+) =>
+  sizedPictureUrl(
+    `/api/booklets/${encodeURIComponent(productionId)}/assets/${encodeURIComponent(assetId)}`,
+    width,
+  );
 
 const prose = "text-body whitespace-pre-line [overflow-wrap:anywhere]";
 const reviewCard = "gap-3 bg-muted/20 shadow-none ring-0";
@@ -259,7 +268,10 @@ export function ReplyText({
               >
                 {question?.prompt}
               </span>
-              <AnswerText options={question?.options ?? []} reply={item.reply} />
+              <AnswerText
+                options={question?.options ?? []}
+                reply={item.reply}
+              />
             </span>
           );
         })}

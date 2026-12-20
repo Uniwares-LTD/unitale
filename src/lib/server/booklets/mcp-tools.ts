@@ -408,18 +408,25 @@ export function createBookletMcpTools(
       },
       true,
       async (v, s) => {
-        const bytes = await transfer(s).read(v.transferId, "image", s.signal);
-        const sha256 = boundedChunk(bytes, 0).sha256;
-        s.signal.throwIfAborted();
-        return media(s).retainOriginal(
-          s.productionId,
-          {
-            operationId: v.operationId,
-            outputKey: v.outputKey,
-            mime: v.mime,
-            sha256,
+        return transfer(s).consume(
+          v.transferId,
+          "image",
+          s.signal,
+          fingerprint(["retain_original", v, s.job._id]),
+          async (bytes) => {
+            const sha256 = boundedChunk(bytes, 0).sha256;
+            s.signal.throwIfAborted();
+            return media(s).retainOriginal(
+              s.productionId,
+              {
+                operationId: v.operationId,
+                outputKey: v.outputKey,
+                mime: v.mime,
+                sha256,
+              },
+              bytes,
+            );
           },
-          bytes,
         );
       },
     ),
@@ -438,26 +445,30 @@ export function createBookletMcpTools(
       true,
       async (v, s) => {
         for (const evidenceId of v.evidenceIds) await evidence(s, evidenceId);
-        const content = contentSchema.parse(
-          JSON.parse(
-            (
-              await transfer(s).read(v.transferId, "revision", s.signal)
-            ).toString("utf8"),
-          ),
-        );
-        s.signal.throwIfAborted();
-        return repo(s).appendRevision(s.productionId, {
-          ...m(s, v.mutation),
-          artifactId: v.artifactId,
-          content,
-          sources: v.sources,
-          assets: v.assets,
-          provenance: {
-            operationId: v.operationId,
-            runId: s.job._id,
-            evidenceIds: v.evidenceIds,
+        return transfer(s).consume(
+          v.transferId,
+          "revision",
+          s.signal,
+          fingerprint(["save_revision", v, s.job._id]),
+          async (bytes) => {
+            const content = contentSchema.parse(
+              JSON.parse(bytes.toString("utf8")),
+            );
+            s.signal.throwIfAborted();
+            return repo(s).appendRevision(s.productionId, {
+              ...m(s, v.mutation),
+              artifactId: v.artifactId,
+              content,
+              sources: v.sources,
+              assets: v.assets,
+              provenance: {
+                operationId: v.operationId,
+                runId: s.job._id,
+                evidenceIds: v.evidenceIds,
+              },
+            });
           },
-        });
+        );
       },
     ),
     tool(

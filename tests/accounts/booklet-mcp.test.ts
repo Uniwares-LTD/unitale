@@ -14,6 +14,29 @@ import { readTurn } from "../../src/project/booklets/turn-contract";
 import { bookletApplication } from "../../src/lib/server/booklets/application";
 import { sha, suiteFixture } from "./booklet-test-helpers";
 
+/** A part store that records reads and can refuse deletes, to prove parts are released after use. */
+function spyPartStore() {
+  const inner = memoryPartStore();
+  const keys = new Set<string>();
+  const spy = { gets: 0, failDelete: false };
+  const store: PartStore = {
+    async set(key, data, ttl) {
+      keys.add(key);
+      await inner.set(key, data, ttl);
+    },
+    async get(key) {
+      spy.gets++;
+      return inner.get(key);
+    },
+    async del(list) {
+      if (spy.failDelete) throw new Error("delete refused");
+      for (const k of list) keys.delete(k);
+      await inner.del(list);
+    },
+  };
+  return { store, spy, keys };
+}
+
 test("the Manager registers with no browser inputs, as booklet Runs send none", () => {
   const { graph } = suiteFixture();
   const inspected = inspectDifyWorkflow(graph, "raw-v1");
@@ -137,9 +160,11 @@ import {
   bookletTransfers,
   memoryPartStore,
   setTransferPartStore,
+  type PartStore,
 } from "../../src/lib/server/booklets/mcp-transfers";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
 import { reconcileBookletWorkV2 } from "../../src/lib/server/booklets/reconcile-v2";
+import { sessionDb } from "../../src/lib/server/booklets/session-db";
 import { bookletRepositoryV2 } from "../../src/lib/server/booklets/repository-v2";
 import { bookletRepository } from "../../src/lib/server/booklets/repository";
 import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
@@ -597,7 +622,10 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             ],
           }),
         );
+        const held = spyPartStore();
+        setTransferPartStore(held.store);
         const transferId = await upload(bytes, "revision");
+        assert.ok(held.keys.size > 0);
         const args = {
           mutation: await mutation(),
           transferId,
@@ -609,8 +637,135 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         };
         const saved = await ok("save_revision", args);
         revisionId = saved.revisionId;
+        // The parts are removed once used; the identical resend reads nothing.
+        assert.equal(held.keys.size, 0);
+        const readsBefore = held.spy.gets;
         assert.deepEqual(await ok("save_revision", args), saved);
+        assert.equal(held.spy.gets, readsBefore);
+        // Another use of the consumed transfer asks for the parts again, at no new budget.
+        const budgetBytes = async () =>
+          (await db.collection("bookletMcpTransferBudgets").findOne({}))!.bytes;
+        const charged = await budgetBytes();
         await denied("save_revision", { ...args, operationId: "changed" });
+        assert.match(
+          (await call("save_revision", { ...args, operationId: "changed" }))
+            .content[0].text,
+          /expired or are missing/,
+        );
+        const resend = async () => {
+          for (let offset = 0, index = 0; offset < bytes.length; index++) {
+            const end = offset + 8192;
+            await ok("transfer", {
+              action: {
+                type: "part",
+                transferId,
+                index,
+                data: bytes.subarray(offset, end).toString("base64"),
+              },
+            });
+            offset = end;
+          }
+        };
+        await resend();
+        assert.equal(await budgetBytes(), charged);
+        assert.ok(held.keys.size > 0);
+        // With the parts back, a changed call is still refused by the save itself.
+        await denied("save_revision", { ...args, operationId: "changed" });
+        // Without the marker the same call still gives the same answer.
+        const unmark = () =>
+          db
+            .collection("bookletMcpTransfers")
+            .updateOne(
+              { _id: transferId as never },
+              { $unset: { completed: "" } },
+            );
+        await unmark();
+        assert.deepEqual(await ok("save_revision", args), saved);
+        assert.equal(held.keys.size, 0);
+        // A store that refuses deletes does not fail a use that is already saved.
+        await resend();
+        await unmark();
+        held.spy.failDelete = true;
+        assert.deepEqual(await ok("save_revision", args), saved);
+        assert.ok(held.keys.size > 0);
+        held.spy.failDelete = false;
+        assert.deepEqual(await ok("save_revision", args), saved);
+        assert.equal(held.keys.size, 0);
+        // A part row is dated with its transfer, so it never outlives it.
+        const transferRow = await db
+          .collection("bookletMcpTransfers")
+          .findOne({ _id: transferId as never });
+        for (const part of await db
+          .collection("bookletMcpTransferParts")
+          .find({ transferId })
+          .toArray())
+          assert.deepEqual(part.createdAt, transferRow!.createdAt);
+        // Two identical calls racing the marker both end with the saved answer: one may
+        // find the parts already released and ask to retry, never a different result.
+        await resend();
+        await unmark();
+        const racing = await Promise.all([
+          call("save_revision", args),
+          call("save_revision", args),
+        ]);
+        assert.ok(racing.some((r) => r.isError !== true));
+        for (const r of racing)
+          if (r.isError !== true)
+            assert.deepEqual(r.structuredContent.result, saved);
+        assert.deepEqual(await ok("save_revision", args), saved);
+        assert.equal(held.keys.size, 0);
+        assert.equal(
+          await db.collection("bookletMcpTransfers").countDocuments({
+            _id: transferId as never,
+            completed: { $exists: true },
+          }),
+          1,
+        );
+        // Writes of an unfinished transaction roll back: parts are not released under
+        // it, and the retry finds neither marker nor missing parts.
+        const actor = { uid: "owner", authTime: 1 };
+        const probe = await upload(Buffer.from("probe bytes"), "revision");
+        const before = held.keys.size;
+        assert.ok(before > 0);
+        const session = db.client.startSession();
+        session.startTransaction();
+        try {
+          const inside = bookletTransfers(
+            sessionDb(db, session),
+            actor,
+            "production",
+          );
+          const { row } = await inside.begin(probe, "h");
+          await inside.read(probe, "revision", AbortSignal.timeout(5000), row);
+          await inside.finish(row, "h", { ok: true });
+          assert.equal(held.keys.size, before);
+          await session.abortTransaction();
+        } finally {
+          await session.endSession();
+        }
+        assert.equal(held.keys.size, before);
+        const outside = bookletTransfers(db, actor, "production");
+        assert.equal((await outside.begin(probe, "h")).done, undefined);
+        // The stored result equals the first answer: no undefined keys, Dates kept.
+        const first = await outside.consume(
+          probe,
+          "revision",
+          AbortSignal.timeout(5000),
+          "h2",
+          async () => ({
+            a: 1,
+            fence: undefined,
+            at: new Date(0),
+            nested: { version: undefined, n: 2 },
+          }),
+        );
+        assert.equal("fence" in first, false);
+        assert.equal(held.keys.size, 0);
+        const replay = (await outside.begin(probe, "h2")).done;
+        assert.deepEqual(replay?.result, first);
+        // Another input hash (another Run or request) is not answered from the marker.
+        assert.equal((await outside.begin(probe, "other-run")).done, undefined);
+        setTransferPartStore(undefined);
         assert.equal(
           await db.collection("bookletRevisions").countDocuments(),
           1,
@@ -664,6 +819,8 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         const bytes = Buffer.from(
           JSON.stringify({ message: "large diagnostic ".repeat(3000) }),
         );
+        const heldEvidence = spyPartStore();
+        setTransferPartStore(heldEvidence.store);
         const opened = await ok("transfer", {
           action: {
             type: "open",
@@ -718,6 +875,9 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           operationId: "text-op",
           kind: "trace",
         });
+        // Evidence parts leave the store through the shared release.
+        assert.equal(heldEvidence.keys.size, 0);
+        setTransferPartStore(undefined);
         assert.equal(
           await db.collection("bookletMcpTransferParts").countDocuments({
             transferId: opened.transferId,
@@ -993,7 +1153,10 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
         })
           .png()
           .toBuffer();
+        const held = spyPartStore();
+        setTransferPartStore(held.store);
         const transferId = await upload(bytes, "image");
+        assert.ok(held.keys.size > 0);
         const args = {
           transferId,
           operationId: "image-op",
@@ -1001,7 +1164,11 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
           mime: "image/png",
         };
         const asset = await ok("retain_original", args);
+        assert.equal(held.keys.size, 0);
+        const readsBefore = held.spy.gets;
         assert.deepEqual(await ok("retain_original", args), asset);
+        assert.equal(held.spy.gets, readsBefore);
+        setTransferPartStore(undefined);
         const ref = { assetId: asset.id, sha256: asset.sha256 };
         const image = await save(
           "reference",
@@ -3258,6 +3425,8 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             );
             const evidence = [captured!.evidenceIds.at(-1)];
             const bytes = Buffer.from(JSON.stringify(content));
+            const held = spyPartStore();
+            setTransferPartStore(held.store);
             const transfer = await successful("transfer", {
               action: "open",
               key: "publish-large-manuscript",
@@ -3348,6 +3517,31 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               fence: saved.fence,
             });
             assert.equal(viaTransfer.revisionId, saved.revisionId);
+            // The parts are removed once used; the identical resend reads nothing.
+            assert.equal(held.keys.size, 0);
+            const readsBefore = held.spy.gets;
+            assert.deepEqual(
+              await successful("save_revision", {
+                ...request,
+                content: { transferId: transfer.transferId },
+                mutationKey: "same-proposal-via-transfer",
+                fence: saved.fence,
+              }),
+              viaTransfer,
+            );
+            assert.equal(held.spy.gets, readsBefore);
+            // The same transfer and mutation key with another request is not answered
+            // from the marker: it needs the parts again.
+            const changedUse = await invoke("save_revision", {
+              ...request,
+              artifactId: "page-spec-v2",
+              content: { transferId: transfer.transferId },
+              mutationKey: "same-proposal-via-transfer",
+              fence: saved.fence,
+            });
+            assert.equal(changedUse.isError, true);
+            assert.match(JSON.stringify(changedUse), /expired or are missing/);
+            setTransferPartStore(undefined);
             // By reference alone: the app takes proposal, sources, evidence and key from the retained work (#64).
             const wrongArtifact = await invoke("save_revision", {
               artifactId: "page-spec-v2",

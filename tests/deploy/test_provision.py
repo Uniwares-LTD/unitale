@@ -220,15 +220,19 @@ class ProvisionTests(unittest.TestCase):
         path.write_text(json.dumps(original))
         environment.load("staging", self.root)
 
-    def test_tracked_production_profile_selects_the_object_store_without_inventing_values(self):
-        tracked = json.loads((REPO / "deploy/environments/production.json").read_text())["runtime"]
-        self.assertEqual(tracked["ASSET_STORE"], "s3")
-        for key in ("ASSET_S3_ENDPOINT", "ASSET_S3_REGION", "ASSET_S3_BUCKET"):
-            self.assertIsNone(tracked[key])
-        for secret in ("ASSET_S3_ACCESS_KEY_ID", "ASSET_S3_SECRET_ACCESS_KEY"):
-            self.assertNotIn(secret, tracked)
-        with self.assertRaisesRegex(ValueError, "runtime.ASSET_S3_BUCKET"):
-            environment.load("production", REPO)
+    def test_tracked_live_profiles_select_separate_object_stores_without_credentials(self):
+        profiles = {target: json.loads((REPO / f"deploy/environments/{target}.json").read_text())["runtime"]
+                    for target in ("staging", "production")}
+        for tracked in profiles.values():
+            self.assertEqual(tracked["ASSET_STORE"], "s3")
+            self.assertTrue(tracked["ASSET_S3_ENDPOINT"].startswith("https://"))
+            for key in ("ASSET_S3_REGION", "ASSET_S3_BUCKET", "ASSET_S3_PREFIX"):
+                self.assertTrue(tracked[key])
+            for secret in ("ASSET_S3_ACCESS_KEY_ID", "ASSET_S3_SECRET_ACCESS_KEY"):
+                self.assertNotIn(secret, tracked)
+        # Production data never shares a bucket or a prefix with staging.
+        for key in ("ASSET_S3_BUCKET", "ASSET_S3_PREFIX"):
+            self.assertNotEqual(profiles["staging"][key], profiles["production"][key])
 
     def test_preview_makes_no_provider_or_private_file_changes(self):
         output = self.run_provision(False)

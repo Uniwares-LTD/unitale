@@ -149,7 +149,7 @@ and positions, and an acceptance or completion from its single candidate review;
 completion is refused when the reviewed manifest is no longer current. It refuses with the
 action or stored value that resolves the refusal. This changes who writes the fields, not who
 decides to review. The release order is in the
-[staging runbook](../../staging-first-deployment.md#release-the-one-package-booklet-update-p7-planned).
+[staging runbook](../../staging-first-deployment.md#release-the-one-package-booklet-update-p7).
 
 Mandatory image preflight and independent review remain Manager behavior requirements.
 Run deterministic structural checks before paid AI review. Manager reviews artifacts

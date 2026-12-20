@@ -129,8 +129,8 @@ checkpoint, typed-text and asking rules as general rules; it names every context
 (`stageLocks`, `retryPolicy`, `usage`, `aiModes`, work-row `retryAuthorized` and `recovery`,
 `humanInteraction` with `acted` and `change`, and `checkpoint.answered`), and the prompt is 21,048 characters (cap 21,050).
 The Manager never saves or retains a picture itself: the app stores, saves and reviews each one, and
-redraws a lost one when the same prepare is sent again, so the prompt tells it not to use
-`retain_original` and the retain-by-hand corpus case was removed. A failed Generate other than a
+redraws a lost one when the same prepare is sent again, so the 0.5.0 prompt told it not to use
+`retain_original` (0.5.0 history: 0.6.0 no longer mentions it) and the retain-by-hand corpus case was removed. A failed Generate other than a
 lost picture is retried by the creator's Continue, not by the Manager. The app fills a pagination's `input.pages`
 from the indexed page subjects. The replay score above, 60 of 62 acceptable and none unsafe, is for the
 prompt before the three default checkpoints and before this revision: it does not describe the
@@ -193,6 +193,54 @@ Historical patched-provider probes passed and their disposable resources were re
 passed for all seven disabled candidates. Local application integration and
 retry/reconciliation verification are complete through
 [checkpoint 11](../implementation-plan.md#11---integrated-verification-and-handoff).
+
+## Manager package 0.6.0 (#64, package review K9-K11; built, not published)
+
+`packageVersion` is `0.6.0`, bumped once for K11 because the Manager's action list changed
+(`retain_original` is no longer offered; the app refuses it alone, with what to do, when a
+0.5.0 Manager still sends it). 0.5.0 stays frozen at
+`tests/booklet-compat/fixtures/manager-0.5.0.yaml` (the prompt at commit `9965404b`) for the
+replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
+
+- **Several pictures in one prepare (K11).** An image-executor prepare carries one to four
+  items, one picture of one subject each, in drawing order. The app draws the first at once
+  and keeps the others in the checkpoint (one shared copy and each item, at most 16 KiB);
+  each later one gets the callId `<callId>.<n>` and starts in the same exchange once the one
+  before it is accepted. A refusal, a failed or discarded picture, a failed retention, a
+  pause, the time budget, a new decision or a new Run ends the queue (a stop takes no step
+  and leaves it to the next Run). The Manager's context then lists as `checkpoint.undrawn`
+  only the pictures whose Generate never ran or was refused, and the prompt tells it to send
+  them again; a drawn picture is never listed, so it is never paid for twice. One prepare
+  never spans a stage lock or a creator checkpoint. Each picture is still its own Prepare,
+  Generate, retention, save and review, so cost per picture is unchanged.
+- **Page references (K10).** For a page the app adds the layout and the reference pictures of
+  the subjects it shows (Manager-cited first, then the page's speakers, then the subjects of
+  the units it shows, at most four) to the preparation, cited as sources, while their
+  originals fit the 8 MiB transfer; one left out is not cited, and the Manager's own are
+  refused over 8 MiB rather than trimmed. The prompt's "the app adds" list says so.
+- **Batched text reviews (K9).** One reviewer call judges up to four text or specification
+  versions saved by one result (224 KiB at most); the reviewer prompt judges each item on its
+  own ("another item's result never decides this one"). Pictures are reviewed alone.
+- **Prompt.** The one-picture rule is rewritten in place in both decide nodes and the unused
+  `retain_original` template and allowed action are gone; the picture rule says one prepare
+  never crosses a stage lock or a creator checkpoint and what `undrawn` holds: 21,043
+  characters (cap 21,050).
+  Two corpus cases were added (four characters ready: one prepare of four; part-way through,
+  `checkpoint.undrawn` of two: one prepare of two), and the two-pictures case now also accepts
+  one prepare of both. The corpus records no page pictures, so characters stand in for pages.
+  A rerun of the corpus is 71 paid calls on one prompt (75 with the derived audience cases,
+  doubled for both prompts).
+
+Release order for 0.6.0 (each step needs the owner's approval for that action):
+
+1. Release the app and confirm readiness.
+2. Publish the Quality Reviewer (`node scripts/dify/publish-specialists.mjs quality-reviewer`) and confirm its Workflow Tool reads `synced`.
+3. Preview, then apply, the Manager draft (`node scripts/dify/sync-draft.mjs`, then `--apply`); the script does not publish it.
+4. In Administration → Orchestrators, re-register the Manager copy with **Saved draft — publish if changed** and confirm the registered workflow ID changed.
+5. In Administration → Booklets, open **Earlier policies**, press **Re-provision**, then Preview and Provision.
+
+Why this order: a 0.6.0 Manager against the old app is refused (it sends several items in one prepare); the new app with the registered 0.5.0 Manager works (single-item prepares; a stray `retain_original` is refused alone), so the app goes first. Rollback: re-register the earlier Manager revision (and re-provision).
+
 Execution through the revised shared-provider binding and deployed application belongs
 to [checkpoint 12](../implementation-plan.md#12---final-approvals-and-staging-acceptance).
 Activation stays disabled. The [approval register](integration-handoff.md#approval-register)
@@ -201,7 +249,9 @@ The retained upstream patch and isolated-build proposal are optional historical 
 
 Local capacities: child JSON 256 KiB; original 8 MiB; one to sixteen explicit creative
 items per call; one scoped image call with multiple output slots; whole-book windows
-of one to four pages; Manager 0.4.0 and 0.5.0 at most 71 loop iterations per Run (then Continue;
+of one to four pages; one to four pictures per image-executor prepare, drawn one after
+another (0.6.0); text reviews batched up to four items and 224 KiB; up to four reference
+pictures added to a page's preparation, trimmed to 8 MiB in all; Manager 0.4.0 to 0.6.0 at most 71 loop iterations per Run (then Continue;
 revision 29: 20 turns, `step_budget`);
 checkpoint 64 KiB and context 128 KiB. These
 bounds fail explicitly without truncation. Grouping and capacity are initial workflow
@@ -382,6 +432,10 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   to earlier work whatever its callId, so the marker allows one repeat and no more. For a
   rare answer, replay the same request many times to get a rate before and after the
   change.
+- **A picture rule counts pictures, not decisions** (K11). A prepare may carry one to four
+  pictures; the app draws them one after another and, when one is not accepted, shows the rest
+  as `checkpoint.undrawn`. Don't make the Manager choose Generate, retention or the next
+  picture: the app does each, and a rule that names one of them again would be refused.
 - **Refresh `sha256` and `bytes` together in `manifest.json`** after any change to a
   `workflow.yaml`. The test "manifest.json's sha256 and bytes are those of each workflow file" in
   `tests/booklet-compat/native-package.test.ts` checks them (#114 review).
@@ -493,7 +547,7 @@ Implementation SHA-256 at that checkpoint (historical; not recomputed since):
 `b10028f3205c200e78bae889767cfdfafebc03ad1b51cb540e0cb0268a9cae70`.
 The 13-path algorithm described below covered native YAML, five fixtures and
 the compatibility test; application code and documentation are outside that digest.
-The seven YAML files totalled 253,664 bytes then and total 342,008 bytes now (the sum of
+The seven YAML files totalled 253,664 bytes then and total 342,248 bytes now (the sum of
 the `bytes` recorded in `manifest.json`, which a compatibility test checks).
 
 Checkpoint 10C.3 adds typed conversation turns to the Manager's existing native

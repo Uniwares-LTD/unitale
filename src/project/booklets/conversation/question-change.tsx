@@ -249,6 +249,15 @@ export function QuestionChangeQuote({
                   <ExternalLink aria-hidden="true" />
                 </a>
               </Button>
+              {/* Without enough credits the creator can still drop the change and answer. */}
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-(--control-touch-sm) w-full"
+                onClick={state.cancel}
+              >
+                {t("m19766ed6ccb2")}
+              </Button>
             </>
           ) : (
             <div className="flex flex-wrap gap-2">
