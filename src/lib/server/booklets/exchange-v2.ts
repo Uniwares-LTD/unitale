@@ -15,6 +15,7 @@ import {
   plainTransaction,
   readImmutable,
   readImmutables,
+  readOriginals,
   sessionDb,
 } from "./session-db";
 import {
@@ -228,6 +229,34 @@ function managerModel(
   return { next: model === "fast" ? "decide" : "decide-strong", model };
 }
 
+/** K11 review F2: the chain's legs in one call, carried across its levels. */
+export type ChainLegs = {
+  longest: number;
+  lastStart: number | null;
+  stop: boolean;
+};
+/**
+ * The chain's time budget for one level of a call: `leg` records a chain start, `over`
+ * says whether the next start would end past `exchangeBudget.ms`, judged by the longest
+ * leg so far. `legs` is shared by the call's levels, so a level begins with what the
+ * levels before it measured (K11 review F2).
+ */
+export function chainClock(
+  began: number,
+  legs: ChainLegs,
+  now: () => number = () => performance.now(),
+) {
+  return {
+    leg() {
+      const at = now();
+      if (legs.lastStart !== null)
+        legs.longest = Math.max(legs.longest, at - legs.lastStart);
+      legs.lastStart = at;
+    },
+    over: () => now() - began + legs.longest >= exchangeBudget.ms,
+  };
+}
+
 class ActionRefused extends Error {
   constructor(
     readonly index: number,
@@ -239,6 +268,8 @@ class ActionRefused extends Error {
 }
 /** The chain index of a step that follows a specialist's result, not a Manager action. */
 const chained = -1;
+/** K11: refusal indexes of queued pictures count down from here, one per picture started. */
+const queuedIndex = -100;
 /** Bound on the steps one exchange runs along a chain (review, picture). */
 const chainSteps = 12;
 /**
@@ -563,6 +594,8 @@ export function bookletExchangeToolV2(deps: {
     depth = 0,
     prior: Stored["outcomes"] = [],
     began = performance.now(),
+    // K11 review F2: the chain's legs are measured across the levels of one call.
+    legs: ChainLegs = { longest: 0, lastStart: null, stop: false },
   ): Promise<{
     reply: ExchangeReply;
     images: { data: Uint8Array; mimeType: string }[];
@@ -954,6 +987,7 @@ export function bookletExchangeToolV2(deps: {
                 retentionFailure,
                 // K11: the last level a queue of pictures may continue on.
                 lastLevel: depth >= pictureQueue.items,
+                legs,
               },
               // A refused or moved attempt is timed too.
             ).finally(() =>
@@ -967,7 +1001,11 @@ export function bookletExchangeToolV2(deps: {
             // The book page wakes at the commit, not after the reply is built (#64 R2 item 6).
             void signalBooklet(db, production._id as string);
             // One more level per picture a decision queued (K11), each inside the budget.
-            if (continued(stored) && depth < 1 + pictureQueue.items) {
+            if (
+              continued(stored) &&
+              depth < 1 + pictureQueue.items &&
+              !legs.stop
+            ) {
               // Fake finished a picture at dispatch; store its original, then go on along the chain.
               const callId = stored.request;
               // The chained exchange carries no decision: this one's was applied above.
@@ -986,6 +1024,7 @@ export function bookletExchangeToolV2(deps: {
                 depth + 1,
                 [...prior, ...stored.outcomes],
                 began,
+                legs,
               );
               // The reply lists both steps' outcomes; a resend replays both receipts.
               return {
@@ -1050,6 +1089,8 @@ export function bookletExchangeToolV2(deps: {
       retentionFailure?: string | null;
       /** K11: a "continue" from this level is answered by the Manager, not followed. */
       lastLevel?: boolean;
+      /** The chain's legs so far in this call, across its levels. */
+      legs?: ChainLegs;
     } = { prior: [], setting: Promise.resolve("fast") },
   ): Promise<{ stored: Stored; production: Obj }> {
     const db = exchangeCallDb(deps.getDb());
@@ -1208,13 +1249,14 @@ export function bookletExchangeToolV2(deps: {
         }
       };
       let steps = 0;
+      /** Queued pictures started in this transaction, for their own refusal index. */
+      let pictureStarts = 0;
       const began = sizing.began ?? performance.now();
-      /** The longest leg between two chain starts so far, as the estimate of the next one. */
-      let longest = 0;
-      let lastStart: number | null = null;
+      /** The longest leg between two chain starts so far (in this call, across its
+       * levels), as the estimate of the next one. */
+      const legs = sizing.legs ?? { longest: 0, lastStart: null, stop: false };
       /** Past the budget, the chain starts no new step; what is done is replied. */
-      const overBudget = () =>
-        performance.now() - began + longest >= exchangeBudget.ms;
+      const { leg, over: overBudget } = chainClock(began, legs);
       /** Pictures this exchange discarded (D15), counted in its closing write. */
       let discarded = 0;
 
@@ -1419,12 +1461,15 @@ export function bookletExchangeToolV2(deps: {
             },
             [split.first, ...split.rest].flatMap(pictureTargets),
           );
-        } else if (
+        }
+        // Only the targets drawn now leave the undrawn list, once the step has passed the
+        // fill and the guard; the others stay listed (K11 review F5).
+        const drawsNow =
           guardAction === "image-executor" &&
-          childArgs.operation === "prepare"
-        )
-          // Only the targets drawn now leave the list; the others stay undrawn.
-          state = withoutUndrawn(state, pictureTargets(childArgs));
+          childArgs.operation === "prepare" &&
+          !isObj(state.pictures)
+            ? pictureTargets(childArgs)
+            : [];
         // The app completes what the Manager cites from the stored records (P1a).
         // What it cannot fill is refused as the guard refuses: noted, or a pause on a repeat.
         let unfilled: string | null = null;
@@ -1568,6 +1613,7 @@ export function bookletExchangeToolV2(deps: {
           continue;
         }
         if (name === "service") {
+          if (drawsNow.length) state = withoutUndrawn(state, drawsNow);
           await service(step, final, index);
           continue;
         }
@@ -2570,7 +2616,7 @@ export function bookletExchangeToolV2(deps: {
             Array.isArray(state.pictures.queue) &&
             state.pictures.queue.length
           )
-            await nextPicture(index);
+            await nextPicture();
         }
       }
       /**
@@ -2578,8 +2624,12 @@ export function bookletExchangeToolV2(deps: {
        * Manager's own prepare. A refusal, a pause or the time budget ends the queue, and
        * the Manager's context shows the pictures left undrawn.
        */
-      async function nextPicture(index: number) {
+      async function nextPicture() {
         if (refusal || reply.next !== decides) return;
+        // Each queued picture runs under its own index, the same on a rerun: when the
+        // app refuses its registration or dispatch, only that picture is refused, and the
+        // result and acceptance of the one before it stand (K11 review F1).
+        const index = queuedIndex - ++pictureStarts;
         const [entry, ...rest] = (state.pictures as Obj).queue as Obj[];
         const args = queuedPicture((state.pictures as Obj).shared, entry);
         state = {
@@ -2591,6 +2641,16 @@ export function bookletExchangeToolV2(deps: {
             queue: rest,
           },
         };
+        if (refusedAt?.index === index) {
+          ({ state, refusal } = refuse(state, "service", args, null, {
+            appReason: refusedAt.reason,
+          }));
+          refusal = { action: "chain:image-executor", reason: refusal!.reason };
+          outcomes.push({ action: "chain:image-executor", status: "refused" });
+          return;
+        }
+        // A queued picture is a chain start too: its leg counts before the budget check.
+        leg();
         if (overBudget()) {
           outcomes.push({
             action: "chain:image-executor",
@@ -2675,10 +2735,8 @@ export function bookletExchangeToolV2(deps: {
         registration: Obj = {},
       ) {
         if (refusal || reply.next !== decides) return;
-        const now = performance.now();
         context.phase?.("chainSteps", 1);
-        if (lastStart !== null) longest = Math.max(longest, now - lastStart);
-        lastStart = now;
+        leg();
         if (child.operation !== "generate" && overBudget()) {
           // Saved versions wait for the Manager, which asks for their review next turn;
           // the outcome names every version this review and its queue would have covered.
@@ -2736,14 +2794,18 @@ export function bookletExchangeToolV2(deps: {
       }
 
       // K11: a queue goes on only along its own chain: a reply to the Manager, a pause,
-      // a refusal or the last level of continuing ends it, and the context shows the
-      // pictures left undrawn.
+      // a refusal, the last level of continuing or the time budget ends it, and the
+      // context shows the pictures left undrawn. A "continue" past the budget is not
+      // followed in this call (K11 review F2): the next exchange stores the original.
+      legs.stop =
+        reply.next === "continue" &&
+        (sizing.lastLevel === true || overBudget());
       if (
         isObj(state.pictures) &&
         (refusal !== null ||
           !(
             (reply.next ?? decides).startsWith("child:") ||
-            (reply.next === "continue" && !sizing.lastLevel)
+            (reply.next === "continue" && !legs.stop)
           ) ||
           (!state.pictures.current &&
             !(
@@ -3530,26 +3592,15 @@ function fillStore(
         ? { assetId: String(row._id), sha256: String(row.sha256) }
         : null;
     },
-    sizes: async (assetIds) => {
-      const rows = await db
-        .collection("bookletAssets")
-        .find(
-          {
-            _id: { $in: assetIds } as never,
-            ownerId,
-            productionId: production._id,
-            state: "ready",
-            originalAssetId: null,
-          },
-          { projection: { _id: 1, bytes: 1 } },
-        )
-        .toArray();
-      return new Map(
-        rows
-          .filter((row) => typeof row.bytes === "number")
-          .map((row) => [String(row._id), row.bytes as number]),
-      );
-    },
+    // Owned ready originals by the rule the registration reads them by (any of the owner's
+    // productions; it then checks this production's attachment), in one read that the
+    // registration reuses (K10 review F3, F7).
+    sizes: async (assetIds) =>
+      new Map(
+        [...(await readOriginals(db, ownerId, assetIds))]
+          .filter(([, row]) => typeof row?.bytes === "number")
+          .map(([id, row]) => [id, row!.bytes as number]),
+      ),
     findings: async (ids) => {
       const found: Obj[] = [];
       for (const row of await assessmentsWith(ids))

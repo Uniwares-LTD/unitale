@@ -956,16 +956,18 @@ imported.
   the book fake. Since K10 a page's Prepare is drawn beside the reference pictures of the
   subjects it shows, from the stored records: the references the Manager cited, then the
   speakers of the page's lettering, then the subjects of the manuscript units its
-  lettering comes from, each once and at most four. Each is cited as a source (so the
-  page's image review attaches it beside the page) and its original is added to
-  `references`, which makes the drawing an edit. The originals are sized in one read: the
-  app adds a reference only while all of them fit the 8 MiB transfer, and one it leaves
-  out is not cited either. The references the Manager sent or cited are never left out:
-  over 8 MiB they are refused, asking for fewer. (The registration's own 8 MiB trim, for a
-  request built elsewhere, uncites what it drops and draws with mode `generate` when none
-  is left.) One read loads the page's specification, the manuscript, the style, the layout
-  and every reference's current revision, and the registration reads the cited originals
-  in one command (before K10, one per original).
+  lettering comes from, each once. Each is cited as a source (so the page's image review
+  attaches it beside the page) and its original is added to `references`, which makes the
+  drawing an edit. The references the Manager sent or cited are its own: they are never
+  left out and do not count towards the app's four; the app adds its own only while the
+  total stays at most four. The originals are sized in one read of the owner's ready
+  originals, the same rule the registration reads them by: the app adds a reference only
+  while all of them fit the 8 MiB transfer, and one it leaves out is not cited either. The
+  Manager's own over 8 MiB, or more than 16, are refused, asking for fewer. The
+  registration never trims a request: one whose references do not fit is refused by its
+  schema. One read loads the page's specification, the manuscript, the style, the layout
+  and every reference's current revision; the originals' read is shared by the fill and
+  the registration, so it is one command per Prepare (before K10, one per original).
   The app does not choose a whole-book review's continuity pairs: that stays the
   Manager's. Since K11 an image-executor prepare may carry one to four items, one picture of
   one subject each, in drawing order. The exchange splits them before any fill: the first is
@@ -974,14 +976,19 @@ imported.
   (a larger queue is refused, asking for fewer or shorter pictures). The Manager's context
   never shows `pictures`. The second is sent as `<callId>.2`, the third as `<callId>.3`,
   each with its own registration target when the Manager gave one per item. When a picture
-  is accepted, the same exchange starts the next Prepare and Generate. A refusal, a failed
+  is accepted, the same exchange starts the next Prepare and Generate. A queued picture
+  the app refuses (at its fill, registration or dispatch) is refused alone: the picture
+  before it, its review and its acceptance stand. A queued picture's start counts in the
+  exchange's time budget, which is carried across the levels of continuing inside one
+  call. A refusal, a failed
   or discarded picture, a failed retention, a pause, a new decision, the time budget, the
   last level of continuing inside one call, or a new Run ends the queue. A stop (a
   cancellation, an account stop or a change) takes no step and leaves the queue to the
   next Run, which ends it. The context then lists as `checkpoint.undrawn` only the pictures
   whose Generate never ran or was refused; a drawn one (its Generate registered) is the
   app's to keep, save, review or recover, like any picture. Undrawn targets not sent again
-  stay listed; a prepare removes only the ones it draws. More than four items, two items for
+  stay listed; a prepare removes only the ones it draws, once its step passes the guard (a
+  prepare refused at its fill or guard leaves the list as it was). More than four items, two items for
   one subject or a subject sent twice is refused before anything runs.
 - **Time budget:** the chain starts a step only when, judged by the longest leg between
   two chain starts so far, the exchange should still answer within 7 s of its start. A

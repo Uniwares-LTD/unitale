@@ -4848,14 +4848,14 @@ test("booklet exchange", async (t) => {
             .toArray()
         ).map((row) => row._id);
         const before = await production();
-        const names = ["q1", "q2", "q3", "q4", "q5", "q6", "q7"];
+        const names = ["q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9"];
         const budget = exchangeBudget.ms;
         let executions = 0;
         await db.collection("bookletProductions").updateOne(
           { _id: "production" as never },
           {
             $inc: {
-              "creativeConfigSnapshot.styleSamples": 7,
+              "creativeConfigSnapshot.styleSamples": 9,
               "creativeConfigSnapshot.execution.maxImageCalls": 10,
               "creativeConfigSnapshot.execution.maxTextCalls": 10,
             },
@@ -5324,11 +5324,101 @@ test("booklet exchange", async (t) => {
           assert.equal(view.pictures, undefined);
           await passed(q6);
           assert.equal(await generates("q6"), 1);
+          // 9b. A queued picture its dispatch refuses (here the style stage locks after the
+          // first is drawn): the accepted picture stays accepted and its review is recorded
+          // once; only the next picture is refused, and it and the rest are listed undrawn
+          // beside the earlier ones (K11 review F1).
+          const capped = await prepare("queue-capped", ["q8", "q9"]);
+          assert.equal(capped.refusal, null, brief(capped));
+          const q8Review = await drawn(capped, served);
+          const locks = (await production()).stageLocks;
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                "stageLocks.style": {
+                  operationId: "k11-style-lock",
+                  lockedAt: new Date(),
+                  sourceRevisionIds: [],
+                },
+              },
+            },
+          );
+          const ceilinged = await passed(q8Review).finally(() =>
+            db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $set: { stageLocks: locks } },
+              ),
+          );
+          const tally = (action: string, status?: string) =>
+            ceilinged.outcomes.filter(
+              (o: any) =>
+                o.action === action && (!status || o.status === status),
+            ).length;
+          assert.deepEqual(
+            [
+              tally("chain:record_assessment"),
+              tally("chain:record_acceptance"),
+              tally("chain:image-executor", "refused"),
+            ],
+            [1, 1, 1],
+            brief(ceilinged),
+          );
+          assert.match(
+            String(ceilinged.refusal?.reason),
+            /style/,
+            brief(ceilinged),
+          );
+          const q8 = (await production()).subjects
+            .flatMap((subject: any) => subject.artifacts)
+            .find((artifact: any) => artifact.id === "q8-output");
+          assert.ok(q8.currentRevisionId, brief(ceilinged));
+          assert.equal(q8.acceptedRevisionId, q8.currentRevisionId);
+          const capEnded = await checkpoint();
+          assert.equal(capEnded.pictures, undefined);
+          assert.deepEqual(capEnded.undrawn, [
+            "q7-sample",
+            "q1-sample",
+            "q2-sample",
+            "q9-sample",
+          ]);
+          assert.equal(await generates("q9"), 0);
+          // 9c. A single prepare refused by its fill keeps its picture listed undrawn: it
+          // leaves the list only once its step passes the guard (K11 review F5).
+          const unfilled = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Draw the sample.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  service: "image-executor",
+                  operation: "prepare",
+                  callId: "single-unfilled",
+                  items: [{ targetId: "q9-sample" }],
+                  sources: ["no-such-artifact"],
+                },
+              ],
+            },
+          });
+          assert.notEqual(unfilled.refusal, null, brief(unfilled));
+          assert.deepEqual((await checkpoint()).undrawn, [
+            "q7-sample",
+            "q1-sample",
+            "q2-sample",
+            "q9-sample",
+          ]);
           // 10. A picture the store refuses to keep pauses mid-queue: it is drawn, so only the
           // pictures after it are listed, beside the earlier ones not sent again.
           const failing = await prepare("queue-kept", ["q7", "q1"]);
           assert.equal(failing.refusal, null, brief(failing));
-          assert.deepEqual((await checkpoint()).undrawn, ["q2-sample"]);
+          assert.deepEqual((await checkpoint()).undrawn, [
+            "q2-sample",
+            "q9-sample",
+          ]);
           const refusedKeep = await drawn(failing, resized);
           assert.equal(
             refusedKeep.code,
@@ -5337,7 +5427,11 @@ test("booklet exchange", async (t) => {
           );
           const kept = await checkpoint();
           assert.equal(kept.pictures, undefined);
-          assert.deepEqual(kept.undrawn, ["q2-sample", "q1-sample"]);
+          assert.deepEqual(kept.undrawn, [
+            "q2-sample",
+            "q9-sample",
+            "q1-sample",
+          ]);
           assert.equal(await generates("q7"), 1);
         } finally {
           exchangeBudget.ms = budget;
@@ -5368,6 +5462,289 @@ test("booklet exchange", async (t) => {
                 "checkpoint.pictures": "",
                 "checkpoint.undrawn": "",
               },
+            },
+          );
+        }
+      },
+    );
+    await t.test(
+      "a page is prepared beside its speaker's stored reference, cited as a source; an original past 8 MiB is neither sent nor cited (K10)",
+      async () => {
+        const previousMode = process.env.DIFY_MODE,
+          previousBase = process.env.DIFY_BASE_URL;
+        process.env.DIFY_MODE = "live";
+        process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
+        const works = db.collection("bookletWork");
+        const revisions = db.collection("bookletRevisions");
+        const assets = db.collection("bookletAssets");
+        const before = await production();
+        const rowsKnown = (
+          await works
+            .find({ productionId: "production" }, { projection: { _id: 1 } })
+            .toArray()
+        ).map((row) => row._id);
+        const assetId = fingerprint(["k10-nour-original"]);
+        const sha256 = fingerprint(["k10-nour-bytes"]);
+        const inserted: string[] = [];
+        try {
+          const indexed = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Index the page.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [
+                    {
+                      id: "k10-page",
+                      kind: "page",
+                      label: "Page",
+                      pageRole: "story",
+                    },
+                    {
+                      id: "k10-nour",
+                      kind: "character",
+                      label: "Nour",
+                      pageRole: null,
+                    },
+                  ],
+                  artifacts: [
+                    {
+                      artifactId: "k10-page-spec",
+                      subjectId: "k10-page",
+                      kind: "page-spec",
+                    },
+                    {
+                      artifactId: "k10-page-image",
+                      subjectId: "k10-page",
+                      kind: "page-image",
+                    },
+                    {
+                      artifactId: "k10-nour-reference",
+                      subjectId: "k10-nour",
+                      kind: "reference",
+                    },
+                    {
+                      artifactId: "k10-layout",
+                      subjectId: "book-subject",
+                      kind: "book-layout",
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+          assert.equal(indexed.refusal, null, brief(indexed));
+          const canvas = (await production()).creativeConfigSnapshot.canvas;
+          // The page's lettering names Nour as its speaker.
+          const panel = {
+            id: "p1",
+            noText: false,
+            lettering: [
+              {
+                textId: "k10-text",
+                kind: "speech",
+                text: "Hi",
+                start: 0,
+                end: 2,
+                speaker: "k10-nour",
+              },
+            ],
+          };
+          const template = (await revisions.findOne({
+            productionId: "production",
+            artifactId: "sample-spec",
+          }))!;
+          const style = (await revisions.findOne({
+            productionId: "production",
+            artifactId: "sample-style",
+          }))!;
+          const revisionOf = (
+            id: string,
+            artifactId: string,
+            subjectId: string,
+            content: Record<string, unknown>,
+            assetsOf: { assetId: string; sha256: string }[] = [],
+          ) => {
+            const row = revisionV2Schema.parse({
+              ...template,
+              _id: id,
+              artifactId,
+              subjectId,
+              kind: content.kind,
+              content,
+              assets: assetsOf,
+            }) as any;
+            row.contentHash = fingerprint(row.content);
+            return row;
+          };
+          const rows = [
+            revisionOf("k10-spec-revision", "k10-page-spec", "k10-page", {
+              kind: "page-spec",
+              pageId: "k10-page",
+              panels: [panel],
+            }),
+            revisionOf("k10-layout-revision", "k10-layout", "book-subject", {
+              kind: "book-layout",
+              canvas: { width: canvas.width, height: canvas.height },
+              direction: "ltr",
+              pages: [{ id: "k10-page", role: "story", panels: [panel] }],
+            }),
+            revisionOf(
+              "k10-reference-revision",
+              "k10-nour-reference",
+              "k10-nour",
+              { kind: "reference", asset: { assetId, sha256 } },
+              [{ assetId, sha256 }],
+            ),
+          ];
+          await revisions.insertMany(rows as never);
+          inserted.push(...rows.map((row) => row._id));
+          await assets.insertOne({
+            _id: assetId as never,
+            ownerId: "owner",
+            productionId: "production",
+            state: "ready",
+            originalAssetId: null,
+            sha256,
+            bytes: 1234,
+            mimeType: "image/png",
+            attachments: ["k10-reference-revision"],
+          });
+          const current: Record<string, string> = {
+            "k10-page-spec": "k10-spec-revision",
+            "k10-layout": "k10-layout-revision",
+            "k10-nour-reference": "k10-reference-revision",
+            "sample-style": String(style._id),
+          };
+          const now = await production();
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                subjects: now.subjects.map((subject: any) => ({
+                  ...subject,
+                  artifacts: subject.artifacts.map((artifact: any) =>
+                    current[artifact.id]
+                      ? { ...artifact, currentRevisionId: current[artifact.id] }
+                      : artifact,
+                  ),
+                })),
+                "checkpoint.pending": null,
+              },
+            },
+          );
+          const draw = (callId: string) =>
+            fenceNow().then((fence) =>
+              exchange({
+                fence,
+                decision: {
+                  reason: "Draw the page.",
+                  actions: [
+                    {
+                      action: "service",
+                      final: true,
+                      service: "image-executor",
+                      operation: "prepare",
+                      callId,
+                      items: [{ targetId: "k10-page" }],
+                      sources: [],
+                    },
+                  ],
+                },
+              }),
+            );
+          // Each Prepare starts afresh: the one before it is not a correction to make.
+          const forget = async () => {
+            await works.deleteMany({
+              productionId: "production",
+              _id: { $nin: rowsKnown },
+            });
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $set: { "checkpoint.pending": null }, $unset: { usage: "" } },
+              );
+          };
+          const prepared = async (callId: string) =>
+            (await works.findOne({ productionId: "production", callId }))!
+              .requestPayload as any;
+          // The speaker's reference is added, cited, and the drawing is an edit of it.
+          const drawn = await draw("k10-draw");
+          assert.equal(drawn.refusal, null, brief(drawn));
+          const first = await prepared("k10-draw");
+          assert.deepEqual(
+            first.references.map((r: any) => [r.assetId, r.sha256]),
+            [[assetId, sha256]],
+          );
+          assert.ok(
+            first.sources.some(
+              (s: any) => s.artifactId === "k10-nour-reference",
+            ),
+          );
+          assert.equal(first.items[0].input.settings.mode, "edit");
+          // An original past the transfer is left out and not cited: the page is generated.
+          await assets.updateOne(
+            { _id: assetId as never },
+            { $set: { bytes: 9 * 1024 * 1024 } },
+          );
+          await forget();
+          const bare = await draw("k10-draw-large");
+          assert.equal(bare.refusal, null, brief(bare));
+          const second = await prepared("k10-draw-large");
+          assert.deepEqual(second.references, []);
+          assert.ok(
+            !second.sources.some(
+              (s: any) => s.artifactId === "k10-nour-reference",
+            ),
+          );
+          assert.equal(second.items[0].input.settings.mode, "generate");
+          // The Manager's own citation of it is refused with what to do, never trimmed.
+          await forget();
+          const cited = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Draw the page beside Nour.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  service: "image-executor",
+                  operation: "prepare",
+                  callId: "k10-draw-cited",
+                  items: [{ targetId: "k10-page" }],
+                  sources: ["k10-nour-reference"],
+                },
+              ],
+            },
+          });
+          assert.match(
+            String(cited.refusal?.reason),
+            /Send fewer reference pictures for this page/,
+            brief(cited),
+          );
+        } finally {
+          if (previousMode === undefined) delete process.env.DIFY_MODE;
+          else process.env.DIFY_MODE = previousMode;
+          if (previousBase === undefined) delete process.env.DIFY_BASE_URL;
+          else process.env.DIFY_BASE_URL = previousBase;
+          await works.deleteMany({
+            productionId: "production",
+            _id: { $nin: rowsKnown },
+          });
+          await revisions.deleteMany({ _id: { $in: inserted as never[] } });
+          await assets.deleteOne({ _id: assetId as never });
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              // A page's Generate locks the style and reference stages.
+              $set: {
+                subjects: before.subjects,
+                stageLocks: before.stageLocks,
+                "checkpoint.pending": null,
+              },
+              $unset: { usage: "" },
             },
           );
         }

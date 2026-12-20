@@ -67,6 +67,8 @@ export type FillStore = {
 };
 /** K10: the originals a picture is drawn beside travel in one transfer of at most this. */
 export const referenceBytes = 8 * 1024 * 1024;
+/** The image executor takes at most this many reference pictures in one call. */
+export const referenceCount = 16;
 
 export const defaultImageModel = "gpt-image-2.5-sunburst";
 /** K10: reference pictures a page is drawn beside, at most. */
@@ -856,8 +858,8 @@ class Filler {
   /**
    * K10: a page is drawn beside the reference pictures of the subjects it shows. They are,
    * in this order and each once: the references the Manager cited, the speakers of the
-   * page's lettering, and the subjects of the manuscript units its lettering comes from;
-   * at most `pageReferenceLimit`. Each reference is cited as a source, so the picture's
+   * page's lettering, and the subjects of the manuscript units its lettering comes from.
+   * The app adds its own only while the total stays at most `pageReferenceLimit`. Each reference is cited as a source, so the picture's
    * review sees it beside the page, and its original is added to `references`, which makes
    * the drawing an edit of them. A subject without a stored reference adds nothing.
    */
@@ -939,9 +941,16 @@ class Filler {
       throw new FillRefusal(
         "Send fewer reference pictures for this page: the ones you cited exceed the 8 MiB a picture is drawn beside.",
       );
+    // The Manager's own are exempt from the app's limit; the app adds its own only while
+    // the total stays at most `pageReferenceLimit` (K10 review F4).
+    const own = references.length + candidates.filter((c) => c.own).length;
+    if (own > referenceCount)
+      throw new FillRefusal(
+        `Send at most ${referenceCount} reference pictures for this page: you cited ${own}.`,
+      );
     for (const c of candidates) {
-      if (references.length >= pageReferenceLimit) break;
       if (!c.own) {
+        if (references.length >= pageReferenceLimit) continue;
         if (total + size(c.ref) > referenceBytes) continue;
         total += size(c.ref);
       }

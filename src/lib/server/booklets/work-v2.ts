@@ -16,6 +16,7 @@ import {
 } from "./documents-v2";
 import { AppError } from "../../auth-policy";
 import { hasTrustedResult } from "./call-origins";
+import { readOriginals as readOwnedOriginals } from "./session-db";
 import { bookletConflict } from "./context";
 import { id, mutationSchema, type Mutation } from "./documents";
 import { requireCorrectionFindingV2 } from "./guards";
@@ -169,33 +170,13 @@ export async function registerBookletWorkV2(
   const originals = new Map<string, Original | null>();
   const readOriginals = async (assetIds: string[]) => {
     const missing = [...new Set(assetIds)].filter((v) => !originals.has(v));
-    if (missing.length) {
-      const rows = await db
-        .collection<Original>("bookletAssets")
-        .find(
-          {
-            _id: { $in: missing },
-            ownerId: actor.uid,
-            state: "ready",
-            originalAssetId: null,
-          } as never,
-          {
-            projection: {
-              bytes: 1,
-              sha256: 1,
-              productionId: 1,
-              attachments: 1,
-            },
-          },
-        )
-        .toArray();
-      for (const assetId of missing)
-        originals.set(
-          assetId,
-          (rows.find((row) => row._id === assetId) as Original | undefined) ??
-            null,
-        );
-    }
+    if (missing.length)
+      for (const [assetId, row] of await readOwnedOriginals(
+        db,
+        actor.uid,
+        missing,
+      ))
+        originals.set(assetId, row as Original | null);
     return originals;
   };
   const value = registration.parse(
@@ -830,41 +811,9 @@ async function completeRequest(
         ? { ...(ref as object), bytes: asset.bytes }
         : ref;
     });
-    // A picture's preparation stays inside the 8 MiB transfer: the app's own reference
-    // pictures follow what it draws, so the last ones are left out first (K10).
-    if (child.service === "image-executor" && child.operation === "prepare") {
-      const refs = child.references as unknown[];
-      const size = () =>
-        refs.reduce<number>(
-          (sum, ref) =>
-            sum +
-            (record(ref) && typeof ref.bytes === "number" ? ref.bytes : 0),
-          0,
-        );
-      // A reference left out is no longer cited (withoutDroppedContext), and a drawing
-      // left with none is generated, not edited.
-      while (refs.length && size() > 8 * 1024 * 1024) {
-        const last = refs.pop();
-        if (
-          record(last) &&
-          typeof last.assetId === "string" &&
-          Array.isArray(child.items)
-        )
-          droppedContext.set(child.items, [
-            ...(droppedContext.get(child.items) ?? []),
-            last.assetId,
-          ]);
-      }
-      if (!refs.length && Array.isArray(child.items))
-        for (const item of child.items)
-          if (
-            record(item) &&
-            record(item.input) &&
-            record(item.input.settings) &&
-            item.input.settings.mode === "edit"
-          )
-            item.input.settings = { ...item.input.settings, mode: "generate" };
-    }
+    // A picture's preparation is never trimmed here: the page fill adds the app's own
+    // references only while they fit the 8 MiB transfer, and a request whose references do
+    // not fit is refused by the schema, asking for fewer (K10 review F3).
   }
   if (!complete) trimReviewContext(child);
   let targets = raw.targets;

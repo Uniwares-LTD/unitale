@@ -461,6 +461,62 @@ export async function readImmutables<T extends Immutable>(
   return [...known, ...rows];
 }
 
+/** An owned ready original picture, as its size and identity checks read it. */
+export type OriginalRow = {
+  _id: string;
+  bytes?: number;
+  sha256?: string;
+  productionId?: string;
+  attachments?: string[];
+};
+
+/**
+ * Read owned ready originals by asset ID in one command, remembered for the rest of the
+ * exchange attempt until it writes an asset (K10 review F7): the page fill sizes them and
+ * the registration then checks the same rows without reading them again. A miss is
+ * remembered as null. Outside an exchange every call reads.
+ */
+export async function readOriginals(
+  db: Db,
+  ownerId: string,
+  ids: string[],
+  session?: ClientSession,
+): Promise<Map<string, OriginalRow | null>> {
+  const key = (id: string) => "original " + JSON.stringify([ownerId, id]);
+  const entries = (db as Db & { [memo]?: ExchangeState })[memo]?.reads.get(
+    "bookletAssets",
+  );
+  const found = new Map<string, OriginalRow | null>();
+  const missing: string[] = [];
+  for (const id of new Set(ids)) {
+    const entry = entries?.get(key(id));
+    if (entry) found.set(id, copy(await entry) as OriginalRow | null);
+    else missing.push(id);
+  }
+  if (!missing.length) return found;
+  const rows = (await db
+    .collection("bookletAssets")
+    .find(
+      {
+        _id: { $in: missing },
+        ownerId,
+        state: "ready",
+        originalAssetId: null,
+      } as never,
+      {
+        projection: { bytes: 1, sha256: 1, productionId: 1, attachments: 1 },
+        session,
+      },
+    )
+    .toArray()) as unknown as OriginalRow[];
+  for (const id of missing) {
+    const row = rows.find((r) => r._id === id) ?? null;
+    found.set(id, row);
+    rememberExchangeRead(db, "bookletAssets", key(id), row);
+  }
+  return found;
+}
+
 /** Record a revision or assessment this exchange has just inserted. */
 export function rememberImmutable(
   db: Db,

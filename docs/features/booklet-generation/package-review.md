@@ -270,7 +270,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
 - G5: the timings of preparation inside the exchange and of the `retain` phase are read
   on the same journey; the worker-storage decision follows from them.
 - Gate: a real journey is paid; journeys 5 to 8 are inside the owner's allowance of 8.
-- **Status 2026-12-20: open.** Evidence so far: the staging journeys 1 to 4 drove the fixes recorded above; the results of journeys 2 to 4 are not yet written down and are owed with the report of journey 5.
+- **Status 2026-12-20: open.** Evidence so far: the staging journeys 1 to 4 drove the fixes recorded above; [the record of journeys 1 to 4](journeys-1-4.md) was recovered from the working session on 2026-12-20 and lists what it could not recover; journey 5 and the P7/P8 report are owed.
 
 ### K8 — Continue with the page closed (decision first)
 
@@ -309,13 +309,15 @@ these entries are its amendment.
 
 - Built 2026-12-20, not published. A page's Prepare carries the layout and the reference
   pictures of the subjects it shows: Manager-cited first, then the page's speakers, then
-  the subjects of the units it shows, at most four, each cited as a source, mode edit,
-  trimmed to 8 MiB. The specifications are read in one command and the originals in one.
-- Database commands: about four more per page picture (one size read in the fills, one
-  originals read at Prepare and at Generate, one reference read for its review); reviews of
-  pictures with references use fewer than before (one read in place of one per reference).
-  References the app cannot fit in 8 MiB are left out and uncited; the Manager's own are
-  never trimmed.
+  the subjects of the units it shows, each cited as a source, mode edit. The app adds its
+  own only while the total stays at most four and within 8 MiB; the Manager's own are
+  exempt from the four, never trimmed, and refused over 8 MiB or past 16. The
+  specifications are read in one command and the originals in one.
+- Database commands: about three more per page picture (one originals read shared by the
+  fill and the Prepare's registration, one at Generate, one reference read for its review);
+  reviews of pictures with references use fewer than before (one read in place of one per
+  reference). References the app cannot fit in 8 MiB are left out and uncited; the
+  registration trims nothing.
 - Cost: image-input tokens for up to four references per page; no added calls.
 
 ### K11 — Several pictures in one decision (app and Manager 0.6.0)
@@ -324,8 +326,10 @@ these entries are its amendment.
 
 - Built 2026-12-20, not published. A prepare carries one to four pictures, drawn in order:
   the queue is split before fills, later items get `<callId>.<n>`, and the next Prepare and
-  Generate start in the exchange that accepts the one before. A refusal, a failure, a
-  discard, a failed retention, a pause, a stop or a new Run ends the queue, and the Manager
+  Generate start in the exchange that accepts the one before. A refused queued picture is
+  refused alone; the one before it stays accepted. A refusal, a failure, a discard, a
+  failed retention, a pause or a new Run ends the queue (a stop holds it for the next
+  Run), and the Manager
   sees as `checkpoint.undrawn` only the pictures whose Generate never ran or was refused (a
   drawn one is the app's to keep, save, review or recover, so none is paid for twice).
   `retain_original` is no longer offered; a 0.5.0 Manager's is refused alone.
