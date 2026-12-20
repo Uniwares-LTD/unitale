@@ -14,6 +14,10 @@ export type ChoiceOption = {
   image?: { src: string };
   /** Optional mark under the label, e.g. that this option is a test. */
   badge?: ReactNode;
+  /** Optional second line under the label. */
+  subline?: string;
+  /** Spans the whole row, e.g. a gallery's "let the art director choose". */
+  wide?: boolean;
 };
 
 /**
@@ -34,6 +38,7 @@ export function ChoiceGroup({
   disabled = false,
   artworkLabels,
   compact = false,
+  columns,
 }: {
   legendId: string;
   legend: string;
@@ -48,6 +53,8 @@ export function ChoiceGroup({
   disabled?: boolean;
   artworkLabels?: ArtworkLabels;
   compact?: boolean;
+  /** Fixed columns at every width, e.g. 3 for a 3x3 style gallery. */
+  columns?: 3;
 }) {
   const media = options.some((option) => option.image);
   return (
@@ -78,9 +85,11 @@ export function ChoiceGroup({
         <div
           className={cn(
             "grid gap-2",
-            media
-              ? "grid-cols-2 sm:grid-cols-3"
-              : "grid-cols-2 [&>*:last-child:nth-child(odd)]:col-span-2",
+            columns === 3
+              ? "grid-cols-3"
+              : media
+                ? "grid-cols-2 sm:grid-cols-3"
+                : "grid-cols-2 [&>*:last-child:nth-child(odd)]:col-span-2",
           )}
         >
           {options.map((option) => {
@@ -97,6 +106,7 @@ export function ChoiceGroup({
                   option.image
                     ? "w-full flex-col items-stretch gap-0 overflow-hidden p-0 text-start"
                     : "px-4 py-2.5",
+                  option.subline && "flex-col items-start gap-0.5 text-start",
                 )}
               >
                 {option.image && (
@@ -109,9 +119,26 @@ export function ChoiceGroup({
                     className="aspect-square w-full object-cover"
                   />
                 )}
-                <bdi lang={lang} className={cn(option.image && "px-3 py-2")}>
+                <bdi
+                  lang={lang}
+                  className={cn(
+                    option.image &&
+                      (columns ? "px-2 py-1.5 text-supporting" : "px-3 py-2"),
+                  )}
+                >
                   {option.label}
                 </bdi>
+                {option.subline && (
+                  <span
+                    lang={lang}
+                    className={cn(
+                      "text-supporting font-normal",
+                      !pressed && "text-muted-foreground",
+                    )}
+                  >
+                    {option.subline}
+                  </span>
+                )}
                 {option.badge && (
                   <span className="px-3 pb-2">{option.badge}</span>
                 )}
@@ -120,7 +147,11 @@ export function ChoiceGroup({
             return (
               <div
                 key={option.id}
-                className={cn("grid min-w-0", option.image && "relative")}
+                className={cn(
+                  "grid min-w-0",
+                  option.image && "relative",
+                  option.wide && "col-span-full",
+                )}
               >
                 {control}
                 {option.image && artworkLabels && (
@@ -133,7 +164,13 @@ export function ChoiceGroup({
                     }}
                     labels={artworkLabels}
                     iconOnly
-                    className="absolute end-2 top-2 bg-background"
+                    className={
+                      columns
+                        ? // Small tiles: the full touch target stays, drawn as a
+                          // small corner chip so it does not hide the sample.
+                          "absolute end-0 top-0 border-0 bg-transparent shadow-none hover:bg-transparent aria-expanded:bg-transparent dark:bg-transparent dark:hover:bg-transparent [&_svg]:size-6 [&_svg]:rounded-md [&_svg]:bg-background/85 [&_svg]:p-1"
+                        : "absolute end-2 top-2 bg-background"
+                    }
                   />
                 )}
               </div>

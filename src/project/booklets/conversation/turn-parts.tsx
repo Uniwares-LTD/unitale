@@ -17,6 +17,13 @@ import type {
   BookletTurnPart,
 } from "../turn-contract";
 import { turnQuestions } from "../turn-contract";
+import {
+  galleryDirector,
+  galleryDirectorCopy,
+  galleryLanguage,
+  galleryPicture,
+  styleGallery,
+} from "../style-gallery";
 
 // A width asks for a stored smaller copy (strips, covers); none is the original.
 export const assetUrl = (
@@ -44,8 +51,22 @@ export function useBookArtworkLabels(): ArtworkLabels {
   };
 }
 
+/** The gallery's answers in the book's language: the director first, then each
+ * style with its ready-made sample (issue 257). */
+export function galleryOptions(language: string) {
+  const lang = galleryLanguage(language);
+  return [
+    { id: galleryDirector, ...galleryDirectorCopy[lang], wide: true },
+    ...styleGallery.map((style) => ({
+      id: style.id,
+      label: style.label[lang],
+      image: { src: galleryPicture(style.id) },
+    })),
+  ];
+}
+
 // Parts render in the history in the Manager's order. The one interactive part
-// (question, styles or approval) is answered in the dock; its prompt also stays
+// (question, styles, gallery or approval) is answered in the dock; its prompt also stays
 // in the history so a question-only turn never shows an empty agent row.
 export function TurnParts({
   productionId,
@@ -215,6 +236,7 @@ function Part({
       );
     case "question":
     case "styles":
+    case "gallery":
       return (
         <p dir="auto" className={`${prose} font-medium`}>
           {part.prompt}
@@ -229,14 +251,20 @@ function Part({
 export function ReplyText({
   turn,
   reply,
+  language,
 }: {
   turn: BookletTurn;
   reply: BookletReply;
+  /** The book's language, for app-supplied answers such as the gallery's. */
+  language: string;
 }) {
   const t = useTranslations("ui");
   const interactive = turn.parts.find(
     (p) =>
-      p.type === "question" || p.type === "styles" || p.type === "approval",
+      p.type === "question" ||
+      p.type === "styles" ||
+      p.type === "gallery" ||
+      p.type === "approval",
   );
   // Manager content inside a translated sentence keeps its own direction.
   const subject =
@@ -281,7 +309,9 @@ export function ReplyText({
   const options =
     interactive?.type === "question" || interactive?.type === "styles"
       ? interactive.options
-      : [];
+      : interactive?.type === "gallery"
+        ? galleryOptions(language)
+        : [];
   return <AnswerText options={options} reply={reply} />;
 }
 
