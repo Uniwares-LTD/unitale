@@ -122,7 +122,7 @@ Issue #64 is closed. Its last code release is `673d84ce` (2026-12-20, PR #249, p
 staging serves `67dc3043`, the same code plus docs. It carries checkpoints K1 to K11, picture sizes (G18), removal of
 used upload parts (G17), the review fixes (PR #247) and the journey-5 fixes (G25). Migrations up to
 `booklets:0010-reset` were applied by hand (the old staging booklets are discarded); the first staging backup was
-taken through the approval route on 2026-12-20 ([deployment](deployment.md#database-migrations-on-existing-staging)).
+taken through the approval route on 2026-12-20 ([deployment](deployment.md#ai-activation-and-acceptance)).
 Manager package 0.6.0 is live; journey 5 (the fifth of the owner's 8 real books) finished on 2026-12-20 and is
 recorded in the [journey-5 record](features/booklet-generation/journey-5.md). State per item:
 [package review](features/booklet-generation/package-review.md#state-as-of-2026-12-20). The
@@ -131,7 +131,7 @@ recorded in the [journey-5 record](features/booklet-generation/journey-5.md). St
 Carried by other issues:
 
 - QA #251 (ParhamBeik): release QA, including part 6 for the flows not yet seen on a real book (auto-continue at a
-  step limit, the picture tiles, Cancel on a short-credit quote, the reference caps, a typed change with a finish
+  step limit, the waiting-panel strip (picture tiles), Cancel on a short-credit quote, the reference caps, a typed change with a finish
   choice: C7, G7, G9). Internal evidence (C4, G11, the first-exchange command count) is read from the traces of
   the books QA finishes.
 - #256 (ParhamBeik): G21 priced changes the Manager proposes
