@@ -20,6 +20,9 @@ differs from the code, this document is the record.
 - **Verified on journey 5:** G25, K10 and K11 on a real book, G18 in a browser (WebP at `w=1080`, 75 to 160 KB, `srcset`). **Not verified yet:** auto-continue at a step limit (not reached), the waiting-panel strip, the Cancel button on a short-credit quote, the cap of 16 for several references and the four-reference limit on the Manager's own references.
 - **Closed by the replay and journey 5:** C5, C6, C8, G8 and G18. **Published and replayed, not yet exercised on a real book:** C4, C7, G7 and G9 (QA #251 covers them).
 - **Open:** G5, G10, G11, G16, G19 to G24; K7 (evidence from real journeys, see below); K12 (not built).
+- **After #64 closed (2026-12-20):** G21, G22 and G23 moved to #256; G20 and G24 to #258; the style gallery is #257;
+  the flows not yet seen on a real book are part 6 of QA #251. The others stay recorded here without an issue.
+  The first staging backup was taken through the approval route on 2026-12-20.
 
 ## Decisions and documents changed to match the code
 
@@ -148,21 +151,21 @@ unless given.
 - G19. **Open, low (integrated review, 2026-12-20).** An upload retry that read a staged original older
   than 24 hours can store its object after the sweep removed the row, leaving one object without a row.
   The retry itself fails with "Retry later" and the next one starts a new row.
-- G20. **Open, low (integrated review, 2026-12-20).** Starting a revision or a continue edits the checkpoint
+- G20. **Open, low (integrated review, 2026-12-20; tracked in #258).** Starting a revision or a continue edits the checkpoint
   without raising its version, relying on the earlier Run having ended first. Rate limits and upload
   parts share one Redis instance, so full upload memory also refuses rate-limited requests.
-- G21. **Open, medium (QA flow review, 2026-12-20).** A change typed at a question shows its price only
+- G21. **Open, medium (QA flow review, 2026-12-20; tracked in #256).** A change typed at a question shows its price only
   when the question shows an artifact, no option is selected and the stage is open. Typed with an option
   selected, inside a batched set of questions, after the question expired, or where the order has no
   allowance for the category, the text is sent as a plain answer with no quote, and the server's reply
   action does not require one. The owner agreed (2026-12-20) that the Manager proposes such a change and
   the app prices it: [draft plan](priced-change-plan.md).
-- G22. **Open, low (QA flow review, 2026-12-20).** The library shows "Paused" for a book the server is
+- G22. **Open, low (QA flow review, 2026-12-20; tracked in #256).** The library shows "Paused" for a book the server is
   about to continue by itself, because the library status ignores the pending auto-continue that the
   book page honours.
-- G23. **Open, low (QA flow review, 2026-12-20).** A change on a finished book that stops shows no pause
+- G23. **Open, low (QA flow review, 2026-12-20; tracked in #256).** A change on a finished book that stops shows no pause
   and no Continue on the book page; only Book details offers Continue.
-- G24. **Open, low, plausible (QA flow review, 2026-12-20).** Every read, each picture included, counts
+- G24. **Open, low, plausible (QA flow review, 2026-12-20; tracked in #258).** Every read, each picture included, counts
   against the account's 120 reads a minute, so opening a long book, its reader and the library in quick
   succession could reach "Too many requests".
 - G25. **Released and verified on journey 5 (2026-12-20; [record](journey-5.md)).** Manager 0.6.0 asked the story checkpoint five
@@ -297,7 +300,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
 - G5: the timings of preparation inside the exchange and of the `retain` phase are read
   on the same journey; the worker-storage decision follows from them.
 - Gate: a real journey is paid; journeys 5 to 8 are inside the owner's allowance of 8.
-- **Status 2026-12-20: open.** Evidence so far: the staging journeys 1 to 4 drove the fixes recorded above; [the record of journeys 1 to 4](journeys-1-4.md) was recovered from the working session on 2026-12-20 and lists what it could not recover; [journey 5](journey-5.md) verified G25, K10, K11 and G18 on a real book. Not verified yet: auto-continue at a step limit, the waiting-panel strip, Cancel on a short-credit quote, the cap of 16 references and the four-reference limit on the Manager's own references, G11, the character picker test, the first-exchange command count, and C7, G7 and G9 (a typed change and a finish choice). Three of the 8 journeys remain; the P7/P8 report is owed.
+- **Status 2026-12-20: open.** Evidence so far: the staging journeys 1 to 4 drove the fixes recorded above; [the record of journeys 1 to 4](journeys-1-4.md) was recovered from the working session on 2026-12-20 and lists what it could not recover; [journey 5](journey-5.md) verified G25, K10, K11 and G18 on a real book. Not verified yet: auto-continue at a step limit, the waiting-panel strip, Cancel on a short-credit quote, the cap of 16 references and the four-reference limit on the Manager's own references, G11, the character picker test, the first-exchange command count, and C7, G7 and G9 (a typed change and a finish choice). Three of the 8 journeys remain. #64 was closed on 2026-12-20 by the owner's decision with this status as its acceptance record; the unverified flows moved to part 6 of QA #251.
 
 ### K8 — Continue with the page closed (decision first)
 
