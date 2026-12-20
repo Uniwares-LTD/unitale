@@ -186,7 +186,9 @@ Read [deployment guidance](../docs/deployment.md#current-staging-release) and
 before deployment work. Infrastructure owns hosts, access, installed controller/
 configuration identities and capacity; this app owns serving release identity,
 behavior and acceptance. References transfer no Booklet/Dify/tunnel ownership.
-Distinguish planned conventions, current code and dated live evidence.
+Distinguish planned conventions, current code and dated live evidence. Staging's migrations are applied by hand while its controller gap is open: follow
+[Infrastructure's interim section](https://github.com/Uniwares-LTD/infrastructure/blob/main/docs/operations.md#unitale-staging-state-interim-data-operations-and-open-prerequisites)
+and never run a migration or other live data operation without explicit approval for it.
 
 Follow [guided initialization](../docs/deployment.md#guided-setup-helper) and
 Infrastructure's named credential inventory. Collect missing secure Credentials

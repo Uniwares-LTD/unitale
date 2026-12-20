@@ -5,6 +5,7 @@ import { ResultImage } from "@/components/media-fallback";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ArtworkViewer, type ArtworkLabels } from "./artwork-viewer";
+import { pictureLoader } from "@/project/booklets/picture-sizes";
 
 export type ChoiceOption = {
   id: string;
@@ -100,7 +101,7 @@ export function ChoiceGroup({
               >
                 {option.image && (
                   <ResultImage
-                    unoptimized
+                    loader={pictureLoader}
                     src={option.image.src}
                     alt=""
                     width={240}

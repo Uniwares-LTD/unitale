@@ -18,9 +18,11 @@ Status for #64:
   booklet action is stopped for passing one. Only the guards against stuck work stop a
   Run: D19's two step limits, kept at 5 and 3 minutes and changeable in Administration,
   and Dify's own Run limits.
-- **Built so far** (checkpoints 0-7 are on the consolidated branch; the staging release
-  and its measurements are not done, see the
-  [plan's status](responsiveness-plan.md#status-and-resume)):
+- **Built so far** (state of 2026-12-20: checkpoints 0-7, P1a to P5 and K1 to K8 are released
+  to staging, release `6bdc551d`; K9 to K11, picture sizes and removal of upload parts are
+  built on the task branch, not released; measurement of the released app continues with the
+  real journeys, see the [package review](package-review.md#state-as-of-2026-12-20) and the
+  frozen [plan's status](responsiveness-plan.md#status-and-resume)):
   - **Measurement:** per-call timing records, the transport probe, the
     [loop probe](#loop-probe-2026-12-12) and the staging Dify scripts in `scripts/dify/`.
     The book page times each conversation round and reports it in the background (R9,
@@ -615,13 +617,22 @@ inside a Run resumes in 2.48 s (8.83 s worst timed answer) instead of 0.3 s.
 | Text step, review passes                | 5.3 s            | about 7.4 s            | 5.5 s / 8 s            |
 | Image step, one check, Prepare included | 6.4 s            | about 9.5 s            | 6.5 s / 10 s           |
 
-**Implemented afterwards (#64, 2026-12-20):** the app computes a picture's Prepare itself
+**Implemented afterwards (#64, 2026-12-20, released with `6bdc551d`):** the app computes a picture's Prepare itself
 inside the exchange that dispatches it, so an image step with its review counts 3 exchanges, 3 loop
 iterations and 2 child calls, not 4, 4 and 3 (the picture alone, up to its stored original and
 the dispatched review, goes from 3 exchanges and 2 child calls to 2 and 1), and the Prepare's Dify run is gone. On the
 figures above that is about 2.1 s (one exchange, one iteration, one child call); the
 study behind the change estimated about 5 s a picture from staging timings. Neither is
 measured after the change. The table rows above are the figures before it.
+
+**Built afterwards, unpublished (#64 package review K9-K11, 2026-12-20; derived, not measured):**
+a decision may now prepare two to four pictures, so each picture after the first needs no
+Manager decision of its own and starts in the exchange that accepts the one before (saving
+about 1 s a picture with the faster model, 2.1 s with Strong, plus the exchange and loop
+iteration that carried that decision). One result that saves several texts is reviewed in
+one reviewer call of up to four items instead of one call each (one child call, about 0.62 s,
+saved per further item; the reviewer's model time per call is not measured). The page
+references the app adds (K10) add image-input tokens to each page's Generate, not calls.
 
 The table uses the 1 s decision of a faster model. The setting ships as Strong, with a
 measured 2.1 s decision, which adds 1.1 s to each row; the plan's

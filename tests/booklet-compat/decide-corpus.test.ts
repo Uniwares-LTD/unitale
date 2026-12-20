@@ -236,7 +236,7 @@ const recorded = () =>
     parsed: JSON.parse(c.context),
   }));
 
-test("every corpus context converts to the context the 0.5.0 Manager reads, inside the app's cap", async () => {
+test("every corpus context converts to the context the 0.6.0 Manager reads, inside the app's cap", async () => {
   const { toManagerView } = await requests;
   const { contextLimits } =
     await import("../../src/lib/server/booklets/exchange-v2");
@@ -407,7 +407,7 @@ test("the request checks run the app's fills and guard on an answer, by class, a
   );
 });
 
-test("answers written from the 0.5.0 prompt's templates pass the label and the app's checks, hashes and revisions left to the app", async () => {
+test("answers written from the 0.6.0 prompt's templates pass the label and the app's checks, hashes and revisions left to the app", async () => {
   const { judge, toManagerView } = await requests;
   const story = recorded().find((x) => x.id.endsWith("fail-a-retryable-fa#2"))!;
   const label = {

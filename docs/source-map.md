@@ -63,6 +63,8 @@ and the adapter; the table does not require unrelated suites for every task.
   [Booklet package review](features/booklet-generation/package-review.md) records the
   conflicts and gaps between the built #64 package and its documents, and the plan to
   close them.
+  [Real journeys 1 to 4](features/booklet-generation/journeys-1-4.md) records what the four
+  real staging books showed and which fix each failure led to.
   [Values the booklet models produce](features/booklet-generation/model-values.md)
   classifies every value the Manager and the specialists produce, what happens when one
   is wrong, and the refusal baseline behind the plan's model-value slices.
@@ -147,6 +149,7 @@ and the adapter; the table does not require unrelated suites for every task.
   `mcp-transfers.ts` owns bounded staging. `npm run test:booklet-mcp` verifies the
   real MCP handler with disposable persistence. [MCP guidance](mcp.md#unitale-booklet-catalog-t17)
   owns its permissions, transfer protocol and trusted reviewer binding.
+  Storage cleanup (#64, K4) is `storage-cleanup.ts` (the sweep of booklet originals left `staging`, transfer expiry) and the booklet reset is `reset.ts`, run by migrations `booklets:0008-reset` (applied on staging 2026-12-17) and `booklets:0010-reset` (built, not released) in `src/project/booklets/server.ts`; [deployment](deployment.md#database-migrations-on-existing-staging) states their preconditions.
   Booklet lifecycle, prepaid Run admission, guards and original-media services are in `src/lib/server/booklets`; the domain adapter is `src/project/booklets/domain.ts`.
   The existing admission service selects the stored v1/v2 production and matching
   domain version; both adapters reject generic Run-start admission. V2 financial

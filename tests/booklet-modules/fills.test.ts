@@ -1767,3 +1767,300 @@ test("G: a manifest's pages follow the layout's order with the cover first, and 
     rows.splice(rows.length - 4, 4);
   }
 });
+
+test("a page is drawn beside the references of the subjects it shows, at most four, in one read (K10)", async () => {
+  const names = ["nour", "sami", "lina", "omar", "huda", "forest"];
+  const reference = (name: string) => ({
+    kind: "reference",
+    asset: { assetId: "asset-" + name, sha256: "e".repeat(64) },
+  });
+  // The page's lettering: one span each for nour, lina, omar, huda (in that order).
+  const spans = ["nour", "lina", "omar", "huda"].map((speaker, n) => ({
+    textId: "t" + n,
+    kind: "speech",
+    text: "Hi",
+    start: 0,
+    end: 2,
+    speaker,
+  }));
+  const spec = {
+    kind: "page-spec",
+    pageId: "page-1",
+    panels: [{ id: "p1", lettering: spans, noText: false }],
+  };
+  const pageLayout = {
+    ...layout,
+    pages: [
+      {
+        id: "page-1",
+        role: "story",
+        panels: [{ id: "p1", lettering: spans, noText: false }],
+      },
+    ],
+  };
+  // The manuscript unit the lettering comes from names the forest as its subject.
+  const manuscript = {
+    kind: "manuscript",
+    units: [
+      {
+        id: "u1",
+        subjects: ["forest"],
+        texts: spans.map((span) => ({
+          id: span.textId,
+          kind: "speech",
+          text: "Hi",
+        })),
+      },
+      {
+        id: "u2",
+        subjects: ["sami"],
+        texts: [{ id: "other", kind: "narration", text: "Elsewhere" }],
+      },
+    ],
+  };
+  const added = [
+    revision("rev-k10-spec", "page-1-spec", "page-1", spec),
+    revision("rev-k10-layout", "book-layout", "book", pageLayout),
+    revision("rev-k10-manuscript", "book-manuscript", "book", manuscript),
+    ...names.map((name) =>
+      revision("rev-ref-" + name, name + "-reference", name, reference(name), [
+        reference(name).asset,
+      ]),
+    ),
+  ];
+  rows.push(...added);
+  try {
+    const subjects = [
+      {
+        id: "book",
+        kind: "book",
+        artifacts: [
+          artifact("book-style", "style", "rev-style"),
+          artifact("book-layout", "book-layout", "rev-k10-layout"),
+          artifact("book-manuscript", "manuscript", "rev-k10-manuscript"),
+        ],
+      },
+      ...names.map((name) => ({
+        id: name,
+        kind: name === "forest" ? "location" : "character",
+        artifacts: [
+          artifact(name + "-reference", "reference", "rev-ref-" + name),
+        ],
+      })),
+      {
+        id: "page-1",
+        kind: "page",
+        pageRole: "story",
+        artifacts: [
+          artifact("page-1-spec", "page-spec", "rev-k10-spec"),
+          artifact("page-1-image", "page-image"),
+        ],
+      },
+    ];
+    const s = store();
+    const filled = await fillAction(
+      "service",
+      {
+        service: "image-executor",
+        callId: "c",
+        operation: "prepare",
+        items: [{ targetId: "page-1" }],
+        // The Manager cites one reference: it comes first.
+        sources: ["sami-reference"],
+      },
+      { ...s, production: { ...production, subjects } },
+    );
+    // The Manager's, then the speakers in reading order; the forest (the unit's subject)
+    // and huda are past the limit of four.
+    assert.deepEqual(
+      filled.references.map((r: any) => r.assetId),
+      ["asset-sami", "asset-nour", "asset-lina", "asset-omar"],
+    );
+    assert.equal(filled.items[0].input.settings.mode, "edit");
+    // Each reference is a source, so the page's review sees it.
+    assert.deepEqual(
+      filled.sources.map((source: any) => source.artifactId),
+      [
+        "sami-reference",
+        "page-1-spec",
+        "book-style",
+        "book-layout",
+        "nour-reference",
+        "lina-reference",
+        "omar-reference",
+      ],
+    );
+    // One read for the page: specification, manuscript, style, layout and the references.
+    assert.equal(s.reads.length, 1, JSON.stringify(s.reads));
+    // Without speakers the unit's subjects are used; without any, nothing is added.
+    const quiet = {
+      ...spec,
+      panels: [
+        {
+          id: "p1",
+          lettering: [
+            { textId: "t0", kind: "speech", text: "Hi", start: 0, end: 2 },
+          ],
+          noText: false,
+        },
+      ],
+    };
+    rows.push(revision("rev-k10-quiet", "page-1-spec", "page-1", quiet));
+    const unit = await fillAction(
+      "service",
+      {
+        service: "image-executor",
+        callId: "c",
+        operation: "prepare",
+        items: [{ targetId: "page-1" }],
+      },
+      {
+        ...store(),
+        production: {
+          ...production,
+          subjects: subjects.map((subject) =>
+            subject.id === "page-1"
+              ? {
+                  ...subject,
+                  artifacts: [
+                    artifact("page-1-spec", "page-spec", "rev-k10-quiet"),
+                    artifact("page-1-image", "page-image"),
+                  ],
+                }
+              : subject,
+          ),
+        },
+      },
+    );
+    assert.deepEqual(
+      unit.references.map((r: any) => r.assetId),
+      ["asset-forest"],
+    );
+    rows.pop();
+    // A style sample is not a page: it is drawn from nothing.
+    const sample = await fillAction(
+      "service",
+      {
+        service: "image-executor",
+        callId: "c",
+        operation: "prepare",
+        items: [{ targetId: "style-sample-1" }],
+      },
+      store(),
+    );
+    assert.deepEqual(sample.references, []);
+    assert.equal(sample.items[0].input.settings.mode, "generate");
+    const fill = async (
+      sizes: Record<string, number> | null,
+      subjectsNow = subjects,
+    ) =>
+      fillAction(
+        "service",
+        {
+          service: "image-executor",
+          callId: "c",
+          operation: "prepare",
+          items: [{ targetId: "page-1" }],
+          sources: ["sami-reference"],
+        },
+        {
+          ...store(),
+          production: { ...production, subjects: subjectsNow },
+          ...(sizes
+            ? {
+                async sizes(ids: string[]) {
+                  return new Map(
+                    ids
+                      .filter((id) => sizes[id] !== undefined)
+                      .map((id) => [id, sizes[id]] as [string, number]),
+                  );
+                },
+              }
+            : {}),
+        },
+      );
+    const MiB = 1024 * 1024;
+    // The 8 MiB transfer: the app adds a reference only while all fit; one left out is
+    // not cited either. The Manager's own (sami) is kept.
+    const trimmed = await fill({
+      "asset-sami": 3 * MiB,
+      "asset-nour": 3 * MiB,
+      "asset-lina": 3 * MiB,
+      "asset-omar": 1 * MiB,
+    });
+    assert.deepEqual(
+      trimmed.references.map((r: any) => r.assetId),
+      ["asset-sami", "asset-nour", "asset-omar", "asset-huda"],
+    );
+    assert.ok(
+      !trimmed.sources.some((s: any) => s.artifactId === "lina-reference"),
+    );
+    assert.equal(trimmed.items[0].input.settings.mode, "edit");
+    // The Manager's own over the transfer is refused with what to do, never trimmed.
+    await refused(
+      fill({ "asset-sami": 9 * MiB }),
+      /^Send fewer reference pictures for this page/,
+    );
+    // A subject without a stored reference adds nothing.
+    const unstored = await fill(
+      null,
+      subjects.map((subject) =>
+        subject.id === "nour"
+          ? {
+              ...subject,
+              artifacts: [artifact("nour-reference", "reference")],
+            }
+          : subject,
+      ),
+    );
+    assert.deepEqual(
+      unstored.references.map((r: any) => r.assetId),
+      ["asset-sami", "asset-lina", "asset-omar", "asset-huda"],
+    );
+    // A page that shows no subject, and cites none, is drawn from nothing.
+    const bare = {
+      ...spec,
+      panels: [
+        {
+          id: "p1",
+          lettering: [
+            { textId: "zz", kind: "speech", text: "Hi", start: 0, end: 2 },
+          ],
+          noText: false,
+        },
+      ],
+    };
+    rows.push(revision("rev-k10-bare", "page-1-spec", "page-1", bare));
+    const empty = await fillAction(
+      "service",
+      {
+        service: "image-executor",
+        callId: "c",
+        operation: "prepare",
+        items: [{ targetId: "page-1" }],
+      },
+      {
+        ...store(),
+        production: {
+          ...production,
+          subjects: subjects.map((subject) =>
+            subject.id === "page-1"
+              ? {
+                  ...subject,
+                  artifacts: [
+                    artifact("page-1-spec", "page-spec", "rev-k10-bare"),
+                    artifact("page-1-image", "page-image"),
+                  ],
+                }
+              : subject,
+          ),
+        },
+      },
+    );
+    rows.pop();
+    assert.deepEqual(empty.references, []);
+    assert.equal(empty.items[0].input.settings.mode, "generate");
+  } finally {
+    rows.splice(rows.length - added.length, added.length);
+  }
+});

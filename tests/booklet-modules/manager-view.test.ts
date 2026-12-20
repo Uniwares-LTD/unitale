@@ -268,3 +268,21 @@ test("the checkpoint keeps the last six answers, cut to length, and the Manager 
     false,
   );
 });
+
+test("a picture queue is the app's own: the Manager reads only what is left undrawn (K11)", () => {
+  const view = managerView({
+    checkpoint: {
+      journal: [],
+      pictures: {
+        runId: "run-1",
+        current: ["page-2"],
+        drawn: true,
+        shared: { service: "image-executor" },
+        queue: [{ callId: "draw.2", items: [{ targetId: "page-3" }] }],
+      },
+      undrawn: ["page-4"],
+    },
+  });
+  assert.equal(view.checkpoint.pictures, undefined);
+  assert.deepEqual(view.checkpoint.undrawn, ["page-4"]);
+});

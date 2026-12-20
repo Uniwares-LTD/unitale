@@ -2,7 +2,9 @@
 
 ## Current staging release
 
-Staging runs the latest `main`, promoted through a pull request into `_staging`.
+Staging runs the release of 2026-12-20, commit `6bdc551d` (`main`, promoted through a pull request into `_staging`). It carries the #64 booklet checkpoints K1 to K8 of the [package review](features/booklet-generation/package-review.md#state-as-of-2026-12-20): pause messages, storage cleanup, the object-store requirement outside local work, the waiting-panel strip and continuing with the page closed. Its booklet migrations are applied: `booklets:0008-reset` on 2026-12-17 and `booklets:0009-transfer-expiry` by hand on 2026-12-20. Built on the task branch and not released: picture sizes, removal of upload parts after use, K9 to K11 with Manager package 0.6.0, and `booklets:0010-reset`. Staging's migration controller cannot apply migrations yet, so they are applied by hand; Infrastructure owns that procedure and its open prerequisites: [interim data operations](https://github.com/Uniwares-LTD/infrastructure/blob/main/docs/operations.md#unitale-staging-state-interim-data-operations-and-open-prerequisites). Production's bucket and public `ASSET_S3_*` settings are recorded in its profile (2026-12-20); its host still needs the two credentials before its first release ([object storage](#object-storage-for-bytes-staging-and-production)).
+
+Staging follows promotions of `main`.
 Each promotion's Release workflow run records preflight, build/publication,
 deployment and readiness; the separate Check deployment workflow verifies web and
 both workers, and `/api/health/ready` reports the deployed source commit. This
@@ -70,7 +72,9 @@ it earlier keeps whatever it left (none on staging: the booklet package returns 
 images), and production holds none, so it changes nothing there. Migration
 `booklets:0009-transfer-expiry` adds the 30-day expiry of MCP transfer rows and a
 partial index for the worker's sweep of booklet originals left `staging` for 24 hours;
-rows and files of those are the only retention these two add. Before it runs on staging: take the backup, make sure no booklet
+rows and files of those are the only retention those two add.
+
+Migration `booklets:0010-reset` (#64, before release; owner-approved 2026-12-19 and 2026-12-20) repeats the reset for the booklets made since: staging applied `0008` on 2026-12-17 and cannot run it again, so `0010` calls the same `resetBooklets` (same body, same checksum, its own ledger id). It discards booklets made before package 0.6.0 and the object-store requirement, with their image files (size variants included), work and Runs; credit ledger, consumption and audit records stay. Its preconditions are those of `0008` below: no active booklet Run, no open credit hold of one, and the object store configured. On production it changes nothing because production holds no booklets. It is built on the task branch and not released. Before either reset runs on staging: take the backup, make sure no booklet
 Run is active and no credit hold of one is open (it refuses otherwise and settles
 nothing), and run it with the staging private storage configured (`ASSET_STORE` and
 `ASSET_S3_*`; binary data stays in object storage, see
@@ -321,13 +325,13 @@ local work and tests only and is refused elsewhere). What an operator sets:
 | Setting                                                   | Where                                                                          | Notes                                                                                            |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
 | `ASSET_STORE`                                             | `deploy/environments/<env>.json` (`s3` for staging, production)                | The tooling refuses anything else for a live environment                                         |
-| `ASSET_S3_ENDPOINT`, `ASSET_S3_REGION`, `ASSET_S3_BUCKET` | the same profile; **required**, empty (`null`) in the production profile today | Environment loading fails with `Missing public configuration: runtime.ASSET_S3_BUCKET` and so on |
-| `ASSET_S3_PREFIX`, `ASSET_S3_FORCE_PATH_STYLE`            | the same profile; optional (app defaults `run-assets`, `true`)                 | Staging sets both                                                                                |
+| `ASSET_S3_ENDPOINT`, `ASSET_S3_REGION`, `ASSET_S3_BUCKET` | the same profile; **required**, set for staging and production (separate buckets)   | Environment loading fails with `Missing public configuration: runtime.ASSET_S3_BUCKET` and so on |
+| `ASSET_S3_PREFIX`, `ASSET_S3_FORCE_PATH_STYLE`            | the same profile; optional (app defaults `run-assets`, `true`)                 | Staging and production set both                                                                  |
 | `ASSET_S3_ACCESS_KEY_ID`, `ASSET_S3_SECRET_ACCESS_KEY`    | private host file `runtime.env` only, never tracked                            | Validation fails with `Missing private asset storage setting <name>` when absent                 |
 
-Production prerequisite: a private bucket (and a credential scoped to its prefix) must
-exist and its endpoint, region and bucket be recorded in `production.json` before any
-production provisioning or release; nothing in the repository supplies or guesses them.
+Production: the private bucket's endpoint, region, bucket and prefix are recorded in
+`production.json` (2026-12-20, values from the owner); the credential scoped to that bucket
+is kept by the owner and is not on any host yet, as production is not set up.
 For a new host, initial preparation (`prepare-host.py`) takes an `assetStorage` object
 (`accessKeyId`, `secretAccessKey`) in the protected host input, which the setup helper
 fills from `<project>/<environment>/<environment>-asset-s3-access-key-id.txt` and
@@ -690,8 +694,7 @@ estimate to confirm with `MEMORY USAGE` on staging):
 - One picture at the 64 MiB cap is 8192 parts, about 102 MB (98 MiB; the raw base64
   payload is 85 MiB). An upload the app can keep (images are limited to 20 MiB later) is at
   most 2560 parts, about 32 MB.
-- Parts of finished images are not deleted before their 2 hour expiry, so what is stored is
-  every part written in the last 2 hours. Parts arrive one per MCP call, and one MCP client
+- Released on staging (2026-12-20): parts are kept until they expire after 2 hours, so what is stored is at most every part written in the last 2 hours. Built on the task branch, not released: outside an exchange, parts are deleted once a transfer is used successfully (G17); inside an exchange nothing is deleted before commit, so its parts go on the identical retry or at the 2-hour expiry, which stays the backstop. The picture path of the v2 exchange does not use transfer parts. The bound below is the released one. Parts arrive one per MCP call, and one MCP client
   is limited to `mcp` = 120 calls a minute (the default `RATE_LIMITS_JSON`), so at most
   120 x 120 = 14,400 parts, about 180 MB, whatever the worker concurrency (1 to 3) or the
   per-production transfer budget (64 MiB per allowed image call plus 4 MiB per text call,

@@ -58,6 +58,7 @@ import { bookletLifecycleV2 } from "./lifecycle-v2";
 import { bookletStageLocked } from "./lifecycle";
 import { enqueueBookletRun } from "./runs";
 import { bookletMedia, lostPicture } from "./media";
+import { bookletSizes, type BookletSize } from "../runs/asset-variants";
 import {
   confirmedHumanResponse,
   lateReplies,
@@ -2093,6 +2094,21 @@ export function bookletApplication(
         bytes,
         simulated: (await assetSource(db, actor.uid, assetId)) === "fake",
       };
+    },
+
+    /** A width variant of an owned picture (WebP); `variant` is null when the original is to be served, `transient` when that is because a build failed (not to be cached as final). */
+    async picture(productionId: string, assetId: string, width: number) {
+      requireModule("booklets");
+      pathId(productionId);
+      pathId(assetId);
+      const size = `w${width}` as BookletSize;
+      if (!(size in bookletSizes)) throw bookletMissing();
+      const made = await bookletMedia(db, actor, {
+        documentVersion: 2,
+      }).readVariant(productionId, assetId, size);
+      return made.variant && made.variant.mime === "image/webp"
+        ? made
+        : { variant: null, transient: made.transient };
     },
 
     async command(
