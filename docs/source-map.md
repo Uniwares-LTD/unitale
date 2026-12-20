@@ -65,6 +65,8 @@ and the adapter; the table does not require unrelated suites for every task.
   close them.
   [Real journeys 1 to 4](features/booklet-generation/journeys-1-4.md) records what the four
   real staging books showed and which fix each failure led to.
+  [Real journey 5](features/booklet-generation/journey-5.md) records the fifth real book,
+  "The Fox and the Lantern", the fixes it led to and what it left unverified.
   [Values the booklet models produce](features/booklet-generation/model-values.md)
   classifies every value the Manager and the specialists produce, what happens when one
   is wrong, and the refusal baseline behind the plan's model-value slices.

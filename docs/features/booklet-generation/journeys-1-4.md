@@ -4,6 +4,8 @@ Four real books (real text, real images) were made on staging between 2026-12-17
 
 Every pause was a fault in the app, the Manager prompt or a specialist, and each fix is listed below. The first fix group went live on staging on 2026-12-20 (K1 to K8).
 
+Journey 5: see [journey-5.md](journey-5.md).
+
 How to read this file:
 
 - Source: the session transcript only. Nothing was checked against the repository or staging.
