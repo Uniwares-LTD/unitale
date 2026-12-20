@@ -3843,10 +3843,16 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
     // What to ask belongs to the package (D22), one general rule: no audience-specific one.
     "ask only what is still unsettled and would change the work",
     // The three default checkpoints, the finish option and typed text (package review K2, K3).
-    "Creator checkpoints, in this order, each before the work that builds on it",
-    '{id:"continue",label} (carry on) and {id:"finish",label} (finish the book without more questions)',
+    "Creator checkpoints, in this order: (1) story",
+    // Journey 5 (2026-12-20): fixed question ids, a "finish" never worded as stopping, and a
+    // single style sample shown with a checkpoint question (the staging package gives one).
+    'A checkpoint question has id "story", "style" or "characters"',
+    'options {id:"continue",label:"Looks good, continue"} and {id:"finish",label:"Make the rest without asking me"}, in the book\'s language, never worded as finishing or stopping here',
+    'or a single sample as {type:"image",target,alt} with a checkpoint question',
+    "The reply answers the question in checkpoint.humanInteraction (part or questions): a checkpoint asked there is now answered.",
+    "answered: the last 6 answers [{id,prompt,choices,text}]",
     'After "finish", or when the creator asked for no questions, skip the remaining checkpoints',
-    'a "finish" in it stands for the rest of the book, and a checkpoint it shows answered is not asked again unless its work changed',
+    'a "finish" in it stands for the rest of the book, and a checkpoint whose id is answered there is done while the work it shows is unchanged: the app refuses it asked again',
     "While humanInteraction.change is present, the app started the creator's change from their answer",
     "earliest first, instead of the smallest affected artifact",
     "Without it, typed text is an ordinary answer: use it for open work and revise nothing accepted",
@@ -3951,8 +3957,10 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
   // picture recovery, the per-operation source clauses, the audience rule and the repeated
   // revalidation and windowing text with general rules, and held the cap. K11 (several pictures
   // in one prepare, page references added by the app) rewrote the picture rule in place and
-  // dropped the unused retain_original template: 21,043 characters, under the same cap.
-  assert.ok(prompt.length <= 21050, prompt.length + " characters");
+  // dropped the unused retain_original template: 21,043 characters. Journey 5 (2026-12-20)
+  // gave the checkpoint questions fixed ids and a single-sample style checkpoint, about 50 more:
+  // 21,396 characters, and the cap moved to 21,400.
+  assert.ok(prompt.length <= 21400, prompt.length + " characters");
 });
 
 test("manifest.json's sha256 and bytes are those of each workflow file", () => {

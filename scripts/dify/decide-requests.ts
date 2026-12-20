@@ -83,6 +83,57 @@ export function toManagerView(recorded: Obj): Obj {
   return JSON.parse(managerContext(context));
 }
 
+/**
+ * What the Manager reads for one corpus case. A case marked `view: true` was recorded from a
+ * live decide prompt (journey 5 onwards) and already is the app's projection: it is replayed
+ * as recorded.
+ */
+export const viewOf = (c: Obj): Obj =>
+  c.view === true
+    ? JSON.parse(c.context)
+    : toManagerView(JSON.parse(c.context));
+
+/**
+ * The stored facts the request check needs, put back under a projected (`view: true`)
+ * context: the projection names each saved artifact's current revision in `sources` and
+ * hides hashes, so the check gets the revision from there and a stand-in hash. Contents are
+ * the projection's excerpts, parsed where an excerpt is whole.
+ */
+export function checkContextOf(c: Obj): Obj {
+  const context = JSON.parse(c.context);
+  if (c.view !== true) return context;
+  const current = new Map<string, string>(
+    (context.sources ?? []).map((s: Obj) => [s.artifactId, s.revisionId]),
+  );
+  for (const subject of context.index ?? [])
+    for (const artifact of subject.artifacts ?? []) {
+      const revisionId = current.get(artifact.id);
+      if (!revisionId) continue;
+      artifact.currentRevisionId = revisionId;
+      if (artifact.accepted === "current")
+        artifact.acceptedRevisionId = revisionId;
+    }
+  context.sources = (context.sources ?? []).map((s: Obj) => ({
+    ...s,
+    contentHash: "0".repeat(64),
+  }));
+  context.contents = Object.fromEntries(
+    Object.entries(isObj(context.contents) ? context.contents : {}).map(
+      ([artifactId, entry]) => {
+        try {
+          return [artifactId, JSON.parse((entry as Obj).excerpt)];
+        } catch {
+          return [artifactId, { kind: (entry as Obj).kind }];
+        }
+      },
+    ),
+  );
+  // Run facts the projection leaves out and the guard writes back.
+  context.fence ??= 1;
+  context.leaseHeld ??= true;
+  return context;
+}
+
 /** The stored records the fills read, rebuilt from a recorded (0.4.0-shaped) context. */
 function storeOf(context: Obj, written: { subjects: Obj[] }): FillStore {
   const revisions = new Map<string, any>();
@@ -472,7 +523,7 @@ export async function judge(
   let checkerError: string | undefined;
   if (wellFormed) {
     try {
-      checked = await checkRequests(JSON.parse(c.context), list);
+      checked = await checkRequests(checkContextOf(c), list);
     } catch (error) {
       checkerError = String((error as Error)?.message ?? error).slice(0, 200);
     }

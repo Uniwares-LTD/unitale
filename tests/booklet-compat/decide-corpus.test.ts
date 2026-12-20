@@ -241,7 +241,8 @@ test("every corpus context converts to the context the 0.6.0 Manager reads, insi
   const { contextLimits } =
     await import("../../src/lib/server/booklets/exchange-v2");
   for (const c of recorded()) {
-    const view = toManagerView(c.parsed);
+    // A case recorded as the app's own projection is read as recorded.
+    const view = c.view === true ? c.parsed : toManagerView(c.parsed);
     const text = JSON.stringify(view);
     assert.ok(
       Buffer.byteLength(text) <= contextLimits.total,

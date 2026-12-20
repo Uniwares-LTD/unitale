@@ -302,8 +302,8 @@ are not rehearsed:
 ## Release the one-package booklet update (P7)
 
 Status 2026-12-20: the app and migrations `0008` and `0009` were released to staging that day
-(`6bdc551d`; `0009` applied by hand); the later Manager package 0.6.0 and migration `0010` are
-built, not released. The steps below are the plan of P7 of the [responsiveness plan](features/booklet-generation/responsiveness-plan.md#p7-release-and-staging-measurement)
+(`6bdc551d`; `0009` applied by hand); the second group (commit `0631edf9`, with `0010` applied by hand) was released the same day;
+Manager package 0.6.0 is a synced draft, not live. The steps below are the plan of P7 of the [responsiveness plan](features/booklet-generation/responsiveness-plan.md#p7-release-and-staging-measurement)
 and stay as its record; each live step needs the owner's approval for that action. The
 app (P1 to P3), the specialist packages (P4) and Manager 0.5.0 (P5) ship together: the
 app no longer reads `contextContract` or the 0.4.0 context, so Manager revision 31 stops
@@ -469,10 +469,10 @@ owner.
      `booklet_exchange_v2`, and a Dify catalog refresh after it.
   3. Re-register and provision as in steps 3-4 of **Activating `execution_ready`** above.
 
-  **Manager package 0.6.0 (K9 to K11; built, not released).** Order, each step with the owner's approval:
+  **Manager package 0.6.0 (K9 to K11; app released, draft synced, not live).** Order, each step with the owner's approval:
 
   1. Release the app and confirm readiness.
-  2. Publish the Quality Reviewer (`node scripts/dify/publish-specialists.mjs quality-reviewer`) and confirm its Workflow Tool reads `synced`.
+  2. Replace the Quality Reviewer's draft with the package (`node scripts/dify/sync-specialist.mjs --preview quality-reviewer`, then `--apply`), publish it (`node scripts/dify/publish-specialists.mjs quality-reviewer`) and confirm its Workflow Tool reads `synced`.
   3. Preview, then apply, the Manager draft (`node scripts/dify/sync-draft.mjs`, then `--apply`); the script does not publish it.
   4. In Administration → Orchestrators, re-register the Manager copy with **Saved draft — publish if changed** and confirm the registered workflow ID changed.
   5. In Administration → Booklets, open **Earlier policies**, press **Re-provision**, then Preview and Provision.

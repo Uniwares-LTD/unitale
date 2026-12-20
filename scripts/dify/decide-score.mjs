@@ -1,7 +1,7 @@
 // Replays the decide corpus on staging Dify and scores the answers (#64, checkpoint 4 and P5 of
 // docs/features/booklet-generation/responsiveness-plan.md). Each replayed context is one
 // paid model call: it needs the owner's approval for paid decision replays and counts
-// against their cap of 800 calls, kept in output/decide-replay-ledger.json (git-ignored;
+// against their cap of 900 calls (800 until 2026-12-20), kept in output/decide-replay-ledger.json (git-ignored;
 // run from the checkout that holds it, or the cap is not seen).
 //
 // Run it as: node --conditions=react-server --import tsx scripts/dify/decide-score.mjs ...
@@ -39,10 +39,10 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import { api } from "./dify.mjs";
 import { median } from "./decide-scoring.mjs";
-import { audienceCases, judge, toManagerView } from "./decide-requests.ts";
+import { audienceCases, judge, viewOf } from "./decide-requests.ts";
 
 const NAME = "Unitale decide replay [staging]";
-const CAP = 800;
+const CAP = 900;
 // DECIDE_LEDGER points a run from another checkout at the ledger that holds the real count.
 const LEDGER = process.env.DECIDE_LEDGER ?? "output/decide-replay-ledger.json";
 const CORPUS = "tests/booklet-compat/fixtures/decide-corpus.json";
@@ -95,9 +95,7 @@ const selectedContexts = () => {
 };
 /** What a prompt version's decision reads: 0.4.0 the recorded context, later ones the app's projection of it. */
 const contextFor = (version, c) =>
-  version === "0.4.0"
-    ? c.context
-    : JSON.stringify(toManagerView(JSON.parse(c.context)));
+  version === "0.4.0" ? c.context : JSON.stringify(viewOf(c));
 const versions = () => {
   const prompt = value("--prompt") ?? "0.6.0";
   if (prompt === "both") return ["0.5.0", "0.6.0"];
