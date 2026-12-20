@@ -97,7 +97,8 @@ function configuredStore(): PrivateObjectStore | null {
  * Removes originals that stayed `staging` past `olderThanMs`: the object first, then the
  * row, so a failure leaves the row for the next sweep (removing a missing object
  * succeeds). The object key is random per row and every row is inserted before its
- * put, so an object without a row cannot come from this path and needs no listing.
+ * put, so an object without a row needs no listing. One rare case is recorded as a gap
+ * (package review G19): a retry that read a row older than the limit and puts after the sweep.
  * Rows of another store, or of the Mongo byte store, are left alone. Returns the
  * number removed; at most `limit` rows are looked at.
  */

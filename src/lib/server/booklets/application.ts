@@ -1406,14 +1406,19 @@ export function bookletApplication(
 
   /** Removes a "change" stop flag; any other reason (an account stop) stays. */
   async function clearChangeStop(productionId: string) {
-    await db.collection("bookletProductions").updateOne(
-      {
-        _id: productionId as never,
-        ownerId: actor.uid,
-        "stopRequested.reason": "change",
-      },
-      { $unset: { stopRequested: "" }, $inc: { version: 1 } },
-    );
+    // Called while another error is being reported: its own failure must not replace
+    // that error. The stop then stays, and Continue clears it.
+    await db
+      .collection("bookletProductions")
+      .updateOne(
+        {
+          _id: productionId as never,
+          ownerId: actor.uid,
+          "stopRequested.reason": "change",
+        },
+        { $unset: { stopRequested: "" }, $inc: { version: 1 } },
+      )
+      .catch(() => undefined);
   }
 
   /**
@@ -2414,7 +2419,9 @@ export function bookletApplication(
       const last = state.turns.at(-1);
       if (last?.status === "open" || last?.status === "expired")
         return declined("question");
-      if (state.working) return declined("working");
+      // Work seen in progress may be this Run's own last moment: look again, and
+      // the newest-Run check declines for good when another Run has taken over.
+      if (state.working) return declined("working", true);
       try {
         await continueBooklet(productionId, key, { grantRetry: false });
       } catch (error) {

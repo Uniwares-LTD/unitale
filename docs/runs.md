@@ -321,7 +321,7 @@ settling worker did not (a restart, an error). A start that cannot begin yet (th
 concurrency cap, Runs disabled, an error) is tried again with the same key, which resumes a
 flow that already committed, for 2 minutes or 5 tries; then the Run is declined and the
 page shows Continue. The worker's own attempt-end continue waits at most 20 s. One
-key derived from the stopped Run makes concurrent workers, the cycle and an open page start
+key derived from the stopped Run makes concurrent workers and the cycle start
 one Run. The continue is the same operation as the creator's, minus the failed step's retry
 grant, which stays the creator's press, so it never charges and never needs consent. It
 declines, and the page then shows the pause, when the account cannot act, the book is not

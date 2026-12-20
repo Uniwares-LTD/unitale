@@ -127,11 +127,11 @@ prompt. The latest revision (package review K2 and K3, 2026-12-20, built, not pu
 rerun) rewrites the recovery, cardinality, never-write-an-unseen-value, review-attempt, story
 checkpoint, typed-text and asking rules as general rules; it names every context field a rule uses
 (`stageLocks`, `retryPolicy`, `usage`, `aiModes`, work-row `retryAuthorized` and `recovery`,
-`humanInteraction` with `acted` and `change`, and `checkpoint.answered`), and the prompt is 21,050 characters (cap 21,050).
+`humanInteraction` with `acted` and `change`, and `checkpoint.answered`), and the prompt is 21,048 characters (cap 21,050).
 The Manager never saves or retains a picture itself: the app stores, saves and reviews each one, and
 redraws a lost one when the same prepare is sent again, so the prompt tells it not to use
 `retain_original` and the retain-by-hand corpus case was removed. A failed Generate other than a
-lost picture is retried by the creator's Continue, not by the Manager The app fills a pagination's `input.pages`
+lost picture is retried by the creator's Continue, not by the Manager. The app fills a pagination's `input.pages`
 from the indexed page subjects. The replay score above, 60 of 62 acceptable and none unsafe, is for the
 prompt before the three default checkpoints and before this revision: it does not describe the
 current prompt. Seven cases were added to the corpus (audience in the brief, a checkpoint answered
@@ -493,7 +493,7 @@ Implementation SHA-256 at that checkpoint (historical; not recomputed since):
 `b10028f3205c200e78bae889767cfdfafebc03ad1b51cb540e0cb0268a9cae70`.
 The 13-path algorithm described below covered native YAML, five fixtures and
 the compatibility test; application code and documentation are outside that digest.
-The seven YAML files totalled 253,664 bytes then and total 342,012 bytes now (the sum of
+The seven YAML files totalled 253,664 bytes then and total 342,008 bytes now (the sum of
 the `bytes` recorded in `manifest.json`, which a compatibility test checks).
 
 Checkpoint 10C.3 adds typed conversation turns to the Manager's existing native

@@ -165,7 +165,7 @@ export function WaitRow({
 export type StoryboardView = {
   /** Names the list. */
   label: string;
-  /** "3 of 5 pictures ready"; changes only when a picture finishes, so it is announced then. */
+  /** "3 of 5 pictures ready"; it changes only when a picture finishes. */
   summary: string;
   tiles: {
     state: "done" | "current" | "pending";

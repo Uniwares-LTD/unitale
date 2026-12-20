@@ -120,6 +120,12 @@ Each is a place where the code, not the document, should change.
   instead of being removed once consumed (only evidence parts are removed). Removing them on consumption
   would cut the standing set well below the 180 MB ceiling, but it touches replay and retry behaviour
   (an interrupted call reuses the original key and chunks), so it needs its own checkpoint.
+- G19. **Open, low (integrated review, 2026-12-20).** An upload retry that read a staged original older
+  than 24 hours can store its object after the sweep removed the row, leaving one object without a row.
+  The retry itself fails with "Retry later" and the next one starts a new row.
+- G20. **Open, low (integrated review, 2026-12-20).** Starting a revision or a continue edits the checkpoint
+  without raising its version, relying on the earlier Run having ended first. Rate limits and upload
+  parts share one Redis instance, so full upload memory also refuses rate-limited requests.
 - G13. **Closed 2026-12-20 (K4).** Transfer rows in MongoDB (digests only) were never removed; they and their parts now
   expire 30 days after creation (`booklets:0009-transfer-expiry`).
 - G14. The step labels in the waiting panel are cut off without the full text, in
@@ -146,9 +152,13 @@ affected checks and two read-only reviews, as the #64 session rules require.
 ### K1 — True pause messages (app)
 
 - Closes C1, C2, G14, G15.
-- Add messages for a stop on the account (no Continue; contact route), a stop for a
-  change (wait, no Continue) and unavailable AI modes (try later). Show the full step
-  label. Trace the stopped-step text and correct it if false.
+- Add messages for a stop on the account, a stop for a change, a cancelled Run and
+  unavailable AI modes. Show the full step label. Trace the stopped-step text and correct
+  it if false.
+- **Built 2026-12-20.** All four keep Continue, because Continue can work once the cause is
+  gone (the account is restored, the change has started or failed, the modes return); each
+  text says when. Only the book limit and a step that cannot be retried show no Continue.
+  The owner approved the wording on 2026-12-20.
 - Acceptance: a test per pause code that the message and the offered control match what
   Continue does; `check:i18n` clean with Arabic.
 - Gate: the owner approves the new wording before release.
@@ -167,7 +177,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
   stage; the replay score rerun.
 - Gate: the replay rerun is paid and needs the owner's approval; after publication the
   owner re-provisions.
-- **Built 2026-12-20, not published; replay not rerun.** The prompt is 21,050 characters (cap 21,050,
+- **Built 2026-12-20, not published; replay not rerun.** The prompt is 21,048 characters (cap 21,050,
   unchanged). The picture recovery is one rule (a picture lost before it was stored is redrawn
   when the same prepare is sent again; `reconcile_work` stays for text work of unknown outcome);
   one cardinality rule (a prepare takes one item and one target); one never-write-an-unseen-value
@@ -190,7 +200,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
   the same latest interaction, goes to the story planner, manuscript and art director only, and the
   Manager never reads it. So an earlier "finish" was lost once a later question was asked. Nothing
   the Manager already writes keeps free text (its saved artifacts come from specialists), but a
-  question's own prompt is stored with its answer, but relying on the Manager to restate the choice was
+  question's own prompt is stored with its answer. Relying on the Manager to restate the choice was
   fragile. Changed after review: the exchange records each answer in `checkpoint.answered` (last 6,
   `{requestId, prompt (160), choices, text (200)}`, appended where the answer is recorded, in the
   same write; no extra read or command). The app records what was answered and decides nothing
@@ -232,6 +242,9 @@ affected checks and two read-only reviews, as the #64 session rules require.
 
 - Closes C3.
 - Either remove the two frames or show one frame per picture being made.
+- **Built 2026-12-20.** A storyboard strip shows one tile per picture of the stage: made,
+  being made, or still to come. The owner approved its seven texts on 2026-12-20. The
+  tiles load the full picture (G18).
 - Gate: a visible change to an existing screen; the owner chooses.
 
 ### K7 — Evidence for what is built
