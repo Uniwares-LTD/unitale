@@ -134,8 +134,9 @@ The [journey-5 record](features/booklet-generation/journey-5.md) holds what the 
 Remaining for #64:
 
 - QA issue #251 (release QA, assigned to ParhamBeik).
-- G21, the priced-change slice: the owner agreed that the Manager proposes the change and the app prices it. It is
-  planned after QA.
+- G21, the priced-change slice: the owner agreed that the Manager proposes the change and the app prices it
+  ([draft plan](features/booklet-generation/priced-change-plan.md), decisions accepted 2026-12-20). It is
+  built after QA.
 - G22 and G23, two small fixes.
 - The G5 decision (worker picture storage): journey 5 did not separate the `retain` timing.
 - K12 (pictures drawn in parallel), not built.
