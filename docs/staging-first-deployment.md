@@ -126,8 +126,14 @@ Target hostname: `unitale-staging.uniwares.co.uk`.
    ```
 
    Send the **prepared** host input under `unitale\staging`, which A5 step 4 completes
-   with the Redis password. The base file of the same name at the top of
-   `.config\unitale` lacks it.
+   with the Redis password and the object-store credentials (`assetStorage`, filled from
+   `staging-asset-s3-access-key-id.txt` and `staging-asset-s3-secret-access-key.txt` under
+   `unitale\staging`; the helper lists either as missing and refuses to prepare without it).
+   The base file of the same name at the top of `.config\unitale` lacks both. The profile
+   must select `ASSET_STORE=s3` with `ASSET_S3_ENDPOINT`, `ASSET_S3_REGION` and
+   `ASSET_S3_BUCKET` set ([object storage](deployment.md#object-storage-for-bytes-staging-and-production));
+   the Mongo byte store is refused at startup outside local work. Redis now runs with
+   `maxmemory` 256 MB, `noeviction` and a 320 MB limit ([Redis memory](deployment.md#redis-memory)).
 
 2. In the **existing trusted root session** on srv1:
 

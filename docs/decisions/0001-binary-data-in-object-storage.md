@@ -25,9 +25,10 @@ images) is stored outside the database. Every future implementation follows this
 - MongoDB holds metadata, byte counts, SHA-256 digests and object references
   (`storeId`, `key`, optional `versionId`) only. Never `base64`, byte chunks or GridFS
   for new data.
-- A Mongo byte store (`ASSET_STORE=mongo`, today's default) is a legacy reader and
-  fallback only. Once migration is done the application refuses to start with it.
-  Until then, readers of old data keep working.
+- A Mongo byte store (`ASSET_STORE=mongo`) is for local work and tests only: the
+  application refuses it, set or unset, whenever `APP_ENV` is not `local` (an unset
+  `APP_ENV` counts as local, as for the rate limits). Local runs keep the credential-free
+  default, so no cloud account is needed. Old Mongo data is not migrated.
 
 Owner decisions recorded with it:
 
@@ -65,10 +66,19 @@ Runs: evidence is replaced for any settled Run whose output is `result`; a faile
 whose only output is `draft_result` is not prepared and keeps embedded images (no
 package emits one).
 
-Not yet implemented, decided: the startup refusal of the Mongo byte store, migration or
-removal of old Mongo data, and changing deployment tooling that selects `mongo`
-(`scripts/deploy/prepare-host.py`, `staging-setup.py`, `deploy/environments/production.json`,
-`scripts/integration.mjs`, `scripts/project-initializer.ts`).
+Implemented (K5, 2026-12-20): `parseAssetConfig` refuses the Mongo byte store when
+`APP_ENV` is not `local`; the web app (`src/instrumentation.ts`) and the AI worker
+(`scripts/ai-worker.ts`) call it at start. Deployment tooling selects and validates the
+object store: `deploy/environments/production.json` and the project initializer select
+`s3` (public settings left empty until a bucket exists), `scripts/deploy/environment.py`
+and `config.py` require `ASSET_STORE=s3` and name any missing `ASSET_S3_*` setting,
+`prepare-host.py` and `staging-setup.py` carry the object-store credentials, and
+`scripts/integration.mjs` uses the file store in a disposable folder. Redis has
+`maxmemory` 256 MB with `noeviction` and a 320 MB container limit
+([sizing](../deployment.md#redis-memory)).
+
+Not yet implemented: removal of the Mongo read and write paths and of old Mongo data (a
+separate, announced checkpoint).
 
 ## Consequences
 

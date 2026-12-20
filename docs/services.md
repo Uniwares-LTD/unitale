@@ -20,7 +20,7 @@ are preserved. The existing image/document/audio/video allowlist applies. Images
 are normalized; other files download as attachments with safe filenames and
 nosniff. Files use the configured private store (S3, or the local file store with
 `ASSET_STORE=fs`) with digest and version checks; GridFS is the legacy fallback while
-`ASSET_STORE=mongo` ([ADR 0001](decisions/0001-binary-data-in-object-storage.md)). Provider-only legacy uploads are not listed as downloadable files.
+`ASSET_STORE=mongo`, which is refused outside local work ([ADR 0001](decisions/0001-binary-data-in-object-storage.md)). Provider-only legacy uploads are not listed as downloadable files.
 
 Quota is reserved transactionally before finalization. The account/upload retry
 key deduplicates retries and rejects changed content. Maintenance reclaims stages

@@ -59,12 +59,15 @@ def load(target, root=ROOT, require_connections=True):
         return config
     if runtime.get("AUTH_MODE") != "firebase":
         raise ValueError("Live environments require Firebase")
+    # ADR 0001: bytes live in the object store; the app refuses the Mongo store outside local work.
+    if runtime.get("ASSET_STORE") != "s3":
+        raise ValueError("Live environments require ASSET_STORE=s3 in the tracked profile")
     route_mode = config["shared"].get("routeMode") or "registry"
     if route_mode not in ("registry", "owner-managed"):
         raise ValueError("Invalid route mode for this environment")
     owner_managed = route_mode == "owner-managed"
     required_sections = {
-        "runtime": ["APP_ORIGIN", "FIREBASE_PROJECT_ID"],
+        "runtime": ["APP_ORIGIN", "FIREBASE_PROJECT_ID", "ASSET_S3_ENDPOINT", "ASSET_S3_REGION", "ASSET_S3_BUCKET"],
         "deployment": ["imageRepository", "port", "ingressSubnet", "redisImage", "nginxImage", "adminImage"],
         "ssh": ["host", "user", "cloudflaredVersion", "cloudflaredSha256"],
         "google": ["projectId", "workloadIdentityProvider", "provisionerServiceAccount"],

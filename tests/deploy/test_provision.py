@@ -29,6 +29,9 @@ def environment_fixture(root):
         config["runtime"].update(APP_ORIGIN=f"https://{target}.example.test", FIREBASE_PROJECT_ID=f"unibase-{target}-fixture")
         # Initial preparation fixtures stay independent of optional live staging activation.
         config["runtime"].update(DIFY_MODE="disabled", MCP_ENABLED="false", PERSONA_COMPLETION_MODE="disabled")
+        # Production's tracked profile leaves the object store's public settings empty until they exist.
+        config["runtime"].update(ASSET_STORE="s3", ASSET_S3_ENDPOINT="https://objects.example.test",
+                                 ASSET_S3_REGION="auto", ASSET_S3_BUCKET="fixture-assets")
         for key in ("DIFY_ORCHESTRATORS_JSON", "MCP_CLIENTS_JSON"):
             config["runtime"].pop(key, None)
         config["deployment"].update(imageRepository="ghcr.io/test/unibase", redisImage="redis@sha256:" + "a" * 64,
@@ -159,12 +162,20 @@ class FakeAPI:
 
 class FakeHost(provisioning.Host):
     fail_indexes = False
+    with_storage_credentials = True
 
     def preflight(self):
         pass
 
     def registry_preflight(self, credentials):
         pass
+
+    def prepare(self):
+        super().prepare()
+        # Object-store credentials are placed on the host beforehand, never generated or committed.
+        runtime = self.directory / "runtime.env"
+        if self.with_storage_credentials and not runtime.exists():
+            provisioning.private_write(runtime, "ASSET_S3_ACCESS_KEY_ID=fixture-id\nASSET_S3_SECRET_ACCESS_KEY=fixture-secret\n")
 
     def indexes(self, checkout, uid=None, migrate=False):
         self.migrated = migrate
@@ -188,6 +199,36 @@ class ProvisionTests(unittest.TestCase):
         with patch("provision.subprocess.run", return_value=type("Result", (), {"returncode": 0})()), redirect_stdout(output):
             provisioning.provision(self.config, self.host, self.resources, apply, self.credentials, self.root)
         return output.getvalue()
+
+    def test_missing_object_store_credentials_fail_in_tooling_naming_the_setting(self):
+        self.host.with_storage_credentials = False
+        with self.assertRaisesRegex(ValueError, "ASSET_S3_ACCESS_KEY_ID"):
+            self.run_provision()
+
+    def test_live_profiles_require_the_object_store_and_its_public_settings(self):
+        path = self.root / "deploy/environments/staging.json"
+        original = json.loads(path.read_text())
+        for key, value, expected in (("ASSET_STORE", "mongo", "ASSET_STORE=s3"), ("ASSET_STORE", None, "ASSET_STORE=s3"),
+                                     ("ASSET_S3_BUCKET", None, "runtime.ASSET_S3_BUCKET"),
+                                     ("ASSET_S3_ENDPOINT", None, "runtime.ASSET_S3_ENDPOINT"),
+                                     ("ASSET_S3_REGION", None, "runtime.ASSET_S3_REGION")):
+            changed = copy.deepcopy(original)
+            changed["runtime"][key] = value
+            path.write_text(json.dumps(changed))
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, expected):
+                environment.load("staging", self.root)
+        path.write_text(json.dumps(original))
+        environment.load("staging", self.root)
+
+    def test_tracked_production_profile_selects_the_object_store_without_inventing_values(self):
+        tracked = json.loads((REPO / "deploy/environments/production.json").read_text())["runtime"]
+        self.assertEqual(tracked["ASSET_STORE"], "s3")
+        for key in ("ASSET_S3_ENDPOINT", "ASSET_S3_REGION", "ASSET_S3_BUCKET"):
+            self.assertIsNone(tracked[key])
+        for secret in ("ASSET_S3_ACCESS_KEY_ID", "ASSET_S3_SECRET_ACCESS_KEY"):
+            self.assertNotIn(secret, tracked)
+        with self.assertRaisesRegex(ValueError, "runtime.ASSET_S3_BUCKET"):
+            environment.load("production", REPO)
 
     def test_preview_makes_no_provider_or_private_file_changes(self):
         output = self.run_provision(False)

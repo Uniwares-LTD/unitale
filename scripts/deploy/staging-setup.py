@@ -103,8 +103,13 @@ def inspect(root, project, revision, directory, environment="staging"):
     origin = urlsplit(runtime['APP_ORIGIN'])
     if origin.scheme != 'https' or origin.username or origin.path not in ('', '/'):
         raise ValueError('Staging HTTPS origin required')
-    if runtime.get('PAYMENTS_MODE', 'disabled') != 'disabled' or runtime.get('ASSET_STORE', 'mongo') != 'mongo':
-        raise ValueError('This milestone requires payments disabled and MongoDB assets')
+    if runtime.get('PAYMENTS_MODE', 'disabled') != 'disabled':
+        raise ValueError('This milestone requires payments disabled')
+    if runtime.get('ASSET_STORE') != 's3':
+        raise ValueError('This milestone requires ASSET_STORE=s3 in the environment profile (object storage; the Mongo byte store is for local work only)')
+    for setting in ('ASSET_S3_ENDPOINT', 'ASSET_S3_REGION', 'ASSET_S3_BUCKET'):
+        if not runtime.get(setting):
+            raise ValueError('Environment profile is missing ' + setting)
     required = {
         f'firebase-{environment}-service-account.json': ('project_id', 'client_email', 'private_key'),
         'cloudflare-discovery.json': ('apiToken',),
@@ -176,6 +181,20 @@ def inspect(root, project, revision, directory, environment="staging"):
         else:
             ai[variable] = value
     found['ai'] = ai
+    # Object-store credentials: one protected file each, beside the other per-app inputs.
+    storage = {}
+    for field, filename in (('accessKeyId', f'{environment}-asset-s3-access-key-id.txt'),
+                            ('secretAccessKey', f'{environment}-asset-s3-secret-access-key.txt')):
+        path = directory / project / environment / filename
+        if not path.is_file():
+            missing.append(project + '/' + environment + '/' + filename)
+            continue
+        value = path.read_text(encoding='utf-8-sig').strip()
+        if not value or any(c in value for c in '\r\n\0') or path.is_symlink():
+            invalid.append(project + '/' + environment + '/' + filename)
+        else:
+            storage[field] = value
+    found['assetStorage'] = storage
     return config, found, missing, invalid
 
 
@@ -229,6 +248,7 @@ def apply(plan, found, directory, expected):
         if set(host_input) != {'firebase', 'mongodbUri', 'firebaseApiKey', 'firebaseAppId'}:
             raise ValueError('Unexpected original host-input fields')
         host_input['redisPassword'] = (target / f'{environment}-redis-password.txt').read_text().strip()
+        host_input['assetStorage'] = found['assetStorage']
         if found.get('ai'):
             host_input['ai'] = found['ai']
         prepared = target / (project + '-'+environment+'-host-input' + ('-ai' if found.get('ai') else '') + '.json')
