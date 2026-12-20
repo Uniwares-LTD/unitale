@@ -141,7 +141,7 @@ Remaining for #64:
 - K12 (pictures drawn in parallel), not built.
 - Not yet verified on a real book: auto-continue at a step limit, the waiting-panel strip, Cancel on a short-credit
   quote, the cap of 16 references and the four-reference limit on the Manager's own references, G11, the character
-  picker test, the first-exchange command count, and a typed change with a finish choice (C7, G7, G9).
+  picker test, the first-exchange command count, a typed change with a finish choice (C7, G7, G9), and the recovery the app now does itself (C4).
 - One more long real journey (3 of the 8 remain).
 - The P8 acceptance report and the owner's acceptance.
 - Production set-up (storage keys, recovery), not started.

@@ -48,7 +48,7 @@ The cover and four pages were opened and the fox was consistent. Pictures were s
 
 ## Verified and not verified
 
-Verified on a real book: G25, K10, K11 (one prepare of four pictures citing style, layout and both character references), G18 in a browser, and Manager 0.6.0 finishing a book without that class of refusal.
+Verified on a real book: G25, K10, K11 (one prepare of four pictures citing style, layout and both character references), G18 in a browser, and Manager 0.6.0 finishing a book with no refusal of the kinds C5, C6 and C8 fixed (its two refusals were the G25 repeat and an ordering refusal: a whole-book review before the manifest was saved).
 
 Not verified on a real book yet:
 
@@ -59,7 +59,8 @@ Not verified on a real book yet:
 - G11 (a lost picture's redraw against the review discard cap);
 - the character picker test;
 - the first-exchange command count;
-- a typed change and the "finish" choice (C7, G7, G9), which this journey did not make.
+- a typed change and the "finish" choice (C7, G7, G9), which this journey did not make;
+- the recovery the app now does itself (C4), which this journey did not need.
 
 The retain-phase timing was not separated, so the G5 decision is still open.
 
