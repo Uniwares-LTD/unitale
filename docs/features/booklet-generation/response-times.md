@@ -20,7 +20,7 @@ Status for #64:
   and Dify's own Run limits.
 - **Built so far** (state of 2026-12-20: checkpoints 0-7, P1a to P5 and K1 to K8 are released
   to staging, release `6bdc551d`; K9 to K11 (app side), picture sizes and removal of upload parts are
-  released to staging with `0631edf9` but not yet verified on real books; measurement of the released app continues with the
+  released to staging with `0631edf9`, and the journey-5 fixes with `673d84ce`; journey 5 (a real book, 2026-12-20) finished in one Manager run of 442 s, 40 exchanges, median exchange 4.0 s; measurement of the released app continues with the
   real journeys, see the [package review](package-review.md#state-as-of-2026-12-20) and the
   frozen [plan's status](responsiveness-plan.md#status-and-resume)):
   - **Measurement:** per-call timing records, the transport probe, the
