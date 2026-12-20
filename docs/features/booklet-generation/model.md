@@ -761,7 +761,7 @@ recheck account/ownership and deleted-book access, including after storage IO.
 No TTL deletes accepted originals. A record that stays `staging` for 24 hours (the
 process stopped between the object put and the `ready` update) is removed with its object
 by the worker's sweep; a retry that finds its row gone starts again. A booklet original
-carries optional `variants` (issue 64, G18; released to staging 2026-12-20, not yet verified in a browser): WebP width copies `w160`, `w480` and `w1080`
+carries optional `variants` (issue 64, G18; released to staging 2026-12-20; verified in a browser on journey 5): WebP width copies `w160`, `w480` and `w1080`
 (fit inside, never enlarged), made on the first `?w=` request of the asset route, never
 while an original is retained or a conversation is read. Each is an object reference with
 its facts (no bytes in Mongo), under a key derived from the asset, size and digest; `null`
