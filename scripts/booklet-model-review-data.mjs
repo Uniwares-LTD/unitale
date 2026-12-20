@@ -515,6 +515,7 @@ documents.push(
       "_id / ownerId / productionId / key / kind / createdAt",
       "bytes / sha256 / fence / evidenceInputHash?",
       "completedEvidence? {inputHash, result}",
+      "Row and its parts expire 30 days after createdAt",
     ],
   },
   {
@@ -522,7 +523,7 @@ documents.push(
     group: "media",
     status: "I: T17 bookletMcpTransferParts",
     fields: [
-      "_id / transferId / index / sha256",
+      "_id / transferId / index / sha256 / createdAt",
       "Bytes (at most 8 KiB) live in Redis with a 2 h expiry, not here",
       "Evidence completion deletes the stored bytes; retry hashes remain",
     ],

@@ -54,10 +54,18 @@ Implemented: MCP transfer parts are stored in Redis with a 2 hour expiry (an
 in-process map with the same expiry only when `REDIS_URL` is unset in a local
 environment); `bookletMcpTransferParts` keeps digests only.
 
-Not yet implemented, decided: replacing the images embedded in the evidence of failed or
-cancelled Runs (only a successful Run's evidence images are replaced by references
-today), removing the Run images (`runAssets`, `runAssetStages` and their objects) of
-booklet Runs that `booklets:0008-reset` deletes, the startup refusal of the Mongo byte store, migration or
+Implemented (K4, 2026-12-20): deleting a Run image or product copy also deletes its
+variant objects (a stage row keeps their references, because the variants are unset
+from the asset when the deletion is scheduled; the store has no prefix listing, so the
+recorded references are the list); the booklet reset removes the Run images of the
+booklet Runs it deletes (originals, variants, product copies, stage rows); a worker sweep
+removes booklet originals that stayed `staging` for 24 hours; transfer rows expire after
+30 days. Private files and booklet originals have no variants. Failed and cancelled
+Runs: evidence is replaced for any settled Run whose output is `result`; a failed Run
+whose only output is `draft_result` is not prepared and keeps embedded images (no
+package emits one).
+
+Not yet implemented, decided: the startup refusal of the Mongo byte store, migration or
 removal of old Mongo data, and changing deployment tooling that selects `mongo`
 (`scripts/deploy/prepare-host.py`, `staging-setup.py`, `deploy/environments/production.json`,
 `scripts/integration.mjs`, `scripts/project-initializer.ts`).
@@ -66,9 +74,9 @@ removal of old Mongo data, and changing deployment tooling that selects `mongo`
 
 Documents stay small and queries fast; bytes can be verified by digest and removed
 with their owner. Local runs need a writable folder instead of only Mongo. Variant
-objects are not yet removed with their asset (follow-up); orphans come from a lost
-update (a rebuild that loses a race leaves an unreferenced object) and from a deletion
-during a rebuild. Removing the Mongo path later
+objects are removed with their asset; orphans can still come from a lost update (a
+rebuild that loses a race leaves an unreferenced object) and from a deletion during a
+rebuild. Removing the Mongo path later
 is a separate, announced checkpoint.
 
 ## Alternatives considered

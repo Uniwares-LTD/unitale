@@ -63,10 +63,14 @@ ledger or serving-release change is claimed here.
 
 Migration `booklets:0008-reset` (#64 P2, before release) deletes the booklet records
 and the object files of `bookletAssets`, and keeps ledger, consumption and audit records.
-It does not delete the `runAssets` and `runAssetStages` rows, or their objects, of the
-deleted booklet Runs (`src/lib/server/booklets/reset.ts`); removing them is left to a
-follow-up; production holds none, so it
-changes nothing there. Before it runs on staging: take the backup, make sure no booklet
+It also deletes the Run images of the deleted booklet Runs (`runAssets`, their product
+copies and `runAssetStages`, with every object, variants included;
+`src/lib/server/booklets/reset.ts`) since K4 (2026-12-20); an environment that applied
+it earlier keeps whatever it left (none on staging: the booklet package returns no
+images), and production holds none, so it changes nothing there. Migration
+`booklets:0009-transfer-expiry` adds the 30-day expiry of MCP transfer rows and a
+partial index for the worker's sweep of booklet originals left `staging` for 24 hours;
+rows and files of those are the only retention these two add. Before it runs on staging: take the backup, make sure no booklet
 Run is active and no credit hold of one is open (it refuses otherwise and settles
 nothing), and run it with the staging private storage configured (`ASSET_STORE` and
 `ASSET_S3_*`; binary data stays in object storage, see

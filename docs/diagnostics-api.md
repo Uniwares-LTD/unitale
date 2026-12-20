@@ -213,7 +213,8 @@ booklets with a step stopped twice (at most 100). A day with stops but no rounds
 gets a daily record. The runtime records behind them carry a `step` object and are
 `booklet-step-stopped`, `booklet-step-retried`, `booklet-abandoned-call`,
 `booklet-late-result-refused` and `booklet-step-untimed` (a start that could not be
-timed), plus `booklet-stopped-steps-high` (warning, once an hour while the day's stops
+timed), `booklet-storage-swept` (a count of unfinished booklet picture originals the
+worker removed, no key), plus `booklet-stopped-steps-high` (warning, once an hour while the day's stops
 reach `runs.stoppedStepsWarn`) and `booklet-stop-breaker` (warning, when the retry
 breaker opens or closes). `run.get` gives a Run's `stopReason`.
 

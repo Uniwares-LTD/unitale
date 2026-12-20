@@ -7,6 +7,7 @@ import type { CreditActor } from "./credit-types";
 import { accessTransaction, type AuditEntry } from "./access";
 import { aiJobs, type AiJob } from "../ai/jobs";
 import { aiFiles } from "../ai/files";
+import { variantReferences } from "../runs/asset-variants";
 import type { Document } from "mongodb";
 const assetStages = (db: Db) =>
   db.collection<Document & { _id: string }>("runAssetStages");
@@ -272,7 +273,14 @@ export async function executeCleanup(
                   { session },
                 );
               if (product?.references.length) continue;
-              if (product) await scheduleAssetDeletion(db, product, session);
+              if (product)
+                await scheduleAssetDeletion(
+                  db,
+                  product,
+                  session,
+                  // The Run row may record variants the copy does not.
+                  variantReferences(asset.variants),
+                );
               else if (asset.object) {
                 await assetStages(db).updateOne(
                   { _id: asset._id },
@@ -281,6 +289,7 @@ export async function executeCleanup(
                       ...asset.object,
                       digest: asset.digest,
                       bytes: asset.bytes,
+                      variantObjects: variantReferences(asset.variants),
                       state: "deleting",
                       nextDeleteAt: now,
                     },

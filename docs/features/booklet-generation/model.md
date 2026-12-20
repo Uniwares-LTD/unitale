@@ -368,6 +368,25 @@ and allocations, audit events, runtime logs, execution evidence and the booklet
 settings and workflow policies stay. With no booklets it changes nothing, and a second
 run is safe. The JSON example and both diagrams are unaffected.
 
+Issue 64 closing checkpoint K4 (storage cleanup, 2026-12-20) adds no document, only
+cleanup and one field. `resetBooklets` now also removes the Run images of the booklet
+Runs it deletes: the objects (originals and display variants) of their `runAssets`,
+`productAssets` copies and non-deleted `runAssetStages`, files first and rows after, with
+the same refusal for objects of another store. The migration's recorded checksum is that of
+its `run` function (`(db) => resetBooklets(db)`), so this change does not alter the record
+of `0008` where it was applied; staging applied it before K4, and the shipped package
+produces no Run images (its results carry `images: []`), so nothing was left there.
+Migration `booklets:0009-transfer-expiry` (before release) adds a TTL index on `createdAt`
+of `bookletMcpTransfers` and `bookletMcpTransferParts` (30 days), a partial index of
+`bookletAssets` rows still `staging` for the sweeper, and dates part rows written before
+the field existed (once, in the migration; the startup index hook only creates indexes, and a
+part an older instance writes during a rolling deploy stays undated). Part rows gain
+`createdAt`; the JSON example and the complete diagram show it (the core diagram has no
+transfer nodes).
+The AI worker removes originals whose row stayed `staging` for 24 hours (object first,
+then row, at most 20 per cycle, every ten minutes) and records a `booklet-storage-swept`
+count.
+
 Issue 64 checkpoint 2b adds `bookletSignals`, one document per booklet:
 `{_id: productionId, stamp, updatedAt}`. After a committed write the book page shows
 (a worker event, form or job status of a booklet Run, its settlement, an answer
@@ -720,8 +739,11 @@ Unresolved operations continue to block another generation for the same artifact
 order; reviewer inputs include the generated target and approved source content.
 Aggregate image transfers are bounded by the trusted media byte limit. All reads
 recheck account/ownership and deleted-book access, including after storage IO.
-Deletion/recovery cleanup remains later lifecycle administration work; no TTL deletes
-accepted originals or unresolved staging records.
+No TTL deletes accepted originals. A record that stays `staging` for 24 hours (the
+process stopped between the object put and the `ready` update) is removed with its object
+by the worker's sweep; a retry that finds its row gone starts again. Booklet originals have
+no stored variants (a derivative is its own asset); a booklet asset is never deleted
+singly, only by the reset.
 
 `bookletReuseAcceptances` records the authenticated acceptance of exact source
 revisions in a new production. Shared originals acquire the new revision attachment;
@@ -754,7 +776,8 @@ also shows these internal collections:
   `evidenceInputHash` before use and retain `completedEvidence {inputHash, result}`
   for response-loss retries.
 - `bookletMcpTransferParts`: deterministic transfer/index identity, SHA-256
-  only. The part bytes (at most 8 KiB each) are stored in Redis under a key derived
+  and `createdAt`. The row expires 30 days after it, with its transfer, by TTL index. The
+  part bytes (at most 8 KiB each) are stored in Redis under a key derived
   from transfer and index, with a 2 hour expiry (an in-process map with the same
   expiry when `REDIS_URL` is unset in a local environment). A read whose bytes expired
   or are missing is refused and the Manager sends the transfer again. Completing
@@ -857,9 +880,11 @@ also shows these internal collections:
   - The row shape is unchanged, so the JSON example and both diagrams are unaffected.
 
 These records are not customer orders, creative revisions or provider measurements.
-Interrupted transfers survive continuation; no TTL erases unresolved work. Image and
-revision staging, abandoned reservations and part hashes currently remain retained;
-deletion/recovery cleanup must include these collections in the later retention task.
+Interrupted transfers survive continuation for 30 days from creation (a transfer's bytes
+are gone after 2 hours, and a Run step lasts hours, so a retry after 30 days cannot
+need the row); then the transfer and its parts expire, and a completed evidence receipt
+with them. The budget row stays: its `bytes` is the production's cumulative bound.
+Abandoned reservations remain retained.
 Migration `booklets:0003-mcp` provisions indexes only. Dates in the JSON example are
 ISO representations of database Dates; binary bytes are illustrative Extended JSON.
 

@@ -32,6 +32,7 @@ import {
 import { processOneResultApplication } from "../src/lib/server/domain-results";
 import { responsivenessMaintenance } from "../src/lib/server/booklets/responsiveness";
 import { stepMaintenance } from "../src/lib/server/booklets/abandoned-calls";
+import { storageMaintenance } from "../src/lib/server/booklets/storage-cleanup";
 import { moduleEnabled } from "../src/lib/project";
 import type { StepLimits } from "../src/lib/contracts/settings";
 
@@ -168,6 +169,15 @@ async function maintenanceCycle(db: Db, recording: boolean) {
     worked =
       (await stepMaintenance(db, new Date(), stepLimits).catch(() => {
         console.warn('{"event":"step-maintenance-failed","severity":"warn"}');
+        return false;
+      })) || worked;
+  // Unfinished picture originals older than a day (#64, K4); advisory too.
+  if (moduleEnabled("booklets"))
+    worked =
+      (await storageMaintenance(db, new Date()).catch(() => {
+        console.warn(
+          '{"event":"storage-maintenance-failed","severity":"warn"}',
+        );
         return false;
       })) || worked;
   return worked;

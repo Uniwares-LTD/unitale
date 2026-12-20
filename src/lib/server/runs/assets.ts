@@ -2,6 +2,8 @@ import "server-only";
 import type { Db, ClientSession } from "mongodb";
 import type { RunAsset } from "./media";
 import { AppError } from "@/lib/auth-policy";
+import { uniqueReferences, variantReferences } from "./asset-variants";
+import type { ObjectReference } from "./object-store";
 
 export type ProductAsset = RunAsset & {
   state: "ready" | "deleting" | "deleted";
@@ -152,6 +154,8 @@ export async function scheduleAssetDeletion(
   db: Db,
   asset: ProductAsset,
   session: ClientSession,
+  // Variant objects known elsewhere (the Run row); merged with the copy's own.
+  more: ObjectReference[] = [],
 ) {
   const changed = await db.collection<ProductAsset>("productAssets").updateOne(
     {
@@ -184,6 +188,11 @@ export async function scheduleAssetDeletion(
             : {}),
           digest: asset.digest,
           bytes: asset.bytes,
+          // The variants are unset above; the stage keeps where their objects are.
+          variantObjects: uniqueReferences([
+            ...variantReferences(asset.variants),
+            ...more,
+          ]),
           nextDeleteAt: new Date(),
         },
       },
