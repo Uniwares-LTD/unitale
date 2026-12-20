@@ -63,6 +63,14 @@ import {
   type BookletEffectsV2,
 } from "./exchange-v2";
 
+type SavedRevision = {
+  revisionId: string;
+  ordinal: number;
+  contentHash: string;
+  fence: number | undefined;
+  version: number | undefined;
+};
+
 const count = z.number().int().nonnegative().safe();
 const input = z.strictObject({
   runContext: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
@@ -1854,6 +1862,17 @@ export function createBookletMcpToolsV2(
               origin.contentHash === previous.contentHash &&
               fingerprint(origin.assets) === fingerprint(previous.assets)));
         let resolved = request.content;
+        const transfers = bookletTransfers(s.db, s.actor, s.production._id, 2);
+        // An identical retry (same Run, tool and request, as the repository's own key
+        // judges it) of a call that already saved returns its saved result.
+        const useKey = fingerprint([s.job._id, "appendRevision", request]);
+        let transferRow:
+          Awaited<ReturnType<typeof transfers.begin>>["row"] | undefined;
+        if (resolved && !("kind" in resolved) && "transferId" in resolved) {
+          const begun = await transfers.begin(resolved.transferId, useKey);
+          if (begun.done) return begun.done.result as SavedRevision;
+          transferRow = begun.row;
+        }
         if (resolved === undefined) {
           if (!request.revalidatedFrom)
             throw bookletConflict(
@@ -1864,10 +1883,11 @@ export function createBookletMcpToolsV2(
           resolved = bookletContentV2Schema.parse(
             JSON.parse(
               (
-                await bookletTransfers(s.db, s.actor, s.production._id, 2).read(
+                await transfers.read(
                   resolved.transferId,
                   "revision",
                   s.signal,
+                  transferRow,
                 )
               ).toString("utf8"),
             ),
@@ -2019,13 +2039,16 @@ export function createBookletMcpToolsV2(
           s.production._id,
           receipt.revisionId!,
         );
-        return {
+        const saved: SavedRevision = {
           revisionId: revision._id,
           ordinal: revision.ordinal,
           contentHash: revision.contentHash,
           fence: receipt.fence,
           version: receipt.version,
         };
+        return transferRow
+          ? transfers.finish(transferRow, useKey, saved)
+          : saved;
       },
     ),
     tool(

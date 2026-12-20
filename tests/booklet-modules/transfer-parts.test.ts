@@ -74,3 +74,36 @@ test("a deployed environment without Redis names transfer storage, not rate limi
       else process.env[name] = value;
   }
 });
+
+test("redis part store deletes at most 512 keys per command and ignores an empty list", async () => {
+  const commands: number[] = [];
+  const store = redisPartStore(async () => ({
+    async set() {},
+    async get() {
+      return null;
+    },
+    async del(keys: string[]) {
+      commands.push(keys.length);
+    },
+  }));
+  await store.del([]);
+  assert.deepEqual(commands, []);
+  await store.del(Array.from({ length: 1300 }, (_, i) => `k${i}`));
+  assert.deepEqual(commands, [512, 512, 276]);
+});
+
+test("a failing redis delete is a retryable refusal", async () => {
+  const store = redisPartStore(async () => ({
+    async set() {},
+    async get() {
+      return null;
+    },
+    async del() {
+      throw new Error("down");
+    },
+  }));
+  await assert.rejects(
+    store.del(["k"]),
+    /Transfer storage is unavailable; retry/,
+  );
+});

@@ -424,6 +424,8 @@ export function readImmutable<T extends Immutable>(
 /**
  * Read several owned revisions by id in one command, and remember each row, so the
  * single reads that follow in the same attempt send nothing (one-package P1a fills).
+ * Rows the attempt already holds (read or inserted earlier) are served from its memo,
+ * and only the others are read; with none missing, nothing is sent (K9 review F8).
  */
 export async function readImmutables<T extends Immutable>(
   db: Db,
@@ -433,9 +435,19 @@ export async function readImmutables<T extends Immutable>(
   session?: ClientSession,
 ): Promise<T[]> {
   if (!ids.length) return [];
+  const entries = (db as Db & { [memo]?: ExchangeState })[memo]?.reads.get(null);
+  const known: T[] = [];
+  const missing: string[] = [];
+  for (const id of new Set(ids)) {
+    const entry = entries?.get(immutableKey(collection, ownerId, id));
+    const row = entry ? ((await entry) as T | null) : null;
+    if (row) known.push(copy(row) as T);
+    else missing.push(id);
+  }
+  if (!missing.length) return known;
   const rows = (await db
     .collection<T>(collection)
-    .find({ _id: { $in: ids }, ownerId } as never, { session })
+    .find({ _id: { $in: missing }, ownerId } as never, { session })
     .toArray()) as T[];
   for (const row of rows)
     rememberExchangeRead(
@@ -444,7 +456,7 @@ export async function readImmutables<T extends Immutable>(
       immutableKey(collection, ownerId, row._id),
       row,
     );
-  return rows;
+  return [...known, ...rows];
 }
 
 /** Record a revision or assessment this exchange has just inserted. */

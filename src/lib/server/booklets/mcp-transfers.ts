@@ -8,6 +8,7 @@ import type { CreditActor } from "../store/credit-types";
 import { id } from "./documents";
 import { rateConfig } from "../../config/rate-limits";
 import { redis, resetBrokenRedis } from "../redis";
+import { exchangeSession } from "./session-db";
 
 /**
  * Transfer part bytes live outside MongoDB (ADR 0001): in Redis with an expiry, or
@@ -44,6 +45,7 @@ export function memoryPartStore(now: () => number = Date.now): PartStore {
   };
 }
 
+const delChunk = 512;
 export function redisPartStore(
   client: () => Promise<{
     set(key: string, value: string, options: { EX: number }): Promise<unknown>;
@@ -71,9 +73,11 @@ export function redisPartStore(
         const v = await (await client()).get(key);
         return v === null ? null : Buffer.from(v, "base64");
       }),
+    // At most 512 keys per command keeps one release from becoming a huge request.
     del: (keys) =>
       guard(async () => {
-        if (keys.length) await (await client()).del(keys);
+        for (let i = 0; i < keys.length; i += delChunk)
+          await (await client()).del(keys.slice(i, i + delChunk));
       }),
   };
 }
@@ -124,7 +128,37 @@ type Transfer = z.infer<typeof transferSchema> & {
   fence: number;
   evidenceInputHash?: string;
   completedEvidence?: { inputHash: string; result: unknown };
+  // The first successful use of the parts: the call's input hash and its small result.
+  completed?: { inputHash: string; result: unknown };
 };
+type PartsRow = { _id: string; bytes: number };
+const savedLimit = 16 * 1024;
+/**
+ * The small tool result as a replay gives it back: no undefined keys (BSON would store
+ * them as null), nothing binary, and bounded. Undefined means: do not store it.
+ */
+function savedResult(value: unknown): unknown {
+  let binary = false;
+  const plain = (v: unknown): unknown => {
+    if (v instanceof Uint8Array || v instanceof ArrayBuffer) {
+      binary = true;
+      return null;
+    }
+    if (v instanceof Date) return v;
+    if (Array.isArray(v)) return v.map((x) => plain(x) ?? null);
+    if (v && typeof v === "object")
+      return Object.fromEntries(
+        Object.entries(v)
+          .map(([k, x]) => [k, plain(x)] as const)
+          .filter(([, x]) => x !== undefined),
+      );
+    return v;
+  };
+  const out = plain(value);
+  if (binary || Buffer.byteLength(JSON.stringify(out) ?? "") > savedLimit)
+    return undefined;
+  return out;
+}
 type Part = {
   _id: string;
   transferId: string;
@@ -177,6 +211,20 @@ export function bookletTransfers(
   const records = db.collection<Transfer>("bookletMcpTransfers");
   const parts = db.collection<Part>("bookletMcpTransferParts");
   const budgets = db.collection<Budget>("bookletMcpTransferBudgets");
+  // Best effort: the use is already stored, and parts left behind by an
+  // unreachable store expire by themselves.
+  // Inside a booklet exchange the writes are not committed yet and may roll back or run
+  // again: nothing is released there; the identical retry or the expiry does it later.
+  const release = (row: PartsRow) =>
+    exchangeSession(db)
+      ? Promise.resolve()
+      : partStore()
+          .del(
+            Array.from({ length: Math.ceil(row.bytes / chunkBytes) }, (_, i) =>
+              keyOf(row._id, i),
+            ),
+          )
+          .catch(() => undefined);
   async function owned(transferId: string) {
     await c.transaction(async (session) => {
       await production(session);
@@ -295,7 +343,8 @@ export function bookletTransfers(
               transferId,
               index,
               sha256: digest(data),
-              createdAt: new Date(),
+              // Parts never outlive their transfer's 30-day expiry.
+              createdAt: row.createdAt,
             },
             { session: s },
           );
@@ -356,19 +405,64 @@ export function bookletTransfers(
         // Retain hashes for upload retry checks, but raw logs live only in evidence storage.
         // (the part bytes are dropped from the store below).
       });
-      const count = Math.ceil((await owned(transferId)).bytes / chunkBytes);
-      // Best effort: the evidence is already complete, and parts left behind by an
-      // unreachable store expire by themselves.
-      await partStore()
-        .del(Array.from({ length: count }, (_, i) => keyOf(transferId, i)))
-        .catch(() => undefined);
+      await release(await owned(transferId));
+    },
+    /**
+     * What an identical earlier call saved, with the transfer row so the rest of the use
+     * does not check ownership again. No Redis read; leftover parts are released.
+     */
+    async begin(transferId: string, inputHash: string) {
+      const row = await owned(transferId);
+      if (row.completed?.inputHash !== inputHash) return { row };
+      await release(row);
+      return { row, done: { result: row.completed.result } };
+    },
+    /**
+     * Records the first use (first wins), then removes the parts; the expiry is the
+     * backstop. Never throws: the use is already stored. A marker that cannot be written
+     * keeps the parts, so the retry can run again. Returns the result as a replay gives it.
+     */
+    async finish<T>(row: PartsRow, inputHash: string, result: T): Promise<T> {
+      const saved = savedResult(result);
+      if (saved === undefined) return result;
+      try {
+        await records.updateOne(
+          {
+            _id: row._id,
+            ownerId: actor.uid,
+            productionId,
+            completed: { $exists: false },
+          },
+          { $set: { completed: { inputHash, result: saved } } },
+        );
+      } catch {
+        return saved as T;
+      }
+      await release(row);
+      return saved as T;
+    },
+    /** Read, store durably (effect), record, release: an identical retry returns the saved result. */
+    async consume<T>(
+      transferId: string,
+      kind: Transfer["kind"],
+      signal: AbortSignal,
+      inputHash: string,
+      effect: (bytes: Buffer) => Promise<T>,
+    ): Promise<T> {
+      const { row, done } = await this.begin(transferId, inputHash);
+      if (done) return done.result as T;
+      const result = await effect(
+        await this.read(transferId, kind, signal, row),
+      );
+      return this.finish(row, inputHash, result);
     },
     async read(
       transferId: string,
       kind: Transfer["kind"],
       signal: AbortSignal,
+      known?: Transfer,
     ) {
-      const row = await owned(transferId);
+      const row = known ?? (await owned(transferId));
       if (row.kind !== kind) throw bookletConflict("Wrong transfer kind.");
       const count = Math.ceil(row.bytes / chunkBytes);
       const values = await parts
@@ -396,7 +490,8 @@ export function bookletTransfers(
       const bytes = Buffer.concat(data as Buffer[]);
       if (digest(bytes) !== row.sha256)
         throw bookletConflict("Transfer hash mismatch.");
-      await owned(transferId);
+      // The caller's own transaction checks ownership again when it stores the result.
+      if (!known) await owned(transferId);
       return bytes;
     },
   };
