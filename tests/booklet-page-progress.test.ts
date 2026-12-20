@@ -8,9 +8,11 @@ import {
   pauseCodes,
   pauseMessageFor,
   pauseMessages,
+  picturesOf,
   providerFailures,
   stepOf,
   stopKeyOf,
+  storyboardOf,
   usageReasonOf,
   usageReasons,
   workerFailures,
@@ -321,6 +323,7 @@ test("a step names its line, its stage and its picture's place", () => {
       line: "picture",
       index: 2,
       total: 2,
+      group: "page",
     },
   );
   assert.deepEqual(
@@ -333,6 +336,7 @@ test("a step names its line, its stage and its picture's place", () => {
       line: "picture",
       index: 2,
       total: 2,
+      group: "character",
     },
   );
   // A review shows inside its artifact's stage.
@@ -362,6 +366,7 @@ test("a step names its line, its stage and its picture's place", () => {
       line: "check-picture",
       index: 1,
       total: 2,
+      group: "page",
     },
   );
   assert.equal(
@@ -522,4 +527,199 @@ test("every pause code, usage reason and stop reason maps to its message and con
     (message) => !continuable.includes(message),
   );
   assert.deepEqual(noContinue.sort(), ["book-limit", "step-cannot-retry"]);
+});
+
+// #64, K6: the storyboard strip shows only what the page data says.
+const sample = (n: number, done: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    done: i < done,
+    assetId: i < done ? `a${i}` : null,
+    source: null,
+  }));
+const drawing = (
+  index: number | null,
+  total: number | null,
+  group: "style-sample" | "character" | "page" | null = "page",
+  line: "picture" | "check-picture" = "picture",
+) => ({ stage: "images" as const, line, index, total, group });
+const states = (board: ReturnType<typeof storyboardOf>) =>
+  board?.tiles.map((t) => t.state);
+
+test("storyboard: finished, current and pending tiles of the stage", () => {
+  const board = storyboardOf(
+    [{ group: "page", tiles: sample(5, 2) }],
+    drawing(3, 5),
+    "images",
+  );
+  assert.deepEqual(states(board), [
+    "done",
+    "done",
+    "current",
+    "pending",
+    "pending",
+  ]);
+  assert.equal(board?.done, 2);
+  assert.equal(board?.total, 5);
+  assert.equal(board?.current, 3);
+  assert.equal(board?.tiles[0].assetId, "a0");
+  assert.equal(board?.tiles[2].assetId, null);
+});
+
+test("storyboard: the step's group is used even when groups have equal size", () => {
+  // A revision redraws page 2 of 3 while the 3 style samples are all accepted.
+  const pictures = [
+    { group: "style-sample" as const, tiles: sample(3, 3) },
+    { group: "page" as const, tiles: sample(3, 3) },
+  ];
+  const board = storyboardOf(pictures, drawing(2, 3, "page"), "images");
+  assert.deepEqual(states(board), ["done", "current", "done"]);
+  const samples = storyboardOf(
+    pictures,
+    drawing(1, 3, "style-sample"),
+    "images",
+  );
+  assert.deepEqual(states(samples), ["current", "done", "done"]);
+});
+
+test("storyboard: a picture drawn again is current, uncounted, and keeps its old one", () => {
+  const board = storyboardOf(
+    [{ group: "page", tiles: sample(3, 3) }],
+    drawing(2, 3),
+    "images",
+  );
+  assert.deepEqual(states(board), ["done", "current", "done"]);
+  assert.equal(board?.done, 2);
+  assert.equal(board?.current, 2);
+  assert.equal(board?.tiles[1].assetId, "a1");
+});
+
+test("storyboard: an inherited picture keeps the production that owns it", () => {
+  const board = storyboardOf(
+    [
+      {
+        group: "page",
+        tiles: [
+          { done: true, assetId: "x", source: "old-production" },
+          { done: false, assetId: null, source: null },
+        ],
+      },
+    ],
+    drawing(2, 2),
+    "images",
+  );
+  assert.equal(board?.tiles[0].source, "old-production");
+});
+
+test("storyboard: a check of a picture shows the same tile as drawing it", () => {
+  const pictures = [{ group: "page" as const, tiles: sample(4, 1) }];
+  assert.deepEqual(
+    states(
+      storyboardOf(pictures, drawing(2, 4, "page", "check-picture"), "images"),
+    ),
+    ["done", "current", "pending", "pending"],
+  );
+});
+
+test("storyboard: between steps and without an index, the next unfinished picture", () => {
+  const pictures = [
+    { group: "style-sample" as const, tiles: sample(3, 3) },
+    { group: "page" as const, tiles: sample(5, 1) },
+  ];
+  const between = storyboardOf(pictures, null, "images");
+  assert.equal(between?.total, 5);
+  assert.equal(between?.current, null);
+  const noIndex = storyboardOf(pictures, drawing(null, null), "images");
+  assert.equal(noIndex?.total, 5);
+  assert.equal(noIndex?.current, 2);
+  assert.deepEqual(states(noIndex), [
+    "done",
+    "current",
+    "pending",
+    "pending",
+    "pending",
+  ]);
+});
+
+test("storyboard: an unknown total shows only the picture being drawn", () => {
+  const board = storyboardOf([], drawing(null, null, null), "images");
+  assert.deepEqual(states(board), ["current"]);
+  assert.equal(board?.total, null);
+  const known = storyboardOf([], drawing(2, 4), "images");
+  assert.deepEqual(states(known), ["pending", "current", "pending", "pending"]);
+  // A group that disagrees with the step's total is not guessed at.
+  assert.equal(
+    storyboardOf(
+      [{ group: "page", tiles: sample(5, 0) }],
+      drawing(1, 3),
+      "images",
+    )?.total,
+    3,
+  );
+});
+
+test("storyboard: nothing for text stages or before pictures are made", () => {
+  const pictures = [{ group: "page" as const, tiles: sample(5, 5) }];
+  assert.equal(storyboardOf(pictures, null, "story"), null);
+  assert.equal(storyboardOf(pictures, null, "art"), null);
+  assert.equal(storyboardOf(pictures, null, "layout"), null);
+  assert.equal(storyboardOf([], null, "images"), null);
+  assert.equal(
+    storyboardOf(
+      pictures,
+      { stage: "story", line: "outline", index: null, total: null },
+      "story",
+    ),
+    null,
+  );
+});
+
+test("storyboard: groups come from the subjects, in step order", () => {
+  const subject = (
+    kind: string,
+    accepted: string | null,
+    artifacts = [
+      {
+        kind: kind === "page" ? "page-image" : "reference",
+        acceptedRevisionId: accepted,
+      },
+    ],
+  ) => ({ kind, artifacts });
+  const groups = picturesOf(
+    [
+      subject("book", null),
+      subject("style-sample", "r1"),
+      subject("character", null),
+      subject("location", "r2"),
+      subject("page", "r3"),
+      // No artifact yet, and several reference artifacts of which one is accepted.
+      subject("page", null, []),
+      subject("page", null, [
+        { kind: "reference", acceptedRevisionId: null },
+        { kind: "reference", acceptedRevisionId: "r4" },
+      ]),
+    ],
+    (id) =>
+      id === "r2"
+        ? null
+        : { assetId: `asset-${id}`, source: id === "r3" ? "old" : null },
+  );
+  assert.deepEqual(
+    groups.map((g) => g.group),
+    ["style-sample", "character", "page"],
+  );
+  assert.deepEqual(groups[1].tiles, [
+    { done: false, assetId: null, source: null },
+    { done: true, assetId: null, source: null },
+  ]);
+  assert.deepEqual(groups[2].tiles[0], {
+    done: true,
+    assetId: "asset-r3",
+    source: "old",
+  });
+  assert.deepEqual(groups[2].tiles[1], {
+    done: false,
+    assetId: null,
+    source: null,
+  });
+  assert.equal(groups[2].tiles[2].assetId, "asset-r4");
 });

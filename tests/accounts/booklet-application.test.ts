@@ -1063,7 +1063,10 @@ test("booklet application facade", async (t) => {
       "#64: a finished Run shows before settlement, then each charge failure",
       async () => {
         const { db, app, id } = await finishedBook(80);
-        assert.equal((await app.conversation(id)).charge, null);
+        const first = await app.conversation(id);
+        assert.equal(first.charge, null);
+        // K6: the storyboard's pictures are read only while pictures are being made.
+        assert.deepEqual(first.pictures, []);
         const job = (await db
           .collection<{ _id: string }>("aiJobs")
           .findOne({ "run.target.id": id }, { sort: { createdAt: -1 } }))!;

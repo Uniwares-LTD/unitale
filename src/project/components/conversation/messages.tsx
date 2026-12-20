@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowDown, Check, ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -82,18 +82,18 @@ export function UserMessage({
 /**
  * Current-work line under the working agent header. Copy must describe real activity;
  * no percentages. `steps` shows the book's real stages: done ones checked, the
- * current one lit. `artwork` holds a placeholder where pictures will appear while
- * they are being made. Everything stays readable when motion is reduced.
+ * current one lit. `storyboard` shows the stage's pictures, finished ones as
+ * thumbnails (#64, K6). Everything stays readable when motion is reduced.
  */
 export function WaitRow({
   children,
   steps,
-  artwork,
+  storyboard,
 }: {
   children: ReactNode;
   steps?: { label: string; labels: string[]; current: number };
-  /** Accessible name of the picture placeholder; omitted when no art is in progress. */
-  artwork?: string;
+  /** The pictures of the stage being made; omitted for stages without pictures. */
+  storyboard?: StoryboardView;
 }) {
   return (
     <div className="space-y-4 rounded-(--x-unitale-radius-card) bg-muted/30 px-4 py-4 sm:px-5">
@@ -157,28 +157,119 @@ export function WaitRow({
           })}
         </ol>
       )}
-      {artwork && (
-        // Where the pictures will land; it claims no progress.
-        <div
-          role="img"
-          aria-label={artwork}
-          className="grid grid-cols-2 gap-3 sm:max-w-md"
-        >
-          {[0, 1].map((frame) => (
-            <div
-              key={frame}
-              data-unitale-art-skeleton
-              className="relative grid aspect-2/3 place-items-center overflow-hidden rounded-(--x-unitale-radius-media) bg-muted"
-            >
-              <ImageIcon
-                aria-hidden="true"
-                className="size-8 text-muted-foreground/70"
-              />
-            </div>
-          ))}
-        </div>
-      )}
+      {storyboard && <StoryboardStrip {...storyboard} />}
     </div>
+  );
+}
+
+export type StoryboardView = {
+  /** Names the list. */
+  label: string;
+  /** "3 of 5 pictures ready"; changes only when a picture finishes, so it is announced then. */
+  summary: string;
+  tiles: {
+    state: "done" | "current" | "pending";
+    /** The finished picture's thumbnail; null shows a quiet frame. */
+    src: string | null;
+    /** The tile's text alternative: ready, being drawn or waiting. */
+    label: string;
+  }[];
+};
+
+/**
+ * One small page-shaped tile per picture of the stage being made: a finished one shows
+ * its picture, the one being drawn shimmers, the rest wait as outlines. Fixed size, so
+ * nothing shifts; wraps in reading order; the state is also in the text, so it holds
+ * without motion or colour.
+ */
+function StoryboardStrip({ label, summary, tiles }: StoryboardView) {
+  return (
+    <div className="space-y-2">
+      {/* The page's own live region speaks the step line; this text is read in place. */}
+      <p className="text-caption text-muted-foreground">{summary}</p>
+      <ul aria-label={label} className="flex flex-wrap gap-2">
+        {tiles.map((tile, index) => (
+          <li
+            key={index}
+            aria-current={tile.state === "current" ? "step" : undefined}
+            data-unitale-tile={tile.state}
+            className={cn(
+              "relative grid aspect-2/3 w-10 shrink-0 place-items-center overflow-hidden rounded-(--x-unitale-radius-media) border sm:w-12",
+              tile.state === "done" && "border-border bg-muted",
+              tile.state === "current" && "border-primary bg-muted",
+              tile.state === "pending" && "border-dashed border-border",
+            )}
+            data-unitale-art-skeleton={
+              tile.state === "current" ? "" : undefined
+            }
+          >
+            <span className="sr-only">{tile.label}</span>
+            {tile.state === "done" && (
+              <StoryboardPicture
+                key={tile.src ?? ""}
+                src={tile.src}
+                placeholder={
+                  <Check aria-hidden="true" className="size-4 text-primary" />
+                }
+              />
+            )}
+            {tile.state === "current" && (
+              // A picture drawn again keeps its accepted one under the shimmer.
+              <StoryboardPicture
+                key={tile.src ?? ""}
+                src={tile.src}
+                placeholder={
+                  <ImageIcon
+                    aria-hidden="true"
+                    className="size-5 text-muted-foreground/70"
+                  />
+                }
+              />
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * A picture fades and settles in once it has loaded; until then, and if it fails, the
+ * placeholder shows. A new source starts again (the parent keys it by source).
+ */
+function StoryboardPicture({
+  src,
+  placeholder,
+}: {
+  src: string | null;
+  placeholder: ReactNode;
+}) {
+  const [state, setState] = useState<"loading" | "loaded" | "failed">(
+    "loading",
+  );
+  return (
+    <>
+      {state !== "loaded" && placeholder}
+      {src && state !== "failed" && (
+        <Image
+          src={src}
+          alt=""
+          width={48}
+          height={72}
+          unoptimized
+          loading="lazy"
+          decoding="async"
+          onLoad={() => setState("loaded")}
+          onError={() => setState("failed")}
+          className={cn(
+            "absolute inset-0 size-full object-cover",
+            state === "loaded"
+              ? "motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-90 motion-safe:duration-500"
+              : "opacity-0",
+          )}
+        />
+      )}
+    </>
   );
 }
 

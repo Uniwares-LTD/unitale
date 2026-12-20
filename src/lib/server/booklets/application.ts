@@ -84,14 +84,29 @@ import { readSettings } from "../settings";
 import { accessPermitsSession, accountAccess } from "../store/access";
 import { readWallet } from "../store/credits";
 import { readDefaultBookletPackage } from "./settings";
-import { bookletPageState } from "./page-state";
-import { finishedOf } from "../../../project/booklets/page-progress";
+import {
+  bookletPageState,
+  outcomeOf,
+  recentBookletRuns,
+  stepBudgetStreakAllows,
+} from "./page-state";
+import {
+  finishedOf,
+  picturesOf,
+} from "../../../project/booklets/page-progress";
 
 // Trusted application settings on the existing `bookletWorkflowPolicies` row.
 // Capacity is immutable per execution profile revision; retry defaults affect
 // only productions created after an edit (each production snapshots its own).
 const retryAllowance = z.number().int().min(0).max(10);
 /** D5: one check reviews the picture; two also review its exact request, in parallel. */
+// A revision never changes, so its first picture and owning production are read once per
+// process (the storyboard strip polls while pictures are made). The key holds the owner.
+const revisionPictures = new Map<
+  string,
+  { assetId: string; productionId: string }
+>();
+
 export const imageChecksSchema = z.union([z.literal(1), z.literal(2)]);
 export const bookletPolicyDefaultsSchema = z.strictObject({
   capacity: executionCapacitySchema,
@@ -1280,6 +1295,7 @@ export function bookletApplication(
     productionId: string,
     key: string,
     lateReply?: { requestId: string; text: string },
+    refuseStopped = false,
   ): Promise<BookletRunReference> {
     const p = await repo.getProduction(productionId);
     const runKey = flowKey(fingerprint([p.orderId, "continue", key]));
@@ -1287,8 +1303,63 @@ export function bookletApplication(
     if (prior) return prior;
     const inputs = lateReply ? await lateInputs(productionId, lateReply) : {};
     const predecessorId = successorOf(await latestRun(productionId));
-    const workflowId = await lifecycle.continue(productionId, key, lateReply);
+    const workflowId = await lifecycle.continue(productionId, key, lateReply, {
+      refuseStopped,
+    });
     return enqueue(productionId, runKey, workflowId, predecessorId, inputs);
+  }
+
+  /**
+   * Continue, for the creator's press and for the server's own continuation of a Run that
+   * ended at its step budget (#64, K8): one operation with one set of checks, never two.
+   * The retry grant is the creator's own (the pause says "Press Continue" and that press
+   * is the grant for the failed step's one more attempt, owner decision 2026-12-19), so the
+   * server's continuation does not give it.
+   */
+  async function continueBooklet(
+    productionId: string,
+    key: string,
+    options: {
+      lateReply?: { requestId: string; text: string };
+      grantRetry: boolean;
+    },
+  ): Promise<BookletRunReference> {
+    if (!options.lateReply) {
+      const p = await repo.getProduction(productionId);
+      if (p.lifecycleState === "completed")
+        return await retryCharge(productionId);
+      const latest = await latestRun(productionId);
+      if (
+        options.grantRetry &&
+        p.lifecycleState === "in-progress" &&
+        latest &&
+        canStartNewAttempt(latest) &&
+        (await unboundFlow(p.orderId)) === null
+      ) {
+        const grant = await retryCandidate(p);
+        if (grant && (await pausedOnFailure(p, grant.callId)))
+          try {
+            await repo.authorizeRetry(productionId, {
+              callId: grant.callId,
+              key,
+            });
+          } catch (error) {
+            // A concurrent Continue granted it first: the grant is done.
+            const row = await repo
+              .getWork(productionId, grant.callId)
+              .catch(() => null);
+            if (!row?.retryAuthorization) throw error;
+          }
+      }
+    }
+    // The server's own continuation never starts past a stop flagged since it looked:
+    // the flag is read again inside the Continue transaction. The creator's press clears it.
+    return continueWith(
+      productionId,
+      key,
+      options.lateReply,
+      !options.grantRetry,
+    );
   }
 
   /**
@@ -2212,38 +2283,11 @@ export function bookletApplication(
                   : null,
             };
           }
-          case "continue": {
-            if (!command.lateReply) {
-              const p = await repo.getProduction(productionId);
-              if (p.lifecycleState === "completed")
-                return await retryCharge(productionId);
-              // The pause says "Press Continue": that press is the creator's grant
-              // for the failed step's one more attempt (owner decision 2026-12-19).
-              const latest = await latestRun(productionId);
-              if (
-                p.lifecycleState === "in-progress" &&
-                latest &&
-                canStartNewAttempt(latest) &&
-                (await unboundFlow(p.orderId)) === null
-              ) {
-                const grant = await retryCandidate(p);
-                if (grant && (await pausedOnFailure(p, grant.callId)))
-                  try {
-                    await repo.authorizeRetry(productionId, {
-                      callId: grant.callId,
-                      key: command.key,
-                    });
-                  } catch (error) {
-                    // A concurrent Continue granted it first: the grant is done.
-                    const row = await repo
-                      .getWork(productionId, grant.callId)
-                      .catch(() => null);
-                    if (!row?.retryAuthorization) throw error;
-                  }
-              }
-            }
-            return continueWith(productionId, command.key, command.lateReply);
-          }
+          case "continue":
+            return continueBooklet(productionId, command.key, {
+              lateReply: command.lateReply,
+              grantRetry: true,
+            });
           case "resume":
             return resumeFlow(productionId);
           case "reply":
@@ -2254,6 +2298,134 @@ export function bookletApplication(
         if (command.action !== "quote-revision")
           await signalBooklet(db, productionId);
       }
+    },
+
+    /**
+     * The server's own Continue of a Run that ended at its step budget, with the page
+     * closed or open (#64, K8, owner decision 2026-12-20). It is the creator's Continue
+     * (`continueBooklet`, one operation) under the Run's own actor, started only where
+     * that Continue starts plain work: it never charges and never needs fresh consent.
+     * It declines, with a reason, when the book is not unfinished and live, an account,
+     * Run or change stop is flagged, the Run is not the newest or did not end at the step
+     * budget, 4 Runs in a row did, the Run produced no progress, a start is unfinished, or
+     * a question is open or expired.
+     * A repeat or a concurrent call uses the same key, so one Run starts.
+     */
+    async carryOn(
+      productionId: string,
+      stoppedJobId: string,
+    ): Promise<
+      | { started: true }
+      | { started: false; reason: string; transient?: boolean }
+    > {
+      requireModule("booklets");
+      pathId(productionId);
+      const declined = (reason: string, transient = false) => ({
+        started: false as const,
+        reason,
+        ...(transient ? { transient } : {}),
+      });
+      const key = fingerprint(["auto-continue", stoppedJobId]);
+      if (
+        !accessPermitsSession(
+          await accountAccess(db, actor.uid),
+          actor.authTime,
+        )
+      )
+        return declined("account");
+      const p = await repo.getProduction(productionId);
+      // This continue already started its Run (a repeat, or the mark could not be closed).
+      const flowId = fingerprint([p.orderId, "continue", key]);
+      if (await existingRun(flowKey(flowId), productionId))
+        return { started: true };
+      if (p.lifecycleState !== "in-progress")
+        return declined("not-in-progress");
+      if (p.expiresAt && p.expiresAt <= new Date()) return declined("expired");
+      if (p.stopRequested) return declined(`stop-${p.stopRequested.reason}`);
+      const latest = await latestRun(productionId);
+      if (!latest || latest._id !== stoppedJobId) return declined("superseded");
+      if (
+        !canStartNewAttempt(latest) ||
+        outcomeOf(latest).code !== "step_budget"
+      )
+        return declined("not-step-budget");
+      if (
+        !stepBudgetStreakAllows(
+          await recentBookletRuns(db, actor.uid, productionId),
+        )
+      )
+        return declined("limit");
+      // The flow this same key committed before a Run could start resumes; another
+      // unfinished start is the creator's.
+      const unbound = await unboundFlow(p.orderId);
+      if (unbound !== null && unbound !== flowId)
+        return declined("unfinished-start");
+      // Progress: a specialist step that finished, or an acceptance, in the stopped Run.
+      // A Manager that only read and refused would burn paid Runs for nothing.
+      const mine = { ownerId: actor.uid, productionId, runId: latest._id };
+      if (
+        !(await db.collection("bookletWork").findOne(
+          {
+            ...mine,
+            service: { $ne: "manager" },
+            status: { $in: ["succeeded", "partial"] },
+          },
+          { projection: { _id: 1 } },
+        )) &&
+        !(await db
+          .collection("bookletAcceptances")
+          .findOne(mine, { projection: { _id: 1 } }))
+      )
+        return declined("no-progress");
+      // The Runs setting is operations' off switch; checked before a flow is committed.
+      if (!(await readSettings(db)).settings.runs.enabled)
+        return declined("runs-disabled", true);
+      // The page's own rule: an open question waits for its answer; an expired one
+      // is answered by the creator.
+      const asked = await humanRequests(productionId);
+      const [jobs, decisions, late] = await Promise.all([
+        aiJobs(db)
+          .find(
+            {
+              _id: { $in: [...new Set(asked.map((a) => a.human.runId))] },
+              uid: actor.uid,
+            },
+            { projection: { status: 1 } },
+          )
+          .toArray(),
+        nativeDecisions(asked.map((a) => a.human)),
+        lateReplies(
+          db,
+          actor.uid,
+          productionId,
+          asked.map((a) => a.human.requestId),
+        ),
+      ]);
+      const state = conversationState({
+        production: p,
+        asked,
+        decisions,
+        statusOf: new Map(jobs.map((j) => [j._id, j.status])),
+        latest,
+        late,
+        now: Date.now(),
+      });
+      const last = state.turns.at(-1);
+      if (last?.status === "open" || last?.status === "expired")
+        return declined("question");
+      if (state.working) return declined("working");
+      try {
+        await continueBooklet(productionId, key, { grantRetry: false });
+      } catch (error) {
+        // "Couldn't start yet" (the account's concurrency cap, a blip after the flow
+        // committed) is tried again with the same key; the flow resumes.
+        if (error instanceof AppError && error.code === "BOOKLET_START_PENDING")
+          return declined("start-pending", true);
+        if (error instanceof AppError && error.status < 500)
+          return declined(error.code.toLowerCase());
+        throw error;
+      }
+      return { started: true };
     },
 
     /**
@@ -2492,6 +2664,66 @@ export function bookletApplication(
           };
         }
       }
+      // The waiting panel's storyboard strip (#64, K6): the pictures' own state, read only
+      // while pictures are being made, from the same stored revisions the book view reads.
+      let pictures: BookletConversation["pictures"] = [];
+      if (
+        activity === "images" ||
+        progress.step?.line === "picture" ||
+        progress.step?.line === "check-picture"
+      ) {
+        const accepted = p.subjects.flatMap((s) =>
+          s.artifacts.flatMap((a) =>
+            (a.kind === "reference" || a.kind === "page-image") &&
+            a.acceptedRevisionId
+              ? [a.acceptedRevisionId]
+              : [],
+          ),
+        );
+        const keyOf = (revisionId: string) => `${actor.uid}:${revisionId}`;
+        const missing = accepted.filter((r) => !revisionPictures.has(keyOf(r)));
+        // An accepted revision may belong to the version this one was made from.
+        const stored = missing.length
+          ? await db
+              .collection<{
+                _id: string;
+                productionId: string;
+                assets?: { assetId?: unknown }[];
+              }>("bookletRevisions")
+              .find(
+                {
+                  ownerId: actor.uid,
+                  productionId: {
+                    $in: [productionId, p.sourceProductionId ?? productionId],
+                  },
+                  _id: { $in: missing },
+                },
+                { projection: { productionId: 1, assets: 1 } },
+              )
+              .toArray()
+          : [];
+        for (const r of stored) {
+          const assetId = r.assets?.[0]?.assetId;
+          if (typeof assetId !== "string") continue;
+          if (revisionPictures.size >= 5000) revisionPictures.clear();
+          revisionPictures.set(keyOf(r._id), {
+            assetId,
+            productionId: r.productionId,
+          });
+        }
+        pictures = picturesOf(p.subjects, (revisionId) => {
+          const found = revisionPictures.get(keyOf(revisionId));
+          return found
+            ? {
+                assetId: found.assetId,
+                source:
+                  found.productionId === productionId
+                    ? null
+                    : found.productionId,
+              }
+            : null;
+        });
+      }
       const references = turns.flatMap(({ turn }) => turnReferences(turn));
       const simulatedParts = await fakeParts(db, actor.uid, {
         revisionIds: references.map(({ target }) => target.revisionId),
@@ -2511,6 +2743,7 @@ export function bookletApplication(
         activity,
         ...progress,
         finished: finishedOf(p.subjects),
+        pictures,
         change: await changeScope(p, turns.at(-1)),
         canvas: {
           width: p.creativeConfigSnapshot.canvas.width,

@@ -1418,12 +1418,23 @@ Added for #64 (2026-12-19/20). The conversation page gained:
 - Step and done lines: a line for the step in progress, and one line per finished
   artifact (`useDoneText` in `src/project/booklets/conversation/page-messages.ts`).
 - A long-wait line after 20 seconds without a visible change (`LONG_WAIT_MS` in
-  `src/project/booklets/page-progress.ts`) and a two-frame picture placeholder while
-  pictures are made (`WaitRow` in `src/project/components/conversation/messages.tsx`).
+  `src/project/booklets/page-progress.ts`).
+- A storyboard strip in the waiting panel (K6, 2026-12-20, owner-approved): one small page-shaped
+  tile per picture of the stage being made; finished ones show their picture, the one being drawn
+  shimmers, the rest are outlines, with a polite "pictures ready" line. `storyboardOf` and
+  `picturesOf` in `page-progress.ts`; `StoryboardStrip` in `src/project/components/conversation/messages.tsx`;
+  the conversation carries `pictures` (per group: finished or not, and the stored picture). The step names its picture group (`BookletStep.group`), so equal-sized groups are never
+  confused; a picture drawn again shows as current over its old picture; an inherited picture is
+  served under the production that owns it. Each tile has no Test/Fake mark of its own (the existing
+  badge is a text badge too large for a 40 px tile): the page-level "Includes Test/Fake content" badge
+  stays. It replaces the two-frame placeholder; stages without pictures show no strip.
 - Pause messages chosen by the pause code (`pauseMessageFor` in `page-progress.ts`).
 - Automatic continuation of a Run that reached its step limit: until 4 Runs in a row have
-  each ended there, and only while the page is open (`autoContinueRuns` in `src/lib/server/booklets/page-state.ts`;
-  `src/project/booklets/conversation/book-conversation.tsx`).
+  each ended there, by the server with the page open or closed (K8, 2026-12-20): the Run's
+  settlement marks it due, the worker continues it as the creator's own Continue, and its
+  maintenance cycle picks up a missed one (`src/lib/server/booklets/auto-continue.ts`;
+  `carryOn` in `application.ts`; `autoContinueRuns` in `page-state.ts`). The page shows
+  that the book carries on and never presses Continue (`book-conversation.tsx`).
 - A change typed at a question is priced and confirmed as a revision before it is sent
   (`src/project/booklets/conversation/question-change.tsx`; `changeScope` and
   `endForChange` in `application.ts`; PRD R06).

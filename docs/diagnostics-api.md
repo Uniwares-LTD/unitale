@@ -214,7 +214,9 @@ gets a daily record. The runtime records behind them carry a `step` object and a
 `booklet-step-stopped`, `booklet-step-retried`, `booklet-abandoned-call`,
 `booklet-late-result-refused` and `booklet-step-untimed` (a start that could not be
 timed), `booklet-storage-swept` (a count of unfinished booklet picture originals the
-worker removed, no key), plus `booklet-stopped-steps-high` (warning, once an hour while the day's stops
+worker removed, no key), `booklet-auto-continued` and `booklet-auto-continue-refused` (the
+server continued a Run that ended at its step budget, or declined, with the reason counted in
+`byReason`; identifiers and counts only), plus `booklet-stopped-steps-high` (warning, once an hour while the day's stops
 reach `runs.stoppedStepsWarn`) and `booklet-stop-breaker` (warning, when the retry
 breaker opens or closes). `run.get` gives a Run's `stopReason`.
 

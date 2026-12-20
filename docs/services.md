@@ -117,6 +117,13 @@ reads instead of checking the account on every call. An MCP tool that reads such
 declares `stopFlag: true`; the MCP handler then skips its per-call account access read,
 while the Run capability, the job and the account check still apply.
 
+An adapter may also register `settling(db, job, result, session)`, called inside a Run's
+settlement transaction with its provider result, and `settled(db, job)`, called once per
+worker attempt after its writes committed. Booklets use them to mark a Run that ended at its
+step budget (`autoContinue: due` on the job) and to continue it as the creator's own
+Continue under the Run's actor (#64, K8; [stopped steps](runs.md#stopped-steps)). Neither
+charges credits or starts work the creator's Continue could not start.
+
 An optional adapter `prepare` hook may stage private, idempotent data before the
 publish transaction. It must not publish references, charge credits or bypass the
 current ownership/target checks in `apply`. Artifact preparation copies ready Run

@@ -141,6 +141,7 @@ export function bookletLifecycleV2(
       productionId: string,
       requestId: string,
       lateReply?: { requestId: string; text: string },
+      options: { refuseStopped?: boolean } = {},
     ) {
       id.parse(requestId);
       const p = await owned(productionId);
@@ -160,6 +161,9 @@ export function bookletLifecycleV2(
             (live.expiresAt && live.expiresAt <= now())
           )
             throw bookletConflict("Only unfinished production can continue.");
+          // The server's own continuation never clears a stop flagged since it looked.
+          if (options.refuseStopped && live.stopRequested)
+            throw bookletConflict("The booklet was stopped.");
           // Saved with the flow, so a resume after a refused start keeps it.
           if (lateReply) live.pendingLateReply = { flowId, ...lateReply };
           else delete live.pendingLateReply;

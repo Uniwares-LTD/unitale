@@ -230,7 +230,7 @@ export const documents = [
       "run {logicalId, attempt, predecessorId?, target {adapter, version, kind, id},",
       "  orchestrator {}, configurationRevision, settingsRevision, ...}",
       "credits: 0 / reservationId: null for prepaid booklet Runs",
-      "stopReason? (step-limit: the worker stopped a step at its limit)",
+      "stopReason? (step-limit: the worker stopped a step at its limit)<br/>autoContinue? (due / started / declined: the server carries on a Run that ended at its step budget)",
       "Human submissions remain separate runDecisions",
     ],
   },

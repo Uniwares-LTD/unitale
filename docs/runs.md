@@ -310,10 +310,30 @@ findings is new work; changed sources alone do not stop the redraw. A retry does
 spend its correction's allowance a second time. The redraw is one more picture call
 against the booklet's picture-call limit; the creator pays nothing more.
 
-A Run that ends at its own step budget (`step_budget`) is not a failure. The open book
-page continues it without a press (owner decision 2026-12-19). When 4 Runs in a row have
-each ended at the step budget, the page stops continuing and the creator presses Continue. Nothing continues a booklet while its page is
-closed. The refusal notes the Manager
+A Run that ends at its own step budget (`step_budget`) is not a failure. The server
+continues it without a press, with the page open or closed (owner decisions 2026-12-19
+and 2026-12-20: paid work is not wasted). When 4 Runs in a row have each ended at the step
+budget, nothing continues it and the creator presses Continue. The Run's settlement writes
+`autoContinue: due` on the job in its own transaction; the worker then runs the creator's
+own Continue under the Run's actor once the attempt's writes have committed, and its
+maintenance cycle (every 20 s, 10 Runs, after a 15 s grace) continues a `due` Run the
+settling worker did not (a restart, an error). A start that cannot begin yet (the account's
+concurrency cap, Runs disabled, an error) is tried again with the same key, which resumes a
+flow that already committed, for 2 minutes or 5 tries; then the Run is declined and the
+page shows Continue. The worker's own attempt-end continue waits at most 20 s. One
+key derived from the stopped Run makes concurrent workers, the cycle and an open page start
+one Run. The continue is the same operation as the creator's, minus the failed step's retry
+grant, which stays the creator's press, so it never charges and never needs consent. It
+declines, and the page then shows the pause, when the account cannot act, the book is not
+unfinished or its entitlement ended, a stop (account, Run or typed change) is flagged (also
+when it is set during the continue: the continue transaction checks again), the Run
+produced no progress (no finished specialist step or acceptance in it: `no-progress`), the
+Run is not the newest, a start is unfinished, a question is open or expired, or 4 in a row
+ended there. The job's `autoContinue` mark ends `started` or `declined` with a reason. The
+page only shows the book carrying on while the mark is `due` (up to 2 minutes); it never
+presses Continue itself. Each continue writes a `booklet-auto-continued` record and each
+refusal a `booklet-auto-continue-refused` record with its reason counted, identifiers and
+counts only. The refusal notes the Manager
 reads are never shown. `scripts/dify/refusal-scan.mjs` and `scripts/staging/journey.mjs`
 report refusals by class and the exchange timings for a measured journey.
 

@@ -14,6 +14,7 @@ import {
   createFakeRunIndexes,
 } from "../../lib/server/booklets/call-origins";
 import { creativeFieldsSchema } from "../../lib/server/booklets/documents";
+import { createAutoContinueIndexes } from "../../lib/server/booklets/auto-continue";
 import { createResponsivenessIndexes } from "../../lib/server/booklets/responsiveness";
 import {
   createStorageCleanupIndexes,
@@ -45,6 +46,7 @@ export const bookletsServerExtension = defineServerExtension({
     await createFakeRunIndexes(db);
     await createResponsivenessIndexes(db);
     await createStorageCleanupIndexes(db);
+    await createAutoContinueIndexes(db);
   },
   domainAdapters: [bookletDomain, bookletDomainV2],
   // D23: a suspension or a cancelled booklet Run flags the production (#64 R3).

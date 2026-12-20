@@ -20,7 +20,7 @@ amended on 2026-12-20.
 | Acceptance and completion need review evidence                                                              | D14 and PRD R10 said the app never refuses an acceptance without a passing review | The app refuses an acceptance without a complete passing review of that exact revision, and a completion without whole-book coverage. What is reviewed and what follows a fail stay Manager policy | [D14](response-times.md#decisions-accepted), [PRD R10](prd.md#r10--quality), [workflow design](workflow-design.md)                 |
 | A lost picture is drawn again                                                                               | "A stopped picture is not retried" read as covering every failed picture          | A picture drawn but never stored is redrawn: Continue grants the attempt and the exchange redraws on the same preparation. Stopped steps keep the allowance rule                                   | [D19](response-times.md#decisions-accepted), [stopped steps](../../runs.md#stopped-steps), [MCP](../../mcp.md#booklet-exchange-64) |
 | A Run's first exchange                                                                                      | "No decision, returns the context"                                                | It also takes up a result the previous Run left and stores, or declares lost, an unstored picture                                                                                                  | [MCP](../../mcp.md#booklet-exchange-64)                                                                                            |
-| Auto-continue                                                                                               | Not recorded                                                                      | The open page continues a Run that ended at its step budget, up to 4 in a row                                                                                                                      | D19, stopped steps                                                                                                                 |
+| Auto-continue                                                                                               | Not recorded                                                                      | The server continues a Run that ended at its step budget, page open or closed, up to 4 in a row (K8)                                                                                               | D19, stopped steps                                                                                                                 |
 | Generate before a request review                                                                            | Design body still required a pass before Generate                                 | The app chains Generate; the request is reviewed with the picture                                                                                                                                  | [workflow design](workflow-design.md), [package specification](workflow-package-spec.md)                                           |
 | Audience value                                                                                              | D22 read as forbidding any stored audience value                                  | "Not stated" is data the Manager reads, not a marker                                                                                                                                               | D22                                                                                                                                |
 | Wait while a typed change interrupts a Run                                                                  | 0.25 s poll rule                                                                  | One accepted exception: 0.5 s checks for up to 25 s                                                                                                                                                | [interaction targets](response-times.md)                                                                                           |
@@ -60,21 +60,22 @@ Each is a place where the code, not the document, should change.
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------- |
 | C1  | A Run stopped because the account is suspended shows the ordinary pause with "Press Continue", which the account check then refuses. A stop for a typed change shows the same text. **Closed 2026-12-20 (K1)**                                                                                                                                                                              | `pauseMessageFor` has no branch for `stop_requested` (`src/project/booklets/page-progress.ts`)            | Medium                          |
 | C2  | A pause because the AI modes are unavailable shows "Press Continue to carry on", and Continue meets the same gate. **Closed 2026-12-20 (K1)**: the message says to try again later and Continue is kept; K1 review: account and change stops keep Continue, a refused change start clears its flag, the facts-node usage gate names its reason, as the setting is changed in Administration | `usage_gate` with `ai_modes_unavailable` falls to the general message                                     | Medium                          |
-| C3  | The waiting panel always shows two picture frames named "Your pictures will appear here"; the count means nothing and pictures do not appear there                                                                                                                                                                                                                                          | `WaitRow` in `src/project/components/conversation/messages.tsx`                                           | Low to medium                   |
+| C3  | The waiting panel always shows two picture frames named "Your pictures will appear here"; the count means nothing and pictures do not appear there **Closed 2026-12-20 (K6)**: a storyboard strip replaces the frames (one tile per picture of the stage; finished pictures show).                                                                                                          | `WaitRow` in `src/project/components/conversation/messages.tsx`                                           | Low to medium                   |
 | C4  | The Manager prompt teaches a recovery the app now does itself: reconcile, then keep the original, with an output key the Manager has to invent                                                                                                                                                                                                                                              | Prompt lines on `reconcile_work` and `retain_original`; `lostGenerate` and the output-key fill in the app | High                            |
 | C5  | The prompt never says that a preparation names one picture; the app refuses more, twice per book in real journeys                                                                                                                                                                                                                                                                           | Prompt operation list; `work-v2.ts` refusal                                                               | High                            |
 | C6  | The story checkpoint shows a synopsis of the manuscript, of which the Manager sees 1,024 bytes; the app fills a synopsis only for the concept                                                                                                                                                                                                                                               | Prompt checkpoint line; `fills-v2.ts` synopsis fill                                                       | Medium                          |
 | C7  | The prompt calls every typed text a change request and says "then ask again"; the app now starts changes as revisions, and locked stages take text as an answer (PRD R06)                                                                                                                                                                                                                   | Prompt checkpoint line                                                                                    | Medium                          |
 | C8  | The prompt asks the Manager for values the app holds: sources the app adds, page identities for pagination, the review attempt                                                                                                                                                                                                                                                              | "The model is never the source of a value the app knows" in the package README                            | Medium                          |
 | C9  | **Closed 2026-12-20 (K4).** `booklets:0008-reset` left the Run images of the booklet Runs it deletes (`runAssets`, `runAssetStages` and their objects)                                                                                                                                                                                                                                      | `src/lib/server/booklets/reset.ts`                                                                        | Medium                          |
-| C10 | With `ASSET_STORE` unset the app stores bytes in MongoDB, and the production profile and deployment tooling still select it                                                                                                                                                                                                                                                                 | `src/lib/config/assets.ts`, `deploy/environments/production.json`                                         | Medium (production is inactive) |
+| C10 | **Closed 2026-12-20 (K5).** With `ASSET_STORE` unset the app stored bytes in MongoDB, and the production profile and deployment tooling still selected it; now the app refuses it outside local work and the profile and tooling select the object store                                                                                                                                    | `src/lib/config/assets.ts`, `deploy/environments/production.json`                                         | Medium (production is inactive) |
 
 ## Gaps
 
 **Decided, not built**
 
-- G1. Startup refusal of the Mongo byte store, and the deployment tooling that selects
-  it ([ADR 0001](../../decisions/0001-binary-data-in-object-storage.md)).
+- G1. **Closed 2026-12-20 (K5).** Startup refusal of the Mongo byte store, and the deployment tooling that selected
+  it ([ADR 0001](../../decisions/0001-binary-data-in-object-storage.md)). The web app and the AI worker refuse it when
+  `APP_ENV` is not local; the tooling and the production profile select the object store.
 - G2. **Closed 2026-12-20 (K4).** Variant objects were not deleted with their picture; an original uploaded before a
   crash stayed without a ready row; no sweeper existed. Now the stage row of a deletion keeps the variants' recorded
   references and the deletion removes them; a worker sweep removes originals left `staging` for 24 hours.
@@ -91,6 +92,8 @@ Each is a place where the code, not the document, should change.
 **Promised to the creator, partly built**
 
 - G6. Nothing continues a booklet while its page is closed; auto-continue is the page's.
+  **Closed 2026-12-20 (K8, owner decision):** the server continues a Run that ended at its step
+  budget with the page closed, within the limit of 4 in a row ([stopped steps](../../runs.md#stopped-steps)).
 - G7. "Finish without more questions" lives only in the prompt. The checkpoint keeps the
   latest question and answer only, so whether the choice survives a later question is
   unverified; under D22 the app may not hold it as a flag.
@@ -106,11 +109,16 @@ Each is a place where the code, not the document, should change.
   auto-continue or the checkpoints; the character picker has no test.
 - G11. Whether a lost picture's redraw counts against the review discard cap is
   unverified; it does count against the picture-call limit.
-- G12. Redis runs without persistence, in a container limited to 128 MB. An open upload
+- G12. **Closed 2026-12-20 (K4 text, K5 memory).** Redis runs without persistence, and ran in a container limited to 128 MB. An open upload
   at the 64 MiB picture limit holds about 85 MiB for up to 2 hours, so two large uploads
   at once can exceed the container and lose every open transfer. With `REDIS_URL`
-  missing the error named rate limits; **text closed 2026-12-20 (K4)**: it now names transfer storage. The memory
-  setting stays with K5.
+  missing the error named rate limits; **text closed 2026-12-20 (K4)**: it now names transfer storage.
+  **Memory setting closed 2026-12-20 (K5):** `maxmemory` 256 MB with `noeviction`, container limit 320 MB
+  ([sizing](../../deployment.md#redis-memory)).
+- G17. **Open, low (K5 review, 2026-12-20).** Image upload parts stay in Redis until their 2 hour expiry
+  instead of being removed once consumed (only evidence parts are removed). Removing them on consumption
+  would cut the standing set well below the 180 MB ceiling, but it touches replay and retry behaviour
+  (an interrupted call reuses the original key and chunks), so it needs its own checkpoint.
 - G13. **Closed 2026-12-20 (K4).** Transfer rows in MongoDB (digests only) were never removed; they and their parts now
   expire 30 days after creation (`booklets:0009-transfer-expiry`).
 - G14. The step labels in the waiting panel are cut off without the full text, in
@@ -124,6 +132,10 @@ Each is a place where the code, not the document, should change.
   key counts its bytes against the production's transfer budget again, because the budget
   is cumulative; and a part row can outlive its transfer by up to 30 days (its own
   `createdAt` is later than the transfer's). Neither affects a read.
+- G18. Low, open (K6). Booklet pictures have no small variant: the Run asset variant mechanism
+  (`src/lib/server/runs/asset-variants.ts`) is not used for booklets, so the waiting panel's
+  storyboard strip downloads each finished picture's original for a 40 to 48 px tile. The browser
+  keeps each one (the asset route is immutable and cacheable), so it is paid once per picture.
 
 ## Closing plan
 
@@ -184,6 +196,10 @@ affected checks and two read-only reviews, as the #64 session rules require.
   deployment tooling and the production profile select the object store; Redis gets a
   container limit and a `maxmemory` sized for open uploads.
 - Gate: deployment files need the owner's approval before any edit.
+- **Built 2026-12-20, not released** (the owner approved the deployment-file edits that day): the refusal
+  is in `parseAssetConfig`; Redis is `maxmemory` 256 MB, `noeviction`, limit 320 MB. Before a release the
+  operator checks the host's memory and that staging's `runtime.env` holds the two `ASSET_S3_*` credentials;
+  production needs a bucket first ([object storage](../../deployment.md#object-storage-for-bytes-staging-and-production)).
 
 ### K6 — The waiting panel (app, UI)
 
@@ -204,8 +220,10 @@ affected checks and two read-only reviews, as the #64 session rules require.
 ### K8 — Continue with the page closed (decision first)
 
 - Closes G6.
-- Needs a decision: the worker continues a Run that ended at its step budget, within the
-  same limit of 4, or the present behaviour stays and the page says so.
+- Decided 2026-12-20 (owner): the worker continues a Run that ended at its step budget,
+  within the same limit of 4. Built: settlement marks the Run due, the worker continues it
+  as the creator's Continue, the maintenance cycle picks up a missed one, and the page only
+  shows the book carrying on.
 
 ## Where the reviews looked
 

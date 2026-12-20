@@ -64,6 +64,14 @@ default, so a stopped picture is not retried unless an administrator raises it f
 booklets) and its stop count is under `runs.stoppedStepRetries`. The JSON example notes
 these fields and the complete diagram includes them; see [stopped steps](../../runs.md#stopped-steps).
 
+K8 (2026-12-20) adds one optional field to the booklet Run's `aiJobs` row, written in the
+Run's settlement transaction when its outcome is `step_budget`:
+`autoContinue {state: "due" | "started" | "declined", at, tries?, reason?}`. `at` is when the
+Run ended, then when the mark was closed; `tries` counts attempts that could not start yet;
+`reason` names why the server declined (no content). A partial index on `autoContinue.at`
+for `state: "due"` is created at startup (no migration). The JSON example shows no job, so
+it is unaffected; see [stopped steps](../../runs.md#stopped-steps).
+
 Issue #64 R3 adds two optional v2 production fields; neither needs a migration or an index.
 `stopRequested {at, reason: "account" | "run" | "change"}` (D23) is set by a suspension or a booklet
 Run's cancellation on the account's (or the Run's) `in-progress` productions, or with

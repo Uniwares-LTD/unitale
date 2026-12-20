@@ -6,10 +6,12 @@ import { MongoClient } from "mongodb";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseConfig } from "../src/lib/config/schema";
 import { parseDatabaseConfig } from "../src/lib/config/database";
+import { parseAssetConfig } from "../src/lib/config/assets";
 import { readSettings } from "../src/lib/server/settings";
 import { providerForRun, tracingForRun } from "../src/lib/server/runs/provider";
 import { prepareRunInputs } from "../src/lib/server/runs/service";
-import { prepareResult, attachResult } from "../src/lib/server/runs/media";
+import { prepareResult } from "../src/lib/server/runs/media";
+import { settlementDependencies } from "../src/lib/server/ai/settlement";
 import { parseResult } from "../src/lib/contracts/runs";
 import {
   processOneAiJob,
@@ -33,6 +35,7 @@ import { processOneResultApplication } from "../src/lib/server/domain-results";
 import { responsivenessMaintenance } from "../src/lib/server/booklets/responsiveness";
 import { stepMaintenance } from "../src/lib/server/booklets/abandoned-calls";
 import { storageMaintenance } from "../src/lib/server/booklets/storage-cleanup";
+import { autoContinueMaintenance } from "../src/lib/server/booklets/auto-continue";
 import { moduleEnabled } from "../src/lib/project";
 import type { StepLimits } from "../src/lib/contracts/settings";
 
@@ -93,7 +96,8 @@ function jobDependencies(db: Db): AiWorkerDependencies {
     },
     prepareInput: (job) =>
       job.responder ? Promise.resolve(job.inputs) : prepareRunInputs(job, db),
-    materialize: (job, result, session) => attachResult(db, job, session),
+    // Result materialization and the Run's domain hooks at its end (#64, K8).
+    ...settlementDependencies(db),
     authorize: authorizeAccount,
     validateOutput: (job, result) => {
       try {
@@ -180,6 +184,15 @@ async function maintenanceCycle(db: Db, recording: boolean) {
         );
         return false;
       })) || worked;
+  // A Run that ended at its step budget and was not continued yet (#64, K8).
+  if (moduleEnabled("booklets"))
+    worked =
+      (await autoContinueMaintenance(db, new Date()).catch(() => {
+        console.warn(
+          '{"event":"auto-continue-maintenance-failed","severity":"warn"}',
+        );
+        return false;
+      })) || worked;
   return worked;
 }
 
@@ -190,6 +203,8 @@ async function main() {
     process.env,
     base.server.environment,
   );
+  // Refuse the Mongo byte store outside local work at boot, like the web app does.
+  parseAssetConfig(process.env);
   const client = new MongoClient(databaseConfig.mongoUri, {
     // Three job slots, the change stream and maintenance, each with a transaction.
     maxPoolSize: 12,

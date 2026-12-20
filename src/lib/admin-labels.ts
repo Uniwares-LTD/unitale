@@ -77,6 +77,8 @@ const adminStates: Record<string, string> = {
   "booklet-stop-breaker": "Booklet stop breaker",
   "booklet-step-untimed": "Booklet step untimed",
   "booklet-storage-swept": "Booklet storage swept",
+  "booklet-auto-continued": "Booklet auto continued",
+  "booklet-auto-continue-refused": "Booklet auto continue refused",
   "server-error": "Server error",
   "request-cancelled": "Request cancelled",
   "browser-error": "Browser error",
