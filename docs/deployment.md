@@ -462,6 +462,20 @@ Initial `prepare-host.py` expects a protected JSON object with `firebase`
 `redisPassword` and an allowlisted `ai` object. A supplied Redis password must match
 any installed password; otherwise initial preparation generates one on the host.
 Live AI/MCP requires the retained explicit encryption key and matching public bindings.
+
+Backup and restore (installed on staging 2026-12-20) read the root-private
+`/etc/unitale/staging/recovery.json`, which names the restic repository (the staging bucket
+under `backups/unitale-staging`), the password file `/etc/unitale/staging/restic-password`
+and, by owner decision, the app's own database user and bucket key. The restic password
+encrypts every backup and unlocks nothing else. It has exactly two copies: the host file
+and the owner's password-manager entry "Unitale staging – backup repository password".
+Never ask for it, print it or put it in a plan, artifact or Git. Losing both copies makes
+every staging backup unreadable: create a new repository and take a fresh backup. Rotation
+and the rest of the set-up are in Infrastructure's
+[Unitale staging recovery set-up](https://github.com/Uniwares-LTD/infrastructure/blob/main/docs/operations.md#unitale-staging-state-interim-data-operations-and-open-prerequisites).
+Rotating the database user or the bucket key also means rewriting `recovery.json`.
+Production gets its own repository, password and entry.
+
 This is initial preparation, not a general restore/update command:
 existing networks/configuration may reject replay. Missing files require operator
 review today. Restricted runtime-secret restoration remains **implementation required**.
