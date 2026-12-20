@@ -18,6 +18,8 @@ import {
   type AssetSize,
   type AssetVariant,
   type AssetVariants,
+  limited,
+  uuid,
   variantReferences,
 } from "./asset-variants";
 
@@ -38,9 +40,7 @@ export type RunAsset = {
   status: "staged" | "ready";
   createdAt: Date;
 };
-export function uuid(hash: string) {
-  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-}
+export { uuid };
 export async function prepareResult(
   db: Db,
   job: AiJob,
@@ -350,23 +350,6 @@ export async function readOriginalAsset(asset: RunAsset) {
   )
     throw new AppError("ASSET_UNAVAILABLE", "Image unavailable.", 503);
   return bytes;
-}
-// Lazy generation decodes full images; keep it bounded per process.
-let generating = 0;
-const waiting: (() => void)[] = [];
-async function limited<T>(work: () => Promise<T>) {
-  // A released slot passes directly to the oldest waiter, so a new caller
-  // cannot take it in between and exceed the limit.
-  if (generating >= 2)
-    await new Promise<void>((resolve) => waiting.push(resolve));
-  else generating++;
-  try {
-    return await work();
-  } finally {
-    const next = waiting.shift();
-    if (next) next();
-    else generating--;
-  }
 }
 // With a private store each variant is its own object under a key derived from
 // the asset and the variant digest; Mongo keeps only facts and the reference.

@@ -12,6 +12,14 @@ import {
   type ObjectReference,
   type PrivateObjectStore,
 } from "../runs/object-store";
+import {
+  buildAssetVariants,
+  bookletSizes,
+  uuid,
+  limited,
+  type AssetVariant,
+  type BookletSize,
+} from "../runs/asset-variants";
 import { bookletContext, bookletConflict, bookletMissing } from "./context";
 import { id } from "./documents";
 import type { Generation } from "./lifecycle";
@@ -44,6 +52,12 @@ export const pictureRefusals = [
   "Request a supported picture",
 ] as const;
 
+export type AssetVariantRecord = Omit<AssetVariant, "base64"> & {
+  object: ObjectReference;
+};
+// A build or store write that failed: tried again after variantRetryMs.
+export type AssetVariantFailure = { failedAt: Date };
+const variantRetryMs = 5 * 60_000;
 export type BookletAsset = {
   _id: string;
   documentVersion: 1;
@@ -62,6 +76,11 @@ export type BookletAsset = {
   sourceRevisions: Generation["sources"];
   originalAssetId: string | null;
   attachments: string[];
+  // Width variants, made on first request. An object reference only; null records that
+  // a size would not be smaller, so the original is served and nothing is retried.
+  variants?: Partial<
+    Record<BookletSize, AssetVariantRecord | AssetVariantFailure | null>
+  >;
   fence: number;
   createdAt: Date;
 };
@@ -209,6 +228,154 @@ export function bookletMedia(
     // Recheck deletion/access after storage IO.
     await c.transaction((s) => owned(productionId, assetId, s));
     return { asset: view(row), bytes };
+  }
+
+  // A width variant of one picture, made on the first request, never while a picture is
+  // retained or a conversation is read. `variant` is null when the original must be
+  // served: legacy Mongo-chunk storage, no object store or an object store with another
+  // id, a size that is not smaller (recorded, so final), and a build or store write that
+  // failed (`transient`: recorded as `failedAt` and tried again after a few minutes, and
+  // the answer must not be cached as final).
+  async function readVariant(
+    productionId: string,
+    assetId: string,
+    size: BookletSize,
+  ): Promise<{
+    variant: { mime: string; bytes: Buffer; digest: string } | null;
+    transient: boolean;
+  }> {
+    const original = { variant: null, transient: false } as const;
+    const transient = { variant: null, transient: true } as const;
+    const row = await c.transaction((s) => owned(productionId, assetId, s));
+    const backend = store();
+    if (
+      row.storage.kind !== "object" ||
+      !backend ||
+      backend.id !== row.storage.object.storeId ||
+      row.variants?.[size] === null
+    )
+      return original;
+    const state = row.variants?.[size] ?? undefined;
+    const recorded = state && "object" in state ? state : undefined;
+    const failure = state && "failedAt" in state ? state : undefined;
+    if (failure && Date.now() - failure.failedAt.getTime() < variantRetryMs)
+      return transient;
+    const found = async (variant: AssetVariantRecord, bytes: Buffer) => {
+      // Recheck deletion/access after storage IO.
+      await c.transaction((s) => owned(productionId, assetId, s));
+      return {
+        variant: { mime: variant.mime, bytes, digest: variant.digest },
+        transient: false,
+      };
+    };
+    if (recorded) {
+      const bytes = await backend
+        .get(recorded.object, recorded)
+        .catch(() => null);
+      // Missing or damaged: rebuilt below from the original.
+      if (bytes) return found(recorded, bytes);
+    }
+    const object = row.storage.object;
+    const made = await limited(async () => {
+      const bytes = await backend.get(object, {
+        bytes: row.bytes,
+        digest: row.sha256,
+      });
+      if (bytes.length !== row.bytes || digest(bytes) !== row.sha256)
+        throw bookletConflict(
+          "Retry later: the original image hash differs from the retained receipt.",
+        );
+      try {
+        const built = await buildAssetVariants(bytes, true, {
+          [size]: bookletSizes[size],
+        });
+        return (built[size as never] as AssetVariant | undefined) ?? null;
+      } catch {
+        return undefined;
+      }
+    });
+    const filter = {
+      _id: row._id,
+      ownerId: actor.uid,
+      state: "ready" as const,
+    };
+    // Only the state this call read is replaced.
+    const previous = recorded
+      ? { [`variants.${size}.digest`]: recorded.digest }
+      : failure
+        ? { [`variants.${size}.failedAt`]: failure.failedAt }
+        : { [`variants.${size}`]: { $exists: false } };
+    const write = (value: unknown) =>
+      records.updateOne(
+        { ...filter, ...previous },
+        { $set: { [`variants.${size}`]: value } },
+      );
+    const failed = async () => {
+      const marked = await write({ failedAt: new Date() });
+      // A damaged copy's object is no longer referenced.
+      if (marked.matchedCount && recorded)
+        await backend.remove(recorded.object).catch(() => undefined);
+      return transient;
+    };
+    if (made === undefined) return failed();
+    if (made === null) {
+      await write(null);
+      return original;
+    }
+    const { base64, ...facts } = made;
+    const variantBytes = Buffer.from(base64!, "base64");
+    const reference = {
+      storeId: backend.id,
+      key: backend.key(
+        uuid(fingerprint([row._id, "variant", size, made.digest])),
+      ),
+    };
+    const matches = async () => {
+      const head = await backend.head(reference).catch(() => null);
+      return head && head.digest === made.digest && head.bytes === made.bytes
+        ? head
+        : null;
+    };
+    let stored: ObjectReference;
+    try {
+      const put = () =>
+        backend.put(reference.key, variantBytes, made.mime, made.digest);
+      const present = await matches();
+      const versionId = present
+        ? present.versionId
+        : (
+            await put().catch(async () => {
+              const winner = await matches();
+              if (winner) return winner;
+              await backend.remove(reference);
+              return put();
+            })
+          ).versionId;
+      stored = { ...reference, ...(versionId ? { versionId } : {}) };
+    } catch {
+      return failed();
+    }
+    const record: AssetVariantRecord = { ...facts, object: stored };
+    const recordedNow = await write(record);
+    if (recordedNow.matchedCount) {
+      // The rebuilt copy sits under another key (a different digest): the old
+      // object is no longer referenced.
+      if (recorded && recorded.object.key !== stored.key)
+        await backend.remove(recorded.object).catch(() => undefined);
+    } else {
+      const now = await records.findOne(filter, {
+        projection: { [`variants.${size}`]: 1 },
+      });
+      const winner = now?.variants?.[size];
+      // The picture was removed, or another call recorded another copy first: the
+      // object just written is unused. (The same key is the winner's own; keep it.)
+      if (
+        !now ||
+        !(winner && "object" in winner && winner.object.key === stored.key)
+      )
+        await backend.remove(stored).catch(() => undefined);
+    }
+    return found(record, variantBytes);
   }
   async function retain(
     productionId: string,
@@ -533,6 +700,7 @@ export function bookletMedia(
       bytes: Buffer,
     ) => retain(productionId, input, bytes),
     read,
+    readVariant,
     async readChunk(
       productionId: string,
       assetId: string,

@@ -365,6 +365,47 @@ test("booklet storage cleanup", async (t) => {
     );
 
     await t.test(
+      "the reset removes the width variants of booklet pictures, and refuses their other store",
+      async () => {
+        const db = await fresh();
+        const original = await put("booklet-original");
+        const w160 = await put("w160");
+        const w480 = await put("w480");
+        const variant = (object: ObjectReference) => ({
+          mime: "image/webp",
+          bytes: 1,
+          digest: "a".repeat(64),
+          width: 1,
+          height: 1,
+          object,
+        });
+        await db.collection("bookletAssets").insertOne({
+          _id: "asset-v",
+          storage: { kind: "object", object: original },
+          variants: { w160: variant(w160), w480: variant(w480), w1080: null },
+        } as never);
+        await db.collection("bookletAssets").insertOne({
+          _id: "asset-w",
+          storage: { kind: "object", object: original },
+          variants: { w160: variant({ storeId: "elsewhere", key: w160.key }) },
+        } as never);
+        await assert.rejects(
+          resetBooklets(db, { store }),
+          /not configured here/,
+        );
+        for (const reference of [original, w160, w480])
+          assert.equal(await exists(reference), true);
+        await db
+          .collection("bookletAssets")
+          .deleteOne({ _id: "asset-w" as never });
+        await resetBooklets(db, { store });
+        for (const reference of [original, w160, w480])
+          assert.equal(await exists(reference), false);
+        assert.equal(await db.collection("bookletAssets").countDocuments(), 0);
+      },
+    );
+
+    await t.test(
       "the reset refuses Run image files in a store not configured here",
       async () => {
         const db = await fresh();

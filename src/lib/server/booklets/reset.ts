@@ -6,7 +6,7 @@ import {
   type ObjectReference,
   type PrivateObjectStore,
 } from "../runs/object-store";
-import { variantReferences } from "../runs/asset-variants";
+import { uniqueReferences, variantReferences } from "../runs/asset-variants";
 
 // Migration `booklets:0008-reset` (#64 P2): the owner-approved wipe of booklet data
 // made before the redesign. Production is inactive and holds no booklets, so there
@@ -163,6 +163,7 @@ export async function resetBooklets(
   // checked against the configured store before the first removal.
   const assets = db.collection<{
     storage?: { kind: string; object?: ObjectReference };
+    variants?: Parameters<typeof variantReferences>[0];
   }>("bookletAssets");
   const configured =
     options.store !== undefined
@@ -175,9 +176,15 @@ export async function resetBooklets(
           }
         })();
   const collect = async (ids: string[]) => ({
-    booklet: (
-      await assets.find({ "storage.kind": "object" }).toArray()
-    ).flatMap((row) => (row.storage?.object ? [row.storage.object] : [])),
+    // Originals and their width variants (made on request).
+    booklet: uniqueReferences(
+      (await assets.find({ "storage.kind": "object" }).toArray()).flatMap(
+        (row) => [
+          ...(row.storage?.object ? [row.storage.object] : []),
+          ...variantReferences(row.variants),
+        ],
+      ),
+    ),
     // The Run images (C9): originals, display variants and product copies.
     images: await runImageObjects(db, ids),
   });

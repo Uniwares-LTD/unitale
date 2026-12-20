@@ -6,6 +6,7 @@ import { moduleEnabled } from "@/lib/project";
 import { pageSession } from "@/lib/server/session";
 import { requestBookletApplication } from "@/lib/server/booklets/application-request";
 import { BookLibrary } from "@/project/booklets/book-library";
+import { sizedPictureUrl } from "@/project/booklets/picture-sizes";
 
 /** Bounds one library render to 10 picker pages (200 books). */
 const maxPages = 10;
@@ -53,7 +54,10 @@ export default async function Page({
             locks: book.locks,
             simulated: book.simulated,
             cover: book.coverAssetId
-              ? `/api/booklets/${encodeURIComponent(row.id)}/assets/${encodeURIComponent(book.coverAssetId)}`
+              ? sizedPictureUrl(
+                  `/api/booklets/${encodeURIComponent(row.id)}/assets/${encodeURIComponent(book.coverAssetId)}`,
+                  480,
+                )
               : null,
           },
         ]

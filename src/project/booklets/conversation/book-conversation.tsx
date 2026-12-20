@@ -321,7 +321,7 @@ export function BookConversation({
           state: tile.state,
           // An inherited picture is served under the production that owns it.
           src: tile.assetId
-            ? assetUrl(tile.source ?? data.productionId, tile.assetId)
+            ? assetUrl(tile.source ?? data.productionId, tile.assetId, 160)
             : null,
           label:
             tile.state === "done"
