@@ -197,7 +197,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
   stage; the replay score rerun.
 - Gate: the replay rerun is paid and needs the owner's approval; after publication the
   owner re-provisions.
-- **Built 2026-12-20; app side released; Manager 0.6.0 synced as a draft, not live; paid replay not run.** The prompt is 21,048 characters (cap 21,050,
+- **Built 2026-12-20; app side released; Manager 0.6.0 registered and provisioned by the owner on 2026-12-20. Paid replay of 0.6.0 on 2026-12-20: 69 of 71 acceptable, 0 unsafe, 0 answers the app would refuse (ledger 799); the four-pictures case paused because its context owed a style checkpoint, and with a recorded "finish" answer it sent one prepare of four in 3 of 3 reruns (ledger 802 of 900). The other miss asked the story checkpoint again after a late reply.** The prompt is 21,048 characters (cap 21,050,
   unchanged). The picture recovery is one rule (a picture lost before it was stored is redrawn
   when the same prepare is sent again; `reconcile_work` stays for text work of unknown outcome);
   one cardinality rule (a prepare takes one item and one target); one never-write-an-unseen-value

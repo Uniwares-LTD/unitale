@@ -72,7 +72,7 @@ tests that run its Code nodes read them from there. The
   independent questions, answered together as one `answers` reply (owner decision,
   2026-12-13).
 
-**Replays** (`scripts/dify/decide-score.mjs`, 579 of the 800 approved decision calls):
+**Replays** (`scripts/dify/decide-score.mjs`, 802 of the 900 approved decision calls; the cap was 800 until the owner raised it on 2026-12-20):
 the corpus is 62 contexts in `tests/booklet-compat/fixtures/decide-corpus.json`,
 recorded by `tests/accounts/booklet-loop.test.ts` and labelled with the acceptable
 action sequences; five labels were corrected after reading replay answers, and their notes
