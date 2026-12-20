@@ -27,6 +27,7 @@ lifecycle behavior over existing fields, so the JSON and diagrams need no furthe
 An exhausted confirmed retriable failure can now carry optional
 `retryAuthorization {key, authorizedAt, consumedByCallId}`. The authenticated owner
 grants one extra attempt through an application service; Manager cannot grant it.
+A retry row's `retryOf` names the failed call of the same action that it retries.
 Existing repository receipts deduplicate the click, and an audit event records it.
 Registration consumes the grant atomically and increments the existing retry ordinal;
 automatic and correction allowances are not reset. Observers store an exhausted failure
@@ -63,9 +64,18 @@ default, so a stopped picture is not retried unless an administrator raises it f
 booklets) and its stop count is under `runs.stoppedStepRetries`. The JSON example notes
 these fields and the complete diagram includes them; see [stopped steps](../../runs.md#stopped-steps).
 
+K8 (2026-12-20) adds one optional field to the booklet Run's `aiJobs` row, written in the
+Run's settlement transaction when its outcome is `step_budget`:
+`autoContinue {state: "due" | "started" | "declined", at, tries?, reason?}`. `at` is when the
+Run ended, then when the mark was closed; `tries` counts attempts that could not start yet;
+`reason` names why the server declined (no content). A partial index on `autoContinue.at`
+for `state: "due"` is created at startup (no migration). The JSON example shows no job, so
+it is unaffected; see [stopped steps](../../runs.md#stopped-steps).
+
 Issue #64 R3 adds two optional v2 production fields; neither needs a migration or an index.
-`stopRequested {at, reason: "account" | "run"}` (D23) is set by a suspension or a booklet
-Run's cancellation on the account's (or the Run's) `in-progress` productions, in that
+`stopRequested {at, reason: "account" | "run" | "change"}` (D23) is set by a suspension or a booklet
+Run's cancellation on the account's (or the Run's) `in-progress` productions, or with
+`"change"` when the creator confirms a change at an open question (R06), in that
 change's own transaction, which also moves `version`. The next exchange reads it and ends
 the Run with a `stop_requested` pause; start, Continue and a page edit remove it in the
 paying transaction that checks the account. Missing means not flagged. `usage` (D21)
@@ -99,6 +109,16 @@ atomic; existing v1 records are never converted. Strict v1 readers remain unchan
 mixed readers discriminate documentVersion. Production v2 adds creation identity,
 a snapshotted retry policy and a versioned opaque checkpoint capped at 64 KiB.
 The JSON example includes an independent v2 draft beside unchanged v1 examples.
+`checkpoint.humanInteraction` holds the one open or latest question: its request id,
+the creator's `response` once answered, and `acted: true` once an exchange carried a
+decision after the answer that was not refused, and `change` (`{category, subjects}`) when the
+creator typed a change at that question and the app started it, and `turnHash`, the
+fingerprint of the asked turn's filled parts, and `shownHash`, the fingerprint of the sorted
+revision IDs those parts show. A new question overwrites it.
+`checkpoint.answered` keeps the last 6 answers (`{requestId, prompt, choices, text, id?,
+turnHash?, shownHash?}`: the question's own ID, and the turn and shown-work hashes for a plain
+answer only), recorded
+where each answer is recorded; both live in the opaque checkpoint JSON, so no schema changes.
 
 V2 content preserves exact manuscript text and useful JSON creative fields. It adds
 native image-spec/book-layout/page-spec variants and source contentHash identities;
@@ -304,7 +324,8 @@ Issue 59 (local only; decisions D1-D12 approved) adds `bookletCallOrigins` and t
 index-only migration `booklets:0005-call-origins`. Each dispatched call, specialist or
 native Prepare, gets one row, written in its dispatch transaction: `source` (`real` or
 `fake`), why it was chosen (for example `placeholder-review`, `native-prepare` for
-Prepare, which uses no AI model and so stores null modes, or `placeholder-reference`
+Prepare, which uses no AI model and so stores null modes, `app-prepare` for a
+picture Prepare the app computed itself inside an exchange (#64, below), or `placeholder-reference`
 when a real creative or edit call uses a placeholder as a reference, D3), the
 two modes, the settings version and `simulated`. The row is never edited. Older calls
 have no row and count as Real (D8). Any fake call marks its book version, even if its
@@ -319,9 +340,15 @@ index-only migration `booklets:0006-fake-runs` adds the partial `aiJobs` index
 for that lookup; the `aiJobs` shape is unchanged. The admin summary lists versions
 excluded by simulated calls or by fake-provider Runs. A fake result also needs its
 saved `resultPayload`, no `resultObservation`, and only `simulated:<row id>` as
-evidence, so it can never look like an observed provider result. Existing work,
+evidence, so it can never look like an observed provider result. The one other
+result without an observation is a picture Prepare computed by the app (reason
+`app-prepare`, source `real`, `simulated` false): it needs its `resultPayload`, no
+`resultObservation` and exactly `app-prepare:<row id>` as evidence, and the trust check
+accepts it only for an `image-executor` `prepare` row. Existing work,
 assessment, revision and asset shapes are unchanged. The example and both diagrams
-include the new row.
+include the new row. The `app-prepare` reason changes none of
+them: the JSON example, both Mermaid files, model-values.md, contracts.md and services.md do
+not enumerate origin reasons, so they are unaffected.
 
 Issue 64 checkpoint 1 adds `responsivenessRounds` and the index-only migration
 `booklets:0007-responsiveness`. The book page times each conversation round on its
@@ -355,6 +382,26 @@ verifies none remain. The credit ledger and reservations, consumption orders, ch
 and allocations, audit events, runtime logs, execution evidence and the booklet
 settings and workflow policies stay. With no booklets it changes nothing, and a second
 run is safe. The JSON example and both diagrams are unaffected.
+
+Issue 64 closing checkpoint K4 (storage cleanup, 2026-12-20) adds no document, only
+cleanup and one field. `resetBooklets` now also removes the Run images of the booklet
+Runs it deletes: the objects (originals and display variants) of their `runAssets`,
+`productAssets` copies and non-deleted `runAssetStages`, files first and rows after, with
+the same refusal for objects of another store. The migration's recorded checksum is that of
+its `run` function (`(db) => resetBooklets(db)`), so this change does not alter the record
+of `0008` where it was applied; staging applied it before K4, and the shipped package
+produces no Run images (its results carry `images: []`), so nothing was left there.
+Migration `booklets:0010-reset` (released 2026-12-20; applied by hand on staging at 2026-12-20T11:28:54Z; owner-approved 2026-12-19 and 2026-12-20) repeats the reset for booklets made after `0008` was applied on staging: the same `resetBooklets` call, the same checksum, its own ledger id, the same refusals, and no model change; with no booklets (production) it changes nothing.
+Migration `booklets:0009-transfer-expiry` (before release) adds a TTL index on `createdAt`
+of `bookletMcpTransfers` and `bookletMcpTransferParts` (30 days), a partial index of
+`bookletAssets` rows still `staging` for the sweeper, and dates part rows written before
+the field existed (once, in the migration; the startup index hook only creates indexes, and a
+part an older instance writes during a rolling deploy stays undated). Part rows gain
+`createdAt`; the JSON example and the complete diagram show it (the core diagram has no
+transfer nodes).
+The AI worker removes originals whose row stayed `staging` for 24 hours (object first,
+then row, at most 20 per cycle, every ten minutes) and records a `booklet-storage-swept`
+count.
 
 Issue 64 checkpoint 2b adds `bookletSignals`, one document per booklet:
 `{_id: productionId, stamp, updatedAt}`. After a committed write the book page shows
@@ -515,8 +562,11 @@ sent fence (or `first`) and the Run ID, and `result` is the stored reply. Its ac
 write no receipts of their own, except `request_human`, which keeps the
 `production-v2` receipt the question is found by. The exchange keeps the Manager's
 counters in the opaque checkpoint as revision 29's `consume` node does, and adds
-`final` and `review` to `pending` for the review chain. These are existing fields
-with new values, so the JSON example and both diagrams are unchanged.
+`final` and `review` to `pending` for the review chain. A prepare of several pictures
+(K11) keeps the ones not yet drawn as `pictures` (`runId`, `current`, `drawn`, `shared`,
+`queue`) in the same checkpoint, and when the queue ends early it leaves the targets never
+drawn as `undrawn`. These are
+existing fields with new values, so the JSON example and both diagrams are unchanged.
 
 V2 `requestHuman` receipts additionally retain `result.humanRequest`: request ID,
 original Manager Run, immutable target tuples, `{mode:"raw-v1"}` response contract,
@@ -690,9 +740,9 @@ execution admission requirements; these services make no provider calls.
 `bookletAssets` stores originals and derivatives as separate records. Metadata
 includes hash, byte count, MIME, dimensions, generation/source provenance, durable
 storage choice, staging/ready state, revision attachments and a reference fence.
-Original bytes are never normalized. Local bytes live in 1 MiB binary parts in
-`bookletAssetBytes`; configured private S3 storage uses the existing object-store
-adapter. Retention accepts a complete bounded buffer (default 64 MiB and 16 million
+Original bytes are never normalized. Configured private storage uses the object-store adapter,
+whether `ASSET_STORE=s3` or, for local work and tests, `ASSET_STORE=fs`; only an
+unconfigured fallback writes 1 MiB binary parts to `bookletAssetBytes`. Retention accepts a complete bounded buffer (default 64 MiB and 16 million
 pixels), verifies decoding and hash, and resumes the same immutable storage key.
 A generation has one original receipt. Display derivatives retain `originalAssetId`
 and never substitute for source images. Owned display derivatives remain available after revision entitlement expiry. There is no upload or URL-fetch endpoint.
@@ -708,8 +758,21 @@ Unresolved operations continue to block another generation for the same artifact
 order; reviewer inputs include the generated target and approved source content.
 Aggregate image transfers are bounded by the trusted media byte limit. All reads
 recheck account/ownership and deleted-book access, including after storage IO.
-Deletion/recovery cleanup remains later lifecycle administration work; no TTL deletes
-accepted originals or unresolved staging records.
+No TTL deletes accepted originals. A record that stays `staging` for 24 hours (the
+process stopped between the object put and the `ready` update) is removed with its object
+by the worker's sweep; a retry that finds its row gone starts again. A booklet original
+carries optional `variants` (issue 64, G18; released to staging 2026-12-20; verified in a browser on journey 5): WebP width copies `w160`, `w480` and `w1080`
+(fit inside, never enlarged), made on the first `?w=` request of the asset route, never
+while an original is retained or a conversation is read. Each is an object reference with
+its facts (no bytes in Mongo), under a key derived from the asset, size and digest; `null`
+for a size records that it would not be smaller, so the original is served and nothing is
+retried. A build or store write that failed is recorded as `{failedAt}` and tried again after five
+minutes; meanwhile the original answers with `Cache-Control: private, no-store`, so a stand-in
+is never cached as final. Legacy Mongo-chunk assets, no object store, a store with another id,
+and a damaged copy (rebuilt; its replaced object is removed) also serve the original. A derivative is still its own
+asset; a booklet asset is never deleted singly, only by the reset, which also removes the
+variant objects. Only the complete diagram lists the field (and `completed?` on transfers; the core diagram does not); the JSON example is unaffected (it is optional and absent
+until a picture is shown in a small size).
 
 `bookletReuseAcceptances` records the authenticated acceptance of exact source
 revisions in a new production. Shared originals acquire the new revision attachment;
@@ -740,10 +803,18 @@ also shows these internal collections:
 - `bookletMcpTransfers`: deterministic owner/production/key identity, immutable
   kind/bytes/hash, creation Date and a transaction fence. Evidence transfers bind
   `evidenceInputHash` before use and retain `completedEvidence {inputHash, result}`
-  for response-loss retries.
-- `bookletMcpTransferParts`: deterministic transfer/index identity, SHA-256 and
-  optional BSON Binary `data` of at most 8 KiB. Completing diagnostic retention
-  removes raw `data` atomically with its receipt; hashes remain for retry checks.
+  for response-loss retries. Any transfer may carry `completed {inputHash, result}` (first use,
+  first wins; the result has no undefined keys and is at most 16 KiB, else no marker is written):
+  an identical retry (same Run and request) returns the result and its parts are removed from
+  storage, except inside an exchange transaction, where removal waits for the retry or expiry (G17; released 2026-12-20).
+- `bookletMcpTransferParts`: deterministic transfer/index identity, SHA-256
+  and `createdAt`. The row expires 30 days after it, with its transfer, by TTL index. The
+  part bytes (at most 8 KiB each) are stored in Redis under a key derived
+  from transfer and index, with a 2 hour expiry (an in-process map with the same
+  expiry when `REDIS_URL` is unset in a local environment). A read whose bytes expired
+  or are missing is refused and the Manager sends the transfer again. Completing
+  diagnostic retention deletes the stored bytes with its receipt; hashes remain for
+  retry checks.
   Redacted logs then live only in the existing execution-evidence store.
 - `bookletMcpTransferBudgets`: one deterministic owner/production row with cumulative
   reserved `bytes`. Concurrent reservations serialize on this row and cannot
@@ -841,9 +912,11 @@ also shows these internal collections:
   - The row shape is unchanged, so the JSON example and both diagrams are unaffected.
 
 These records are not customer orders, creative revisions or provider measurements.
-Interrupted transfers survive continuation; no TTL erases unresolved work. Image and
-revision staging, abandoned reservations and part hashes currently remain retained;
-deletion/recovery cleanup must include these collections in the later retention task.
+Interrupted transfers survive continuation for 30 days from creation (a transfer's bytes
+are gone after 2 hours, and a Run step lasts hours, so a retry after 30 days cannot
+need the row); then the transfer and its parts expire, and a completed evidence receipt
+with them. The budget row stays: its `bytes` is the production's cumulative bound.
+Abandoned reservations remain retained.
 Migration `booklets:0003-mcp` provisions indexes only. Dates in the JSON example are
 ISO representations of database Dates; binary bytes are illustrative Extended JSON.
 

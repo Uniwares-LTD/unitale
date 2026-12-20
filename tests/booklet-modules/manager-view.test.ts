@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
   contextLimits,
   excerptOf,
+  recordAnswers,
 } from "../../src/lib/server/booklets/exchange-v2";
 import { managerView } from "../../src/lib/server/booklets/manager-view-v2";
 
@@ -159,4 +160,129 @@ test("a stand-in latest stays marked, and its result is sent without hashes", ()
     work: [{ callId: "w", correctionRootId: "root-1", requestHash: "h" }],
   }).work;
   assert.deepEqual(work, [{ callId: "w", correctionRootId: "root-1" }]);
+});
+
+// Package review K3: the checkpoint keeps the creator's last answers as data, and the view
+// carries them; K2: a change the app started with a question is carried the same way.
+test("the checkpoint keeps the last six answers, cut to length, and the Manager reads them", () => {
+  const ask = (n: number, part: any) => ({ requestId: "q" + n, part });
+  let answered: any = undefined;
+  // Two questions answered in sequence: both are kept, in order.
+  answered = recordAnswers(
+    answered,
+    ask(1, { type: "question", id: "a", prompt: "Carry on?" }),
+    { version: 1, kind: "answer", choices: ["finish"], text: "" },
+  );
+  answered = recordAnswers(
+    answered,
+    ask(2, { type: "question", id: "b", prompt: "x".repeat(300) }),
+    { version: 1, kind: "answer", choices: [], text: "y".repeat(500) },
+  );
+  assert.deepEqual(
+    answered.map((r: any) => [r.requestId, r.prompt.length, r.text.length]),
+    [
+      ["q1", 9, 0],
+      ["q2", 160, 200],
+    ],
+  );
+  assert.deepEqual(answered[0].choices, ["finish"]);
+  // The same answer read again is not recorded twice.
+  assert.equal(
+    recordAnswers(answered, ask(2, { prompt: "x" }), {
+      version: 1,
+      kind: "answer",
+      choices: [],
+      text: "z",
+    }).length,
+    2,
+  );
+  // An approval and several answers at once.
+  answered = recordAnswers(
+    answered,
+    ask(3, { type: "approval", subject: "the story" }),
+    { version: 1, kind: "approve", target: {} },
+  );
+  answered = recordAnswers(
+    answered,
+    {
+      requestId: "q4",
+      part: { type: "question", prompt: "one" },
+      questions: [
+        { type: "question", prompt: "one" },
+        { type: "question", prompt: "two" },
+      ],
+    },
+    {
+      version: 1,
+      kind: "answers",
+      items: [
+        {
+          partId: "a",
+          reply: { version: 1, kind: "answer", choices: ["p"], text: "" },
+        },
+        {
+          partId: "b",
+          reply: { version: 1, kind: "answer", choices: [], text: "free" },
+        },
+      ],
+    },
+  );
+  assert.deepEqual(
+    answered.slice(-3).map((r: any) => [r.prompt, r.choices, r.text]),
+    [
+      ["the story", ["approve"], ""],
+      ["one", ["p"], ""],
+      ["two", [], "free"],
+    ],
+  );
+  // Capped at six: the oldest go first.
+  for (let n = 5; n < 12; n++)
+    answered = recordAnswers(answered, ask(n, { prompt: "p" + n }), {
+      version: 1,
+      kind: "answer",
+      choices: [],
+      text: "t",
+    });
+  assert.equal(answered.length, 6);
+  assert.equal(answered.at(-1).requestId, "q11");
+  // The Manager's view carries the list and a started change, and no change otherwise.
+  const context = {
+    checkpoint: {
+      answered,
+      humanInteraction: {
+        requestId: "q11",
+        change: { category: "story", subjects: [] },
+      },
+    },
+  };
+  const seen = managerView(context).checkpoint;
+  assert.deepEqual(seen.answered, answered);
+  assert.deepEqual(seen.humanInteraction.change, {
+    category: "story",
+    subjects: [],
+  });
+  assert.equal(
+    "change" in
+      managerView({ checkpoint: { humanInteraction: { requestId: "q" } } })
+        .checkpoint.humanInteraction,
+    false,
+  );
+});
+
+test("a picture queue is the app's own: the Manager reads only what is left undrawn (K11)", () => {
+  const view = managerView({
+    checkpoint: {
+      journal: [],
+      pictures: {
+        runId: "run-1",
+        current: ["page-2"],
+        drawn: true,
+        shared: { service: "image-executor" },
+        queue: [{ callId: "draw.2", items: [{ targetId: "page-3" }] }],
+      },
+      undrawn: ["page-4"],
+    },
+  });
+  assert.equal(view.checkpoint.pictures, undefined);
+  assert.deepEqual(view.checkpoint.undrawn, ["page-4"]);
 });

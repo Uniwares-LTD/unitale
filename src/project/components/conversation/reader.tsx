@@ -32,6 +32,7 @@ import { ArtworkViewer, downloadHref, type Artwork } from "./artwork-viewer";
 import { PAGE_TURN_MS, PageCurl } from "./page-curl";
 import { readerRange, readerStep } from "./reader-position";
 import { useDialogHistory } from "./use-dialog-history";
+import { pictureSrcSet } from "@/project/booklets/picture-sizes";
 
 export function ConversationReader({
   title,
@@ -184,6 +185,8 @@ export function ConversationReader({
           {/* eslint-disable-next-line @next/next/no-img-element -- a momentary copy of the page's own picture */}
           <img
             src={page.src}
+            srcSet={pictureSrcSet(page.src)}
+            sizes="(min-width: 600px) 50vw, 100vw"
             alt=""
             className="h-full max-h-[60svh] w-auto max-w-full rounded-(--x-unitale-radius-media) shadow-sm"
           />

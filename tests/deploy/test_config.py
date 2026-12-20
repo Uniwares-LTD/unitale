@@ -27,7 +27,9 @@ def fixture(root):
         env = {"REDIS_URL": "redis://default:" + "r" * 43 + "@redis:6379", "APP_ENV": target, "APP_ORIGIN": item["origin"], "AUTH_MODE": "firebase",
                "FIREBASE_PROJECT_ID": item["firebaseProject"], "FIREBASE_API_KEY": "test-public-key",
                "FIREBASE_APP_ID": "test-public-app", "MONGODB_DATABASE": item["mongoDatabase"],
-               "MONGODB_URI": f"mongodb+srv://{item['mongoUser']}:test-password@example.test"}
+               "MONGODB_URI": f"mongodb+srv://{item['mongoUser']}:test-password@example.test",
+               "ASSET_STORE": "s3", "ASSET_S3_ENDPOINT": "https://objects.example.test", "ASSET_S3_REGION": "auto",
+               "ASSET_S3_BUCKET": "private-assets", "ASSET_S3_ACCESS_KEY_ID": "fixture", "ASSET_S3_SECRET_ACCESS_KEY": "fixture-secret"}
         (directory / "runtime.env").write_text("".join(f"{key}={value}\n" for key, value in env.items()))
         (directory / "firebase.json").write_text(json.dumps({"type": "service_account", "project_id": item["firebaseProject"], "private_key": "synthetic-fixture"}))
     (root / "config.json").write_text(json.dumps(config))
@@ -94,14 +96,73 @@ class ConfigTests(unittest.TestCase):
                     "ASSET_S3_SECRET_ACCESS_KEY": "fixture-secret", "ASSET_S3_FORCE_PATH_STYLE": "true"}
         def write(values):
             env.write_text(original + "".join(f"{key}={value}\n" for key, value in values.items()))
+        env.write_text("".join(line + "\n" for line in original.splitlines() if not line.startswith(("ASSET_STORE=", "ASSET_S3_"))))
+        original = env.read_text()
         write(settings)
         values = config_module.validate(self.root, "staging")
         self.assertNotIn("fixture-secret", "".join(values))
-        for override in ({"ASSET_STORE": "unknown"}, {"ASSET_S3_ENDPOINT": "http://objects.example.test"},
-                         {"ASSET_S3_ENDPOINT": "https://objects.example.test/path"}, {"ASSET_S3_SECRET_ACCESS_KEY": ""}):
+        for override in ({"ASSET_STORE": "unknown"}, {"ASSET_STORE": "mongo"}, {"ASSET_S3_ENDPOINT": "http://objects.example.test"},
+                         {"ASSET_S3_ENDPOINT": "https://objects.example.test/path"}):
             write({**settings, **override})
             with self.assertRaises(ValueError):
                 config_module.validate(self.root, "staging")
+        # The Mongo store, or no choice at all, is refused for a deployed environment (ADR 0001).
+        env.write_text(original)
+        with self.assertRaisesRegex(ValueError, "ASSET_STORE must be s3"):
+            config_module.validate(self.root, "staging")
+        # A missing setting is named, not reported as a generic failure.
+        for name in ("ASSET_S3_ENDPOINT", "ASSET_S3_REGION", "ASSET_S3_BUCKET", "ASSET_S3_ACCESS_KEY_ID", "ASSET_S3_SECRET_ACCESS_KEY"):
+            for value in (None, ""):
+                write({key: item for key, item in settings.items() if key != name} | ({name: value} if value == "" else {}))
+                with self.subTest(name=name, value=value), self.assertRaisesRegex(ValueError, name):
+                    config_module.validate(self.root, "staging")
+
+    def test_release_validates_the_host_file_before_and_the_merged_file_after_the_profile_merge(self):
+        env = self.root / "staging/runtime.env"
+        full = env.read_text()
+        public = ("ASSET_STORE=", "ASSET_S3_ENDPOINT=", "ASSET_S3_REGION=", "ASSET_S3_BUCKET=")
+        host_only = "".join(line + "\n" for line in full.splitlines() if not line.startswith(public))
+        # A host file holding only the two credentials passes the pre-merge call, not the merged one.
+        env.write_text(host_only)
+        config_module.validate(self.root, "staging", host_only=True)
+        with self.assertRaisesRegex(ValueError, "ASSET_STORE must be s3"):
+            config_module.validate(self.root, "staging")
+        # The merged file (host file plus the tracked profile's public settings) passes both.
+        env.write_text(full)
+        config_module.validate(self.root, "staging", host_only=True)
+        config_module.validate(self.root, "staging")
+        # A merged file missing one public setting fails, naming it.
+        for name in ("ASSET_S3_ENDPOINT", "ASSET_S3_REGION", "ASSET_S3_BUCKET"):
+            env.write_text("".join(line + "\n" for line in full.splitlines() if not line.startswith(name + "=")))
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                config_module.validate(self.root, "staging")
+            config_module.validate(self.root, "staging", host_only=True)
+        # A host file missing a credential fails already before the merge.
+        for name in ("ASSET_S3_ACCESS_KEY_ID", "ASSET_S3_SECRET_ACCESS_KEY"):
+            env.write_text("".join(line + "\n" for line in host_only.splitlines() if not line.startswith(name + "=")))
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                config_module.validate(self.root, "staging", host_only=True)
+
+    def test_command_line_names_a_failing_setting_and_never_prints_a_value(self):
+        import subprocess, sys
+        env = self.root / "staging/runtime.env"
+        original = env.read_text()
+        def run(*extra):
+            return subprocess.run([sys.executable, str(MODULE), str(self.root), "staging", *extra],
+                                  capture_output=True, text=True)
+        env.write_text("".join(line + "\n" for line in original.splitlines() if not line.startswith("ASSET_S3_SECRET_ACCESS_KEY=")))
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ASSET_S3_SECRET_ACCESS_KEY", result.stderr)
+        env.write_text(original.replace("https://objects.example.test", "https://objects.example.test/secret-path"))
+        result = run(str(env))
+        self.assertIn("ASSET_S3_ENDPOINT", result.stderr)
+        for canary in ("fixture-secret", "secret-path", "test-password", "r" * 43):
+            self.assertNotIn(canary, result.stdout + result.stderr)
+        # No named setting for other failures: the generic text only.
+        env.write_text(original + "UNKNOWN_SETTING=canary\n")
+        result = run(str(env))
+        self.assertNotIn("canary", result.stdout + result.stderr)
 
     def test_each_shared_identity_is_rejected(self):
         for field in ("origin", "port", "firebaseProject", "mongoDatabase", "mongoUser"):

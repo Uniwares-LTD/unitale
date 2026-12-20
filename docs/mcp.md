@@ -338,7 +338,7 @@ capability and Firebase account check), `accountCheck` (only the Firebase lookup
 `scope` minus `scopeRead` is the transaction's setup),
 the booklet context sections (each recorded when it ends: `suite`, `facts`, `preflight`,
 `corrections`, `review` for the focused revision, acceptance and whole-book reviews,
-`usage`, `costs` and `bounds`; `suiteRead` and `boundsEvents` time the stored-policy read inside `suite` (with its check; about 0 ms when the exchange transaction has already read it) and the Run-event count inside `bounds`; `resultWait` is a brief context waiting for a specialist result), and `run` (the whole tool call after authorization, so it includes `scope` and the context sections). Phases
+`usage`, `costs` and `bounds`; `suiteRead` and `boundsEvents` time the stored-policy read inside `suite` (with its check; about 0 ms when the exchange transaction has already read it) and the Run-event count inside `bounds`; `resultWait` is a brief context waiting for a specialist result; `retain` is the exchange storing a drawn picture's original before its transaction: download, checks and the object store put), and `run` (the whole tool call after authorization, so it includes `scope` and the context sections). Phases
 overlap and need not add up to `durationMs`. `run` is recorded only when the tool
 returns. In a timed-out call the record keeps only the phases that had finished, so the
 first missing phase shows where the time went; with no `phases` at all, authorization
@@ -519,11 +519,15 @@ zero. The core catalog version is unchanged; these project-extension contracts a
 versioned in their names. Dispatch accepts registered creative text, image generation,
 all six review modes and unpaid preparation with bounded owned original references. Paid work checks
 configured suite, ownership, funding, locks, attempts, reported cost and native execution
-bounds; unpaid preparation uses the same durable dispatch and native-result retention.
+bounds; unpaid preparation uses the same durable dispatch and native-result retention, except that
+inside an exchange the app computes a picture's Prepare itself (see Pictures below).
 Image-request review must match an exact retained preparation, including target, source
 tuples and ordered original identities; image generation uses that same retained
 preparation guard. Context separates text (`canDispatch`) and image (`canDispatchImage`)
-call eligibility. All six assessment modes, original retention/publication,
+call eligibility; while pictures cannot be drawn, `usage.imageReason` names why
+(`ai_modes_unavailable` or `production_usage_bound_reached`) and a picture's `usage_gate`
+pause carries it, so the page shows the book-limit message instead of offering a Continue
+that meets the same limit. All six assessment modes, original retention/publication,
 corrective generation and revalidation are locally verified. Whole-book inputs bind
 the selected immutable manifest and actual page-image sources/originals. Registered
 Generate work summaries expose exact preflight facts outside the recent assessment
@@ -777,6 +781,11 @@ media/repository validators may reject tighter pixel, BSON or package limits.
 Each production also has a transactionally reserved cumulative transfer budget:
 64 MiB per allowed image call plus 4 MiB per allowed text call. Failed or abandoned
 reservations remain counted; reuse the original key and chunks after interruption.
+Parts are removed from storage once a call has used them successfully; the identical
+retry (same Run, tool and arguments) returns the saved result, kept small and without bytes.
+Inside a booklet exchange nothing is removed until the exchange has committed: the
+identical retry or the 2 hour expiry removes the parts later. Any other use of that transfer asks you to send the
+parts again, which costs no new budget. Evidence parts follow the same release.
 Active Run capabilities are rejected from transferred bytes, including across chunk
 boundaries. Never send credentials or private context in creative/diagnostic payloads.
 
@@ -804,10 +813,11 @@ secrets or paid calls. Live Dify acceptance remains T28.
 ### Booklet exchange (#64)
 
 `booklet_exchange_v2` runs one Manager turn in one call and one booklet transaction.
-Nothing calls it until Manager package 0.4.0 is registered, and that package needs the
-app release that adds it; the other v2 tools are unchanged. It is in the v2 list, under `extension:booklets:write`, so the catalog
+Manager packages 0.4.0 and later call it (0.5.0 is the registered one); the other v2 tools are unchanged. It is in the v2 list, under `extension:booklets:write`, so the catalog
 version stays the same. Refresh the Dify catalog when the package that uses it is
 imported.
+
+**Release status (2026-12-20):** staging carries the code of commit `673d84ce` (third release of the day, PR #249, promotion #250), which carries K1 to K11 on the app side. Described below as "since K9", "since K10" and "since K11", the batched text reviews, page references, several pictures per decision and the removal of upload parts after use (G17) are released. Manager package 0.6.0, which uses them, is live on staging (registered and provisioned by the owner, 2026-12-20; staging serves commit `673d84ce`), and its paid replay was run; journey 5 drew four pictures in one prepare.
 
 - **Input:** `{runContext, request, decision?, reason?, executionReady?}`. `request` is a
   JSON string of
@@ -819,13 +829,49 @@ imported.
   There is no `contextContract` input (P2): the excerpted context below is the only one,
   so revision 31 no longer runs against this app. The answer itself is read from the app's record, not from `response`; a Run's first exchange
   takes a late answer to the open question.
+  A Run's first exchange also takes up what the previous Run left (2026-12-19): a
+  specialist result that was never read is read as if its `childResult` had arrived, and a
+  drawn picture that was never stored is stored, or its row is marked failed as lost when
+  its file is gone (the Run then pauses with `retention_failed`). An exchange that
+  carries a decision after the creator's answer sets `humanInteraction.acted` on the
+  checkpoint, so the context shows the answer as dealt with. The exchange also keeps the
+  creator's last 6 answers in `checkpoint.answered` (`{requestId, prompt, choices, text, id?}`, cut to
+  160 and 200 characters; `id` is the question part's own ID, when it has one, since journey 5),
+  recorded in the same write as the answer, so a later question does not erase them; the app only
+  records them. A plain answer's entry also keeps the answered turn's hash (`turnHash`, a fingerprint
+  of the filled turn parts) and the shown work's hash (`shownHash`, a fingerprint of the sorted
+  revision IDs the filled parts show), which the Manager's view hides. A change the creator typed at a question is recorded
+  by `startRevision` as `humanInteraction.change` (`{category, subjects}`) in the production
+  save it already makes; the Manager reads it as the fact that the app started that change.
   A decision has 1 to 8 actions: `save_revision`, `index`, `request_human`,
   `record_acceptance`, `complete`, `service` (register and dispatch together, with
-  `final`), `retain_original`, `reconcile_work`, `wait` and `pause`. Each action takes
+  `final`), `reconcile_work`, `wait` and `pause` (since K11 the app retains every
+  picture itself: `retain_original`, which a 0.5.0 Manager may still send, is refused on
+  its own with what to do, and the decision's other actions run; the tool remains). Each action takes
   the same fields as the tool it replaces, without `fence`. A specialist, question,
   wait or pause must be the last action.
-- **Checks:** the app runs revision 29's `guard` checks with their messages, except
-  that Generate needs no passing image-request review (D5). The actions run in order;
+- **Checks:** the app runs its own checks (`guard-v2.ts`, ported from revision 29's
+  `guard` node with its messages), except
+  that Generate needs no passing image-request review (D5). A `record_acceptance` needs a
+  complete passing review of that exact revision and `complete` needs whole-book coverage
+  of the current manifest (D14 as amended 2026-12-20). A `request_human` is refused when it
+  repeats a question the creator answered (journey 5, 2026-12-20; the package's own "never repeat a
+  question", never a choice of question, D22): while a plain answer is not yet acted on, a turn with
+  the same question IDs (or, without one, the same prompt), kinds and ordered option IDs, wording
+  and other parts aside; or, at any time, a turn whose filled parts equal an answered entry's
+  `turnHash`, so nothing it shows has changed; or a question part whose `id` equals an answered
+  entry's `id`, showing the same work (`shownHash`), while it still offers every option the creator
+  chose there (a typed-text-only answer never blocks, and the same question showing changed work is
+  asked). A change the app started at the
+  question, an empty answer, an approval or a styles pick is never compared. The repeat after that refusal pauses
+  (`app_refused`) as any repeated refusal does. A Prepare for a picture whose last
+  attempt failed as lost is answered by drawing that picture again as a retry, when the
+  preparation is the same task; `retryOf` and `callId` in the request are not needed. A
+  retry (`retryOrdinal` above 0) keeps its correction key and is not counted against the
+  correction allowance again. A review whose context pictures exceed 8 MiB is sent
+  without its trailing context pictures that no item positions or pairs, and those
+  pictures are no longer cited as sources of the review. Trimming stops at the first
+  picture that is positioned or paired, so such a review can still be larger. The actions run in order;
   the first refusal keeps the actions before it and skips the rest. A refusal inside the
   review chain counts as one for the action that started it: the chain's earlier steps
   in that exchange roll back with it. A refused service is recorded under `begin_work`,
@@ -852,7 +898,9 @@ imported.
   flags; a `standIn` `latest` after a refusal is marked. The app fills the identities the
   Manager used to copy (`fills-v2.ts`: sources and targets from an `artifactId`, item IDs,
   review windows, a Generate's preparation from its `callId`, acceptance and completion
-  from their reviews), then runs its checks; a refusal starts with what resolves it, in
+  from their reviews, and a pagination's `input.pages` from the indexed page subjects, cover
+  first with each subject's `pageRole`, replacing any list the Manager sent; with no page
+  subject indexed the item stays as sent), then runs its checks; a refusal starts with what resolves it, in
   100 characters. The paragraphs below describe the same context in 0.4.0's terms where
   they differ: `contents` holds, per artifact, `{kind, revisionId, bytes, excerpt}`
   (the size of the revision's JSON, and its first 1 KiB cut on a character); the full
@@ -894,12 +942,79 @@ imported.
   the review's exchange records the assessment and, on a complete pass, the acceptance.
   A Fake specialist's result exists at dispatch, so the chain continues in the same
   call. A picture's original is stored before the transaction that saves it, so a
-  Fake picture takes two steps in one call, and the reply lists both.
+  Fake picture takes two steps in one call, and the reply lists both. Since K9 the texts
+  or specifications one result saves (for example a cast's descriptions and roster, or a
+  composition's page specifications) are reviewed in one call of up to four versions of
+  the same operation, one item per version with its own target and hash; the sources are
+  each version first, then what they cite, each once, and a request whose contents would
+  exceed 224 KiB gives its last versions back to the queue (the child cap is 256 KiB).
+  A picture is still reviewed alone. The result records each item's assessment and
+  accepts each passing version; any item that is not a complete pass leaves its version,
+  and the queue after the batch, to the Manager with the review in its context. The
+  attempt marker counts, per version, the earlier reviews that named it (by the work's
+  review scope or by its request's items, in one read) and takes the most reviewed
+  version's count; a single version keeps the call identity it had before K9. The batch's
+  versions were saved in the same exchange, so they are read from its memo, not again.
+- **Pictures:** a picture's Prepare is pure code, so `begin_work` dispatch inside an
+  exchange computes its result in the app (`prepare-v2`, a port of the image executor's
+  `validate` code) and returns `{ status: "succeeded", appResult: true, result }` (never
+  `simulated`). The row is succeeded at once with call origin `app-prepare`, no
+  observation, no usage record and its own evidence ID; a failed check refuses the dispatch
+  and stores nothing. A final Prepare therefore replies with the Generate child request in
+  the same exchange. Counting an image step with its review, that is 3 exchanges and 2
+  child calls, not 4 and 3 (the picture alone, up to its stored original and the dispatched
+  review: 2 exchanges and 1 child call, not 3 and 2). A non-final Prepare returns to the
+  Manager in the same exchange with `appResult: true` and the result in the context's
+  latest work result; the Manager decides next. The context trims the request hash and the
+  sources' hashes of that result, as it did for a native Prepare. A `begin_work` dispatch outside an
+  exchange, and a Prepare already `dispatching`, still run natively. Under Fake the Generate
+  is simulated at dispatch too, so a Fake picture runs no child; only its Generate marks
+  the book fake. Since K10 a page's Prepare is drawn beside the reference pictures of the
+  subjects it shows, from the stored records: the references the Manager cited, then the
+  speakers of the page's lettering, then the subjects of the manuscript units its
+  lettering comes from, each once. Each is cited as a source (so the page's image review
+  attaches it beside the page) and its original is added to `references`, which makes the
+  drawing an edit. The references the Manager sent or cited are its own: they are never
+  left out and do not count towards the app's four; the app adds its own only while the
+  total stays at most four. The originals are sized in one read of the owner's ready
+  originals, the same rule the registration reads them by: the app adds a reference only
+  while all of them fit the 8 MiB transfer, and one it leaves out is not cited either. The
+  Manager's own over 8 MiB, or more than 16, are refused, asking for fewer. The
+  registration never trims a request: one whose references do not fit is refused by its
+  schema. One read loads the page's specification, the manuscript, the style, the layout
+  and every reference's current revision; the originals' read is shared by the fill and
+  the registration, so it is one command per Prepare (before K10, one per original).
+  The app does not choose a whole-book review's continuity pairs: that stays the
+  Manager's. Since K11 an image-executor prepare may carry one to four items, one picture of
+  one subject each, in drawing order. The exchange splits them before any fill: the first is
+  prepared and drawn now, the others wait in the checkpoint's `pictures`, bound to the Run:
+  one shared copy of the prepare's other arguments and each waiting item, at most 16 KiB
+  (a larger queue is refused, asking for fewer or shorter pictures). The Manager's context
+  never shows `pictures`. The second is sent as `<callId>.2`, the third as `<callId>.3`,
+  each with its own registration target when the Manager gave one per item. When a picture
+  is accepted, the same exchange starts the next Prepare and Generate. A queued picture
+  the app refuses (at its fill, registration or dispatch) is refused alone: the picture
+  before it, its review and its acceptance stand. A queued picture's start counts in the
+  exchange's time budget, which is carried across the levels of continuing inside one
+  call. A refusal, a failed
+  or discarded picture, a failed retention, a pause, a new decision, the time budget, the
+  last level of continuing inside one call, or a new Run ends the queue. A stop (a
+  cancellation, an account stop or a change) takes no step and leaves the queue to the
+  next Run, which ends it: a result of the earlier Run that it takes up is accepted, and
+  no further queued picture starts. The context then lists as `checkpoint.undrawn` only the pictures
+  whose Generate never ran or was refused; a drawn one (its Generate registered) is the
+  app's to keep, save, review or recover, like any picture. Undrawn targets not sent again
+  stay listed; a prepare removes only the ones it draws, once its step passes the guard (a
+  prepare refused at its fill or guard leaves the list as it was). More than four items, two items for
+  one subject or a subject sent twice is refused before anything runs.
 - **Time budget:** the chain starts a step only when, judged by the longest leg between
   two chain starts so far, the exchange should still answer within 7 s of its start. A
   picture's Generate always starts, because its Prepare is already consumed. Otherwise it replies `decide`
   with a `skipped` outcome naming the targets, and the saved versions wait for the
-  Manager's next turn. The MCP timeout answers Dify but does not stop the app's work, so
+  Manager's next turn. A rerun of an exchange after a refused action measures its legs
+  afresh. While a picture queue is open, a "continue" (a picture whose original is not
+  stored yet) past the budget is not followed in the same call; outside a queue it is
+  followed once, as before K11. The MCP timeout answers Dify but does not stop the app's work, so
   stage 2a's five-page chain (about 4.6 s a page in Fake) ran 30 s after a 10 s timeout.
 - **Result wait:** for `childResult`, the exchange polls the work row every 200 ms,
   starts the provider readback at 300 ms and again at 3.5 s, and stops at 7 s. It then
@@ -986,7 +1101,8 @@ Manager no longer waits for it. The exchange:
   settlement. Booklet work outside the transaction in the same call also uses it.
 - does not read or bump `accountAccess` (D23). A suspension and a booklet Run's
   cancellation set `stopRequested` on the account's or the Run's `in-progress`
-  productions in their own transaction, through the `accessRevoked` and `runCancelled`
+  productions in their own transaction (the application sets it too, with reason
+  `change`, when the creator confirms a change at an open question, R06), through the `accessRevoked` and `runCancelled`
   server-extension hooks ([services](services.md)). The exchange declares `stopFlag`, so
   the handler skips its account read; it reads the flag and ends the Run with a
   `stop_requested` pause. Its production write is version-guarded, so a suspension that

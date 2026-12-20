@@ -28,7 +28,7 @@ local connected journeys are verified through 09.6, with final 09.7 review compl
 
 ## Test/Fake steps (Issue 59)
 
-Only the Manager is involved; the six specialists stay byte-for-byte the same. Under the
+Only the Manager is involved; the six specialists stay byte-for-byte the same in 0.4.0 (later checkpoints changed them, see below). Under the
 approved D1 = C, the Manager keeps its real `decide` call. When an admin sets Text or Image
 to Fake, the app finishes the specialist or image step itself, so no child workflow runs.
 
@@ -51,7 +51,10 @@ tests that run its Code nodes read them from there. The
   tool) → `route` → one branch → its `store*` assigner. The branches are `decide` or
   `decide-strong`, a `child-<service>` workflow tool, `human` (one question turn),
   `retry-wait`, `stop` (pause or finish) and the constant `uncertain` and
-  `specialist-failed` stops. `loop_count` is 71: the smaller of 100 (staging's
+  `specialist-failed` stops. The `model` if-else node after `human` routes the next
+  decision to `decide` or `decide-strong` from the previous exchange's `exchange.model`
+  (`fast` goes to `decide`, anything else to `decide-strong`); `route` also reaches either
+  directly. `loop_count` is 71: the smaller of 100 (staging's
   `LOOP_NODE_MAX_COUNT`) and 499 divided by the longest iteration's 7 nodes.
 - **The app authors the loop's state.** The exchange takes the carried request, the
   decision and its reason, `executionReady` and the Run context, and replies with the
@@ -69,7 +72,7 @@ tests that run its Code nodes read them from there. The
   independent questions, answered together as one `answers` reply (owner decision,
   2026-12-13).
 
-**Replays** (`scripts/dify/decide-score.mjs`, 579 of the 800 approved decision calls):
+**Replays** (`scripts/dify/decide-score.mjs`, 850 of the 900 approved decision calls; the cap was 800 until the owner raised it on 2026-12-20):
 the corpus is 62 contexts in `tests/booklet-compat/fixtures/decide-corpus.json`,
 recorded by `tests/accounts/booklet-loop.test.ts` and labelled with the acceptable
 action sequences; five labels were corrected after reading replay answers, and their notes
@@ -80,14 +83,15 @@ reasoning 34 of 62 with 3 unsafe (0.88 s), `gpt-5.4-mini` without reasoning 28 o
 with 20 unsafe (0.99 s), and `gpt-6-luna` low at the priority tier 59 of 62 with none
 unsafe (1.85 s). Both decide nodes therefore keep today's model, as the plan's miss table
 decides. About 1% of answers put malformed JSON in `actions_json`; the exchange refuses
-them and `decide-strong` decides again.
+them and `decide-strong` decides again. This score is for 0.4.0's final prompt and predates the
+0.5.0 prompt and its later revisions.
 
 **Limits (S12)** for the staging Commerce package, set at checkpoint 5: `maxManagerTurns`
 counts decisions and keeps its value; `maxTextCalls`, `spendingCeiling` and
 `retryDefaults` are unchanged; `maxImageCalls` becomes the purchased pictures plus
 the correction allowance plus 2 for discards (D15).
 
-## Manager package 0.5.0 (#64, one-package plan P5, unreleased)
+## Manager package 0.5.0 (#64, one-package plan P5; merged and released to staging 2026-12-20)
 
 `packageVersion` is `0.5.0`. It is built with the app's P1 and released with it (the
 [plan](../responsiveness-plan.md)); 0.4.0 stays frozen at
@@ -99,8 +103,10 @@ the correction allowance plus 2 for discards (D15).
   found on) and a manifest by its pages (the app adds each picture's assetId); the
   excerpted context, its
   omission lists and the marked `latest` explained; no save-then-cite instruction (the app
-  resolves a revision saved earlier in the decision); the audience question asked when the
-  brief reads `Not stated` and the idea names no audience. `decide` and `decide-strong`
+  resolves a revision saved earlier in the decision); one general asking rule (use the brief,
+  the earlier answers and the index, and ask only what is unsettled and would change the work;
+  the brief's `Not stated` audience is data the Manager reads, not a marker).
+  `decide` and `decide-strong`
   read one prompt, and a test keeps them identical. Step order stays with the prompt (D22).
 - **Graph.** The `contextContract` parameter is gone, and so is `finish`: the exchange's
   reply carries the creator-facing outcome (`view`) and the booklet result
@@ -112,6 +118,25 @@ the correction allowance plus 2 for discards (D15).
   prompts on the draft decide node, 0.5.0 on the contexts as the app projects them
   (`decide-requests.ts`), and scores the label and the app's own request checks (fills,
   then the guard) by refusal class. Four audience cases are derived from recorded contexts.
+
+**0.5.x history (prompt revisions inside 0.5.0).** `packageVersion` stays `0.5.0`: the graph, the
+contract and the app release are unchanged, and no rule in this README asks for a bump on a prompt
+change (earlier prompt revisions after 0.5.0's merge did not bump it either); the manifest's
+`sha256` and `bytes` are the version marker, and the owner re-registers the Manager to run a new
+prompt. The latest revision (package review K2 and K3, 2026-12-20, built, live, replay
+rerun) rewrites the recovery, cardinality, never-write-an-unseen-value, review-attempt, story
+checkpoint, typed-text and asking rules as general rules; it names every context field a rule uses
+(`stageLocks`, `retryPolicy`, `usage`, `aiModes`, work-row `retryAuthorized` and `recovery`,
+`humanInteraction` with `acted` and `change`, and `checkpoint.answered`), and the prompt is 21,048 characters (cap 21,050).
+The Manager never saves or retains a picture itself: the app stores, saves and reviews each one, and
+redraws a lost one when the same prepare is sent again, so the 0.5.0 prompt told it not to use
+`retain_original` (0.5.0 history: 0.6.0 no longer mentions it) and the retain-by-hand corpus case was removed. A failed Generate other than a
+lost picture is retried by the creator's Continue, not by the Manager. The app fills a pagination's `input.pages`
+from the indexed page subjects. The replay score above, 60 of 62 acceptable and none unsafe, is for the
+prompt before the three default checkpoints and before this revision: it does not describe the
+current prompt. Seven cases were added to the corpus (audience in the brief, a checkpoint answered
+`finish`, a `finish` in the answers list, typed text with no change started, a revision Run with a
+started change, a lost picture, two pictures needed); a rerun of the corpus is 69 paid calls on one prompt (73 with the four derived audience cases, and doubled when both prompts are replayed).
 
 ## Quality Reviewer: two image checks (#64, checkpoint 6, unpublished)
 
@@ -144,7 +169,11 @@ the Manager does not change.
 ## Configuration and limits
 
 All model execution defaults to disabled through `execution_ready=false`. Prepare is
-unpaid and can run independently. Manager's managed MCP and six Workflow Tool provider
+unpaid and can run independently. The app does not need to start it: inside a booklet
+exchange it computes the same result itself (a TypeScript port of this package's
+`validate` code, kept equal by a parity test) and goes straight on to the Generate. The
+package's Prepare route stays for a dispatch outside an exchange and for a Prepare
+already running. Manager's managed MCP and six Workflow Tool provider
 IDs contain explicit `BINDING_REQUIRED` slots. Disposable copies have passed import
 and semantic graph readback; these are not integrated or paid-accepted publications.
 The empty DSL dependency
@@ -164,6 +193,72 @@ Historical patched-provider probes passed and their disposable resources were re
 passed for all seven disabled candidates. Local application integration and
 retry/reconciliation verification are complete through
 [checkpoint 11](../implementation-plan.md#11---integrated-verification-and-handoff).
+
+## Manager package 0.6.0 (#64, package review K9-K11; live on staging)
+
+`packageVersion` is `0.6.0`, bumped once for K11 because the Manager's action list changed
+(`retain_original` is no longer offered; the app refuses it alone, with what to do, when a
+0.5.0 Manager still sends it). 0.5.0 stays frozen at
+`tests/booklet-compat/fixtures/manager-0.5.0.yaml` (the prompt at commit `9965404b`) for the
+replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
+
+- **Several pictures in one prepare (K11).** An image-executor prepare carries one to four
+  items, one picture of one subject each, in drawing order. The app draws the first at once
+  and keeps the others in the checkpoint (one shared copy and each item, at most 16 KiB);
+  each later one gets the callId `<callId>.<n>` and starts in the same exchange once the one
+  before it is accepted. A refusal, a failed or discarded picture, a failed retention, a
+  pause, the time budget, a new decision or a new Run ends the queue (a stop takes no step
+  and leaves it to the next Run). The Manager's context then lists as `checkpoint.undrawn`
+  only the pictures whose Generate never ran or was refused, and the prompt tells it to send
+  them again; a drawn picture is never listed, so it is never paid for twice. One prepare
+  never spans a stage lock or a creator checkpoint. Each picture is still its own Prepare,
+  Generate, retention, save and review, so cost per picture is unchanged.
+- **Page references (K10).** For a page the app adds the layout and the reference pictures of
+  the subjects it shows (Manager-cited first, then the page's speakers, then the subjects of
+  the units it shows, at most four) to the preparation, cited as sources, while their
+  originals fit the 8 MiB transfer; one left out is not cited, and the Manager's own are
+  refused over 8 MiB rather than trimmed. The prompt's "the app adds" list says so.
+- **Batched text reviews (K9).** One reviewer call judges up to four text or specification
+  versions saved by one result (224 KiB at most); the reviewer prompt judges each item on its
+  own ("another item's result never decides this one"). Pictures are reviewed alone.
+- **Prompt.** The one-picture rule is rewritten in place in both decide nodes and the unused
+  `retain_original` template and allowed action are gone; the picture rule says one prepare
+  never crosses a stage lock or a creator checkpoint and what `undrawn` holds: 21,043
+  characters (cap 21,050).
+- **Checkpoint rules after real journey 5 (2026-12-20, inside 0.6.0).** The journey asked the story
+  checkpoint five times and then paused at the style checkpoint, because the prompt asked for two or
+  three samples and the staging package gives one. The prompt now gives the checkpoint questions fixed
+  ids (`story`, `style`, `characters`), shows a single style sample as an image with a checkpoint
+  question (owner decision 2026-12-20), words the two options ("Looks good, continue" and "Make the
+  rest without asking me", in the book's language, never as finishing or stopping here), ties the
+  creator's reply to the question in `checkpoint.humanInteraction`, and reads `checkpoint.answered`
+  with each answer's question id: 21,396 characters, and the cap moved from 21,050 to 21,400. The
+  app also refuses an answered question asked again (see [MCP guidance](../../../mcp.md)). Three
+  corpus cases come from the journey's own decide prompts (`view: true`: already the app's
+  projection, replayed as recorded, with the question wording the revised prompt produces). Paid
+  replays of the five checkpoint cases on 2026-12-20 (48 calls, ledger 850 of 900): with the old
+  recorded wording ("continue making this book, or finish here?") the Manager took the answered
+  question for something other than the story checkpoint and asked it again in 7 of 9 calls when
+  the reply had just arrived (1 of 9 when it was answered earlier); with the revised wording it
+  carried on in 3 of 3. The single style sample was shown as an image with the style question in
+  6 of 9 calls; in the other 3 the Manager wrote character specifications first, which the rule
+  allows (the checkpoint is due before any reference picture) and the case's label does not.
+- **Earlier in 0.6.0 (K11).** Two corpus cases were added (four characters ready: one prepare of four; part-way through,
+  `checkpoint.undrawn` of two: one prepare of two), and the two-pictures case now also accepts
+  one prepare of both. The corpus records no page pictures, so characters stand in for pages.
+  A rerun of the corpus is 71 paid calls on one prompt (75 with the derived audience cases,
+  doubled for both prompts).
+
+Release order for 0.6.0 (each step needs the owner's approval for that action). State 2026-12-20: all five steps are done (the app is released, last as commit `673d84ce`; the Quality Reviewer draft was replaced and published, workflow `749d30a5` to `5ced248f`; the Manager draft is synced; the owner re-registered the Manager and re-provisioned), and the paid replay of the 0.6.0 prompt was run:
+
+1. Release the app and confirm readiness.
+2. Replace the Quality Reviewer's draft with the package (`node scripts/dify/sync-specialist.mjs --preview quality-reviewer`, then `--apply`), publish it (`node scripts/dify/publish-specialists.mjs quality-reviewer`) and confirm its Workflow Tool reads `synced`.
+3. Preview, then apply, the Manager draft (`node scripts/dify/sync-draft.mjs`, then `--apply`); the script does not publish it.
+4. In Administration → Orchestrators, re-register the Manager copy with **Saved draft — publish if changed** and confirm the registered workflow ID changed.
+5. In Administration → Booklets, open **Earlier policies**, press **Re-provision**, then Preview and Provision.
+
+Why this order: a 0.6.0 Manager against the old app is refused (it sends several items in one prepare); the new app with the registered 0.5.0 Manager works (single-item prepares; a stray `retain_original` is refused alone), so the app goes first. Rollback: re-register the earlier Manager revision (and re-provision).
+
 Execution through the revised shared-provider binding and deployed application belongs
 to [checkpoint 12](../implementation-plan.md#12---final-approvals-and-staging-acceptance).
 Activation stays disabled. The [approval register](integration-handoff.md#approval-register)
@@ -172,7 +267,9 @@ The retained upstream patch and isolated-build proposal are optional historical 
 
 Local capacities: child JSON 256 KiB; original 8 MiB; one to sixteen explicit creative
 items per call; one scoped image call with multiple output slots; whole-book windows
-of one to four pages; Manager 0.4.0 and 0.5.0 at most 71 loop iterations per Run (then Continue;
+of one to four pages; one to four pictures per image-executor prepare, drawn one after
+another (0.6.0); text reviews batched up to four items and 224 KiB; up to four reference
+pictures added to a page's preparation, trimmed to 8 MiB in all; Manager 0.4.0 to 0.6.0 at most 71 loop iterations per Run (then Continue;
 revision 29: 20 turns, `step_budget`);
 checkpoint 64 KiB and context 128 KiB. These
 bounds fail explicitly without truncation. Grouping and capacity are initial workflow
@@ -189,8 +286,8 @@ or `mcp-tool` event and time window.
 Staging acceptance (#21, #64) found defects that the local checks didn't catch. Apply
 these rules to any change to the Manager, a specialist or the booklet tools:
 
-- **No required public Start inputs on the Manager.** Booklet Runs start with
-  `inputs: {}`. Policy provisioning and the storefront refuse a Manager with a required
+- **No public Start input on the Manager.** Its Start has one required private `context`
+  input (the application capability); booklet Runs start with `inputs: {}`. Policy provisioning and the storefront refuse a Manager with a required
   public input (#51). Intent and the brief come from `booklet_context_v2` and the
   production document. The test "the Manager registers with no browser inputs" in
   `tests/accounts/booklet-mcp.test.ts` checks this.
@@ -198,7 +295,13 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   Manager asks, when and in which order (the audience included) is decided by the
   prompt and the package alone. Don't add a start-form field, an app-side marker or an
   app check that names a question due. A new brief stores its audience as `Not stated`,
-  a plain value; the prompt asks when the brief says so and the idea names no audience.
+  a plain value; the prompt asks only what the brief, the answers and the index leave unsettled and
+  what would change the work (a general rule). The checkpoint keeps the creator's last 6 answers
+  as data and a started change as `humanInteraction.change`: recording what was answered or started
+  is not deciding what to ask, so D22 holds (the app names no question due and holds no flag).
+  The three default creator checkpoints (story, style, characters; owner decision
+  2026-12-19) and their "finish without more questions" option are prompt text too: the
+  app requires no approval and stores no "skip checkpoints" flag.
 - **The model is never the source of a value the system already knows** (D3 to D5, D13).
   Cite by `artifactId`; the app fills revision IDs, hashes, item IDs, registration targets,
   review windows and a Generate's preparation from its `callId` before its checks. Don't
@@ -206,18 +309,21 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   copies one. Every refusal starts with what to do, in 100 characters.
 - **Manager 0.5.0 shape.** One prompt serves `decide` and `decide-strong` (a test keeps
   them identical). There is no `finish` node and no `contextContract`: the exchange's
-  `view` and `result` end the Run. A picture is saved with `save_revision` and
-  `{content: {callId}}`; the prompt has no save-then-cite step, because the app resolves
+  `view` and `result` end the Run. The app stores, saves and reviews each
+  picture itself, and redraws a lost one when the same prepare is sent again (the work row says so in
+  `recovery`); the prompt has no save-then-cite step, because the app resolves
   a revision saved earlier in the same decision. There is no `read_document` node: the
   context's excerpts and omission lists carry what the Manager needs.
 - **Every offered action must make observable progress.** The Manager looped between
   `read_document` and `lease`. `lease` never holds anything and always returns
   `leaseHeld: false`, which the model read as a lease it still needed (#53). Don't offer
   an action whose result can't change the facts the model decides on. Keep the
-  prompt's action list, the `decide` output enum and `guard` `ACTIONS` identical.
+  prompt's "Allowed actions" line identical to `exchangeActions`; a test in
+  `tests/booklet-compat/native-package.test.ts` compares them. Revision 29 also kept a
+  `decide` output enum and `guard` `ACTIONS`; 0.5.0 has neither node.
 - **A model mistake must not fail the Run.** A Code node has no error branch, so an
-  exception ends the Run (#64). In `guard`, raise only for integrity faults the model
-  cannot cause. Turn everything else into the `rejected` turn, which reaches the model
+  exception ends the Run (#64). In the app's own checks (`src/lib/server/booklets/guard-v2.ts`), raise only for
+  integrity faults the model cannot cause. Turn everything else into the `rejected` turn, which reaches the model
   as a refusal note, or into a pause with a code. See
   [integration handoff](integration-handoff.md#checkpoint-07-storage-boundary).
 - **A child's originals need their Dify file IDs.** The exchange attaches each original
@@ -318,9 +424,9 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   for an unresolved selector, and `graph_engine/loop_container_handler.py` clears the
   outputs of every in-loop node before each iteration; only loop variables such as
   `carry` persist. Don't rely on either across engine versions: when a node reads from
-  exclusive branches, choose by a value that is current for this turn. `guard` takes the
-  carried decision only when the loop's `carry` is set, and `consume` picks the tool text
-  by action name (#114).
+  exclusive branches, choose by a value that is current for this turn. In
+  revision 29, `guard` took the carried decision only when the loop's `carry` was set, and
+  `consume` picked the tool text by action name (#114); 0.5.0 has neither node.
 - **Publishing the Manager in Dify changes nothing in the app.** Unitale runs the Manager
   version registered in Administration → Orchestrators. A prompt published on 2026-12-09
   never ran; the book kept using the version registered the day before. Follow
@@ -344,8 +450,13 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   to earlier work whatever its callId, so the marker allows one repeat and no more. For a
   rare answer, replay the same request many times to get a rate before and after the
   change.
+- **A picture rule counts pictures, not decisions** (K11). A prepare may carry one to four
+  pictures; the app draws them one after another and, when one is not accepted, shows the rest
+  as `checkpoint.undrawn`. Don't make the Manager choose Generate, retention or the next
+  picture: the app does each, and a rule that names one of them again would be refused.
 - **Refresh `sha256` and `bytes` together in `manifest.json`** after any change to a
-  `workflow.yaml`. No test guards them yet (#114 review).
+  `workflow.yaml`. The test "manifest.json's sha256 and bytes are those of each workflow file" in
+  `tests/booklet-compat/native-package.test.ts` checks them (#114 review).
 - **Run the whole native package suite.** `tests/booklet-compat/*.test.ts` covers the
   package's Code nodes and Start inputs. Run it with `tests/accounts/booklet-mcp.test.ts`
   for every package change. #51 skipped it and left a stale expectation on `main`.
@@ -413,7 +524,7 @@ stop deterministically for reconciliation; successful siblings are preserved.
 The [checkpoint 11 validation record](../implementation-plan.md#checkpoint-11-local-validation)
 tracks the current local application and package evidence.
 
-Checkpoint 09 checks: **46 compatibility tests** (11 preserved v1 and 35 native), **32 MCP**
+Checkpoint 09 checks: the compatibility tests (`tests/booklet-compat`; the count changes with every checkpoint), **32 MCP**
 and **38 repository tests** pass, plus production build, post-build typecheck,
 scoped ESLint, model generation, docs/i18n/skills checks and hash/disabled-gate audit.
 Two consecutive clean same-agent read-only whole-package review passes found no
@@ -450,11 +561,12 @@ The managed MCP/tool publication slots and execution gates remain disabled. Acti
 only after both web and AI worker use the matching v2 domain registration and the
 separately authorized target checks pass. No deployment or paid call is claimed.
 
-Current implementation SHA-256:
+Implementation SHA-256 at that checkpoint (historical; not recomputed since):
 `b10028f3205c200e78bae889767cfdfafebc03ad1b51cb540e0cb0268a9cae70`.
-The existing 13-path algorithm described below covers native YAML, five fixtures and
+The 13-path algorithm described below covered native YAML, five fixtures and
 the compatibility test; application code and documentation are outside that digest.
-Seven YAML files total 253,664 bytes.
+The seven YAML files totalled 253,664 bytes then and total 342,954 bytes now (the sum of
+the `bytes` recorded in `manifest.json`, which a compatibility test checks).
 
 Checkpoint 10C.3 adds typed conversation turns to the Manager's existing native
 Human Input path. The Manager sends each new question or approval in

@@ -6,7 +6,7 @@ should come from, records what happens when the model gets it wrong, and is the
 inventory behind the [remaining work](responsiveness-plan.md#remaining-work-as-one-package-2026-12-17)
 of the responsiveness plan.
 
-**Status (2026-12-17, `644287c`, unreleased).** The audit below describes revision `90e8fa0`.
+**Status (historical audit; updated 2026-12-20).** The audit below describes revision `90e8fa0` of 2026-12-17 and is kept as the baseline. Its fixes (P1a to P5) are in the release of 2026-12-20 (`6bdc551d`); the later app changes (K9 to K11) are released with `0631edf9`, the journey-5 fixes with `673d84ce`, and Manager 0.6.0 is live.
 P1a to P5 of the plan built its fixes: class 1 and 2 values are filled by `fills-v2.ts`, the
 Manager reads `managerView` with omission lists (`indexOmitted`, `contentsOmitted`,
 `workOmitted`, `assessmentsOmitted`, `correctionsOmitted`) and a marked `standIn` `latest`
@@ -59,7 +59,9 @@ Counted from the exchange tool's input schema (`mcp-tools-v2.ts`), the child req
 checks (`work-v2.ts`, `repository-v2.ts`) and the 0.4.0 prompt. About 95 fields: some 50
 of class 1, 14 of class 2, 15 of class 3, 8 of class 4 and 8 of class 5.
 
-**Class 1 the Manager types today**
+**Class 1 the Manager typed under the 0.4.0 prompt** (historical: since 0.5.0 the app fills
+sources, the review attempt, pagination's page identities and the kept picture's `outputKey`,
+and the prompt no longer uses `retain_original`)
 
 | Field                                                                         | Where it gets it                                                       | If wrong                                                                                                     |
 | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -155,6 +157,11 @@ The image executor has no model. The other five share one envelope.
 | Reviewer                                | `coverage.targetIds`, `referencePositions`, `continuityPairs`        | 1     | Item fails on a mismatch (`assetIds`, hashes and mode are set by code) |
 | Reviewer                                | `subjectId`                                                          | 1     | Replaced only when not ID-shaped: a wrong ID is **accepted**           |
 | Reviewer                                | `findings[].evidenceIds`                                             | 3     | **Accepted** unchecked, in the package and the app                     |
+
+Reviewer `continuityPairs`: when the sender gives none, a whole-book review window takes
+the saved manifest's pairs that name the pages shown, and the app resolves them against
+its references (`src/lib/server/booklets/fills-v2.ts`). Any other review gets an empty
+list.
 
 Inputs: specialists see the full request; nothing is excerpted. The reviewer prompt
 refers to `orderedPixelInputs`, which nothing supplies. A request over 256 KiB fails the

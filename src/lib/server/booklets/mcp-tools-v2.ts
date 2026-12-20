@@ -24,7 +24,7 @@ import {
 import { id, subjectInputSchema } from "./documents";
 import { readBookletDocumentV2 } from "./read-v2";
 import { bookletTransfers, transferSchema } from "./mcp-transfers";
-import { bookletMedia } from "./media";
+import { bookletMedia, lostPicture } from "./media";
 import { downloadProviderImage } from "../runs/provider-images";
 import { parseDifyConfig } from "../../config/dify";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
@@ -62,6 +62,14 @@ import {
   twoChecksRefusal,
   type BookletEffectsV2,
 } from "./exchange-v2";
+
+type SavedRevision = {
+  revisionId: string;
+  ordinal: number;
+  contentHash: string;
+  fence: number | undefined;
+  version: number | undefined;
+};
 
 const count = z.number().int().nonnegative().safe();
 const input = z.strictObject({
@@ -120,8 +128,18 @@ export function workFact(row: WorkV2 & { resultAvailable: boolean }) {
     retryAuthorized: row.retryAuthorization?.consumedByCallId === null,
     correction: row.correction,
     correctionRootId: row.correctionRootId,
-    resultAvailable: row.resultAvailable,
+    // A lost picture's result names a link that no longer works: nothing to read or
+    // reconcile. The fact says what brings the picture back (real journey 4: the Manager
+    // spent turns on reconcile_work and retain_original).
+    resultAvailable:
+      row.resultAvailable && row.failureReason !== lostPicture.reason,
     ...(row.failureReason ? { failureReason: row.failureReason } : {}),
+    ...(row.status === "failed" && row.failureReason === lostPicture.reason
+      ? {
+          recovery:
+            "Send the Prepare for the same target again: the app draws the lost picture again.",
+        }
+      : {}),
     document: { kind: "work", id: row.callId },
     preflight: null as null | {
       mode: string;
@@ -1161,6 +1179,15 @@ export function createBookletMcpToolsV2(
                   : !canReason && workAttempts.managerTurns >= managerTurnLimit
                     ? "manager_turn_bound_reached"
                     : "production_usage_bound_reached",
+            // Text work may go on while pictures cannot: the pause for a picture then
+            // names why, so the page does not offer a Continue that meets the same gate.
+            ...(canDispatchImage
+              ? {}
+              : {
+                  imageReason: blocked("image")
+                    ? "ai_modes_unavailable"
+                    : "production_usage_bound_reached",
+                }),
             workAttempts,
             costs,
             execution,
@@ -1688,7 +1715,40 @@ export function createBookletMcpToolsV2(
             file,
             config.baseUrl,
             8 * 1024 * 1024,
-          );
+          ).catch(async (error) => {
+            if (
+              !(error instanceof AppError) ||
+              error.code !== "PROVIDER_IMAGE_EXPIRED"
+            )
+              throw error;
+            // The provider no longer serves the picture and nothing was stored: the work
+            // made nothing the book can use, so it is recorded as failed. That lets the
+            // creator's Continue grant its one more attempt (2026-12-19: a Run ended
+            // between a page picture and its storage, and the link expired).
+            await s.db.collection("bookletWork").updateOne(
+              {
+                ownerId: s.actor.uid,
+                productionId: s.production._id,
+                callId: work.callId,
+                status: { $in: ["succeeded", "partial"] },
+              } as never,
+              {
+                $set: {
+                  status: "failed",
+                  // As a failed outcome is recorded: retryable while the allowance lasts.
+                  retryable:
+                    work.retryOrdinal <
+                    (s.production.retryPolicy[work.category] ?? 0),
+                  failureReason: lostPicture.reason,
+                  updatedAt: new Date(),
+                },
+              },
+            );
+            throw bookletConflict(
+              lostPicture.opening +
+                " before it was stored, so it is recorded as failed. The creator's Continue allows drawing it once more.",
+            );
+          });
         }
         s.signal.throwIfAborted();
         const asset = await media.retainOriginal(
@@ -1811,6 +1871,17 @@ export function createBookletMcpToolsV2(
               origin.contentHash === previous.contentHash &&
               fingerprint(origin.assets) === fingerprint(previous.assets)));
         let resolved = request.content;
+        const transfers = bookletTransfers(s.db, s.actor, s.production._id, 2);
+        // An identical retry (same Run, tool and request, as the repository's own key
+        // judges it) of a call that already saved returns its saved result.
+        const useKey = fingerprint([s.job._id, "appendRevision", request]);
+        let transferRow:
+          Awaited<ReturnType<typeof transfers.begin>>["row"] | undefined;
+        if (resolved && !("kind" in resolved) && "transferId" in resolved) {
+          const begun = await transfers.begin(resolved.transferId, useKey);
+          if (begun.done) return begun.done.result as SavedRevision;
+          transferRow = begun.row;
+        }
         if (resolved === undefined) {
           if (!request.revalidatedFrom)
             throw bookletConflict(
@@ -1821,10 +1892,11 @@ export function createBookletMcpToolsV2(
           resolved = bookletContentV2Schema.parse(
             JSON.parse(
               (
-                await bookletTransfers(s.db, s.actor, s.production._id, 2).read(
+                await transfers.read(
                   resolved.transferId,
                   "revision",
                   s.signal,
+                  transferRow,
                 )
               ).toString("utf8"),
             ),
@@ -1976,13 +2048,16 @@ export function createBookletMcpToolsV2(
           s.production._id,
           receipt.revisionId!,
         );
-        return {
+        const saved: SavedRevision = {
           revisionId: revision._id,
           ordinal: revision.ordinal,
           contentHash: revision.contentHash,
           fence: receipt.fence,
           version: receipt.version,
         };
+        return transferRow
+          ? transfers.finish(transferRow, useKey, saved)
+          : saved;
       },
     ),
     tool(
@@ -2333,7 +2408,8 @@ export function createBookletMcpToolsV2(
               : {}),
           });
           // Read what dispatch saved, so a repeat after a switch answers the same.
-          if ((await readCallOrigin(s.db, work))?.simulated) {
+          const origin = await readCallOrigin(s.db, work);
+          if (origin?.simulated || origin?.reason === "app-prepare") {
             const saved = await repo.getWork(s.production._id, request.callId);
             if (!(await hasTrustedResult(s.db, saved)))
               throw bookletConflict(
@@ -2343,7 +2419,8 @@ export function createBookletMcpToolsV2(
               callId: request.callId,
               requestHash: request.requestHash,
               status: saved.status,
-              simulated: true,
+              // The app's own picture preparation is not a simulation (#64).
+              ...(origin.simulated ? { simulated: true } : { appResult: true }),
               result: saved.resultPayload,
               fence: receipt.fence,
             };

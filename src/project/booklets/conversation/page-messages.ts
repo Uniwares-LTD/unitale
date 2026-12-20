@@ -5,6 +5,8 @@ import { useTranslations } from "next-intl";
 import {
   LONG_WAIT_MS,
   type BookletStep,
+  type DoneLine,
+  type FinishedArtifact,
   type PauseMessage,
   type StepLine,
 } from "../page-progress";
@@ -33,6 +35,25 @@ export function useStepText() {
     step?.line ? lines[step.line](step) : null;
 }
 
+/** The line for a finished artifact (owner decision 2026-12-19). */
+export function useDoneText() {
+  const t = useTranslations("ui");
+  const lines: Record<DoneLine, (done: FinishedArtifact) => string> = {
+    concept: () => t("m08c35feac5e5"),
+    outline: () => t("m2a565ed2fc47"),
+    characters: () => t("md2d5f02a197a"),
+    manuscript: () => t("mb892268cb316"),
+    style: () => t("ma85088d8e036"),
+    sample: () => t("mc624ac8053c2"),
+    layout: () => t("ma7e9c301b1c8"),
+    character: (done) =>
+      t("m3c59e3d301bb", { name: `\u2068${done.label ?? ""}\u2069` }),
+    cover: () => t("m58ae18f2a18e"),
+    page: (done) => t("meabc3d386733", { index: done.index ?? 1 }),
+  };
+  return (done: FinishedArtifact) => lines[done.line](done);
+}
+
 /** The drafted pause and failure messages (S8): what stopped, that work is saved,
  * whether anything was charged, and one next action. */
 export function usePauseText() {
@@ -48,6 +69,10 @@ export function usePauseText() {
     "no-progress": t("m185bba2ce54a"),
     "picture-not-kept": t("m1148950992ca"),
     "keeps-stopping": t("mb55454014a7d"),
+    "account-stopped": t("mb34e3f10c06f"),
+    "run-cancelled": t("m6174eb22a5ad"),
+    "change-starting": t("m31553e90a278"),
+    "ai-unavailable": t("m4e2c7d6b3085"),
     general: t("m6192bc948174"),
   };
   return (message: PauseMessage) => messages[message];
@@ -63,6 +88,10 @@ export const continuable: readonly PauseMessage[] = [
   "no-progress",
   "picture-not-kept",
   "keeps-stopping",
+  "account-stopped",
+  "change-starting",
+  "run-cancelled",
+  "ai-unavailable",
   "general",
 ];
 

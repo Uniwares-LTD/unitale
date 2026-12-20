@@ -10,6 +10,7 @@ import {
 } from "@/project/components/conversation/artwork-viewer";
 import { wordGroups } from "@/project/components/conversation/prose-reveal";
 import { TestBadge } from "../test-badge";
+import { sizedPictureUrl, type PictureWidth } from "../picture-sizes";
 import type {
   BookletReply,
   BookletTurn,
@@ -17,13 +18,18 @@ import type {
 } from "../turn-contract";
 import { turnQuestions } from "../turn-contract";
 
-/** The owner's picture route by default; the admin read-only view passes its own base (#228). */
+// A width asks for a stored smaller copy (strips, covers); none is the original.
+// The admin read-only view passes its own route base (#228).
 export const assetUrl = (
   productionId: string,
   assetId: string,
+  width?: PictureWidth,
   base = "/api/booklets",
 ) =>
-  `${base}/${encodeURIComponent(productionId)}/assets/${encodeURIComponent(assetId)}`;
+  sizedPictureUrl(
+    `${base}/${encodeURIComponent(productionId)}/assets/${encodeURIComponent(assetId)}`,
+    width,
+  );
 
 const prose = "text-body whitespace-pre-line [overflow-wrap:anywhere]";
 const reviewCard = "gap-3 bg-muted/20 shadow-none ring-0";
@@ -179,7 +185,12 @@ function Part({
             {part.assetId && (
               <ArtworkViewer
                 image={{
-                  src: assetUrl(productionId, part.assetId, assetBase),
+                  src: assetUrl(
+                    productionId,
+                    part.assetId,
+                    undefined,
+                    assetBase,
+                  ),
                   alt: part.name,
                   width: 320,
                   height: 320,
@@ -205,7 +216,7 @@ function Part({
           {badge}
           <ArtworkViewer
             image={{
-              src: assetUrl(productionId, part.assetId, assetBase),
+              src: assetUrl(productionId, part.assetId, undefined, assetBase),
               alt: part.alt,
               width: canvas?.width ?? 640,
               height: canvas?.height ?? 640,

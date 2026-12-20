@@ -437,20 +437,25 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
     const allowed = image
       ? get(usage, "canDispatchImage", get(usage, "canDispatch"))
       : get(usage, "canDispatch");
-    if (!truthy(allowed))
+    if (!truthy(allowed)) {
+      // A picture's own gate has its own reason while text work is still allowed.
+      const why = truthy(get(usage, "reason"))
+        ? usage.reason
+        : image
+          ? get(usage, "imageReason")
+          : null;
       // Manager turns outlive the specialist budget (#64): pause rather than fail the Run.
       throw new GuardPause(
         "The app cannot run " +
           action +
           " work for this booklet now" +
-          (truthy(get(usage, "reason"))
-            ? " (" + pyStr(usage.reason) + ")"
-            : "") +
+          (truthy(why) ? " (" + pyStr(why) + ")" : "") +
           ": its " +
           (image ? "image" : "text") +
           " calls, spending, limits or AI mode do not allow it. Continue the booklet once that changes.",
         "usage_gate",
       );
+    }
   }
   if (
     action === "index" &&
@@ -617,6 +622,20 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
       throw new GuardReject(
         'Omit request_human.presentation, or send {"version":1,"cards":[]}: the app derives the cards.',
       );
+    if (repeatsAnswered(state.humanInteraction, request))
+      throw new GuardReject(repeatedQuestionRefusal);
+    const earlier = repeatsEarlierAnswer(
+      state.answered,
+      state.humanInteraction,
+      request,
+    );
+    if (earlier) throw new GuardReject(earlierAnswerRefusal(earlier));
+    const sameId = repeatsAnsweredId(
+      state.answered,
+      state.humanInteraction,
+      request,
+    );
+    if (sameId) throw new GuardReject(answeredIdRefusal(sameId));
   }
   if (action === "begin_work" && get(request, "action") === "register") {
     const child = get(request, "childRequest");
@@ -924,7 +943,9 @@ export function carriedDecision(
     )
       return pause("paid dispatch is currently blocked.");
     const correction = get(work || {}, "correction");
-    if (truthy(correction)) {
+    // A retry is the same attempt of its correction, as registration counts it: the
+    // failed call it retries already used the allowance.
+    if (truthy(correction) && !(get(work || {}, "retryOrdinal", 0) > 0)) {
       const chain = (get(c, "corrections", []) as Obj[]).find(
         (x) =>
           get(x, "rootId") === get(correction, "rootId") &&
@@ -1127,10 +1148,12 @@ export function consumeSuccess(
     const questions = (
       get(get(request, "turn") || {}, "parts", []) as Obj[]
     ).filter((part) => get(part, "type") === "question");
+    const turnHash = turnHashOf(request);
     state.humanInteraction = interaction
       ? {
           requestId: result.requestId,
           part: interaction,
+          ...(turnHash ? { turnHash, shownHash: shownHashOf(request) } : {}),
           ...(questions.length > 1 ? { questions } : {}),
         }
       : null;
@@ -1148,6 +1171,214 @@ export function consumeSuccess(
       ...Object.keys(get(result, "artifacts") || {}),
     ].join(",");
   return remember(state, before, action, "ok", ref);
+}
+
+export const repeatedQuestionRefusal =
+  "The creator has just answered this question (their answer is in this decision). Do not ask it again: act on the answer.";
+
+/** A reply that answered with a choice or typed text, for each question (not an approval,
+ * a styles pick, an empty answer or an unreadable reply). */
+export function plainlyAnswered(response: unknown) {
+  let reply: J = response;
+  if (typeof reply === "string")
+    try {
+      reply = JSON.parse(reply);
+    } catch {
+      return false;
+    }
+  const plain = (r: J) =>
+    isObj(r) &&
+    r.kind === "answer" &&
+    ((Array.isArray(r.choices) && r.choices.length > 0) ||
+      (typeof r.text === "string" && r.text.trim() !== ""));
+  return isObj(reply) && reply.kind === "answers"
+    ? Array.isArray(reply.items) &&
+        reply.items.length > 0 &&
+        reply.items.every((item: J) => isObj(item) && plain(item.reply))
+    : plain(reply);
+}
+
+/**
+ * The identity of what a turn shows and asks, after the app filled it: its parts as sent,
+ * with each shown target's revision. The question's `presentationHash` cannot serve: its
+ * form names the request ID, so no two asks share it.
+ */
+export function turnHashOf(request: unknown) {
+  const turn = get(request, "turn");
+  return isObj(turn) && Array.isArray(turn.parts)
+    ? fingerprint(turn.parts)
+    : null;
+}
+
+/** The identity of the work a turn shows: its filled targets' revisions, sorted (an
+ * empty list for a turn that shows nothing). */
+export function shownHashOf(request: unknown) {
+  const turn = get(request, "turn");
+  const parts: J[] = isObj(turn) && Array.isArray(turn.parts) ? turn.parts : [];
+  const revisions: string[] = [];
+  for (const part of parts) {
+    if (!isObj(part)) continue;
+    const holders = [
+      part,
+      ...(Array.isArray(part.options) ? part.options : []),
+    ];
+    for (const holder of holders)
+      if (
+        isObj(holder) &&
+        isObj(holder.target) &&
+        typeof holder.target.revisionId === "string"
+      )
+        revisions.push(holder.target.revisionId);
+  }
+  return fingerprint(revisions.sort());
+}
+
+/**
+ * Whether a `request_human` shows and asks exactly what an answered question showed and
+ * asked (journey 5: the story checkpoint asked again after style work). The answered
+ * list keeps the turn's hash only for a plain answer; a change the app started at the
+ * question is not compared. D22: the same exact turn only, never a choice of question.
+ */
+export function repeatsEarlierAnswer(
+  answered: unknown,
+  interaction: unknown,
+  request: unknown,
+): Obj | null {
+  const hash = turnHashOf(request);
+  if (!hash || !Array.isArray(answered)) return null;
+  const changed =
+    isObj(interaction) && interaction.change !== undefined
+      ? interaction.requestId
+      : undefined;
+  const hits = answered.filter(
+    (r: J) => isObj(r) && r.turnHash === hash && r.requestId !== changed,
+  );
+  return hits.length ? hits[hits.length - 1] : null;
+}
+
+/**
+ * Whether a `request_human` asks again, under the same question id and showing the same
+ * work, a question the creator answered by choosing options that it still offers (a paid
+ * replay of the revised prompt re-asked the story checkpoint, reworded, after acting on
+ * it). Only plain answers with chosen options are compared (an entry with `shownHash`, no
+ * started change); typed text never blocks, and changed work is asked again. D22: identity
+ * only; it never decides what is asked, and a new id or changed work passes.
+ */
+export function repeatsAnsweredId(
+  answered: unknown,
+  interaction: unknown,
+  request: unknown,
+): { id: string; choices: string[] } | null {
+  if (!Array.isArray(answered)) return null;
+  const turn = get(request, "turn");
+  const parts: J[] = isObj(turn) && Array.isArray(turn.parts) ? turn.parts : [];
+  if (
+    parts.some(
+      (part) => isObj(part) && ["styles", "approval"].includes(part.type),
+    )
+  )
+    return null;
+  const changed =
+    isObj(interaction) && interaction.change !== undefined
+      ? interaction.requestId
+      : undefined;
+  const shown = shownHashOf(request);
+  for (const part of parts) {
+    if (!isObj(part) || part.type !== "question") continue;
+    if (typeof part.id !== "string" || !part.id) continue;
+    const offered = new Set(
+      (Array.isArray(part.options) ? part.options : [])
+        .map((o: J) => (isObj(o) ? o.id : null))
+        .filter((id: J) => typeof id === "string"),
+    );
+    const hit = answered
+      .filter(
+        (r: J) =>
+          isObj(r) &&
+          r.id === part.id &&
+          typeof r.turnHash === "string" &&
+          r.shownHash === shown &&
+          r.requestId !== changed &&
+          Array.isArray(r.choices) &&
+          r.choices.length > 0 &&
+          r.choices.every((c: J) => offered.has(c)),
+      )
+      .at(-1);
+    if (hit) return { id: part.id, choices: hit.choices };
+  }
+  return null;
+}
+
+export function answeredIdRefusal(hit: { id: string; choices: string[] }) {
+  return (
+    'The creator already answered question "' +
+    hit.id +
+    '" (answer: ' +
+    hit.choices.join(", ") +
+    "). Nothing it shows has changed: do not ask it again; carry on from that answer."
+  );
+}
+
+export function earlierAnswerRefusal(entry: Obj) {
+  const choices = Array.isArray(entry.choices) ? entry.choices : [];
+  return (
+    "The creator already answered this exact question (answer: " +
+    (choices.length ? choices.join(", ") : "typed text") +
+    "). Nothing it shows has changed: do not ask it again; carry on from that answer."
+  );
+}
+
+/**
+ * Whether a `request_human` asks again, unchanged, the question the creator has just
+ * answered (staging journey 5, 2026-12-20). It holds only while that answer is recorded
+ * and not yet acted on, was a plain answer with a choice or text, and started no change.
+ * "Unchanged" is the same questions: each by its id (or, without one, its exact prompt),
+ * with the same kind and the same option ids in order; wording and other parts are ignored.
+ * D22: this enforces the package's own "never repeat a question" against an identical
+ * repeat only; it never decides what is asked and lets any different question through.
+ */
+export function repeatsAnswered(interaction: unknown, request: unknown) {
+  if (!isObj(interaction) || interaction.acted === true) return false;
+  if (interaction.change !== undefined) return false;
+  if (!plainlyAnswered(interaction.response)) return false;
+  const asked: J[] = Array.isArray(interaction.questions)
+    ? interaction.questions
+    : [interaction.part];
+  const turn = get(request, "turn");
+  const parts: J[] = isObj(turn) && Array.isArray(turn.parts) ? turn.parts : [];
+  // A styles or approval turn is a different interaction: never compared.
+  if (
+    parts.some(
+      (part) => isObj(part) && ["styles", "approval"].includes(part.type),
+    )
+  )
+    return false;
+  const keys = (questions: J[]) => {
+    const out: string[] = [];
+    for (const q of questions) {
+      if (!isObj(q) || q.type !== "question" || !Array.isArray(q.options))
+        return null;
+      const options = q.options.map((o: J) => (isObj(o) ? o.id : null));
+      if (options.some((id: J) => typeof id !== "string")) return null;
+      const identity =
+        typeof q.id === "string" && q.id
+          ? ["id", q.id]
+          : typeof q.prompt === "string" && q.prompt
+            ? ["prompt", q.prompt]
+            : null;
+      if (!identity) return null;
+      out.push(JSON.stringify([...identity, q.kind, options]));
+    }
+    return out.sort();
+  };
+  const before = keys(asked);
+  const now = keys(parts.filter((part) => get(part, "type") === "question"));
+  return (
+    before !== null &&
+    now !== null &&
+    before.length > 0 &&
+    JSON.stringify(before) === JSON.stringify(now)
+  );
 }
 
 /** `consume`'s bound: drop the read copy, then the journal, before failing. */

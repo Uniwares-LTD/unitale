@@ -20,6 +20,7 @@ import {
 import { createConsumptionIndexes } from "../../src/lib/server/commerce/orders";
 import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
 import { bookletContext } from "../../src/lib/server/booklets/context";
+import { exchangeCallDb } from "../../src/lib/server/booklets/session-db";
 import { registerBookletWorkV2 } from "../../src/lib/server/booklets/work-v2";
 import { bookletWorkUsageV2 } from "../../src/lib/server/booklets/usage-v2";
 import {
@@ -1468,6 +1469,59 @@ test("booklet repositories preserve embedded identities and transactional bounda
                     },
                   },
                 );
+                if (kind === "style-sample") {
+                  // #64: inside an exchange the app computes a Prepare itself; a request its
+                  // check refuses is refused at dispatch, the row stays registered, and no
+                  // call origin is written.
+                  const refused = {
+                    ...row,
+                    _id: fingerprint([callId, "app-prepare-refused"]),
+                    callId: callId + "-app-prepare-refused",
+                    actionKey: fingerprint([callId, "app-prepare-refused"]),
+                    operation: "prepare",
+                    category: "nonPaid",
+                    status: "registered",
+                    correctionRootId: fingerprint([
+                      p._id,
+                      "image-executor",
+                      "prepare",
+                      [targetId],
+                      revised.revisionChargeId,
+                    ]),
+                  };
+                  await f.db
+                    .collection("bookletWork")
+                    .insertOne(refused as never);
+                  try {
+                    await assert.rejects(
+                      bookletRepositoryV2(
+                        exchangeCallDb(f.db),
+                        actor,
+                        undefined,
+                        { atomicMutations: true },
+                      ).dispatchWork(p._id, {
+                        ...m(),
+                        callId: refused.callId,
+                        requestHash: refused.requestHash,
+                      }),
+                      /Correct the picture preparation/,
+                    );
+                    assert.equal(
+                      (await repo.getWork(p._id, refused.callId)).status,
+                      "registered",
+                    );
+                    assert.equal(
+                      await f.db
+                        .collection("bookletCallOrigins")
+                        .countDocuments({ callId: refused.callId }),
+                      0,
+                    );
+                  } finally {
+                    await f.db
+                      .collection("bookletWork")
+                      .deleteOne({ _id: refused._id as never });
+                  }
+                }
                 const blocker = {
                   ...row,
                   _id: fingerprint([callId, "prior"]),

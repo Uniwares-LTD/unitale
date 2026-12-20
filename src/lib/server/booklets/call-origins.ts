@@ -21,6 +21,8 @@ export const callOriginSchema = z.strictObject({
   source: z.enum(["real", "fake"]),
   reason: z.enum([
     "native-prepare",
+    // #64: the app computed the picture preparation itself, inside the exchange.
+    "app-prepare",
     "mode",
     "placeholder-review",
     "unverified-picture",
@@ -43,6 +45,10 @@ const originId = (call: CallIdentity) =>
 /** Evidence that the app made this result itself. Never a native trace. */
 export const simulatedEvidenceId = (call: CallIdentity) =>
   "simulated:" + originId(call);
+
+/** Evidence of a picture preparation the app computed (reason "app-prepare"). */
+export const appPrepareEvidenceId = (call: CallIdentity) =>
+  "app-prepare:" + originId(call);
 
 export async function createCallOriginIndexes(db: Db) {
   await origins(db).createIndex({ ownerId: 1, productionId: 1, callId: 1 });
@@ -125,13 +131,15 @@ export async function recordCallOrigin(
   // Fixed Manager nodes send 1. Older Managers would still call the provider.
   protocol: 1 | undefined,
   session: ClientSession,
+  // The app computes this call's Prepare itself, inside an exchange (#64).
+  appPrepare = false,
 ) {
   const prepare =
     work.service === "image-executor" && work.operation === "prepare";
   let source: CallOrigin["source"] = "real";
   let reason: CallOrigin["reason"] = "mode";
   const modes = prepare ? null : requireAiModes(current);
-  if (!modes) reason = "native-prepare";
+  if (!modes) reason = appPrepare ? "app-prepare" : "native-prepare";
   else if (work.service === "image-executor") source = modes.image;
   else source = modes.text;
   const request = z
@@ -210,6 +218,17 @@ export async function hasTrustedResult(
       work.resultPayload !== undefined &&
       work.evidenceIds.length === 1 &&
       work.evidenceIds[0] === simulatedEvidenceId(work)
+    );
+  // The one exception to "observed native execution": the app-computed picture preparation.
+  if (origin?.reason === "app-prepare")
+    return (
+      origin.source === "real" &&
+      work.service === "image-executor" &&
+      work.operation === "prepare" &&
+      !work.resultObservation &&
+      work.resultPayload !== undefined &&
+      work.evidenceIds.length === 1 &&
+      work.evidenceIds[0] === appPrepareEvidenceId(work)
     );
   return !!work.resultObservation;
 }

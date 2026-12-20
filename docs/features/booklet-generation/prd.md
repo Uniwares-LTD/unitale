@@ -105,9 +105,12 @@ separate records/concepts. No fixed review mode or personas. Prove generated
 parent/child, bounded loops and Human Input against the deployed Dify version;
 offline fixtures alone do not prove live compatibility.
 
-Common human-review checkpoints remain optional Manager policy. Prefer fewer
-interruptions, combine related questions and ask only when context or the user's
-requested control warrants it. Financial consent remains an app responsibility.
+Human-review checkpoints remain Manager policy. Since 2026-12-19 (owner decision) the
+Manager's prompt asks three by default, each before the work that builds on it: the
+story before any picture, the style before the characters, and the characters before
+the pages. The story and character checkpoints offer "finish the book without more
+questions", which skips the rest; a creator who asks for no questions gets none.
+Otherwise prefer fewer interruptions and combine related questions. Financial consent remains an app responsibility.
 Use the published reference models initially, with model-independent service
 contracts and replaceable versioned model/workflow bindings.
 
@@ -124,6 +127,13 @@ Extra paid revisions obey the same locks. Shared-style changes quote all affecte
 samples. Consume once per request, never per retry. Clarifications and automatic
 repairs do not consume customer revisions. Page edits preserve locked sources.
 Lock transactionally before downstream authorization; failure/unknown does not unlock.
+
+A change the creator types at an open question (a checkpoint, or "request changes" on an
+approval) is a revision of what that question shows, under these same gates (owner
+decision 2026-12-19). The book page prices it first: the package's included change, or
+credits. Only the creator's confirmation sends the reply; the waiting Run then ends and
+the revision starts, with the reply as the question's answer. A question that shows
+nothing revisable, or whose stage is locked, takes typed text as an ordinary answer.
 
 ### R07 — MCP security and operations
 
@@ -170,14 +180,23 @@ generated image and its exact request, reviewed together after generation), so t
 call does not wait for a request review. Where the R10 text above or below differs from
 those decisions, the decisions apply.
 
-Amended for #64 on 2026-12-17 (one-package plan, implemented on the branch, unreleased): the
+Amended for #64 on 2026-12-17 (one-package plan, merged and released to staging by 2026-12-20): the
 Manager package still owns which versions are final and reviewed (D14). The app now fills,
 from stored records and before its checks, a review's mode, sources, target hash, originals
 and positions, and an acceptance or completion from its single candidate review; a
 completion is refused when the reviewed manifest is no longer current. It refuses with the
 action or stored value that resolves the refusal. This changes who writes the fields, not who
 decides to review. The release order is in the
-[staging runbook](../../staging-first-deployment.md#release-the-one-package-booklet-update-p7-planned).
+[staging runbook](../../staging-first-deployment.md#release-the-one-package-booklet-update-p7).
+
+Amended for #64 on 2026-12-20, to match the implementation
+([D14](response-times.md#decisions-accepted) as amended): "Neither Unitale nor Image
+Executor independently requires a quality pass for progression" holds for generation and
+downstream use, which the Manager orders freely. It does not hold for the two records
+that claim a review happened. Unitale refuses an acceptance without a complete passing
+review of that exact revision, and a completion without a whole-book review that covers
+the current manifest. What is reviewed, and what follows a failed review, stays Manager
+policy.
 
 Review criteria include missing/wrong/unreadable lettering, missing required story
 content, material character/location inconsistency and unusable layout. Manager

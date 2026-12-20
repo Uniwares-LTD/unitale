@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { bookStages, pauseMessages, stepLines } from "./page-progress";
+import {
+  bookStages,
+  doneLines,
+  pauseMessages,
+  stepLines,
+  storyboardGroups,
+} from "./page-progress";
 import { bookletIdSchema, briefSchema } from "./contracts";
 import { bookletReplySchema, bookletTurnSchema } from "./turn-contract";
 
@@ -60,6 +66,11 @@ export const bookletProductionCommandSchema = z.discriminatedUnion("action", [
     ...revisionScope,
     quoteHash: hash,
     acceptedCredits: count,
+    // R06 at a question: the creator's typed change is their reply to the open question.
+    // The waiting Run ends on it, then the revision starts at the accepted price.
+    question: z
+      .strictObject({ key, requestId: z.uuid(), reply: bookletReplySchema })
+      .optional(),
   }),
   z.strictObject({ action: z.literal("retry"), key, callId: id }),
   z.strictObject({
@@ -360,6 +371,8 @@ export const bookletConversationSchema = z.object({
       line: z.enum(stepLines).nullable(),
       index: z.number().int().positive().nullable(),
       total: z.number().int().positive().nullable(),
+      // A picture's group, so the storyboard strip knows which pictures it belongs to (K6).
+      group: z.enum(storyboardGroups).nullish(),
     })
     .nullable()
     .default(null),
@@ -368,6 +381,38 @@ export const bookletConversationSchema = z.object({
   // The Manager's own words when it paused on purpose: model text, shown as data.
   // The server caps it at the same length (pauseReasonMax in page-state.ts).
   pauseReason: z.string().max(500).nullable().default(null),
+  // The Run only ran out of steps and the server has not yet continued or refused it: the
+  // page shows the book carrying on, not a pause (#64, K8).
+  autoContinue: z.boolean().default(false),
+  // The finished artifacts the creator would recognise, one chat line each.
+  finished: z
+    .array(
+      z.object({
+        line: z.enum(doneLines),
+        label: z.string().max(160).nullable(),
+        index: z.number().int().positive().nullable(),
+      }),
+    )
+    .default([]),
+  // The book's pictures by group, for the waiting panel's storyboard strip (#64, K6): whether
+  // each is finished and its stored picture. Empty unless the pictures are being made.
+  pictures: z
+    .array(
+      z.object({
+        group: z.enum(storyboardGroups),
+        tiles: z
+          .array(
+            z.object({
+              done: z.boolean(),
+              assetId: z.string().nullable(),
+              // The owning production when the picture is inherited from the earlier version.
+              source: z.string().nullable().default(null),
+            }),
+          )
+          .max(100),
+      }),
+    )
+    .default([]),
   // The book's picture size, so a picture's place is kept before it loads (row 8).
   canvas: z
     .object({ width: positive, height: positive })
@@ -403,6 +448,15 @@ export const bookletConversationSchema = z.object({
         .min(1),
     })
     .nullable(),
+  // R06 at a question: the scope a change typed at the open turn would revise. Null when
+  // the turn shows nothing revisable, so typed text is an ordinary answer.
+  change: z
+    .object({
+      category,
+      subjects: z.array(z.object({ id, label: z.string() })).max(100),
+    })
+    .nullable()
+    .default(null),
   turns: z.array(
     z.object({
       requestId: z.uuid(),

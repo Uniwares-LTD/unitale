@@ -54,7 +54,8 @@ class SetupTests(unittest.TestCase):
             root = Path(tmp)
             (root / 'project.config.json').write_text(json.dumps({'slug': 'child'}))
             config = {'runtime': {'MONGODB_DATABASE': 'child_staging', 'FIREBASE_PROJECT_ID': 'shared-staging',
-                                 'APP_ORIGIN': 'https://child.example', 'PAYMENTS_MODE': 'disabled', 'ASSET_STORE': 'mongo'},
+                                 'APP_ORIGIN': 'https://child.example', 'PAYMENTS_MODE': 'disabled', 'ASSET_STORE': 's3',
+                                 'ASSET_S3_ENDPOINT': 'https://objects.example', 'ASSET_S3_REGION': 'auto', 'ASSET_S3_BUCKET': 'child-assets'},
                       'atlas': {'mongoUser': 'child_staging'}, 'google': {'projectId': 'shared-staging'}}
             (root / 'child-staging-database.json').write_text(json.dumps({'database': 'unibase_staging', 'username': 'unibase_staging', 'password': 'synthetic'}))
             (root / 'child-staging-web.json').write_text(json.dumps({'projectId': 'shared-staging', 'appId': 'parent-app', 'apiKey': 'public', 'authDomain': 'unibase.example'}))
@@ -62,6 +63,14 @@ class SetupTests(unittest.TestCase):
                 _, _, missing, invalid = setup.inspect(root, 'child', revision, root)
             self.assertCountEqual(invalid, ['child-staging-database.json', 'child-staging-web.json'])
             self.assertIn('firebase-staging-service-account.json', missing)
+            # The object-store credentials are two protected files, named when absent, never guessed.
+            self.assertIn('child/staging/staging-asset-s3-access-key-id.txt', missing)
+            self.assertIn('child/staging/staging-asset-s3-secret-access-key.txt', missing)
+            for change, expected in (({'ASSET_STORE': 'mongo'}, 'ASSET_STORE=s3'), ({'ASSET_S3_BUCKET': None}, 'ASSET_S3_BUCKET')):
+                bad = {**config, 'runtime': {**config['runtime'], **change}}
+                with patch.object(setup, 'load', return_value=bad), patch.object(setup.subprocess, 'check_output', return_value=revision):
+                    with self.assertRaisesRegex(ValueError, expected):
+                        setup.inspect(root, 'child', revision, root)
 
     def test_identity_and_local_settings_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

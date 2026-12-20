@@ -1495,6 +1495,413 @@ test("booklet lifecycle and original media use real transaction paths", async (t
       },
     );
     await t.test(
+      "width variants are made once on request, owner-checked, and fall back to the original",
+      async () => {
+        const f = await fixture();
+        await f.generate();
+        const original = await sharp({
+          create: {
+            width: 1300,
+            height: 900,
+            channels: 3,
+            background: "#336699",
+            noise: { type: "gaussian", mean: 128, sigma: 40 },
+          },
+        })
+          .png()
+          .toBuffer();
+        const objects = new Map<string, Buffer>();
+        const log: string[] = [];
+        const store: PrivateObjectStore = {
+          id: "variant-fixture",
+          key: (id) => id,
+          async put(key, bytes) {
+            log.push("put");
+            objects.set(key, Buffer.from(bytes));
+            return { storeId: "variant-fixture", key };
+          },
+          async get(ref, expected) {
+            const value = Buffer.from(objects.get(ref.key)!);
+            if (sha(value) !== expected.digest) throw new Error("damaged");
+            return value;
+          },
+          async head(ref) {
+            const bytes = objects.get(ref.key);
+            return bytes ? { bytes: bytes.length, digest: sha(bytes) } : null;
+          },
+          async remove(ref) {
+            objects.delete(ref.key);
+          },
+        };
+        const media = bookletMedia(f.db, actor, { store });
+        const asset = await media.retainOriginal(
+          "production",
+          {
+            operationId: "image-op",
+            outputKey: "original",
+            mime: "image/png",
+            sha256: sha(original),
+          },
+          original,
+        );
+        const rows = f.db.collection("bookletAssets");
+        assert.equal(
+          (await rows.findOne({ _id: asset.id as never }))?.variants,
+          undefined,
+          "retaining makes no variant",
+        );
+        const baseline = objects.size;
+        log.length = 0;
+        const first = await media.readVariant("production", asset.id, "w480");
+        assert.equal(first.variant?.mime, "image/webp");
+        assert.equal((await sharp(first.variant!.bytes).metadata()).width, 480);
+        assert.ok(first.variant!.bytes.length < original.length);
+        assert.equal(log.length, 1);
+        assert.equal(objects.size, baseline + 1);
+        const recorded = (await rows.findOne({ _id: asset.id as never }))
+          ?.variants.w480;
+        assert.equal(recorded.digest, sha(first.variant!.bytes));
+        assert.equal(recorded.base64, undefined);
+        const second = await media.readVariant("production", asset.id, "w480");
+        assert.deepEqual(second.variant?.bytes, first.variant!.bytes);
+        assert.equal(log.length, 1, "the second read stores nothing");
+        // A size that is not smaller is recorded as null and never retried.
+        const none = await sharp({
+          create: { width: 1, height: 1, channels: 3, background: "#fff" },
+        })
+          .webp({ quality: 70, effort: 4 })
+          .toBuffer();
+        const g = await fixture();
+        await g.generate();
+        const smallMedia = bookletMedia(g.db, actor, { store });
+        const small = await smallMedia.retainOriginal(
+          "production",
+          {
+            operationId: "image-op",
+            outputKey: "small",
+            mime: "image/webp",
+            sha256: sha(none),
+          },
+          none,
+        );
+        log.length = 0;
+        assert.deepEqual(
+          await smallMedia.readVariant("production", small.id, "w160"),
+          { variant: null, transient: false },
+        );
+        assert.deepEqual(
+          (
+            await g.db
+              .collection("bookletAssets")
+              .findOne({ _id: small.id as never })
+          )?.variants.w160,
+          null,
+        );
+        assert.deepEqual(
+          await smallMedia.readVariant("production", small.id, "w160"),
+          { variant: null, transient: false },
+        );
+        assert.equal(log.length, 0);
+        // Another owner is refused, whatever is stored.
+        await assert.rejects(
+          bookletMedia(
+            f.db,
+            { uid: "foreign", authTime: 1 },
+            { store },
+          ).readVariant("production", asset.id, "w480"),
+        );
+        // A damaged variant is rebuilt and recorded again.
+        objects.set(recorded.object.key, Buffer.from("damaged"));
+        const rebuilt = await media.readVariant("production", asset.id, "w480");
+        assert.equal(sha(rebuilt.variant!.bytes), recorded.digest);
+        assert.equal(sha(objects.get(recorded.object.key)!), recorded.digest);
+        // Without the object store, or another one, the original is served (null).
+        assert.deepEqual(
+          await bookletMedia(f.db, actor, { store: null }).readVariant(
+            "production",
+            asset.id,
+            "w160",
+          ),
+          { variant: null, transient: false },
+        );
+        // A picture removed while its variant was made leaves no object.
+        const before = objects.size;
+        const racing: PrivateObjectStore = {
+          ...store,
+          async put(key, bytes, mime, digest) {
+            const result = await store.put(key, bytes, mime, digest);
+            await rows.deleteMany({});
+            return result;
+          },
+        };
+        await assert.rejects(
+          bookletMedia(f.db, actor, { store: racing }).readVariant(
+            "production",
+            asset.id,
+            "w1080",
+          ),
+        );
+        assert.equal(objects.size, before);
+      },
+    );
+    await t.test(
+      "a failed build is bounded, stale copies are removed, removal mid-read gives no bytes, inherited pictures need their attachment",
+      async () => {
+        const f = await fixture();
+        await f.generate();
+        const original = await sharp({
+          create: {
+            width: 1300,
+            height: 900,
+            channels: 3,
+            background: "#336699",
+            noise: { type: "gaussian", mean: 128, sigma: 40 },
+          },
+        })
+          .png()
+          .toBuffer();
+        const objects = new Map<string, Buffer>();
+        const state = { failPuts: false, afterGet: null as null | string };
+        let calls = 0;
+        const store: PrivateObjectStore = {
+          id: "variant-fixture",
+          key: (id) => id,
+          async put(key, bytes) {
+            calls++;
+            if (state.failPuts && key !== "original-key")
+              throw new Error("down");
+            objects.set(key, Buffer.from(bytes));
+            return { storeId: "variant-fixture", key };
+          },
+          async get(ref, expected) {
+            calls++;
+            const value = Buffer.from(objects.get(ref.key)!);
+            if (sha(value) !== expected.digest) throw new Error("damaged");
+            if (state.afterGet === ref.key)
+              await f.db.collection("bookletAssets").deleteMany({});
+            return value;
+          },
+          async head(ref) {
+            calls++;
+            const bytes = objects.get(ref.key);
+            return bytes ? { bytes: bytes.length, digest: sha(bytes) } : null;
+          },
+          async remove(ref) {
+            objects.delete(ref.key);
+          },
+        };
+        const media = bookletMedia(f.db, actor, { store });
+        const asset = await media.retainOriginal(
+          "production",
+          {
+            operationId: "image-op",
+            outputKey: "original",
+            mime: "image/png",
+            sha256: sha(original),
+          },
+          original,
+        );
+        const rows = f.db.collection("bookletAssets");
+        const variants = async () =>
+          (await rows.findOne({ _id: asset.id as never }))?.variants;
+        // A failing write is recorded, answers the original as not final, and is not
+        // tried again until the retry time has passed.
+        state.failPuts = true;
+        assert.deepEqual(
+          await media.readVariant("production", asset.id, "w160"),
+          {
+            variant: null,
+            transient: true,
+          },
+        );
+        const failedAt = (await variants()).w160.failedAt as Date;
+        assert.ok(failedAt instanceof Date);
+        calls = 0;
+        state.failPuts = false;
+        assert.equal(
+          (await media.readVariant("production", asset.id, "w160")).transient,
+          true,
+        );
+        assert.equal(calls, 0, "no storage call while the failure is fresh");
+        await rows.updateOne(
+          { _id: asset.id as never },
+          {
+            $set: {
+              "variants.w160.failedAt": new Date(Date.now() - 6 * 60_000),
+            },
+          },
+        );
+        const retried = await media.readVariant("production", asset.id, "w160");
+        assert.equal(retried.variant?.mime, "image/webp");
+        assert.ok((await variants()).w160.object);
+        // A rebuild that lands under another key removes the stale object.
+        const stale = (await variants()).w160.object;
+        objects.set("stale-key", Buffer.from("old"));
+        await rows.updateOne(
+          { _id: asset.id as never },
+          { $set: { "variants.w160.object.key": "stale-key" } },
+        );
+        const rebuilt = await media.readVariant("production", asset.id, "w160");
+        assert.equal(rebuilt.variant?.mime, "image/webp");
+        assert.equal(objects.has("stale-key"), false);
+        assert.equal((await variants()).w160.object.key, stale.key);
+        // The picture removed between the store read and the answer: an error, no bytes.
+        state.afterGet = stale.key;
+        await assert.rejects(media.readVariant("production", asset.id, "w160"));
+        state.afterGet = null;
+        assert.equal(await rows.countDocuments(), 0);
+      },
+    );
+    await t.test(
+      "an inherited picture is served through its attachment and refused without it",
+      async () => {
+        const f = await fixture();
+        await f.generate();
+        const original = await sharp({
+          create: {
+            width: 1300,
+            height: 900,
+            channels: 3,
+            background: "#336699",
+            noise: { type: "gaussian", mean: 128, sigma: 40 },
+          },
+        })
+          .png()
+          .toBuffer();
+        const objects = new Map<string, Buffer>();
+        const store: PrivateObjectStore = {
+          id: "variant-fixture",
+          key: (id) => id,
+          async put(key, bytes) {
+            objects.set(key, Buffer.from(bytes));
+            return { storeId: "variant-fixture", key };
+          },
+          async get(ref) {
+            return Buffer.from(objects.get(ref.key)!);
+          },
+          async head(ref) {
+            const bytes = objects.get(ref.key);
+            return bytes ? { bytes: bytes.length, digest: sha(bytes) } : null;
+          },
+          async remove(ref) {
+            objects.delete(ref.key);
+          },
+        };
+        const media = bookletMedia(f.db, actor, { store });
+        const asset = await media.retainOriginal(
+          "production",
+          {
+            operationId: "image-op",
+            outputKey: "original",
+            mime: "image/png",
+            sha256: sha(original),
+          },
+          original,
+        );
+        const production = await f.db
+          .collection("bookletProductions")
+          .findOne({ _id: "production" as never });
+        await f.db.collection("bookletProductions").insertOne({
+          ...production,
+          _id: "reusing",
+          orderId: "order-reuse",
+        } as never);
+        await assert.rejects(
+          media.readVariant("reusing", asset.id, "w160"),
+          "without an attachment",
+        );
+        await f.db.collection("bookletRevisions").insertOne({
+          _id: "reused-revision",
+          productionId: "reusing",
+          ownerId: actor.uid,
+          assets: [{ assetId: asset.id, sha256: sha(original) }],
+        } as never);
+        await f.db
+          .collection("bookletAssets")
+          .updateOne(
+            { _id: asset.id as never },
+            { $set: { attachments: ["reused-revision"] } },
+          );
+        const served = await media.readVariant("reusing", asset.id, "w160");
+        assert.equal(served.variant?.mime, "image/webp");
+        assert.equal(
+          (await sharp(served.variant!.bytes).metadata()).width,
+          160,
+        );
+      },
+    );
+    await t.test(
+      "a retain that overlaps the sweeper's claim or removal answers Retry later and starts again",
+      async () => {
+        const f = await fixture();
+        await f.generate();
+        const objects = new Map<string, Buffer>();
+        let overlap: "fence" | "gone" | null = "fence";
+        const store: PrivateObjectStore = {
+          id: "fake-private",
+          key: (id) => id,
+          async put(key, bytes) {
+            objects.set(key, Buffer.from(bytes));
+            // What the sweeper does between this put and the ready update.
+            if (overlap === "fence")
+              await f.db
+                .collection("bookletAssets")
+                .updateMany({}, { $inc: { fence: 1 } });
+            if (overlap === "gone")
+              await f.db.collection("bookletAssets").deleteMany({});
+            overlap = overlap === "fence" ? "gone" : null;
+            return { storeId: "fake-private", key };
+          },
+          async get(ref) {
+            return objects.get(ref.key)!;
+          },
+          async head(ref) {
+            const bytes = objects.get(ref.key);
+            return bytes ? { bytes: bytes.length, digest: sha(bytes) } : null;
+          },
+          async remove(ref) {
+            objects.delete(ref.key);
+          },
+        };
+        const media = bookletMedia(f.db, actor, { store });
+        const input = {
+          operationId: "image-op",
+          outputKey: "original",
+          sha256: sha(f.imageBytes),
+          mime: "image/png",
+        };
+        const states = () =>
+          f.db
+            .collection("bookletAssets")
+            .find()
+            .toArray()
+            .then((rows) => rows.map((row) => row.state));
+        // The fence moved: the row stays staging, never ready without its object.
+        await assert.rejects(
+          media.retainOriginal("production", input, f.imageBytes),
+          /Retry later/,
+        );
+        assert.deepEqual(await states(), ["staging"]);
+        // The retry reads the moved fence and the row is removed meanwhile.
+        await assert.rejects(
+          media.retainOriginal("production", input, f.imageBytes),
+          /Retry later/,
+        );
+        assert.deepEqual(await states(), []);
+        // Starting again succeeds.
+        const asset = await media.retainOriginal(
+          "production",
+          input,
+          f.imageBytes,
+        );
+        assert.deepEqual(await states(), ["ready"]);
+        assert.deepEqual(
+          (await media.read("production", asset.id)).bytes,
+          f.imageBytes,
+        );
+      },
+    );
+    await t.test(
       "uncertain object writes resume the same original without another generation",
       async () => {
         const f = await fixture();

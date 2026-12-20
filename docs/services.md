@@ -19,8 +19,8 @@ New accounts default to 20 MiB per file, 100 files and 100 MiB total; saved limi
 are preserved. The existing image/document/audio/video allowlist applies. Images
 are normalized; other files download as attachments with safe filenames and
 nosniff. Files use the configured private store (S3, or the local file store with
-`ASSET_STORE=fs`) with digest and version checks; GridFS is the legacy fallback while
-`ASSET_STORE=mongo` ([ADR 0001](decisions/0001-binary-data-in-object-storage.md)). Provider-only legacy uploads are not listed as downloadable files.
+`ASSET_STORE=fs`) with digest and version checks; GridFS is the local-only fallback while
+`ASSET_STORE=mongo` (also the unset default), which is refused outside local work ([ADR 0001](decisions/0001-binary-data-in-object-storage.md)). Provider-only legacy uploads are not listed as downloadable files.
 
 Quota is reserved transactionally before finalization. The account/upload retry
 key deduplicates retries and rejects changed content. Maintenance reclaims stages
@@ -52,7 +52,7 @@ request path because they are normalized as a whole.
   whole-file SHA-256 and marks the file ready.
 - `DELETE /api/files/[id]` also abandons an unfinished resumable upload.
 
-Parts are stored separately (GridFS files or private S3 objects) at locations
+Parts are stored separately (private S3 objects, or local files or GridFS in local work) at locations
 derived from the file and part number, so deletion also removes bytes from writes
 that never recorded their part. Unfinished resumable uploads are reclaimed after
 24 hours without a stored part. Downloads stream verified parts one at a time; a
@@ -116,6 +116,13 @@ to set the production's `stopRequested` flag (D23, #64 R3), which the booklet ex
 reads instead of checking the account on every call. An MCP tool that reads such a flag
 declares `stopFlag: true`; the MCP handler then skips its per-call account access read,
 while the Run capability, the job and the account check still apply.
+
+An adapter may also register `settling(db, job, result, session)`, called inside a Run's
+settlement transaction with its provider result, and `settled(db, job)`, called once per
+worker attempt after its writes committed. Booklets use them to mark a Run that ended at its
+step budget (`autoContinue: due` on the job) and to continue it as the creator's own
+Continue under the Run's actor (#64, K8; [stopped steps](runs.md#stopped-steps)). Neither
+charges credits or starts work the creator's Continue could not start.
 
 An optional adapter `prepare` hook may stage private, idempotent data before the
 publish transaction. It must not publish references, charge credits or bypass the

@@ -265,6 +265,20 @@ cycle's console requests share a 10 s budget; the first stop of a cycle always
 finishes, and the stops left wait for the next minute, which starts where this one
 stopped, so one slow stop cannot hold the others back.
 
+A Run that ends with the exchange's `stop_requested` pause shows a message by the production's
+`stopRequested.reason`, which stays until Continue, a revision or a page edit clears it (K1,
+#64). `account` says the account cannot carry the book on and to press Continue once it
+is active again, or contact us (nothing clears the flag on a restore, so Continue stays; it
+is refused while the account is suspended). `change` says the creator's change is saved
+and to press Continue if it has not started; a change whose revision is refused after the
+Run ended (price changed, entitlement or account refusal, not a start still pending)
+removes its flag. `run` says the work was cancelled, with Continue, which starts a new
+Run. A later cancellation never replaces an `account` reason. A `usage_gate` pause with
+`ai_modes_unavailable` (the Administration AI mode setting) says to press Continue again
+later or contact us. The Manager's own usage gate (the facts step) now carries its usage
+reason as data (`usageReason`), so a book at its limit shows the book-limit message. A stop
+with no flag left shows the general pause.
+
 `responsiveness.report` and the daily record count the stops (see the
 [Diagnostics API](diagnostics-api.md#capabilities)). Read them with this table:
 
@@ -280,7 +294,46 @@ stopped, so one slow stop cannot hold the others back.
 A guard stop that the Manager's own request caused (`app_refused`, `loop_guard`) shows the
 creator a plain message of what kind of stop it was; the same refusal across Runs shows that
 the step keeps stopping (#64 P3). A finished picture the store refuses (frames, size or
-format) pauses with `retention_failed` and the stored cause. The refusal notes the Manager
+format), or whose download link expired before it was stored, pauses with
+`retention_failed` and the stored cause.
+
+A picture that was drawn but never stored is handled at the start of the next Run (#64,
+2026-12-19). The Run's first exchange stores it when its file can still be fetched, and
+otherwise marks its work row failed with the lost-picture `failureReason`, with
+`resultAvailable` false. Such a row always counts as a failure the creator may continue
+from. Continue grants one more attempt to a failed step that was not stopped at its
+limit, once its allowance is used, so the picture allowance of 0 above does not block
+this redraw. When the Manager then sends the same preparation again for that picture
+(same intent, feedback and correction findings), the exchange draws it again itself as a
+retry of the lost call. A preparation with a different intent, feedback or correction
+findings is new work; changed sources alone do not stop the redraw. A retry does not
+spend its correction's allowance a second time. The redraw is one more picture call
+against the booklet's picture-call limit; the creator pays nothing more.
+
+A Run that ends at its own step budget (`step_budget`) is not a failure. The server
+continues it without a press, with the page open or closed (owner decisions 2026-12-19
+and 2026-12-20: paid work is not wasted). When 4 Runs in a row have each ended at the step
+budget, nothing continues it and the creator presses Continue. The Run's settlement writes
+`autoContinue: due` on the job in its own transaction; the worker then runs the creator's
+own Continue under the Run's actor once the attempt's writes have committed, and its
+maintenance cycle (every 20 s, 10 Runs, after a 15 s grace) continues a `due` Run the
+settling worker did not (a restart, an error). A start that cannot begin yet (the account's
+concurrency cap, Runs disabled, an error) is tried again with the same key, which resumes a
+flow that already committed, for 2 minutes or 5 tries; then the Run is declined and the
+page shows Continue. The worker's own attempt-end continue waits at most 20 s. One
+key derived from the stopped Run makes concurrent workers and the cycle start
+one Run. The continue is the same operation as the creator's, minus the failed step's retry
+grant, which stays the creator's press, so it never charges and never needs consent. It
+declines, and the page then shows the pause, when the account cannot act, the book is not
+unfinished or its entitlement ended, a stop (account, Run or typed change) is flagged (also
+when it is set during the continue: the continue transaction checks again), the Run
+produced no progress (no finished specialist step or acceptance in it: `no-progress`), the
+Run is not the newest, a start is unfinished, a question is open or expired, or 4 in a row
+ended there. The job's `autoContinue` mark ends `started` or `declined` with a reason. The
+page only shows the book carrying on while the mark is `due` (up to 2 minutes); it never
+presses Continue itself. Each continue writes a `booklet-auto-continued` record and each
+refusal a `booklet-auto-continue-refused` record with its reason counted, identifiers and
+counts only. The refusal notes the Manager
 reads are never shown. `scripts/dify/refusal-scan.mjs` and `scripts/staging/journey.mjs`
 report refusals by class and the exchange timings for a measured journey.
 

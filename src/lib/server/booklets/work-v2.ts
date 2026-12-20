@@ -15,6 +15,8 @@ import {
   type RevisionV2,
 } from "./documents-v2";
 import { AppError } from "../../auth-policy";
+import { hasTrustedResult } from "./call-origins";
+import { readOriginals as readOwnedOriginals } from "./session-db";
 import { bookletConflict } from "./context";
 import { id, mutationSchema, type Mutation } from "./documents";
 import { requireCorrectionFindingV2 } from "./guards";
@@ -133,6 +135,15 @@ function containsPrivate(value: unknown): boolean {
   );
 }
 
+/** A ready original as the registration reads it. */
+type Original = {
+  _id: string;
+  bytes: number;
+  sha256: string;
+  productionId: string;
+  attachments?: string[];
+};
+
 /** Validate the actual child payload; caller supplies authenticated actor, Run and
  * mutation fence. This registers an intent only, never dispatch authority. */
 export async function registerBookletWorkV2(
@@ -154,34 +165,43 @@ export async function registerBookletWorkV2(
     atomicMutations: true,
   });
   const p = await repo.getProduction(productionId);
+  // The ready originals the request cites, read once for all of them (K10: a page cites up
+  // to four references): the byte counts are filled from them and the identities checked.
+  const originals = new Map<string, Original | null>();
+  const readOriginals = async (assetIds: string[]) => {
+    const missing = [...new Set(assetIds)].filter((v) => !originals.has(v));
+    if (missing.length)
+      for (const [assetId, row] of await readOwnedOriginals(
+        db,
+        actor.uid,
+        missing,
+      ))
+        originals.set(assetId, row as Original | null);
+    return originals;
+  };
   const value = registration.parse(
     derivePrepareInputs(
-      await completeSources(
-        await completeRequest(raw, p, (assetId, sha256) =>
-          db
-            .collection<{ _id: string; bytes?: number }>("bookletAssets")
-            .findOne(
-              {
-                _id: assetId,
-                ownerId: actor.uid,
-                state: "ready",
-                originalAssetId: null,
-                sha256,
-              } as never,
-              { projection: { bytes: 1 } },
-            ),
+      withoutDroppedContext(
+        await completeSources(
+          await completeRequest(raw, p, async (refs) => {
+            const read = await readOriginals(refs.map((ref) => ref.assetId));
+            return refs.map((ref) => {
+              const row = read.get(ref.assetId);
+              return row && row.sha256 === ref.sha256 ? row : null;
+            });
+          }),
+          (revisionId) => repo.getRevision(productionId, revisionId),
+          async (artifactId, contentHash) =>
+            (
+              await db
+                .collection<RevisionV2>("bookletRevisions")
+                .find(
+                  { ownerId: actor.uid, productionId, artifactId, contentHash },
+                  { projection: { _id: 1 }, limit: 2 },
+                )
+                .toArray()
+            ).map((row) => row._id),
         ),
-        (revisionId) => repo.getRevision(productionId, revisionId),
-        async (artifactId, contentHash) =>
-          (
-            await db
-              .collection<RevisionV2>("bookletRevisions")
-              .find(
-                { ownerId: actor.uid, productionId, artifactId, contentHash },
-                { projection: { _id: 1 }, limit: 2 },
-              )
-              .toArray()
-          ).map((row) => row._id),
       ),
     ),
   );
@@ -221,7 +241,9 @@ export async function registerBookletWorkV2(
   const responsibilities = supported[request.operation];
   if (prepare) {
     if (request.items.length !== 1 || value.targets.length !== 1)
-      throw bookletConflict("Prepare requires one image target.");
+      throw bookletConflict(
+        "Prepare requires one image target: send one Prepare per picture, each as the last action of its own decision.",
+      );
     const data = request.items[0].input;
     // A bare parse loses the field path: stage 2a (2026-12-16) sent artifact IDs here and
     // the Manager only saw "expected object, received string".
@@ -320,7 +342,8 @@ export async function registerBookletWorkV2(
       .safeParse(preparation?.resultPayload);
     if (
       fingerprint(body) !== requestHash ||
-      !preparation?.resultObservation ||
+      !preparation ||
+      !(await hasTrustedResult(db, preparation)) ||
       !retained.success ||
       fingerprint(retained.data.items[0].prepared) !== fingerprint(prepared) ||
       fingerprint([...preparation.targetIds].sort()) !==
@@ -359,15 +382,11 @@ export async function registerBookletWorkV2(
   const reviewScopes = review
     ? request.items.map((item) => reviewInputV2Schema.parse(item.input))
     : [];
+  await readOriginals(request.references.map((ref) => ref.assetId));
   for (const ref of request.references) {
-    const original = await db.collection("bookletAssets").findOne({
-      _id: ref.assetId as never,
-      ownerId: actor.uid,
-      state: "ready",
-      originalAssetId: null,
-      sha256: ref.sha256,
-      bytes: ref.bytes,
-    });
+    const row = originals.get(ref.assetId);
+    const original =
+      row && row.sha256 === ref.sha256 && row.bytes === ref.bytes ? row : null;
     if (
       !original ||
       (original.productionId !== p._id &&
@@ -745,10 +764,9 @@ async function completeRequest(
   p: Awaited<
     ReturnType<ReturnType<typeof bookletRepositoryV2>["getProduction"]>
   >,
-  readAsset: (
-    assetId: string,
-    sha256: string,
-  ) => Promise<{ bytes?: number } | null>,
+  readAssets: (
+    refs: { assetId: string; sha256: string }[],
+  ) => Promise<({ bytes?: number } | null)[]>,
 ) {
   const record = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === "object" && !Array.isArray(value);
@@ -776,22 +794,27 @@ async function completeRequest(
       ...child.constraints,
     };
   }
-  if (!complete && Array.isArray(child.references))
-    child.references = await Promise.all(
-      child.references.map(async (ref: unknown) => {
-        if (
-          !record(ref) ||
-          ref.bytes !== undefined ||
-          typeof ref.assetId !== "string" ||
-          typeof ref.sha256 !== "string"
-        )
-          return ref;
-        const asset = await readAsset(ref.assetId, ref.sha256);
-        return typeof asset?.bytes === "number"
-          ? { ...ref, bytes: asset.bytes }
-          : ref;
-      }),
-    );
+  if (!complete && Array.isArray(child.references)) {
+    const unsized = (
+      ref: unknown,
+    ): ref is { assetId: string; sha256: string } =>
+      record(ref) &&
+      ref.bytes === undefined &&
+      typeof ref.assetId === "string" &&
+      typeof ref.sha256 === "string";
+    const wanted = child.references.filter(unsized);
+    const found = wanted.length ? await readAssets(wanted) : [];
+    child.references = child.references.map((ref: unknown) => {
+      const at = wanted.indexOf(ref as never);
+      const asset = at < 0 ? null : found[at];
+      return typeof asset?.bytes === "number"
+        ? { ...(ref as object), bytes: asset.bytes }
+        : ref;
+    });
+    // A picture's preparation is never trimmed here: the page fill adds the app's own
+    // references only while they fit the 8 MiB transfer, and a request whose references do
+    // not fit is refused by the schema, asking for fewer (K10 review F3).
+  }
   if (!complete) trimReviewContext(child);
   let targets = raw.targets;
   if (
@@ -824,6 +847,40 @@ async function completeRequest(
  * journey 3: four pages and their references passed it, and the Manager could not
  * repartition). Targets and paired references are never dropped.
  */
+/** The context pictures `trimReviewContext` left out of a request, by its item list. */
+const droppedContext = new WeakMap<object, string[]>();
+
+/**
+ * A reference revision whose picture was left out is no longer cited: the reviewer is
+ * told only about what it is shown (review of #226: a dropped picture stayed a source).
+ */
+export function withoutDroppedContext(raw: unknown) {
+  const record = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === "object" && !Array.isArray(value);
+  if (!record(raw) || !record(raw.childRequest)) return raw;
+  const child = raw.childRequest;
+  const dropped = Array.isArray(child.items)
+    ? droppedContext.get(child.items)
+    : undefined;
+  if (!dropped?.length || !Array.isArray(child.sources)) return raw;
+  return {
+    ...raw,
+    childRequest: {
+      ...child,
+      sources: child.sources.filter(
+        (source: unknown) =>
+          !(
+            record(source) &&
+            record(source.content) &&
+            source.content.kind === "reference" &&
+            record(source.content.asset) &&
+            dropped.includes(String(source.content.asset.assetId))
+          ),
+      ),
+    },
+  };
+}
+
 export function trimReviewContext(child: Record<string, unknown>) {
   const record = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === "object" && !Array.isArray(value);
@@ -866,6 +923,11 @@ export function trimReviewContext(child: Record<string, unknown>) {
     )
       break;
     refs.pop();
+    if (typeof last.assetId === "string")
+      droppedContext.set(child.items, [
+        ...(droppedContext.get(child.items) ?? []),
+        last.assetId,
+      ]);
   }
 }
 

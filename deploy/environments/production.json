@@ -12,7 +12,12 @@
     "DIFY_MODE": "disabled",
     "PAYMENTS_MODE": "disabled",
     "MCP_ENABLED": "false",
-    "ASSET_STORE": "mongo",
+    "ASSET_STORE": "s3",
+    "ASSET_S3_ENDPOINT": "https://9fe70413989f2aca355a77e318b068b1.r2.cloudflarestorage.com",
+    "ASSET_S3_REGION": "auto",
+    "ASSET_S3_BUCKET": "kids-booklet-prod-app",
+    "ASSET_S3_PREFIX": "unitale-production",
+    "ASSET_S3_FORCE_PATH_STYLE": "true",
     "DIAGNOSTICS_ENABLED": "false"
   },
   "deployment": {

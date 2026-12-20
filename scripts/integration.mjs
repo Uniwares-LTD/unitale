@@ -3,6 +3,8 @@ import { MongoClient } from "mongodb";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import path from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { prepareStandalone } from "./standalone.mjs";
@@ -48,6 +50,8 @@ await client
   .collection("profiles")
   .createIndex({ uid: 1 }, { unique: true, name: "unique_firebase_uid" });
 await client.close();
+// Local work stores bytes in a disposable folder (ADR 0001), never in the database.
+const assetRoot = mkdtempSync(path.join(tmpdir(), "assets-integration-"));
 const env = {
   ...process.env,
   NODE_ENV: "production",
@@ -64,7 +68,8 @@ const env = {
   MONGODB_URI: mongo.getUri(),
   MONGODB_DATABASE: database,
   PAYMENTS_MODE: process.argv.includes("--stripe") ? "stripe" : "simulation",
-  ASSET_STORE: "mongo",
+  ASSET_STORE: "fs",
+  ASSET_FS_ROOT: assetRoot,
   DIFY_MODE: process.argv.includes("--orchestrators")
     ? "live"
     : process.argv.includes("--ai")
@@ -213,5 +218,6 @@ try {
     await exited;
   }
   await mongo.stop();
+  rmSync(assetRoot, { recursive: true, force: true });
   if (ownedAuth) await new Promise((resolve) => ownedAuth.close(resolve));
 }

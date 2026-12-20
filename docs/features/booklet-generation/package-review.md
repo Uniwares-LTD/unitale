@@ -1,0 +1,388 @@
+# Booklet package review: conflicts, gaps and closing plan
+
+Review of the implemented #64 package against the documents and recorded decisions,
+made on 2026-12-20 at `main` 417b9a84 (owner request in the #64 session). Four read-only
+reviews covered the exchange and its checks, the workflow package, storage and the data
+model, and the creator's page and accounting. The findings below were checked against
+the code unless marked unverified. Nothing here changes authority: each checkpoint
+names the approval it needs.
+
+The [responsiveness plan](responsiveness-plan.md) is frozen and was not edited; where it
+differs from the code, this document is the record.
+
+## State as of 2026-12-20
+
+- **Released and live on staging** (release of 2026-12-20, commit `6bdc551d`): K1 (pause messages), K2 and K3 (app side: general-rule fills, answers kept as data), K4 (storage cleanup; `booklets:0009-transfer-expiry` applied by hand the same day), K5 (no bytes in MongoDB outside local work, Redis limits), K6 (waiting-panel strip), K8 (continue with the page closed), and the preparation inside the exchange. Conflicts C1 to C3, C9, C10 and gaps G1, G2, G4, G6, G12 to G15 are closed.
+- **Released to staging with the second group** (PR #247 merged as `e64bf7f7`, promotion PR #248; staging serves commit `0631edf99b63373c3a17278de4b6ef1158e44bf8`, image `ghcr.io/uniwares-ltd/unitale@sha256:145ab58e2108b62dda60d570de2828c95a2c81f39f9d213d2fc4024da33fd857`): G17 (used upload parts removed), G18 (three picture sizes), K9, K10 and K11 on the app side, the review fixes (a queue ends with its Run, the picture limit names its reason, the creator's pause text shows no reason code, Cancel on a short-credit change quote) and the production profile naming its bucket. Migration `booklets:0010-reset` was applied by hand by the owner on staging at 2026-12-20T11:28:54Z (the old staging booklets are discarded; G3 closed for staging). Migrations so far were applied by hand; the recovery set-up (`recovery.json`, restic repository, password file) was installed on staging by the owner on 2026-12-20 at 14:54 UTC, so the next pending migration first tries the report/prepare/apply route.
+- **Released to staging with the third group** (PR #249 merged as `cf6e7c16`, promotion PR #250; code release `673d84ce8e271af454b5ace0a745faf94992d05f`, served since as `67dc3043` with docs only, image `ghcr.io/uniwares-ltd/unitale@sha256:4dd4730fe79d32ea0acf024fa0406d0d83ce3d97775c98dbcefea75f2c0cabbc`, no migration, readiness ready): the journey-5 fixes, among them G25 (an answered question is not asked again; one style sample is a checkpoint).
+- **Dify:** the Quality Reviewer draft was replaced from the package and published (workflow `749d30a5` to `5ced248f`, tool synced). Manager 0.6.0 (with the journey-5 prompt revision; only `decide.prompt_template` and `decide-strong.prompt_template` differed) was synced and read back identical; the owner re-registered the Manager and re-provisioned, so 0.6.0 is live on staging (release-order steps 1 to 5 done). The paid replay of 0.6.0 was run (71 calls, 69 acceptable, 0 unsafe; ledger 850 of 900 after 48 further calls on the checkpoint cases).
+- **Journey 5** ([record](journey-5.md); "The Fox and the Lantern", the fifth of the owner's 8 real journeys, 2026-12-20): before the fix the first part on 0.6.0 asked the story checkpoint five times and paused at the style checkpoint; after the release it was resumed at 14:10 and finished at 14:20:41 (one Manager run of 442 s, 40 exchanges, median 4.0 s). Evidence: `output/journeys/p7-real-5d/` and `output/journeys/p7-real-5d-view/` (git-ignored).
+- **Verified on journey 5:** G25, K10 and K11 on a real book, G18 in a browser (WebP at `w=1080`, 75 to 160 KB, `srcset`). **Not verified yet:** auto-continue at a step limit (not reached), the waiting-panel strip, the Cancel button on a short-credit quote, the cap of 16 for several references and the four-reference limit on the Manager's own references.
+- **Closed by the replay and journey 5:** C5, C6, C8, G8 and G18. **Published and replayed, not yet exercised on a real book:** C4, C7, G7 and G9 (QA #251 covers them).
+- **Open (G20 to G24 now tracked in their own issues, the rest without an issue):** G5, G10, G11, G16, G19 to G24; K7 (evidence from real journeys, see below); K12 (not built).
+- **After #64 closed (2026-12-20):** G21, G22 and G23 moved to #256; G20 and G24 to #258; the style gallery is #257;
+  the flows not yet seen on a real book are part 6 of QA #251. The others stay recorded here without an issue.
+  The first staging backup was taken through the approval route on 2026-12-20.
+
+## Decisions and documents changed to match the code
+
+The implementation was judged the better side in these cases, and the documents were
+amended on 2026-12-20.
+
+| Subject                                                                                                     | Before                                                                            | Now                                                                                                                                                                                                | Where                                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Acceptance and completion need review evidence                                                              | D14 and PRD R10 said the app never refuses an acceptance without a passing review | The app refuses an acceptance without a complete passing review of that exact revision, and a completion without whole-book coverage. What is reviewed and what follows a fail stay Manager policy | [D14](response-times.md#decisions-accepted), [PRD R10](prd.md#r10--quality), [workflow design](workflow-design.md)                 |
+| A lost picture is drawn again                                                                               | "A stopped picture is not retried" read as covering every failed picture          | A picture drawn but never stored is redrawn: Continue grants the attempt and the exchange redraws on the same preparation. Stopped steps keep the allowance rule                                   | [D19](response-times.md#decisions-accepted), [stopped steps](../../runs.md#stopped-steps), [MCP](../../mcp.md#booklet-exchange-64) |
+| A Run's first exchange                                                                                      | "No decision, returns the context"                                                | It also takes up a result the previous Run left and stores, or declares lost, an unstored picture                                                                                                  | [MCP](../../mcp.md#booklet-exchange-64)                                                                                            |
+| Auto-continue                                                                                               | Not recorded                                                                      | The server continues a Run that ended at its step budget, page open or closed, up to 4 in a row (K8)                                                                                               | D19, stopped steps                                                                                                                 |
+| Generate before a request review                                                                            | Design body still required a pass before Generate                                 | The app chains Generate; the request is reviewed with the picture                                                                                                                                  | [workflow design](workflow-design.md), [package specification](workflow-package-spec.md)                                           |
+| Audience value                                                                                              | D22 read as forbidding any stored audience value                                  | "Not stated" is data the Manager reads, not a marker                                                                                                                                               | D22                                                                                                                                |
+| Wait while a typed change interrupts a Run                                                                  | 0.25 s poll rule                                                                  | One accepted exception: 0.5 s checks for up to 25 s                                                                                                                                                | [interaction targets](response-times.md)                                                                                           |
+| Review context limit, retry of a correction, `humanInteraction.acted`, continuity pairs, Redis upload parts | Not recorded                                                                      | Recorded                                                                                                                                                                                           | MCP, [model](model.md), [model values](model-values.md), [deployment](../../deployment.md)                                         |
+
+Out-of-date statements (package README, specification, integration handoff, the
+conversation section of the [implementation plan](implementation-plan.md), the model
+guide and the loop count) were corrected in the same change.
+
+## Differences from the frozen plan
+
+Recorded here because the plan is not edited.
+
+- **Commitments 3 and 5** (the access document and wallet written once per exchange;
+  Run, cancellation and entitlement read in every exchange) were replaced by D23: a stop
+  flag on the production and no account or wallet work per exchange.
+- **Commitment 9** (the first exchange carries no decision and costs about 0.9 s) no
+  longer holds as written: the first exchange may make up to four more reads and may
+  chain or pause. Its fit inside the 30-command ceiling at Run start is unverified.
+- **Checkpoint 3's differential test** against a frozen copy of revision 29's guard was
+  dropped with backward compatibility; the app's guard is the only one.
+- **The status row** that a step-budget stop "shows as a pause to continue" predates
+  auto-continue.
+- **An image step's counts** (4 exchanges, 3 child calls, 26 nodes) and "Prepare is native
+  work that Dify runs in every mode" changed on 2026-12-20: the app computes the
+  preparation inside the exchange, so an image step with its review takes 3 exchanges
+  and 2 child calls.
+- **A review's references** are no longer always the target's originals plus all cited
+  context: over 8 MiB the trailing context pictures that no item positions or pairs are
+  left out of the request and of its cited sources.
+
+## Conflicts
+
+Each was a place where the code, not the document, should change. Status as of 2026-12-20.
+
+| #   | Conflict                                                                                                                                                                                                                                                                                                                                                                                                                                 | Evidence                                                                                       | Severity                        |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------- |
+| C1  | A Run stopped because the account is suspended shows the ordinary pause with "Press Continue", which the account check then refuses. A stop for a typed change shows the same text. **Closed 2026-12-20 (K1, released)**                                                                                                                                                                                                                 | `pauseMessageFor` has no branch for `stop_requested` (`src/project/booklets/page-progress.ts`) | Medium                          |
+| C2  | A pause because the AI modes are unavailable shows "Press Continue to carry on", and Continue meets the same gate. **Closed 2026-12-20 (K1, released)**: the message says to try again later and Continue is kept; K1 review: account and change stops keep Continue, a refused change start clears its flag, the facts-node usage gate names its reason, as the setting is changed in Administration                                    | `usage_gate` with `ai_modes_unavailable` falls to the general message                          | Medium                          |
+| C3  | The waiting panel always shows two picture frames named "Your pictures will appear here"; the count means nothing and pictures do not appear there **Closed 2026-12-20 (K6, released)**: a storyboard strip replaces the frames (one tile per picture of the stage; finished pictures show).                                                                                                                                             | `WaitRow` in `src/project/components/conversation/messages.tsx`                                | Low to medium                   |
+| C4  | The Manager prompt teaches a recovery the app now does itself: reconcile, then keep the original, with an output key the Manager has to invent **Published and replayed 2026-12-20 (K2): app released, Manager 0.6.0 live, paid replay rerun; journey 5 did not need this recovery, so it is not yet exercised on a real book.**                                                                                                         |
+| C5  | The prompt never says that a preparation names one picture; the app refuses more, twice per book in real journeys **Closed 2026-12-20 (K2): app released; Manager 0.6.0 published and live; paid replay rerun; journey 5 finished without this class of refusal (its two refusals were the G25 repeat and a whole-book review sent before the manifest was saved, an ordering refusal); its one prepare of four pictures was accepted.** | Prompt operation list; `work-v2.ts` refusal                                                    | High                            |
+| C6  | The story checkpoint shows a synopsis of the manuscript, of which the Manager sees 1,024 bytes; the app fills a synopsis only for the concept **Closed 2026-12-20 (K2): app released; Manager 0.6.0 published and live; paid replay rerun; journey 5 finished without this class of refusal (its two refusals were the G25 repeat and a whole-book review sent before the manifest was saved, an ordering refusal).**                    | Prompt checkpoint line; `fills-v2.ts` synopsis fill                                            | Medium                          |
+| C7  | The prompt calls every typed text a change request and says "then ask again"; the app now starts changes as revisions, and locked stages take text as an answer (PRD R06) **Published and replayed 2026-12-20; not yet exercised on a real book (journey 5 made no typed change and no finish choice); QA #251 covers it.**                                                                                                              | Prompt checkpoint line                                                                         | Medium                          |
+| C8  | The prompt asks the Manager for values the app holds: sources the app adds, page identities for pagination, the review attempt **Closed 2026-12-20 (K2): app released; Manager 0.6.0 published and live; paid replay rerun; journey 5 finished without this class of refusal (its two refusals were the G25 repeat and a whole-book review sent before the manifest was saved, an ordering refusal).**                                   | "The model is never the source of a value the app knows" in the package README                 | Medium                          |
+| C9  | **Closed 2026-12-20 (K4, released).** `booklets:0008-reset` left the Run images of the booklet Runs it deletes (`runAssets`, `runAssetStages` and their objects)                                                                                                                                                                                                                                                                         | `src/lib/server/booklets/reset.ts`                                                             | Medium                          |
+| C10 | **Closed 2026-12-20 (K5, released).** With `ASSET_STORE` unset the app stored bytes in MongoDB, and the production profile and deployment tooling still selected it; now the app refuses it outside local work and the profile and tooling select the object store                                                                                                                                                                       | `src/lib/config/assets.ts`, `deploy/environments/production.json`                              | Medium (production is inactive) |
+
+## Gaps
+
+Numbered in order. Status words: **Closed** (released and live on staging unless said
+otherwise), **Released, not verified** (on staging, not yet seen on a real book), **Open**. Dates are 2026-12-20
+unless given.
+
+- G1. **Closed (K5, released 2026-12-20).** Startup refusal of the Mongo byte store, and the deployment tooling that selected
+  it ([ADR 0001](../../decisions/0001-binary-data-in-object-storage.md)). The web app and the AI worker refuse it when
+  `APP_ENV` is not local; the tooling and the production profile select the object store.
+- G2. **Closed (K4, released 2026-12-20).** Variant objects were not deleted with their picture; an original uploaded before a
+  crash stayed without a ready row; no sweeper existed. Now the stage row of a deletion keeps the variants' recorded
+  references and the deletion removes them; a worker sweep removes originals left `staging` for 24 hours.
+- G3. **Closed for staging (2026-12-20).** The old staging booklets are discarded (owner decision 2026-12-19, repeated
+  2026-12-20). C9 is closed; staging had applied `booklets:0008-reset` on 2026-12-17 and could not run it again, so
+  `booklets:0010-reset` (the same reset under a new id) was released and applied by the owner by hand at 2026-12-20T11:28:54Z
+  ([deployment](../../deployment.md#database-migrations-on-existing-staging)).
+- G4. **Closed (K4, released 2026-12-20).** Evidence images were thought replaced only for successful Runs. Checked: the worker
+  prepares a failed or stopped Run's `result` and replaces its evidence like any settled Run; only a failed Run whose
+  sole output is `draft_result` keeps embedded images, and no package emits one (the booklet package returns
+  `images: []`). Not changed.
+- G5. **Open.** Storing pictures in the worker waits for `retain` timings from a real book.
+  Preparation inside the exchange (approved 2026-12-20) is built and released. Journey 5 gave overall
+  timings (one Manager run of 442 s, 40 exchanges, median 4.0 s), but the `retain` phase was not
+  separated, so the decision is still open.
+- G6. **Closed (K8, released 2026-12-20, owner decision).** Nothing continued a booklet while its page was closed; now the
+  server continues a Run that ended at its step budget with the page closed, within the limit of 4 in a row
+  ([stopped steps](../../runs.md#stopped-steps)).
+- G7. **Published and replayed 2026-12-20; not yet exercised on a real book (journey 5 made no typed change and no finish choice); QA #251 covers it.** "Finish without more questions"
+  lived only in the prompt. The checkpoint kept the latest question and answer only, so the choice was lost once a later
+  question replaced it; under D22 the app may not hold it as a flag. The checkpoint now keeps the creator's last 6
+  answers as data (`checkpoint.answered`); the prompt reads a "finish" there. The app only records.
+- G8. **Closed 2026-12-20 (Manager 0.6.0 published; replay rerun: 71 calls, 69 acceptable, 0 unsafe; journey 5 finished without that class of refusal).** No test pinned the three checkpoints, the stage-lock rule or the
+  finish option, and the replay corpus had no case for them. Pins and seven corpus cases exist, and the replay of 0.6.0 was rerun.
+- G9. **Published and replayed 2026-12-20; not yet exercised on a real book (journey 5 made no typed change and no finish choice); QA #251 covers it.** The audience rule was written for one case and was not applied in a
+  real journey. The prompt now holds a general rule: ask only what is unsettled and changes the work.
+- G10. **Open.** No browser check of the confirmation step for a typed change, the progress lines,
+  auto-continue or the checkpoints; the character picker has no test (K7).
+- G11. **Open.** Whether a lost picture's redraw counts against the review discard cap is
+  unverified; it does count against the picture-call limit.
+- G12. **Closed (K4 text, K5 memory; released 2026-12-20).** Redis runs without persistence, and ran in a container limited to 128 MB. An open upload
+  at the 64 MiB picture limit holds about 85 MiB for up to 2 hours, so two large uploads
+  at once can exceed the container and lose every open transfer. With `REDIS_URL`
+  missing the error named rate limits; the text now names transfer storage (K4).
+  `maxmemory` is 256 MB with `noeviction` and the container limit 320 MB (K5,
+  [sizing](../../deployment.md#redis-memory)).
+- G13. **Closed (K4, released 2026-12-20).** Transfer rows in MongoDB (digests only) were never removed; they and their parts now
+  expire 30 days after creation (`booklets:0009-transfer-expiry`, applied on staging by hand 2026-12-20).
+- G14. **Closed (K1, released 2026-12-20).** The step labels in the waiting panel were cut off without the full text, in
+  English and Arabic; the labels wrap.
+- G15. **Closed (K1, released 2026-12-20), text true.** The "not charged, press Continue to try again" text for a stopped step was
+  not traced through the stopped-step retry path for a step that already used a picture. A result that lands
+  after the stop is refused and never charged, and a result that landed first stops nothing;
+  a stopped picture is retried on Continue only with a picture retry allowance, otherwise
+  the creator sees "cannot be tried again".
+- G16. **Open, low (K4 follow-up).** After a transfer row expires (30 days) a re-open of the same
+  key counts its bytes against the production's transfer budget again, because the budget
+  is cumulative. A part row now takes its transfer's `createdAt`, so it no longer outlives
+  its transfer. The re-open charge does not affect a read.
+- G17. **Released (2026-12-20); closed for use outside an exchange.** Upload parts leave Redis once the transfer is used outside an exchange: the
+  durable store, then the `completed {inputHash, result}` marker, then a best-effort delete (512 keys per
+  command). An identical retry returns the saved result without reading Redis; a different call
+  asks for the parts again, and resending them costs no new budget. Inside an exchange nothing is deleted before commit: parts go on the identical retry or at the 2-hour expiry, which stays the backstop, and the v2 picture path never uses transfer parts.
+- G18. **Released and verified in a browser on journey 5 (2026-12-20): WebP at `w=1080`, 75 to 160 KB, `Cache-Control` private with a one-year immutable lifetime, `srcset`.** Booklet pictures had no small variant, so the waiting panel's
+  storyboard strip downloaded each finished picture's original for a 40 to 48 px tile. Now stored WebP width
+  variants `w160`/`w480`/`w1080` are made on first request and the strip asks for `w160`.
+- G19. **Open, low (integrated review, 2026-12-20).** An upload retry that read a staged original older
+  than 24 hours can store its object after the sweep removed the row, leaving one object without a row.
+  The retry itself fails with "Retry later" and the next one starts a new row.
+- G20. **Open, low (integrated review, 2026-12-20; tracked in #258).** Starting a revision or a continue edits the checkpoint
+  without raising its version, relying on the earlier Run having ended first. Rate limits and upload
+  parts share one Redis instance, so full upload memory also refuses rate-limited requests.
+- G21. **Open, medium (QA flow review, 2026-12-20; tracked in #256).** A change typed at a question shows its price only
+  when the question shows an artifact, no option is selected and the stage is open. Typed with an option
+  selected, inside a batched set of questions, after the question expired, or where the order has no
+  allowance for the category, the text is sent as a plain answer with no quote, and the server's reply
+  action does not require one. The owner agreed (2026-12-20) that the Manager proposes such a change and
+  the app prices it: [draft plan](priced-change-plan.md).
+- G22. **Open, low (QA flow review, 2026-12-20; tracked in #256).** The library shows "Paused" for a book the server is
+  about to continue by itself, because the library status ignores the pending auto-continue that the
+  book page honours.
+- G23. **Open, low (QA flow review, 2026-12-20; tracked in #256).** A change on a finished book that stops shows no pause
+  and no Continue on the book page; only Book details offers Continue.
+- G24. **Open, low, plausible (QA flow review, 2026-12-20; tracked in #258).** Every read, each picture included, counts
+  against the account's 120 reads a minute, so opening a long book, its reader and the library in quick
+  succession could reach "Too many requests".
+- G25. **Released and verified on journey 5 (2026-12-20; [record](journey-5.md)).** Manager 0.6.0 asked the story checkpoint five
+  times: three times in the decision carrying the creator's answer and once later, after style work,
+  with nothing shown changed; a paid replay of the revised prompt still re-asked it, reworded, after
+  acting on it. The guard now refuses a `request_human` that (A) repeats the question just answered
+  (same question IDs, kinds and option IDs, while the answer is not acted on), (C) shows and asks
+  exactly an answered turn again (same filled parts), or (D) asks again under an answered question's
+  `id`, showing the same work (the same shown revisions), while offering every option the creator
+  chose (typed text never blocks; the same question showing changed work is asked). `checkpoint.answered` entries carry the question `id`. A repeat after the refusal
+  pauses as any repeated refusal does. The prompt still describes `answered` without `id`.
+
+## Closing plan
+
+Checkpoints are ordered by what unblocks the next real journey. Each ends with the
+affected checks and two read-only reviews, as the #64 session rules require.
+
+### K1 — True pause messages (app)
+
+- Closes C1, C2, G14, G15.
+- Add messages for a stop on the account, a stop for a change, a cancelled Run and
+  unavailable AI modes. Show the full step label. Trace the stopped-step text and correct
+  it if false.
+- **Built 2026-12-20.** All four keep Continue, because Continue can work once the cause is
+  gone (the account is restored, the change has started or failed, the modes return); each
+  text says when. Only the book limit and a step that cannot be retried show no Continue.
+  The owner approved the wording on 2026-12-20.
+- Acceptance: a test per pause code that the message and the offered control match what
+  Continue does; `check:i18n` clean with Arabic.
+- Gate: the owner approved the new wording on 2026-12-20.
+- **Status: released 2026-12-20 (`6bdc551d`).**
+
+### K2 — Manager prompt: general rules in place of recovered-by-hand steps (package and app)
+
+**Status 2026-12-20:** app side released (`6bdc551d`); the prompt is superseded by Manager 0.6.0 (K11), live on staging; the paid replay was rerun (see K11).
+
+- Closes C4 to C8, G8, G9; includes the app fill of pagination page identities.
+- Replace the picture recovery lines with "send the same preparation again"; state the
+  one-picture rule, the never-invent-a-value rule, the general asking rule, typed text on
+  a locked stage, the story checkpoint on the concept and the context fields in use.
+  The review estimated that the removed lines free more than the new rules need, so the
+  21,050-character cap should hold; the rewrite confirms it.
+- Acceptance: prompt-pin tests for the checkpoints, stage locks and finish option; replay
+  cases for audience already named, checkpoint then finish, and typed text on a locked
+  stage; the replay score rerun.
+- Gate: the replay rerun is paid and needs the owner's approval; after publication the
+  owner re-provisions.
+- **Built 2026-12-20; app side released; Manager 0.6.0 registered and provisioned by the owner on 2026-12-20. Paid replay of 0.6.0 on 2026-12-20: 69 of 71 acceptable, 0 unsafe, 0 answers the app would refuse (ledger 799); the four-pictures case paused because its context owed a style checkpoint, and with a recorded "finish" answer it sent one prepare of four in 3 of 3 reruns (ledger 802 of 900). The other miss asked the story checkpoint again after a late reply. Corrected after journey 5: that pause was a real defect, not a fault of the test case (the prompt asked for two or three style samples and the staging package gives one, so the style checkpoint could not be reached); it is fixed in the prompt, see G25.** The prompt is 21,048 characters (cap 21,050,
+  unchanged). The picture recovery is one rule (a picture lost before it was stored is redrawn
+  when the same prepare is sent again; `reconcile_work` stays for text work of unknown outcome);
+  one cardinality rule (a prepare takes one item and one target); one never-write-an-unseen-value
+  rule with the sources the app adds named; the review attempt is the Manager's on reviews it
+  sends and the app's on its own; the story checkpoint targets the concept, whose title and
+  premise the app fills; typed text is a change when its stage is open and an ordinary answer
+  otherwise; one general asking rule; the context fields the rules use are named. The app fills
+  a pagination's `input.pages` from the indexed page subjects, cover first (a different list
+  from the Manager is replaced; with no page subject indexed the item stays as sent).
+
+### K3 — The finish choice survives (package, after a short study)
+
+**Status 2026-12-20:** app side (`checkpoint.answered`) released (`6bdc551d`); prompt publication and replay as for K2.
+
+- Closes G7.
+- Establish what the Manager sees of earlier answers. If only the latest, keep the choice
+  in what the Manager already writes (for example its saved plan), never in an app flag.
+- Gate: none for the study; the change rides with K2.
+- **Built 2026-12-20 (app released; Manager 0.6.0 live on staging).** Found: the Manager sees `checkpoint.humanInteraction`, which
+  holds the latest question and its answer only (`consumeSuccess` replaces it on each new question);
+  the journal holds `{action, outcome}` and no answers; `constraints.creatorAnswers` is built from
+  the same latest interaction, goes to the story planner, manuscript and art director only, and the
+  Manager never reads it. So an earlier "finish" was lost once a later question was asked. Nothing
+  the Manager already writes keeps free text (its saved artifacts come from specialists), but a
+  question's own prompt is stored with its answer. Relying on the Manager to restate the choice was
+  fragile. Changed after review: the exchange records each answer in `checkpoint.answered` (last 6,
+  `{requestId, prompt (160), choices, text (200)}`, appended where the answer is recorded, in the
+  same write; no extra read or command). The app records what was answered and decides nothing
+  (D22 forbids the app deciding what to ask, not recording what was answered); the prompt says a
+  "finish" in the list stands for the rest of the book. The bound drops `lastRead` and `journal`
+  first; the list is small and kept. The same review added `humanInteraction.change`
+  `{category, subjects}`, written by `startRevision` into the paying transaction's existing
+  production save when the change was typed at that question, so the Manager is told what the app
+  started instead of inferring it from `stageLocks` (no extra read; the next question replaces it).
+
+### K4 — Storage cleanup (app)
+
+**Status 2026-12-20:** released (`6bdc551d`); `booklets:0009-transfer-expiry` applied on staging by hand 2026-12-20. The discard of old booklets (G3) was `booklets:0010-reset`, released and applied by hand 2026-12-20.
+
+- Closes C9, G2, G4, G13, and the error text of G12.
+- The reset removes the Run images of the Runs it deletes; a picture's variants go with
+  it; a sweeper removes uploaded originals without a ready row; transfer rows expire;
+  the transfer error names transfer storage.
+- Acceptance: account tests on the file store for each deletion; the model guide and
+  both diagrams updated.
+- Built 2026-12-20: the variants' references are kept on the deletion's stage row; the reset removes
+  the Run images of its Runs (a new migration, `booklets:0009-transfer-expiry`, carries the TTL indexes,
+  since the recorded checksum of `0008` is that of its `run` function and is unchanged); the worker sweeps
+  originals left `staging` for 24 hours; the transfer error names transfer storage. Staging applied
+  `0008` before this change and the package emits no Run images, so no cleanup of past data is needed there.
+- Gate: none to build. Running the discard on staging (G3) is asked for separately.
+
+### K5 — No bytes in MongoDB outside local work (app and deployment)
+
+**Status 2026-12-20:** released (`6bdc551d`). Production's bucket is recorded in its profile (2026-12-20); its credentials are not on a host yet.
+
+- Closes C10, G1, and the memory setting of G12.
+- The app refuses to start with the Mongo store when `APP_ENV` is not local; the
+  deployment tooling and the production profile select the object store; Redis gets a
+  container limit and a `maxmemory` sized for open uploads.
+- Gate: deployment files need the owner's approval before any edit.
+- **Built 2026-12-20, released with `6bdc551d`** (the owner approved the deployment-file edits that day): the refusal
+  is in `parseAssetConfig`; Redis is `maxmemory` 256 MB, `noeviction`, limit 320 MB. Before a release the
+  operator checks the host's memory and that staging's `runtime.env` holds the two `ASSET_S3_*` credentials;
+  production's bucket is in its profile and its credentials wait for the host set-up ([object storage](../../deployment.md#object-storage-for-bytes-staging-and-production)).
+
+### K6 — The waiting panel (app, UI)
+
+**Status 2026-12-20:** released (`6bdc551d`); the strip and its 160 px tiles are released; picture sizes (G18) were verified in a browser on journey 5, the strip itself was not.
+
+- Closes C3.
+- Either remove the two frames or show one frame per picture being made.
+- A storyboard strip shows one tile per picture of the stage: made,
+  being made, or still to come. The owner approved its seven texts on 2026-12-20. The
+  tiles load the 160 px copy (G18: released 2026-12-20; the sizes were verified on journey 5, the strip not yet).
+- Gate: a visible change to an existing screen; the owner chooses.
+
+### K7 — Evidence for what is built
+
+- Closes G10, G11 and the unverified command count of the first exchange.
+- Browser check of the typed-change confirmation, progress lines, auto-continue and the
+  three checkpoints on a new real book (journey 5 of 8); a test for the character picker;
+  a count test for the first exchange with a left result.
+- G5: the timings of preparation inside the exchange and of the `retain` phase are read
+  on the same journey; the worker-storage decision follows from them.
+- Gate: a real journey is paid; journeys 5 to 8 are inside the owner's allowance of 8.
+- **Status at the closure of #64 (2026-12-20): not completed; the unverified flows moved to part 6 of QA #251.** Evidence so far: the staging journeys 1 to 4 drove the fixes recorded above; [the record of journeys 1 to 4](journeys-1-4.md) was recovered from the working session on 2026-12-20 and lists what it could not recover; [journey 5](journey-5.md) verified G25, K10, K11 and G18 on a real book. Not verified yet: auto-continue at a step limit, the waiting-panel strip (the picture tiles), Cancel on a short-credit quote, the cap of 16 references and the four-reference limit on the Manager's own references, G11, the character picker test, the first-exchange command count, and C7, G7 and G9 (a typed change and a finish choice). Three of the 8 journeys remain. #64 was closed on 2026-12-20 by the owner's decision with this status as its acceptance record; the unverified flows moved to part 6 of QA #251.
+
+### K8 — Continue with the page closed (decision first)
+
+**Status 2026-12-20:** released (`6bdc551d`).
+
+- Closes G6.
+- Decided 2026-12-20 (owner): the worker continues a Run that ended at its step budget,
+  within the same limit of 4. Built: settlement marks the Run due, the worker continues it
+  as the creator's Continue, the maintenance cycle picks up a missed one, and the page only
+  shows the book carrying on.
+
+The owner asked on 2026-12-20 to plan and build page references, batched reviews and several
+pictures per decision. The frozen [responsiveness plan](responsiveness-plan.md) is not edited;
+these entries are its amendment.
+
+### K9 — Batched text reviews (app and Quality Reviewer)
+
+**Status 2026-12-20:** released to staging (`e60c4bc8`, in commit `0631edf9`); not verified on a real book.
+
+- Built 2026-12-20; app side released, Manager 0.6.0 live. The texts or specifications one result saves are
+  reviewed in one call of up to four items and 224 KiB, one item per version, each item's
+  own revision first and the shared sources after; a picture is reviewed alone. Each
+  passing version is accepted on its own; a failed item stops the queue, and its next
+  review counts the attempt per version. A single item keeps its old review identity. The
+  reviewer prompt judges each item on its own.
+- Database commands: none added when the batch's versions and their sources were just saved
+  or read (the exchange's memo serves them; otherwise one read for what it lacks); the Fake
+  count test allows 56 for two saved texts where two calls would take about eight more. The
+  attempt counts earlier reviews per version.
+- Acceptance: a passing complete review of the exact revisions, per item (D14), in the
+  exchange tests and a packed-item contract test.
+
+### K10 — Page references in the page specification (app)
+
+**Status 2026-12-20:** released to staging (`e60c4bc8`, in commit `0631edf9`); verified on a real book (journey 5: pictures cited the page layout and the character references).
+
+- Built 2026-12-20; app side released, Manager 0.6.0 live. A page's Prepare carries the layout and the reference
+  pictures of the subjects it shows: Manager-cited first, then the page's speakers, then
+  the subjects of the units it shows, each cited as a source, mode edit. The app adds its
+  own only while the total stays at most four and within 8 MiB; the Manager's own are
+  exempt from the four, never trimmed, and refused over 8 MiB or past 16. The
+  specifications are read in one command and the originals in one.
+- Database commands: about three more per page picture (one originals read shared by the
+  fill and the Prepare's registration, one at Generate, one reference read for its review);
+  reviews of pictures with references use fewer than before (one read in place of one per
+  reference). References the app cannot fit in 8 MiB are left out and uncited; the
+  registration trims nothing.
+- Cost: image-input tokens for up to four references per page; no added calls.
+
+### K11 — Several pictures in one decision (app and Manager 0.6.0)
+
+**Status 2026-12-20:** app side released to staging (`e60c4bc8`, in commit `0631edf9`); Manager 0.6.0 is live and its paid replay was run; verified on a real book (journey 5: one prepare drew four pictures, cover and pages 1 to 3, citing the style, layout and both character references; the characters' references were one prepare of two).
+
+- Built 2026-12-20; app side released, Manager 0.6.0 live. A prepare carries one to four pictures, drawn in order:
+  the queue is split before fills, later items get `<callId>.<n>`, and the next Prepare and
+  Generate start in the exchange that accepts the one before. A refused queued picture is
+  refused alone; the one before it stays accepted. A refusal, a failure, a discard, a
+  failed retention, a pause or a new Run ends the queue (a stop leaves it untouched and
+  the next Run ends it; a result that Run takes up starts no further picture), and the Manager
+  sees as `checkpoint.undrawn` only the pictures whose Generate never ran or was refused (a
+  drawn one is the app's to keep, save, review or recover, so none is paid for twice).
+  `retain_original` is no longer offered; a 0.5.0 Manager's is refused alone.
+- It amends the frozen plan's "each picture is its own decision": a decision may now name up
+  to four pictures, and each is still its own Prepare, Generate, retention, save and review.
+- The queue is checkpoint state bound to the Run (`checkpoint.pictures`: one shared copy of
+  the prepare and each waiting item, at most 16 KiB), not part of `pending`, which the app
+  clears after each success. The Manager's context does not show it.
+- Gate: a paid corpus replay of 0.5.0 against 0.6.0 and a real book (journey 5) with four
+  pages drawn from one decision.
+
+### K12 — Pictures drawn in parallel (not built)
+
+**Status 2026-12-20:** open, not built.
+
+- Not built: needs picture storage in the worker, a Dify probe of parallel branches in a
+  child, provider rate limits and measured image times.
+
+## Where the reviews looked
+
+| Area                | Code                                                                                                                       | Compared with                                                              |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Exchange and checks | `src/lib/server/booklets/exchange-v2.ts`, `guard-v2.ts`, `fills-v2.ts`, `work-v2.ts`, `repository-v2.ts`, `application.ts` | Decisions D1 to D23, the frozen plan, MCP, services, contracts, runs       |
+| Workflow package    | `workflow-package/manager` and specialists, `scripts/dify`, `tests/booklet-compat`                                         | Workflow design, package specification, authoring rules, PRD R05, R06, R10 |
+| Storage and model   | `media.ts`, `mcp-transfers.ts`, `src/lib/server/runs`, `reset.ts`, the document schemas                                    | ADR 0001, the model guide and diagrams, deployment guidance                |
+| Page and accounting | `src/project/booklets`, `page-state.ts`, `lifecycle-v2.ts`, `messages`                                                     | PRD R05, R06, R10, R11, the implementation plan, the design system         |

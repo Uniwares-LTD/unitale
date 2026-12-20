@@ -66,7 +66,7 @@ class StagingTests(unittest.TestCase):
     def test_existing_firebase_identity_and_runtime_are_validated(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary); config=environment_fixture(root)
-            credentials={'firebase':{'type':'service_account','project_id':config['google']['projectId'],'private_key':'synthetic-fixture'},'firebaseApiKey':'test-public-key','firebaseAppId':'test-public-app','mongodbUri':f"mongodb+srv://{config['atlas']['mongoUser']}:test-password@example.test"}
+            credentials={'assetStorage':{'accessKeyId':'fixture-id','secretAccessKey':'fixture-secret'},'firebase':{'type':'service_account','project_id':config['google']['projectId'],'private_key':'synthetic-fixture'},'firebaseApiKey':'test-public-key','firebaseAppId':'test-public-app','mongodbUri':f"mongodb+srv://{config['atlas']['mongoUser']}:test-password@example.test"}
             for bad in (False,True):
                 destination=root/('bad' if bad else 'valid'); destination.mkdir()
                 value=copy.deepcopy(credentials)
@@ -79,14 +79,26 @@ class StagingTests(unittest.TestCase):
     def test_prepared_redis_password_must_match_installed_selection(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary); config=environment_fixture(root)
-            credentials={'firebase':{},'firebaseApiKey':'public','firebaseAppId':'public','mongodbUri':'synthetic','redisPassword':'s'*43}
+            credentials={'assetStorage':{'accessKeyId':'fixture-id','secretAccessKey':'fixture-secret'},'firebase':{},'firebaseApiKey':'public','firebaseAppId':'public','mongodbUri':'synthetic','redisPassword':'s'*43}
             with self.assertRaisesRegex(ValueError, 'Redis credential differs'):
                 prepare.materialize(config,credentials,root/'candidate','r'*43)
+
+    def test_initial_preparation_needs_the_object_store_and_its_credentials(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); config=environment_fixture(root)
+            base={'firebase':{},'firebaseApiKey':'public','firebaseAppId':'public','mongodbUri':'synthetic'}
+            with self.assertRaisesRegex(ValueError,'assetStorage'):
+                prepare.materialize(config,dict(base),root/'candidate','r'*43)
+            with self.assertRaisesRegex(ValueError,'accessKeyId and secretAccessKey'):
+                prepare.materialize(config,{**base,'assetStorage':{'accessKeyId':'fixture-id'}},root/'candidate','r'*43)
+            config['runtime']['ASSET_STORE']='mongo'
+            with self.assertRaisesRegex(ValueError,'ASSET_STORE=s3'):
+                prepare.materialize(config,{**base,'assetStorage':{'accessKeyId':'a','secretAccessKey':'b'}},root/'candidate','r'*43)
 
     def test_initial_ai_requires_allowlisted_secrets_and_retained_encryption_key(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary); config=environment_fixture(root)
-            credentials={'firebase':{},'firebaseApiKey':'public','firebaseAppId':'public','mongodbUri':'synthetic','ai':{'APP_ORIGIN':'http://localhost'}}
+            credentials={'assetStorage':{'accessKeyId':'fixture-id','secretAccessKey':'fixture-secret'},'firebase':{},'firebaseApiKey':'public','firebaseAppId':'public','mongodbUri':'synthetic','ai':{'APP_ORIGIN':'http://localhost'}}
             with self.assertRaisesRegex(ValueError,'forbidden'):
                 prepare.materialize(config,credentials,root/'candidate','r'*43)
             credentials['ai']={}

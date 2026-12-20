@@ -11,7 +11,7 @@ import type { ClientSession, Db } from "mongodb";
 export async function requestBookletStop(
   db: Db,
   target: { ownerId: string; productionId?: string },
-  reason: "account" | "run",
+  reason: "account" | "run" | "change",
   session: ClientSession,
 ) {
   await db.collection("bookletProductions").updateMany(
@@ -21,10 +21,22 @@ export async function requestBookletStop(
       documentVersion: 2,
       lifecycleState: "in-progress",
     },
-    {
-      $set: { stopRequested: { at: new Date(), reason } },
-      $inc: { version: 1 },
-    },
+    // An account stop is never replaced by a later cancellation or change: the creator
+    // needs to hear that the account is the cause (K1).
+    [
+      {
+        $set: {
+          stopRequested: {
+            $cond: [
+              { $eq: ["$stopRequested.reason", "account"] },
+              "$stopRequested",
+              { $literal: { at: new Date(), reason } },
+            ],
+          },
+          version: { $add: ["$version", 1] },
+        },
+      },
+    ],
     { session },
   );
 }

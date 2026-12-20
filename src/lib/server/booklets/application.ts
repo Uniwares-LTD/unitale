@@ -5,6 +5,7 @@ import type { CreditActor } from "../store/credit-types";
 import { fingerprint } from "../foundation/canonical";
 import { requireModule } from "../modules";
 import { aiJobs, canStartNewAttempt, type AiJob } from "../ai/jobs";
+import { requestBookletStop } from "./stop-requests";
 import type { OrchestratorRecord } from "../runs/orchestrators";
 import { publishedCatalog, type ProductType } from "../commerce/catalogs";
 import { queueConsumption } from "../commerce/orders";
@@ -56,7 +57,8 @@ import type { WorkV2 } from "./documents-v2";
 import { bookletLifecycleV2 } from "./lifecycle-v2";
 import { bookletStageLocked } from "./lifecycle";
 import { enqueueBookletRun } from "./runs";
-import { bookletMedia } from "./media";
+import { bookletMedia, lostPicture } from "./media";
+import { bookletSizes, type BookletSize } from "../runs/asset-variants";
 import {
   confirmedHumanResponse,
   lateReplies,
@@ -83,13 +85,29 @@ import { readSettings } from "../settings";
 import { accessPermitsSession, accountAccess } from "../store/access";
 import { readWallet } from "../store/credits";
 import { readDefaultBookletPackage } from "./settings";
-import { bookletPageState } from "./page-state";
+import {
+  bookletPageState,
+  outcomeOf,
+  recentBookletRuns,
+  stepBudgetStreakAllows,
+} from "./page-state";
+import {
+  finishedOf,
+  picturesOf,
+} from "../../../project/booklets/page-progress";
 
 // Trusted application settings on the existing `bookletWorkflowPolicies` row.
 // Capacity is immutable per execution profile revision; retry defaults affect
 // only productions created after an edit (each production snapshots its own).
 const retryAllowance = z.number().int().min(0).max(10);
 /** D5: one check reviews the picture; two also review its exact request, in parallel. */
+// A revision never changes, so its first picture and owning production are read once per
+// process (the storyboard strip polls while pictures are made). The key holds the owner.
+const revisionPictures = new Map<
+  string,
+  { assetId: string; productionId: string }
+>();
+
 export const imageChecksSchema = z.union([z.literal(1), z.literal(2)]);
 export const bookletPolicyDefaultsSchema = z.strictObject({
   capacity: executionCapacitySchema,
@@ -312,8 +330,11 @@ export function bookletApplication(
     loadDecisionForm?: (decision: Decision, job: AiJob) => Promise<unknown>;
     /** The long poll's waits; tests shorten them. */
     longPoll?: { timeoutMs?: number; checkMs?: number };
+    /** How long a change at a question waits for the waiting Run to end; tests shorten it. */
+    changeWaitMs?: number;
   },
 ) {
+  const changeWaitMs = options.changeWaitMs ?? 25_000;
   const base = bookletRepository(db, actor);
   const repo = bookletRepositoryV2(db, actor);
   const lifecycle = bookletLifecycleV2(db, actor);
@@ -846,23 +867,29 @@ export function bookletApplication(
       lastResult?: { document?: { id?: unknown }; callId?: unknown };
       journal?: { ref?: unknown }[];
     } | null;
-    if (state?.pending?.action !== "pause") return false;
-    const named =
-      state.lastResult?.document?.id === callId ||
-      state.lastResult?.callId === callId ||
-      (state.journal ?? []).some((entry) => entry?.ref === callId);
-    if (!named) return false;
     const newest = await db
-      .collection<{ callId: string }>("bookletWork")
+      .collection<{ callId: string; failureReason?: string }>("bookletWork")
       .findOne(
         {
           ownerId: actor.uid,
           productionId: p._id,
           service: { $ne: "manager" },
         },
-        { sort: { updatedAt: -1 }, projection: { callId: 1 } },
+        {
+          sort: { updatedAt: -1 },
+          projection: { callId: 1, failureReason: 1 },
+        },
       );
-    return newest?.callId === callId;
+    if (newest?.callId !== callId) return false;
+    // A drawn picture lost before it was stored: the app paused for it, whatever the
+    // Manager's checkpoint says.
+    if (newest.failureReason === lostPicture.reason) return true;
+    if (state?.pending?.action !== "pause") return false;
+    const named =
+      state.lastResult?.document?.id === callId ||
+      state.lastResult?.callId === callId ||
+      (state.journal ?? []).some((entry) => entry?.ref === callId);
+    return named;
   }
 
   /** Advisory eligibility for the UI. Commands remain authoritative. */
@@ -931,6 +958,58 @@ export function bookletApplication(
       retry,
       revisions,
     };
+  }
+
+  /**
+   * R06 at a question: what a change typed at the open turn would revise, read from the
+   * artifacts the turn shows. One category, open and in the order's terms, or nothing:
+   * the text is then an ordinary answer.
+   */
+  async function changeScope(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+    last: BookletConversation["turns"][number] | undefined,
+  ): Promise<BookletConversation["change"]> {
+    // Before the book is assembled: afterwards a page changes through the page edit.
+    if (
+      !last ||
+      last.status !== "open" ||
+      p.lifecycleState !== "in-progress" ||
+      p.currentManifestRevisionId !== null
+    )
+      return null;
+    const shown = new Set(
+      turnReferences(last.turn).map(({ target }) => target.artifactId),
+    );
+    if (!shown.size) return null;
+    const found = p.subjects.flatMap((subject) => {
+      const artifact = subject.artifacts.find((a) => shown.has(a.id));
+      if (!artifact) return [];
+      const category =
+        subject.kind === "book"
+          ? artifact.kind === "style"
+            ? "style"
+            : "story"
+          : subject.kind === "style-sample"
+            ? "style"
+            : subject.kind === "page"
+              ? "page"
+              : "reference";
+      return [{ category, id: subject.id, label: subject.label } as const];
+    });
+    const category = found[0]?.category;
+    if (!category || found.some((f) => f.category !== category)) return null;
+    const gate = (await revisionGates(p)).find((g) => g.category === category);
+    if (!gate || gate.locked) return null;
+    const subjects =
+      category === "story"
+        ? []
+        : category === "style"
+          ? p.subjects
+              .filter((s) => s.kind === "style-sample")
+              .map((s) => ({ id: s.id, label: s.label }))
+          : found.map((f) => ({ id: f.id, label: f.label }));
+    if (category !== "story" && !subjects.length) return null;
+    return { category, subjects };
   }
 
   /** R06 gates for Book details: open/locked per category and what the
@@ -1217,6 +1296,7 @@ export function bookletApplication(
     productionId: string,
     key: string,
     lateReply?: { requestId: string; text: string },
+    refuseStopped = false,
   ): Promise<BookletRunReference> {
     const p = await repo.getProduction(productionId);
     const runKey = flowKey(fingerprint([p.orderId, "continue", key]));
@@ -1224,8 +1304,63 @@ export function bookletApplication(
     if (prior) return prior;
     const inputs = lateReply ? await lateInputs(productionId, lateReply) : {};
     const predecessorId = successorOf(await latestRun(productionId));
-    const workflowId = await lifecycle.continue(productionId, key, lateReply);
+    const workflowId = await lifecycle.continue(productionId, key, lateReply, {
+      refuseStopped,
+    });
     return enqueue(productionId, runKey, workflowId, predecessorId, inputs);
+  }
+
+  /**
+   * Continue, for the creator's press and for the server's own continuation of a Run that
+   * ended at its step budget (#64, K8): one operation with one set of checks, never two.
+   * The retry grant is the creator's own (the pause says "Press Continue" and that press
+   * is the grant for the failed step's one more attempt, owner decision 2026-12-19), so the
+   * server's continuation does not give it.
+   */
+  async function continueBooklet(
+    productionId: string,
+    key: string,
+    options: {
+      lateReply?: { requestId: string; text: string };
+      grantRetry: boolean;
+    },
+  ): Promise<BookletRunReference> {
+    if (!options.lateReply) {
+      const p = await repo.getProduction(productionId);
+      if (p.lifecycleState === "completed")
+        return await retryCharge(productionId);
+      const latest = await latestRun(productionId);
+      if (
+        options.grantRetry &&
+        p.lifecycleState === "in-progress" &&
+        latest &&
+        canStartNewAttempt(latest) &&
+        (await unboundFlow(p.orderId)) === null
+      ) {
+        const grant = await retryCandidate(p);
+        if (grant && (await pausedOnFailure(p, grant.callId)))
+          try {
+            await repo.authorizeRetry(productionId, {
+              callId: grant.callId,
+              key,
+            });
+          } catch (error) {
+            // A concurrent Continue granted it first: the grant is done.
+            const row = await repo
+              .getWork(productionId, grant.callId)
+              .catch(() => null);
+            if (!row?.retryAuthorization) throw error;
+          }
+      }
+    }
+    // The server's own continuation never starts past a stop flagged since it looked:
+    // the flag is read again inside the Continue transaction. The creator's press clears it.
+    return continueWith(
+      productionId,
+      key,
+      options.lateReply,
+      !options.grantRetry,
+    );
   }
 
   /**
@@ -1268,6 +1403,95 @@ export function bookletApplication(
     if (!retried)
       throw bookletConflict("Only unfinished production can continue.");
     return reference;
+  }
+
+  /** Removes a "change" stop flag; any other reason (an account stop) stays. */
+  async function clearChangeStop(productionId: string) {
+    // Called while another error is being reported: its own failure must not replace
+    // that error. The stop then stays, and Continue clears it.
+    await db
+      .collection("bookletProductions")
+      .updateOne(
+        {
+          _id: productionId as never,
+          ownerId: actor.uid,
+          "stopRequested.reason": "change",
+        },
+        { $unset: { stopRequested: "" }, $inc: { version: 1 } },
+      )
+      .catch(() => undefined);
+  }
+
+  /**
+   * R06 at a question: the creator's change request is their reply to the open question.
+   * The Run waiting on it is flagged to stop, receives the reply and ends at its next
+   * exchange; the reply stays the question's authentic answer, which the revision's
+   * first exchange reads. A repeat finds each step done and only waits.
+   */
+  async function endForChange(
+    productionId: string,
+    question: Extract<
+      z.infer<typeof bookletProductionCommandSchema>,
+      { action: "start-revision" }
+    >["question"] &
+      object,
+  ) {
+    const ended = async () => {
+      const latest = await latestRun(productionId);
+      return (
+        !latest || latest.status === "succeeded" || canStartNewAttempt(latest)
+      );
+    };
+    if (await ended()) {
+      // Nothing waits on the question any more: the change starts only if this reply
+      // is the one the question holds, so the revision never runs without its request.
+      const [asked] = await humanRequestsOf([productionId], question.requestId);
+      const held = asked
+        ? heldReplySchema.safeParse(
+            (await receipts().findOne({ _id: asked.receiptId }))?.reply,
+          )
+        : null;
+      if (!held?.success || held.data.key !== question.key)
+        throw bookletConflict(
+          "This question has closed. Continue the booklet, then ask for the change.",
+        );
+      return;
+    }
+    const p = await repo.getProduction(productionId);
+    if (p.lifecycleState !== "in-progress")
+      throw bookletConflict("Only unfinished production can take this change.");
+    const human = (await humanRequests(productionId)).at(-1)?.human;
+    if (human?.requestId !== question.requestId)
+      throw bookletConflict("Only the latest question can take a change.");
+    if (!p.stopRequested) {
+      const session = db.client.startSession();
+      try {
+        await session.withTransaction(() =>
+          requestBookletStop(
+            db,
+            { ownerId: actor.uid, productionId },
+            "change",
+            session,
+          ),
+        );
+      } finally {
+        await session.endSession();
+      }
+    }
+    try {
+      await reply(productionId, { action: "reply", ...question });
+    } catch (error) {
+      // The reply did not go: the Run still waits, and must not stop on its next answer.
+      await clearChangeStop(productionId);
+      throw error;
+    }
+    for (const started = Date.now(); Date.now() - started < changeWaitMs;) {
+      if (await ended()) return;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    throw pending(
+      "Your change is saved. It starts when the current step ends. Try again.",
+    );
   }
 
   /** A late reply answers only the last question, and only once it expired. */
@@ -1872,6 +2096,21 @@ export function bookletApplication(
       };
     },
 
+    /** A width variant of an owned picture (WebP); `variant` is null when the original is to be served, `transient` when that is because a build failed (not to be cached as final). */
+    async picture(productionId: string, assetId: string, width: number) {
+      requireModule("booklets");
+      pathId(productionId);
+      pathId(assetId);
+      const size = `w${width}` as BookletSize;
+      if (!(size in bookletSizes)) throw bookletMissing();
+      const made = await bookletMedia(db, actor, {
+        documentVersion: 2,
+      }).readVariant(productionId, assetId, size);
+      return made.variant && made.variant.mime === "image/webp"
+        ? made
+        : { variant: null, transient: made.transient };
+    },
+
     async command(
       productionId: string,
       raw: unknown,
@@ -1933,12 +2172,51 @@ export function bookletApplication(
               ).pages;
               if (lock) throw bookletConflict(lockMessage(lock));
             }
-            const workflowId = await lifecycle.startRevision(
-              productionId,
-              revisionRequest(command),
-              command.quoteHash,
-              command.acceptedCredits,
-            );
+            // The step is saved (and paid) with the price quoted then: only its Run starts.
+            if (saved && command.question) return resumeFlow(productionId);
+            let request = revisionRequest(command);
+            let quoteHash = command.quoteHash;
+            if (command.question && !saved) {
+              // The waiting Run ends on the creator's reply; the price they accepted is
+              // then quoted again on the book as that Run left it.
+              await endForChange(productionId, command.question);
+              try {
+                const p = await repo.getProduction(productionId);
+                request = { ...request, expectedVersion: p.version };
+                const quote = await lifecycle.quoteRevision(
+                  productionId,
+                  request,
+                );
+                if (quote.credits !== command.acceptedCredits)
+                  throw bookletConflict(
+                    "The price of this change is different now. Review it again.",
+                  );
+                quoteHash = quote.hash;
+              } catch (error) {
+                // The Run has ended and the revision will not start: the book pauses
+                // as an ordinary pause the creator can continue (K1).
+                await clearChangeStop(productionId);
+                throw error;
+              }
+            }
+            let workflowId: string;
+            try {
+              workflowId = await lifecycle.startRevision(
+                productionId,
+                request,
+                quoteHash,
+                command.acceptedCredits,
+                command.question?.requestId,
+              );
+            } catch (error) {
+              // A start still pending keeps the stop; any other refusal ends it (K1).
+              if (
+                !(error instanceof AppError) ||
+                error.code !== "BOOKLET_START_PENDING"
+              )
+                await clearChangeStop(productionId);
+              throw error;
+            }
             return enqueue(productionId, runKey, workflowId, null);
           }
           case "start-version": {
@@ -2027,38 +2305,11 @@ export function bookletApplication(
                   : null,
             };
           }
-          case "continue": {
-            if (!command.lateReply) {
-              const p = await repo.getProduction(productionId);
-              if (p.lifecycleState === "completed")
-                return await retryCharge(productionId);
-              // The pause says "Press Continue": that press is the creator's grant
-              // for the failed step's one more attempt (owner decision 2026-12-19).
-              const latest = await latestRun(productionId);
-              if (
-                p.lifecycleState === "in-progress" &&
-                latest &&
-                canStartNewAttempt(latest) &&
-                (await unboundFlow(p.orderId)) === null
-              ) {
-                const grant = await retryCandidate(p);
-                if (grant && (await pausedOnFailure(p, grant.callId)))
-                  try {
-                    await repo.authorizeRetry(productionId, {
-                      callId: grant.callId,
-                      key: command.key,
-                    });
-                  } catch (error) {
-                    // A concurrent Continue granted it first: the grant is done.
-                    const row = await repo
-                      .getWork(productionId, grant.callId)
-                      .catch(() => null);
-                    if (!row?.retryAuthorization) throw error;
-                  }
-              }
-            }
-            return continueWith(productionId, command.key, command.lateReply);
-          }
+          case "continue":
+            return continueBooklet(productionId, command.key, {
+              lateReply: command.lateReply,
+              grantRetry: true,
+            });
           case "resume":
             return resumeFlow(productionId);
           case "reply":
@@ -2069,6 +2320,136 @@ export function bookletApplication(
         if (command.action !== "quote-revision")
           await signalBooklet(db, productionId);
       }
+    },
+
+    /**
+     * The server's own Continue of a Run that ended at its step budget, with the page
+     * closed or open (#64, K8, owner decision 2026-12-20). It is the creator's Continue
+     * (`continueBooklet`, one operation) under the Run's own actor, started only where
+     * that Continue starts plain work: it never charges and never needs fresh consent.
+     * It declines, with a reason, when the book is not unfinished and live, an account,
+     * Run or change stop is flagged, the Run is not the newest or did not end at the step
+     * budget, 4 Runs in a row did, the Run produced no progress, a start is unfinished, or
+     * a question is open or expired.
+     * A repeat or a concurrent call uses the same key, so one Run starts.
+     */
+    async carryOn(
+      productionId: string,
+      stoppedJobId: string,
+    ): Promise<
+      | { started: true }
+      | { started: false; reason: string; transient?: boolean }
+    > {
+      requireModule("booklets");
+      pathId(productionId);
+      const declined = (reason: string, transient = false) => ({
+        started: false as const,
+        reason,
+        ...(transient ? { transient } : {}),
+      });
+      const key = fingerprint(["auto-continue", stoppedJobId]);
+      if (
+        !accessPermitsSession(
+          await accountAccess(db, actor.uid),
+          actor.authTime,
+        )
+      )
+        return declined("account");
+      const p = await repo.getProduction(productionId);
+      // This continue already started its Run (a repeat, or the mark could not be closed).
+      const flowId = fingerprint([p.orderId, "continue", key]);
+      if (await existingRun(flowKey(flowId), productionId))
+        return { started: true };
+      if (p.lifecycleState !== "in-progress")
+        return declined("not-in-progress");
+      if (p.expiresAt && p.expiresAt <= new Date()) return declined("expired");
+      if (p.stopRequested) return declined(`stop-${p.stopRequested.reason}`);
+      const latest = await latestRun(productionId);
+      if (!latest || latest._id !== stoppedJobId) return declined("superseded");
+      if (
+        !canStartNewAttempt(latest) ||
+        outcomeOf(latest).code !== "step_budget"
+      )
+        return declined("not-step-budget");
+      if (
+        !stepBudgetStreakAllows(
+          await recentBookletRuns(db, actor.uid, productionId),
+        )
+      )
+        return declined("limit");
+      // The flow this same key committed before a Run could start resumes; another
+      // unfinished start is the creator's.
+      const unbound = await unboundFlow(p.orderId);
+      if (unbound !== null && unbound !== flowId)
+        return declined("unfinished-start");
+      // Progress: a specialist step that finished, or an acceptance, in the stopped Run.
+      // A Manager that only read and refused would burn paid Runs for nothing.
+      const mine = { ownerId: actor.uid, productionId, runId: latest._id };
+      if (
+        !(await db.collection("bookletWork").findOne(
+          {
+            ...mine,
+            service: { $ne: "manager" },
+            status: { $in: ["succeeded", "partial"] },
+          },
+          { projection: { _id: 1 } },
+        )) &&
+        !(await db
+          .collection("bookletAcceptances")
+          .findOne(mine, { projection: { _id: 1 } }))
+      )
+        return declined("no-progress");
+      // The Runs setting is operations' off switch; checked before a flow is committed.
+      if (!(await readSettings(db)).settings.runs.enabled)
+        return declined("runs-disabled", true);
+      // The page's own rule: an open question waits for its answer; an expired one
+      // is answered by the creator.
+      const asked = await humanRequests(productionId);
+      const [jobs, decisions, late] = await Promise.all([
+        aiJobs(db)
+          .find(
+            {
+              _id: { $in: [...new Set(asked.map((a) => a.human.runId))] },
+              uid: actor.uid,
+            },
+            { projection: { status: 1 } },
+          )
+          .toArray(),
+        nativeDecisions(asked.map((a) => a.human)),
+        lateReplies(
+          db,
+          actor.uid,
+          productionId,
+          asked.map((a) => a.human.requestId),
+        ),
+      ]);
+      const state = conversationState({
+        production: p,
+        asked,
+        decisions,
+        statusOf: new Map(jobs.map((j) => [j._id, j.status])),
+        latest,
+        late,
+        now: Date.now(),
+      });
+      const last = state.turns.at(-1);
+      if (last?.status === "open" || last?.status === "expired")
+        return declined("question");
+      // Work seen in progress may be this Run's own last moment: look again, and
+      // the newest-Run check declines for good when another Run has taken over.
+      if (state.working) return declined("working", true);
+      try {
+        await continueBooklet(productionId, key, { grantRetry: false });
+      } catch (error) {
+        // "Couldn't start yet" (the account's concurrency cap, a blip after the flow
+        // committed) is tried again with the same key; the flow resumes.
+        if (error instanceof AppError && error.code === "BOOKLET_START_PENDING")
+          return declined("start-pending", true);
+        if (error instanceof AppError && error.status < 500)
+          return declined(error.code.toLowerCase());
+        throw error;
+      }
+      return { started: true };
     },
 
     /**
@@ -2307,6 +2688,66 @@ export function bookletApplication(
           };
         }
       }
+      // The waiting panel's storyboard strip (#64, K6): the pictures' own state, read only
+      // while pictures are being made, from the same stored revisions the book view reads.
+      let pictures: BookletConversation["pictures"] = [];
+      if (
+        activity === "images" ||
+        progress.step?.line === "picture" ||
+        progress.step?.line === "check-picture"
+      ) {
+        const accepted = p.subjects.flatMap((s) =>
+          s.artifacts.flatMap((a) =>
+            (a.kind === "reference" || a.kind === "page-image") &&
+            a.acceptedRevisionId
+              ? [a.acceptedRevisionId]
+              : [],
+          ),
+        );
+        const keyOf = (revisionId: string) => `${actor.uid}:${revisionId}`;
+        const missing = accepted.filter((r) => !revisionPictures.has(keyOf(r)));
+        // An accepted revision may belong to the version this one was made from.
+        const stored = missing.length
+          ? await db
+              .collection<{
+                _id: string;
+                productionId: string;
+                assets?: { assetId?: unknown }[];
+              }>("bookletRevisions")
+              .find(
+                {
+                  ownerId: actor.uid,
+                  productionId: {
+                    $in: [productionId, p.sourceProductionId ?? productionId],
+                  },
+                  _id: { $in: missing },
+                },
+                { projection: { productionId: 1, assets: 1 } },
+              )
+              .toArray()
+          : [];
+        for (const r of stored) {
+          const assetId = r.assets?.[0]?.assetId;
+          if (typeof assetId !== "string") continue;
+          if (revisionPictures.size >= 5000) revisionPictures.clear();
+          revisionPictures.set(keyOf(r._id), {
+            assetId,
+            productionId: r.productionId,
+          });
+        }
+        pictures = picturesOf(p.subjects, (revisionId) => {
+          const found = revisionPictures.get(keyOf(revisionId));
+          return found
+            ? {
+                assetId: found.assetId,
+                source:
+                  found.productionId === productionId
+                    ? null
+                    : found.productionId,
+              }
+            : null;
+        });
+      }
       const references = turns.flatMap(({ turn }) => turnReferences(turn));
       const simulatedParts = await fakeParts(db, actor.uid, {
         revisionIds: references.map(({ target }) => target.revisionId),
@@ -2325,6 +2766,9 @@ export function bookletApplication(
         working,
         activity,
         ...progress,
+        finished: finishedOf(p.subjects),
+        pictures,
+        change: await changeScope(p, turns.at(-1)),
         canvas: {
           width: p.creativeConfigSnapshot.canvas.width,
           height: p.creativeConfigSnapshot.canvas.height,

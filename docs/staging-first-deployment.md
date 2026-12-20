@@ -126,8 +126,14 @@ Target hostname: `unitale-staging.uniwares.co.uk`.
    ```
 
    Send the **prepared** host input under `unitale\staging`, which A5 step 4 completes
-   with the Redis password. The base file of the same name at the top of
-   `.config\unitale` lacks it.
+   with the Redis password and the object-store credentials (`assetStorage`, filled from
+   `staging-asset-s3-access-key-id.txt` and `staging-asset-s3-secret-access-key.txt` under
+   `unitale\staging`; the helper lists either as missing and refuses to prepare without it).
+   The base file of the same name at the top of `.config\unitale` lacks both. The profile
+   must select `ASSET_STORE=s3` with `ASSET_S3_ENDPOINT`, `ASSET_S3_REGION` and
+   `ASSET_S3_BUCKET` set ([object storage](deployment.md#object-storage-for-bytes-staging-and-production));
+   the Mongo byte store is refused at startup outside local work. Redis now runs with
+   `maxmemory` 256 MB, `noeviction` and a 320 MB limit ([Redis memory](deployment.md#redis-memory)).
 
 2. In the **existing trusted root session** on srv1:
 
@@ -293,10 +299,12 @@ are not rehearsed:
    steps 3-4 of **Activating `execution_ready`** under Troubleshooting.
 3. Run Rollback, then check one Real/Real book.
 
-## Release the one-package booklet update (P7, planned)
+## Release the one-package booklet update (P7)
 
-Planned for P7 of the [responsiveness plan](features/booklet-generation/responsiveness-plan.md#p7-release-and-staging-measurement);
-nothing here has run, and each live step needs the owner's approval for that action. The
+Status 2026-12-20: the app and migrations `0008` and `0009` were released to staging that day
+(`6bdc551d`; `0009` applied by hand); the second group (commit `0631edf9`, with `0010` applied by hand) was released the same day, and the journey-5 fixes (PR #249, promotion #250, commit `673d84ce`, no migration) the same day;
+Manager package 0.6.0 is live on staging. The steps below are the plan of P7 of the [responsiveness plan](features/booklet-generation/responsiveness-plan.md#p7-release-and-staging-measurement)
+and stay as its record; each live step needs the owner's approval for that action. The
 app (P1 to P3), the specialist packages (P4) and Manager 0.5.0 (P5) ship together: the
 app no longer reads `contextContract` or the 0.4.0 context, so Manager revision 31 stops
 working against it. Production is inactive and holds no booklets; only staging changes.
@@ -305,10 +313,9 @@ working against it. Production is inactive and holds no booklets; only staging c
 
 1. Record each Dify app's current version (five specialists and the Manager draft and
    registered revision) and the staging app release being replaced.
-2. Merge the PR into `main`, then promote to `_staging`. Staging's migration controller
-   cannot apply migrations (its `recovery.json` is missing), so, as for `booklets:0007`,
-   the owner or Infrastructure takes a backup and applies `booklets:0008-reset` with the
-   image's migration runner; confirm it with the read-only migrations report. The reset
+2. Merge the PR into `main`, then promote to `_staging`. Staging's migrations are applied by hand
+   while the controller gap is open (see [Infrastructure's interim state](https://github.com/Uniwares-LTD/infrastructure/blob/main/docs/operations.md#unitale-staging-state-interim-data-operations-and-open-prerequisites)); `booklets:0008-reset` was applied that way, and
+   the read-only migrations report confirms it. The reset
    refuses to start while a booklet Run is active or a credit hold is open (release holds
    through the existing settlement), deletes the stored image files, then every booklet
    production, revision, work, assessment, asset and booklet Run, and verifies none
@@ -461,6 +468,17 @@ owner.
      Don't publish it. Manager package 0.4.0 needs the app release that adds
      `booklet_exchange_v2`, and a Dify catalog refresh after it.
   3. Re-register and provision as in steps 3-4 of **Activating `execution_ready`** above.
+
+  **Manager package 0.6.0 (K9 to K11; live on staging, 2026-12-20).** Order, each step with the owner's approval:
+
+  1. Release the app and confirm readiness.
+  2. Replace the Quality Reviewer's draft with the package (`node scripts/dify/sync-specialist.mjs --preview quality-reviewer`, then `--apply`), publish it (`node scripts/dify/publish-specialists.mjs quality-reviewer`) and confirm its Workflow Tool reads `synced`.
+  3. Preview, then apply, the Manager draft (`node scripts/dify/sync-draft.mjs`, then `--apply`); the script does not publish it.
+  4. In Administration → Orchestrators, re-register the Manager copy with **Saved draft — publish if changed** and confirm the registered workflow ID changed.
+  5. In Administration → Booklets, open **Earlier policies**, press **Re-provision**, then Preview and Provision.
+
+  Why: a 0.6.0 Manager against the old app is refused (it sends several items in one prepare); the new app with the registered 0.5.0 Manager works (single-item prepares; a stray `retain_original` is refused alone). Rollback: re-register the earlier Manager revision (and re-provision).
+
 - **A Run ends with "Paused to stay within this run's step limit":** staging's Dify sets
   only `LOOP_NODE_MAX_COUNT=100` (read 2026-12-07). `WORKFLOW_MAX_EXECUTION_STEPS` and
   `WORKFLOW_MAX_EXECUTION_TIME` keep their defaults of 500 steps and 1,200 seconds. The

@@ -116,6 +116,33 @@ T22 private image downloads passed local verification. The
 [booklet delivery map](features/booklet-generation/implementation-plan.md#issue-10-deliverables-and-dependency-map)
 records the browser verification. [Issue #22](https://github.com/Uniwares-LTD/unitale/issues/22)
 
+## Issue 64: booklet responsiveness and package (closed 2026-12-20)
+
+Issue #64 is closed. Its last code release is `673d84ce` (2026-12-20, PR #249, promotion #250, no migration);
+staging serves `67dc3043`, the same code plus docs. It carries checkpoints K1 to K11, picture sizes (G18), removal of
+used upload parts (G17), the review fixes (PR #247) and the journey-5 fixes (G25). Migrations up to
+`booklets:0010-reset` were applied by hand (the old staging booklets are discarded); the first staging backup was
+taken through the approval route on 2026-12-20 ([deployment](deployment.md#ai-activation-and-acceptance)).
+Manager package 0.6.0 is live; journey 5 (the fifth of the owner's 8 real books) finished on 2026-12-20 and is
+recorded in the [journey-5 record](features/booklet-generation/journey-5.md). State per item:
+[package review](features/booklet-generation/package-review.md#state-as-of-2026-12-20). The
+[responsiveness plan](features/booklet-generation/responsiveness-plan.md) is frozen.
+
+Carried by other issues:
+
+- QA #251 (ParhamBeik): release QA, including part 6 for the flows not yet seen on a real book (auto-continue at a
+  step limit, the waiting-panel strip (picture tiles), Cancel on a short-credit quote, the reference caps, a typed change with a finish
+  choice: C7, G7, G9). Internal evidence (C4, G11, the first-exchange command count) is read from the traces of
+  the books QA finishes.
+- #256 (ParhamBeik): G21 priced changes the Manager proposes
+  ([plan](features/booklet-generation/priced-change-plan.md), owner decisions accepted 2026-12-20), G22 and G23.
+- #257 (ParhamBeik): the style gallery.
+- #258 (sinasava): G20 and G24.
+
+Not tracked by an issue (recorded in the [package review](features/booklet-generation/package-review.md)): the G5
+decision (worker picture storage, waits for `retain` timings), K12 (pictures drawn in parallel, not built), a test
+for the character picker (K7), three of the 8 real journeys, and production set-up (storage keys, recovery).
+
 ## Booklet plan refresh after Unibase 0.5.0 merge
 
 On 2026-11-21 issue branch merge `dfa8d30` incorporated main `99cb6b5`.

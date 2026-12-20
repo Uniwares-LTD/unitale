@@ -18,6 +18,9 @@ import {
   type AssetSize,
   type AssetVariant,
   type AssetVariants,
+  limited,
+  uuid,
+  variantReferences,
 } from "./asset-variants";
 
 export type RunAsset = {
@@ -37,9 +40,7 @@ export type RunAsset = {
   status: "staged" | "ready";
   createdAt: Date;
 };
-export function uuid(hash: string) {
-  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-}
+export { uuid };
 export async function prepareResult(
   db: Db,
   job: AiJob,
@@ -350,23 +351,6 @@ export async function readOriginalAsset(asset: RunAsset) {
     throw new AppError("ASSET_UNAVAILABLE", "Image unavailable.", 503);
   return bytes;
 }
-// Lazy generation decodes full images; keep it bounded per process.
-let generating = 0;
-const waiting: (() => void)[] = [];
-async function limited<T>(work: () => Promise<T>) {
-  // A released slot passes directly to the oldest waiter, so a new caller
-  // cannot take it in between and exceed the limit.
-  if (generating >= 2)
-    await new Promise<void>((resolve) => waiting.push(resolve));
-  else generating++;
-  try {
-    return await work();
-  } finally {
-    const next = waiting.shift();
-    if (next) next();
-    else generating--;
-  }
-}
 // With a private store each variant is its own object under a key derived from
 // the asset and the variant digest; Mongo keeps only facts and the reference.
 // Without one (legacy) the bytes stay on the record.
@@ -445,7 +429,7 @@ export async function ensureAssetVariants(
   // Only a still-ready, still-owned asset receives variants, so generation
   // racing a deletion never writes image data back onto a removed record.
   const source = assetSources.find((entry) => entry.collection === collection)!;
-  await db.collection<RunAsset>(collection).updateOne(
+  const recorded = await db.collection<RunAsset>(collection).updateOne(
     {
       _id: asset._id,
       uid: asset.uid,
@@ -454,6 +438,21 @@ export async function ensureAssetVariants(
     },
     { $set: { variants } },
   );
+  // A deletion scheduled meanwhile: the objects just written have no record.
+  if (
+    !recorded.matchedCount &&
+    // Variants another call recorded first share these keys: keep them.
+    !(await db
+      .collection<RunAsset>(collection)
+      .findOne(
+        { _id: asset._id, uid: asset.uid, ...source.filter },
+        { projection: { _id: 1 } },
+      ))
+  ) {
+    const store = configuredObjectStore(parseAssetConfig(process.env));
+    for (const reference of variantReferences(variants))
+      await store?.remove(reference).catch(() => undefined);
+  }
   return variants;
 }
 export async function runAssetDigest(

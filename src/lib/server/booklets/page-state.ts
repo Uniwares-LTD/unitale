@@ -6,12 +6,57 @@ import {
   stepOf,
   stopKeyOf,
   usageReasonOf,
+  usageReasons,
   type BookletStep,
   type PauseMessage,
 } from "../../../project/booklets/page-progress";
 
 /** The longest Manager pause reason the page shows (the contract allows the same). */
 export const pauseReasonMax = 500;
+/** How many Runs in a row may end at the step limit before the page stops continuing itself. */
+export const autoContinueRuns = 4;
+/**
+ * How long the page keeps saying the book carries on by itself after its Run ended at the
+ * step budget. The server continues at once, or on the worker's next maintenance cycle,
+ * and retries a start that could not begin yet for this long (the same bound); past it,
+ * or once the server declined, the page shows the pause and its button (#64, K8).
+ */
+export const autoContinueShowMs = 2 * 60_000;
+
+/**
+ * The one rule behind automatic continuation, for the page and the server (#64, K8,
+ * owner decision 2026-12-20): the newest Run ended at the step budget, and fewer than
+ * `autoContinueRuns` Runs in a row did. `recent` is the booklet's newest Runs, newest first.
+ */
+export function stepBudgetStreakAllows(recent: Pick<AiJob, "execution">[]) {
+  return (
+    recent[0] !== undefined &&
+    outcomeOf(recent[0]).code === "step_budget" &&
+    (recent.length < autoContinueRuns ||
+      recent
+        .slice(0, autoContinueRuns)
+        .some((job) => outcomeOf(job).code !== "step_budget"))
+  );
+}
+
+/** A booklet's newest Runs, newest first: what `stepBudgetStreakAllows` reads. */
+export function recentBookletRuns(db: Db, uid: string, productionId: string) {
+  return aiJobs(db)
+    .find(
+      {
+        uid,
+        "run.target.adapter": "booklet",
+        "run.target.version": "2",
+        "run.target.id": productionId,
+      },
+      {
+        sort: { createdAt: -1, _id: -1 },
+        limit: autoContinueRuns,
+        projection: { "execution.outputs.booklet_result": 1 },
+      },
+    )
+    .toArray();
+}
 
 /**
  * The book page's progress line and pause message (#64, checkpoint 7). The step
@@ -27,6 +72,7 @@ export async function bookletPageState(
   uid: string,
   production: {
     _id: string;
+    stopRequested?: { reason: "account" | "run" | "change" };
     subjects: {
       id: string;
       kind: string;
@@ -41,9 +87,16 @@ export async function bookletPageState(
   pause: PauseMessage | null;
   pauseReason: string | null;
   service: string | null;
+  autoContinue: boolean;
 }> {
   if (!latest)
-    return { step: null, pause: null, pauseReason: null, service: null };
+    return {
+      step: null,
+      pause: null,
+      pauseReason: null,
+      service: null,
+      autoContinue: false,
+    };
   const work = db.collection<{
     service: string;
     operation: string;
@@ -72,6 +125,7 @@ export async function bookletPageState(
       pause: null,
       pauseReason: null,
       service,
+      autoContinue: false,
     };
   let stopped: "retryable" | "final" | null = null;
   if (latest.stopReason === "step-limit") {
@@ -118,8 +172,8 @@ export async function bookletPageState(
     status: latest.status,
     failure: latest.failure,
     code: typeof outcome.code === "string" ? outcome.code : null,
-    usageReason:
-      usageReasonOf(outcome.message) ?? usageReasonOf(outcome.reason),
+    usageReason: usageReasonFromOutcome(outcome),
+    stopReason: production.stopRequested?.reason ?? null,
     stopped,
     repeated,
   });
@@ -132,12 +186,46 @@ export async function bookletPageState(
     typeof outcome.reason === "string"
       ? outcome.reason.trim().slice(0, pauseReasonMax) || null
       : null;
-  return { step: null, service, pauseReason: reason, pause };
+  // A Run that only ran out of steps is carried on by the server, with the page open or
+  // not, while fewer than `autoContinueRuns` Runs in a row ended that way (owner decisions
+  // 2026-12-19 and 2026-12-20). The page only shows that the book carries on, while the
+  // server has neither started nor refused it (the Run's `autoContinue` mark is `due`);
+  // a refusal, or the fourth Run in a row, shows the pause with its button.
+  let autoContinue = false;
+  if (
+    pause === "general" &&
+    outcome.code === "step_budget" &&
+    latest.autoContinue?.state === "due" &&
+    Date.now() - latest.autoContinue.at.getTime() < autoContinueShowMs
+  )
+    autoContinue = stepBudgetStreakAllows(
+      await recentBookletRuns(db, uid, production._id),
+    );
+  return { step: null, service, pauseReason: reason, pause, autoContinue };
+}
+
+/** The usage reason an outcome names: in its text, or as the data field `usageReason`. */
+export function usageReasonFromOutcome(outcome: {
+  reason?: unknown;
+  message?: unknown;
+  usageReason?: unknown;
+}) {
+  return (
+    usageReasonOf(outcome.message) ??
+    usageReasonOf(outcome.reason) ??
+    usageReasons.find((reason) => reason === outcome.usageReason) ??
+    null
+  );
 }
 
 /** A Run's `booklet_result` as an object; an unreadable one is empty. */
-function outcomeOf(job: Pick<AiJob, "execution">) {
-  let outcome: { code?: unknown; reason?: unknown; message?: unknown } = {};
+export function outcomeOf(job: Pick<AiJob, "execution">) {
+  let outcome: {
+    code?: unknown;
+    reason?: unknown;
+    message?: unknown;
+    usageReason?: unknown;
+  } = {};
   try {
     const raw = job.execution?.outputs?.booklet_result;
     const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;

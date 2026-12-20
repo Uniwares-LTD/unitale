@@ -32,6 +32,7 @@ import {
   NewResponseButton,
   UserMessage,
   WaitRow,
+  type StoryboardView,
 } from "@/project/components/conversation/messages";
 import {
   bookletChangesSchema,
@@ -60,6 +61,7 @@ import {
 import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
 import { BookChangeDock } from "./change-dock";
+import { QuestionChangeQuote, useQuestionChange } from "./question-change";
 import { useRoundTiming } from "./round-timing";
 import {
   afterLongPoll,
@@ -73,13 +75,14 @@ import {
 } from "./delivery";
 import {
   continuable,
+  useDoneText,
   useLongWait,
   usePauseText,
   useStepText,
 } from "./page-messages";
-import { bookStages, forwardStage } from "../page-progress";
+import { bookStages, forwardStage, storyboardOf } from "../page-progress";
 import Link from "next/link";
-import { Library } from "lucide-react";
+import { Check, Library } from "lucide-react";
 
 type Turn = BookletConversation["turns"][number];
 type Interaction = Extract<
@@ -195,7 +198,17 @@ export function BookConversation({
   const open = data.turns.findLast((turn) => turn.status === "open") ?? null;
   const last = data.turns.at(-1) ?? null;
   // A saved manifest stays readable while a paid/included revision is active.
-  const working = data.working || awaiting || restarting !== null;
+  // A Run that only ran out of steps is continued by the server, with this page open or
+  // not (owner decisions 2026-12-19 and 2026-12-20): the page keeps showing the work, not a
+  // pause, while the server has neither started nor refused it. A refusal, or the fourth
+  // Run in a row, shows the pause with its button; the page never presses Continue itself.
+  const auto =
+    data.autoContinue &&
+    data.state === "in-progress" &&
+    last?.status !== "expired" &&
+    // An open question waits for its answer, whatever ended the Run.
+    last?.status !== "open";
+  const working = data.working || awaiting || restarting !== null || auto;
   const confirming = data.activity === "confirming";
   // The Run finished; its charge is settling, or could not be made (#64).
   const chargeConfirming = data.charge === "confirming";
@@ -203,7 +216,11 @@ export function BookConversation({
   const expired = last?.status === "expired";
   // Nothing the person can do here moves the book on (expired or stopped).
   const paused =
-    conversationPaused(data) && !awaiting && !sending && restarting === null;
+    conversationPaused(data) &&
+    !awaiting &&
+    !sending &&
+    restarting === null &&
+    !auto;
   // A charge that could not be made replaces the result (S8).
   const reader = chargeFailed ? null : data.reader;
   const cover = Number(reader?.pages[0].cover ?? false);
@@ -247,6 +264,7 @@ export function BookConversation({
   // The step's drafted line (S9), else the stage's text.
   const stepText = useStepText();
   const pauseText = usePauseText();
+  const doneText = useDoneText();
   const waitText =
     restarting !== null
       ? t("m8b6aa6284222")
@@ -289,6 +307,33 @@ export function BookConversation({
           ],
           current: stageShown,
         };
+
+  // The pictures of the stage being made, one tile each (#64, K6); none for text stages.
+  const board = storyboardOf(data.pictures, data.step, data.activity);
+  const storyboard: StoryboardView | undefined = board
+    ? {
+        label: t("m3c1ce167335b"),
+        summary:
+          board.total === null
+            ? t("mf1e1e74e37ca", { done: board.done })
+            : t("mf34db939efba", { done: board.done, total: board.total }),
+        tiles: board.tiles.map((tile, index) => ({
+          state: tile.state,
+          // An inherited picture is served under the production that owns it.
+          src: tile.assetId
+            ? assetUrl(tile.source ?? data.productionId, tile.assetId, 160)
+            : null,
+          label:
+            tile.state === "done"
+              ? t("m0b30ab3bbf74", { index: index + 1 })
+              : tile.state === "current"
+                ? board.total === null
+                  ? t("m5e07e174f601", { index: index + 1 })
+                  : t("m08d1c2b81dac", { index: index + 1, total: board.total })
+                : t("m7b16dcac6272", { index: index + 1 }),
+        })),
+      }
+    : undefined;
 
   // Takes a conversation read or a woken long poll's copy into the page. `began` is
   // when its request was sent; an answer to an older request than the one shown is
@@ -779,6 +824,28 @@ export function BookConversation({
             })()}
           </li>
         ))}
+        {data.state === "in-progress" && data.finished.length > 0 && (
+          // What the book has finished so far, one line each, so the wait reads as progress.
+          <li>
+            <ul
+              aria-label={t("maaec4af67fd1")}
+              className="space-y-1 text-caption text-muted-foreground"
+            >
+              {data.finished.map((done) => (
+                <li
+                  key={`${done.line}:${done.label ?? done.index ?? ""}`}
+                  className="flex items-center gap-2"
+                >
+                  <Check
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-primary"
+                  />
+                  <span>{doneText(done)}</span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        )}
         {waiting && (
           // The next reply's own slot: its glowing mascot becomes that reply's
           // header when the text starts streaming in below it. The announcer
@@ -786,16 +853,7 @@ export function BookConversation({
           // often silent.
           <li>
             <AgentMessage name={agentName} working>
-              <WaitRow
-                steps={bookSteps}
-                artwork={
-                  data.activity === "art" ||
-                  data.activity === "layout" ||
-                  data.activity === "images"
-                    ? t("mdd7a38647d5f")
-                    : undefined
-                }
-              >
+              <WaitRow steps={bookSteps} storyboard={storyboard}>
                 {waitText}
                 {longWait && (
                   <span className="mt-1 block text-caption font-normal text-muted-foreground">
@@ -1068,6 +1126,14 @@ export function BookConversation({
               reviewDrafts={reviewDrafts}
               setReviewDrafts={setReviewDrafts}
               onSend={sendReply}
+              change={open ? data.change : null}
+              onChangeStarted={(reply) => {
+                if (open) setShown({ requestId: open.requestId, reply });
+                clearSubmittedDraft(reply);
+                pinned.current = true;
+                setAwaiting(true);
+                void refresh();
+              }}
               late={expired && !working ? last : null}
               onSendLate={sendLate}
               refocusRef={refocusReply}
@@ -1138,6 +1204,8 @@ function ReplyDock({
   reviewDrafts,
   setReviewDrafts,
   onSend,
+  change,
+  onChangeStarted,
   late,
   onSendLate,
   refocusRef,
@@ -1154,6 +1222,9 @@ function ReplyDock({
   reviewDrafts: ReviewDrafts;
   setReviewDrafts: Dispatch<SetStateAction<ReviewDrafts>>;
   onSend: (turn: Turn, reply: BookletReply) => Promise<null | SendProblem>;
+  // R06: what a change typed at this question would revise, priced before it is sent.
+  change: BookletConversation["change"];
+  onChangeStarted: (reply: BookletReply) => void;
   // The expired last question: Send continues the book with the typed text.
   late: Turn | null;
   onSendLate: (turn: Turn, text: string) => Promise<null | SendProblem>;
@@ -1169,6 +1240,7 @@ function ReplyDock({
   );
   const [attempt, setAttempt] = useState<BookletReply | null>(null);
   const [focused, setFocused] = useState(false);
+  const changing = useQuestionChange(productionId, change, onChangeStarted);
   // Questions asked together show one after another; the answers stay here,
   // with Back, until the last one is sent as one reply. Leaving sends nothing,
   // so it asks first while any answer is unsent (#64, question f); the typed
@@ -1246,6 +1318,22 @@ function ReplyDock({
       return;
     }
     setProblem(null);
+    // A typed change to what the question shows is priced and confirmed first (R06).
+    // Text typed instead of the offered choices, or as changes to an approval: a
+    // question with no choices is answered in text, and a note beside a choice is its note.
+    const typed =
+      checked.reply.kind === "changes" ||
+      (checked.reply.kind === "answer" &&
+        !!checked.reply.text.trim() &&
+        !checked.reply.choices.length &&
+        interaction?.type === "question" &&
+        interaction.options.length > 0);
+    if (changing.offered && typed)
+      return void changing.review({
+        requestId: turn.requestId,
+        key: keyFor(turn.requestId),
+        reply: checked.reply,
+      });
     setAttempt(checked.reply);
     // Send and Approve turn off while the book works, which drops a keyboard
     // user's focus to the page; the next turn's first control takes it.
@@ -1448,6 +1536,7 @@ function ReplyDock({
           {t("mb3f9b4ef46c3")}
         </Button>
       )}
+      <QuestionChangeQuote state={changing} />
       {problem && (
         <div className="flex flex-wrap items-center gap-2" role="alert">
           <p className="text-supporting text-destructive">
@@ -1480,9 +1569,9 @@ function ReplyDock({
           value={draftText}
           onChange={updateDraft}
           onSend={sendTyped}
-          canSend={canSend}
-          pending={sending}
-          readOnly={unconfirmed}
+          canSend={canSend && !changing.quote && !changing.quoting}
+          pending={sending || changing.quoting}
+          readOnly={unconfirmed || !!changing.quote}
           // Typing a change is its own mode: the field takes the emphasis.
           className={editing ? "border-2 border-primary" : undefined}
           disabled={!typingAllowed}

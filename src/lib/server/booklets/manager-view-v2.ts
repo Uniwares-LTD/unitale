@@ -110,7 +110,9 @@ export function strip<T>(value: T): T {
 
 function checkpointView(checkpoint: unknown) {
   if (!isObj(checkpoint)) return {};
-  const { journal, ...rest } = checkpoint;
+  // K11: a picture queue is the app's own; the Manager reads only `undrawn`.
+  const { journal, pictures: _pictures, ...rest } = checkpoint;
+  void _pictures;
   return {
     ...strip(rest),
     // The journal's refs are call IDs or hashes the Manager never cites.

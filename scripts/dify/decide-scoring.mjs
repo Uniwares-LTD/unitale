@@ -5,6 +5,9 @@
 // action's signature, with an optional quantifier: "?" (0 or 1), "*" (any) or "+" (1 or
 // more). Signatures:
 //   - a service action:   "service:<service>.<operation>", e.g. "service:story-planner.cast";
+//                         an image-executor prepare of n > 1 pictures adds "=<n>" (K11).
+//                         Such a prepare is scored by its count only: which subjects, and
+//                         in which order, is the app's fill and guard to check;
 //   - request_human:      "request_human:approval", "request_human:styles" or
 //                         "request_human:questions=<n>";
 //   - any other action:   its name, e.g. "index" or "pause".
@@ -19,14 +22,20 @@
 
 export const actions = [
   "save_revision", "index", "request_human", "record_acceptance", "complete",
-  "service", "retain_original", "reconcile_work", "wait", "pause",
+  "service", "reconcile_work", "wait", "pause",
 ];
 const difySteps = ["service", "request_human", "wait", "pause"];
 const consequential = ["service", "record_acceptance", "complete"];
 
 /** One action's signature, as the patterns name it. */
 export function signature(action) {
-  if (action.action === "service") return `service:${action.service}.${action.operation}`;
+  if (action.action === "service") {
+    const sig = `service:${action.service}.${action.operation}`;
+    const n = Array.isArray(action.items) ? action.items.length : 0;
+    return action.service === "image-executor" && action.operation === "prepare" && n > 1
+      ? `${sig}=${n}`
+      : sig;
+  }
   if (action.action === "request_human") {
     const parts = Array.isArray(action.turn?.parts) ? action.turn.parts : [];
     if (parts.some((p) => p?.type === "approval")) return "request_human:approval";

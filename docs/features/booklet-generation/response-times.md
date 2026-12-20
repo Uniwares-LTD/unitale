@@ -18,9 +18,11 @@ Status for #64:
   booklet action is stopped for passing one. Only the guards against stuck work stop a
   Run: D19's two step limits, kept at 5 and 3 minutes and changeable in Administration,
   and Dify's own Run limits.
-- **Built so far** (checkpoints 0-7 are on the consolidated branch; the staging release
-  and its measurements are not done, see the
-  [plan's status](responsiveness-plan.md#status-and-resume)):
+- **Built so far** (state of 2026-12-20: checkpoints 0-7, P1a to P5 and K1 to K8 are released
+  to staging, release `6bdc551d`; K9 to K11 (app side), picture sizes and removal of upload parts are
+  released to staging with `0631edf9`, and the journey-5 fixes with `673d84ce`; journey 5 (a real book, 2026-12-20) finished in one Manager run of 442 s, 40 exchanges, median exchange 4.0 s; measurement of the released app continues with the
+  real journeys, see the [package review](package-review.md#state-as-of-2026-12-20) and the
+  frozen [plan's status](responsiveness-plan.md#status-and-resume)):
   - **Measurement:** per-call timing records, the transport probe, the
     [loop probe](#loop-probe-2026-12-12) and the staging Dify scripts in `scripts/dify/`.
     The book page times each conversation round and reports it in the background (R9,
@@ -36,7 +38,7 @@ Status for #64:
     `manager-model` setting (shipped as Strong) and the `imageChecks` setting; see
     [MCP guidance](../../mcp.md#booklet-exchange-64) and the
     [workflow package](workflow-package/README.md).
-  - **One-package work (P1a to P5, on `task/64-responsiveness`, unreleased):** the app
+  - **One-package work (P1a to P5, merged and released to staging by 2026-12-20):** the app
     fills what it knows before its checks (`fills-v2.ts`: sources, targets, item IDs, review
     windows, a Generate's preparation by `callId`) and every refusal starts with what to do;
     the Manager reads `managerView`, a hash-free excerpted context; specialist code nodes fill
@@ -133,9 +135,16 @@ Made by the product owner on 2026-12-11, after the review:
   cover only reads and timings, logs and diagnostic evidence. Restructuring the record so
   writes can run in parallel was declined as a larger change.
 - **D14. The Manager package owns the review rule.** It states which versions are final
-  and reviewed; the app carries the steps out and records them. The app does not itself
-  refuse an acceptance without a passing review, as [PRD R10](prd.md#r10--quality)
-  intends.
+  and reviewed; the app carries the steps out and records them. The package also decides
+  what happens after a failed review: correct, regenerate, ask or pause.
+  Amended 2026-12-20 to match the implementation (owner instruction in the #64 session):
+  the app does keep one evidence rule. It refuses an acceptance unless a complete, passing
+  review of that exact revision (same content hash, pictures, policy and reviewer, with
+  its targets among those reviewed) is recorded, and a completion unless the current manifest's whole-book review
+  covers every page, original and comparison. This keeps "accepted" meaning "the version
+  that was reviewed"; it does not choose what gets reviewed. The earlier sentence, "The
+  app does not itself refuse an acceptance without a passing review", is withdrawn, and
+  [PRD R10](prd.md#r10--quality) is amended with it.
 - **D15. Image review starts permissive.** An image check fails only for obvious errors
   and problems that must not end up in the book; anything else is recorded as a
   limitation. It may be made stricter later. When a booklet uses two checks and a
@@ -179,6 +188,19 @@ Made by the product owner on 2026-12-11, after the review:
     lasts. For pictures the allowance is 0 by default, so a stopped picture is not
     retried; an administrator can raise it in Administration → Booklets → retry
     defaults, for booklets created afterwards (owner, 2026-12-13).
+  - A picture that was drawn but could not be stored (its download link expired or the
+    store refused it) is a different case from a stopped step, and it is drawn again
+    (owner, 2026-12-19: "Continue should grant retry itself"). Continue grants one more
+    attempt to a failed step that was not stopped at its limit, once its allowance is used;
+    for a lost picture the app also draws it again by itself when the Manager sends the
+    same preparation again. The redraw is one more picture call against the booklet's
+    picture-call limit and changes nothing the creator pays. See
+    [stopped steps](../../runs.md#stopped-steps).
+  - A Run that ended at its own step budget is continued by the server without a press.
+    When 4 Runs in a row have each ended there, the creator presses Continue (owner,
+    2026-12-19). Amended 2026-12-20 (owner decision, "the rule of thumb is not to waste
+    paid work"): the server does this also when the page is closed, within the same limit
+    of 4. See [stopped steps](../../runs.md#stopped-steps).
   - Timing records are kept 30 days.
   - A deployment restart resumes a run within 30 s.
 - **D20. The targets hold while 3 booklets are active at once on staging.** This sets
@@ -201,7 +223,9 @@ Made by the product owner on 2026-12-11, after the review:
   2026-12-14). The app holds no questioning policy: it neither collects answers ahead of
   the Manager (for example the audience on the start form) nor names the questions due.
   The audience may come from the first message, from later context, or not be asked at
-  all, and a change to that order is a Manager package change, never an app change. See
+  all, and a change to that order is a Manager package change, never an app change. The
+  app stores the brief's audience as the plain value "Not stated" when the start gave
+  none; that is data the Manager reads, not a marker that decides a question. See
   [PRD R05](prd.md#r05--orchestration-and-human-decisions) and the
   [authoring rules](workflow-package/README.md#authoring-rules-from-staging-acceptance).
 - **D23. A suspension or cancellation does not stop a Run at once** (owner, 2026-12-14).
@@ -253,6 +277,16 @@ Made by the product owner on 2026-12-11, after the review:
   cannot be stopped and may still finish. That result is never used, the platform bears
   its cost, and the [plan](responsiveness-plan.md#7-page-experience-and-long-waits)
   records each case.
+  A second exception, accepted on 2026-12-20: a result is trusted only through its observed
+  native execution, except Fake results and the app-computed picture preparation. The app
+  computes a picture's Prepare itself inside the exchange that dispatches it (pure code, no model or provider
+  call; the package's own check is ported and a parity test compares both). Its work row is succeeded
+  with its result, no observation, no usage record and the call origin `app-prepare`; the
+  trust check accepts that origin for an `image-executor` `prepare` row only. The Generate
+  child still runs its own checks, including the attached original files. The Prepare's
+  own check of the originals' Dify file IDs is not repeated: the app attaches each original
+  itself, so the Manager cannot cause a mismatch, and a store failure is refused when the
+  exchange attaches the originals to the Generate reply.
   Speed comes from removing and merging steps, not from dropping these checks.
 
 ## Strengthenings (accepted)
@@ -275,6 +309,10 @@ measured round.
 
 - **Conversation rounds.** The first message of a new book, Continue, Retry, approving
   and asking for a change are conversation rounds under row 2.
+- **One accepted wait outside the 0.25 s poll rule** (recorded 2026-12-20): confirming a
+  change typed at a question waits for the Run it interrupts to end, checking every
+  0.5 s for up to 25 s, and then tells the creator the change is saved and to try again.
+  The page shows the confirmation as pending for that time.
 - **Rounds that start a Run** add the Run's first exchange: they are judged against about
   4.1 s typical and 5 s worst (accepted 2026-12-11, confirmed 2026-12-12).
 - **Answering inside an active Run** is judged against about 5.4 s typical, with no worst
@@ -579,6 +617,23 @@ inside a Run resumes in 2.48 s (8.83 s worst timed answer) instead of 0.3 s.
 | Text step, review passes                | 5.3 s            | about 7.4 s            | 5.5 s / 8 s            |
 | Image step, one check, Prepare included | 6.4 s            | about 9.5 s            | 6.5 s / 10 s           |
 
+**Implemented afterwards (#64, 2026-12-20, released with `6bdc551d`):** the app computes a picture's Prepare itself
+inside the exchange that dispatches it, so an image step with its review counts 3 exchanges, 3 loop
+iterations and 2 child calls, not 4, 4 and 3 (the picture alone, up to its stored original and
+the dispatched review, goes from 3 exchanges and 2 child calls to 2 and 1), and the Prepare's Dify run is gone. On the
+figures above that is about 2.1 s (one exchange, one iteration, one child call); the
+study behind the change estimated about 5 s a picture from staging timings. Neither is
+measured after the change. The table rows above are the figures before it.
+
+**Built afterwards, unpublished (#64 package review K9-K11, 2026-12-20; derived, not measured):**
+a decision may now prepare two to four pictures, so each picture after the first needs no
+Manager decision of its own and starts in the exchange that accepts the one before (saving
+about 1 s a picture with the faster model, 2.1 s with Strong, plus the exchange and loop
+iteration that carried that decision). One result that saves several texts is reviewed in
+one reviewer call of up to four items instead of one call each (one child call, about 0.62 s,
+saved per further item; the reviewer's model time per call is not measured). The page
+references the app adds (K10) add image-input tokens to each page's Generate, not calls.
+
 The table uses the 1 s decision of a faster model. The setting ships as Strong, with a
 measured 2.1 s decision, which adds 1.1 s to each row; the plan's
 [shipped strong model view](responsiveness-plan.md#shipped-strong-model-view) gives
@@ -610,7 +665,7 @@ Found by the review; the [implementation plan](responsiveness-plan.md) settles e
 - **Two image checks in parallel.** They fit best inside the reviewer's child workflow,
   or as one call that covers both.
 - **Turn limit.** At 5 node executions, about 100 conversation rounds fit Dify's 500-step
-  limit; today's 16-23 per turn fit 21-31, and Dify's `loop_count` is 20 (the app's own Manager turn limit defaults to 200). Each avoided
+  limit; today's 16-23 per turn fit 21-31, and Dify's `loop_count` was 20 for revision 29 and is 71 from Manager package 0.4.0 (the app's own Manager turn limit defaults to 200). Each avoided
   Continue avoids a new Run.
 - **App checks that assume the old rules.** These need changing for D5:
   - the preflight fact in the context;

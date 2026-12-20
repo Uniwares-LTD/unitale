@@ -87,13 +87,17 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    command: [sh, -c, 'exec redis-server --save "" --appendonly no --requirepass "$$(cat /run/secrets/redis-password)"']
+    # Booklet upload parts (base64, 2 h expiry) and rate-limit counters share this instance.
+    # noeviction: a full Redis refuses new writes (the app answers 409 "Transfer storage is
+    # unavailable; retry the same call." or fails closed on rate limits) and never drops a
+    # part or counter silently. Sizing: docs/deployment.md, "Redis memory".
+    command: [sh, -c, 'exec redis-server --save "" --appendonly no --maxmemory 256mb --maxmemory-policy noeviction --requirepass "$$(cat /run/secrets/redis-password)"']
     volumes:
       - ./redis-password:/run/secrets/redis-password:ro
     tmpfs:
       - /data:uid=1001,gid=1001,mode=0700
     networks: [application]
-    mem_limit: 128m
+    mem_limit: 320m
   ingress:
     image: ${NGINX_IMAGE:?required}
     user: "101:101"

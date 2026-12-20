@@ -1357,7 +1357,7 @@ The facade, commerce, media, history and recovery services from checkpoint 10 ar
 | Manager                                | The Dify Manager workflow is extended to emit conversational turns and approval requests; the workflow package is re-validated and its hashes refreshed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Page frame (2026-11-23)                | The conversation pages use a **focused full-screen frame** like the prototype: no app sidebar or browsing header, only a compact chat header (back and theme). This needs a small reusable Unibase change that lets a page opt out of the shell frame. It follows the usual path: a Unibase branch and PR, adoption into Unitale `main`, then a merge into this branch. Publishing that change needs its own authorization. **Delivered 2026-11-23:** Uniwares-LTD/unibase#69 (`a590eef`, extension `focusedRoutes` and `ThemeToggle`) was adopted into Unitale `main` by #17 (`b702406`) and merged into this branch. The booklet extension declared `focusedRoutes: ["/books"]`, so the entry and conversation pages used it. **Changed 2026-12-03 (#41 `L1`):** only `/books/new` stays focused (`focusedRoutes: ["/books/new"]`); the Library and book pages use the full app header with account, credits and language. |
 | Entry frame (confirmed 2026-11-23)     | `/books/new` keeps the focused frame, including when returning from sign-in.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Audience marker (2026-11-23)           | Kept: an idea-only start records the fixed brief audience `audienceNotStated` ("Not stated yet; ask the owner."), and the Manager asks. `briefSchema` is unchanged.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Audience marker (2026-11-23)           | Kept: an idea-only start stores the brief audience `Not stated` (`src/lib/server/booklets/application.ts`); whether to ask is the Manager package's decision (D22). `briefSchema` is unchanged. The identifier `audienceNotStated` and its text were retired with the one-package release (#64).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Start consent (2026-11-23)             | Kept as an **inline consent card** with an explicit "Start my book" action that states the pages, price and balance. This is an accepted exception to the Unibase convention that paid actions confirm in an `AlertDialog`; it applies only to this card.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 #### Conversation model
@@ -1413,6 +1413,32 @@ and checkpoint progress, and revises the next sub-checkpoint's plan.
 | 10C.4 Conversation UI                          | Verified locally (2026-11-23) | Booklet Runs route to the focused conversation. The conversation carries the approved artwork, reader, reveal, waiting, recovery and history patterns. The deployed-shape local browser matrix, CSP and prototype comparison pass.                                                                                                                                                                                                                                                                                                                                   |
 | 10C.5 Verification and handoff                 | Verified locally (2026-11-23) | Rebuilt and reran the served journeys, affected offline suites and package audit. A native reply stays pending until its confirmed output matches the recorded answer. The exact reviewed revision and the two whole-checkpoint review passes are tracked on [issue #10](https://github.com/Uniwares-LTD/unitale/issues/10).                                                                                                                                                                                                                                         |
 
+Added for #64 (2026-12-19/20). The conversation page gained:
+
+- Step and done lines: a line for the step in progress, and one line per finished
+  artifact (`useDoneText` in `src/project/booklets/conversation/page-messages.ts`).
+- A long-wait line after 20 seconds without a visible change (`LONG_WAIT_MS` in
+  `src/project/booklets/page-progress.ts`).
+- A storyboard strip in the waiting panel (K6, 2026-12-20, owner-approved): one small page-shaped
+  tile per picture of the stage being made; finished ones show their picture, the one being drawn
+  shimmers, the rest are outlines, with a polite "pictures ready" line. `storyboardOf` and
+  `picturesOf` in `page-progress.ts`; `StoryboardStrip` in `src/project/components/conversation/messages.tsx`;
+  the conversation carries `pictures` (per group: finished or not, and the stored picture). The step names its picture group (`BookletStep.group`), so equal-sized groups are never
+  confused; a picture drawn again shows as current over its old picture; an inherited picture is
+  served under the production that owns it. Each tile has no Test/Fake mark of its own (the existing
+  badge is a text badge too large for a 40 px tile): the page-level "Includes Test/Fake content" badge
+  stays. It replaces the two-frame placeholder; stages without pictures show no strip.
+- Pause messages chosen by the pause code (`pauseMessageFor` in `page-progress.ts`).
+- Automatic continuation of a Run that reached its step limit: until 4 Runs in a row have
+  each ended there, by the server with the page open or closed (K8, 2026-12-20): the Run's
+  settlement marks it due, the worker continues it as the creator's own Continue, and its
+  maintenance cycle picks up a missed one (`src/lib/server/booklets/auto-continue.ts`;
+  `carryOn` in `application.ts`; `autoContinueRuns` in `page-state.ts`). The page shows
+  that the book carries on and never presses Continue (`book-conversation.tsx`).
+- A change typed at a question is priced and confirmed as a revision before it is sent
+  (`src/project/booklets/conversation/question-change.tsx`; `changeScope` and
+  `endForChange` in `application.ts`; PRD R06).
+
 #### 10C.2 local verification (2026-11-23)
 
 - The production browser fixture returned a signed-out visitor to the focused
@@ -1440,8 +1466,8 @@ existing components, and new components are reusable. See
   owner's available credits. Signed-out visitors keep their idea in this tab's
   session storage across sign-in. The start is `start-idea`: the server derives the
   title from the idea's first line, uses the UI language when the package offers it,
-  starts with empty character and location lists, and sets the audience marker
-  `audienceNotStated` for the Manager to ask about. The quote, `quoteHash`,
+  starts with empty character and location lists, and stores the audience `Not stated`
+  (the Manager package decides whether to ask; D22). The quote, `quoteHash`,
   `acceptedCredits` and resumable start are unchanged.
 - **Conversation** `/books/[id]`: turns come from the validated `request_human`
   receipts, matched to native decisions as `human_response` matches them (never
@@ -1459,7 +1485,9 @@ existing components, and new components are reusable. See
   when the connection returns. A book that cannot move on from its page (its last
   question expired, or nothing is running, asking or confirming) shows one honest
   notice with a link to the library, and the library labels it Paused.
-- **Late reply after a timed-out question** (local only, pending Manager support):
+- **Late reply after a timed-out question** (app side implemented; the Manager does not
+  support it, checked 2026-12-20: package 0.5.0 declares only the private `context` input,
+  so `continueWith` refuses with "This Manager can't read a late reply yet."):
   when the last question expired, the composer stays open. Send uses `continue`
   with the optional, additive `lateReply {requestId, text}`. The server accepts it
   only for the latest question, only once its native decision expired unanswered,

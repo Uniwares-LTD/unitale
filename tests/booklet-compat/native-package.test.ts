@@ -3481,7 +3481,7 @@ test("the Manager offers only actions it can perform, by reference, and refreshe
   );
 });
 
-test("package 0.5.0's loop: one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
+test("package 0.6.0's loop (unchanged since 0.5.0): one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
   const graph = apps.manager.workflow.graph;
   const node = (id: string) => graph.nodes.find((n: any) => n.id === id)?.data;
   const to = (source: string, handle = "source") =>
@@ -3769,7 +3769,7 @@ test("package 0.5.0's loop: one exchange per iteration, a branch per next, and a
   assert.deepEqual(inspected.privateTools, ["booklet_exchange_v2"]);
 });
 
-test("package 0.5.0's prompt: one template per action, the fixed tables, the context's shape, and the app's action list", () => {
+test("package 0.6.0's prompt: one template per action, the fixed tables, the context's shape, and the app's action list", () => {
   const nodes = apps.manager.workflow.graph.nodes;
   const prompt = nodes.find((n: any) => n.id === "decide").data
     .prompt_template[0].text as string;
@@ -3795,6 +3795,13 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
     prompt.match(/^Allowed actions: (.*)$/m)![1].split(", "),
     actions,
   );
+  // The app also reads names an older Manager may send and refuses each alone (K11); the
+  // prompt never offers one.
+  assert.ok(
+    /export const legacyActions = \{\n {2}retain_original:/.test(exchange),
+  );
+  assert.ok(!actions.includes("retain_original"));
+  assert.doesNotMatch(prompt, /retain_original/);
   // One template per action shape, each starting its own line.
   for (const action of actions)
     assert.match(prompt, new RegExp("^- " + action + ": ", "m"), action);
@@ -3802,7 +3809,9 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
     "Return actions_json, a JSON list of 1 to 8 action objects",
     "A service, request_human, wait or pause action ends the decision: put at most one of them, and only last.",
     'A service action carries "final": true or false.',
-    "A picture is one decision: choose image-executor prepare with final true",
+    "Pictures: choose image-executor prepare with final true, one item per picture (up to four) in drawing order",
+    "never across a stage lock or creator checkpoint (references and pages never share one)",
+    "then the next once it is accepted. checkpoint.undrawn lists only pictures whose Generate never ran or was refused: send them again.",
     "A turn holds either exactly one styles or approval part, or 1 to 4 question parts.",
     "Ask at most 4 together, and never together with an approval or a style choice",
     '{version:1,kind:"answers",items:[{partId,reply}]}',
@@ -3831,10 +3840,97 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
     'Page roles: "cover" or "story"',
     "Review operations by what is reviewed",
     '"kind":"book-manifest"}',
-    // The audience question belongs to the package (D22).
-    'brief.audience reads "Not stated" and the idea names no audience, ask',
+    // What to ask belongs to the package (D22), one general rule: no audience-specific one.
+    "ask only what is still unsettled and would change the work",
+    // The three default checkpoints, the finish option and typed text (package review K2, K3).
+    "Creator checkpoints, in this order: (1) story",
+    // Journey 5 (2026-12-20): fixed question ids, a "finish" never worded as stopping, and a
+    // single style sample shown with a checkpoint question (the staging package gives one).
+    'A checkpoint question has id "story", "style" or "characters"',
+    'options {id:"continue",label:"Looks good, continue"} and {id:"finish",label:"Make the rest without asking me"}, in the book\'s language, never worded as finishing or stopping here',
+    'or a single sample as {type:"image",target,alt} with a checkpoint question',
+    "The reply answers the question in checkpoint.humanInteraction (part or questions): a checkpoint asked there is now answered.",
+    "answered: the last 6 answers [{id,prompt,choices,text}]",
+    'After "finish", or when the creator asked for no questions, skip the remaining checkpoints',
+    'a "finish" in it stands for the rest of the book, and a checkpoint whose id is answered there is done while the work it shows is unchanged: the app refuses it asked again',
+    "While humanInteraction.change is present, the app started the creator's change from their answer",
+    "earliest first, instead of the smallest affected artifact",
+    "Without it, typed text is an ordinary answer: use it for open work and revise nothing accepted",
+    "After source changes (a creator's change excepted)",
+    "a longer book takes several windows until manifestReview covers every page, original and comparison",
+    "A failed Generate is retried by the creator's Continue, never by you",
+    "A checkpoint is asked again only when the work it shows changed and nothing later was built on it",
+    // Stage locks, one target per picture, no invented values, a lost picture (package review K2).
+    "Stage locks (context.stageLocks): a style-sample picture locks the story",
+    "Locked work is refused: continue with open work, and pause when none remains",
+    "prepare one to four items, one picture each",
+    "for a page, the layout and its subjects' references for its preparation",
+    "Never write a value the context or a refusal did not show, except new IDs and text you compose",
+    "Cite only the other sources",
+    "it is history, though its finish choice and change, while present, stand",
+    "A picture drawn but lost before it was stored (its work row carries recovery) is drawn again when you send the same prepare for its target again",
+    "send no retryOf, and reconcile or retain nothing",
+    "The app adds the attempt to the reviews it sends itself",
   ])
     assert.ok(prompt.includes(rule), rule);
+  // The checkpoints keep their order: story, then style, then characters.
+  assert.match(prompt, /\(1\) story:[^]*\(2\) style:[^]*\(3\) characters:/);
+  // The story checkpoint shows the concept, whose title and premise the app fills.
+  assert.match(prompt, /\(1\) story:[^]*synopsis part targeting the concept/);
+  // Every context field a rule uses is named in the reading list, which comes first, and
+  // the Manager's view carries it.
+  const reading = prompt.slice(
+    prompt.indexOf("READING THE CONTEXT"),
+    prompt.indexOf("CITING"),
+  );
+  const view = readFileSync(
+    "src/lib/server/booklets/manager-view-v2.ts",
+    "utf8",
+  );
+  const workFacts = readFileSync(
+    "src/lib/server/booklets/mcp-tools-v2.ts",
+    "utf8",
+  );
+  // Each is a key the Manager is given: the view projects it, or the checkpoint, which reaches
+  // the Manager whole (its journal cut to action and outcome), holds it where the app writes it.
+  const guard = readFileSync("src/lib/server/booklets/guard-v2.ts", "utf8");
+  const lifecycle = readFileSync(
+    "src/lib/server/booklets/lifecycle-v2.ts",
+    "utf8",
+  );
+  for (const [field, source, projected] of [
+    ["stageLocks", view, /^\s+stageLocks: context\.stageLocks,/m],
+    ["retryPolicy", view, /^\s+retryPolicy: context\.retryPolicy,/m],
+    ["usage", view, /^\s+usage: context\.usage,/m],
+    ["aiModes", view, /\{ aiModes: context\.aiModes \}/],
+    ["checkpoint", view, /^\s+checkpoint: checkpointView\(/m],
+    ["humanInteraction", guard, /state\.humanInteraction = /],
+    ["acted", exchange, /acted: true/],
+    ["change", lifecycle, /^\s+change: \{$/m],
+    ["answered", exchange, /state\.answered = recordAnswers\(/],
+    ["retryAuthorized", workFacts, /^\s+retryAuthorized:/m],
+    ["retryNotBefore", workFacts, /^\s+retryNotBefore:/m],
+    ["dispatchReady", workFacts, /^\s+dispatchReady:/m],
+    ["recovery", workFacts, /^\s+recovery:/m],
+    [
+      "failureReason",
+      workFacts,
+      /\.\.\.\(row\.failureReason \? \{ failureReason/,
+    ],
+  ] as const) {
+    assert.match(
+      reading,
+      new RegExp("\\b" + field + "\\b"),
+      field + " is named",
+    );
+    assert.match(source, projected, field + " is in what the Manager reads");
+  }
+  // Removed with the app's own recovery and fills: no output key to invent, no replay of a
+  // lost picture by hand, no page list to copy, no field the Manager is never shown.
+  assert.doesNotMatch(
+    prompt,
+    /outputKey|stopped after retain_original|input\.pages|leaseHeld|carries the attempt the app adds|Never replay unknown paid work: reconcile_work/,
+  );
   // Every operation the app accepts is in the table.
   const work = readFileSync("src/lib/server/booklets/work-v2.ts", "utf8");
   for (const operation of [
@@ -3848,19 +3944,31 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
     prompt,
     /read_document|begin_work|record_assessment \{|request_json|,fence\}|integration-handoff|executionLocator|contentHash|Not stated yet|context\.sources tuples|correctionRootId|save, then cite/,
   );
+  // The app retains every picture itself (K11): retain_original is no Manager action.
+  assert.doesNotMatch(prompt, /retain_original/);
   // Every decision pays for this text; 0.4.0's was 17368 characters. The tables and one template
   // per action shape make 0.5.0's larger, and this is its deliberate cap. The stage-lock rule (#64,
   // P7 journey 2: a style sample drawn after a reference picture was refused) added about 370;
   // the rules for P7 journeys 3-5's recurring refusals (index before save, one prepare item,
   // the callId's place in index, revising attempted work, accepting the manifest) about 210;
-  // resending work that came back needs_input (P7 real journey 1) about 180.
-  assert.ok(prompt.length <= 20200, prompt.length + " characters");
+  // resending work that came back needs_input (P7 real journey 1) about 180; the three
+  // default creator checkpoints and their "finish without questions" option (owner decision
+  // 2026-12-19) about 830. The package review (K2, K3, 2026-12-20) then replaced the by-hand
+  // picture recovery, the per-operation source clauses, the audience rule and the repeated
+  // revalidation and windowing text with general rules, and held the cap. K11 (several pictures
+  // in one prepare, page references added by the app) rewrote the picture rule in place and
+  // dropped the unused retain_original template: 21,043 characters. Journey 5 (2026-12-20)
+  // gave the checkpoint questions fixed ids and a single-sample style checkpoint, about 50 more:
+  // 21,396 characters, and the cap moved to 21,400.
+  assert.ok(prompt.length <= 21400, prompt.length + " characters");
 });
 
 test("manifest.json's sha256 and bytes are those of each workflow file", () => {
   const manifest = JSON.parse(
     readFileSync(resolve(root, "manifest.json"), "utf8"),
   );
+  // K11 changed the Manager's actions: the package is 0.6.0 (0.5.0 is frozen as a fixture).
+  assert.equal(manifest.packageVersion, "0.6.0");
   for (const workflow of manifest.workflows) {
     const bytes = readFileSync(resolve(root, workflow.path));
     assert.equal(

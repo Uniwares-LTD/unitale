@@ -230,7 +230,7 @@ export const documents = [
       "run {logicalId, attempt, predecessorId?, target {adapter, version, kind, id},",
       "  orchestrator {}, configurationRevision, settingsRevision, ...}",
       "credits: 0 / reservationId: null for prepaid booklet Runs",
-      "stopReason? (step-limit: the worker stopped a step at its limit)",
+      "stopReason? (step-limit: the worker stopped a step at its limit)<br/>autoContinue? (due / started / declined: the server carries on a Run that ended at its step budget)",
       "Human submissions remain separate runDecisions",
     ],
   },
@@ -259,6 +259,7 @@ export const documents = [
       "storage {kind: mongo} or {kind: object, object {storeId, key, versionId?}}",
       "sourceRevisions[] {artifactId, revisionId, sha256}",
       "attachments[] revision IDs / fence",
+      "variants? {w160, w480, w1080: object reference and facts, {failedAt}, or null}",
       "Original buffers remain unchanged; derivatives are separate documents",
     ],
   },
@@ -515,6 +516,8 @@ documents.push(
       "_id / ownerId / productionId / key / kind / createdAt",
       "bytes / sha256 / fence / evidenceInputHash?",
       "completedEvidence? {inputHash, result}",
+      "completed? {inputHash, result}",
+      "Row and its parts expire 30 days after createdAt",
     ],
   },
   {
@@ -522,9 +525,9 @@ documents.push(
     group: "media",
     status: "I: T17 bookletMcpTransferParts",
     fields: [
-      "_id / transferId / index / sha256",
-      "data? (BSON Binary, at most 8 KiB)",
-      "Evidence completion removes raw data; retry hashes remain",
+      "_id / transferId / index / sha256 / createdAt",
+      "Bytes (at most 8 KiB) live in Redis with a 2 h expiry, not here",
+      "Evidence completion deletes the stored bytes; retry hashes remain",
     ],
   },
   {

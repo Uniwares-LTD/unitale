@@ -1,11 +1,113 @@
 import "server-only";
-import { Binary, type ClientSession, type Db } from "mongodb";
+import type { ClientSession, Db } from "mongodb";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict, bookletMissing } from "./context";
 import type { CreditActor } from "../store/credit-types";
 import { id } from "./documents";
+import { rateConfig } from "../../config/rate-limits";
+import { redis, resetBrokenRedis } from "../redis";
+import { exchangeSession } from "./session-db";
+
+/**
+ * Transfer part bytes live outside MongoDB (ADR 0001): in Redis with an expiry, or
+ * for local work and tests only (no REDIS_URL, APP_ENV unset or local) in a bounded
+ * in-process map with the same expiry. MongoDB keeps only metadata and digests.
+ */
+export type PartStore = {
+  set(key: string, data: Buffer, ttlSeconds: number): Promise<void>;
+  get(key: string): Promise<Buffer | null>;
+  del(keys: string[]): Promise<void>;
+};
+/** Parts expire two hours after they are written; a full 64 MiB image at the 240 parts per minute limit needs about 35 minutes. */
+export const partTtlSeconds = 2 * 60 * 60;
+// Named per environment, as the rate limits are, so environments sharing a Redis never collide.
+const keyOf = (transferId: string, index: number) =>
+  `unitale:${process.env.APP_ENV ?? "local"}:booklet-transfer:${fingerprint([transferId, index])}`;
+
+export function memoryPartStore(now: () => number = Date.now): PartStore {
+  const map = new Map<string, { data: Buffer; until: number }>();
+  return {
+    async set(key, data, ttl) {
+      const t = now();
+      for (const [k, v] of map) if (v.until <= t) map.delete(k);
+      map.set(key, { data: Buffer.from(data), until: t + ttl * 1000 });
+    },
+    async get(key) {
+      const v = map.get(key);
+      if (!v || v.until <= now()) return null;
+      return Buffer.from(v.data);
+    },
+    async del(keys) {
+      for (const k of keys) map.delete(k);
+    },
+  };
+}
+
+const delChunk = 512;
+export function redisPartStore(
+  client: () => Promise<{
+    set(key: string, value: string, options: { EX: number }): Promise<unknown>;
+    get(key: string): Promise<string | null>;
+    del(keys: string[]): Promise<unknown>;
+  }>,
+): PartStore {
+  const guard = async <T>(run: () => Promise<T>) => {
+    try {
+      return await run();
+    } catch (error) {
+      resetBrokenRedis();
+      throw bookletConflict(
+        "Transfer storage is unavailable; retry the same call.",
+      );
+    }
+  };
+  return {
+    set: (key, data, ttl) =>
+      guard(async () => {
+        await (await client()).set(key, data.toString("base64"), { EX: ttl });
+      }),
+    get: (key) =>
+      guard(async () => {
+        const v = await (await client()).get(key);
+        return v === null ? null : Buffer.from(v, "base64");
+      }),
+    // At most 512 keys per command keeps one release from becoming a huge request.
+    del: (keys) =>
+      guard(async () => {
+        for (let i = 0; i < keys.length; i += delChunk)
+          await (await client()).del(keys.slice(i, i + delChunk));
+      }),
+  };
+}
+
+let override: PartStore | undefined;
+let local: PartStore | undefined;
+/** Tests inject a store; undefined restores the environment's choice. */
+export function setTransferPartStore(store?: PartStore) {
+  override = store;
+}
+export function partStore(): PartStore {
+  if (override) return override;
+  // A deployed environment without a valid REDIS_URL has no transfer storage. The
+  // rate-limit check fails for the same reason, but its text names rate limits, which
+  // sent the staging check to the wrong setting; rate-limit behaviour is unchanged.
+  let url: string | null;
+  try {
+    url = rateConfig().url;
+  } catch {
+    throw bookletConflict(
+      "Transfer storage is unavailable: its configuration is missing or invalid in this environment.",
+    );
+  }
+  if (url) return redisPartStore(() => redis(url));
+  return (local ??= memoryPartStore());
+}
+const partsGone = () =>
+  bookletConflict(
+    "Transfer parts expired or are missing; send the transfer again (open it, then every part).",
+  );
 
 export const chunkBytes = 8192;
 export const transferSchema = z.strictObject({
@@ -26,13 +128,45 @@ type Transfer = z.infer<typeof transferSchema> & {
   fence: number;
   evidenceInputHash?: string;
   completedEvidence?: { inputHash: string; result: unknown };
+  // The first successful use of the parts: the call's input hash and its small result.
+  completed?: { inputHash: string; result: unknown };
 };
+type PartsRow = { _id: string; bytes: number };
+const savedLimit = 16 * 1024;
+/**
+ * The small tool result as a replay gives it back: no undefined keys (BSON would store
+ * them as null), nothing binary, and bounded. Undefined means: do not store it.
+ */
+function savedResult(value: unknown): unknown {
+  let binary = false;
+  const plain = (v: unknown): unknown => {
+    if (v instanceof Uint8Array || v instanceof ArrayBuffer) {
+      binary = true;
+      return null;
+    }
+    if (v instanceof Date) return v;
+    if (Array.isArray(v)) return v.map((x) => plain(x) ?? null);
+    if (v && typeof v === "object")
+      return Object.fromEntries(
+        Object.entries(v)
+          .map(([k, x]) => [k, plain(x)] as const)
+          .filter(([, x]) => x !== undefined),
+      );
+    return v;
+  };
+  const out = plain(value);
+  if (binary || Buffer.byteLength(JSON.stringify(out) ?? "") > savedLimit)
+    return undefined;
+  return out;
+}
 type Part = {
   _id: string;
   transferId: string;
   index: number;
   sha256: string;
-  data?: Binary;
+  // Expires with its transfer (30 days); rows from before the field lack it until the
+  // `booklets:0009-transfer-expiry` migration dates them.
+  createdAt?: Date;
 };
 type Budget = {
   _id: string;
@@ -62,7 +196,7 @@ export async function createBookletMcpIndexes(db: Db) {
 }
 
 // Private bounded staging; never fetches a URL or invokes a generation provider.
-// Receipts survive Run continuation. No TTL can erase unresolved work.
+// Receipts survive Run continuation; transfer and part rows expire 30 days after creation.
 export function bookletTransfers(
   db: Db,
   actor: CreditActor,
@@ -77,6 +211,20 @@ export function bookletTransfers(
   const records = db.collection<Transfer>("bookletMcpTransfers");
   const parts = db.collection<Part>("bookletMcpTransferParts");
   const budgets = db.collection<Budget>("bookletMcpTransferBudgets");
+  // Best effort: the use is already stored, and parts left behind by an
+  // unreachable store expire by themselves.
+  // Inside a booklet exchange the writes are not committed yet and may roll back or run
+  // again: nothing is released there; the identical retry or the expiry does it later.
+  const release = (row: PartsRow) =>
+    exchangeSession(db)
+      ? Promise.resolve()
+      : partStore()
+          .del(
+            Array.from({ length: Math.ceil(row.bytes / chunkBytes) }, (_, i) =>
+              keyOf(row._id, i),
+            ),
+          )
+          .catch(() => undefined);
   async function owned(transferId: string) {
     await c.transaction(async (session) => {
       await production(session);
@@ -171,38 +319,39 @@ export function bookletTransfers(
           { $inc: { fence: 1 } },
           { session: s },
         );
-        const neighbors = await parts
-          .find(
-            { transferId, index: { $in: [index - 1, index + 1] } },
-            { session: s },
-          )
-          .toArray();
-        const before = neighbors.find((p) => p.index === index - 1)?.data;
-        const after = neighbors.find((p) => p.index === index + 1)?.data;
+        const store = partStore();
+        const [before, after] = await Promise.all([
+          index > 0 ? store.get(keyOf(transferId, index - 1)) : null,
+          store.get(keyOf(transferId, index + 1)),
+        ]);
         if (
           Buffer.concat([
-            before ? Buffer.from(before.buffer) : Buffer.alloc(0),
+            before ?? Buffer.alloc(0),
             data,
-            after ? Buffer.from(after.buffer) : Buffer.alloc(0),
+            after ?? Buffer.alloc(0),
           ]).includes(Buffer.from(secret))
         )
           throw bookletConflict("Private Run context cannot be transferred.");
         const key = fingerprint([transferId, index]);
         const old = await parts.findOne({ _id: key }, { session: s });
-        if (old) {
-          if (old.sha256 !== digest(data))
-            throw bookletConflict("Changed transfer chunk.");
-        } else
+        if (old && old.sha256 !== digest(data))
+          throw bookletConflict("Changed transfer chunk.");
+        if (!old)
           await parts.insertOne(
             {
               _id: key,
               transferId,
               index,
               sha256: digest(data),
-              data: new Binary(data),
+              // Parts never outlive their transfer's 30-day expiry.
+              createdAt: row.createdAt,
             },
             { session: s },
           );
+        // A retry also restores a part that expired; a consumed evidence
+        // transfer never gets its raw bytes back.
+        if (!row.completedEvidence)
+          await store.set(keyOf(transferId, index), data, partTtlSeconds);
       });
       return { transferId, index };
     },
@@ -254,19 +403,66 @@ export function bookletTransfers(
           { session: s },
         );
         // Retain hashes for upload retry checks, but raw logs live only in evidence storage.
-        await parts.updateMany(
-          { transferId },
-          { $unset: { data: "" } },
-          { session: s },
-        );
+        // (the part bytes are dropped from the store below).
       });
+      await release(await owned(transferId));
+    },
+    /**
+     * What an identical earlier call saved, with the transfer row so the rest of the use
+     * does not check ownership again. No Redis read; leftover parts are released.
+     */
+    async begin(transferId: string, inputHash: string) {
+      const row = await owned(transferId);
+      if (row.completed?.inputHash !== inputHash) return { row };
+      await release(row);
+      return { row, done: { result: row.completed.result } };
+    },
+    /**
+     * Records the first use (first wins), then removes the parts; the expiry is the
+     * backstop. Never throws: the use is already stored. A marker that cannot be written
+     * keeps the parts, so the retry can run again. Returns the result as a replay gives it.
+     */
+    async finish<T>(row: PartsRow, inputHash: string, result: T): Promise<T> {
+      const saved = savedResult(result);
+      if (saved === undefined) return result;
+      try {
+        await records.updateOne(
+          {
+            _id: row._id,
+            ownerId: actor.uid,
+            productionId,
+            completed: { $exists: false },
+          },
+          { $set: { completed: { inputHash, result: saved } } },
+        );
+      } catch {
+        return saved as T;
+      }
+      await release(row);
+      return saved as T;
+    },
+    /** Read, store durably (effect), record, release: an identical retry returns the saved result. */
+    async consume<T>(
+      transferId: string,
+      kind: Transfer["kind"],
+      signal: AbortSignal,
+      inputHash: string,
+      effect: (bytes: Buffer) => Promise<T>,
+    ): Promise<T> {
+      const { row, done } = await this.begin(transferId, inputHash);
+      if (done) return done.result as T;
+      const result = await effect(
+        await this.read(transferId, kind, signal, row),
+      );
+      return this.finish(row, inputHash, result);
     },
     async read(
       transferId: string,
       kind: Transfer["kind"],
       signal: AbortSignal,
+      known?: Transfer,
     ) {
-      const row = await owned(transferId);
+      const row = known ?? (await owned(transferId));
       if (row.kind !== kind) throw bookletConflict("Wrong transfer kind.");
       const count = Math.ceil(row.bytes / chunkBytes);
       const values = await parts
@@ -275,22 +471,27 @@ export function bookletTransfers(
         .limit(count + 1)
         .toArray();
       signal.throwIfAborted();
+      if (values.length !== count || values.some((p, i) => p.index !== i))
+        throw bookletConflict("Transfer is incomplete.");
+      const store = partStore();
+      const data = await Promise.all(
+        values.map((_, i) => store.get(keyOf(transferId, i))),
+      );
+      signal.throwIfAborted();
       if (
-        values.length !== count ||
-        values.some(
-          (p, i) =>
-            p.index !== i ||
-            p.data?.length() !==
-              Math.min(chunkBytes, row.bytes - i * chunkBytes),
+        data.some(
+          (d, i) =>
+            !d || d.length !== Math.min(chunkBytes, row.bytes - i * chunkBytes),
         )
       )
-        throw bookletConflict("Transfer is incomplete.");
-      const bytes = Buffer.concat(
-        values.map((p) => Buffer.from(p.data!.buffer)),
-      );
+        throw partsGone();
+      if (values.some((p, i) => digest(data[i]!) !== p.sha256))
+        throw bookletConflict("Transfer hash mismatch.");
+      const bytes = Buffer.concat(data as Buffer[]);
       if (digest(bytes) !== row.sha256)
         throw bookletConflict("Transfer hash mismatch.");
-      await owned(transferId);
+      // The caller's own transaction checks ownership again when it stores the result.
+      if (!known) await owned(transferId);
       return bytes;
     },
   };

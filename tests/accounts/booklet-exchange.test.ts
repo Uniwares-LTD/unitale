@@ -26,7 +26,14 @@ import { productionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { bookDocumentSchema } from "../../src/lib/server/booklets/documents";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
+import { lostPicture } from "../../src/lib/server/booklets/media";
+import {
+  appPrepareEvidenceId,
+  hasTrustedResult,
+} from "../../src/lib/server/booklets/call-origins";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
+import { usageReasonFromOutcome } from "../../src/lib/server/booklets/page-state";
+import { pauseMessageFor } from "../../src/project/booklets/page-progress";
 import {
   createCreditIndexes,
   grantCredits,
@@ -876,8 +883,8 @@ test("booklet exchange", async (t) => {
           );
           // The exchange checks the production's usage counters (D21, #64 R3): no
           // cost or bounds aggregate runs in the call. The work rows are read for the
-          // context's exact work counts, at the start and after the chain, and for the
-          // review's count of its earlier attempts.
+          // context's exact work counts, at the start and after the chain; the review's
+          // earlier attempts are one find since K9, counted per version.
           const tally = (name: string) =>
             folds.filter((fold) => fold === name).length;
           assert.deepEqual(
@@ -887,7 +894,7 @@ test("booklet exchange", async (t) => {
               events: tally("aggregate runEvents"),
               work: tally("aggregate bookletWork"),
             },
-            { runs: 0, usage: 0, events: 0, work: 3 },
+            { runs: 0, usage: 0, events: 0, work: 2 },
             folds.join(", "),
           );
           const story = (await production()).subjects[0].artifacts[0];
@@ -921,7 +928,9 @@ test("booklet exchange", async (t) => {
           assert.ok(counts.commands <= 48, "commands: " + counts.commands);
           assert.equal(counts.productionWrites, 1, "production writes");
           assert.equal(counts.walletAndAccess, 0, "wallet and access commands");
-          assert.ok(counts.workReads <= 9, "work reads: " + counts.workReads);
+          // 10 since K9: the review's earlier attempts, an aggregate count before, are one
+          // find now (counted per version); the exchange's commands are unchanged.
+          assert.ok(counts.workReads <= 10, "work reads: " + counts.workReads);
           // The usage read after the reply: 7 measured. Raising it needs a stated reason.
           assert.ok(refreshed.length <= 7, "refresh: " + refreshed.join(", "));
         } finally {
@@ -1478,6 +1487,550 @@ test("booklet exchange", async (t) => {
         assert.deepEqual(readbacks, []);
       },
     );
+    // K9: the texts or specifications one result saves are reviewed in one call, one item each.
+    const castIndex = (prefix: string, heroes: number) => ({
+      action: "index",
+      subjects: Array.from({ length: heroes }, (_, n) => ({
+        id: prefix + "-hero-" + n,
+        kind: "character",
+        label: "Hero " + n,
+        pageRole: null,
+      })),
+      artifacts: [
+        {
+          artifactId: prefix + "-roster",
+          subjectId: "book-subject",
+          kind: "roster",
+        },
+        ...Array.from({ length: heroes }, (_, n) => ({
+          artifactId: prefix + "-hero-text-" + n,
+          subjectId: prefix + "-hero-" + n,
+          kind: "description",
+        })),
+      ],
+    });
+    const cast = (prefix: string, heroes: number, callId: string) => ({
+      action: "service",
+      final: true,
+      contractVersion: 2,
+      invocationId: "invocation-" + callId,
+      callId,
+      service: "story-planner",
+      operation: "cast",
+      intent: "create",
+      items: [
+        {
+          itemId: "item-1",
+          targetIds: Array.from(
+            { length: heroes },
+            (_, n) => prefix + "-hero-" + n,
+          ),
+          input: { instruction: "Cast the heroes." },
+        },
+      ],
+      sources: [],
+      references: [],
+      constraints: { maxCharacters: 8 },
+      registration: {
+        targets: [
+          ...Array.from(
+            { length: heroes },
+            (_, n) => prefix + "-hero-text-" + n,
+          ),
+          prefix + "-roster",
+        ],
+      },
+    });
+    // The K9 tests' calls count against the production's call ceiling, which later tests
+    // spend: their work is removed and the usage counters are read again.
+    const forgetK9Work = async () => {
+      await db.collection("bookletWork").deleteMany({
+        productionId: "production",
+        $or: [
+          {
+            callId: {
+              $in: ["call-batch", "call-mid", "call-mid-2", "call-mid-big"],
+            },
+          },
+          { targetIds: { $regex: "^(batch|mid)-" } },
+        ],
+      });
+      await db
+        .collection("bookletProductions")
+        .updateOne(
+          { _id: "production" as never },
+          { $set: { subjects: p.subjects }, $unset: { usage: "" } },
+        );
+    };
+    const artifactNamed = async (artifactId: string) =>
+      (await production()).subjects
+        .flatMap((subject: any) => subject.artifacts)
+        .find((artifact: any) => artifact.id === artifactId);
+    await t.test(
+      "the texts one result saves are reviewed in one call, one item each, and each passing version is accepted (Fake, K9)",
+      async () => {
+        await db
+          .collection("bookletSettings")
+          .updateOne(
+            { _id: "ai-modes" as never },
+            { $set: { text: "fake", image: "fake" } },
+          );
+        let commands = 0;
+        const names: string[] = [];
+        const counted = (event: CommandStartedEvent) => {
+          if (event.command.comment === bookletUsageRefresh.comment) return;
+          commands++;
+          names.push(
+            event.commandName + " " + String(event.command[event.commandName]),
+          );
+        };
+        try {
+          await exchange({
+            fence: await fenceNow(),
+            decision: { reason: "Index.", actions: [castIndex("batch", 1)] },
+          });
+          await bookletUsageRefresh.settled();
+          client.on("commandStarted", counted);
+          const reply = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Cast the heroes.",
+              actions: [cast("batch", 1, "call-batch")],
+            },
+          });
+          client.off("commandStarted", counted);
+          t.diagnostic("commands: " + commands + ": " + names.join(", "));
+          assert.equal(reply.refusal, null, JSON.stringify(reply.refusal));
+          assert.deepEqual(
+            reply.outcomes.map((o: any) => o.action + ":" + o.status),
+            [
+              "service:ok",
+              "chain:save_revision:ok",
+              "chain:save_revision:ok",
+              "chain:quality-reviewer:ok",
+              "chain:record_assessment:ok",
+              "chain:record_assessment:ok",
+              "chain:record_acceptance:ok",
+              "chain:record_acceptance:ok",
+            ],
+          );
+          const reviews = await db
+            .collection("bookletWork")
+            .find({
+              service: "quality-reviewer",
+              targetIds: "batch-roster",
+            })
+            .toArray();
+          assert.equal(reviews.length, 1);
+          const items = (reviews[0].requestPayload as any).items;
+          assert.deepEqual(
+            items.map((item: any) => item.input.targetIds),
+            [["batch-hero-text-0"], ["batch-roster"]],
+          );
+          for (const id of ["batch-roster", "batch-hero-text-0"]) {
+            const artifact = await artifactNamed(id);
+            assert.ok(artifact.currentRevisionId, id);
+            assert.equal(
+              artifact.acceptedRevisionId,
+              artifact.currentRevisionId,
+            );
+            // Each item's target hash is its own version's.
+            const revision = await db
+              .collection("bookletRevisions")
+              .findOne({ _id: artifact.currentRevisionId });
+            assert.ok(
+              items.some(
+                (item: any) =>
+                  item.input.targetIds[0] === id &&
+                  item.input.targetHash === revision!.contentHash,
+              ),
+              id,
+            );
+          }
+          // Two reviews in one call (K9), measured 56: the single-review chain's 48 above,
+          // plus what a second version costs however it is reviewed (its save's two reads
+          // and insert, its assessment's insert, its acceptance's work read and insert).
+          // The batch adds none: its other version was just saved, so the exchange's memo
+          // holds it, and its sources are none. Two review calls would instead add a second
+          // registration, dispatch and count, about 8 commands.
+          assert.ok(commands <= 56, "commands: " + commands);
+        } finally {
+          client.off("commandStarted", counted);
+          await forgetK9Work();
+          await db
+            .collection("bookletSettings")
+            .updateOne(
+              { _id: "ai-modes" as never },
+              { $set: { text: "real", image: "real" } },
+            );
+        }
+      },
+    );
+    await t.test(
+      "a batch of four reviews, one failed: the others are accepted, the queue waits and a repeat counts the batch (K9)",
+      async () => {
+        const heroes = 4;
+        // A fresh index: the subjects' capacity holds the four heroes.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { subjects: p.subjects } },
+          );
+        try {
+          const sent = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Cast the heroes.",
+              actions: [
+                castIndex("mid", heroes),
+                cast("mid", heroes, "call-mid"),
+              ],
+            },
+          });
+          assert.equal(sent.next, "child:story-planner", brief(sent));
+          const castResult = (request: string) =>
+            pack("story-planner", request, {
+              items: [
+                {
+                  itemId: "item-1",
+                  status: "succeeded",
+                  proposals: [
+                    ...Array.from({ length: heroes }, (_, n) => ({
+                      subjectId: "mid-hero-" + n,
+                      kind: "description",
+                      content: {
+                        kind: "description",
+                        subjectKind: "character",
+                        name: "Hero " + n,
+                        description: "A brave hero, number " + n + ".",
+                        establishedFacts: [],
+                        continuityConstraints: [],
+                      },
+                    })),
+                    {
+                      subjectId: "book-subject",
+                      kind: "roster",
+                      content: {
+                        kind: "roster",
+                        subjectIds: Array.from(
+                          { length: heroes },
+                          (_, n) => "mid-hero-" + n,
+                        ),
+                      },
+                    },
+                  ],
+                },
+              ],
+            });
+          await observe(
+            "child-story-planner",
+            "mid-cast",
+            castResult(sent.request),
+          );
+          const reviewing = await exchange({
+            fence: sent.fence,
+            childResult: { callId: "call-mid" },
+          });
+          assert.equal(
+            reviewing.next,
+            "child:quality-reviewer",
+            brief(reviewing),
+          );
+          const review = JSON.parse(reviewing.request);
+          // Four of the five versions; the fifth waits in the queue.
+          assert.equal(review.items.length, 4);
+          assert.equal(review.operation, "text");
+          assert.equal(
+            new Set(review.items.map((item: any) => item.input.targetHash))
+              .size,
+            4,
+          );
+          // Each version is a source, first, then what they cite, each once.
+          assert.deepEqual(
+            review.sources.slice(0, 4).map((source: any) => source.contentHash),
+            review.items.map((item: any) => item.input.targetHash),
+          );
+          // A description that did not stand first in the batch.
+          const failing = review.items.find(
+            (item: any, n: number) =>
+              n > 0 &&
+              String(item.input.targetIds[0]).startsWith("mid-hero-text-"),
+          );
+          const assessment = (item: any, pass: boolean) => ({
+            itemId: item.itemId,
+            status: "succeeded",
+            proposals: [
+              {
+                kind: "assessment",
+                subjectId: item.input.targetIds[0],
+                content: {
+                  coverage: {},
+                  disposition: pass ? "pass" : "repair",
+                  limitations: [],
+                  findings: pass
+                    ? []
+                    : [
+                        {
+                          id: "finding-1",
+                          classification: "confirmed",
+                          criterion: "names",
+                          targetId: item.input.targetIds[0],
+                          expected: "A name the roster uses",
+                          observed: "Another name",
+                          correction: "Use the roster's name.",
+                        },
+                      ],
+                },
+              },
+            ],
+          });
+          await observe(
+            "child-quality-reviewer",
+            "mid-review",
+            pack("quality-reviewer", reviewing.request, {
+              items: review.items.map((item: any) =>
+                assessment(item, item !== failing),
+              ),
+            }),
+          );
+          const back = await exchange({
+            fence: reviewing.fence,
+            childResult: { callId: review.callId },
+          });
+          assert.equal(back.next, "decide", brief(back));
+          const tally = (name: string) =>
+            back.outcomes.filter((o: any) => o.action === name).length;
+          assert.equal(tally("chain:record_assessment"), 4);
+          assert.equal(tally("chain:record_acceptance"), 3);
+          // The queue stops at a failure: no second review is sent.
+          assert.equal(tally("chain:quality-reviewer"), 0);
+          for (const item of review.items) {
+            const artifact = await artifactNamed(item.input.targetIds[0]);
+            assert.equal(
+              artifact.acceptedRevisionId === artifact.currentRevisionId,
+              item !== failing,
+              item.input.targetIds[0],
+            );
+          }
+          const waiting = [
+            "mid-roster",
+            ...Array.from({ length: heroes }, (_, n) => "mid-hero-text-" + n),
+          ].find(
+            (id) =>
+              !review.items.some((item: any) => item.input.targetIds[0] === id),
+          )!;
+          const queued = await artifactNamed(waiting);
+          assert.ok(queued.currentRevisionId);
+          assert.equal(queued.acceptedRevisionId, null);
+          // A correction that saves the failed version's content again is a repeat of a
+          // version that stood second in the batch, where the work's own review scope does
+          // not name it: the count finds it by the batch's items.
+          const hero = String(failing.input.targetIds[0]).slice(
+            "mid-hero-text-".length,
+          );
+          const again = await exchange({
+            fence: back.fence,
+            decision: {
+              reason: "Correct the hero.",
+              actions: [
+                {
+                  ...cast("mid", heroes, "call-mid-2"),
+                  intent: "revise",
+                  items: [
+                    {
+                      itemId: "item-1",
+                      targetIds: ["mid-hero-" + hero],
+                      feedback: "Use the roster's name.",
+                      input: { instruction: "Correct the hero." },
+                    },
+                  ],
+                  registration: {
+                    targets: [failing.input.targetIds[0]],
+                    correction: { family: "llm", findingIds: ["finding-1"] },
+                  },
+                },
+              ],
+            },
+          });
+          assert.equal(again.next, "child:story-planner", brief(again));
+          await observe(
+            "child-story-planner",
+            "mid-cast-2",
+            pack("story-planner", again.request, {
+              items: [
+                {
+                  itemId: "item-1",
+                  status: "succeeded",
+                  proposals: [
+                    {
+                      subjectId: "mid-hero-" + hero,
+                      kind: "description",
+                      content: {
+                        kind: "description",
+                        subjectKind: "character",
+                        name: "Hero " + hero,
+                        description: "A brave hero, number " + hero + ".",
+                        establishedFacts: [],
+                        continuityConstraints: [],
+                      },
+                    },
+                  ],
+                },
+              ],
+            }),
+          );
+          const repeat = await exchange({
+            fence: again.fence,
+            childResult: { callId: "call-mid-2" },
+          });
+          assert.equal(repeat.next, "child:quality-reviewer", brief(repeat));
+          const second = JSON.parse(repeat.request);
+          assert.deepEqual(
+            second.items.map((item: any) => item.input.targetHash),
+            [failing.input.targetHash],
+          );
+          assert.equal(
+            second.constraints.attempt,
+            2,
+            JSON.stringify(second.constraints),
+          );
+          assert.notEqual(second.callId, review.callId);
+        } finally {
+          await forgetK9Work();
+        }
+      },
+    );
+    await t.test(
+      "a batch over 224 KiB gives its last version back to the queue, and a reviewer reply with a stray, a repeated or a missing item is never recorded (K9)",
+      async () => {
+        const heroes = 4;
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { subjects: p.subjects } },
+          );
+        try {
+          const sent = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Cast the heroes.",
+              actions: [
+                castIndex("mid", heroes),
+                cast("mid", heroes, "call-mid-big"),
+              ],
+            },
+          });
+          assert.equal(sent.next, "child:story-planner", brief(sent));
+          // Four descriptions of about 60 KiB each: four of them pass the batch's 224 KiB.
+          const long = (n: number) =>
+            ("Hero " + n + " is brave and kind. ").repeat(2400).trim();
+          await observe(
+            "child-story-planner",
+            "big-cast",
+            pack("story-planner", sent.request, {
+              items: [
+                {
+                  itemId: "item-1",
+                  status: "succeeded",
+                  proposals: [
+                    ...Array.from({ length: heroes }, (_, n) => ({
+                      subjectId: "mid-hero-" + n,
+                      kind: "description",
+                      content: {
+                        kind: "description",
+                        subjectKind: "character",
+                        name: "Hero " + n,
+                        description: long(n),
+                        establishedFacts: [],
+                        continuityConstraints: [],
+                      },
+                    })),
+                    {
+                      subjectId: "book-subject",
+                      kind: "roster",
+                      content: {
+                        kind: "roster",
+                        subjectIds: Array.from(
+                          { length: heroes },
+                          (_, n) => "mid-hero-" + n,
+                        ),
+                      },
+                    },
+                  ],
+                },
+              ],
+            }),
+          );
+          const reviewing = await exchange({
+            fence: sent.fence,
+            childResult: { callId: "call-mid-big" },
+          });
+          assert.equal(
+            reviewing.next,
+            "child:quality-reviewer",
+            brief(reviewing),
+          );
+          const review = JSON.parse(reviewing.request);
+          const descriptions = review.items.filter((item: any) =>
+            String(item.input.targetIds[0]).startsWith("mid-hero-text-"),
+          );
+          assert.ok(
+            review.items.length >= 2 && review.items.length < 4,
+            String(review.items.length),
+          );
+          assert.ok(descriptions.length < heroes);
+          assert.ok(Buffer.byteLength(reviewing.request) <= 256 * 1024);
+          // The worker's record of the reply: each malformed one is left unrecorded.
+          const good = pack("quality-reviewer", reviewing.request, {
+            items: review.items.map((item: any) => ({
+              itemId: item.itemId,
+              status: "succeeded",
+              limitations: [],
+              proposals: [
+                {
+                  kind: "assessment",
+                  subjectId: item.input.targetIds[0],
+                  content: {
+                    coverage: {},
+                    disposition: "pass",
+                    limitations: [],
+                    findings: [],
+                  },
+                },
+              ],
+            })),
+          }) as any;
+          const [first, ...others] = good.items;
+          const malformed = [
+            [...good.items, { ...first, itemId: "review-stray" }],
+            [first, first, ...others.slice(1)],
+            others,
+          ];
+          for (const [n, items] of malformed.entries()) {
+            await observe("child-quality-reviewer", "bad-review-" + n, {
+              ...good,
+              items,
+            });
+            const row = (await db
+              .collection("bookletWork")
+              .findOne({ callId: review.callId }))!;
+            assert.equal(row.resultPayload, undefined, "malformed " + n);
+          }
+          await observe("child-quality-reviewer", "good-review", good);
+          const recorded = (await db
+            .collection("bookletWork")
+            .findOne({ callId: review.callId }))!;
+          assert.equal(
+            (recorded.resultPayload as any).items.length,
+            review.items.length,
+          );
+        } finally {
+          await forgetK9Work();
+        }
+      },
+    );
     await t.test(
       "a correction registered in the exchange is dispatched within its allowance",
       async () => {
@@ -1724,6 +2277,67 @@ test("booklet exchange", async (t) => {
           await db.collection("bookletWork").findOne({ callId: "call-draft" }),
           observed,
         );
+      },
+    );
+    await t.test(
+      "a Run's first exchange takes up the result the Run before it left, and only once the result is recorded",
+      async () => {
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", service: "manuscript" });
+        // The call ceiling counts every row: leave the rows as they were found.
+        const known = (
+          await db
+            .collection("bookletWork")
+            .find({ productionId: "production" }, { projection: { _id: 1 } })
+            .toArray()
+        ).map((row) => row._id);
+        // No result yet: the first exchange reports no childResult outcome.
+        const waiting = await exchange({
+          fence: await fenceNow(),
+          decision: { reason: "Write.", actions: [write("call-left", true)] },
+        });
+        assert.equal(waiting.next, "child:manuscript", brief(waiting));
+        const early = await exchange({});
+        // The first exchange of another Run is a new receipt, not a resend of this one.
+        await db
+          .collection("bookletRepositoryWrites")
+          .deleteMany({ productionId: "production" });
+        assert.ok(
+          !(early.outcomes ?? []).some((o: any) => o.action === "childResult"),
+          brief(early),
+        );
+        assert.equal(
+          (await production()).checkpoint.pending.callId,
+          "call-left",
+        );
+        // The result is recorded; the Run ended before its exchange. The next Run's empty
+        // first exchange stores it, saves the revision and chains the review.
+        await observe(
+          "child-manuscript",
+          "left-execution",
+          story(waiting.request, "A left story"),
+        );
+        const before = (await production()).subjects[0].artifacts[0]
+          .currentRevisionId;
+        const first = await exchange({});
+        assert.equal(first.next, "child:quality-reviewer", brief(first));
+        assert.deepEqual(
+          first.outcomes.map((o: any) => o.action + ":" + o.status),
+          [
+            "childResult:ok",
+            "chain:save_revision:ok",
+            "chain:quality-reviewer:ok",
+          ],
+          brief(first),
+        );
+        assert.notEqual(
+          (await production()).subjects[0].artifacts[0].currentRevisionId,
+          before,
+        );
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", _id: { $nin: known } });
       },
     );
     await t.test(
@@ -2129,6 +2743,358 @@ test("booklet exchange", async (t) => {
           JSON.parse(answered.context).checkpoint.humanInteraction.response ===
             "Yes, keep it.",
         );
+      },
+    );
+    await t.test(
+      "the question just answered is not asked again unchanged; a different or later one is (journey 5)",
+      async () => {
+        const checkpoint = (
+          prompt = "Carry on with the story?",
+          options = ["continue", "finish"],
+          id = "story-checkpoint",
+        ) => ({
+          action: "request_human",
+          question: prompt,
+          targets: [],
+          responseContract: { mode: "raw-v1" },
+          presentation: { version: 1, cards: [] },
+          turn: {
+            version: 1,
+            parts: [
+              { type: "prose", text: "Here is the story so far." },
+              {
+                type: "question",
+                id,
+                kind: "single",
+                prompt,
+                options: options.map((o) => ({ id: o, label: "Label " + o })),
+                freeText: true,
+              },
+            ],
+          },
+        });
+        const ask = async (action: object, fence: number) => {
+          const asked = await exchange({
+            fence,
+            decision: { reason: "Ask the creator.", actions: [action] },
+          });
+          assert.equal(asked.next, "ask", brief(asked));
+          return asked;
+        };
+        const answer = async (asked: any, choices: string[], text = "") => {
+          await db.collection("runDecisions").insertOne({
+            _id: randomUUID() as never,
+            uid: "owner",
+            jobId: "run",
+            nodeId: "human",
+            status: "submitted",
+            answerSource: { type: "user" },
+            intent: {
+              action: "continue",
+              inputs: {
+                response: JSON.stringify({
+                  version: 1,
+                  kind: "answer",
+                  choices,
+                  text,
+                }),
+              },
+            },
+            form: {
+              form_content: asked.form + "\n{{#$output.response#}}",
+              inputs: [{ type: "paragraph", output_variable_name: "response" }],
+            },
+          });
+          const outcome = asked.outcomes.find(
+            (o: any) => o.action === "request_human",
+          );
+          return { requestId: outcome.result.document.id as string };
+        };
+        const questions = () =>
+          db.collection("bookletRepositoryWrites").countDocuments({
+            productionId: "production",
+            "result.humanRequest.turn": { $type: "object" },
+          });
+
+        // (1) The decision that carries the answer asks the same question, reworded.
+        const first = await ask(checkpoint(), await fenceNow());
+        const human = await answer(first, ["continue"]);
+        const asked = await questions();
+        const repeated = await exchange({
+          fence: first.fence,
+          humanResponse: human,
+          decision: {
+            reason: "The creator chose to continue. Present the checkpoint.",
+            actions: [checkpoint("Shall we carry on with the story?")],
+          },
+        });
+        assert.deepEqual(
+          repeated.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["humanResponse:ok", "request_human:refused"],
+          brief(repeated),
+        );
+        assert.equal(repeated.next, "decide-strong", brief(repeated));
+        assert.equal(repeated.refusal?.action, "request_human");
+        assert.match(
+          repeated.refusal.reason,
+          /The creator has just answered this question \(their answer is in this decision\)\. Do not ask it again: act on the answer\./,
+        );
+        // The answer is recorded, still to be acted on, and no second question exists.
+        let state = (await production()).checkpoint;
+        assert.equal(state.humanInteraction.requestId, human.requestId);
+        assert.match(state.humanInteraction.response, /"continue"/);
+        assert.notEqual(state.humanInteraction.acted, true);
+        assert.equal(await questions(), asked);
+        // The same repeat again is the guard's ordinary repeat: the Run pauses.
+        const again = await exchange({
+          fence: repeated.fence,
+          decision: {
+            reason: "Present the checkpoint.",
+            actions: [checkpoint("Shall we carry on with the story?")],
+          },
+        });
+        assert.equal(again.next, "pause", brief(again));
+        assert.equal(again.code, "app_refused");
+        assert.equal(await questions(), asked);
+
+        // (2) A different question right after the answer is asked: other option IDs
+        // that no longer offer the chosen one (D compares the same ID by its choices)...
+        const otherOptions = await ask(
+          checkpoint(undefined, ["finish", "change"]),
+          again.fence,
+        );
+        // ...or another question ID, each after its own answer.
+        const otherAnswer = await answer(otherOptions, ["continue"]);
+        const otherId = await exchange({
+          fence: otherOptions.fence,
+          humanResponse: otherAnswer,
+          decision: {
+            reason: "Ask about the next chapter.",
+            actions: [
+              checkpoint(undefined, ["continue", "finish", "change"], "next"),
+            ],
+          },
+        });
+        assert.deepEqual(
+          otherId.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["humanResponse:ok", "request_human:ok"],
+          brief(otherId),
+        );
+        assert.equal(otherId.next, "ask");
+
+        // (3) Once a decision has acted on the answer, the same question may come back
+        // showing something new (an identical turn is (C)'s, below).
+        const revised = (action: ReturnType<typeof checkpoint>) => {
+          action.turn.parts[0] = {
+            type: "prose",
+            text: "The story is revised.",
+          };
+          return action;
+        };
+        const later = await answer(otherId, ["continue"]);
+        const acted = await exchange({
+          fence: otherId.fence,
+          humanResponse: later,
+          decision: {
+            reason: "Keep the draft.",
+            actions: [
+              {
+                action: "save_revision",
+                artifactId: "story",
+                content: { callId: "call-fail" },
+              },
+            ],
+          },
+        });
+        assert.deepEqual(
+          acted.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["humanResponse:ok", "save_revision:ok"],
+          brief(acted),
+        );
+        assert.equal(
+          (await production()).checkpoint.humanInteraction.acted,
+          true,
+        );
+        // (D) The same ID offering the chosen option is refused, whatever its wording...
+        const sameId = await exchange({
+          fence: acted.fence,
+          decision: {
+            reason: "Ask about the next chapter again.",
+            actions: [
+              revised(
+                checkpoint(undefined, ["continue", "finish", "change"], "next"),
+              ),
+            ],
+          },
+        });
+        assert.equal(sameId.refusal?.action, "request_human", brief(sameId));
+        assert.match(
+          sameId.refusal.reason,
+          /The creator already answered question "next" \(answer: continue\)\. Nothing it shows has changed: do not ask it again; carry on from that answer\./,
+        );
+        // ...and under a new ID it is asked.
+        const askedLater = await ask(
+          revised(
+            checkpoint(undefined, ["continue", "finish", "change"], "next-2"),
+          ),
+          sameId.fence,
+        );
+
+        // (4) An answer that started a change is the app's own record: not compared.
+        const changed = await answer(askedLater, ["change"], "Make it rain.");
+        await db.collection("bookletProductions").updateOne(
+          { _id: "production" as never },
+          {
+            $set: {
+              "checkpoint.humanInteraction.change": {
+                category: "story",
+                subjects: ["story"],
+              },
+            },
+          },
+        );
+        const afterChange = await exchange({
+          fence: askedLater.fence,
+          humanResponse: changed,
+          decision: {
+            reason: "Ask again after the change.",
+            actions: [
+              revised(
+                checkpoint(
+                  undefined,
+                  ["continue", "finish", "change"],
+                  "next-2",
+                ),
+              ),
+            ],
+          },
+        });
+        assert.deepEqual(
+          afterChange.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["humanResponse:ok", "request_human:ok"],
+          brief(afterChange),
+        );
+        state = (await production()).checkpoint;
+        assert.notEqual(state.humanInteraction.requestId, changed.requestId);
+        // The answer that started a change keeps no turn hash: it is never compared.
+        const changedEntry = state.answered.find(
+          (r: any) => r.requestId === changed.requestId,
+        );
+        assert.equal(changedEntry.id, "next-2");
+        assert.equal(changedEntry.turnHash, undefined);
+
+        // (B, C) A later ask of the same turn, with other questions between, is refused
+        // while what it shows is unchanged; once the story changes it is asked.
+        const shown = () => {
+          const action = checkpoint(
+            "Carry on?",
+            ["continue", "finish"],
+            "story-checkpoint-2",
+          );
+          action.turn.parts.splice(1, 0, {
+            type: "synopsis",
+            target: "story",
+            title: "The story",
+            body: "So far.",
+          } as never);
+          return action;
+        };
+        // The pending question from (4) is answered with a different question.
+        const pending = await answer(afterChange, ["continue"]);
+        const withSynopsis = await exchange({
+          fence: afterChange.fence,
+          humanResponse: pending,
+          decision: { reason: "Show the checkpoint.", actions: [shown()] },
+        });
+        assert.equal(withSynopsis.next, "ask", brief(withSynopsis));
+        const once = await answer(withSynopsis, ["continue"]);
+        const between = await exchange({
+          fence: withSynopsis.fence,
+          humanResponse: once,
+          decision: {
+            reason: "Ask about the style.",
+            actions: [checkpoint("Which style?", ["a", "b"], "style")],
+          },
+        });
+        assert.equal(between.next, "ask", brief(between));
+        // (B) The answered list names each question.
+        state = (await production()).checkpoint;
+        const entry = state.answered.find(
+          (r: any) => r.requestId === once.requestId,
+        );
+        assert.equal(entry.id, "story-checkpoint-2");
+        assert.deepEqual(entry.choices, ["continue"]);
+        assert.match(entry.turnHash, /^[a-f0-9]{64}$/);
+        // The Manager reads the ID, not the hash.
+        const seen = JSON.parse(between.context).checkpoint.answered.find(
+          (r: any) => r.requestId === once.requestId,
+        );
+        assert.equal(seen.id, "story-checkpoint-2");
+        assert.equal("turnHash" in seen, false);
+        assert.match(entry.shownHash, /^[a-f0-9]{64}$/);
+        assert.equal("shownHash" in seen, false);
+        const style = await answer(between, ["a"]);
+        const laterAsk = await exchange({
+          fence: between.fence,
+          humanResponse: style,
+          decision: { reason: "Show the checkpoint.", actions: [shown()] },
+        });
+        assert.deepEqual(
+          laterAsk.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["humanResponse:ok", "request_human:refused"],
+          brief(laterAsk),
+        );
+        assert.match(
+          laterAsk.refusal.reason,
+          /The creator already answered this exact question \(answer: continue\)\. Nothing it shows has changed: do not ask it again; carry on from that answer\./,
+        );
+        // Sent again unchanged, the guard's ordinary repeat pauses the Run.
+        const laterAgain = await exchange({
+          fence: laterAsk.fence,
+          decision: { reason: "Show the checkpoint.", actions: [shown()] },
+        });
+        assert.equal(laterAgain.next, "pause", brief(laterAgain));
+        assert.equal(laterAgain.code, "app_refused");
+        // A new story revision changes what the checkpoint shows: it is asked. (The
+        // copy stands in for a revision a specialist wrote; it is removed after.)
+        const book = await production();
+        const subjects = book.subjects;
+        const artifact = subjects
+          .flatMap((subject: any) => subject.artifacts)
+          .find((a: any) => a.id === "story");
+        const current = (await db
+          .collection("bookletRevisions")
+          .findOne({ _id: artifact.currentRevisionId }))!;
+        const copyId = randomUUID();
+        await db
+          .collection("bookletRevisions")
+          .insertOne({ ...current, _id: copyId as never, ordinal: 100000 });
+        const pointTo = (revisionId: string) =>
+          db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                subjects: subjects.map((subject: any) => ({
+                  ...subject,
+                  artifacts: subject.artifacts.map((a: any) =>
+                    a.id === "story"
+                      ? { ...a, currentRevisionId: revisionId }
+                      : a,
+                  ),
+                })),
+              },
+            },
+          );
+        await pointTo(copyId);
+        try {
+          // The work it shows changed, so neither C nor D refuses the same ID.
+          await ask(shown(), laterAgain.fence);
+        } finally {
+          await pointTo(current._id as unknown as string);
+          await db
+            .collection("bookletRevisions")
+            .deleteOne({ _id: copyId as never });
+        }
       },
     );
     await t.test(
@@ -2578,7 +3544,7 @@ test("booklet exchange", async (t) => {
           await db
             .collection("bookletRevisions")
             .insertMany(sources.map(({ row }) => row) as never);
-          const reply = await exchange({
+          const pictureCall = {
             fence: indexed.fence,
             decision: {
               reason: "Draw the style sample.",
@@ -2634,10 +3600,17 @@ test("booklet exchange", async (t) => {
                 },
               ],
             },
-          });
-          // Prepare is unpaid native work: Dify runs it in every AI mode.
-          assert.equal(reply.next, "child:image-executor", brief(reply));
-          const sent = JSON.parse(reply.request);
+          };
+          // #64: the app computes Prepare itself inside the exchange, in every AI mode, and
+          // Fake finishes the Generate at dispatch: a Fake picture runs no child.
+          const drawn = await exchange(pictureCall);
+          assert.equal(drawn.refusal, null, brief(drawn));
+          assert.equal(drawn.next, "decide", brief(drawn));
+          const sentPrepare = (await db.collection("bookletWork").findOne({
+            productionId: "production",
+            callId: "picture-prepare",
+          }))!;
+          const sent = sentPrepare.requestPayload as any;
           assert.deepEqual(
             sent.sources.map((source: any) => source.revisionId),
             ["picture-source-0", "picture-source-1"],
@@ -2650,41 +3623,33 @@ test("booklet exchange", async (t) => {
             ],
             [{ width: 8, height: 8 }, "png"],
           );
-          const graph = parseYaml(
-            readFileSync(
-              "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
-              "utf8",
-            ),
-          ).workflow.graph;
-          const prepared = JSON.parse(
-            runCode(
-              graph.nodes.find((node: any) => node.id === "validate").data.code,
-              { request: reply.request },
-              30000,
-            ).result,
+          // The preparation is the app's own, recorded like a native one but with its own origin.
+          assert.equal(sentPrepare.status, "succeeded");
+          assert.equal(sentPrepare.resultObservation, undefined);
+          assert.equal(
+            (await db
+              .collection("bookletCallOrigins")
+              .findOne({ callId: "picture-prepare" }))!.reason,
+            "app-prepare",
           );
-          await observe(
-            "child-image-executor",
-            "picture-prepare-execution",
-            prepared,
+          assert.equal(
+            await db.collection("bookletCallOrigins").countDocuments({
+              callId: "picture-prepare",
+              simulated: true,
+            }),
+            0,
           );
-          const drawn = await exchange({
-            fence: reply.fence,
-            childResult: { callId: "picture-prepare" },
-          });
           t.diagnostic(
             JSON.stringify(
               drawn.outcomes.map((o: any) => o.action + ":" + o.status),
             ),
           );
-          assert.equal(drawn.refusal, null, brief(drawn));
-          assert.equal(drawn.next, "decide", brief(drawn));
           // D5: the Fake Generate is dispatched with no passing review of its prepared request; its
           // original is stored before a second step saves and reviews it.
           assert.deepEqual(
             drawn.outcomes.map((o: any) => o.action),
             [
-              "childResult",
+              "service",
               "chain:image-executor",
               "childResult",
               "chain:save_revision",
@@ -2709,14 +3674,8 @@ test("booklet exchange", async (t) => {
             ],
             [["review"], {}],
           );
-          // A resend replays both steps.
-          assert.deepEqual(
-            await exchange({
-              fence: reply.fence,
-              childResult: { callId: "picture-prepare" },
-            }),
-            drawn,
-          );
+          // A resend replays the whole decision.
+          assert.deepEqual(await exchange(pictureCall), drawn);
           const output = (await production()).subjects
             .find((subject: any) => subject.id === "sample-prepare")
             .artifacts.find((artifact: any) => artifact.id === "sample-output");
@@ -2732,38 +3691,26 @@ test("booklet exchange", async (t) => {
               .findOne({ _id: revision!.assets[0].assetId }))!.state,
             "ready",
           );
-          // The Manager can also retain an original itself; a stored one is returned again.
-          const generated = (await db.collection("bookletWork").findOne({
-            productionId: "production",
-            service: "image-executor",
-            operation: "generate",
-          }))!;
-          const outputKey = (generated.resultPayload as any).items[0].outputs[0]
-            .outputKey;
+          // K11: the app retains and saves every picture itself. A Manager still sending
+          // retain_original (package 0.5.0) has that one action refused with what to do; the
+          // decision is read and its other actions run.
           const retained = await exchange({
             fence: drawn.fence,
             decision: {
               reason: "Keep the original.",
-              actions: [
-                {
-                  action: "retain_original",
-                  callId: generated.callId,
-                  outputKey,
-                },
-              ],
+              actions: [{ action: "retain_original", callId: "any" }],
             },
           });
           assert.deepEqual(
-            retained.outcomes.map((o: any) => o.status),
-            ["ok"],
+            retained.outcomes.map((o: any) => [o.action, o.status]),
+            [["retain_original", "refused"]],
             brief(retained),
           );
-          assert.equal(
-            retained.outcomes[0].result.asset._id ??
-              retained.outcomes[0].result.asset.id,
-            revision!.assets[0].assetId,
-            brief(retained),
+          assert.match(
+            retained.outcomes[0].result.reason,
+            /^The app retains every picture itself: send the same prepare again/,
           );
+          assert.notEqual(retained.next, "pause", brief(retained));
         } finally {
           await db
             .collection("bookletSettings")
@@ -2871,6 +3818,7 @@ test("booklet exchange", async (t) => {
             registration: { targets: ["chain-output"] },
           };
           // A Prepare that is not final returns to the Manager.
+          const usageBefore = await db.collection("aiUsage").countDocuments({});
           const reply = await exchange({
             fence: indexed.fence,
             decision: {
@@ -2907,33 +3855,30 @@ test("booklet exchange", async (t) => {
               ],
             },
           });
-          assert.equal(reply.next, "child:image-executor", brief(reply));
-          const graph = parseYaml(
-            readFileSync(
-              "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
-              "utf8",
-            ),
-          ).workflow.graph;
-          const prepared = JSON.parse(
-            runCode(
-              graph.nodes.find((node: any) => node.id === "validate").data.code,
-              { request: reply.request },
-              30000,
-            ).result,
+          // #64: the app computes the Prepare itself; a non-final one returns to the Manager
+          // in the same exchange, its result available.
+          assert.equal(reply.next, "decide", brief(reply));
+          assert.equal(reply.outcomes[0].result.appResult, true, brief(reply));
+          const back = reply;
+          // The app-computed Prepare writes no usage record.
+          assert.equal(
+            await db.collection("aiUsage").countDocuments({}),
+            usageBefore,
           );
-          await observe(
-            "child-image-executor",
-            "chain-prepare-execution",
-            prepared,
-          );
-          const back = await exchange({
-            fence: reply.fence,
-            childResult: { callId: "chain-prepare" },
-          });
-          assert.equal(back.next, "decide", brief(back));
           const row = (await db
             .collection("bookletWork")
             .findOne({ productionId: "production", callId: "chain-prepare" }))!;
+          // The Manager can send the Generate from what the reply gives it: the context carries
+          // the latest work result, so its prepared request is in it.
+          // (The context trims the request hash and the sources' hashes, as it did for a native
+          // Prepare; the final Prepare, the normal path, needs none of it.)
+          const shown = JSON.parse(back.context).latest.result.items[0]
+            .prepared;
+          assert.equal(
+            shown.prompt,
+            (row.resultPayload as any).items[0].prepared.prompt,
+          );
+          assert.equal(shown.callId, "chain-prepare");
           // The Manager's final Generate, beside the carry as the graph sends it: Fake finishes
           // it at dispatch, so the exchange chains on to store its original.
           const generate = [
@@ -2993,6 +3938,217 @@ test("booklet exchange", async (t) => {
               targetIds: "chain-output",
             }),
             1,
+          );
+          // The Fake picture ran no child: its Prepare is the app's own, its Generate simulated.
+          assert.deepEqual(
+            (
+              await db
+                .collection("bookletCallOrigins")
+                .find({ callId: { $in: ["chain-prepare", "chain-generate"] } })
+                .sort({ callId: 1 })
+                .toArray()
+            ).map((o: any) => [o.callId, o.reason, o.simulated]),
+            [
+              ["chain-generate", "mode", true],
+              ["chain-prepare", "app-prepare", false],
+            ],
+          );
+          const { registration: _unused, ...base } = picture;
+          void _unused;
+          const settings = {
+            mode: "generate",
+            model: "gpt-image-2.5-sunburst",
+            count: 1,
+            canvas: { width: 8, height: 8 },
+            quality: "high",
+            background: "opaque",
+            format: "png",
+          };
+          const prepareOf = (callId: string, mode: string) => ({
+            ...base,
+            invocationId: callId + "-invocation",
+            callId,
+            operation: "prepare",
+            items: [
+              {
+                itemId: callId + "-item",
+                targetId: "chain-sample",
+                input: {
+                  imageKind: "style-sample",
+                  specification: contents[0],
+                  style: contents[1],
+                  settings: { ...settings, mode },
+                },
+              },
+            ],
+          });
+          // A Prepare the app's check refuses is covered by the parity corpus: registration derives
+          // the same inputs, so no registered request reaches the refusal through an exchange.
+          // A dispatch outside an exchange stays native; a Prepare already dispatching still chains.
+          const registered = await call("booklet_begin_work_v2", {
+            action: "register",
+            fence: drawn.fence,
+            // A revision, so it is not the exact work the Fake picture already ran.
+            childRequest: (() => {
+              const request = prepareOf("direct-prepare", "generate");
+              request.intent = "revise";
+              (request.items[0] as any).feedback = "Warmer light.";
+              (request.items[0] as any).baseline = contents[0];
+              return request;
+            })(),
+            targets: ["chain-output"],
+          });
+          assert.notEqual(registered.isError, true, JSON.stringify(registered));
+          const reg = (registered.structuredContent as any).result;
+          const dispatched = await call("booklet_begin_work_v2", {
+            action: "dispatch",
+            callId: "direct-prepare",
+            requestHash: reg.requestHash,
+            fence: reg.fence,
+          });
+          assert.notEqual(dispatched.isError, true, JSON.stringify(dispatched));
+          assert.equal(
+            (dispatched.structuredContent as any).result.status,
+            "dispatching",
+          );
+          assert.equal(
+            (dispatched.structuredContent as any).result.appResult,
+            undefined,
+          );
+          assert.equal(
+            (await db
+              .collection("bookletCallOrigins")
+              .findOne({ callId: "direct-prepare" }))!.reason,
+            "native-prepare",
+          );
+          // The legacy native path: a Prepare already dispatching when this shipped still
+          // completes through childResult, with an observation, and is trusted as native.
+          const nativeGraph = parseYaml(
+            readFileSync(
+              "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
+              "utf8",
+            ),
+          ).workflow.graph;
+          await observe(
+            "child-image-executor",
+            "direct-prepare-execution",
+            JSON.parse(
+              runCode(
+                nativeGraph.nodes.find((node: any) => node.id === "validate")
+                  .data.code,
+                { request: JSON.stringify(reg.childRequest) },
+                30000,
+              ).result,
+            ),
+          );
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                "checkpoint.pending": {
+                  action: "image-executor",
+                  callId: "direct-prepare",
+                  invocationId: "direct-prepare-invocation",
+                  requestHash: reg.requestHash,
+                  reason: "Prepare it.",
+                  sources: [],
+                  itemIds: ["direct-prepare-item"],
+                  final: true,
+                },
+              },
+            },
+          );
+          const chained = await exchange({
+            fence: (dispatched.structuredContent as any).result.fence,
+            childResult: { callId: "direct-prepare" },
+          });
+          assert.equal(
+            chained.outcomes[0].action,
+            "childResult",
+            brief(chained),
+          );
+          assert.equal(chained.outcomes[0].status, "ok", brief(chained));
+          const nativeRow = (await db
+            .collection("bookletWork")
+            .findOne({ callId: "direct-prepare" }))!;
+          assert.equal(nativeRow.status, "succeeded");
+          assert.ok(nativeRow.resultObservation);
+          assert.equal(await hasTrustedResult(db, nativeRow as never), true);
+          // The chain reached the Generate; this target was already drawn, so it is refused
+          // without spending a paid call.
+          assert.equal(
+            await db.collection("bookletWork").countDocuments({
+              callId: fingerprint(["exchange-generate", "direct-prepare"]),
+              status: { $ne: "registered" },
+            }),
+            0,
+          );
+          // hasTrustedResult accepts the app's preparation only on its exact terms.
+          const originOf = (work: any, reason: string) =>
+            db.collection("bookletCallOrigins").insertOne({
+              _id: fingerprint([
+                work.ownerId,
+                work.productionId,
+                work.callId,
+                "origin",
+              ]),
+              ownerId: work.ownerId,
+              productionId: work.productionId,
+              callId: work.callId,
+              requestHash: work.requestHash,
+              source: "real",
+              reason,
+              textMode: null,
+              imageMode: null,
+              modeVersion: "v",
+              simulated: false,
+              createdAt: new Date(),
+            } as never);
+          const seeded = async (
+            callId: string,
+            reason: string | null,
+            change: Record<string, unknown>,
+          ) => {
+            const work: any = {
+              ...nativeRow,
+              callId,
+              resultObservation: undefined,
+              evidenceIds: undefined,
+              resultPayload: { items: [] },
+              ...change,
+            };
+            work.evidenceIds ??= [appPrepareEvidenceId(work)];
+            if (reason) await originOf(work, reason);
+            return hasTrustedResult(db, work);
+          };
+          assert.equal(await seeded("trust-ok", "app-prepare", {}), true);
+          assert.equal(
+            await seeded("trust-other-operation", "app-prepare", {
+              operation: "generate",
+            }),
+            false,
+          );
+          assert.equal(
+            await seeded("trust-other-service", "app-prepare", {
+              service: "quality-reviewer",
+            }),
+            false,
+          );
+          assert.equal(
+            await seeded("trust-observed", "app-prepare", {
+              resultObservation: nativeRow.resultObservation,
+            }),
+            false,
+          );
+          assert.equal(
+            await seeded("trust-forged", null, {
+              evidenceIds: ["app-prepare:" + "0".repeat(64)],
+            }),
+            false,
+          );
+          assert.equal(
+            await seeded("trust-native-origin", "native-prepare", {}),
+            false,
           );
         } finally {
           await db
@@ -3111,6 +4267,7 @@ test("booklet exchange", async (t) => {
             artifactId: "mixed-spec",
           };
           await db.collection("bookletRevisions").insertOne(mixedSpec as never);
+          const extraSpecs: Record<string, any> = {};
           const picture = async (
             fence: number,
             callId: string,
@@ -3119,8 +4276,15 @@ test("booklet exchange", async (t) => {
             cited: any[] = [],
             correction: any = null,
             feedback: string | null = null,
+            file: typeof nativeFile = nativeFile,
+            unstored = false,
           ) => {
-            const specification = name === "checked" ? spec : mixedSpec;
+            const specification =
+              name === "checked"
+                ? spec
+                : name === "mixed"
+                  ? mixedSpec
+                  : extraSpecs[name];
             const reply = await exchange({
               fence,
               decision: {
@@ -3174,22 +4338,10 @@ test("booklet exchange", async (t) => {
                 ],
               },
             });
+            // #64: the app computes the Prepare itself, so the first exchange replies with the Generate.
             assert.equal(reply.next, "child:image-executor", brief(reply));
-            await observe(
-              "child-image-executor",
-              "checked-" + ++executions,
-              JSON.parse(
-                runCode(
-                  imageCode("validate"),
-                  { request: reply.request },
-                  30000,
-                ).result,
-              ),
-            );
-            const drawing = await exchange({
-              fence: reply.fence,
-              childResult: { callId },
-            });
+            assert.equal(JSON.parse(reply.request).operation, "generate");
+            const drawing = reply;
             assert.equal(drawing.next, "child:image-executor", brief(drawing));
             await observe(
               "child-image-executor",
@@ -3197,11 +4349,13 @@ test("booklet exchange", async (t) => {
               JSON.parse(
                 runCode(
                   imageCode("generate-result"),
-                  { request: drawing.request, files: [nativeFile] },
+                  { request: drawing.request, files: [file] },
                   30000,
                 ).result,
               ),
             );
+            // The result is recorded and the Run ends before the exchange that stores it.
+            if (unstored) return drawing;
             const reviewing = await exchange({
               fence: drawing.fence,
               childResult: { callId: JSON.parse(drawing.request).callId },
@@ -3401,6 +4555,43 @@ test("booklet exchange", async (t) => {
             productionId: "production",
             callId: fingerprint(["exchange-generate", "checked-1"]),
           }))!;
+          // #64: one exchange stored the app's Prepare and replied with the Generate (two work rows).
+          const firstPrepare = (await db
+            .collection("bookletWork")
+            .findOne({ productionId: "production", callId: "checked-1" }))!;
+          assert.equal(firstPrepare.status, "succeeded");
+          assert.equal(firstPrepare.category, "nonPaid");
+          assert.equal(firstPrepare.resultObservation, undefined);
+          assert.match(firstPrepare.evidenceIds[0], /^app-prepare:/);
+          assert.deepEqual(
+            await db
+              .collection("bookletCallOrigins")
+              .findOne(
+                { callId: "checked-1" },
+                { projection: { _id: 0, source: 1, reason: 1, simulated: 1 } },
+              ),
+            { source: "real", reason: "app-prepare", simulated: false },
+          );
+          assert.deepEqual(
+            (
+              await db
+                .collection("bookletWork")
+                .find({
+                  productionId: "production",
+                  targetIds: "checked-output",
+                  service: "image-executor",
+                  callId: { $in: ["checked-1", generate.callId] },
+                })
+                .toArray()
+            )
+              .map((row: any) => row.operation)
+              .sort(),
+            ["generate", "prepare"],
+          );
+          assert.deepEqual(
+            (firstPrepare.resultPayload as any).items[0].prepared,
+            (generate.requestPayload as any).items[0].input.prepared,
+          );
           assert.deepEqual(
             review.items[1].input.prepared,
             (generate.requestPayload as any).items[0].input.prepared,
@@ -3638,6 +4829,297 @@ test("booklet exchange", async (t) => {
             listed.some((chain) => chain.rootId === redrawn.correction.rootId),
             JSON.stringify(listed),
           );
+
+          // A drawn picture lost before it was stored (#64, real journey 4): the Manager can
+          // send only a Prepare, which repeats the one that succeeded, so the app draws the
+          // failed Generate again from that preparation, once the creator's Continue allowed it.
+          const works = db.collection("bookletWork");
+          const lostId = fingerprint(["exchange-generate", "checked-3"]);
+          const prepareRow = (await works.findOne({
+            productionId: "production",
+            callId: "checked-3",
+          }))!;
+          const lostAgain = (callId: string, fence: number, change: any = {}) =>
+            exchange({
+              fence,
+              decision: {
+                reason: "Draw the lost picture again.",
+                actions: [
+                  {
+                    ...(prepareRow.requestPayload as any),
+                    ...change,
+                    action: "service",
+                    final: true,
+                    invocationId: callId + "-invocation",
+                    callId,
+                    registration: {
+                      targets: prepareRow.targetIds,
+                      retryOf: lostId,
+                    },
+                  },
+                ],
+              },
+            });
+          await works.updateOne(
+            { productionId: "production", callId: lostId },
+            {
+              $set: {
+                status: "failed",
+                retryable: false,
+                failureReason: lostPicture.reason,
+                // Long enough ago that the retry's backoff has passed.
+                updatedAt: new Date(Date.now() - 60_000),
+              },
+            },
+          );
+          await works.updateMany(
+            {
+              productionId: "production",
+              service: "image-executor",
+              targetIds: prepareRow.targetIds,
+              callId: { $ne: lostId },
+            },
+            { $set: { updatedAt: new Date(Date.now() - 120_000) } },
+          );
+          // Lost, without the creator's grant: the allowance for a paid picture is used.
+          const ungranted = await lostAgain("lost-retry-1", afterRedraw.fence);
+          assert.match(
+            JSON.stringify(ungranted),
+            /retry allowance is exhausted/,
+            brief(ungranted),
+          );
+          // A revision the Manager sends instead is its own new work, not the lost picture's.
+          const revised = await lostAgain(
+            "lost-retry-revise",
+            await fenceNow(),
+            {
+              intent: "revise",
+              items: (prepareRow.requestPayload as any).items.map(
+                (item: any) => ({
+                  ...item,
+                  feedback: "Make the sky brighter.",
+                }),
+              ),
+            },
+          );
+          assert.ok(
+            !revised.outcomes.some((o: any) => o.result?.retryOf === lostId),
+            brief(revised),
+          );
+          await works.deleteMany({ callId: "lost-retry-revise" });
+          const retryId = fingerprint(["exchange-generate-retry", lostId]);
+          assert.equal(await works.countDocuments({ callId: retryId }), 0);
+          await works.updateOne(
+            { productionId: "production", callId: lostId },
+            {
+              $set: {
+                retryable: true,
+                retryAuthorization: {
+                  key: "lost-grant",
+                  authorizedAt: new Date(),
+                  consumedByCallId: null,
+                },
+              },
+            },
+          );
+          // Its paid call is extra to the later tests' image budget.
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $inc: { "creativeConfigSnapshot.execution.maxImageCalls": 1 } },
+            );
+          const drawnAgain = await lostAgain("lost-retry-2", await fenceNow());
+          assert.equal(
+            drawnAgain.next,
+            "child:image-executor",
+            brief(drawnAgain),
+          );
+          assert.equal(JSON.parse(drawnAgain.request).callId, retryId);
+          assert.equal(JSON.parse(drawnAgain.request).operation, "generate");
+          const retried = (await works.findOne({ callId: retryId }))!;
+          assert.equal(retried.retryOf, lostId);
+          assert.equal(retried.retryOrdinal, 1);
+          assert.equal(
+            (await works.findOne({ callId: lostId }))!.retryAuthorization
+              .consumedByCallId,
+            retryId,
+          );
+          // The Manager's own Prepare registered nothing.
+          assert.equal(
+            await works.countDocuments({
+              callId: { $in: ["lost-retry-1", "lost-retry-2"] },
+            }),
+            0,
+          );
+
+          // A picture drawn and never stored (#64): the next Run's empty first exchange
+          // stores it, or pauses when its download link has expired.
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $inc: {
+                "creativeConfigSnapshot.execution.maxImageCalls": 2,
+                "creativeConfigSnapshot.styleSamples": 2,
+              },
+            },
+          );
+          // Two fresh subjects: the sample above has attempts that block a new one.
+          const fresh = ["kept", "lost"];
+          const freshIndexed = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Index the unstored samples.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: fresh.map((name) => ({
+                    id: name + "-sample",
+                    kind: "style-sample",
+                    label: name,
+                    pageRole: null,
+                  })),
+                  artifacts: fresh.flatMap((name) => [
+                    {
+                      artifactId: name + "-output",
+                      subjectId: name + "-sample",
+                      kind: "reference",
+                    },
+                    {
+                      artifactId: name + "-spec",
+                      subjectId: name + "-sample",
+                      kind: "image-spec",
+                    },
+                  ]),
+                },
+              ],
+            },
+          });
+          assert.equal(freshIndexed.refusal, null, brief(freshIndexed));
+          for (const name of fresh) {
+            extraSpecs[name] = {
+              ...spec,
+              _id: name + "-spec-revision",
+              subjectId: name + "-sample",
+              artifactId: name + "-spec",
+            };
+            await db
+              .collection("bookletRevisions")
+              .insertOne(extraSpecs[name] as never);
+          }
+          const rowsKnown = (
+            await works
+              .find({ productionId: "production" }, { projection: { _id: 1 } })
+              .toArray()
+          ).map((row) => row._id);
+          const assetsKnown = (
+            await db
+              .collection("bookletAssets")
+              .find({ productionId: "production" }, { projection: { _id: 1 } })
+              .toArray()
+          ).map((row) => row._id);
+          const originals = () =>
+            db
+              .collection("bookletAssets")
+              .countDocuments({ productionId: "production", state: "ready" });
+          // The first exchange of another Run is a new receipt, not a resend.
+          const nextRun = async () => {
+            // A Continue after a pause clears the pending call the Run left.
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $set: { "checkpoint.pending": null } },
+              );
+            await db
+              .collection("bookletRepositoryWrites")
+              .deleteMany({ productionId: "production" });
+            return exchange({});
+          };
+          const generateOf = (callId: string) =>
+            works.findOne({
+              productionId: "production",
+              callId: fingerprint(["exchange-generate", callId]),
+            });
+          await picture(
+            await fenceNow(),
+            "unstored-1",
+            "low",
+            "kept",
+            [],
+            null,
+            null,
+            nativeFile,
+            true,
+          );
+          assert.equal((await generateOf("unstored-1"))!.status, "succeeded");
+          const storedBefore = await originals();
+          const storing = await nextRun();
+          assert.notEqual(storing.next, "pause", brief(storing));
+          assert.equal(await originals(), storedBefore + 1, brief(storing));
+          assert.equal((await generateOf("unstored-1"))!.status, "succeeded");
+          // Already stored: the next empty first exchange stores nothing more and does not pause.
+          const repeated = await nextRun();
+          assert.notEqual(repeated.next, "pause", brief(repeated));
+          assert.doesNotMatch(JSON.stringify(repeated), /retention_failed/);
+          assert.equal(await originals(), storedBefore + 1);
+          assert.equal((await generateOf("unstored-1"))!.status, "succeeded");
+
+          // The link has expired: the work is recorded as failed and the Run pauses.
+          const expiring = randomUUID();
+          const expiredFile = {
+            ...nativeFile,
+            related_id: expiring,
+            url: `https://offline.invalid/files/tools/${expiring}.png?timestamp=1&nonce=fixture&sign=fixture`,
+          };
+          const servedFetch = globalThis.fetch;
+          globalThis.fetch = (async (
+            url: string | URL | Request,
+            options?: RequestInit,
+          ) =>
+            String(url) === expiredFile.url
+              ? new Response("", { status: 403 })
+              : servedFetch(url, options)) as typeof fetch;
+          await picture(
+            await fenceNow(),
+            "unstored-2",
+            "low",
+            "lost",
+            [],
+            null,
+            null,
+            expiredFile,
+            true,
+          );
+          const expiredRun = await nextRun();
+          assert.match(
+            JSON.stringify(expiredRun),
+            /retention_failed/,
+            brief(expiredRun),
+          );
+          assert.match(
+            JSON.stringify(expiredRun),
+            /download link expired before it was stored/,
+          );
+          const lost = (await generateOf("unstored-2"))!;
+          assert.equal(lost.status, "failed");
+          assert.equal(lost.failureReason, lostPicture.reason);
+          assert.equal(await originals(), storedBefore + 1);
+          // Leave the rows and counters as the later tests expect them.
+          await works.deleteMany({
+            productionId: "production",
+            _id: { $nin: rowsKnown },
+          });
+          await db.collection("bookletAssets").deleteMany({
+            productionId: "production",
+            _id: { $nin: assetsKnown },
+          });
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $inc: { "creativeConfigSnapshot.execution.maxImageCalls": -2 },
+            },
+          );
         } finally {
           globalThis.fetch = previousFetch;
           if (previousMode === undefined) delete process.env.DIFY_MODE;
@@ -3650,6 +5132,1079 @@ test("booklet exchange", async (t) => {
               { _id: "production" as never },
               { $set: { imageChecks: 1 } },
             );
+        }
+      },
+    );
+    await t.test(
+      "several pictures in one decision are drawn one after another; a lost one ends the queue, a stop holds it, and the Manager sends the rest again; a drawn picture is never listed undrawn (K11)",
+      async () => {
+        const imageGraph = parseYaml(
+          readFileSync(
+            "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
+            "utf8",
+          ),
+        ).workflow.graph;
+        const imageCode = (id: string) =>
+          imageGraph.nodes.find((node: any) => node.id === id).data.code;
+        const fileFor = (related: string) => ({
+          id: "original",
+          type: "image",
+          transfer_method: "tool_file",
+          related_id: related,
+          url: `https://offline.invalid/files/tools/${related}.png?timestamp=1&nonce=fixture&sign=fixture`,
+        });
+        const served = fileFor(randomUUID());
+        const expired = fileFor(randomUUID());
+        const resized = fileFor(randomUUID());
+        const bytes = await sharp({
+          create: { width: 8, height: 8, channels: 3, background: "blue" },
+        })
+          .png()
+          .toBuffer();
+        // Another size than the prepared canvas: the store refuses to keep it.
+        const wrong = await sharp({
+          create: { width: 16, height: 16, channels: 3, background: "red" },
+        })
+          .png()
+          .toBuffer();
+        const previousFetch = globalThis.fetch;
+        const previousMode = process.env.DIFY_MODE,
+          previousBase = process.env.DIFY_BASE_URL;
+        globalThis.fetch = (async (
+          url: string | URL | Request,
+          options?: RequestInit,
+        ) =>
+          String(url) === served.url
+            ? new Response(new Uint8Array(bytes), {
+                headers: { "content-type": "image/png" },
+              })
+            : String(url) === resized.url
+              ? new Response(new Uint8Array(wrong), {
+                  headers: { "content-type": "image/png" },
+                })
+              : String(url) === expired.url
+                ? new Response("", { status: 403 })
+                : previousFetch(url, options)) as typeof fetch;
+        process.env.DIFY_MODE = "live";
+        process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
+        const works = db.collection("bookletWork");
+        const rowsKnown = (
+          await works
+            .find({ productionId: "production" }, { projection: { _id: 1 } })
+            .toArray()
+        ).map((row) => row._id);
+        const assetsKnown = (
+          await db
+            .collection("bookletAssets")
+            .find({ productionId: "production" }, { projection: { _id: 1 } })
+            .toArray()
+        ).map((row) => row._id);
+        const before = await production();
+        const names = [
+          "q1",
+          "q2",
+          "q3",
+          "q4",
+          "q5",
+          "q6",
+          "q7",
+          "q8",
+          "q9",
+          "q10",
+          "q11",
+        ];
+        const budget = exchangeBudget.ms;
+        let executions = 0;
+        await db.collection("bookletProductions").updateOne(
+          { _id: "production" as never },
+          {
+            $inc: {
+              "creativeConfigSnapshot.styleSamples": 11,
+              "creativeConfigSnapshot.execution.maxImageCalls": 12,
+              "creativeConfigSnapshot.execution.maxTextCalls": 10,
+            },
+          },
+        );
+        const checkpoint = async () => (await production()).checkpoint ?? {};
+        // The worker's record of a Generate's result, as the image executor returns it.
+        const drawn = async (reply: any, file: any) => {
+          assert.equal(reply.next, "child:image-executor", brief(reply));
+          const request = JSON.parse(reply.request);
+          assert.equal(request.operation, "generate");
+          await observe(
+            "child-image-executor",
+            "k11-" + ++executions,
+            JSON.parse(
+              runCode(
+                imageCode("generate-result"),
+                { request: reply.request, files: [file] },
+                30000,
+              ).result,
+            ),
+          );
+          return exchange({
+            fence: reply.fence,
+            childResult: { callId: request.callId },
+          });
+        };
+        const passed = async (reply: any) => {
+          assert.equal(reply.next, "child:quality-reviewer", brief(reply));
+          const request = JSON.parse(reply.request);
+          await observe(
+            "child-quality-reviewer",
+            "k11-review-" + ++executions,
+            pack("quality-reviewer", reply.request, {
+              items: request.items.map((item: any) => ({
+                itemId: item.itemId,
+                status: "succeeded",
+                limitations: [],
+                proposals: [
+                  {
+                    kind: "assessment",
+                    subjectId: item.input.targetIds[0],
+                    content: {
+                      coverage: {
+                        targetIds: item.input.targetIds,
+                        referencePositions: item.input.referencePositions,
+                      },
+                      disposition: "pass",
+                      limitations: [],
+                      findings: [],
+                    },
+                  },
+                ],
+              })),
+            }),
+          );
+          return exchange({
+            fence: reply.fence,
+            childResult: { callId: request.callId },
+          });
+        };
+        const prepare = async (
+          callId: string,
+          targets: string[],
+          pad: (n: number) => string | null = () => null,
+        ) =>
+          exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Draw the samples.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  service: "image-executor",
+                  operation: "prepare",
+                  callId,
+                  items: targets.map((name, n) => ({
+                    targetId: name + "-sample",
+                    ...(pad(n) ? { input: { note: pad(n) } } : {}),
+                  })),
+                  sources: [],
+                },
+              ],
+            },
+          });
+        const generates = (name: string) =>
+          works.countDocuments({
+            productionId: "production",
+            service: "image-executor",
+            operation: "generate",
+            targetIds: name + "-output",
+          });
+        try {
+          const indexed = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Index the samples.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: names.map((name) => ({
+                    id: name + "-sample",
+                    kind: "style-sample",
+                    label: name,
+                    pageRole: null,
+                  })),
+                  artifacts: names.flatMap((name) => [
+                    {
+                      artifactId: name + "-output",
+                      subjectId: name + "-sample",
+                      kind: "reference",
+                    },
+                    {
+                      artifactId: name + "-spec",
+                      subjectId: name + "-sample",
+                      kind: "image-spec",
+                    },
+                  ]),
+                },
+              ],
+            },
+          });
+          assert.equal(indexed.refusal, null, brief(indexed));
+          // Each sample's specification and the book's style are current revisions, as the
+          // fills read them: the Manager names only the subjects.
+          const template = (await db.collection("bookletRevisions").findOne({
+            productionId: "production",
+            artifactId: "sample-spec",
+          }))!;
+          const style = (await db.collection("bookletRevisions").findOne({
+            productionId: "production",
+            artifactId: "sample-style",
+          }))!;
+          const specs = names.map((name) => {
+            const row = revisionV2Schema.parse({
+              ...template,
+              _id: name + "-spec-revision",
+              subjectId: name + "-sample",
+              artifactId: name + "-spec",
+              content: { ...template.content, purpose: "Sample " + name },
+            });
+            row.contentHash = fingerprint(row.content);
+            return row;
+          });
+          await db.collection("bookletRevisions").insertMany(specs as never);
+          const now = await production();
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                subjects: now.subjects.map((subject: any) => ({
+                  ...subject,
+                  artifacts: subject.artifacts.map((artifact: any) =>
+                    artifact.id === "sample-style"
+                      ? { ...artifact, currentRevisionId: style._id }
+                      : artifact.id.endsWith("-spec") &&
+                          names.some((n) => artifact.id === n + "-spec")
+                        ? {
+                            ...artifact,
+                            currentRevisionId: artifact.id + "-revision",
+                          }
+                        : artifact,
+                  ),
+                })),
+              },
+            },
+          );
+          // 1. Three pictures, one decision: the first is drawn, the others wait in order.
+          const sent = await prepare("queue", ["q1", "q2", "q3"]);
+          assert.equal(sent.refusal, null, brief(sent));
+          assert.equal(
+            JSON.parse(sent.request).callId,
+            fingerprint(["exchange-generate", "queue"]),
+          );
+          const queued = (await checkpoint()).pictures;
+          assert.deepEqual(queued.current, ["q1-sample"]);
+          assert.deepEqual(
+            queued.queue.map((args: any) => args.callId),
+            ["queue.2", "queue.3"],
+          );
+          // 2. Its original is stored and reviewed; the pass accepts it and starts the next.
+          const second = await passed(await drawn(sent, served));
+          assert.ok(
+            second.outcomes.some(
+              (o: any) => o.action === "chain:record_acceptance",
+            ),
+            brief(second),
+          );
+          assert.equal(
+            JSON.parse(second.request).callId,
+            fingerprint(["exchange-generate", "queue.2"]),
+            brief(second),
+          );
+          assert.deepEqual(
+            (await checkpoint()).pictures.queue.map((args: any) => args.callId),
+            ["queue.3"],
+          );
+          assert.equal(
+            (await works.findOne({ callId: "queue.2" }))!.operation,
+            "prepare",
+          );
+          // 3. Its download link has expired. A stop first: that exchange takes no step.
+          const lostId = JSON.parse(second.request).callId;
+          await observe(
+            "child-image-executor",
+            "k11-" + ++executions,
+            JSON.parse(
+              runCode(
+                imageCode("generate-result"),
+                { request: second.request, files: [expired] },
+                30000,
+              ).result,
+            ),
+          );
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { stopRequested: { at: new Date(), reason: "change" } } },
+            );
+          const stopped = await exchange({
+            fence: second.fence,
+            childResult: { callId: lostId },
+          });
+          assert.equal(stopped.code, "stop_requested", brief(stopped));
+          assert.equal(await works.countDocuments({ callId: "queue.3" }), 0);
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $unset: { stopRequested: "" } },
+            );
+          // The picture is lost: the queue ends, and the Manager sees what is left.
+          const lost = await exchange({
+            fence: second.fence,
+            childResult: { callId: lostId },
+          });
+          assert.notEqual(lost.next, "child:image-executor", brief(lost));
+          assert.equal(
+            (await works.findOne({ callId: lostId }))!.failureReason,
+            lostPicture.reason,
+          );
+          // The lost picture was drawn: it comes back by the lost-picture rule, never as
+          // undrawn; only the third, never drawn, is listed.
+          const ended = await checkpoint();
+          assert.equal(ended.pictures, undefined);
+          assert.deepEqual(ended.undrawn, ["q3-sample"]);
+          assert.equal(await works.countDocuments({ callId: "queue.3" }), 0);
+          // 4. The Manager sends the rest again: the lost picture is drawn again from its
+          // preparation (the creator's Continue granted it), and the third waits.
+          await works.updateOne(
+            { productionId: "production", callId: lostId },
+            {
+              $set: {
+                retryable: true,
+                updatedAt: new Date(Date.now() - 60_000),
+                retryAuthorization: {
+                  key: "k11-grant",
+                  authorizedAt: new Date(),
+                  consumedByCallId: null,
+                },
+              },
+            },
+          );
+          await works.updateMany(
+            {
+              productionId: "production",
+              service: "image-executor",
+              targetIds: ["q2-output"],
+              callId: { $ne: lostId },
+            },
+            { $set: { updatedAt: new Date(Date.now() - 120_000) } },
+          );
+          const again = await prepare("queue-again", ["q2", "q3"]);
+          assert.equal(again.refusal, null, brief(again));
+          assert.equal(
+            JSON.parse(again.request).callId,
+            fingerprint(["exchange-generate-retry", lostId]),
+            brief(again),
+          );
+          assert.ok(
+            again.outcomes.some((o: any) => o.result?.retryOf === lostId),
+            brief(again),
+          );
+          const requeued = await checkpoint();
+          assert.equal(requeued.undrawn, undefined);
+          assert.deepEqual(
+            requeued.pictures.queue.map((args: any) => args.callId),
+            ["queue-again.2"],
+          );
+          // 5. The redraw is accepted, then the third picture, and the queue ends.
+          const third = await passed(await drawn(again, served));
+          assert.equal(
+            JSON.parse(third.request).callId,
+            fingerprint(["exchange-generate", "queue-again.2"]),
+            brief(third),
+          );
+          const finished = await passed(await drawn(third, served));
+          assert.equal(finished.next, "decide", brief(finished));
+          const after = await checkpoint();
+          assert.equal(after.pictures, undefined);
+          assert.equal(after.undrawn, undefined);
+          for (const name of ["q1", "q2", "q3"]) {
+            const output = (await production()).subjects
+              .flatMap((subject: any) => subject.artifacts)
+              .find((artifact: any) => artifact.id === name + "-output");
+            assert.ok(output.currentRevisionId, name);
+            assert.equal(
+              output.acceptedRevisionId,
+              output.currentRevisionId,
+              name,
+            );
+          }
+          // Each picture kept its own Prepare and Generate rows.
+          assert.equal(
+            await works.countDocuments({
+              productionId: "production",
+              service: "image-executor",
+              operation: "prepare",
+              callId: {
+                $in: [
+                  "queue",
+                  "queue.2",
+                  "queue.3",
+                  "queue-again",
+                  "queue-again.2",
+                ],
+              },
+            }),
+            3,
+          );
+          // 6. More than four pictures in one decision are refused with what to do.
+          const many = await prepare("queue-many", [
+            "q1",
+            "q2",
+            "q3",
+            "q1",
+            "q2",
+          ]);
+          assert.match(
+            String(many.refusal?.reason),
+            /^Refused service: Send at most 4 pictures in one prepare/,
+            brief(many),
+          );
+          // 7. A cancellation and an account stop between queued pictures take no step and
+          // keep the queue; the time budget then ends it after a saved picture, which is not
+          // listed undrawn, and the Manager following the prompt draws only the rest.
+          const budgeted = await prepare("queue-budget", ["q4", "q5"]);
+          assert.equal(budgeted.refusal, null, brief(budgeted));
+          const held = (await checkpoint()).pictures;
+          await observe(
+            "child-image-executor",
+            "k11-" + ++executions,
+            JSON.parse(
+              runCode(
+                imageCode("generate-result"),
+                { request: budgeted.request, files: [served] },
+                30000,
+              ).result,
+            ),
+          );
+          const q4Call = JSON.parse(budgeted.request).callId;
+          for (const reason of ["run", "account"]) {
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $set: { stopRequested: { at: new Date(), reason } } },
+              );
+            const stop = await exchange({
+              fence: budgeted.fence,
+              childResult: { callId: q4Call },
+            });
+            assert.equal(stop.code, "stop_requested", brief(stop));
+            if (reason === "account")
+              assert.match(stop.reason, /^This account can't continue/);
+            assert.deepEqual((await checkpoint()).pictures, held);
+            assert.equal(
+              await works.countDocuments({ callId: "queue-budget.2" }),
+              0,
+            );
+          }
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $unset: { stopRequested: "" } },
+            );
+          exchangeBudget.ms = 0;
+          const saved = await exchange({
+            fence: budgeted.fence,
+            childResult: { callId: q4Call },
+          }).finally(() => (exchangeBudget.ms = budget));
+          assert.equal(saved.next, "decide", brief(saved));
+          const q4 = (await production()).subjects
+            .flatMap((subject: any) => subject.artifacts)
+            .find((artifact: any) => artifact.id === "q4-output");
+          assert.ok(q4.currentRevisionId, "the drawn picture is saved");
+          const afterBudget = await checkpoint();
+          assert.equal(afterBudget.pictures, undefined);
+          assert.deepEqual(afterBudget.undrawn, ["q5-sample"]);
+          const rest = await prepare("queue-budget-rest", ["q5"]);
+          assert.equal(rest.refusal, null, brief(rest));
+          assert.equal(JSON.parse(rest.request).operation, "generate");
+          assert.equal((await checkpoint()).undrawn, undefined);
+          assert.deepEqual(
+            [await generates("q4"), await generates("q5")],
+            [1, 1],
+          );
+          await passed(await drawn(rest, served));
+          // 8. A queue over its bound is refused before anything runs; a queue of four stays
+          // inside the 64 KiB checkpoint: one shared copy of the prepare and each waiting item.
+          const oversized = await prepare(
+            "queue-oversized",
+            ["q6", "q7", "q1", "q2"],
+            (n) => (n ? "note ".repeat(1200) : null),
+          );
+          assert.match(
+            String(oversized.refusal?.reason),
+            /Send fewer or shorter pictures in this prepare/,
+            brief(oversized),
+          );
+          assert.equal(
+            await works.countDocuments({ callId: /^queue-oversized/ }),
+            0,
+          );
+          const big = (n: number) => (n ? "note ".repeat(900) : null);
+          const four = await prepare(
+            "queue-four",
+            ["q6", "q7", "q1", "q2"],
+            big,
+          );
+          assert.equal(four.refusal, null, brief(four));
+          const stored = await production();
+          const queue = stored.checkpoint.pictures;
+          assert.deepEqual(
+            queue.queue.map((entry: any) => [entry.callId, entry.items.length]),
+            [
+              ["queue-four.2", 1],
+              ["queue-four.3", 1],
+              ["queue-four.4", 1],
+            ],
+          );
+          assert.equal(queue.shared.items, undefined);
+          assert.ok(
+            Buffer.byteLength(JSON.stringify(stored.checkpoint)) < 64 * 1024,
+          );
+          // 9. Another Run ends the queue: the drawn picture goes on, the rest are listed.
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { "checkpoint.pictures.runId": "another-run" } },
+            );
+          const q6 = await drawn(four, served);
+          const moved = await checkpoint();
+          assert.equal(moved.pictures, undefined);
+          assert.deepEqual(moved.undrawn, [
+            "q7-sample",
+            "q1-sample",
+            "q2-sample",
+          ]);
+          // The Manager never reads the queue itself, only what is left undrawn.
+          const view = JSON.parse(q6.context || "{}").checkpoint ?? {};
+          assert.equal(view.pictures, undefined);
+          await passed(q6);
+          assert.equal(await generates("q6"), 1);
+          // 9b. A queued picture its dispatch refuses (here the style stage locks after the
+          // first is drawn): the accepted picture stays accepted and its review is recorded
+          // once; only the next picture is refused, and it and the rest are listed undrawn
+          // beside the earlier ones (K11 review F1).
+          const capped = await prepare("queue-capped", ["q8", "q9"]);
+          assert.equal(capped.refusal, null, brief(capped));
+          const q8Review = await drawn(capped, served);
+          const locks = (await production()).stageLocks;
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                "stageLocks.style": {
+                  operationId: "k11-style-lock",
+                  lockedAt: new Date(),
+                  sourceRevisionIds: [],
+                },
+              },
+            },
+          );
+          const ceilinged = await passed(q8Review).finally(() =>
+            db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $set: { stageLocks: locks } },
+              ),
+          );
+          const tally = (action: string, status?: string) =>
+            ceilinged.outcomes.filter(
+              (o: any) =>
+                o.action === action && (!status || o.status === status),
+            ).length;
+          assert.deepEqual(
+            [
+              tally("chain:record_assessment"),
+              tally("chain:record_acceptance"),
+              tally("chain:image-executor", "refused"),
+            ],
+            [1, 1, 1],
+            brief(ceilinged),
+          );
+          assert.match(
+            String(ceilinged.refusal?.reason),
+            /style/,
+            brief(ceilinged),
+          );
+          const q8 = (await production()).subjects
+            .flatMap((subject: any) => subject.artifacts)
+            .find((artifact: any) => artifact.id === "q8-output");
+          assert.ok(q8.currentRevisionId, brief(ceilinged));
+          assert.equal(q8.acceptedRevisionId, q8.currentRevisionId);
+          const capEnded = await checkpoint();
+          assert.equal(capEnded.pictures, undefined);
+          assert.deepEqual(capEnded.undrawn, [
+            "q7-sample",
+            "q1-sample",
+            "q2-sample",
+            "q9-sample",
+          ]);
+          assert.equal(await generates("q9"), 0);
+          // 9c. A single prepare refused by its fill keeps its picture listed undrawn: it
+          // leaves the list only once its step passes the guard (K11 review F5).
+          const unfilled = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Draw the sample.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  service: "image-executor",
+                  operation: "prepare",
+                  callId: "single-unfilled",
+                  items: [{ targetId: "q9-sample" }],
+                  sources: ["no-such-artifact"],
+                },
+              ],
+            },
+          });
+          assert.notEqual(unfilled.refusal, null, brief(unfilled));
+          assert.deepEqual((await checkpoint()).undrawn, [
+            "q7-sample",
+            "q1-sample",
+            "q2-sample",
+            "q9-sample",
+          ]);
+          // 10. A picture the store refuses to keep pauses mid-queue: it is drawn, so only the
+          // pictures after it are listed, beside the earlier ones not sent again.
+          const failing = await prepare("queue-kept", ["q7", "q1"]);
+          assert.equal(failing.refusal, null, brief(failing));
+          assert.deepEqual((await checkpoint()).undrawn, [
+            "q2-sample",
+            "q9-sample",
+          ]);
+          const refusedKeep = await drawn(failing, resized);
+          assert.equal(
+            refusedKeep.code,
+            "retention_failed",
+            brief(refusedKeep),
+          );
+          const kept = await checkpoint();
+          assert.equal(kept.pictures, undefined);
+          assert.deepEqual(kept.undrawn, [
+            "q2-sample",
+            "q9-sample",
+            "q1-sample",
+          ]);
+          assert.equal(await generates("q7"), 1);
+          // 11. A result a LATER Run takes up: the review of the picture before is accepted,
+          // but the queue belongs to the Run that sent it, so the next picture is neither
+          // filled, registered nor dispatched, and it is listed undrawn.
+          const later = await prepare("queue-later", ["q10", "q11"]);
+          assert.equal(later.refusal, null, brief(later));
+          const laterReview = await drawn(later, served);
+          assert.ok(
+            (await checkpoint()).pictures,
+            "the queue still waits for the review",
+          );
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { "checkpoint.pictures.runId": "an-earlier-run" } },
+            );
+          const generatesBefore = await works.countDocuments({
+            productionId: "production",
+            service: "image-executor",
+            operation: "generate",
+          });
+          const taken = await passed(laterReview);
+          assert.ok(
+            taken.outcomes.some(
+              (o: any) => o.action === "chain:record_acceptance",
+            ),
+            brief(taken),
+          );
+          assert.notEqual(taken.next, "child:image-executor", brief(taken));
+          assert.equal(
+            await works.countDocuments({ callId: /^queue-later\.2/ }),
+            0,
+          );
+          assert.equal(await generates("q11"), 0);
+          assert.equal(
+            await works.countDocuments({
+              productionId: "production",
+              service: "image-executor",
+              operation: "generate",
+            }),
+            generatesBefore,
+          );
+          const laterEnded = await checkpoint();
+          assert.equal(laterEnded.pictures, undefined);
+          assert.ok(
+            (laterEnded.undrawn ?? []).includes("q11-sample"),
+            JSON.stringify(laterEnded.undrawn),
+          );
+          // 12. Paid image calls at the book's bound while text work is still allowed: a
+          // picture pauses on its own gate and names the usage bound, which the book page
+          // turns into the limit message (no Continue that meets the same gate).
+          const paidImages = await works.countDocuments({
+            productionId: "production",
+            category: "paidImage",
+          });
+          const allowed = JSON.parse(
+            (await exchange({ fence: await fenceNow() })).context ?? "{}",
+          );
+          assert.equal(allowed.usage?.canDispatchImage, true);
+          assert.equal(allowed.usage?.imageReason, undefined);
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                "creativeConfigSnapshot.execution.maxImageCalls": paidImages,
+              },
+            },
+          );
+          const walled = await prepare("queue-walled", ["q9"]);
+          assert.equal(walled.next, "pause", brief(walled));
+          assert.equal(walled.code, "usage_gate", brief(walled));
+          const walledOutcome = JSON.parse(walled.result);
+          assert.equal(walledOutcome.code, "usage_gate");
+          assert.match(
+            String(walledOutcome.reason),
+            /\(production_usage_bound_reached\)/,
+          );
+          assert.equal(
+            usageReasonFromOutcome(walledOutcome),
+            "production_usage_bound_reached",
+          );
+          assert.equal(
+            pauseMessageFor({
+              code: walledOutcome.code,
+              usageReason: usageReasonFromOutcome(walledOutcome),
+            }),
+            "book-limit",
+          );
+          assert.equal(await generates("q9"), 0);
+          // The creator's text carries no raw usage token (K1).
+          assert.ok(
+            !/_bound_reached|ai_modes/.test(JSON.parse(walled.view).text),
+            walled.view,
+          );
+        } finally {
+          exchangeBudget.ms = budget;
+          globalThis.fetch = previousFetch;
+          if (previousMode === undefined) delete process.env.DIFY_MODE;
+          else process.env.DIFY_MODE = previousMode;
+          if (previousBase === undefined) delete process.env.DIFY_BASE_URL;
+          else process.env.DIFY_BASE_URL = previousBase;
+          await works.deleteMany({
+            productionId: "production",
+            _id: { $nin: rowsKnown },
+          });
+          await db.collection("bookletAssets").deleteMany({
+            productionId: "production",
+            _id: { $nin: assetsKnown },
+          });
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                subjects: before.subjects,
+                creativeConfigSnapshot: before.creativeConfigSnapshot,
+                "checkpoint.pending": null,
+              },
+              $unset: {
+                stopRequested: "",
+                usage: "",
+                "checkpoint.pictures": "",
+                "checkpoint.undrawn": "",
+              },
+            },
+          );
+        }
+      },
+    );
+    await t.test(
+      "a page is prepared beside its speaker's stored reference, cited as a source; an original past 8 MiB is neither sent nor cited (K10)",
+      async () => {
+        const previousMode = process.env.DIFY_MODE,
+          previousBase = process.env.DIFY_BASE_URL;
+        process.env.DIFY_MODE = "live";
+        process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
+        const works = db.collection("bookletWork");
+        const revisions = db.collection("bookletRevisions");
+        const assets = db.collection("bookletAssets");
+        const before = await production();
+        const rowsKnown = (
+          await works
+            .find({ productionId: "production" }, { projection: { _id: 1 } })
+            .toArray()
+        ).map((row) => row._id);
+        const assetId = fingerprint(["k10-nour-original"]);
+        const sha256 = fingerprint(["k10-nour-bytes"]);
+        const inserted: string[] = [];
+        try {
+          const indexed = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Index the page.",
+              actions: [
+                {
+                  action: "index",
+                  subjects: [
+                    {
+                      id: "k10-page",
+                      kind: "page",
+                      label: "Page",
+                      pageRole: "story",
+                    },
+                    {
+                      id: "k10-nour",
+                      kind: "character",
+                      label: "Nour",
+                      pageRole: null,
+                    },
+                  ],
+                  artifacts: [
+                    {
+                      artifactId: "k10-page-spec",
+                      subjectId: "k10-page",
+                      kind: "page-spec",
+                    },
+                    {
+                      artifactId: "k10-page-image",
+                      subjectId: "k10-page",
+                      kind: "page-image",
+                    },
+                    {
+                      artifactId: "k10-nour-reference",
+                      subjectId: "k10-nour",
+                      kind: "reference",
+                    },
+                    {
+                      artifactId: "k10-layout",
+                      subjectId: "book-subject",
+                      kind: "book-layout",
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+          assert.equal(indexed.refusal, null, brief(indexed));
+          const canvas = (await production()).creativeConfigSnapshot.canvas;
+          // The page's lettering names Nour as its speaker.
+          const panel = {
+            id: "p1",
+            noText: false,
+            lettering: [
+              {
+                textId: "k10-text",
+                kind: "speech",
+                text: "Hi",
+                start: 0,
+                end: 2,
+                speaker: "k10-nour",
+              },
+            ],
+          };
+          const template = (await revisions.findOne({
+            productionId: "production",
+            artifactId: "sample-spec",
+          }))!;
+          const style = (await revisions.findOne({
+            productionId: "production",
+            artifactId: "sample-style",
+          }))!;
+          const revisionOf = (
+            id: string,
+            artifactId: string,
+            subjectId: string,
+            content: Record<string, unknown>,
+            assetsOf: { assetId: string; sha256: string }[] = [],
+          ) => {
+            const row = revisionV2Schema.parse({
+              ...template,
+              _id: id,
+              artifactId,
+              subjectId,
+              kind: content.kind,
+              content,
+              assets: assetsOf,
+            }) as any;
+            row.contentHash = fingerprint(row.content);
+            return row;
+          };
+          const rows = [
+            revisionOf("k10-spec-revision", "k10-page-spec", "k10-page", {
+              kind: "page-spec",
+              pageId: "k10-page",
+              panels: [panel],
+            }),
+            revisionOf("k10-layout-revision", "k10-layout", "book-subject", {
+              kind: "book-layout",
+              canvas: { width: canvas.width, height: canvas.height },
+              direction: "ltr",
+              pages: [{ id: "k10-page", role: "story", panels: [panel] }],
+            }),
+            revisionOf(
+              "k10-reference-revision",
+              "k10-nour-reference",
+              "k10-nour",
+              { kind: "reference", asset: { assetId, sha256 } },
+              [{ assetId, sha256 }],
+            ),
+          ];
+          await revisions.insertMany(rows as never);
+          inserted.push(...rows.map((row) => row._id));
+          await assets.insertOne({
+            _id: assetId as never,
+            ownerId: "owner",
+            productionId: "production",
+            state: "ready",
+            originalAssetId: null,
+            sha256,
+            bytes: 1234,
+            mimeType: "image/png",
+            attachments: ["k10-reference-revision"],
+          });
+          const current: Record<string, string> = {
+            "k10-page-spec": "k10-spec-revision",
+            "k10-layout": "k10-layout-revision",
+            "k10-nour-reference": "k10-reference-revision",
+            "sample-style": String(style._id),
+          };
+          const now = await production();
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                subjects: now.subjects.map((subject: any) => ({
+                  ...subject,
+                  artifacts: subject.artifacts.map((artifact: any) =>
+                    current[artifact.id]
+                      ? { ...artifact, currentRevisionId: current[artifact.id] }
+                      : artifact,
+                  ),
+                })),
+                "checkpoint.pending": null,
+              },
+            },
+          );
+          const draw = (callId: string) =>
+            fenceNow().then((fence) =>
+              exchange({
+                fence,
+                decision: {
+                  reason: "Draw the page.",
+                  actions: [
+                    {
+                      action: "service",
+                      final: true,
+                      service: "image-executor",
+                      operation: "prepare",
+                      callId,
+                      items: [{ targetId: "k10-page" }],
+                      sources: [],
+                    },
+                  ],
+                },
+              }),
+            );
+          // Each Prepare starts afresh: the one before it is not a correction to make.
+          const forget = async () => {
+            await works.deleteMany({
+              productionId: "production",
+              _id: { $nin: rowsKnown },
+            });
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $set: { "checkpoint.pending": null }, $unset: { usage: "" } },
+              );
+          };
+          const prepared = async (callId: string) =>
+            (await works.findOne({ productionId: "production", callId }))!
+              .requestPayload as any;
+          // The speaker's reference is added, cited, and the drawing is an edit of it.
+          const drawn = await draw("k10-draw");
+          assert.equal(drawn.refusal, null, brief(drawn));
+          const first = await prepared("k10-draw");
+          assert.deepEqual(
+            first.references.map((r: any) => [r.assetId, r.sha256]),
+            [[assetId, sha256]],
+          );
+          assert.ok(
+            first.sources.some(
+              (s: any) => s.artifactId === "k10-nour-reference",
+            ),
+          );
+          assert.equal(first.items[0].input.settings.mode, "edit");
+          // An original past the transfer is left out and not cited: the page is generated.
+          await assets.updateOne(
+            { _id: assetId as never },
+            { $set: { bytes: 9 * 1024 * 1024 } },
+          );
+          await forget();
+          const bare = await draw("k10-draw-large");
+          assert.equal(bare.refusal, null, brief(bare));
+          const second = await prepared("k10-draw-large");
+          assert.deepEqual(second.references, []);
+          assert.ok(
+            !second.sources.some(
+              (s: any) => s.artifactId === "k10-nour-reference",
+            ),
+          );
+          assert.equal(second.items[0].input.settings.mode, "generate");
+          // The Manager's own citation of it is refused with what to do, never trimmed.
+          await forget();
+          const cited = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Draw the page beside Nour.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  service: "image-executor",
+                  operation: "prepare",
+                  callId: "k10-draw-cited",
+                  items: [{ targetId: "k10-page" }],
+                  sources: ["k10-nour-reference"],
+                },
+              ],
+            },
+          });
+          assert.match(
+            String(cited.refusal?.reason),
+            /Send fewer reference pictures for this page/,
+            brief(cited),
+          );
+        } finally {
+          if (previousMode === undefined) delete process.env.DIFY_MODE;
+          else process.env.DIFY_MODE = previousMode;
+          if (previousBase === undefined) delete process.env.DIFY_BASE_URL;
+          else process.env.DIFY_BASE_URL = previousBase;
+          await works.deleteMany({
+            productionId: "production",
+            _id: { $nin: rowsKnown },
+          });
+          await revisions.deleteMany({ _id: { $in: inserted as never[] } });
+          await assets.deleteOne({ _id: assetId as never });
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              // A page's Generate locks the style and reference stages.
+              $set: {
+                subjects: before.subjects,
+                stageLocks: before.stageLocks,
+                "checkpoint.pending": null,
+              },
+              $unset: { usage: "" },
+            },
+          );
         }
       },
     );
@@ -3668,15 +6223,6 @@ test("booklet exchange", async (t) => {
             { _id: "production" as never },
             { $inc: { "creativeConfigSnapshot.styleSamples": 3 } },
           );
-        const imageGraph = parseYaml(
-          readFileSync(
-            "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
-            "utf8",
-          ),
-        ).workflow.graph;
-        const prepareCode = imageGraph.nodes.find(
-          (node: any) => node.id === "validate",
-        ).data.code;
         const template = (await db
           .collection("bookletRevisions")
           .findOne({ productionId: "production", artifactId: "sample-spec" }))!;
@@ -3784,17 +6330,8 @@ test("booklet exchange", async (t) => {
               ],
             },
           });
-          await observe(
-            "child-image-executor",
-            name + "-execution",
-            JSON.parse(
-              runCode(prepareCode, { request: reply.request }, 30000).result,
-            ),
-          );
-          const drawn = await exchange({
-            fence: reply.fence,
-            childResult: { callId: name + "-prepare" },
-          });
+          // #64: the first exchange computed the Prepare and finished the Fake picture.
+          const drawn = reply;
           const after = await usage();
           const rows = await db
             .collection("bookletWork")
@@ -4337,6 +6874,14 @@ test("booklet exchange", async (t) => {
           .collection("bookletWork")
           .deleteMany({ productionId: "production", service: "manuscript" });
         const locks = (await production()).stageLocks;
+        // The review the next Run's first exchange dispatches counts against the call bound of
+        // the tests after this one: leave the rows as they were found.
+        const known = (
+          await db
+            .collection("bookletWork")
+            .find({ productionId: "production" }, { projection: { _id: 1 } })
+            .toArray()
+        ).map((row) => row._id);
         await db
           .collection("bookletProductions")
           .updateOne(
@@ -4431,32 +6976,18 @@ test("booklet exchange", async (t) => {
             assert.notEqual(result.isError, true, JSON.stringify(result));
             return result.structuredContent;
           };
+          // The empty first exchange takes up the recorded result: it saves the story and
+          // dispatches its review, as the result's own exchange would have.
           const first = await resume({});
-          assert.equal(first.next, "decide", brief(first));
-          const work = JSON.parse(first.context).work.find(
-            (row: any) => row.callId === "call-chained",
-          );
+          assert.equal(first.next, "child:quality-reviewer", brief(first));
           assert.deepEqual(
-            [work.status, work.resultAvailable],
-            ["succeeded", true],
-          );
-          const saved = await resume({
-            fence: first.fence,
-            decision: {
-              reason: "Save the story.",
-              actions: [
-                {
-                  action: "save_revision",
-                  artifactId: "story",
-                  content: { callId: "call-chained" },
-                },
-              ],
-            },
-          });
-          assert.deepEqual(
-            saved.outcomes.map((o: any) => o.action + ":" + o.status),
-            ["save_revision:ok"],
-            brief(saved),
+            first.outcomes.map((o: any) => o.action + ":" + o.status),
+            [
+              "childResult:ok",
+              "chain:save_revision:ok",
+              "chain:quality-reviewer:ok",
+            ],
+            brief(first),
           );
           assert.notEqual(
             (await production()).subjects[0].artifacts[0].currentRevisionId,
@@ -4472,6 +7003,9 @@ test("booklet exchange", async (t) => {
           await db
             .collection("aiJobs")
             .deleteOne({ _id: "run-chained" as never });
+          await db
+            .collection("bookletWork")
+            .deleteMany({ productionId: "production", _id: { $nin: known } });
           await db
             .collection("bookletProductions")
             .updateOne(
@@ -4625,22 +7159,8 @@ test("booklet exchange", async (t) => {
               ],
             },
           });
-          assert.equal(prepare.next, "child:image-executor", brief(prepare));
-          await observe(
-            "child-image-executor",
-            "sized-prepare-execution",
-            JSON.parse(
-              runCode(
-                imageCode("validate"),
-                { request: prepare.request },
-                30000,
-              ).result,
-            ),
-          );
-          const drawing = await exchange({
-            fence: prepare.fence,
-            childResult: { callId: "sized-prepare" },
-          });
+          // #64: the first exchange computed the Prepare and replies with the Generate.
+          const drawing = prepare;
           assert.equal(drawing.next, "child:image-executor", brief(drawing));
           await observe(
             "child-image-executor",
@@ -4907,6 +7427,73 @@ test("booklet exchange", async (t) => {
             reason: "activation_or_usage_or_cancellation_gate",
             checkpointVersion: JSON.parse(strong.context).checkpointVersion + 1,
           });
+          // K1: a gate the usage itself closed carries its reason as data and no raw token in
+          // the creator's text; the page then shows the limit message with no Continue.
+          const limitId = (await production())._id;
+          const priorUsage = (await production()).usage;
+          // The totals the exchange checks its limits against (D21), seeded past a bound.
+          const seed = (value: { managerTurns: number; steps: number }) =>
+            db.collection("bookletProductions").updateOne(
+              { _id: limitId },
+              {
+                $set: {
+                  usage: {
+                    textCalls: 0,
+                    imageCalls: 0,
+                    nonPaidCalls: 0,
+                    unresolved: 0,
+                    active: 0,
+                    elapsedMs: null,
+                    cost: {
+                      subtotal: "0",
+                      unknownRecords: 0,
+                      otherCurrencyRecords: 0,
+                    },
+                    readAt: new Date(),
+                    ...value,
+                  },
+                },
+              },
+            );
+          try {
+            // Manager turns are counted from work rows, not the seeded totals; that reason is
+            // covered by the page-progress table test.
+            for (const [value, reason] of [
+              [
+                { managerTurns: 0, steps: 100000 },
+                "production_usage_bound_reached",
+              ],
+            ] as const) {
+              await seed(value);
+              const spent = await graph(
+                JSON.stringify({ fence: await fenceNow() }),
+                {},
+              );
+              assert.equal(spent.next, "pause", brief(spent));
+              assert.equal(spent.code, "usage_gate", brief(spent));
+              const outcome = JSON.parse(spent.result);
+              assert.equal(outcome.code, "usage_gate");
+              assert.equal(outcome.usageReason, reason);
+              const text = JSON.parse(spent.view).text as string;
+              assert.ok(!/_bound_reached|ai_modes/.test(text), text);
+              const message = pauseMessageFor({
+                code: outcome.code,
+                usageReason: usageReasonFromOutcome(outcome),
+              });
+              assert.equal(message, "book-limit");
+            }
+          } finally {
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: limitId },
+                priorUsage === undefined
+                  ? { $unset: { usage: "" } }
+                  : { $set: { usage: priorUsage } },
+              );
+          }
+          // The execution_ready gate (above) names no usage reason.
+          assert.equal(JSON.parse(gated.result).usageReason, undefined);
           // A pause carries revision 29's pause outcome for the finish node.
           const paused = await graph(
             gated.carry || JSON.stringify({ fence: gated.fence }),
@@ -5122,15 +7709,35 @@ test("booklet exchange", async (t) => {
         let pending: Promise<any> | undefined;
         try {
           // What changeAccess does: the access change and the flag in one transaction.
-          session.startTransaction();
-          await db
-            .collection("accountAccess")
-            .updateOne(
-              { _id: "owner" as never },
-              { $set: { status: "suspended" } },
-              { session },
-            );
-          await bookletsServerExtension.accessRevoked!(db, "owner", session);
+          // The test's own transaction can meet a transient WriteConflict from a
+          // concurrent writer under load: restart it, as a caller of changeAccess would.
+          for (let attempt = 1; ; attempt++) {
+            session.startTransaction();
+            try {
+              await db
+                .collection("accountAccess")
+                .updateOne(
+                  { _id: "owner" as never },
+                  { $set: { status: "suspended" } },
+                  { session },
+                );
+              await bookletsServerExtension.accessRevoked!(
+                db,
+                "owner",
+                session,
+              );
+              break;
+            } catch (error: any) {
+              await session.abortTransaction().catch(() => undefined);
+              if (
+                attempt >= 8 ||
+                !error?.hasErrorLabel?.("TransientTransactionError")
+              ) {
+                throw error;
+              }
+              await new Promise((resolve) => setTimeout(resolve, 50 * attempt));
+            }
+          }
           pending = call("booklet_exchange_v2", { fence, decision: raced });
           await new Promise((resolve) => setTimeout(resolve, 300));
           await session.commitTransaction();

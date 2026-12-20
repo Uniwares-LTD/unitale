@@ -79,7 +79,12 @@ export function AdminBookView({ data }: { data: BookletConversation }) {
             }
             narrowNote={t("m93344d2f5a77")}
             pages={reader.pages.map((page, index) => ({
-              src: assetUrl(data.productionId, page.assetId, adminAssets),
+              src: assetUrl(
+                data.productionId,
+                page.assetId,
+                undefined,
+                adminAssets,
+              ),
               alt: page.cover
                 ? t("med9a8912b07a", { title: isolate(data.title) })
                 : t("m53329aa02b0b", { page: index + 1 - cover }),
