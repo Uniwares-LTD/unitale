@@ -39,7 +39,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import { api } from "./dify.mjs";
 import { median } from "./decide-scoring.mjs";
-import { audienceCases, judge, toManagerView } from "./decide-requests.ts";
+import { audienceCases, judge, viewOf } from "./decide-requests.ts";
 
 const NAME = "Unitale decide replay [staging]";
 const CAP = 900;
@@ -95,9 +95,7 @@ const selectedContexts = () => {
 };
 /** What a prompt version's decision reads: 0.4.0 the recorded context, later ones the app's projection of it. */
 const contextFor = (version, c) =>
-  version === "0.4.0"
-    ? c.context
-    : JSON.stringify(toManagerView(JSON.parse(c.context)));
+  version === "0.4.0" ? c.context : JSON.stringify(viewOf(c));
 const versions = () => {
   const prompt = value("--prompt") ?? "0.6.0";
   if (prompt === "both") return ["0.5.0", "0.6.0"];

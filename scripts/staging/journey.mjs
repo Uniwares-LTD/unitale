@@ -171,20 +171,37 @@ try {
       name: "Retry failed step",
       exact: true,
     });
-    await cont.waitFor({ timeout: 30000 });
-    await shot(page, "before-continue");
-    // The retry lives in Book details; the pause notice offers only Continue.
-    await page.getByRole("button", { name: "Book details" }).click();
-    const retrying = await retry
-      .waitFor({ timeout: 5000 })
-      .then(() => true)
-      .catch(() => false);
-    if (retrying) await retry.click();
-    else {
-      await page.keyboard.press("Escape");
-      await cont.click();
-    }
-    log({ event: retrying ? "retried" : "continued", productionId });
+    // A book waiting for an answer has no Continue: the loop below answers its question.
+    const waiting = await Promise.race([
+      cont.waitFor({ timeout: 30000 }).then(
+        () => false,
+        () => null,
+      ),
+      page
+        .locator("#book-question")
+        .waitFor({ timeout: 30000 })
+        .then(
+          () => true,
+          () => null,
+        ),
+    ]);
+    if (waiting === null)
+      throw new Error("The book shows neither Continue nor a question.");
+    await shot(page, waiting ? "open-question" : "before-continue");
+    if (!waiting) {
+      // The retry lives in Book details; the pause notice offers only Continue.
+      await page.getByRole("button", { name: "Book details" }).click();
+      const retrying = await retry
+        .waitFor({ timeout: 5000 })
+        .then(() => true)
+        .catch(() => false);
+      if (retrying) await retry.click();
+      else {
+        await page.keyboard.press("Escape");
+        await cont.click();
+      }
+      log({ event: retrying ? "retried" : "continued", productionId });
+    } else log({ event: "resumed-at-question", productionId });
   } else {
     await open(page, ORIGIN + "/books/new");
     await page.getByLabel("Your story idea").fill(idea);
@@ -202,7 +219,9 @@ try {
   let lastAction = Date.now();
   // A question is answered once. It shows again only as a new question, after the book
   // has worked on the answer (stage 2a book 1 typed into a busy composer).
-  const answered = new Set();
+  // The same wording asked again 30 s after its answer was taken is a new question
+  // (journey 5: the Manager repeated a checkpoint), answered again and logged.
+  const answered = new Map();
   let notTaken = 0;
   const deadline = t0 + 60 * 60 * 1000;
   while (Date.now() < deadline) {
@@ -228,7 +247,9 @@ try {
     }
     if (await legend.isVisible().catch(() => false)) {
       const prompt = (await legend.innerText().catch(() => "")).slice(0, 160);
-      if (answered.has(prompt)) continue;
+      const before = answered.get(prompt);
+      if (before && Date.now() - before < 30000) continue;
+      if (before) log({ event: "question-repeated", prompt });
       const group = page
         .locator(
           '[aria-labelledby="book-question"], fieldset:has(#book-question)',
@@ -285,7 +306,7 @@ try {
         log({ event: "typed", prompt });
       } else continue;
       await shot(page, "answered");
-      answered.add(prompt);
+      answered.set(prompt, Date.now());
       lastAction = Date.now();
       continue;
     }

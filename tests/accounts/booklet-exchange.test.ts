@@ -2746,6 +2746,358 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
+      "the question just answered is not asked again unchanged; a different or later one is (journey 5)",
+      async () => {
+        const checkpoint = (
+          prompt = "Carry on with the story?",
+          options = ["continue", "finish"],
+          id = "story-checkpoint",
+        ) => ({
+          action: "request_human",
+          question: prompt,
+          targets: [],
+          responseContract: { mode: "raw-v1" },
+          presentation: { version: 1, cards: [] },
+          turn: {
+            version: 1,
+            parts: [
+              { type: "prose", text: "Here is the story so far." },
+              {
+                type: "question",
+                id,
+                kind: "single",
+                prompt,
+                options: options.map((o) => ({ id: o, label: "Label " + o })),
+                freeText: true,
+              },
+            ],
+          },
+        });
+        const ask = async (action: object, fence: number) => {
+          const asked = await exchange({
+            fence,
+            decision: { reason: "Ask the creator.", actions: [action] },
+          });
+          assert.equal(asked.next, "ask", brief(asked));
+          return asked;
+        };
+        const answer = async (asked: any, choices: string[], text = "") => {
+          await db.collection("runDecisions").insertOne({
+            _id: randomUUID() as never,
+            uid: "owner",
+            jobId: "run",
+            nodeId: "human",
+            status: "submitted",
+            answerSource: { type: "user" },
+            intent: {
+              action: "continue",
+              inputs: {
+                response: JSON.stringify({
+                  version: 1,
+                  kind: "answer",
+                  choices,
+                  text,
+                }),
+              },
+            },
+            form: {
+              form_content: asked.form + "\n{{#$output.response#}}",
+              inputs: [{ type: "paragraph", output_variable_name: "response" }],
+            },
+          });
+          const outcome = asked.outcomes.find(
+            (o: any) => o.action === "request_human",
+          );
+          return { requestId: outcome.result.document.id as string };
+        };
+        const questions = () =>
+          db.collection("bookletRepositoryWrites").countDocuments({
+            productionId: "production",
+            "result.humanRequest.turn": { $type: "object" },
+          });
+
+        // (1) The decision that carries the answer asks the same question, reworded.
+        const first = await ask(checkpoint(), await fenceNow());
+        const human = await answer(first, ["continue"]);
+        const asked = await questions();
+        const repeated = await exchange({
+          fence: first.fence,
+          humanResponse: human,
+          decision: {
+            reason: "The creator chose to continue. Present the checkpoint.",
+            actions: [checkpoint("Shall we carry on with the story?")],
+          },
+        });
+        assert.deepEqual(
+          repeated.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["humanResponse:ok", "request_human:refused"],
+          brief(repeated),
+        );
+        assert.equal(repeated.next, "decide-strong", brief(repeated));
+        assert.equal(repeated.refusal?.action, "request_human");
+        assert.match(
+          repeated.refusal.reason,
+          /The creator has just answered this question \(their answer is in this decision\)\. Do not ask it again: act on the answer\./,
+        );
+        // The answer is recorded, still to be acted on, and no second question exists.
+        let state = (await production()).checkpoint;
+        assert.equal(state.humanInteraction.requestId, human.requestId);
+        assert.match(state.humanInteraction.response, /"continue"/);
+        assert.notEqual(state.humanInteraction.acted, true);
+        assert.equal(await questions(), asked);
+        // The same repeat again is the guard's ordinary repeat: the Run pauses.
+        const again = await exchange({
+          fence: repeated.fence,
+          decision: {
+            reason: "Present the checkpoint.",
+            actions: [checkpoint("Shall we carry on with the story?")],
+          },
+        });
+        assert.equal(again.next, "pause", brief(again));
+        assert.equal(again.code, "app_refused");
+        assert.equal(await questions(), asked);
+
+        // (2) A different question right after the answer is asked: other option IDs
+        // that no longer offer the chosen one (D compares the same ID by its choices)...
+        const otherOptions = await ask(
+          checkpoint(undefined, ["finish", "change"]),
+          again.fence,
+        );
+        // ...or another question ID, each after its own answer.
+        const otherAnswer = await answer(otherOptions, ["continue"]);
+        const otherId = await exchange({
+          fence: otherOptions.fence,
+          humanResponse: otherAnswer,
+          decision: {
+            reason: "Ask about the next chapter.",
+            actions: [
+              checkpoint(undefined, ["continue", "finish", "change"], "next"),
+            ],
+          },
+        });
+        assert.deepEqual(
+          otherId.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["humanResponse:ok", "request_human:ok"],
+          brief(otherId),
+        );
+        assert.equal(otherId.next, "ask");
+
+        // (3) Once a decision has acted on the answer, the same question may come back
+        // showing something new (an identical turn is (C)'s, below).
+        const revised = (action: ReturnType<typeof checkpoint>) => {
+          action.turn.parts[0] = {
+            type: "prose",
+            text: "The story is revised.",
+          };
+          return action;
+        };
+        const later = await answer(otherId, ["continue"]);
+        const acted = await exchange({
+          fence: otherId.fence,
+          humanResponse: later,
+          decision: {
+            reason: "Keep the draft.",
+            actions: [
+              {
+                action: "save_revision",
+                artifactId: "story",
+                content: { callId: "call-fail" },
+              },
+            ],
+          },
+        });
+        assert.deepEqual(
+          acted.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["humanResponse:ok", "save_revision:ok"],
+          brief(acted),
+        );
+        assert.equal(
+          (await production()).checkpoint.humanInteraction.acted,
+          true,
+        );
+        // (D) The same ID offering the chosen option is refused, whatever its wording...
+        const sameId = await exchange({
+          fence: acted.fence,
+          decision: {
+            reason: "Ask about the next chapter again.",
+            actions: [
+              revised(
+                checkpoint(undefined, ["continue", "finish", "change"], "next"),
+              ),
+            ],
+          },
+        });
+        assert.equal(sameId.refusal?.action, "request_human", brief(sameId));
+        assert.match(
+          sameId.refusal.reason,
+          /The creator already answered question "next" \(answer: continue\)\. Nothing it shows has changed: do not ask it again; carry on from that answer\./,
+        );
+        // ...and under a new ID it is asked.
+        const askedLater = await ask(
+          revised(
+            checkpoint(undefined, ["continue", "finish", "change"], "next-2"),
+          ),
+          sameId.fence,
+        );
+
+        // (4) An answer that started a change is the app's own record: not compared.
+        const changed = await answer(askedLater, ["change"], "Make it rain.");
+        await db.collection("bookletProductions").updateOne(
+          { _id: "production" as never },
+          {
+            $set: {
+              "checkpoint.humanInteraction.change": {
+                category: "story",
+                subjects: ["story"],
+              },
+            },
+          },
+        );
+        const afterChange = await exchange({
+          fence: askedLater.fence,
+          humanResponse: changed,
+          decision: {
+            reason: "Ask again after the change.",
+            actions: [
+              revised(
+                checkpoint(
+                  undefined,
+                  ["continue", "finish", "change"],
+                  "next-2",
+                ),
+              ),
+            ],
+          },
+        });
+        assert.deepEqual(
+          afterChange.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["humanResponse:ok", "request_human:ok"],
+          brief(afterChange),
+        );
+        state = (await production()).checkpoint;
+        assert.notEqual(state.humanInteraction.requestId, changed.requestId);
+        // The answer that started a change keeps no turn hash: it is never compared.
+        const changedEntry = state.answered.find(
+          (r: any) => r.requestId === changed.requestId,
+        );
+        assert.equal(changedEntry.id, "next-2");
+        assert.equal(changedEntry.turnHash, undefined);
+
+        // (B, C) A later ask of the same turn, with other questions between, is refused
+        // while what it shows is unchanged; once the story changes it is asked.
+        const shown = () => {
+          const action = checkpoint(
+            "Carry on?",
+            ["continue", "finish"],
+            "story-checkpoint-2",
+          );
+          action.turn.parts.splice(1, 0, {
+            type: "synopsis",
+            target: "story",
+            title: "The story",
+            body: "So far.",
+          } as never);
+          return action;
+        };
+        // The pending question from (4) is answered with a different question.
+        const pending = await answer(afterChange, ["continue"]);
+        const withSynopsis = await exchange({
+          fence: afterChange.fence,
+          humanResponse: pending,
+          decision: { reason: "Show the checkpoint.", actions: [shown()] },
+        });
+        assert.equal(withSynopsis.next, "ask", brief(withSynopsis));
+        const once = await answer(withSynopsis, ["continue"]);
+        const between = await exchange({
+          fence: withSynopsis.fence,
+          humanResponse: once,
+          decision: {
+            reason: "Ask about the style.",
+            actions: [checkpoint("Which style?", ["a", "b"], "style")],
+          },
+        });
+        assert.equal(between.next, "ask", brief(between));
+        // (B) The answered list names each question.
+        state = (await production()).checkpoint;
+        const entry = state.answered.find(
+          (r: any) => r.requestId === once.requestId,
+        );
+        assert.equal(entry.id, "story-checkpoint-2");
+        assert.deepEqual(entry.choices, ["continue"]);
+        assert.match(entry.turnHash, /^[a-f0-9]{64}$/);
+        // The Manager reads the ID, not the hash.
+        const seen = JSON.parse(between.context).checkpoint.answered.find(
+          (r: any) => r.requestId === once.requestId,
+        );
+        assert.equal(seen.id, "story-checkpoint-2");
+        assert.equal("turnHash" in seen, false);
+        assert.match(entry.shownHash, /^[a-f0-9]{64}$/);
+        assert.equal("shownHash" in seen, false);
+        const style = await answer(between, ["a"]);
+        const laterAsk = await exchange({
+          fence: between.fence,
+          humanResponse: style,
+          decision: { reason: "Show the checkpoint.", actions: [shown()] },
+        });
+        assert.deepEqual(
+          laterAsk.outcomes.map((o: any) => o.action + ":" + o.status),
+          ["humanResponse:ok", "request_human:refused"],
+          brief(laterAsk),
+        );
+        assert.match(
+          laterAsk.refusal.reason,
+          /The creator already answered this exact question \(answer: continue\)\. Nothing it shows has changed: do not ask it again; carry on from that answer\./,
+        );
+        // Sent again unchanged, the guard's ordinary repeat pauses the Run.
+        const laterAgain = await exchange({
+          fence: laterAsk.fence,
+          decision: { reason: "Show the checkpoint.", actions: [shown()] },
+        });
+        assert.equal(laterAgain.next, "pause", brief(laterAgain));
+        assert.equal(laterAgain.code, "app_refused");
+        // A new story revision changes what the checkpoint shows: it is asked. (The
+        // copy stands in for a revision a specialist wrote; it is removed after.)
+        const book = await production();
+        const subjects = book.subjects;
+        const artifact = subjects
+          .flatMap((subject: any) => subject.artifacts)
+          .find((a: any) => a.id === "story");
+        const current = (await db
+          .collection("bookletRevisions")
+          .findOne({ _id: artifact.currentRevisionId }))!;
+        const copyId = randomUUID();
+        await db
+          .collection("bookletRevisions")
+          .insertOne({ ...current, _id: copyId as never, ordinal: 100000 });
+        const pointTo = (revisionId: string) =>
+          db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                subjects: subjects.map((subject: any) => ({
+                  ...subject,
+                  artifacts: subject.artifacts.map((a: any) =>
+                    a.id === "story"
+                      ? { ...a, currentRevisionId: revisionId }
+                      : a,
+                  ),
+                })),
+              },
+            },
+          );
+        await pointTo(copyId);
+        try {
+          // The work it shows changed, so neither C nor D refuses the same ID.
+          await ask(shown(), laterAgain.fence);
+        } finally {
+          await pointTo(current._id as unknown as string);
+          await db
+            .collection("bookletRevisions")
+            .deleteOne({ _id: copyId as never });
+        }
+      },
+    );
+    await t.test(
       "a question over toolResultBytes rolls back before its save (#64, question k)",
       async () => {
         const fence = await fenceNow();

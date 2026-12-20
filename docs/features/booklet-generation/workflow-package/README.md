@@ -72,7 +72,7 @@ tests that run its Code nodes read them from there. The
   independent questions, answered together as one `answers` reply (owner decision,
   2026-12-13).
 
-**Replays** (`scripts/dify/decide-score.mjs`, 802 of the 900 approved decision calls; the cap was 800 until the owner raised it on 2026-12-20):
+**Replays** (`scripts/dify/decide-score.mjs`, 850 of the 900 approved decision calls; the cap was 800 until the owner raised it on 2026-12-20):
 the corpus is 62 contexts in `tests/booklet-compat/fixtures/decide-corpus.json`,
 recorded by `tests/accounts/booklet-loop.test.ts` and labelled with the acceptable
 action sequences; five labels were corrected after reading replay answers, and their notes
@@ -225,7 +225,25 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   `retain_original` template and allowed action are gone; the picture rule says one prepare
   never crosses a stage lock or a creator checkpoint and what `undrawn` holds: 21,043
   characters (cap 21,050).
-  Two corpus cases were added (four characters ready: one prepare of four; part-way through,
+- **Checkpoint rules after real journey 5 (2026-12-20, inside 0.6.0).** The journey asked the story
+  checkpoint five times and then paused at the style checkpoint, because the prompt asked for two or
+  three samples and the staging package gives one. The prompt now gives the checkpoint questions fixed
+  ids (`story`, `style`, `characters`), shows a single style sample as an image with a checkpoint
+  question (owner decision 2026-12-20), words the two options ("Looks good, continue" and "Make the
+  rest without asking me", in the book's language, never as finishing or stopping here), ties the
+  creator's reply to the question in `checkpoint.humanInteraction`, and reads `checkpoint.answered`
+  with each answer's question id: 21,396 characters, and the cap moved from 21,050 to 21,400. The
+  app also refuses an answered question asked again (see [MCP guidance](../../../mcp.md)). Three
+  corpus cases come from the journey's own decide prompts (`view: true`: already the app's
+  projection, replayed as recorded, with the question wording the revised prompt produces). Paid
+  replays of the five checkpoint cases on 2026-12-20 (48 calls, ledger 850 of 900): with the old
+  recorded wording ("continue making this book, or finish here?") the Manager took the answered
+  question for something other than the story checkpoint and asked it again in 7 of 9 calls when
+  the reply had just arrived (1 of 9 when it was answered earlier); with the revised wording it
+  carried on in 3 of 3. The single style sample was shown as an image with the style question in
+  6 of 9 calls; in the other 3 the Manager wrote character specifications first, which the rule
+  allows (the checkpoint is due before any reference picture) and the case's label does not.
+- **Earlier in 0.6.0 (K11).** Two corpus cases were added (four characters ready: one prepare of four; part-way through,
   `checkpoint.undrawn` of two: one prepare of two), and the two-pictures case now also accepts
   one prepare of both. The corpus records no page pictures, so characters stand in for pages.
   A rerun of the corpus is 71 paid calls on one prompt (75 with the derived audience cases,
@@ -547,7 +565,7 @@ Implementation SHA-256 at that checkpoint (historical; not recomputed since):
 `b10028f3205c200e78bae889767cfdfafebc03ad1b51cb540e0cb0268a9cae70`.
 The 13-path algorithm described below covered native YAML, five fixtures and
 the compatibility test; application code and documentation are outside that digest.
-The seven YAML files totalled 253,664 bytes then and total 342,248 bytes now (the sum of
+The seven YAML files totalled 253,664 bytes then and total 342,954 bytes now (the sum of
 the `bytes` recorded in `manifest.json`, which a compatibility test checks).
 
 Checkpoint 10C.3 adds typed conversation turns to the Manager's existing native

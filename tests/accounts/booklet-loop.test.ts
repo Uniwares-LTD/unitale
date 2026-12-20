@@ -673,7 +673,9 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
       options: [],
       freeText: true,
     });
-    const question = (parts: object[]) => [
+    // A variant asking the same question again names itself in the prose: an identical
+    // turn already answered is refused (journey 5, 2026-12-20).
+    const question = (parts: object[], variant?: string) => [
       {
         action: "request_human",
         question: "A question",
@@ -682,7 +684,13 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         presentation: { version: 1, cards: [] },
         turn: {
           version: 1,
-          parts: [{ type: "prose", text: "One thing first." }, ...parts],
+          parts: [
+            {
+              type: "prose",
+              text: "One thing first." + (variant ? " (" + variant + ")" : ""),
+            },
+            ...parts,
+          ],
         },
       },
     ];
@@ -1996,7 +2004,10 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
             noRefusals(
               await journey({
                 decisions: [
-                  question([ask("next", "Anything before the pictures?")]),
+                  question(
+                    [ask("next", "Anything before the pictures?")],
+                    text,
+                  ),
                   pause,
                 ],
                 answers: [reply(text)],
@@ -2293,7 +2304,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           ])
             noRefusals(
               await journey({
-                decisions: [question(who), pause],
+                decisions: [question(who, text), pause],
                 answers: [reply(text)],
               }),
             );
@@ -2337,7 +2348,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           ])
             noRefusals(
               await journey({
-                decisions: [question(who), pause],
+                decisions: [question(who, text), pause],
                 answers: [reply(text)],
               }),
             );

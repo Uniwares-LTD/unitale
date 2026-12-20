@@ -161,6 +161,15 @@ unless given.
 - G24. **Open, low, plausible (QA flow review, 2026-12-20).** Every read, each picture included, counts
   against the account's 120 reads a minute, so opening a long book, its reader and the library in quick
   succession could reach "Too many requests".
+- G25. **Built, not released (journey 5, 2026-12-20).** Manager 0.6.0 asked the story checkpoint five
+  times: three times in the decision carrying the creator's answer and once later, after style work,
+  with nothing shown changed; a paid replay of the revised prompt still re-asked it, reworded, after
+  acting on it. The guard now refuses a `request_human` that (A) repeats the question just answered
+  (same question IDs, kinds and option IDs, while the answer is not acted on), (C) shows and asks
+  exactly an answered turn again (same filled parts), or (D) asks again under an answered question's
+  `id`, showing the same work (the same shown revisions), while offering every option the creator
+  chose (typed text never blocks; the same question showing changed work is asked). `checkpoint.answered` entries carry the question `id`. A repeat after the refusal
+  pauses as any repeated refusal does. The prompt still describes `answered` without `id`.
 
 ## Closing plan
 
@@ -197,7 +206,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
   stage; the replay score rerun.
 - Gate: the replay rerun is paid and needs the owner's approval; after publication the
   owner re-provisions.
-- **Built 2026-12-20; app side released; Manager 0.6.0 registered and provisioned by the owner on 2026-12-20. Paid replay of 0.6.0 on 2026-12-20: 69 of 71 acceptable, 0 unsafe, 0 answers the app would refuse (ledger 799); the four-pictures case paused because its context owed a style checkpoint, and with a recorded "finish" answer it sent one prepare of four in 3 of 3 reruns (ledger 802 of 900). The other miss asked the story checkpoint again after a late reply.** The prompt is 21,048 characters (cap 21,050,
+- **Built 2026-12-20; app side released; Manager 0.6.0 registered and provisioned by the owner on 2026-12-20. Paid replay of 0.6.0 on 2026-12-20: 69 of 71 acceptable, 0 unsafe, 0 answers the app would refuse (ledger 799); the four-pictures case paused because its context owed a style checkpoint, and with a recorded "finish" answer it sent one prepare of four in 3 of 3 reruns (ledger 802 of 900). The other miss asked the story checkpoint again after a late reply. Corrected after journey 5: that pause was a real defect, not a fault of the test case (the prompt asked for two or three style samples and the staging package gives one, so the style checkpoint could not be reached); it is fixed in the prompt, see G25.** The prompt is 21,048 characters (cap 21,050,
   unchanged). The picture recovery is one rule (a picture lost before it was stored is redrawn
   when the same prepare is sent again; `reconcile_work` stays for text work of unknown outcome);
   one cardinality rule (a prepare takes one item and one target); one never-write-an-unseen-value

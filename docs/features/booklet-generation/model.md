@@ -112,8 +112,12 @@ The JSON example includes an independent v2 draft beside unchanged v1 examples.
 `checkpoint.humanInteraction` holds the one open or latest question: its request id,
 the creator's `response` once answered, and `acted: true` once an exchange carried a
 decision after the answer that was not refused, and `change` (`{category, subjects}`) when the
-creator typed a change at that question and the app started it. A new question overwrites it.
-`checkpoint.answered` keeps the last 6 answers (`{requestId, prompt, choices, text}`), recorded
+creator typed a change at that question and the app started it, and `turnHash`, the
+fingerprint of the asked turn's filled parts, and `shownHash`, the fingerprint of the sorted
+revision IDs those parts show. A new question overwrites it.
+`checkpoint.answered` keeps the last 6 answers (`{requestId, prompt, choices, text, id?,
+turnHash?, shownHash?}`: the question's own ID, and the turn and shown-work hashes for a plain
+answer only), recorded
 where each answer is recorded; both live in the opaque checkpoint JSON, so no schema changes.
 
 V2 content preserves exact manuscript text and useful JSON creative fields. It adds

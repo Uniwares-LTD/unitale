@@ -835,9 +835,12 @@ imported.
   its file is gone (the Run then pauses with `retention_failed`). An exchange that
   carries a decision after the creator's answer sets `humanInteraction.acted` on the
   checkpoint, so the context shows the answer as dealt with. The exchange also keeps the
-  creator's last 6 answers in `checkpoint.answered` (`{requestId, prompt, choices, text}`, cut to
-  160 and 200 characters), recorded in the same write as the answer, so a later question does not
-  erase them; the app only records them. A change the creator typed at a question is recorded
+  creator's last 6 answers in `checkpoint.answered` (`{requestId, prompt, choices, text, id?}`, cut to
+  160 and 200 characters; `id` is the question part's own ID, when it has one, since journey 5),
+  recorded in the same write as the answer, so a later question does not erase them; the app only
+  records them. A plain answer's entry also keeps the answered turn's hash (`turnHash`, a fingerprint
+  of the filled turn parts) and the shown work's hash (`shownHash`, a fingerprint of the sorted
+  revision IDs the filled parts show), which the Manager's view hides. A change the creator typed at a question is recorded
   by `startRevision` as `humanInteraction.change` (`{category, subjects}`) in the production
   save it already makes; the Manager reads it as the fact that the app started that change.
   A decision has 1 to 8 actions: `save_revision`, `index`, `request_human`,
@@ -851,7 +854,17 @@ imported.
   `guard` node with its messages), except
   that Generate needs no passing image-request review (D5). A `record_acceptance` needs a
   complete passing review of that exact revision and `complete` needs whole-book coverage
-  of the current manifest (D14 as amended 2026-12-20). A Prepare for a picture whose last
+  of the current manifest (D14 as amended 2026-12-20). A `request_human` is refused when it
+  repeats a question the creator answered (journey 5, 2026-12-20; the package's own "never repeat a
+  question", never a choice of question, D22): while a plain answer is not yet acted on, a turn with
+  the same question IDs (or, without one, the same prompt), kinds and ordered option IDs, wording
+  and other parts aside; or, at any time, a turn whose filled parts equal an answered entry's
+  `turnHash`, so nothing it shows has changed; or a question part whose `id` equals an answered
+  entry's `id`, showing the same work (`shownHash`), while it still offers every option the creator
+  chose there (a typed-text-only answer never blocks, and the same question showing changed work is
+  asked). A change the app started at the
+  question, an empty answer, an approval or a styles pick is never compared. The repeat after that refusal pauses
+  (`app_refused`) as any repeated refusal does. A Prepare for a picture whose last
   attempt failed as lost is answered by drawing that picture again as a retry, when the
   preparation is the same task; `retryOf` and `callId` in the request are not needed. A
   retry (`retryOrdinal` above 0) keeps its correction key and is not counted against the
