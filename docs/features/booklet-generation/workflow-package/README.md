@@ -129,8 +129,8 @@ checkpoint, typed-text and asking rules as general rules; it names every context
 (`stageLocks`, `retryPolicy`, `usage`, `aiModes`, work-row `retryAuthorized` and `recovery`,
 `humanInteraction` with `acted` and `change`, and `checkpoint.answered`), and the prompt is 21,048 characters (cap 21,050).
 The Manager never saves or retains a picture itself: the app stores, saves and reviews each one, and
-redraws a lost one when the same prepare is sent again, so the prompt tells it not to use
-`retain_original` and the retain-by-hand corpus case was removed. A failed Generate other than a
+redraws a lost one when the same prepare is sent again, so the 0.5.0 prompt told it not to use
+`retain_original` (0.5.0 history: 0.6.0 no longer mentions it) and the retain-by-hand corpus case was removed. A failed Generate other than a
 lost picture is retried by the creator's Continue, not by the Manager. The app fills a pagination's `input.pages`
 from the indexed page subjects. The replay score above, 60 of 62 acceptable and none unsafe, is for the
 prompt before the three default checkpoints and before this revision: it does not describe the
@@ -230,6 +230,16 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   one prepare of both. The corpus records no page pictures, so characters stand in for pages.
   A rerun of the corpus is 71 paid calls on one prompt (75 with the derived audience cases,
   doubled for both prompts).
+
+Release order for 0.6.0 (each step needs the owner's approval for that action):
+
+1. Release the app and confirm readiness.
+2. Publish the Quality Reviewer (`node scripts/dify/publish-specialists.mjs quality-reviewer`) and confirm its Workflow Tool reads `synced`.
+3. Preview, then apply, the Manager draft (`node scripts/dify/sync-draft.mjs`, then `--apply`); the script does not publish it.
+4. In Administration → Orchestrators, re-register the Manager copy with **Saved draft — publish if changed** and confirm the registered workflow ID changed.
+5. In Administration → Booklets, open **Earlier policies**, press **Re-provision**, then Preview and Provision.
+
+Why this order: a 0.6.0 Manager against the old app is refused (it sends several items in one prepare); the new app with the registered 0.5.0 Manager works (single-item prepares; a stray `retain_original` is refused alone), so the app goes first. Rollback: re-register the earlier Manager revision (and re-provision).
 
 Execution through the revised shared-provider binding and deployed application belongs
 to [checkpoint 12](../implementation-plan.md#12---final-approvals-and-staging-acceptance).

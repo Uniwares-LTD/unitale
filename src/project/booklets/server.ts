@@ -171,5 +171,13 @@ export const bookletsServerExtension = defineServerExtension({
       verify: verifyIndexes(storageIndexes),
       run: migrateStorageCleanup,
     },
+    {
+      id: "booklets:0010-reset",
+      description:
+        "Discard booklets made before package 0.6.0 and the object-store requirement, with their image files (size variants included), work and Runs (owner-approved reset); credit ledger, consumption and audit records stay.",
+      releasePhase: "before-release",
+      verify: verifyBookletsReset,
+      run: (db) => resetBooklets(db),
+    },
   ],
 });

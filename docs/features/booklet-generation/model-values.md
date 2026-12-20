@@ -6,7 +6,7 @@ should come from, records what happens when the model gets it wrong, and is the
 inventory behind the [remaining work](responsiveness-plan.md#remaining-work-as-one-package-2026-12-17)
 of the responsiveness plan.
 
-**Status (2026-12-17, `644287c`, unreleased).** The audit below describes revision `90e8fa0`.
+**Status (historical audit; updated 2026-12-20).** The audit below describes revision `90e8fa0` of 2026-12-17 and is kept as the baseline. Its fixes (P1a to P5) are in the release of 2026-12-20 (`6bdc551d`); the package changes built after it (K9 to K11, Manager 0.6.0) are built, not released.
 P1a to P5 of the plan built its fixes: class 1 and 2 values are filled by `fills-v2.ts`, the
 Manager reads `managerView` with omission lists (`indexOmitted`, `contentsOmitted`,
 `workOmitted`, `assessmentsOmitted`, `correctionsOmitted`) and a marked `standIn` `latest`

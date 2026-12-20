@@ -3,7 +3,7 @@ kind: app
 app:
   name: "Unitale: Booklet Manager"
   mode: workflow
-  description: "Manager package 0.5.0: one app exchange per loop iteration; the app fills every identity the Manager cites. See the package README."
+  description: "Manager package 0.6.0: one app exchange per loop iteration; the app fills every identity the Manager cites. See the package README."
   icon: 📖
   icon_background: "#E8F2FF"
   use_icon_as_answer_icon: false

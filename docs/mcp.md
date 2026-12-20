@@ -814,6 +814,8 @@ Manager packages 0.4.0 and later call it (0.5.0 is the registered one); the othe
 version stays the same. Refresh the Dify catalog when the package that uses it is
 imported.
 
+**Release status (2026-12-20):** staging runs the release of 2026-12-20 (`6bdc551d`, K1 to K8). Described below as "since K9", "since K10" and "since K11", the batched text reviews, page references, several pictures per decision (Manager 0.6.0) and the removal of upload parts after use (G17) are built on the task branch and are not released or published; the released app still draws one picture per decision, reviews each text on its own and keeps upload parts until they expire.
+
 - **Input:** `{runContext, request, decision?, reason?, executionReady?}`. `request` is a
   JSON string of
   `{decision?: {actions, reason}, childResult?: {callId}, humanResponse?: {requestId, response?}, expectedVersion?, fence?}`;

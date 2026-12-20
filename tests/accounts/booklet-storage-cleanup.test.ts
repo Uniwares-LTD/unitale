@@ -601,7 +601,7 @@ test("booklet storage cleanup", async (t) => {
     );
 
     await t.test(
-      "migrations 0008 and 0009 keep their recorded identity",
+      "migrations 0008, 0009 and 0010 keep their recorded identity",
       () => {
         const find = (id: string) =>
           bookletsServerExtension.migrations!.find((m) => m.id === id)!;
@@ -614,6 +614,17 @@ test("booklet storage cleanup", async (t) => {
         assert.equal(
           checksum(find("booklets:0009-transfer-expiry")),
           "b49b9f9ed78e815fbe4dfc1f53e6863e681e66ea3ca3fb9bde935d966bbe7610",
+        );
+        // 0010 repeats 0008's call, so the two share one body and one checksum;
+        // the ledger is keyed by id, so both can be recorded.
+        assert.equal(
+          checksum(find("booklets:0010-reset")),
+          checksum(find("booklets:0008-reset")),
+        );
+        const ids = bookletsServerExtension.migrations!.map((m) => m.id);
+        assert.ok(
+          ids.indexOf("booklets:0010-reset") ===
+            ids.indexOf("booklets:0009-transfer-expiry") + 1,
         );
       },
     );

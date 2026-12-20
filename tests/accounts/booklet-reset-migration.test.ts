@@ -19,10 +19,10 @@ import type {
 } from "../../src/lib/server/runs/object-store";
 import example from "../../docs/features/booklet-generation/model-document-example.json";
 
-// #64 P2: `booklets:0008-reset` on a copy of the model's fixture data.
+// #64 P2: the reset migrations on a copy of the model's fixture data. 0008 was
+// applied on staging on 2026-12-17; 0010 repeats it for booklets made since.
 const migrations = bookletsServerExtension.migrations!;
-const reset = migrations.find((m) => m.id === "booklets:0008-reset")!;
-const previous = migrations.filter((m) => m.id !== reset.id);
+const resetIds = ["booklets:0008-reset", "booklets:0010-reset"];
 const service = example.serviceRecordExamples as Record<string, Document>;
 const v2 = example.v2StorageExamples as unknown as Record<string, Document>;
 
@@ -112,203 +112,216 @@ const fakeStore = (id = "store-1") => {
   return { store, removed };
 };
 
-test("booklets:0008-reset", async (t) => {
-  assert.equal(reset.releasePhase, "before-release");
-  assert.ok(reset.verify, "approved batches need a verifier");
-  for (const name of Object.keys(fixture))
-    assert.ok(
-      (bookletResetCollections as readonly string[]).includes(name),
-      `${name} is deleted`,
-    );
+for (const id of resetIds)
+  test(id, async (t) => {
+    const reset = migrations.find((m) => m.id === id)!;
+    const previous = migrations.filter((m) => m.id !== reset.id);
+    assert.equal(reset.releasePhase, "before-release");
+    assert.ok(reset.verify, "approved batches need a verifier");
+    for (const name of Object.keys(fixture))
+      assert.ok(
+        (bookletResetCollections as readonly string[]).includes(name),
+        `${name} is deleted`,
+      );
 
-  const repl = await MongoMemoryReplSet.create({
-    binary: { downloadDir: ".cache/mongodb-binaries" },
-    replSet: { count: 1 },
-  });
-  const client = new MongoClient(repl.getUri());
-  const fresh = async (name: string) => {
-    const db = client.db(name);
-    await db.dropDatabase();
-    return db;
-  };
-  try {
-    await t.test("changes nothing on a database without booklets", async () => {
-      const db = await fresh("reset_empty");
-      const report = await runMigrations(db, migrations, () => true);
-      assert.ok(report.applied.includes(reset.id));
-      for (const name of bookletResetCollections)
-        assert.equal(await count(db, name), 0);
-      await verifyBookletsReset(db);
-      await resetBooklets(db); // again, still fine
+    const repl = await MongoMemoryReplSet.create({
+      binary: { downloadDir: ".cache/mongodb-binaries" },
+      replSet: { count: 1 },
     });
-
-    await t.test(
-      "deletes booklets, files and Runs; keeps ledger and audit; second run is safe",
-      async () => {
-        const db = await fresh("reset_full");
-        await seed(db);
-        await db.collection("bookletAssets").updateOne(
-          { _id: service.bookletAssets._id as never },
-          {
-            $set: {
-              storage: {
-                kind: "object",
-                object: { storeId: "store-1", key: "run-assets/file-1" },
-              },
-            },
-          },
-        );
-        // A persona responder's child Run has no target: it goes with its booklet Run.
-        await db.collection("aiJobs").insertOne({
-          _id: "job-responder",
-          status: "succeeded",
-          responder: { parentId: "job-done" },
-        } as never);
-        await db
-          .collection("aiUsage")
-          .insertOne({ _id: "u2", jobId: "job-responder" } as never);
-        const { store, removed } = fakeStore();
-        await resetBooklets(db, { store });
-        assert.deepEqual(removed, [
-          { storeId: "store-1", key: "run-assets/file-1" },
-        ]);
-        for (const name of bookletResetCollections)
-          assert.equal(await count(db, name), 0, name);
-        assert.equal(
-          await db
-            .collection("aiJobs")
-            .countDocuments({ "run.target.adapter": "booklet" }),
-          0,
-        );
-        for (const name of ["runEvents", "runDecisions", "aiUsage"])
-          assert.equal(await count(db, name), name === "runEvents" ? 1 : 0);
-        assert.equal(await count(db, "aiJobs"), 1);
-        await assertKept(db);
-        await verifyBookletsReset(db);
-        // A second run (no store needed: no files remain) deletes nothing more.
-        await resetBooklets(db);
-        await assertKept(db);
-      },
-    );
-
-    await t.test("refuses while a booklet Run is active", async () => {
-      for (const status of ["queued", "running", "paused", "needs-review"]) {
-        const db = await fresh("reset_active");
-        await seed(db, bookletJob(status));
-        await assert.rejects(resetBooklets(db), /Run is still active/);
-        assert.equal(await count(db, "bookletProductions"), 2);
-      }
-      // A responder child still running holds the reset too.
-      const db = await fresh("reset_active_child");
-      await seed(db);
-      await db.collection("aiJobs").insertOne({
-        _id: "job-responder",
-        status: "running",
-        responder: { parentId: "job-done" },
-      } as never);
-      await assert.rejects(resetBooklets(db), /Run is still active/);
-    });
-
-    await t.test("refuses while a credit hold is open", async () => {
-      const db = await fresh("reset_hold");
-      await seed(db);
-      await db
-        .collection("creditReservations")
-        .updateOne(
-          { _id: "res-settled" as never },
-          { $set: { status: "active" } },
-        );
-      await assert.rejects(resetBooklets(db), /credit hold/);
-      assert.equal(await count(db, "bookletProductions"), 2);
-      // Once the existing settlement releases it, the reset goes ahead.
-      await db
-        .collection("creditReservations")
-        .updateOne(
-          { _id: "res-settled" as never },
-          { $set: { status: "released" } },
-        );
-      await resetBooklets(db);
-      assert.equal(await count(db, "bookletProductions"), 0);
-    });
-
-    await t.test(
-      "refuses, deleting nothing, when files sit in another store",
-      async () => {
-        const db = await fresh("reset_store");
-        await seed(db);
-        await db.collection("bookletAssets").updateMany(
-          {},
-          {
-            $set: {
-              storage: {
-                kind: "object",
-                object: { storeId: "other", key: "run-assets/x" },
-              },
-            },
-          },
-        );
-        const { store, removed } = fakeStore();
-        await assert.rejects(resetBooklets(db, { store }), /not configured/);
-        await assert.rejects(
-          resetBooklets(db, { store: null }),
-          /not configured/,
-        );
-        assert.deepEqual(removed, []);
-        assert.equal(await count(db, "bookletProductions"), 2);
-      },
-    );
-
-    await t.test("an invalid storage configuration is a refusal", async () => {
-      const db = await fresh("reset_badconfig");
-      await seed(db);
-      await db.collection("bookletAssets").updateMany(
-        {},
-        {
-          $set: {
-            storage: {
-              kind: "object",
-              object: { storeId: "store-1", key: "run-assets/x" },
-            },
-          },
+    const client = new MongoClient(repl.getUri());
+    const fresh = async (name: string) => {
+      const db = client.db(name);
+      await db.dropDatabase();
+      return db;
+    };
+    try {
+      await t.test(
+        "changes nothing on a database without booklets",
+        async () => {
+          const db = await fresh("reset_empty");
+          const report = await runMigrations(db, migrations, () => true);
+          assert.ok(report.applied.includes(reset.id));
+          for (const name of bookletResetCollections)
+            assert.equal(await count(db, name), 0);
+          await verifyBookletsReset(db);
+          await resetBooklets(db); // again, still fine
         },
       );
-      const before = process.env.ASSET_STORE;
-      process.env.ASSET_STORE = "bogus";
-      try {
-        await assert.rejects(resetBooklets(db), /not configured/);
-      } finally {
-        if (before === undefined) delete process.env.ASSET_STORE;
-        else process.env.ASSET_STORE = before;
-      }
-      assert.equal(await count(db, "bookletProductions"), 2);
-    });
 
-    await t.test(
-      "a reverted app tolerates the recorded migration; release status flags it for the owner",
-      async () => {
-        const db = await fresh("reset_revert");
-        await runMigrations(db, migrations, () => true);
-        assert.ok(
-          await db.collection("migrations").findOne({ _id: reset.id as never }),
-        );
-        // The previous release does not know 0008: it runs without error, applies
-        // nothing and does not touch the record. Startup never reads the ledger.
-        const report = await runMigrations(db, previous, () => true);
-        assert.deepEqual(report, { applied: [], skipped: [], changed: [] });
-        assert.ok(
-          await db.collection("migrations").findOne({ _id: reset.id as never }),
-        );
-        // Read-only status reports the id as unknown history (owner review).
-        const status = await migrationStatus(
-          db,
-          migrationManifest("unitale", previous, ["core", "booklets"]),
-        );
-        assert.deepEqual(status.unknown, [reset.id]);
-        assert.equal(status.activationDecision, "owner-action-required");
-      },
-    );
-  } finally {
-    await client.close();
-    await repl.stop();
-  }
-});
+      await t.test(
+        "deletes booklets, files and Runs; keeps ledger and audit; second run is safe",
+        async () => {
+          const db = await fresh("reset_full");
+          await seed(db);
+          await db.collection("bookletAssets").updateOne(
+            { _id: service.bookletAssets._id as never },
+            {
+              $set: {
+                storage: {
+                  kind: "object",
+                  object: { storeId: "store-1", key: "run-assets/file-1" },
+                },
+              },
+            },
+          );
+          // A persona responder's child Run has no target: it goes with its booklet Run.
+          await db.collection("aiJobs").insertOne({
+            _id: "job-responder",
+            status: "succeeded",
+            responder: { parentId: "job-done" },
+          } as never);
+          await db
+            .collection("aiUsage")
+            .insertOne({ _id: "u2", jobId: "job-responder" } as never);
+          const { store, removed } = fakeStore();
+          await resetBooklets(db, { store });
+          assert.deepEqual(removed, [
+            { storeId: "store-1", key: "run-assets/file-1" },
+          ]);
+          for (const name of bookletResetCollections)
+            assert.equal(await count(db, name), 0, name);
+          assert.equal(
+            await db
+              .collection("aiJobs")
+              .countDocuments({ "run.target.adapter": "booklet" }),
+            0,
+          );
+          for (const name of ["runEvents", "runDecisions", "aiUsage"])
+            assert.equal(await count(db, name), name === "runEvents" ? 1 : 0);
+          assert.equal(await count(db, "aiJobs"), 1);
+          await assertKept(db);
+          await verifyBookletsReset(db);
+          // A second run (no store needed: no files remain) deletes nothing more.
+          await resetBooklets(db);
+          await assertKept(db);
+        },
+      );
+
+      await t.test("refuses while a booklet Run is active", async () => {
+        for (const status of ["queued", "running", "paused", "needs-review"]) {
+          const db = await fresh("reset_active");
+          await seed(db, bookletJob(status));
+          await assert.rejects(resetBooklets(db), /Run is still active/);
+          assert.equal(await count(db, "bookletProductions"), 2);
+        }
+        // A responder child still running holds the reset too.
+        const db = await fresh("reset_active_child");
+        await seed(db);
+        await db.collection("aiJobs").insertOne({
+          _id: "job-responder",
+          status: "running",
+          responder: { parentId: "job-done" },
+        } as never);
+        await assert.rejects(resetBooklets(db), /Run is still active/);
+      });
+
+      await t.test("refuses while a credit hold is open", async () => {
+        const db = await fresh("reset_hold");
+        await seed(db);
+        await db
+          .collection("creditReservations")
+          .updateOne(
+            { _id: "res-settled" as never },
+            { $set: { status: "active" } },
+          );
+        await assert.rejects(resetBooklets(db), /credit hold/);
+        assert.equal(await count(db, "bookletProductions"), 2);
+        // Once the existing settlement releases it, the reset goes ahead.
+        await db
+          .collection("creditReservations")
+          .updateOne(
+            { _id: "res-settled" as never },
+            { $set: { status: "released" } },
+          );
+        await resetBooklets(db);
+        assert.equal(await count(db, "bookletProductions"), 0);
+      });
+
+      await t.test(
+        "refuses, deleting nothing, when files sit in another store",
+        async () => {
+          const db = await fresh("reset_store");
+          await seed(db);
+          await db.collection("bookletAssets").updateMany(
+            {},
+            {
+              $set: {
+                storage: {
+                  kind: "object",
+                  object: { storeId: "other", key: "run-assets/x" },
+                },
+              },
+            },
+          );
+          const { store, removed } = fakeStore();
+          await assert.rejects(resetBooklets(db, { store }), /not configured/);
+          await assert.rejects(
+            resetBooklets(db, { store: null }),
+            /not configured/,
+          );
+          assert.deepEqual(removed, []);
+          assert.equal(await count(db, "bookletProductions"), 2);
+        },
+      );
+
+      await t.test(
+        "an invalid storage configuration is a refusal",
+        async () => {
+          const db = await fresh("reset_badconfig");
+          await seed(db);
+          await db.collection("bookletAssets").updateMany(
+            {},
+            {
+              $set: {
+                storage: {
+                  kind: "object",
+                  object: { storeId: "store-1", key: "run-assets/x" },
+                },
+              },
+            },
+          );
+          const before = process.env.ASSET_STORE;
+          process.env.ASSET_STORE = "bogus";
+          try {
+            await assert.rejects(resetBooklets(db), /not configured/);
+          } finally {
+            if (before === undefined) delete process.env.ASSET_STORE;
+            else process.env.ASSET_STORE = before;
+          }
+          assert.equal(await count(db, "bookletProductions"), 2);
+        },
+      );
+
+      await t.test(
+        "a reverted app tolerates the recorded migration; release status flags it for the owner",
+        async () => {
+          const db = await fresh("reset_revert");
+          await runMigrations(db, migrations, () => true);
+          assert.ok(
+            await db
+              .collection("migrations")
+              .findOne({ _id: reset.id as never }),
+          );
+          // The previous release does not know this migration: it runs without error, applies
+          // nothing and does not touch the record. Startup never reads the ledger.
+          const report = await runMigrations(db, previous, () => true);
+          assert.deepEqual(report, { applied: [], skipped: [], changed: [] });
+          assert.ok(
+            await db
+              .collection("migrations")
+              .findOne({ _id: reset.id as never }),
+          );
+          // Read-only status reports the id as unknown history (owner review).
+          const status = await migrationStatus(
+            db,
+            migrationManifest("unitale", previous, ["core", "booklets"]),
+          );
+          assert.deepEqual(status.unknown, [reset.id]);
+          assert.equal(status.activationDecision, "owner-action-required");
+        },
+      );
+    } finally {
+      await client.close();
+      await repl.stop();
+    }
+  });

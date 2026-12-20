@@ -387,6 +387,7 @@ the same refusal for objects of another store. The migration's recorded checksum
 its `run` function (`(db) => resetBooklets(db)`), so this change does not alter the record
 of `0008` where it was applied; staging applied it before K4, and the shipped package
 produces no Run images (its results carry `images: []`), so nothing was left there.
+Migration `booklets:0010-reset` (before release; built, not released; owner-approved 2026-12-19 and 2026-12-20) repeats the reset for booklets made after `0008` was applied on staging: the same `resetBooklets` call, the same checksum, its own ledger id, the same refusals, and no model change; with no booklets (production) it changes nothing.
 Migration `booklets:0009-transfer-expiry` (before release) adds a TTL index on `createdAt`
 of `bookletMcpTransfers` and `bookletMcpTransferParts` (30 days), a partial index of
 `bookletAssets` rows still `staging` for the sweeper, and dates part rows written before
@@ -756,7 +757,7 @@ recheck account/ownership and deleted-book access, including after storage IO.
 No TTL deletes accepted originals. A record that stays `staging` for 24 hours (the
 process stopped between the object put and the `ready` update) is removed with its object
 by the worker's sweep; a retry that finds its row gone starts again. A booklet original
-carries optional `variants` (issue 64, G18): WebP width copies `w160`, `w480` and `w1080`
+carries optional `variants` (issue 64, G18; built 2026-12-20, not released, so the released app serves originals): WebP width copies `w160`, `w480` and `w1080`
 (fit inside, never enlarged), made on the first `?w=` request of the asset route, never
 while an original is retained or a conversation is read. Each is an object reference with
 its facts (no bytes in Mongo), under a key derived from the asset, size and digest; `null`
@@ -766,7 +767,7 @@ minutes; meanwhile the original answers with `Cache-Control: private, no-store`,
 is never cached as final. Legacy Mongo-chunk assets, no object store, a store with another id,
 and a damaged copy (rebuilt; its replaced object is removed) also serve the original. A derivative is still its own
 asset; a booklet asset is never deleted singly, only by the reset, which also removes the
-variant objects. Both diagrams show the field; the JSON example is unaffected (it is optional and absent
+variant objects. Only the complete diagram lists the field (and `completed?` on transfers; the core diagram does not); the JSON example is unaffected (it is optional and absent
 until a picture is shown in a small size).
 
 `bookletReuseAcceptances` records the authenticated acceptance of exact source
@@ -801,7 +802,7 @@ also shows these internal collections:
   for response-loss retries. Any transfer may carry `completed {inputHash, result}` (first use,
   first wins; the result has no undefined keys and is at most 16 KiB, else no marker is written):
   an identical retry (same Run and request) returns the result and its parts are removed from
-  storage, except inside an exchange transaction, where removal waits for the retry or expiry.
+  storage, except inside an exchange transaction, where removal waits for the retry or expiry (G17; built, not released: the released app keeps parts until their expiry).
 - `bookletMcpTransferParts`: deterministic transfer/index identity, SHA-256
   and `createdAt`. The row expires 30 days after it, with its transfer, by TTL index. The
   part bytes (at most 8 KiB each) are stored in Redis under a key derived

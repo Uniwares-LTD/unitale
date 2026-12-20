@@ -22,7 +22,7 @@
 //       saves the replay app's draft for each prompt, then replays and scores
 //
 // selection: --ids id,id  or  --limit N  (default: every context);
-//            --cases corpus|audience|all  (default corpus: the 62 recorded contexts; audience:
+//            --cases corpus|audience|all  (default corpus: the 71 recorded contexts; audience:
 //            the cases for a brief that says "Not stated"; all: both)
 // prompt:    --prompt 0.4.0|0.5.0|0.6.0|both  (default 0.6.0). 0.4.0 and 0.5.0 are the frozen
 //            packages at tests/booklet-compat/fixtures/manager-<version>.yaml; 0.6.0 is the package

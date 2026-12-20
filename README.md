@@ -273,7 +273,7 @@ default. Each revision displays its own retained images and approval/source Run.
 Use `ASSET_STORE=s3` and the `ASSET_S3_*` settings for a private bucket; for local work
 only, `ASSET_STORE=fs` with an absolute `ASSET_FS_ROOT` stores files in a folder. Binary data
 belongs outside the database ([ADR 0001](docs/decisions/0001-binary-data-in-object-storage.md));
-MongoDB byte storage is legacy and is still the default until migration is done. Run `npm run db:indexes` for the new
+The MongoDB byte store (`ASSET_STORE=mongo`, also what an unset value means) is for local work only: the web app and the AI worker refuse it when `APP_ENV` is not `local`, so staging and production must use `s3`. Run `npm run db:indexes` for the new
 collections. Keep encryption secrets stable to resume accepted attempts. See
 [Runs](docs/runs.md) and [MCP](docs/mcp.md) for ownership, billing and callback rules.
 
@@ -673,7 +673,7 @@ Files supports the existing TXT, PDF, PNG/JPEG/WebP, MP3/WAV and MP4 allowlist.
 Saved upload quotas remain authoritative; defaults are 20 MiB/file, 100 files and
 100 MiB/account, counting legacy provider-only uploads. Images are decoded and
 normalized; other downloads are attachments. Files go to the configured
-private store (S3, or the local file store); GridFS remains only as the legacy default. Deletion remains pending until
+private store (S3, or the local file store for local work); the GridFS byte store is local-only and refused elsewhere. Deletion remains pending until
 the maintenance worker confirms storage deletion. Referenced files cannot be
 removed; terminal-history cleanup releases Run references.
 
