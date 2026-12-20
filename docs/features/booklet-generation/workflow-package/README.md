@@ -83,7 +83,8 @@ reasoning 34 of 62 with 3 unsafe (0.88 s), `gpt-5.4-mini` without reasoning 28 o
 with 20 unsafe (0.99 s), and `gpt-6-luna` low at the priority tier 59 of 62 with none
 unsafe (1.85 s). Both decide nodes therefore keep today's model, as the plan's miss table
 decides. About 1% of answers put malformed JSON in `actions_json`; the exchange refuses
-them and `decide-strong` decides again.
+them and `decide-strong` decides again. This score is for 0.4.0's final prompt and predates the
+0.5.0 prompt and its later revisions.
 
 **Limits (S12)** for the staging Commerce package, set at checkpoint 5: `maxManagerTurns`
 counts decisions and keeps its value; `maxTextCalls`, `spendingCeiling` and
@@ -102,8 +103,10 @@ the correction allowance plus 2 for discards (D15).
   found on) and a manifest by its pages (the app adds each picture's assetId); the
   excerpted context, its
   omission lists and the marked `latest` explained; no save-then-cite instruction (the app
-  resolves a revision saved earlier in the decision); the audience question asked when the
-  brief reads `Not stated` and the idea names no audience. `decide` and `decide-strong`
+  resolves a revision saved earlier in the decision); one general asking rule (use the brief,
+  the earlier answers and the index, and ask only what is unsettled and would change the work;
+  the brief's `Not stated` audience is data the Manager reads, not a marker).
+  `decide` and `decide-strong`
   read one prompt, and a test keeps them identical. Step order stays with the prompt (D22).
 - **Graph.** The `contextContract` parameter is gone, and so is `finish`: the exchange's
   reply carries the creator-facing outcome (`view`) and the booklet result
@@ -115,6 +118,25 @@ the correction allowance plus 2 for discards (D15).
   prompts on the draft decide node, 0.5.0 on the contexts as the app projects them
   (`decide-requests.ts`), and scores the label and the app's own request checks (fills,
   then the guard) by refusal class. Four audience cases are derived from recorded contexts.
+
+**0.5.x history (prompt revisions inside 0.5.0).** `packageVersion` stays `0.5.0`: the graph, the
+contract and the app release are unchanged, and no rule in this README asks for a bump on a prompt
+change (earlier prompt revisions after 0.5.0's merge did not bump it either); the manifest's
+`sha256` and `bytes` are the version marker, and the owner re-registers the Manager to run a new
+prompt. The latest revision (package review K2 and K3, 2026-12-20, built, not published, replay not
+rerun) rewrites the recovery, cardinality, never-write-an-unseen-value, review-attempt, story
+checkpoint, typed-text and asking rules as general rules; it names every context field a rule uses
+(`stageLocks`, `retryPolicy`, `usage`, `aiModes`, work-row `retryAuthorized` and `recovery`,
+`humanInteraction` with `acted` and `change`, and `checkpoint.answered`), and the prompt is 21,050 characters (cap 21,050).
+The Manager never saves or retains a picture itself: the app stores, saves and reviews each one, and
+redraws a lost one when the same prepare is sent again, so the prompt tells it not to use
+`retain_original` and the retain-by-hand corpus case was removed. A failed Generate other than a
+lost picture is retried by the creator's Continue, not by the Manager The app fills a pagination's `input.pages`
+from the indexed page subjects. The replay score above, 60 of 62 acceptable and none unsafe, is for the
+prompt before the three default checkpoints and before this revision: it does not describe the
+current prompt. Seven cases were added to the corpus (audience in the brief, a checkpoint answered
+`finish`, a `finish` in the answers list, typed text with no change started, a revision Run with a
+started change, a lost picture, two pictures needed); a rerun of the corpus is 69 paid calls on one prompt (73 with the four derived audience cases, and doubled when both prompts are replayed).
 
 ## Quality Reviewer: two image checks (#64, checkpoint 6, unpublished)
 
@@ -205,7 +227,10 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   Manager asks, when and in which order (the audience included) is decided by the
   prompt and the package alone. Don't add a start-form field, an app-side marker or an
   app check that names a question due. A new brief stores its audience as `Not stated`,
-  a plain value; the prompt asks when the brief says so and the idea names no audience.
+  a plain value; the prompt asks only what the brief, the answers and the index leave unsettled and
+  what would change the work (a general rule). The checkpoint keeps the creator's last 6 answers
+  as data and a started change as `humanInteraction.change`: recording what was answered or started
+  is not deciding what to ask, so D22 holds (the app names no question due and holds no flag).
   The three default creator checkpoints (story, style, characters; owner decision
   2026-12-19) and their "finish without more questions" option are prompt text too: the
   app requires no approval and stores no "skip checkpoints" flag.
@@ -216,8 +241,9 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   copies one. Every refusal starts with what to do, in 100 characters.
 - **Manager 0.5.0 shape.** One prompt serves `decide` and `decide-strong` (a test keeps
   them identical). There is no `finish` node and no `contextContract`: the exchange's
-  `view` and `result` end the Run. A picture is saved with `save_revision` and
-  `{content: {callId}}`; the prompt has no save-then-cite step, because the app resolves
+  `view` and `result` end the Run. The app stores, saves and reviews each
+  picture itself, and redraws a lost one when the same prepare is sent again (the work row says so in
+  `recovery`); the prompt has no save-then-cite step, because the app resolves
   a revision saved earlier in the same decision. There is no `read_document` node: the
   context's excerpts and omission lists carry what the Manager needs.
 - **Every offered action must make observable progress.** The Manager looped between
@@ -467,7 +493,7 @@ Implementation SHA-256 at that checkpoint (historical; not recomputed since):
 `b10028f3205c200e78bae889767cfdfafebc03ad1b51cb540e0cb0268a9cae70`.
 The 13-path algorithm described below covered native YAML, five fixtures and
 the compatibility test; application code and documentation are outside that digest.
-The seven YAML files totalled 253,664 bytes then and total 341,994 bytes now (the sum of
+The seven YAML files totalled 253,664 bytes then and total 342,012 bytes now (the sum of
 the `bytes` recorded in `manifest.json`, which a compatibility test checks).
 
 Checkpoint 10C.3 adds typed conversation turns to the Manager's existing native

@@ -1266,6 +1266,11 @@ export function bookletExchangeToolV2(deps: {
           response: answer.response,
           ...(answer.late ? { late: true } : {}),
         };
+        state.answered = recordAnswers(
+          state.answered,
+          state.humanInteraction,
+          answer.response,
+        );
         outcomes.push({ action: "humanResponse", status: "ok" });
       }
       // A decision made on an answer the app has not recorded is not applied (hostile or lost reply).
@@ -3200,6 +3205,62 @@ function guardPending(
   } catch {
     return null;
   }
+}
+/** The answers the checkpoint keeps (the latest few), so a later question does not erase them. */
+export const answeredLimit = 6;
+export type AnsweredRecord = {
+  requestId: string;
+  prompt: string;
+  choices: string[];
+  text: string;
+};
+/**
+ * Appends a question's answers to the checkpoint's list, one record per question: its prompt
+ * (or an approval's subject) cut to 160 characters, the chosen IDs, and the typed text cut to
+ * 200. The app only records what the creator answered; what it means is the Manager's to read.
+ * An answer already recorded for this request is not recorded again.
+ */
+export function recordAnswers(
+  earlier: unknown,
+  interaction: Obj,
+  response: unknown,
+): AnsweredRecord[] {
+  const list = (Array.isArray(earlier) ? earlier : []).filter(
+    (r): r is AnsweredRecord => isObj(r) && typeof r.requestId === "string",
+  );
+  const requestId = String(interaction.requestId ?? "");
+  if (!requestId || list.some((r) => r.requestId === requestId)) return list;
+  const reply = typeof response === "string" ? safeJson(response) : response;
+  if (!isObj(reply)) return list;
+  const cut = (v: unknown, n: number) =>
+    typeof v === "string" ? v.slice(0, n) : "";
+  const shown = (part: unknown) =>
+    isObj(part) ? cut(part.prompt ?? part.subject, 160) : "";
+  const entry = (part: unknown, r: unknown): AnsweredRecord | null => {
+    if (!isObj(r)) return null;
+    const choices =
+      r.kind === "approve"
+        ? ["approve"]
+        : r.kind === "changes"
+          ? ["changes"]
+          : Array.isArray(r.choices)
+            ? r.choices.map((c) => cut(c, 64)).slice(0, 12)
+            : [];
+    return { requestId, prompt: shown(part), choices, text: cut(r.text, 200) };
+  };
+  const questions = Array.isArray(interaction.questions)
+    ? interaction.questions.filter(isObj)
+    : [interaction.part];
+  const added =
+    reply.kind === "answers" && Array.isArray(reply.items)
+      ? reply.items.map((item, i) =>
+          entry(questions[i], isObj(item) ? item.reply : null),
+        )
+      : [entry(interaction.part, reply)];
+  return [
+    ...list,
+    ...added.filter((r): r is AnsweredRecord => r !== null),
+  ].slice(-answeredLimit);
 }
 /** The status and response of a human_response read, whether whole or in sections. */
 function answerOf(read: unknown): Obj | null {

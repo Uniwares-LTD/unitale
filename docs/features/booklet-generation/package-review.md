@@ -61,11 +61,11 @@ Each is a place where the code, not the document, should change.
 | C1  | A Run stopped because the account is suspended shows the ordinary pause with "Press Continue", which the account check then refuses. A stop for a typed change shows the same text. **Closed 2026-12-20 (K1)**                                                                                                                                                                              | `pauseMessageFor` has no branch for `stop_requested` (`src/project/booklets/page-progress.ts`)            | Medium                          |
 | C2  | A pause because the AI modes are unavailable shows "Press Continue to carry on", and Continue meets the same gate. **Closed 2026-12-20 (K1)**: the message says to try again later and Continue is kept; K1 review: account and change stops keep Continue, a refused change start clears its flag, the facts-node usage gate names its reason, as the setting is changed in Administration | `usage_gate` with `ai_modes_unavailable` falls to the general message                                     | Medium                          |
 | C3  | The waiting panel always shows two picture frames named "Your pictures will appear here"; the count means nothing and pictures do not appear there **Closed 2026-12-20 (K6)**: a storyboard strip replaces the frames (one tile per picture of the stage; finished pictures show).                                                                                                          | `WaitRow` in `src/project/components/conversation/messages.tsx`                                           | Low to medium                   |
-| C4  | The Manager prompt teaches a recovery the app now does itself: reconcile, then keep the original, with an output key the Manager has to invent                                                                                                                                                                                                                                              | Prompt lines on `reconcile_work` and `retain_original`; `lostGenerate` and the output-key fill in the app | High                            |
-| C5  | The prompt never says that a preparation names one picture; the app refuses more, twice per book in real journeys                                                                                                                                                                                                                                                                           | Prompt operation list; `work-v2.ts` refusal                                                               | High                            |
-| C6  | The story checkpoint shows a synopsis of the manuscript, of which the Manager sees 1,024 bytes; the app fills a synopsis only for the concept                                                                                                                                                                                                                                               | Prompt checkpoint line; `fills-v2.ts` synopsis fill                                                       | Medium                          |
-| C7  | The prompt calls every typed text a change request and says "then ask again"; the app now starts changes as revisions, and locked stages take text as an answer (PRD R06)                                                                                                                                                                                                                   | Prompt checkpoint line                                                                                    | Medium                          |
-| C8  | The prompt asks the Manager for values the app holds: sources the app adds, page identities for pagination, the review attempt                                                                                                                                                                                                                                                              | "The model is never the source of a value the app knows" in the package README                            | Medium                          |
+| C4  | The Manager prompt teaches a recovery the app now does itself: reconcile, then keep the original, with an output key the Manager has to invent **Built 2026-12-20, not published; replay not rerun.**                                                                                                                                                                                       | Prompt lines on `reconcile_work` and `retain_original`; `lostGenerate` and the output-key fill in the app | High                            |
+| C5  | The prompt never says that a preparation names one picture; the app refuses more, twice per book in real journeys **Built 2026-12-20, not published; replay not rerun.**                                                                                                                                                                                                                    | Prompt operation list; `work-v2.ts` refusal                                                               | High                            |
+| C6  | The story checkpoint shows a synopsis of the manuscript, of which the Manager sees 1,024 bytes; the app fills a synopsis only for the concept **Built 2026-12-20, not published; replay not rerun.**                                                                                                                                                                                        | Prompt checkpoint line; `fills-v2.ts` synopsis fill                                                       | Medium                          |
+| C7  | The prompt calls every typed text a change request and says "then ask again"; the app now starts changes as revisions, and locked stages take text as an answer (PRD R06) **Built 2026-12-20, not published; replay not rerun.**                                                                                                                                                            | Prompt checkpoint line                                                                                    | Medium                          |
+| C8  | The prompt asks the Manager for values the app holds: sources the app adds, page identities for pagination, the review attempt **Built 2026-12-20, not published; replay not rerun.**                                                                                                                                                                                                       | "The model is never the source of a value the app knows" in the package README                            | Medium                          |
 | C9  | **Closed 2026-12-20 (K4).** `booklets:0008-reset` left the Run images of the booklet Runs it deletes (`runAssets`, `runAssetStages` and their objects)                                                                                                                                                                                                                                      | `src/lib/server/booklets/reset.ts`                                                                        | Medium                          |
 | C10 | **Closed 2026-12-20 (K5).** With `ASSET_STORE` unset the app stored bytes in MongoDB, and the production profile and deployment tooling still selected it; now the app refuses it outside local work and the profile and tooling select the object store                                                                                                                                    | `src/lib/config/assets.ts`, `deploy/environments/production.json`                                         | Medium (production is inactive) |
 
@@ -95,13 +95,14 @@ Each is a place where the code, not the document, should change.
   **Closed 2026-12-20 (K8, owner decision):** the server continues a Run that ended at its step
   budget with the page closed, within the limit of 4 in a row ([stopped steps](../../runs.md#stopped-steps)).
 - G7. "Finish without more questions" lives only in the prompt. The checkpoint keeps the
-  latest question and answer only, so whether the choice survives a later question is
-  unverified; under D22 the app may not hold it as a flag.
-- G8. No test pins the three checkpoints, the stage-lock rule or the finish option, and
-  the replay corpus has no case for them. The replay score in the package README is for
-  the prompt before these were added.
+  latest question and answer only, so the choice was lost once a later question replaced it; under D22 the
+  app may not hold it as a flag. **Built 2026-12-20, not published; replay not rerun.** The checkpoint now keeps the
+  creator's last 6 answers as data (`checkpoint.answered`); the prompt reads a "finish" there. The app only records.
+- G8. No test pinned the three checkpoints, the stage-lock rule or the finish option, and
+  the replay corpus had no case for them. The replay score in the package README is for
+  the prompt before these were added. **Built 2026-12-20, not published; replay not rerun.** Pins and seven corpus cases exist; the score is not rerun.
 - G9. The audience rule is written for one case and was not applied in a real journey.
-  A general rule is needed: ask only what is unsettled and changes the work.
+  A general rule is needed: ask only what is unsettled and changes the work. **Built 2026-12-20, not published; replay not rerun.**
 
 **Built, weakly covered**
 
@@ -166,6 +167,16 @@ affected checks and two read-only reviews, as the #64 session rules require.
   stage; the replay score rerun.
 - Gate: the replay rerun is paid and needs the owner's approval; after publication the
   owner re-provisions.
+- **Built 2026-12-20, not published; replay not rerun.** The prompt is 21,050 characters (cap 21,050,
+  unchanged). The picture recovery is one rule (a picture lost before it was stored is redrawn
+  when the same prepare is sent again; `reconcile_work` stays for text work of unknown outcome);
+  one cardinality rule (a prepare takes one item and one target); one never-write-an-unseen-value
+  rule with the sources the app adds named; the review attempt is the Manager's on reviews it
+  sends and the app's on its own; the story checkpoint targets the concept, whose title and
+  premise the app fills; typed text is a change when its stage is open and an ordinary answer
+  otherwise; one general asking rule; the context fields the rules use are named. The app fills
+  a pagination's `input.pages` from the indexed page subjects, cover first (a different list
+  from the Manager is replaced; with no page subject indexed the item stays as sent).
 
 ### K3 — The finish choice survives (package, after a short study)
 
@@ -173,6 +184,22 @@ affected checks and two read-only reviews, as the #64 session rules require.
 - Establish what the Manager sees of earlier answers. If only the latest, keep the choice
   in what the Manager already writes (for example its saved plan), never in an app flag.
 - Gate: none for the study; the change rides with K2.
+- **Built 2026-12-20, not published.** Found: the Manager sees `checkpoint.humanInteraction`, which
+  holds the latest question and its answer only (`consumeSuccess` replaces it on each new question);
+  the journal holds `{action, outcome}` and no answers; `constraints.creatorAnswers` is built from
+  the same latest interaction, goes to the story planner, manuscript and art director only, and the
+  Manager never reads it. So an earlier "finish" was lost once a later question was asked. Nothing
+  the Manager already writes keeps free text (its saved artifacts come from specialists), but a
+  question's own prompt is stored with its answer, but relying on the Manager to restate the choice was
+  fragile. Changed after review: the exchange records each answer in `checkpoint.answered` (last 6,
+  `{requestId, prompt (160), choices, text (200)}`, appended where the answer is recorded, in the
+  same write; no extra read or command). The app records what was answered and decides nothing
+  (D22 forbids the app deciding what to ask, not recording what was answered); the prompt says a
+  "finish" in the list stands for the rest of the book. The bound drops `lastRead` and `journal`
+  first; the list is small and kept. The same review added `humanInteraction.change`
+  `{category, subjects}`, written by `startRevision` into the paying transaction's existing
+  production save when the change was typed at that question, so the Manager is told what the app
+  started instead of inferring it from `stageLocks` (no extra read; the next question replaces it).
 
 ### K4 — Storage cleanup (app)
 

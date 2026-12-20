@@ -1655,11 +1655,30 @@ test("booklet application facade", async (t) => {
         assert.deepEqual([await jobs(db), await charges(db)], before);
         // The Run ends; the same command (same ids) now starts the revision.
         await settle(db, started.runId, "failed");
+        // The question the Run asked is the checkpoint's latest one, as the exchange keeps it.
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              checkpoint: {
+                humanInteraction: {
+                  requestId: latest,
+                  part: { type: "approval" },
+                },
+              },
+            },
+          },
+        );
         const run = (await waiting.command(id, command(latest))) as {
           productionId: string;
         };
         assert.equal(run.productionId, id);
         assert.equal(await jobs(db), before[0] + 1);
+        // The app records what it started with that question, for the Manager to read.
+        assert.deepEqual((await raw())!.checkpoint.humanInteraction.change, {
+          category: "story",
+          subjects: [],
+        });
       },
     );
 

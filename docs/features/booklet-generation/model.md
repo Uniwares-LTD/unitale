@@ -111,7 +111,10 @@ a snapshotted retry policy and a versioned opaque checkpoint capped at 64 KiB.
 The JSON example includes an independent v2 draft beside unchanged v1 examples.
 `checkpoint.humanInteraction` holds the one open or latest question: its request id,
 the creator's `response` once answered, and `acted: true` once an exchange carried a
-decision after the answer that was not refused. A new question overwrites it.
+decision after the answer that was not refused, and `change` (`{category, subjects}`) when the
+creator typed a change at that question and the app started it. A new question overwrites it.
+`checkpoint.answered` keeps the last 6 answers (`{requestId, prompt, choices, text}`), recorded
+where each answer is recorded; both live in the opaque checkpoint JSON, so no schema changes.
 
 V2 content preserves exact manuscript text and useful JSON creative fields. It adds
 native image-spec/book-layout/page-spec variants and source contentHash identities;
