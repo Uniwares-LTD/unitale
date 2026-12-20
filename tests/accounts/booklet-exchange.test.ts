@@ -3098,6 +3098,64 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
+      "G21: a proposed change the order does not offer is refused with its reason, and nothing is asked",
+      async () => {
+        // The story is saved; this order's terms include no change allowances.
+        const story = (await production()).subjects[0].artifacts[0];
+        assert.ok(story.currentRevisionId);
+        const questions = () =>
+          db.collection("bookletRepositoryWrites").countDocuments({
+            productionId: "production",
+            "result.humanRequest.turn": { $type: "object" },
+          });
+        const asked = await questions();
+        const proposal = (targets: string[]) => ({
+          action: "request_human",
+          question: "Change the story?",
+          targets: [],
+          responseContract: { mode: "raw-v1" },
+          presentation: { version: 1, cards: [] },
+          turn: {
+            version: 1,
+            parts: [
+              { type: "prose", text: "You asked for a seaside story." },
+              {
+                type: "change",
+                id: "seaside",
+                targets,
+                summary: "Set the story by the sea.",
+              },
+            ],
+          },
+        });
+        const refused = await exchange({
+          fence: await fenceNow(),
+          decision: { reason: "Propose it.", actions: [proposal(["story"])] },
+        });
+        assert.match(
+          String(refused.refusal?.reason),
+          /\(change-not-offered\)/,
+          brief(refused),
+        );
+        // An unsaved or unknown target is refused before any price is read.
+        const unknown = await exchange({
+          fence: refused.fence,
+          decision: { reason: "Propose it.", actions: [proposal(["nothing"])] },
+        });
+        assert.match(
+          String(unknown.refusal?.reason),
+          /\(change-target\)/,
+          brief(unknown),
+        );
+        assert.equal(await questions(), asked);
+        assert.equal(
+          (await production()).checkpoint.humanInteraction?.part?.type ===
+            "change",
+          false,
+        );
+      },
+    );
+    await t.test(
       "a question over toolResultBytes rolls back before its save (#64, question k)",
       async () => {
         const fence = await fenceNow();

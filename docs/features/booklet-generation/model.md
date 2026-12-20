@@ -586,7 +586,13 @@ this optional receipt result.
 A conversational request (checkpoint 10-chat-version) also retains `turn`, a
 version-1 booklet turn from `src/project/booklets/turn-contract.ts`, or `null` for
 earlier requests. It holds Manager-ordered parts: prose, one question, style choice or
-approval, artifact cards, images and an optional milestone. Every shown revision must
+approval, artifact cards, images and an optional milestone. A turn may instead hold one
+proposed change (G21, issue #256): `{type:"change", id, targets, summary}`, where
+`targets` are saved artifact IDs and the repository binds their current revisions as
+request targets. The app derives the change's category and subjects from those targets
+and prices it; the part stores no price, category or subject list. It is a value inside
+the existing `turn` object, so no collection, field or index changes and the JSON example
+and both diagrams are unaffected. Every shown revision must
 be a request target, and every shown image must be an asset retained by that exact
 revision. The repository derives generic fallback cards from the turn and appends the
 turn as one fenced `booklet-turn` block, so the exact form matched by `human_response`

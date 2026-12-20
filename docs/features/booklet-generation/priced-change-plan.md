@@ -1,6 +1,8 @@
 # Priced changes the Manager proposes (G21)
 
-Status: **draft plan, not implemented** (2026-12-20, issue #64). On 2026-12-20 the owner
+Status: **implemented locally, not released** (2026-12-20, issue #256; planned under #64).
+Checkpoints 1, 2 and 4 and the local part of 3 are built; decision 2 is built and off
+(`reviseNeedsChange`). The paid replay, the Dify sync and the staging journey remain. On 2026-12-20 the owner
 agreed that the Manager proposes a typed change and the app prices it, and accepted both
 decisions below. This plan sits outside the frozen
 [responsiveness plan](responsiveness-plan.md).
@@ -170,3 +172,10 @@ shows the price. The revision runs only after the creator confirms.
 4. Limit: a price can change between the proposal and the confirmation, for example when an
    allowance is used elsewhere. The existing re-quote on start refuses it with "The price of
    this change is different now", and the card prices it again.
+5. Open, for review (found 2026-12-20, predates this plan): when the waiting Run does not end
+   within about 25 s of Confirm, the start returns "Your change is saved. It starts when the
+   current step ends. Try again." The confirmation is already sent, so the turn is no longer
+   open and the reply dock, keyed on the open turn (`book-conversation.tsx`), remounts. The
+   card's message and its retry are lost, and the page shows the change queued with no way
+   to try again from the book page. The earlier typed-text quote had the same gap. A fix keeps
+   the change state above the dock; it is left for review rather than built here.

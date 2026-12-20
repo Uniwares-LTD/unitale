@@ -11,10 +11,12 @@ import {
 } from "../../../project/booklets/contracts-v2";
 import { assetIdentitySchema } from "../../../project/booklets/contracts";
 import {
+  turnChange,
   turnFence,
   turnReferences,
   type BookletTurn,
 } from "../../../project/booklets/turn-contract";
+import { changeProblemReasons, proposalScope } from "./change-scope";
 import type { CreditActor } from "../store/credit-types";
 import { fingerprint } from "../foundation/canonical";
 import { bookletRepository } from "./repository";
@@ -161,6 +163,10 @@ function turnFallbackCards(turn: BookletTurn) {
     if (part.type === "image") lines.push(part.alt);
     if (part.type === "approval")
       lines.push(`Approve ${part.subject}, or describe the changes you want.`);
+    if (part.type === "change")
+      lines.push(
+        `Proposed change: ${part.summary} Confirm it on the book page.`,
+      );
     if (part.type === "question" || part.type === "styles")
       // Questions asked together keep unique card IDs; a single question's stays "turn-question".
       cards.push({
@@ -1989,6 +1995,27 @@ export function bookletRepositoryV2(
                 throw bookletConflict(
                   "Include every request target and its retained images in the turn parts: some are missing.",
                 );
+            // G21: a proposed change is asked only when the app can price it now. Its
+            // targets are request targets (current, saved revisions), checked above.
+            const proposal = turnChange(value.turn);
+            if (proposal) {
+              if (
+                proposal.targets.some(
+                  (artifactId) =>
+                    !value.targets.some((t) => t.artifactId === artifactId),
+                )
+              )
+                throw bookletConflict(changeProblemReasons["change-target"]);
+              const scope = await proposalScope(
+                db,
+                actor.uid,
+                p,
+                proposal.targets,
+                session,
+              );
+              if (typeof scope === "string")
+                throw bookletConflict(changeProblemReasons[scope]);
+            }
           }
           const requestId = randomUUID();
           const presentation = uiPayloadSchema.parse({

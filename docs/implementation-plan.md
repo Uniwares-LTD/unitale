@@ -136,6 +136,8 @@ Carried by other issues:
   the books QA finishes.
 - #256 (ParhamBeik): G21 priced changes the Manager proposes
   ([plan](features/booklet-generation/priced-change-plan.md), owner decisions accepted 2026-12-20), G22 and G23.
+  G21 is built locally (contract, guard, price, book page, prompt and corpus); the paid replay, the Dify sync and
+  the staging journey remain.
 - #257 (ParhamBeik): the style gallery.
 - #258 (sinasava): G20 and G24.
 

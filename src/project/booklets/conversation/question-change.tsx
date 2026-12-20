@@ -29,9 +29,9 @@ type Asked = { requestId: string; key: string; reply: BookletReply };
 type Problem = "failed" | "busy" | "unknown" | "changed";
 
 /**
- * R06 at a question: a change the creator types at an open question is a revision of
- * what the question shows. It is priced first (the package's included change, or
- * credits), and only their confirmation sends the reply and starts the change.
+ * G21: a change the Manager proposes at a question is priced as soon as the turn opens
+ * (the package's included change, or credits), and only the creator's confirmation sends
+ * the reply and starts the change. Its scope is the app's, derived from the proposal.
  */
 export function useQuestionChange(
   productionId: string,
@@ -185,8 +185,14 @@ export function useQuestionChange(
 
 export function QuestionChangeQuote({
   state,
+  onCancel = state.cancel,
+  cancelLabel,
 }: {
   state: ReturnType<typeof useQuestionChange>;
+  /** Cancel declines the proposal: a plain reply the Manager reads (G21). */
+  onCancel?: () => void;
+  /** The proposal's decline wording, so the button says what it does (G21). */
+  cancelLabel?: string;
 }) {
   const t = useTranslations("ui");
   const { quote, problem } = state;
@@ -254,9 +260,9 @@ export function QuestionChangeQuote({
                 type="button"
                 variant="outline"
                 className="min-h-(--control-touch-sm) w-full"
-                onClick={state.cancel}
+                onClick={onCancel}
               >
-                {t("m19766ed6ccb2")}
+                {cancelLabel ?? t("m19766ed6ccb2")}
               </Button>
             </>
           ) : (
@@ -274,9 +280,9 @@ export function QuestionChangeQuote({
                 variant="outline"
                 className="min-h-(--control-touch-sm)"
                 disabled={state.starting}
-                onClick={state.cancel}
+                onClick={onCancel}
               >
-                {t("m19766ed6ccb2")}
+                {cancelLabel ?? t("m19766ed6ccb2")}
               </Button>
             </div>
           )}

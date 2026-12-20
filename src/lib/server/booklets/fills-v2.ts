@@ -128,12 +128,19 @@ function creatorAnswers(
       : "";
   const questions = (
     Array.isArray(asked.questions) ? asked.questions : [asked.part]
-  ).filter(
-    (part): part is Obj =>
-      isObj(part) &&
-      part.type === "question" &&
-      typeof part.prompt === "string",
-  );
+  )
+    // A proposed change is answered under its summary (G21).
+    .map((part) =>
+      isObj(part) && part.type === "change"
+        ? { type: "question", prompt: part.summary }
+        : part,
+    )
+    .filter(
+      (part): part is Obj =>
+        isObj(part) &&
+        part.type === "question" &&
+        typeof part.prompt === "string",
+    );
   const replies =
     reply.kind === "answers" && Array.isArray(reply.items)
       ? reply.items.map((item) => (isObj(item) ? item.reply : null))
@@ -144,6 +151,46 @@ function creatorAnswers(
       answer: words(replies[i]),
     }))
     .filter((pair) => pair.answer);
+}
+
+/**
+ * G21 decision 2 (accepted 2026-12-20): no free revision of accepted work. It is built and
+ * tested, and stays off until the paid replay of the Manager's corpus shows it refuses no
+ * genuine repair. Switch on after the paid replay (priced-change-plan.md, checkpoint 3).
+ */
+export const reviseNeedsChange = false;
+
+/**
+ * Why a revise of these registration targets is refused, or null: a target (or a target
+ * subject's artifact) is accepted, and neither a change the creator confirmed
+ * (`humanInteraction.change`) nor a confirmed finding (`registration.correction`) covers it.
+ */
+export function freeRevisionRefusal(
+  production: Obj,
+  registration: Obj,
+): string | null {
+  const interaction = production.checkpoint?.humanInteraction;
+  if (isObj(interaction) && interaction.change !== undefined) return null;
+  const correction = registration.correction;
+  if (
+    isObj(correction) &&
+    Array.isArray(correction.findingIds) &&
+    correction.findingIds.length
+  )
+    return null;
+  const { subjects, artifacts } = indexOf(production);
+  const targets: string[] = Array.isArray(registration.targets)
+    ? registration.targets.filter((t: unknown) => typeof t === "string")
+    : [];
+  const accepted = targets.find((target) =>
+    [
+      artifacts.get(target)?.artifact,
+      ...((subjects.get(target)?.artifacts as Obj[] | undefined) ?? []),
+    ].some((a) => isObj(a) && typeof a.acceptedRevisionId === "string"),
+  );
+  return accepted === undefined
+    ? null
+    : `Propose the change to the creator first (a change part): ${quote(accepted)} is accepted work.`;
 }
 
 /** The subjects and artifacts of the production, by ID. */
@@ -433,6 +480,10 @@ class Filler {
       args.invocationId = "inv-" + args.callId.slice(0, 124);
     if (review) await this.review(args, registration);
     else await this.creative(args, registration);
+    if (reviseNeedsChange && args.intent === "revise") {
+      const refused = freeRevisionRefusal(this.store.production, registration);
+      if (refused) throw new FillRefusal(refused);
+    }
     // Stable item IDs from each item's subject and operation, unless the Manager named one.
     const used = new Set<string>();
     args.items.forEach((item: Obj, position: number) => {
@@ -1347,6 +1398,18 @@ class Filler {
           : undefined;
     for (const part of parts) {
       if (!isObj(part)) continue;
+      // G21: a proposal names shown, saved work; its current revisions become request
+      // targets, so a revision made before the creator answers makes the turn stale.
+      if (part.type === "change" && Array.isArray(part.targets))
+        for (const target of part.targets) {
+          const found =
+            typeof target === "string" ? this.artifacts.get(target) : undefined;
+          if (!found || typeof found.artifact.currentRevisionId !== "string")
+            throw new FillRefusal(
+              `Ask which work the creator means, then propose it by a saved artifact ID: ${quote(target)} is not one (change-target).`,
+            );
+          named.push(target);
+        }
       if (part.target !== undefined) named.push(part.target);
       if (Array.isArray(part.options))
         for (const option of part.options)

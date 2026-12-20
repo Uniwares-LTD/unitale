@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import {
   useCallback,
   useEffect,
@@ -88,12 +88,15 @@ import { Check, Library } from "lucide-react";
 type Turn = BookletConversation["turns"][number];
 type Interaction = Extract<
   BookletTurn["parts"][number],
-  { type: "question" | "styles" | "approval" }
+  { type: "question" | "styles" | "approval" | "change" }
 >;
 const interactionOf = (turn: BookletTurn) =>
   turn.parts.find(
     (p): p is Interaction =>
-      p.type === "question" || p.type === "styles" || p.type === "approval",
+      p.type === "question" ||
+      p.type === "styles" ||
+      p.type === "approval" ||
+      p.type === "change",
   )!;
 // The agent's product name; a brand, not translated copy.
 const agentName = "Unitale";
@@ -1220,7 +1223,7 @@ function ReplyDock({
   reviewDrafts: ReviewDrafts;
   setReviewDrafts: Dispatch<SetStateAction<ReviewDrafts>>;
   onSend: (turn: Turn, reply: BookletReply) => Promise<null | SendProblem>;
-  // R06: what a change typed at this question would revise, priced before it is sent.
+  // G21: what the open turn's proposed change revises, priced before it starts.
   change: BookletConversation["change"];
   onChangeStarted: (reply: BookletReply) => void;
   // The expired last question: Send continues the book with the typed text.
@@ -1238,6 +1241,7 @@ function ReplyDock({
   );
   const [attempt, setAttempt] = useState<BookletReply | null>(null);
   const [focused, setFocused] = useState(false);
+  const format = useFormatter();
   const changing = useQuestionChange(productionId, change, onChangeStarted);
   // Questions asked together show one after another; the answers stay here,
   // with Back, until the last one is sent as one reply. Leaving sends nothing,
@@ -1251,11 +1255,13 @@ function ReplyDock({
   >([]);
   useLeaveGuard({
     dirty:
-      batched &&
-      !working &&
-      !sending &&
-      (choices.length > 0 ||
-        answered.some((a) => a.choices.length > 0 || !!a.text.trim())),
+      // A proposed change that is starting must not be left half-sent (G21).
+      changing.starting ||
+      (batched &&
+        !working &&
+        !sending &&
+        (choices.length > 0 ||
+          answered.some((a) => a.choices.length > 0 || !!a.text.trim()))),
   });
   const interaction = turn
     ? batched
@@ -1263,12 +1269,14 @@ function ReplyDock({
       : interactionOf(turn.turn)
     : null;
   const approval = interaction?.type === "approval" ? interaction : null;
+  const proposal = interaction?.type === "change" ? interaction : null;
   const multiple =
     interaction?.type === "question" && interaction.kind === "multiple";
   // Typing stays available while the agent works; only Send waits for a question.
   const typingAllowed =
     !interaction ||
     !!approval ||
+    !!proposal ||
     (interaction.type === "question" && interaction.freeText);
   const answerable = (!!turn || !!late) && !working && !sending && !unconfirmed;
   const targetId = approval?.target.revisionId;
@@ -1308,6 +1316,26 @@ function ReplyDock({
     )?.focus();
   }, [step]);
 
+  // G21: a proposed change is priced as soon as its turn can be answered; Confirm sends
+  // the confirmation with the priced start. Typed text is always sent: the Manager
+  // proposes any change it asks for, so the page never prices typed text itself.
+  const quoteChange = changing.review;
+  const proposalRequestId = proposal && turn ? turn.requestId : null;
+  useEffect(() => {
+    if (!proposalRequestId || !answerable || !change) return;
+    void quoteChange({
+      requestId: proposalRequestId,
+      key: keyFor(proposalRequestId),
+      reply: { version: 1, kind: "answer", choices: ["confirm"], text: "" },
+    });
+    // Quoted once per proposal; the card prices it again when the book changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposalRequestId, answerable, !!change]);
+  function decline() {
+    changing.cancel();
+    void submit({ version: 1, kind: "answer", choices: ["decline"], text: "" });
+  }
+
   async function submit(reply: BookletReply) {
     if (!turn || !answerable) return;
     const checked = checkReply(turn.turn, reply);
@@ -1316,22 +1344,6 @@ function ReplyDock({
       return;
     }
     setProblem(null);
-    // A typed change to what the question shows is priced and confirmed first (R06).
-    // Text typed instead of the offered choices, or as changes to an approval: a
-    // question with no choices is answered in text, and a note beside a choice is its note.
-    const typed =
-      checked.reply.kind === "changes" ||
-      (checked.reply.kind === "answer" &&
-        !!checked.reply.text.trim() &&
-        !checked.reply.choices.length &&
-        interaction?.type === "question" &&
-        interaction.options.length > 0);
-    if (changing.offered && typed)
-      return void changing.review({
-        requestId: turn.requestId,
-        key: keyFor(turn.requestId),
-        reply: checked.reply,
-      });
     setAttempt(checked.reply);
     // Send and Approve turn off while the book works, which drops a keyboard
     // user's focus to the page; the next turn's first control takes it.
@@ -1477,44 +1489,82 @@ function ReplyDock({
           )}
         </div>
       )}
-      {interaction && interaction.type !== "approval" && (
-        <ChoiceGroup
-          legendId="book-question"
-          legend={interaction.prompt}
-          lang={language}
-          hint={multiple ? t("m4f853b02689c") : undefined}
-          selected={choices}
-          disabled={!answerable}
-          artworkLabels={artwork}
-          compact={keyboardOpen}
-          options={
-            interaction.type === "styles"
-              ? interaction.options.map((o) => ({
-                  id: o.id,
-                  label: o.label,
-                  image: { src: assetUrl(productionId, o.assetId) },
-                  badge:
-                    simulatedParts.includes(o.assetId) ||
-                    simulatedParts.includes(o.target.revisionId) ? (
-                      <TestBadge />
-                    ) : undefined,
-                }))
-              : interaction.options
-          }
-          onChoose={(id) => {
-            // A tap only selects; Send commits, so a mistaken tap can change.
-            if (!multiple) {
-              setChoices((current) => (current[0] === id ? [] : [id]));
-              return;
-            }
-            setChoices((current) =>
-              current.includes(id)
-                ? current.filter((c) => c !== id)
-                : [...current, id],
-            );
-          }}
-        />
+      {proposal && (
+        <div className="min-w-0 space-y-1">
+          <p
+            id="book-question"
+            lang={language}
+            dir="auto"
+            // The summary already shows in the agent's message above; here it only
+            // names the price card for screen readers (G21).
+            className="sr-only"
+          >
+            {proposal.summary}
+          </p>
+          {change && change.subjects.length > 0 && !changing.choices.length && (
+            <p className="text-supporting text-muted-foreground">
+              {format.list(
+                change.subjects.map((subject) => (
+                  <bdi key={subject.id}>{subject.label}</bdi>
+                )),
+                { type: "unit" },
+              )}
+            </p>
+          )}
+          {/* A proposal the app can no longer price is still declined here. */}
+          {!change && (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-(--control-touch-sm)"
+              disabled={!answerable}
+              onClick={decline}
+            >
+              {t("m19766ed6ccb2")}
+            </Button>
+          )}
+        </div>
       )}
+      {interaction &&
+        interaction.type !== "approval" &&
+        interaction.type !== "change" && (
+          <ChoiceGroup
+            legendId="book-question"
+            legend={interaction.prompt}
+            lang={language}
+            hint={multiple ? t("m4f853b02689c") : undefined}
+            selected={choices}
+            disabled={!answerable}
+            artworkLabels={artwork}
+            compact={keyboardOpen}
+            options={
+              interaction.type === "styles"
+                ? interaction.options.map((o) => ({
+                    id: o.id,
+                    label: o.label,
+                    image: { src: assetUrl(productionId, o.assetId) },
+                    badge:
+                      simulatedParts.includes(o.assetId) ||
+                      simulatedParts.includes(o.target.revisionId) ? (
+                        <TestBadge />
+                      ) : undefined,
+                  }))
+                : interaction.options
+            }
+            onChoose={(id) => {
+              // A tap only selects; Send commits, so a mistaken tap can change.
+              if (!multiple) {
+                setChoices((current) => (current[0] === id ? [] : [id]));
+                return;
+              }
+              setChoices((current) =>
+                current.includes(id)
+                  ? current.filter((c) => c !== id)
+                  : [...current, id],
+              );
+            }}
+          />
+        )}
       {approval && (
         <p
           id="book-change-target"
@@ -1534,7 +1584,11 @@ function ReplyDock({
           {t("mb3f9b4ef46c3")}
         </Button>
       )}
-      <QuestionChangeQuote state={changing} />
+      <QuestionChangeQuote
+        state={changing}
+        onCancel={proposal ? decline : undefined}
+        cancelLabel={proposal ? t("m1c5c33202f9c") : undefined}
+      />
       {problem && (
         <div className="flex flex-wrap items-center gap-2" role="alert">
           <p className="text-supporting text-destructive">
@@ -1567,9 +1621,10 @@ function ReplyDock({
           value={draftText}
           onChange={updateDraft}
           onSend={sendTyped}
-          canSend={canSend && !changing.quote && !changing.quoting}
-          pending={sending || changing.quoting}
-          readOnly={unconfirmed || !!changing.quote}
+          // At a proposal the creator can still type an answer beside its price.
+          canSend={canSend && !changing.starting}
+          pending={sending || changing.starting}
+          readOnly={unconfirmed}
           // Typing a change is its own mode: the field takes the emphasis.
           className={editing ? "border-2 border-primary" : undefined}
           disabled={!typingAllowed}
