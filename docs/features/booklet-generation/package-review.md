@@ -13,7 +13,9 @@ differs from the code, this document is the record.
 ## State as of 2026-12-20
 
 - **Released and live on staging** (release of 2026-12-20, commit `6bdc551d`): K1 (pause messages), K2 and K3 (app side: general-rule fills, answers kept as data), K4 (storage cleanup; `booklets:0009-transfer-expiry` applied by hand the same day), K5 (no bytes in MongoDB outside local work, Redis limits), K6 (waiting-panel strip), K8 (continue with the page closed), and the preparation inside the exchange. Conflicts C1 to C3, C9, C10 and gaps G1, G2, G4, G6, G12 to G15 are closed.
-- **Built on the task branch, waiting for a release or a publication:** G17 (upload parts removed once used), G18 (three picture sizes), K9 (batched text reviews), K10 (page references), K11 (up to four pictures per decision, Manager 0.6.0, not published to Dify) and migration `booklets:0010-reset` (discard of the old staging booklets, G3).
+- **Released to staging with the second group** (PR #247 merged as `e64bf7f7`, promotion PR #248; staging serves commit `0631edf99b63373c3a17278de4b6ef1158e44bf8`, image `ghcr.io/uniwares-ltd/unitale@sha256:145ab58e2108b62dda60d570de2828c95a2c81f39f9d213d2fc4024da33fd857`): G17 (used upload parts removed), G18 (three picture sizes), K9, K10 and K11 on the app side, the review fixes (a queue ends with its Run, the picture limit names its reason, the creator's pause text shows no reason code, Cancel on a short-credit change quote) and the production profile naming its bucket. Migration `booklets:0010-reset` was applied by hand by the owner on staging at 2026-12-20T11:28:54Z (the old staging booklets are discarded; G3 closed for staging). The interim by-hand route is still in use; the recovery set-up is not installed.
+- **Dify:** the Quality Reviewer draft was replaced from the package and published (workflow `749d30a5` to `5ced248f`, tool synced). Manager 0.6.0 is synced as a draft but not live: the owner's re-register and re-provision are pending. The paid comparison replay of the 0.6.0 prompt and journey 5 are not run.
+- **Not verified in a browser or on a real book:** picture sizes and the strip, K10, K11 and the Cancel fix.
 - **Open:** C4 to C8 and G7 to G9 until the Manager prompt is published and the paid replay rerun; G5, G10, G11, G16, G19 to G24; K7 (evidence from real journeys); K12 (not built).
 
 ## Decisions and documents changed to match the code
@@ -78,7 +80,7 @@ Each was a place where the code, not the document, should change. Status as of 2
 ## Gaps
 
 Numbered in order. Status words: **Closed** (released and live on staging unless said
-otherwise), **Built, not released** (on the task branch only), **Open**. Dates are 2026-12-20
+otherwise), **Released, not verified** (on staging, not yet seen on a real book), **Open**. Dates are 2026-12-20
 unless given.
 
 - G1. **Closed (K5, released 2026-12-20).** Startup refusal of the Mongo byte store, and the deployment tooling that selected
@@ -87,10 +89,10 @@ unless given.
 - G2. **Closed (K4, released 2026-12-20).** Variant objects were not deleted with their picture; an original uploaded before a
   crash stayed without a ready row; no sweeper existed. Now the stage row of a deletion keeps the variants' recorded
   references and the deletion removes them; a worker sweep removes originals left `staging` for 24 hours.
-- G3. **Open: built, not released.** Old staging booklets are not yet discarded (owner decision 2026-12-19, repeated
-  2026-12-20). C9 is closed; staging applied `booklets:0008-reset` on 2026-12-17 and cannot run it again, so
-  `booklets:0010-reset` (the same reset under a new id) is built and waits for the release and for the owner to apply it
-  on staging by hand ([deployment](../../deployment.md#database-migrations-on-existing-staging)).
+- G3. **Closed for staging (2026-12-20).** The old staging booklets are discarded (owner decision 2026-12-19, repeated
+  2026-12-20). C9 is closed; staging had applied `booklets:0008-reset` on 2026-12-17 and could not run it again, so
+  `booklets:0010-reset` (the same reset under a new id) was released and applied by the owner by hand at 2026-12-20T11:28:54Z
+  ([deployment](../../deployment.md#database-migrations-on-existing-staging)).
 - G4. **Closed (K4, released 2026-12-20).** Evidence images were thought replaced only for successful Runs. Checked: the worker
   prepares a failed or stopped Run's `result` and replaces its evidence like any settled Run; only a failed Run whose
   sole output is `draft_result` keeps embedded images, and no package emits one (the booklet package returns
@@ -133,14 +135,13 @@ unless given.
   key counts its bytes against the production's transfer budget again, because the budget
   is cumulative. A part row now takes its transfer's `createdAt`, so it no longer outlives
   its transfer. The re-open charge does not affect a read.
-- G17. **Built, not released (2026-12-20); closed for use outside an exchange.** Upload parts leave Redis once the transfer is used outside an exchange: the
+- G17. **Released (2026-12-20); closed for use outside an exchange.** Upload parts leave Redis once the transfer is used outside an exchange: the
   durable store, then the `completed {inputHash, result}` marker, then a best-effort delete (512 keys per
   command). An identical retry returns the saved result without reading Redis; a different call
   asks for the parts again, and resending them costs no new budget. Inside an exchange nothing is deleted before commit: parts go on the identical retry or at the 2-hour expiry, which stays the backstop, and the v2 picture path never uses transfer parts.
-  Staging still keeps parts until they expire.
-- G18. **Built, not released (2026-12-20).** Booklet pictures had no small variant, so the waiting panel's
+- G18. **Released, not verified in a browser (2026-12-20).** Booklet pictures had no small variant, so the waiting panel's
   storyboard strip downloaded each finished picture's original for a 40 to 48 px tile. Now stored WebP width
-  variants `w160`/`w480`/`w1080` are made on first request and the strip asks for `w160`. Staging still serves originals.
+  variants `w160`/`w480`/`w1080` are made on first request and the strip asks for `w160`.
 - G19. **Open, low (integrated review, 2026-12-20).** An upload retry that read a staged original older
   than 24 hours can store its object after the sweep removed the row, leaving one object without a row.
   The retry itself fails with "Retry later" and the next one starts a new row.
@@ -183,7 +184,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
 
 ### K2 — Manager prompt: general rules in place of recovered-by-hand steps (package and app)
 
-**Status 2026-12-20:** app side released (`6bdc551d`); the prompt is superseded by Manager 0.6.0 (K11), built and not published; the paid replay rerun is open.
+**Status 2026-12-20:** app side released (`6bdc551d`); the prompt is superseded by Manager 0.6.0 (K11), a synced draft that is not live; the paid replay rerun is open.
 
 - Closes C4 to C8, G8, G9; includes the app fill of pagination page identities.
 - Replace the picture recovery lines with "send the same preparation again"; state the
@@ -196,7 +197,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
   stage; the replay score rerun.
 - Gate: the replay rerun is paid and needs the owner's approval; after publication the
   owner re-provisions.
-- **Built 2026-12-20; app side released, Manager publication and paid replay not recorded.** The prompt is 21,048 characters (cap 21,050,
+- **Built 2026-12-20; app side released; Manager 0.6.0 synced as a draft, not live; paid replay not run.** The prompt is 21,048 characters (cap 21,050,
   unchanged). The picture recovery is one rule (a picture lost before it was stored is redrawn
   when the same prepare is sent again; `reconcile_work` stays for text work of unknown outcome);
   one cardinality rule (a prepare takes one item and one target); one never-write-an-unseen-value
@@ -215,7 +216,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
 - Establish what the Manager sees of earlier answers. If only the latest, keep the choice
   in what the Manager already writes (for example its saved plan), never in an app flag.
 - Gate: none for the study; the change rides with K2.
-- **Built 2026-12-20 (app released; prompt not published).** Found: the Manager sees `checkpoint.humanInteraction`, which
+- **Built 2026-12-20 (app released; Manager 0.6.0 prompt synced as a draft, not live).** Found: the Manager sees `checkpoint.humanInteraction`, which
   holds the latest question and its answer only (`consumeSuccess` replaces it on each new question);
   the journal holds `{action, outcome}` and no answers; `constraints.creatorAnswers` is built from
   the same latest interaction, goes to the story planner, manuscript and art director only, and the
@@ -234,7 +235,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
 
 ### K4 — Storage cleanup (app)
 
-**Status 2026-12-20:** released (`6bdc551d`); `booklets:0009-transfer-expiry` applied on staging by hand 2026-12-20. The discard of old booklets (G3) is `booklets:0010-reset`, built, not released.
+**Status 2026-12-20:** released (`6bdc551d`); `booklets:0009-transfer-expiry` applied on staging by hand 2026-12-20. The discard of old booklets (G3) was `booklets:0010-reset`, released and applied by hand 2026-12-20.
 
 - Closes C9, G2, G4, G13, and the error text of G12.
 - The reset removes the Run images of the Runs it deletes; a picture's variants go with
@@ -265,13 +266,13 @@ affected checks and two read-only reviews, as the #64 session rules require.
 
 ### K6 — The waiting panel (app, UI)
 
-**Status 2026-12-20:** released (`6bdc551d`); the 160 px tiles (G18) are built, not released.
+**Status 2026-12-20:** released (`6bdc551d`); the 160 px tiles (G18) are released, not yet verified in a browser.
 
 - Closes C3.
 - Either remove the two frames or show one frame per picture being made.
 - A storyboard strip shows one tile per picture of the stage: made,
   being made, or still to come. The owner approved its seven texts on 2026-12-20. The
-  tiles load the 160 px copy (G18: built, not released; staging loads originals).
+  tiles load the 160 px copy (G18: released 2026-12-20, not yet verified in a browser).
 - Gate: a visible change to an existing screen; the owner chooses.
 
 ### K7 — Evidence for what is built
@@ -301,9 +302,9 @@ these entries are its amendment.
 
 ### K9 — Batched text reviews (app and Quality Reviewer)
 
-**Status 2026-12-20:** built on the task branch (`e60c4bc8`), not released.
+**Status 2026-12-20:** released to staging (`e60c4bc8`, in commit `0631edf9`); not verified on a real book.
 
-- Built 2026-12-20, not published. The texts or specifications one result saves are
+- Built 2026-12-20; app side released, Manager 0.6.0 not live. The texts or specifications one result saves are
   reviewed in one call of up to four items and 224 KiB, one item per version, each item's
   own revision first and the shared sources after; a picture is reviewed alone. Each
   passing version is accepted on its own; a failed item stops the queue, and its next
@@ -318,9 +319,9 @@ these entries are its amendment.
 
 ### K10 — Page references in the page specification (app)
 
-**Status 2026-12-20:** built on the task branch (`e60c4bc8`), not released.
+**Status 2026-12-20:** released to staging (`e60c4bc8`, in commit `0631edf9`); not verified on a real book.
 
-- Built 2026-12-20, not published. A page's Prepare carries the layout and the reference
+- Built 2026-12-20; app side released, Manager 0.6.0 not live. A page's Prepare carries the layout and the reference
   pictures of the subjects it shows: Manager-cited first, then the page's speakers, then
   the subjects of the units it shows, each cited as a source, mode edit. The app adds its
   own only while the total stays at most four and within 8 MiB; the Manager's own are
@@ -335,9 +336,9 @@ these entries are its amendment.
 
 ### K11 — Several pictures in one decision (app and Manager 0.6.0)
 
-**Status 2026-12-20:** built on the task branch (`e60c4bc8`), not released; Manager 0.6.0 is not published to Dify and the paid replay is not run.
+**Status 2026-12-20:** app side released to staging (`e60c4bc8`, in commit `0631edf9`); Manager 0.6.0 is a synced draft, not live, and the paid replay is not run; not verified on a real book.
 
-- Built 2026-12-20, not published. A prepare carries one to four pictures, drawn in order:
+- Built 2026-12-20; app side released, Manager 0.6.0 not live. A prepare carries one to four pictures, drawn in order:
   the queue is split before fills, later items get `<callId>.<n>`, and the next Prepare and
   Generate start in the exchange that accepts the one before. A refused queued picture is
   refused alone; the one before it stays accepted. A refusal, a failure, a discard, a

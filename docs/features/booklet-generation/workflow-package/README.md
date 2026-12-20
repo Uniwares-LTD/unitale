@@ -123,7 +123,7 @@ the correction allowance plus 2 for discards (D15).
 contract and the app release are unchanged, and no rule in this README asks for a bump on a prompt
 change (earlier prompt revisions after 0.5.0's merge did not bump it either); the manifest's
 `sha256` and `bytes` are the version marker, and the owner re-registers the Manager to run a new
-prompt. The latest revision (package review K2 and K3, 2026-12-20, built, not published, replay not
+prompt. The latest revision (package review K2 and K3, 2026-12-20, built, not live, replay not
 rerun) rewrites the recovery, cardinality, never-write-an-unseen-value, review-attempt, story
 checkpoint, typed-text and asking rules as general rules; it names every context field a rule uses
 (`stageLocks`, `retryPolicy`, `usage`, `aiModes`, work-row `retryAuthorized` and `recovery`,
@@ -194,7 +194,7 @@ passed for all seven disabled candidates. Local application integration and
 retry/reconciliation verification are complete through
 [checkpoint 11](../implementation-plan.md#11---integrated-verification-and-handoff).
 
-## Manager package 0.6.0 (#64, package review K9-K11; built, not published)
+## Manager package 0.6.0 (#64, package review K9-K11; draft synced, not live)
 
 `packageVersion` is `0.6.0`, bumped once for K11 because the Manager's action list changed
 (`retain_original` is no longer offered; the app refuses it alone, with what to do, when a
@@ -231,10 +231,10 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   A rerun of the corpus is 71 paid calls on one prompt (75 with the derived audience cases,
   doubled for both prompts).
 
-Release order for 0.6.0 (each step needs the owner's approval for that action):
+Release order for 0.6.0 (each step needs the owner's approval for that action). State 2026-12-20: steps 1 to 3 are done (the app is released; the Quality Reviewer draft was replaced and published, workflow `749d30a5` to `5ced248f`; the Manager draft is synced); steps 4 and 5 are pending, and the paid replay of the 0.6.0 prompt is not run:
 
 1. Release the app and confirm readiness.
-2. Publish the Quality Reviewer (`node scripts/dify/publish-specialists.mjs quality-reviewer`) and confirm its Workflow Tool reads `synced`.
+2. Replace the Quality Reviewer's draft with the package (`node scripts/dify/sync-specialist.mjs --preview quality-reviewer`, then `--apply`), publish it (`node scripts/dify/publish-specialists.mjs quality-reviewer`) and confirm its Workflow Tool reads `synced`.
 3. Preview, then apply, the Manager draft (`node scripts/dify/sync-draft.mjs`, then `--apply`); the script does not publish it.
 4. In Administration → Orchestrators, re-register the Manager copy with **Saved draft — publish if changed** and confirm the registered workflow ID changed.
 5. In Administration → Booklets, open **Earlier policies**, press **Re-provision**, then Preview and Provision.
