@@ -155,7 +155,8 @@ unless given.
   when the question shows an artifact, no option is selected and the stage is open. Typed with an option
   selected, inside a batched set of questions, after the question expired, or where the order has no
   allowance for the category, the text is sent as a plain answer with no quote, and the server's reply
-  action does not require one. Whether such an answer should be priced is the owner's decision.
+  action does not require one. The owner agreed (2026-12-20) that the Manager proposes such a change and
+  the app prices it: [draft plan](priced-change-plan.md).
 - G22. **Open, low (QA flow review, 2026-12-20).** The library shows "Paused" for a book the server is
   about to continue by itself, because the library status ignores the pending auto-continue that the
   book page honours.
