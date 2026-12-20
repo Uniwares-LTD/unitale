@@ -2,7 +2,7 @@
 
 Status: **draft plan, not implemented** (2026-12-20, issue #64). The owner agreed to the
 direction on 2026-12-20 ("I agree" to "the Manager proposes the change, the app prices it").
-Decisions marked _open_ below still need the owner. This plan sits outside the frozen
+The owner accepted both recommended decisions on 2026-12-20 (decisions 1 and 2 below). This plan sits outside the frozen
 [responsiveness plan](responsiveness-plan.md).
 
 ## Outcome
@@ -26,7 +26,7 @@ shows the price. The revision runs only after the creator confirms.
   - confirming starts the existing paid revision;
   - the Manager prompt and corpus cases;
   - the docs listed under [Documentation](#documentation).
-- In scope if the owner agrees (_open decision 1_): retire the book page's own pricing of
+- In scope (decision 1, accepted 2026-12-20): retire the book page's own pricing of
   typed text, so that every typed change goes through the Manager.
 - Out of scope:
   - changes on a finished book: those stay with the page edit and new version, and G23 is
@@ -98,7 +98,7 @@ shows the price. The revision runs only after the creator confirms.
        `change-target`. The answered-proposal guard (rule D) keys on the part `id`.
    - The conversation's `change` scope is read from an open proposal turn; `changeScope`
      keeps the rest of its rules.
-   - Optional, _open decision 2_: refuse `service` with `intent:"revise"` on an accepted
+   - Decision 2 (accepted 2026-12-20), switched on only after the checkpoint 3 replay shows no refused legitimate repairs: refuse `service` with `intent:"revise"` on an accepted
      artifact when no `humanInteraction.change` is present and no confirmed finding names
      it. This closes the free-revision side of G21 in code, not only in the prompt.
    - Tests: module tests for the schema and guard, and account tests for confirm, decline,
@@ -121,7 +121,7 @@ shows the price. The revision runs only after the creator confirms.
    - Corpus: one `view: true` case per gap case, plus two plain-answer cases.
    - Replay: a dry run first, then a paid replay of about 12 calls. The ledger stands at
      850 of 900, so this fits.
-4. **Retire the book page's pre-quote** (only if _open decision 1_ is yes).
+4. **Retire the book page's pre-quote** (decision 1).
    - `book-conversation.tsx` stops calling `changing.review` on typed text. All typed text
      is sent, and the Manager proposes.
    - Remove the derived scope from `changeScope` callers, or leave only what the proposal
@@ -153,11 +153,11 @@ shows the price. The revision runs only after the creator confirms.
 
 ## Open questions and limits
 
-1. _Open, owner:_ retire the book page's own pricing of typed text (checkpoint 4) so there
+1. _Accepted 2026-12-20:_ retire the book page's own pricing of typed text (checkpoint 4) so there
    is one route? The benefit is one behaviour everywhere, and a plain answer at a checkpoint
    is no longer priced by mistake. The cost is about one Manager exchange (around 4 s at the
    journey 5 median) before the price shows. **Recommended: yes.**
-2. _Open, owner:_ also enforce "no free revision of accepted work" in the guard? It makes
+2. _Accepted 2026-12-20:_ also enforce "no free revision of accepted work" in the guard? It makes
    the rule hold even when the prompt is ignored. The risk is refusing a genuine repair: the
    rule allows confirmed findings, but a repair outside the findings would pause.
    **Recommended: yes, after the replay shows no refusals of legitimate repairs.**
