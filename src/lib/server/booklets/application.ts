@@ -1333,6 +1333,18 @@ export function bookletApplication(
     return reference;
   }
 
+  /** Removes a "change" stop flag; any other reason (an account stop) stays. */
+  async function clearChangeStop(productionId: string) {
+    await db.collection("bookletProductions").updateOne(
+      {
+        _id: productionId as never,
+        ownerId: actor.uid,
+        "stopRequested.reason": "change",
+      },
+      { $unset: { stopRequested: "" }, $inc: { version: 1 } },
+    );
+  }
+
   /**
    * R06 at a question: the creator's change request is their reply to the open question.
    * The Run waiting on it is flagged to stop, receives the reply and ends at its next
@@ -1393,14 +1405,7 @@ export function bookletApplication(
       await reply(productionId, { action: "reply", ...question });
     } catch (error) {
       // The reply did not go: the Run still waits, and must not stop on its next answer.
-      await db.collection("bookletProductions").updateOne(
-        {
-          _id: productionId as never,
-          ownerId: actor.uid,
-          "stopRequested.reason": "change",
-        },
-        { $unset: { stopRequested: "" }, $inc: { version: 1 } },
-      );
+      await clearChangeStop(productionId);
       throw error;
     }
     for (const started = Date.now(); Date.now() - started < changeWaitMs;) {
@@ -2083,24 +2088,42 @@ export function bookletApplication(
               // The waiting Run ends on the creator's reply; the price they accepted is
               // then quoted again on the book as that Run left it.
               await endForChange(productionId, command.question);
-              const p = await repo.getProduction(productionId);
-              request = { ...request, expectedVersion: p.version };
-              const quote = await lifecycle.quoteRevision(
+              try {
+                const p = await repo.getProduction(productionId);
+                request = { ...request, expectedVersion: p.version };
+                const quote = await lifecycle.quoteRevision(
+                  productionId,
+                  request,
+                );
+                if (quote.credits !== command.acceptedCredits)
+                  throw bookletConflict(
+                    "The price of this change is different now. Review it again.",
+                  );
+                quoteHash = quote.hash;
+              } catch (error) {
+                // The Run has ended and the revision will not start: the book pauses
+                // as an ordinary pause the creator can continue (K1).
+                await clearChangeStop(productionId);
+                throw error;
+              }
+            }
+            let workflowId: string;
+            try {
+              workflowId = await lifecycle.startRevision(
                 productionId,
                 request,
+                quoteHash,
+                command.acceptedCredits,
               );
-              if (quote.credits !== command.acceptedCredits)
-                throw bookletConflict(
-                  "The price of this change is different now. Review it again.",
-                );
-              quoteHash = quote.hash;
+            } catch (error) {
+              // A start still pending keeps the stop; any other refusal ends it (K1).
+              if (
+                !(error instanceof AppError) ||
+                error.code !== "BOOKLET_START_PENDING"
+              )
+                await clearChangeStop(productionId);
+              throw error;
             }
-            const workflowId = await lifecycle.startRevision(
-              productionId,
-              request,
-              quoteHash,
-              command.acceptedCredits,
-            );
             return enqueue(productionId, runKey, workflowId, null);
           }
           case "start-version": {

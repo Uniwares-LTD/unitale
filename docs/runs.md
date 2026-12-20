@@ -265,6 +265,20 @@ cycle's console requests share a 10 s budget; the first stop of a cycle always
 finishes, and the stops left wait for the next minute, which starts where this one
 stopped, so one slow stop cannot hold the others back.
 
+A Run that ends with the exchange's `stop_requested` pause shows a message by the production's
+`stopRequested.reason`, which stays until Continue, a revision or a page edit clears it (K1,
+#64). `account` says the account cannot carry the book on and to press Continue once it
+is active again, or contact us (nothing clears the flag on a restore, so Continue stays; it
+is refused while the account is suspended). `change` says the creator's change is saved
+and to press Continue if it has not started; a change whose revision is refused after the
+Run ended (price changed, entitlement or account refusal, not a start still pending)
+removes its flag. `run` says the work was cancelled, with Continue, which starts a new
+Run. A later cancellation never replaces an `account` reason. A `usage_gate` pause with
+`ai_modes_unavailable` (the Administration AI mode setting) says to press Continue again
+later or contact us. The Manager's own usage gate (the facts step) now carries its usage
+reason as data (`usageReason`), so a book at its limit shows the book-limit message. A stop
+with no flag left shows the general pause.
+
 `responsiveness.report` and the daily record count the stops (see the
 [Diagnostics API](diagnostics-api.md#capabilities)). Read them with this table:
 

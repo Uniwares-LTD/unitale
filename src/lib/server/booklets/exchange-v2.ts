@@ -28,6 +28,7 @@ import { bookletMedia, lostPicture, pictureRefusals } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
+import { usageReasons } from "../../../project/booklets/page-progress";
 import { refreshBookletUsageV2 } from "./usage-v2";
 import { dbMeter } from "../mongo";
 import { id } from "./documents";
@@ -358,6 +359,9 @@ const fixedOutcomeText: Record<string, string> = {
   uncertain:
     "A step did not confirm, so the booklet stopped safely. Continue the booklet to check its current state and carry on.",
 };
+/** A usage reason the book page has a message for, or undefined. */
+const usageReasonName = (reason: unknown) =>
+  usageReasons.find((known) => known === reason);
 const wordedCodes = ["paused", "loop_guard", "app_refused", "usage_gate"];
 
 /**
@@ -2497,6 +2501,14 @@ export function bookletExchangeToolV2(deps: {
                   status: "partial",
                   reason: "activation_or_usage_or_cancellation_gate",
                   checkpointVersion: facts.checkpointVersion,
+                  // The usage reason as data, for the book page's message (K1): a
+                  // gate the usage itself closed names it; other gates add nothing.
+                  ...(!canReason && usageReasonName(facts.usage?.reason)
+                    ? {
+                        code: "usage_gate",
+                        usageReason: usageReasonName(facts.usage?.reason),
+                      }
+                    : {}),
                 },
           ),
         };

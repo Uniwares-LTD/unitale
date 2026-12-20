@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { continuable } from "../src/project/booklets/conversation/page-messages";
 import {
   forwardStage,
   jobStatuses,
@@ -59,7 +60,7 @@ test("every finish value, status, usage reason and pause code maps to a message"
       code: "usage_gate",
       usageReason: "ai_modes_unavailable",
     }),
-    "general",
+    "ai-unavailable",
   );
   assert.equal(
     pauseMessageFor({ status: "failed", failure: "timeout" }),
@@ -436,4 +437,89 @@ test("finished artifacts list one line each, in the order a book is made, accept
     ],
   );
   assert.deepEqual(finishedOf([]), []);
+});
+
+// K1 (#64, C1, C2): the message and the offered Continue for every pause the exchange,
+// its guard and the page can produce. A message that offers Continue is one the Continue
+// can carry on; the others name their one next action in the text.
+test("every pause code, usage reason and stop reason maps to its message and control", () => {
+  const stopReasons =
+    /stopRequested: z[\s\S]*?reason: z\.enum\(\[([^\]]*)\]\)/
+      .exec(source("src/lib/server/booklets/documents-v2.ts"))?.[1]
+      .split(",")
+      .map((value) => value.trim().replaceAll('"', ""))
+      .filter(Boolean) ?? [];
+  assert.deepEqual(stopReasons, ["account", "run", "change"]);
+  const general = { message: "general", continues: true };
+  // Codes that show the general pause on purpose; a new code is in neither list and fails.
+  const showsGeneral = [
+    "paused",
+    "usage_gate",
+    "stop_requested", // its flag is gone: the book continues
+    "stale_fence",
+    "changed_exchange",
+    "reply_too_large",
+    "image_request",
+    "app_error",
+    "human_response",
+    "step_budget",
+    "uncertain",
+  ];
+  const keys = [
+    ...pauseCodes.map((code) => code as string),
+    ...usageReasons.map((reason) => `usage_gate:${reason}`),
+    ...stopReasons.map((reason) => `stop_requested:${reason}`),
+  ];
+  const expected: Record<string, { message: string; continues: boolean }> = {
+    loop_guard: { message: "no-progress", continues: true },
+    "usage_gate:ai_modes_unavailable": {
+      message: "ai-unavailable",
+      continues: true,
+    },
+    "usage_gate:manager_turn_bound_reached": {
+      message: "book-limit",
+      continues: false,
+    },
+    "usage_gate:production_usage_bound_reached": {
+      message: "book-limit",
+      continues: false,
+    },
+    app_refused: { message: "step-refused", continues: true },
+    invalid_request: { message: "step-refused", continues: true },
+    retention_failed: { message: "picture-not-kept", continues: true },
+    child_failed: { message: "provider-error", continues: true },
+    stopped_step_retries_on_hold: {
+      message: "retries-on-hold",
+      continues: true,
+    },
+    // Continue is kept so a restored account, or a change that did not start, can go on.
+    "stop_requested:account": { message: "account-stopped", continues: true },
+    "stop_requested:change": { message: "change-starting", continues: true },
+    // A cancelled Run: Continue starts a new one and clears the flag.
+    "stop_requested:run": { message: "run-cancelled", continues: true },
+  };
+  for (const key of keys) {
+    const [code, reason] = key.split(":");
+    const message = pauseMessageFor({
+      code,
+      usageReason: code === "usage_gate" ? reason : null,
+      stopReason:
+        code === "stop_requested"
+          ? (reason as "account" | "run" | "change")
+          : null,
+    });
+    assert.ok(
+      key in expected || showsGeneral.includes(key),
+      `unmapped: ${key}`,
+    );
+    const want = expected[key] ?? general;
+    assert.equal(message, want.message, key);
+    assert.equal(continuable.includes(message), want.continues, key);
+  }
+  // The flag is gone (Continue, a revision or a page edit cleared it): the book continues.
+  assert.equal(pauseMessageFor({ code: "stop_requested" }), "general");
+  const noContinue = pauseMessages.filter(
+    (message) => !continuable.includes(message),
+  );
+  assert.deepEqual(noContinue.sort(), ["book-limit", "step-cannot-retry"]);
 });

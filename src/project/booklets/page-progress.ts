@@ -239,6 +239,11 @@ export const pauseMessages = [
   "no-progress",
   "picture-not-kept",
   "keeps-stopping",
+  // K1 (#64): a stop the account, a cancellation or a typed change made, and AI modes off.
+  "account-stopped",
+  "run-cancelled",
+  "change-starting",
+  "ai-unavailable",
   "general",
 ] as const;
 export type PauseMessage = (typeof pauseMessages)[number];
@@ -359,6 +364,8 @@ export function pauseMessageFor(input: {
   failure?: string | null;
   code?: string | null;
   usageReason?: string | null;
+  // Why a `stop_requested` pause was flagged (the production's `stopRequested.reason`).
+  stopReason?: "account" | "run" | "change" | null;
   // A step the worker stopped at its limit: whether it can be tried again.
   stopped?: "retryable" | "final" | null;
   // The previous Run stopped the same way (same `stopKeyOf`): the step keeps stopping.
@@ -369,6 +376,20 @@ export function pauseMessageFor(input: {
   if (chargeFailures.includes(input.failure ?? "")) return "charge-failed";
   if (input.status === "settlement-blocked") return "charge-failed";
   if (input.code === "stopped_step_retries_on_hold") return "retries-on-hold";
+  // K1 (#64, C1): the flag outlives the Run until Continue, a revision or a page edit clears
+  // it, so a flag that is gone means the book can simply continue.
+  if (input.code === "stop_requested") {
+    if (input.stopReason === "account") return "account-stopped";
+    if (input.stopReason === "run") return "run-cancelled";
+    if (input.stopReason === "change") return "change-starting";
+    return "general";
+  }
+  // C2: set in Administration (AI modes), not by the creator; Continue works once it changes.
+  if (
+    input.code === "usage_gate" &&
+    input.usageReason === "ai_modes_unavailable"
+  )
+    return "ai-unavailable";
   if (
     input.code === "usage_gate" &&
     (input.usageReason === "production_usage_bound_reached" ||

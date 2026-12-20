@@ -6,6 +6,7 @@ import {
   stepOf,
   stopKeyOf,
   usageReasonOf,
+  usageReasons,
   type BookletStep,
   type PauseMessage,
 } from "../../../project/booklets/page-progress";
@@ -29,6 +30,7 @@ export async function bookletPageState(
   uid: string,
   production: {
     _id: string;
+    stopRequested?: { reason: "account" | "run" | "change" };
     subjects: {
       id: string;
       kind: string;
@@ -128,8 +130,8 @@ export async function bookletPageState(
     status: latest.status,
     failure: latest.failure,
     code: typeof outcome.code === "string" ? outcome.code : null,
-    usageReason:
-      usageReasonOf(outcome.message) ?? usageReasonOf(outcome.reason),
+    usageReason: usageReasonFromOutcome(outcome),
+    stopReason: production.stopRequested?.reason ?? null,
     stopped,
     repeated,
   });
@@ -169,9 +171,28 @@ export async function bookletPageState(
   return { step: null, service, pauseReason: reason, pause, autoContinue };
 }
 
+/** The usage reason an outcome names: in its text, or as the data field `usageReason`. */
+export function usageReasonFromOutcome(outcome: {
+  reason?: unknown;
+  message?: unknown;
+  usageReason?: unknown;
+}) {
+  return (
+    usageReasonOf(outcome.message) ??
+    usageReasonOf(outcome.reason) ??
+    usageReasons.find((reason) => reason === outcome.usageReason) ??
+    null
+  );
+}
+
 /** A Run's `booklet_result` as an object; an unreadable one is empty. */
 function outcomeOf(job: Pick<AiJob, "execution">) {
-  let outcome: { code?: unknown; reason?: unknown; message?: unknown } = {};
+  let outcome: {
+    code?: unknown;
+    reason?: unknown;
+    message?: unknown;
+    usageReason?: unknown;
+  } = {};
   try {
     const raw = job.execution?.outputs?.booklet_result;
     const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;

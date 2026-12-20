@@ -36,6 +36,7 @@ import {
   updateBookletImageChecks,
 } from "../../src/lib/server/booklets/admin";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
+import { requestBookletStop } from "../../src/lib/server/booklets/stop-requests";
 import { libraryStatus } from "../../src/project/booklets/application-contract";
 import { signalBooklet } from "../../src/lib/server/booklets/signals";
 import { stopBookletSignalWatch } from "../../src/lib/server/booklets/signal-watch";
@@ -1529,6 +1530,29 @@ test("booklet application facade", async (t) => {
           (error: unknown) =>
             (error as { code?: string }).code === "BOOKLET_CONFLICT" &&
             /price of this change is different/.test((error as Error).message),
+        );
+        assert.deepEqual([await jobs(db), await charges(db)], before);
+        // K1: a change stop flagged before the refused start does not stay: the book
+        // falls back to the ordinary pause its creator can continue.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: id as never },
+            { $set: { stopRequested: { at: new Date(), reason: "change" } } },
+          );
+        await assert.rejects(
+          app.command(id, {
+            ...command,
+            acceptedCredits: quote.credits + 1,
+          }),
+          /price of this change is different/,
+        );
+        assert.equal(
+          "stopRequested" in
+            (await db
+              .collection("bookletProductions")
+              .findOne({ _id: id as never }))!,
+          false,
         );
         assert.deepEqual([await jobs(db), await charges(db)], before);
         // The same change at the accepted price starts the revision. The Run
@@ -3041,6 +3065,21 @@ test("booklet application facade", async (t) => {
           });
         } finally {
           await session.endSession();
+        }
+        assert.equal((await raw())!.stopRequested.reason, "account");
+        // A later cancellation does not replace the account as the reason (K1).
+        const again = db.client.startSession();
+        try {
+          await again.withTransaction(() =>
+            requestBookletStop(
+              db,
+              { ownerId: owner.uid, productionId },
+              "run",
+              again,
+            ),
+          );
+        } finally {
+          await again.endSession();
         }
         assert.equal((await raw())!.stopRequested.reason, "account");
         // Continue checks the account first: while suspended it is refused and the

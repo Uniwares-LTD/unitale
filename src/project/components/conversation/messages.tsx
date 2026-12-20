@@ -142,7 +142,7 @@ export function WaitRow({
                 </span>
                 <span
                   className={cn(
-                    "w-full truncate px-0.5",
+                    "w-full break-words px-0.5",
                     current
                       ? "text-label font-semibold text-foreground"
                       : done
