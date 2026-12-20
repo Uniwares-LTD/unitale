@@ -194,9 +194,11 @@ Made by the product owner on 2026-12-11, after the review:
     same preparation again. The redraw is one more picture call against the booklet's
     picture-call limit and changes nothing the creator pays. See
     [stopped steps](../../runs.md#stopped-steps).
-  - A Run that ended at its own step budget is continued by the open book page without a
-    press. When 4 Runs in a row have each ended there, or with the page closed, the creator
-    presses Continue (owner, 2026-12-19).
+  - A Run that ended at its own step budget is continued by the server without a press.
+    When 4 Runs in a row have each ended there, the creator presses Continue (owner,
+    2026-12-19). Amended 2026-12-20 (owner decision, "the rule of thumb is not to waste
+    paid work"): the server does this also when the page is closed, within the same limit
+    of 4. See [stopped steps](../../runs.md#stopped-steps).
   - Timing records are kept 30 days.
   - A deployment restart resumes a run within 30 s.
 - **D20. The targets hold while 3 booklets are active at once on staging.** This sets

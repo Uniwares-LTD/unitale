@@ -32,6 +32,8 @@ import {
   hasTrustedResult,
 } from "../../src/lib/server/booklets/call-origins";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
+import { usageReasonFromOutcome } from "../../src/lib/server/booklets/page-state";
+import { pauseMessageFor } from "../../src/project/booklets/page-progress";
 import {
   createCreditIndexes,
   grantCredits,
@@ -5466,6 +5468,73 @@ test("booklet exchange", async (t) => {
             reason: "activation_or_usage_or_cancellation_gate",
             checkpointVersion: JSON.parse(strong.context).checkpointVersion + 1,
           });
+          // K1: a gate the usage itself closed carries its reason as data and no raw token in
+          // the creator's text; the page then shows the limit message with no Continue.
+          const limitId = (await production())._id;
+          const priorUsage = (await production()).usage;
+          // The totals the exchange checks its limits against (D21), seeded past a bound.
+          const seed = (value: { managerTurns: number; steps: number }) =>
+            db.collection("bookletProductions").updateOne(
+              { _id: limitId },
+              {
+                $set: {
+                  usage: {
+                    textCalls: 0,
+                    imageCalls: 0,
+                    nonPaidCalls: 0,
+                    unresolved: 0,
+                    active: 0,
+                    elapsedMs: null,
+                    cost: {
+                      subtotal: "0",
+                      unknownRecords: 0,
+                      otherCurrencyRecords: 0,
+                    },
+                    readAt: new Date(),
+                    ...value,
+                  },
+                },
+              },
+            );
+          try {
+            // Manager turns are counted from work rows, not the seeded totals; that reason is
+            // covered by the page-progress table test.
+            for (const [value, reason] of [
+              [
+                { managerTurns: 0, steps: 100000 },
+                "production_usage_bound_reached",
+              ],
+            ] as const) {
+              await seed(value);
+              const spent = await graph(
+                JSON.stringify({ fence: await fenceNow() }),
+                {},
+              );
+              assert.equal(spent.next, "pause", brief(spent));
+              assert.equal(spent.code, "usage_gate", brief(spent));
+              const outcome = JSON.parse(spent.result);
+              assert.equal(outcome.code, "usage_gate");
+              assert.equal(outcome.usageReason, reason);
+              const text = JSON.parse(spent.view).text as string;
+              assert.ok(!/_bound_reached|ai_modes/.test(text), text);
+              const message = pauseMessageFor({
+                code: outcome.code,
+                usageReason: usageReasonFromOutcome(outcome),
+              });
+              assert.equal(message, "book-limit");
+            }
+          } finally {
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: limitId },
+                priorUsage === undefined
+                  ? { $unset: { usage: "" } }
+                  : { $set: { usage: priorUsage } },
+              );
+          }
+          // The execution_ready gate (above) names no usage reason.
+          assert.equal(JSON.parse(gated.result).usageReason, undefined);
           // A pause carries revision 29's pause outcome for the finish node.
           const paused = await graph(
             gated.carry || JSON.stringify({ fence: gated.fence }),

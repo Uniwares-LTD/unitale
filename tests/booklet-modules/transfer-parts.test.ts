@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   memoryPartStore,
+  partStore,
   partTtlSeconds,
   redisPartStore,
 } from "../../src/lib/server/booklets/mcp-transfers";
@@ -51,4 +52,25 @@ test("redis part store failures become a retryable refusal", async () => {
     store.get("k"),
     /Transfer storage is unavailable; retry/,
   );
+});
+
+test("a deployed environment without Redis names transfer storage, not rate limits", () => {
+  const keep = { env: process.env.APP_ENV, url: process.env.REDIS_URL };
+  process.env.APP_ENV = "staging";
+  delete process.env.REDIS_URL;
+  try {
+    assert.throws(
+      () => partStore(),
+      (error: Error) =>
+        /Transfer storage is unavailable/.test(error.message) &&
+        !/rate/i.test(error.message),
+    );
+  } finally {
+    for (const [name, value] of [
+      ["APP_ENV", keep.env],
+      ["REDIS_URL", keep.url],
+    ] as const)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  }
 });

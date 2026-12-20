@@ -69,6 +69,10 @@ export function usePauseText() {
     "no-progress": t("m185bba2ce54a"),
     "picture-not-kept": t("m1148950992ca"),
     "keeps-stopping": t("mb55454014a7d"),
+    "account-stopped": t("mb34e3f10c06f"),
+    "run-cancelled": t("m6174eb22a5ad"),
+    "change-starting": t("m31553e90a278"),
+    "ai-unavailable": t("m4e2c7d6b3085"),
     general: t("m6192bc948174"),
   };
   return (message: PauseMessage) => messages[message];
@@ -84,6 +88,10 @@ export const continuable: readonly PauseMessage[] = [
   "no-progress",
   "picture-not-kept",
   "keeps-stopping",
+  "account-stopped",
+  "change-starting",
+  "run-cancelled",
+  "ai-unavailable",
   "general",
 ];
 

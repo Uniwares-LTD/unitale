@@ -20,6 +20,13 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
 
 ### Changes
 
+- **No bytes in MongoDB outside local work**: the web app and the AI worker refuse to
+  start with `ASSET_STORE=mongo` (or unset) when `APP_ENV` is not `local`. The
+  deployment tooling requires `ASSET_STORE=s3`, the public `ASSET_S3_ENDPOINT`,
+  `ASSET_S3_REGION` and `ASSET_S3_BUCKET` in the profile and the two `ASSET_S3_*`
+  credentials on the host, and names any missing one. New projects get `s3` in their
+  staging and production profiles with those three settings empty. The Redis container
+  runs with `maxmemory` 256 MB, `noeviction` and a 320 MB limit.
 - **Agent command gates**: agent clients no longer prompt for `git push`,
   `git branch -D`, `gh pr merge`, `gh pr create`, `gh pr review`, `gh pr close`, `gh pr reopen` or
   `gh project item-archive`, following the shared Handbook gate list.
@@ -220,6 +227,13 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
   recommended. Documentation only.
 
 ### Upgrade notes
+
+Object storage: before the next release of a project that still runs on the Mongo byte
+store, create a private bucket and a credential for it, set `ASSET_STORE=s3` and the three
+public `ASSET_S3_*` settings in `deploy/environments/<env>.json`, and put
+`ASSET_S3_ACCESS_KEY_ID` and `ASSET_S3_SECRET_ACCESS_KEY` in the host's `runtime.env`.
+New projects: create the bucket and credential before the first staging step; the setup helper and release fail until the three public settings are filled and the two credential files exist.
+Data already in MongoDB is not moved. The Redis limit rises by 192 MB: check the host's memory.
 
 Publish reviewed Handbook and regenerate consumer references, then publish compatible
 Infrastructure/application artifacts and update immutable executor/source pins. Install

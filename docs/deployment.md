@@ -63,10 +63,14 @@ ledger or serving-release change is claimed here.
 
 Migration `booklets:0008-reset` (#64 P2, before release) deletes the booklet records
 and the object files of `bookletAssets`, and keeps ledger, consumption and audit records.
-It does not delete the `runAssets` and `runAssetStages` rows, or their objects, of the
-deleted booklet Runs (`src/lib/server/booklets/reset.ts`); removing them is left to a
-follow-up; production holds none, so it
-changes nothing there. Before it runs on staging: take the backup, make sure no booklet
+It also deletes the Run images of the deleted booklet Runs (`runAssets`, their product
+copies and `runAssetStages`, with every object, variants included;
+`src/lib/server/booklets/reset.ts`) since K4 (2026-12-20); an environment that applied
+it earlier keeps whatever it left (none on staging: the booklet package returns no
+images), and production holds none, so it changes nothing there. Migration
+`booklets:0009-transfer-expiry` adds the 30-day expiry of MCP transfer rows and a
+partial index for the worker's sweep of booklet originals left `staging` for 24 hours;
+rows and files of those are the only retention these two add. Before it runs on staging: take the backup, make sure no booklet
 Run is active and no credit hold of one is open (it refuses otherwise and settles
 nothing), and run it with the staging private storage configured (`ASSET_STORE` and
 `ASSET_S3_*`; binary data stays in object storage, see
@@ -306,6 +310,37 @@ as well as its private credentials; changing only `runtime.env` cannot override 
 tracked disabled mode. Rollback uses the retained release snapshot instead of
 merging the current tracked settings.
 
+### Object storage for bytes (staging and production)
+
+Pictures, variants, product copies, private files and evidence images are stored in the
+object store, never in MongoDB ([ADR 0001](decisions/0001-binary-data-in-object-storage.md)).
+Outside `APP_ENV=local` the web app and the AI worker refuse to start when `ASSET_STORE`
+is `mongo` or unset (`src/lib/config/assets.ts`); the valid value is `s3` (`fs` is for
+local work and tests only and is refused elsewhere). What an operator sets:
+
+| Setting                                                   | Where                                                                          | Notes                                                                                            |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `ASSET_STORE`                                             | `deploy/environments/<env>.json` (`s3` for staging, production)                | The tooling refuses anything else for a live environment                                         |
+| `ASSET_S3_ENDPOINT`, `ASSET_S3_REGION`, `ASSET_S3_BUCKET` | the same profile; **required**, empty (`null`) in the production profile today | Environment loading fails with `Missing public configuration: runtime.ASSET_S3_BUCKET` and so on |
+| `ASSET_S3_PREFIX`, `ASSET_S3_FORCE_PATH_STYLE`            | the same profile; optional (app defaults `run-assets`, `true`)                 | Staging sets both                                                                                |
+| `ASSET_S3_ACCESS_KEY_ID`, `ASSET_S3_SECRET_ACCESS_KEY`    | private host file `runtime.env` only, never tracked                            | Validation fails with `Missing private asset storage setting <name>` when absent                 |
+
+Production prerequisite: a private bucket (and a credential scoped to its prefix) must
+exist and its endpoint, region and bucket be recorded in `production.json` before any
+production provisioning or release; nothing in the repository supplies or guesses them.
+For a new host, initial preparation (`prepare-host.py`) takes an `assetStorage` object
+(`accessKeyId`, `secretAccessKey`) in the protected host input, which the setup helper
+fills from `<project>/<environment>/<environment>-asset-s3-access-key-id.txt` and
+`<environment>-asset-s3-secret-access-key.txt`; `provision.py` keeps the two settings already
+in the host's `runtime.env`. A release checks twice (`scripts/deploy/vps.sh`): before the tracked
+profile is merged it needs only the two credentials, `ASSET_S3_ACCESS_KEY_ID` and
+`ASSET_S3_SECRET_ACCESS_KEY`, in the host's own `<env>/runtime.env`, and stops before anything
+is created if either is missing; after the merge it also needs `ASSET_STORE=s3`,
+`ASSET_S3_ENDPOINT`, `ASSET_S3_REGION` and `ASSET_S3_BUCKET` from the tracked profile, and
+refuses the candidate if one is missing. The refusal names the setting, never a value. The
+startup refusal covers the web app and the AI worker at boot; the payment worker and the
+data-operation containers read the configuration on first use.
+
 Image-owned application flags are separate: the image build projects only
 `DIAGNOSTICS_ENABLED` from each environment JSON into `runtime-settings.json`.
 The runtime Node preload selects by `APP_ENV` and overrides a stale retained value
@@ -509,21 +544,23 @@ With `--github --host-key-file <verified-public-record>` the reviewed apply uplo
 provider and GitHub apply: provider reconciliation returns first and requires a fresh
 preview. No Actions variables or new runtime-secret interfaces are created.
 
-| File in the protected directory                            | Purpose and reuse                                                                                                 |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `firebase-staging-service-account.json`                    | Shared staging Admin identity; reuse after project/permission checks                                              |
-| `atlas-discovery.json`                                     | Atlas API key (`publicKey`/`privateKey`) or service account (`clientId`/`clientSecret`); verify setup permissions |
-| `cloudflare-discovery.json`                                | Scoped read token; never tunnel/DNS write authority                                                               |
-| `uniwares-deploy-user`                                     | Shared deploy private key; operator private key is not uploaded                                                   |
-| `<project>-staging-web.json`                               | Child's own Firebase registration; Unibase preserves `firebase-staging-web.json`                                  |
-| `<project>-staging-database.json`                          | Child database/user/password; never copy Unibase's file                                                           |
-| `<project>-staging-host-input.json`                        | Provider-prepared base input; assembled from verified cluster endpoint and app registration                       |
-| `<project>/staging/staging-redis-password.txt`             | Generated once for a new app; preserve it and refuse replacement                                                  |
-| `<project>/staging/staging-mcp-token-dify.txt`             | Dedicated generated MCP bearer token                                                                              |
-| `<project>/staging/staging-dify-credential-encryption.txt` | Dedicated 64-hex encryption key; retain with DB backups                                                           |
-| `<project>/staging/staging-dify-management.txt`            | Explicitly selected shared Dify management access                                                                 |
-| `<project>/staging/staging-dify-execution-<project>.txt`   | Dedicated app execution key obtained from that app, never `DIFY_KEY_TEST`                                         |
-| `<project>/staging/staging-persona-completion.txt`         | Selected Persona provider API credential                                                                          |
+| File in the protected directory                            | Purpose and reuse                                                                                                                  |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `firebase-staging-service-account.json`                    | Shared staging Admin identity; reuse after project/permission checks                                                               |
+| `atlas-discovery.json`                                     | Atlas API key (`publicKey`/`privateKey`) or service account (`clientId`/`clientSecret`); verify setup permissions                  |
+| `cloudflare-discovery.json`                                | Scoped read token; never tunnel/DNS write authority                                                                                |
+| `uniwares-deploy-user`                                     | Shared deploy private key; operator private key is not uploaded                                                                    |
+| `<project>-staging-web.json`                               | Child's own Firebase registration; Unibase preserves `firebase-staging-web.json`                                                   |
+| `<project>-staging-database.json`                          | Child database/user/password; never copy Unibase's file                                                                            |
+| `<project>-staging-host-input.json`                        | Provider-prepared base input; assembled from verified cluster endpoint and app registration                                        |
+| `<project>/staging/staging-redis-password.txt`             | Generated once for a new app; preserve it and refuse replacement                                                                   |
+| `<project>/staging/staging-asset-s3-access-key-id.txt`     | Object-store access key id for the app's prefix (required, see [object storage](#object-storage-for-bytes-staging-and-production)) |
+| `<project>/staging/staging-asset-s3-secret-access-key.txt` | Matching secret; never printed or committed                                                                                        |
+| `<project>/staging/staging-mcp-token-dify.txt`             | Dedicated generated MCP bearer token                                                                                               |
+| `<project>/staging/staging-dify-credential-encryption.txt` | Dedicated 64-hex encryption key; retain with DB backups                                                                            |
+| `<project>/staging/staging-dify-management.txt`            | Explicitly selected shared Dify management access                                                                                  |
+| `<project>/staging/staging-dify-execution-<project>.txt`   | Dedicated app execution key obtained from that app, never `DIFY_KEY_TEST`                                                          |
+| `<project>/staging/staging-persona-completion.txt`         | Selected Persona provider API credential                                                                                           |
 
 Initially preview/apply with optional providers disabled to generate the app's MCP,
 encryption and Redis files. Create the dedicated Dify document-summary app, set its
@@ -628,13 +665,59 @@ port; Nginx trusts CF-Connecting-IP only from that bridge's host gateway and ove
 forwarded headers. Redis has no published port. The public production app remains
 accessible without the operator SSH Access login.
 
+### Redis memory
+
 Booklet upload parts are held in Redis for up to 2 hours, as base64
-(`src/lib/server/booklets/mcp-transfers.ts`). Redis runs without persistence and without
-`maxmemory` (`deploy/compose.yml`; the container limit is 128 MB), so a Redis restart
-loses open transfers (the Manager resends them) and memory must allow for the largest
-open transfers. With `REDIS_URL` unset outside local, transfer calls fail with the
-rate-limit configuration error (`src/lib/config/rate-limits.ts`). With Redis down they
-answer 409 "Transfer storage is unavailable; retry the same call."
+(`src/lib/server/booklets/mcp-transfers.ts`); the rate-limit counters (60 second expiry)
+share the instance. Redis runs without persistence, so a Redis restart loses open
+transfers (the Manager resends them). `deploy/compose.yml` sets `--maxmemory 256mb`,
+`--maxmemory-policy noeviction` and a container limit of 320 MB. With `REDIS_URL` unset
+outside local, transfer calls fail with a transfer-storage configuration error
+(`src/lib/config/rate-limits.ts`).
+
+Why `noeviction`: parts and counters both carry expiries, so any eviction policy could drop
+a part in the middle of an open transfer (the app then answers that the parts are missing and
+the upload is resent from the start) or reset a rate-limit counter without a sign. With
+`noeviction` a full Redis refuses the write instead: a part write answers 409 "Transfer storage
+is unavailable; retry the same call.", and a counter write fails closed with 503 "Request
+protection is temporarily unavailable." Nothing is lost silently.
+
+Arithmetic (all figures are limits in the code and `docs/mcp.md`; the per-key cost is an
+estimate to confirm with `MEMORY USAGE` on staging):
+
+- One part is 8192 bytes, 10,924 base64 characters, which Redis allocates in a 12 KiB
+  class; with the key and its expiry entry about 12.5 KB.
+- One picture at the 64 MiB cap is 8192 parts, about 102 MB (98 MiB; the raw base64
+  payload is 85 MiB). An upload the app can keep (images are limited to 20 MiB later) is at
+  most 2560 parts, about 32 MB.
+- Parts of finished images are not deleted before their 2 hour expiry, so what is stored is
+  every part written in the last 2 hours. Parts arrive one per MCP call, and one MCP client
+  is limited to `mcp` = 120 calls a minute (the default `RATE_LIMITS_JSON`), so at most
+  120 x 120 = 14,400 parts, about 180 MB, whatever the worker concurrency (1 to 3) or the
+  per-production transfer budget (64 MiB per allowed image call plus 4 MiB per text call,
+  a cumulative reservation, not storage). Three productions at the 20 MiB limit are about 96 MB.
+- `maxmemory` 256 MiB (268 MB) leaves about 88 MB above that ceiling and holds two uploads
+  at the 64 MiB cap at once; a 64 MiB upload at 120 parts a minute takes 68 minutes, so
+  parts of a third would start to expire before it finished.
+- The container limit is `maxmemory` plus about 25 percent (320 MB) for the server's own
+  memory, client buffers and allocator overhead, so the container is not killed while Redis
+  still refuses writes cleanly.
+- Raising `RATE_LIMITS_JSON.mcp` raises the ceiling in proportion (about 1.5 MB per call
+  per minute): raise `maxmemory` and the container limit with it.
+- Host memory: the Compose limits of one environment now add up to about 2.2 GiB (app 1 GiB,
+  AI worker 512 MB, payment worker 256 MB, Redis 320 MB, ingress 128 MB), 192 MB more than
+  before. The repository records no host memory total; confirm the host has the room, for
+  both environments if they share it, before the release. The limit is a cap, not a
+  reservation.
+
+At the ceiling Redis also rejects the rate limiter's writes, so every rate-limited request
+answers 503 until parts expire (at most 2 hours); a Redis memory alert (used memory over about
+80 percent of `maxmemory`) is worth having. The ceiling is per MCP client id (120 calls a minute
+for 120 minutes is 14,400 parts, about 180 MB), does not multiply with concurrent booklets, and
+scales with `RATE_LIMITS_JSON.mcp`.
+
+At the next deploy the Redis container is recreated with the new command and limit, which
+drops open transfers once; release when no booklet upload is in flight.
 
 ## Local verification and staging acceptance
 

@@ -504,11 +504,23 @@ export function bookletMedia(
     }
     await c.transaction(async (s) => {
       await ownedProduction(productionId, s);
-      await records.updateOne(
-        { _id: assetId, inputHash },
+      // Only the staged row this call read may become ready: the sweeper moves the
+      // fence before it removes an unfinished original, so an overlapping retry
+      // fails here and starts again instead of leaving a ready row without its object.
+      const marked = await records.updateOne(
+        { _id: assetId, inputHash, state: "staging", fence: receipt.fence },
         { $set: { state: "ready" }, $inc: { fence: 1 } },
         { session: s },
       );
+      if (!marked.matchedCount) {
+        // An identical call that finished first is the same receipt.
+        const now = await records.findOne(
+          { _id: assetId, inputHash, state: "ready" },
+          { session: s },
+        );
+        if (!now)
+          throw bookletConflict("Retry later: the original was not stored.");
+      }
     });
     return view(receipt);
   }

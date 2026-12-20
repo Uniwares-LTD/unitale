@@ -14,7 +14,13 @@ import {
   createFakeRunIndexes,
 } from "../../lib/server/booklets/call-origins";
 import { creativeFieldsSchema } from "../../lib/server/booklets/documents";
+import { createAutoContinueIndexes } from "../../lib/server/booklets/auto-continue";
 import { createResponsivenessIndexes } from "../../lib/server/booklets/responsiveness";
+import {
+  createStorageCleanupIndexes,
+  migrateStorageCleanup,
+  storageIndexes,
+} from "../../lib/server/booklets/storage-cleanup";
 import { verifyIndexes } from "../../lib/server/migration-verifiers";
 import {
   resetBooklets,
@@ -39,6 +45,8 @@ export const bookletsServerExtension = defineServerExtension({
     await createCallOriginIndexes(db);
     await createFakeRunIndexes(db);
     await createResponsivenessIndexes(db);
+    await createStorageCleanupIndexes(db);
+    await createAutoContinueIndexes(db);
   },
   domainAdapters: [bookletDomain, bookletDomainV2],
   // D23: a suspension or a cancelled booklet Run flags the production (#64 R3).
@@ -154,6 +162,14 @@ export const bookletsServerExtension = defineServerExtension({
       releasePhase: "before-release",
       verify: verifyBookletsReset,
       run: (db) => resetBooklets(db),
+    },
+    {
+      id: "booklets:0009-transfer-expiry",
+      description:
+        "Expire MCP transfer rows and their parts 30 days after creation, and add a partial index of unfinished booklet originals, without converting other records.",
+      releasePhase: "before-release",
+      verify: verifyIndexes(storageIndexes),
+      run: migrateStorageCleanup,
     },
   ],
 });

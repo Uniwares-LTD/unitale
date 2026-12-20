@@ -84,9 +84,19 @@ let local: PartStore | undefined;
 export function setTransferPartStore(store?: PartStore) {
   override = store;
 }
-function partStore(): PartStore {
+export function partStore(): PartStore {
   if (override) return override;
-  const url = rateConfig().url; // throws when a deployed environment has no Redis
+  // A deployed environment without a valid REDIS_URL has no transfer storage. The
+  // rate-limit check fails for the same reason, but its text names rate limits, which
+  // sent the staging check to the wrong setting; rate-limit behaviour is unchanged.
+  let url: string | null;
+  try {
+    url = rateConfig().url;
+  } catch {
+    throw bookletConflict(
+      "Transfer storage is unavailable: its configuration is missing or invalid in this environment.",
+    );
+  }
   if (url) return redisPartStore(() => redis(url));
   return (local ??= memoryPartStore());
 }
@@ -120,6 +130,9 @@ type Part = {
   transferId: string;
   index: number;
   sha256: string;
+  // Expires with its transfer (30 days); rows from before the field lack it until the
+  // `booklets:0009-transfer-expiry` migration dates them.
+  createdAt?: Date;
 };
 type Budget = {
   _id: string;
@@ -149,7 +162,7 @@ export async function createBookletMcpIndexes(db: Db) {
 }
 
 // Private bounded staging; never fetches a URL or invokes a generation provider.
-// Receipts survive Run continuation. No TTL can erase unresolved work.
+// Receipts survive Run continuation; transfer and part rows expire 30 days after creation.
 export function bookletTransfers(
   db: Db,
   actor: CreditActor,
@@ -277,7 +290,13 @@ export function bookletTransfers(
           throw bookletConflict("Changed transfer chunk.");
         if (!old)
           await parts.insertOne(
-            { _id: key, transferId, index, sha256: digest(data) },
+            {
+              _id: key,
+              transferId,
+              index,
+              sha256: digest(data),
+              createdAt: new Date(),
+            },
             { session: s },
           );
         // A retry also restores a part that expired; a consumed evidence

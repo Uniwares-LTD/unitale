@@ -232,6 +232,17 @@ test("initializer copies the reviewed tree, isolates identity, excludes private 
     "fixture_alpha_staging",
   );
   assert.equal(derivedStaging.atlas.mongoUser, "fixture_alpha_staging");
+  // Shared environments select the object store; its public settings stay empty.
+  assert.equal(derivedStaging.runtime.ASSET_STORE, "s3");
+  for (const key of ["ASSET_S3_ENDPOINT", "ASSET_S3_REGION", "ASSET_S3_BUCKET"])
+    assert.equal(derivedStaging.runtime[key], null);
+  const derivedLocal = JSON.parse(
+    await readFile(
+      path.join(destination, "deploy/environments/local.json"),
+      "utf8",
+    ),
+  );
+  assert.equal(derivedLocal.runtime.ASSET_STORE, "mongo");
   const copied = await readdir(destination, { recursive: true });
   for (const name of [
     "output/browser.json",

@@ -152,6 +152,7 @@ const production = {
     {
       id: "page-1",
       kind: "page",
+      pageRole: "story",
       artifacts: [
         artifact("page-1-spec", "page-spec", "rev-page-spec"),
         artifact("page-1-image", "page-image"),
@@ -215,6 +216,11 @@ const tuple = (id: string) => {
     contentHash: row.contentHash,
   };
 };
+const tupleOf = (row: FillRevision) => ({
+  artifactId: row.artifactId,
+  revisionId: row._id,
+  contentHash: row.contentHash,
+});
 /** The first clause of a refusal is what to do, within 100 characters. */
 async function refused(run: Promise<unknown>, pattern: RegExp) {
   await assert.rejects(run, (error: unknown) => {
@@ -572,6 +578,116 @@ test("the purchase's constraints win, and a maximum takes the smaller value", as
   );
   assert.equal(cast.constraints.maxCharacters, 3);
   assert.deepEqual(cast.registration.targets, ["book-roster"]);
+});
+
+test("paginate takes its pages and roles from the indexed page subjects", async () => {
+  const withCover = (): FillStore & { reads: string[][] } => {
+    const s = store();
+    return Object.assign(s, {
+      production: {
+        ...production,
+        subjects: [
+          ...production.subjects,
+          { id: "page-0", kind: "page", pageRole: "cover", artifacts: [] },
+        ],
+      },
+    });
+  };
+  const pages = [
+    { id: "page-0", role: "cover" },
+    { id: "page-1", role: "story" },
+  ];
+  const send = (input?: any) =>
+    fillAction(
+      "service",
+      {
+        service: "page-composer",
+        callId: "c",
+        operation: "paginate",
+        items: [{ targetId: "book", ...(input ? { input } : {}) }],
+      },
+      withCover(),
+    );
+  // Absent: filled, cover first although it is indexed last.
+  assert.deepEqual((await send()).items[0].input.pages, pages);
+  // Equal: kept. Different: replaced by the indexed subjects.
+  assert.deepEqual((await send({ pages })).items[0].input.pages, pages);
+  assert.deepEqual(
+    (await send({ pages: [{ id: "page-9", role: "story" }] })).items[0].input
+      .pages,
+    pages,
+  );
+  // No page subject indexed: the item stays as the Manager sent it.
+  const none = await fillAction(
+    "service",
+    {
+      service: "page-composer",
+      callId: "c",
+      operation: "paginate",
+      items: [{ targetId: "book" }],
+    },
+    Object.assign(store(), {
+      production: {
+        ...production,
+        subjects: production.subjects.filter((x) => x.kind !== "page"),
+      },
+    }),
+  );
+  assert.deepEqual(none.items[0].input, {});
+});
+
+test("the story checkpoint's synopsis part takes its title and body from the concept", async () => {
+  const concept = {
+    kind: "concept",
+    title: "The Lantern Trail",
+    premise: "A child follows a trail of lanterns home.",
+    audience: "Ages 4 to 6",
+    tone: "Gentle",
+    constraints: [],
+  };
+  const conceptRow = revision("rev-concept", "book-concept", "book", concept);
+  const s = store();
+  const open = Object.assign(s, {
+    production: {
+      ...production,
+      subjects: production.subjects.map((subject) =>
+        subject.id === "book"
+          ? {
+              ...subject,
+              artifacts: subject.artifacts.map((a) =>
+                a.id === "book-concept"
+                  ? { ...a, currentRevisionId: "rev-concept" }
+                  : a,
+              ),
+            }
+          : subject,
+      ),
+    },
+    async revisions(ids: string[]) {
+      return [...rows, conceptRow].filter((row) => ids.includes(row._id));
+    },
+  });
+  // The Manager names the concept; a title or body it writes is replaced by the stored one.
+  const asked = await fillAction(
+    "request_human",
+    {
+      question: "Story",
+      targets: [],
+      turn: {
+        version: 1,
+        parts: [
+          { type: "synopsis", target: "book-concept", title: "x", body: "y" },
+          { type: "synopsis", target: "book-concept" },
+        ],
+      },
+    },
+    open,
+  );
+  for (const part of asked.turn.parts) {
+    assert.equal(part.title, "The Lantern Trail");
+    assert.equal(part.body, "A child follows a trail of lanterns home.");
+    assert.deepEqual(part.target, tupleOf(conceptRow));
+  }
 });
 
 test("compose and character specifications name stored subjects and revisions", async () => {

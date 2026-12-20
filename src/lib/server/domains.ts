@@ -60,6 +60,15 @@ export interface DomainAdapter {
   // After a committed write that changes what the target's page shows (#64).
   // Never throws and never runs inside a transaction.
   changed?(db: Db, job: AiJob): Promise<void>;
+  // Inside the settlement transaction of a Run's end, with its provider result (#64, K8).
+  settling?(
+    db: Db,
+    job: AiJob,
+    result: import("./ai/types").ProviderExecution,
+    session: ClientSession,
+  ): Promise<void>;
+  // After an attempt's writes committed, once per attempt (#64, K8). Never throws.
+  settled?(db: Db, job: AiJob): Promise<void>;
 }
 // Only trusted server code constructs registries. No persisted or browser-supplied executable names.
 export function domainRegistry(adapters: readonly DomainAdapter[]) {

@@ -18,6 +18,7 @@ import {
   type AssetSize,
   type AssetVariant,
   type AssetVariants,
+  variantReferences,
 } from "./asset-variants";
 
 export type RunAsset = {
@@ -445,7 +446,7 @@ export async function ensureAssetVariants(
   // Only a still-ready, still-owned asset receives variants, so generation
   // racing a deletion never writes image data back onto a removed record.
   const source = assetSources.find((entry) => entry.collection === collection)!;
-  await db.collection<RunAsset>(collection).updateOne(
+  const recorded = await db.collection<RunAsset>(collection).updateOne(
     {
       _id: asset._id,
       uid: asset.uid,
@@ -454,6 +455,21 @@ export async function ensureAssetVariants(
     },
     { $set: { variants } },
   );
+  // A deletion scheduled meanwhile: the objects just written have no record.
+  if (
+    !recorded.matchedCount &&
+    // Variants another call recorded first share these keys: keep them.
+    !(await db
+      .collection<RunAsset>(collection)
+      .findOne(
+        { _id: asset._id, uid: asset.uid, ...source.filter },
+        { projection: { _id: 1 } },
+      ))
+  ) {
+    const store = configuredObjectStore(parseAssetConfig(process.env));
+    for (const reference of variantReferences(variants))
+      await store?.remove(reference).catch(() => undefined);
+  }
   return variants;
 }
 export async function runAssetDigest(

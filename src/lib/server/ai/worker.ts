@@ -65,6 +65,8 @@ export type AiWorkerDependencies = {
   // Called after a committed write the job's page shows: an event, a form, and
   // the job's own status at the end of each attempt. Never inside a transaction.
   changed?: (job: AiJob) => Promise<void>;
+  // Once per attempt, after its writes committed: the Run's domain may act on its end.
+  settled?: (job: AiJob) => Promise<void>;
   // Aborted when the worker shuts down: open provider calls end, and the job's
   // lease is released for the next worker at once.
   signal?: AbortSignal;
@@ -1033,6 +1035,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
     // committed; the page is told once.
     // Never masks the attempt's own error.
     await deps.changed?.(job).catch(() => undefined);
+    await deps.settled?.(job).catch(() => undefined);
     await recordWrites;
   }
   return true;

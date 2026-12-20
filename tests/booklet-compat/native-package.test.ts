@@ -3831,10 +3831,91 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
     'Page roles: "cover" or "story"',
     "Review operations by what is reviewed",
     '"kind":"book-manifest"}',
-    // The audience question belongs to the package (D22).
-    'brief.audience reads "Not stated" and the idea names no audience, ask',
+    // What to ask belongs to the package (D22), one general rule: no audience-specific one.
+    "ask only what is still unsettled and would change the work",
+    // The three default checkpoints, the finish option and typed text (package review K2, K3).
+    "Creator checkpoints, in this order, each before the work that builds on it",
+    '{id:"continue",label} (carry on) and {id:"finish",label} (finish the book without more questions)',
+    'After "finish", or when the creator asked for no questions, skip the remaining checkpoints',
+    'a "finish" in it stands for the rest of the book, and a checkpoint it shows answered is not asked again unless its work changed',
+    "While humanInteraction.change is present, the app started the creator's change from their answer",
+    "earliest first, instead of the smallest affected artifact",
+    "Without it, typed text is an ordinary answer: use it for open work and revise nothing accepted",
+    "After source changes (a creator's change excepted)",
+    "a longer book takes several windows until manifestReview covers every page, original and comparison",
+    "the app retains and saves every picture itself, so do not use it",
+    "A failed Generate is retried by the creator's Continue, never by you",
+    "A checkpoint is asked again only when the work it shows changed and nothing later was built on it",
+    // Stage locks, one target per picture, no invented values, a lost picture (package review K2).
+    "Stage locks (context.stageLocks): a style-sample picture locks the story",
+    "Locked work is refused: continue with open work, and pause when none remains",
+    "prepare exactly one item and one target (each picture is its own decision)",
+    "Never write a value the context or a refusal did not show, except new IDs and text you compose",
+    "Cite only the other sources",
+    "it is history, though its finish choice and change, while present, stand",
+    "A picture drawn but lost before it was stored (its work row carries recovery) is drawn again when you send the same prepare for its target again",
+    "send no retryOf, and reconcile or retain nothing",
+    "The app adds the attempt to the reviews it sends itself",
   ])
     assert.ok(prompt.includes(rule), rule);
+  // The checkpoints keep their order: story, then style, then characters.
+  assert.match(prompt, /\(1\) story:[^]*\(2\) style:[^]*\(3\) characters:/);
+  // The story checkpoint shows the concept, whose title and premise the app fills.
+  assert.match(prompt, /\(1\) story:[^]*synopsis part targeting the concept/);
+  // Every context field a rule uses is named in the reading list, which comes first, and
+  // the Manager's view carries it.
+  const reading = prompt.slice(
+    prompt.indexOf("READING THE CONTEXT"),
+    prompt.indexOf("CITING"),
+  );
+  const view = readFileSync(
+    "src/lib/server/booklets/manager-view-v2.ts",
+    "utf8",
+  );
+  const workFacts = readFileSync(
+    "src/lib/server/booklets/mcp-tools-v2.ts",
+    "utf8",
+  );
+  // Each is a key the Manager is given: the view projects it, or the checkpoint, which reaches
+  // the Manager whole (its journal cut to action and outcome), holds it where the app writes it.
+  const guard = readFileSync("src/lib/server/booklets/guard-v2.ts", "utf8");
+  const lifecycle = readFileSync(
+    "src/lib/server/booklets/lifecycle-v2.ts",
+    "utf8",
+  );
+  for (const [field, source, projected] of [
+    ["stageLocks", view, /^\s+stageLocks: context\.stageLocks,/m],
+    ["retryPolicy", view, /^\s+retryPolicy: context\.retryPolicy,/m],
+    ["usage", view, /^\s+usage: context\.usage,/m],
+    ["aiModes", view, /\{ aiModes: context\.aiModes \}/],
+    ["checkpoint", view, /^\s+checkpoint: checkpointView\(/m],
+    ["humanInteraction", guard, /state\.humanInteraction = /],
+    ["acted", exchange, /acted: true/],
+    ["change", lifecycle, /^\s+change: \{$/m],
+    ["answered", exchange, /state\.answered = recordAnswers\(/],
+    ["retryAuthorized", workFacts, /^\s+retryAuthorized:/m],
+    ["retryNotBefore", workFacts, /^\s+retryNotBefore:/m],
+    ["dispatchReady", workFacts, /^\s+dispatchReady:/m],
+    ["recovery", workFacts, /^\s+recovery:/m],
+    [
+      "failureReason",
+      workFacts,
+      /\.\.\.\(row\.failureReason \? \{ failureReason/,
+    ],
+  ] as const) {
+    assert.match(
+      reading,
+      new RegExp("\\b" + field + "\\b"),
+      field + " is named",
+    );
+    assert.match(source, projected, field + " is in what the Manager reads");
+  }
+  // Removed with the app's own recovery and fills: no output key to invent, no replay of a
+  // lost picture by hand, no page list to copy, no field the Manager is never shown.
+  assert.doesNotMatch(
+    prompt,
+    /outputKey|stopped after retain_original|input\.pages|leaseHeld|carries the attempt the app adds|Never replay unknown paid work: reconcile_work/,
+  );
   // Every operation the app accepts is in the table.
   const work = readFileSync("src/lib/server/booklets/work-v2.ts", "utf8");
   for (const operation of [
@@ -3855,7 +3936,9 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
   // the callId's place in index, revising attempted work, accepting the manifest) about 210;
   // resending work that came back needs_input (P7 real journey 1) about 180; the three
   // default creator checkpoints and their "finish without questions" option (owner decision
-  // 2026-12-19) about 830.
+  // 2026-12-19) about 830. The package review (K2, K3, 2026-12-20) then replaced the by-hand
+  // picture recovery, the per-operation source clauses, the audience rule and the repeated
+  // revalidation and windowing text with general rules, and held the cap.
   assert.ok(prompt.length <= 21050, prompt.length + " characters");
 });
 

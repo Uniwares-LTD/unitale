@@ -824,7 +824,12 @@ imported.
   drawn picture that was never stored is stored, or its row is marked failed as lost when
   its file is gone (the Run then pauses with `retention_failed`). An exchange that
   carries a decision after the creator's answer sets `humanInteraction.acted` on the
-  checkpoint, so the context shows the answer as dealt with.
+  checkpoint, so the context shows the answer as dealt with. The exchange also keeps the
+  creator's last 6 answers in `checkpoint.answered` (`{requestId, prompt, choices, text}`, cut to
+  160 and 200 characters), recorded in the same write as the answer, so a later question does not
+  erase them; the app only records them. A change the creator typed at a question is recorded
+  by `startRevision` as `humanInteraction.change` (`{category, subjects}`) in the production
+  save it already makes; the Manager reads it as the fact that the app started that change.
   A decision has 1 to 8 actions: `save_revision`, `index`, `request_human`,
   `record_acceptance`, `complete`, `service` (register and dispatch together, with
   `final`), `retain_original`, `reconcile_work`, `wait` and `pause`. Each action takes
@@ -868,7 +873,9 @@ imported.
   flags; a `standIn` `latest` after a refusal is marked. The app fills the identities the
   Manager used to copy (`fills-v2.ts`: sources and targets from an `artifactId`, item IDs,
   review windows, a Generate's preparation from its `callId`, acceptance and completion
-  from their reviews), then runs its checks; a refusal starts with what resolves it, in
+  from their reviews, and a pagination's `input.pages` from the indexed page subjects, cover
+  first with each subject's `pageRole`, replacing any list the Manager sent; with no page
+  subject indexed the item stays as sent), then runs its checks; a refusal starts with what resolves it, in
   100 characters. The paragraphs below describe the same context in 0.4.0's terms where
   they differ: `contents` holds, per artifact, `{kind, revisionId, bytes, excerpt}`
   (the size of the revision's JSON, and its first 1 KiB cut on a character); the full
