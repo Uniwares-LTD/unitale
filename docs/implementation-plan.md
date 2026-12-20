@@ -118,13 +118,13 @@ records the browser verification. [Issue #22](https://github.com/Uniwares-LTD/un
 
 ## Issue 64: booklet responsiveness and package (state of 2026-12-20)
 
-Staging serves commit `0631edf9` (2026-12-20), which carries checkpoints K1 to K8 (first release,
+Staging serves commit `673d84ce` (2026-12-20, PR #249, promotion #250, no migration), which carries checkpoints K1 to K8 (first release,
 `6bdc551d`) and the second group: picture sizes (G18), removal of used upload parts (G17), K9 to K11
-on the app side and the review fixes (PR #247, promotion #248). Migrations `booklets:0009-transfer-expiry`
+on the app side and the review fixes (PR #247, promotion #248), then the journey-5 fixes (G25). Migrations `booklets:0009-transfer-expiry`
 and `booklets:0010-reset` were applied by hand the same day (the old staging booklets are discarded). Manager
-package 0.6.0 is synced as a Dify draft but not live (re-register and re-provision pending); the paid replay
-of its prompt is not run and journey 5 is not run (within the owner's allowance of 8). Picture sizes, the strip,
-K10, K11 and the Cancel fix are not verified in a browser or on a real book. State per item:
+package 0.6.0 is live (registered and provisioned by the owner); the paid replay of its prompt was run and journey 5
+(the fifth of the owner's 8) finished on 2026-12-20. Picture sizes, K10, K11 and G25 are verified on it; the strip and
+the Cancel fix are not yet verified. State per item:
 [package review](features/booklet-generation/package-review.md#state-as-of-2026-12-20). The
 [responsiveness plan](features/booklet-generation/responsiveness-plan.md) is frozen; the
 [package review](features/booklet-generation/package-review.md) records the current status. Procedure

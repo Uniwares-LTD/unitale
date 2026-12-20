@@ -14,9 +14,11 @@ differs from the code, this document is the record.
 
 - **Released and live on staging** (release of 2026-12-20, commit `6bdc551d`): K1 (pause messages), K2 and K3 (app side: general-rule fills, answers kept as data), K4 (storage cleanup; `booklets:0009-transfer-expiry` applied by hand the same day), K5 (no bytes in MongoDB outside local work, Redis limits), K6 (waiting-panel strip), K8 (continue with the page closed), and the preparation inside the exchange. Conflicts C1 to C3, C9, C10 and gaps G1, G2, G4, G6, G12 to G15 are closed.
 - **Released to staging with the second group** (PR #247 merged as `e64bf7f7`, promotion PR #248; staging serves commit `0631edf99b63373c3a17278de4b6ef1158e44bf8`, image `ghcr.io/uniwares-ltd/unitale@sha256:145ab58e2108b62dda60d570de2828c95a2c81f39f9d213d2fc4024da33fd857`): G17 (used upload parts removed), G18 (three picture sizes), K9, K10 and K11 on the app side, the review fixes (a queue ends with its Run, the picture limit names its reason, the creator's pause text shows no reason code, Cancel on a short-credit change quote) and the production profile naming its bucket. Migration `booklets:0010-reset` was applied by hand by the owner on staging at 2026-12-20T11:28:54Z (the old staging booklets are discarded; G3 closed for staging). The interim by-hand route is still in use; the recovery set-up is not installed.
-- **Dify:** the Quality Reviewer draft was replaced from the package and published (workflow `749d30a5` to `5ced248f`, tool synced). Manager 0.6.0 is synced as a draft but not live: the owner's re-register and re-provision are pending. The paid comparison replay of the 0.6.0 prompt and journey 5 are not run.
-- **Not verified in a browser or on a real book:** picture sizes and the strip, K10, K11 and the Cancel fix.
-- **Open:** C4 to C8 and G7 to G9 until the Manager prompt is published and the paid replay rerun; G5, G10, G11, G16, G19 to G24; K7 (evidence from real journeys); K12 (not built).
+- **Released to staging with the third group** (PR #249 merged as `cf6e7c16`, promotion PR #250; staging serves commit `673d84ce8e271af454b5ace0a745faf94992d05f`, image `ghcr.io/uniwares-ltd/unitale@sha256:4dd4730fe79d32ea0acf024fa0406d0d83ce3d97775c98dbcefea75f2c0cabbc`, no migration, readiness ready): the journey-5 fixes, among them G25 (an answered question is not asked again; one style sample is a checkpoint).
+- **Dify:** the Quality Reviewer draft was replaced from the package and published (workflow `749d30a5` to `5ced248f`, tool synced). Manager 0.6.0 (with the journey-5 prompt revision; only `decide.prompt_template` and `decide-strong.prompt_template` differed) was synced and read back identical; the owner re-registered the Manager and re-provisioned, so 0.6.0 is live on staging (release-order steps 1 to 5 done). The paid replay of 0.6.0 was run (71 calls, 69 acceptable, 0 unsafe; ledger 850 of 900 with the checkpoint cases).
+- **Journey 5** ("The Fox and the Lantern", the fifth of the owner's 8 real journeys, 2026-12-20): before the fix the first part on 0.6.0 asked the story checkpoint five times and paused at the style checkpoint; after the release it was resumed at 14:10 and finished at 14:20:41 (one Manager run of 442 s, 40 exchanges, median 4.0 s). Evidence: `output/journeys/p7-real-5d/` and `output/journeys/p7-real-5d-view/` (git-ignored).
+- **Verified on journey 5:** G25, K10 and K11 on a real book, G18 in a browser (WebP at `w=1080`, 75 to 160 KB, `srcset`). **Not verified yet:** auto-continue at a step limit (not reached), the waiting-panel strip, the Cancel button on a short-credit quote, the cap of 16 for several references and the four-reference limit on the Manager's own references.
+- **Open:** C4 to C8 and G7 to G9 (pending review against journey 5); G5, G10, G11, G16, G19 to G24; K7 (evidence from real journeys); K12 (not built).
 
 ## Decisions and documents changed to match the code
 
@@ -161,7 +163,7 @@ unless given.
 - G24. **Open, low, plausible (QA flow review, 2026-12-20).** Every read, each picture included, counts
   against the account's 120 reads a minute, so opening a long book, its reader and the library in quick
   succession could reach "Too many requests".
-- G25. **Built, not released (journey 5, 2026-12-20).** Manager 0.6.0 asked the story checkpoint five
+- G25. **Released and verified on journey 5 (2026-12-20).** Manager 0.6.0 asked the story checkpoint five
   times: three times in the decision carrying the creator's answer and once later, after style work,
   with nothing shown changed; a paid replay of the revised prompt still re-asked it, reworded, after
   acting on it. The guard now refuses a `request_human` that (A) repeats the question just answered
@@ -193,7 +195,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
 
 ### K2 — Manager prompt: general rules in place of recovered-by-hand steps (package and app)
 
-**Status 2026-12-20:** app side released (`6bdc551d`); the prompt is superseded by Manager 0.6.0 (K11), a synced draft that is not live; the paid replay rerun is open.
+**Status 2026-12-20:** app side released (`6bdc551d`); the prompt is superseded by Manager 0.6.0 (K11), live on staging; the paid replay was rerun (see K11).
 
 - Closes C4 to C8, G8, G9; includes the app fill of pagination page identities.
 - Replace the picture recovery lines with "send the same preparation again"; state the
@@ -225,7 +227,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
 - Establish what the Manager sees of earlier answers. If only the latest, keep the choice
   in what the Manager already writes (for example its saved plan), never in an app flag.
 - Gate: none for the study; the change rides with K2.
-- **Built 2026-12-20 (app released; Manager 0.6.0 prompt synced as a draft, not live).** Found: the Manager sees `checkpoint.humanInteraction`, which
+- **Built 2026-12-20 (app released; Manager 0.6.0 live on staging).** Found: the Manager sees `checkpoint.humanInteraction`, which
   holds the latest question and its answer only (`consumeSuccess` replaces it on each new question);
   the journal holds `{action, outcome}` and no answers; `constraints.creatorAnswers` is built from
   the same latest interaction, goes to the story planner, manuscript and art director only, and the
@@ -293,7 +295,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
 - G5: the timings of preparation inside the exchange and of the `retain` phase are read
   on the same journey; the worker-storage decision follows from them.
 - Gate: a real journey is paid; journeys 5 to 8 are inside the owner's allowance of 8.
-- **Status 2026-12-20: open.** Evidence so far: the staging journeys 1 to 4 drove the fixes recorded above; [the record of journeys 1 to 4](journeys-1-4.md) was recovered from the working session on 2026-12-20 and lists what it could not recover; journey 5 and the P7/P8 report are owed.
+- **Status 2026-12-20: open.** Evidence so far: the staging journeys 1 to 4 drove the fixes recorded above; [the record of journeys 1 to 4](journeys-1-4.md) was recovered from the working session on 2026-12-20 and lists what it could not recover; journey 5 is recorded above; the P7/P8 report is owed.
 
 ### K8 — Continue with the page closed (decision first)
 
@@ -313,7 +315,7 @@ these entries are its amendment.
 
 **Status 2026-12-20:** released to staging (`e60c4bc8`, in commit `0631edf9`); not verified on a real book.
 
-- Built 2026-12-20; app side released, Manager 0.6.0 not live. The texts or specifications one result saves are
+- Built 2026-12-20; app side released, Manager 0.6.0 live. The texts or specifications one result saves are
   reviewed in one call of up to four items and 224 KiB, one item per version, each item's
   own revision first and the shared sources after; a picture is reviewed alone. Each
   passing version is accepted on its own; a failed item stops the queue, and its next
@@ -328,9 +330,9 @@ these entries are its amendment.
 
 ### K10 — Page references in the page specification (app)
 
-**Status 2026-12-20:** released to staging (`e60c4bc8`, in commit `0631edf9`); not verified on a real book.
+**Status 2026-12-20:** released to staging (`e60c4bc8`, in commit `0631edf9`); verified on a real book (journey 5: pictures cited the page layout and the character references).
 
-- Built 2026-12-20; app side released, Manager 0.6.0 not live. A page's Prepare carries the layout and the reference
+- Built 2026-12-20; app side released, Manager 0.6.0 live. A page's Prepare carries the layout and the reference
   pictures of the subjects it shows: Manager-cited first, then the page's speakers, then
   the subjects of the units it shows, each cited as a source, mode edit. The app adds its
   own only while the total stays at most four and within 8 MiB; the Manager's own are
@@ -345,9 +347,9 @@ these entries are its amendment.
 
 ### K11 — Several pictures in one decision (app and Manager 0.6.0)
 
-**Status 2026-12-20:** app side released to staging (`e60c4bc8`, in commit `0631edf9`); Manager 0.6.0 is a synced draft, not live, and the paid replay is not run; not verified on a real book.
+**Status 2026-12-20:** app side released to staging (`e60c4bc8`, in commit `0631edf9`); Manager 0.6.0 is live and its paid replay was run; verified on a real book (journey 5: one prepare drew four pictures, cover and pages 1 to 3, citing the style, layout and both character references; the characters' references were one prepare of two).
 
-- Built 2026-12-20; app side released, Manager 0.6.0 not live. A prepare carries one to four pictures, drawn in order:
+- Built 2026-12-20; app side released, Manager 0.6.0 live. A prepare carries one to four pictures, drawn in order:
   the queue is split before fills, later items get `<callId>.<n>`, and the next Prepare and
   Generate start in the exchange that accepts the one before. A refused queued picture is
   refused alone; the one before it stays accepted. A refusal, a failure, a discard, a
