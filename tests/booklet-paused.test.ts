@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  autoContinuing,
   conversationPaused,
   type BookletConversation,
 } from "../src/project/booklets/application-contract";
@@ -25,4 +26,24 @@ test("library and page agree on when a book is paused", () => {
     true,
     "an expired question pauses even while the job still runs",
   );
+});
+
+test("a stopped change on a finished book pauses it (G23)", () => {
+  const reopened = { ...base, completed: true, state: "in-progress" } as const;
+  assert.equal(conversationPaused(reopened), true);
+  assert.equal(conversationPaused({ ...reopened, working: true }), false);
+  assert.equal(
+    conversationPaused({ ...base, completed: true, state: "completed" }),
+    false,
+  );
+});
+
+test("a book the server is about to continue is not paused (G22)", () => {
+  const due = { ...base, state: "in-progress", autoContinue: true } as const;
+  assert.equal(conversationPaused(due), false);
+  assert.equal(autoContinuing(due), true);
+  // An open question waits for its answer; an expired one still pauses.
+  assert.equal(autoContinuing({ ...due, turns: [turn("open")] }), false);
+  assert.equal(conversationPaused({ ...due, turns: [turn("expired")] }), true);
+  assert.equal(autoContinuing({ ...due, state: "completed" }), false);
 });

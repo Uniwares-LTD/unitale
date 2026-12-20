@@ -162,9 +162,14 @@ unless given.
   the app prices it: [draft plan](priced-change-plan.md).
 - G22. **Open, low (QA flow review, 2026-12-20; tracked in #256).** The library shows "Paused" for a book the server is
   about to continue by itself, because the library status ignores the pending auto-continue that the
-  book page honours.
+  book page honours. **Fixed, not released (2026-12-20):** the library and the book page read one
+  rule (`autoContinuing` in `application-contract.ts`), and the library reads the page state only for a
+  book whose newest Run carries a due auto-continue mark.
 - G23. **Open, low (QA flow review, 2026-12-20; tracked in #256).** A change on a finished book that stops shows no pause
-  and no Continue on the book page; only Book details offers Continue.
+  and no Continue on the book page; only Book details offers Continue. **Fixed, not released
+  (2026-12-20):** a finished book that a change reopened counts as paused when nothing runs or asks, so
+  the book page shows the pause and Continue and hides the change box, and the library shows Paused with
+  a note to press Continue.
 - G24. **Open, low, plausible (QA flow review, 2026-12-20; tracked in #258).** Every read, each picture included, counts
   against the account's 120 reads a minute, so opening a long book, its reader and the library in quick
   succession could reach "Too many requests".

@@ -39,6 +39,7 @@ import {
   bookletConversationSchema,
   bookletReplyResultSchema,
   bookletRunReferenceSchema,
+  autoContinuing,
   conversationPaused,
   type BookletConversation,
 } from "../application-contract";
@@ -202,12 +203,7 @@ export function BookConversation({
   // not (owner decisions 2026-12-19 and 2026-12-20): the page keeps showing the work, not a
   // pause, while the server has neither started nor refused it. A refusal, or the fourth
   // Run in a row, shows the pause with its button; the page never presses Continue itself.
-  const auto =
-    data.autoContinue &&
-    data.state === "in-progress" &&
-    last?.status !== "expired" &&
-    // An open question waits for its answer, whatever ended the Run.
-    last?.status !== "open";
+  const auto = autoContinuing(data);
   const working = data.working || awaiting || restarting !== null || auto;
   const confirming = data.activity === "confirming";
   // The Run finished; its charge is settling, or could not be made (#64).
@@ -1089,6 +1085,8 @@ export function BookConversation({
         {data.completed &&
           !open &&
           !working &&
+          // A stopped change on a finished book is continued first (G23).
+          !paused &&
           !confirming &&
           !chargeConfirming &&
           !chargeFailed && (
