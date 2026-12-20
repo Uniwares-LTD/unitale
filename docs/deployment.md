@@ -690,8 +690,8 @@ estimate to confirm with `MEMORY USAGE` on staging):
 - One picture at the 64 MiB cap is 8192 parts, about 102 MB (98 MiB; the raw base64
   payload is 85 MiB). An upload the app can keep (images are limited to 20 MiB later) is at
   most 2560 parts, about 32 MB.
-- Parts of finished images are not deleted before their 2 hour expiry, so what is stored is
-  every part written in the last 2 hours. Parts arrive one per MCP call, and one MCP client
+- Parts are deleted once a transfer is used successfully (the expiry is the backstop for
+  abandoned or failed ones), so what is stored is at most every part written in the last 2 hours. Parts arrive one per MCP call, and one MCP client
   is limited to `mcp` = 120 calls a minute (the default `RATE_LIMITS_JSON`), so at most
   120 x 120 = 14,400 parts, about 180 MB, whatever the worker concurrency (1 to 3) or the
   per-production transfer budget (64 MiB per allowed image call plus 4 MiB per text call,

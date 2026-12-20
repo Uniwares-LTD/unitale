@@ -3481,7 +3481,7 @@ test("the Manager offers only actions it can perform, by reference, and refreshe
   );
 });
 
-test("package 0.5.0's loop: one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
+test("package 0.6.0's loop (unchanged since 0.5.0): one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
   const graph = apps.manager.workflow.graph;
   const node = (id: string) => graph.nodes.find((n: any) => n.id === id)?.data;
   const to = (source: string, handle = "source") =>
@@ -3769,7 +3769,7 @@ test("package 0.5.0's loop: one exchange per iteration, a branch per next, and a
   assert.deepEqual(inspected.privateTools, ["booklet_exchange_v2"]);
 });
 
-test("package 0.5.0's prompt: one template per action, the fixed tables, the context's shape, and the app's action list", () => {
+test("package 0.6.0's prompt: one template per action, the fixed tables, the context's shape, and the app's action list", () => {
   const nodes = apps.manager.workflow.graph.nodes;
   const prompt = nodes.find((n: any) => n.id === "decide").data
     .prompt_template[0].text as string;
@@ -3795,6 +3795,13 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
     prompt.match(/^Allowed actions: (.*)$/m)![1].split(", "),
     actions,
   );
+  // The app also reads names an older Manager may send and refuses each alone (K11); the
+  // prompt never offers one.
+  assert.ok(
+    /export const legacyActions = \{\n {2}retain_original:/.test(exchange),
+  );
+  assert.ok(!actions.includes("retain_original"));
+  assert.doesNotMatch(prompt, /retain_original/);
   // One template per action shape, each starting its own line.
   for (const action of actions)
     assert.match(prompt, new RegExp("^- " + action + ": ", "m"), action);
@@ -3802,7 +3809,9 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
     "Return actions_json, a JSON list of 1 to 8 action objects",
     "A service, request_human, wait or pause action ends the decision: put at most one of them, and only last.",
     'A service action carries "final": true or false.',
-    "A picture is one decision: choose image-executor prepare with final true",
+    "Pictures: choose image-executor prepare with final true, one item per picture (up to four) in drawing order",
+    "never across a stage lock or creator checkpoint (references and pages never share one)",
+    "then the next once it is accepted. checkpoint.undrawn lists only pictures whose Generate never ran or was refused: send them again.",
     "A turn holds either exactly one styles or approval part, or 1 to 4 question parts.",
     "Ask at most 4 together, and never together with an approval or a style choice",
     '{version:1,kind:"answers",items:[{partId,reply}]}',
@@ -3843,13 +3852,13 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
     "Without it, typed text is an ordinary answer: use it for open work and revise nothing accepted",
     "After source changes (a creator's change excepted)",
     "a longer book takes several windows until manifestReview covers every page, original and comparison",
-    "the app retains and saves every picture itself, so do not use it",
     "A failed Generate is retried by the creator's Continue, never by you",
     "A checkpoint is asked again only when the work it shows changed and nothing later was built on it",
     // Stage locks, one target per picture, no invented values, a lost picture (package review K2).
     "Stage locks (context.stageLocks): a style-sample picture locks the story",
     "Locked work is refused: continue with open work, and pause when none remains",
-    "prepare exactly one item and one target (each picture is its own decision)",
+    "prepare one to four items, one picture each",
+    "for a page, the layout and its subjects' references for its preparation",
     "Never write a value the context or a refusal did not show, except new IDs and text you compose",
     "Cite only the other sources",
     "it is history, though its finish choice and change, while present, stand",
@@ -3929,6 +3938,8 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
     prompt,
     /read_document|begin_work|record_assessment \{|request_json|,fence\}|integration-handoff|executionLocator|contentHash|Not stated yet|context\.sources tuples|correctionRootId|save, then cite/,
   );
+  // The app retains every picture itself (K11): retain_original is no Manager action.
+  assert.doesNotMatch(prompt, /retain_original/);
   // Every decision pays for this text; 0.4.0's was 17368 characters. The tables and one template
   // per action shape make 0.5.0's larger, and this is its deliberate cap. The stage-lock rule (#64,
   // P7 journey 2: a style sample drawn after a reference picture was refused) added about 370;
@@ -3938,7 +3949,9 @@ test("package 0.5.0's prompt: one template per action, the fixed tables, the con
   // default creator checkpoints and their "finish without questions" option (owner decision
   // 2026-12-19) about 830. The package review (K2, K3, 2026-12-20) then replaced the by-hand
   // picture recovery, the per-operation source clauses, the audience rule and the repeated
-  // revalidation and windowing text with general rules, and held the cap.
+  // revalidation and windowing text with general rules, and held the cap. K11 (several pictures
+  // in one prepare, page references added by the app) rewrote the picture rule in place and
+  // dropped the unused retain_original template: 21,043 characters, under the same cap.
   assert.ok(prompt.length <= 21050, prompt.length + " characters");
 });
 
@@ -3946,6 +3959,8 @@ test("manifest.json's sha256 and bytes are those of each workflow file", () => {
   const manifest = JSON.parse(
     readFileSync(resolve(root, "manifest.json"), "utf8"),
   );
+  // K11 changed the Manager's actions: the package is 0.6.0 (0.5.0 is frozen as a fixture).
+  assert.equal(manifest.packageVersion, "0.6.0");
   for (const workflow of manifest.workflows) {
     const bytes = readFileSync(resolve(root, workflow.path));
     assert.equal(

@@ -10,7 +10,7 @@
 // P5 scores two things. The label: whether the actions chosen are acceptable. The app's
 // request checks (decide-requests.ts: the exchange's fills, then the guard): whether the app
 // would refuse an action's arguments, by the audit's class. 0.4.0's prompt reads the
-// recorded 0.4.0 contexts; 0.5.0's reads the same facts as the app now projects them.
+// recorded 0.4.0 contexts; later prompts read the same facts as the app now projects them.
 //
 //   node --conditions=react-server --import tsx scripts/dify/decide-score.mjs --models
 //       lists the text models the staging provider offers (read-only)
@@ -24,9 +24,10 @@
 // selection: --ids id,id  or  --limit N  (default: every context);
 //            --cases corpus|audience|all  (default corpus: the 62 recorded contexts; audience:
 //            the cases for a brief that says "Not stated"; all: both)
-// prompt:    --prompt 0.4.0|0.5.0|both  (default 0.5.0). 0.4.0 is the frozen package at
-//            tests/booklet-compat/fixtures/manager-0.4.0.yaml; 0.5.0 is the package YAML. With both,
-//            each prompt replays every selected context, and the ledger counts both.
+// prompt:    --prompt 0.4.0|0.5.0|0.6.0|both  (default 0.6.0). 0.4.0 and 0.5.0 are the frozen
+//            packages at tests/booklet-compat/fixtures/manager-<version>.yaml; 0.6.0 is the package
+//            YAML. With both (0.5.0 and 0.6.0), each prompt replays every selected context, and the
+//            ledger counts both.
 // candidate: --model NAME [--param key=value ...]  (default: decide-strong's model and
 //            parameters in the package YAML, today's model)
 //
@@ -47,7 +48,8 @@ const LEDGER = process.env.DECIDE_LEDGER ?? "output/decide-replay-ledger.json";
 const CORPUS = "tests/booklet-compat/fixtures/decide-corpus.json";
 const PACKAGES = {
   "0.4.0": "tests/booklet-compat/fixtures/manager-0.4.0.yaml",
-  "0.5.0":
+  "0.5.0": "tests/booklet-compat/fixtures/manager-0.5.0.yaml",
+  "0.6.0":
     "docs/features/booklet-generation/workflow-package/manager/workflow.yaml",
 };
 const AT_ONCE = 4;
@@ -91,16 +93,16 @@ const selectedContexts = () => {
     throw new Error("Unknown corpus id in --ids");
   return selected;
 };
-/** What a prompt version's decision reads: 0.4.0 the recorded context, 0.5.0 the app's projection of it. */
+/** What a prompt version's decision reads: 0.4.0 the recorded context, later ones the app's projection of it. */
 const contextFor = (version, c) =>
   version === "0.4.0"
     ? c.context
     : JSON.stringify(toManagerView(JSON.parse(c.context)));
 const versions = () => {
-  const prompt = value("--prompt") ?? "0.5.0";
-  if (prompt === "both") return ["0.4.0", "0.5.0"];
+  const prompt = value("--prompt") ?? "0.6.0";
+  if (prompt === "both") return ["0.5.0", "0.6.0"];
   if (!(prompt in PACKAGES))
-    throw new Error("--prompt is 0.4.0, 0.5.0 or both");
+    throw new Error("--prompt is 0.4.0, 0.5.0, 0.6.0 or both");
   return [prompt];
 };
 
@@ -160,10 +162,10 @@ async function round() {
       parseYaml(readFileSync(PACKAGES[v], "utf8")).workflow.graph,
     ]),
   );
-  // The candidate model is decide-strong's in the 0.5.0 package unless --model says otherwise;
+  // The candidate model is decide-strong's in the current package unless --model says otherwise;
   // --param key=value sets a parameter; --param key= drops one today's model has.
   const strong = parseYaml(
-    readFileSync(PACKAGES["0.5.0"], "utf8"),
+    readFileSync(PACKAGES["0.6.0"], "utf8"),
   ).workflow.graph.nodes.find((n) => n.id === "decide-strong").data;
   const params = { ...strong.model.completion_params };
   for (const p of values("--param")) {

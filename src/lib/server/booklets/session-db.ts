@@ -435,7 +435,9 @@ export async function readImmutables<T extends Immutable>(
   session?: ClientSession,
 ): Promise<T[]> {
   if (!ids.length) return [];
-  const entries = (db as Db & { [memo]?: ExchangeState })[memo]?.reads.get(null);
+  const entries = (db as Db & { [memo]?: ExchangeState })[memo]?.reads.get(
+    null,
+  );
   const known: T[] = [];
   const missing: string[] = [];
   for (const id of new Set(ids)) {

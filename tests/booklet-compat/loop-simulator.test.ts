@@ -250,7 +250,7 @@ test("a fail-branch edge takes a failed node's path; without one the Run fails; 
   );
 });
 
-test("package 0.5.0: a stub exchange walks every edge of the loop, and each iteration's length stays inside loop_count", async () => {
+test("package 0.6.0 (the loop of 0.5.0): a stub exchange walks every edge of the loop, and each iteration's length stays inside loop_count", async () => {
   const { readFileSync } = await import("node:fs");
   const { parse } = await import("yaml");
   const graph = parse(

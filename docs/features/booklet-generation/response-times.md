@@ -623,6 +623,15 @@ figures above that is about 2.1 s (one exchange, one iteration, one child call);
 study behind the change estimated about 5 s a picture from staging timings. Neither is
 measured after the change. The table rows above are the figures before it.
 
+**Built afterwards, unpublished (#64 package review K9-K11, 2026-12-20; derived, not measured):**
+a decision may now prepare two to four pictures, so each picture after the first needs no
+Manager decision of its own and starts in the exchange that accepts the one before (saving
+about 1 s a picture with the faster model, 2.1 s with Strong, plus the exchange and loop
+iteration that carried that decision). One result that saves several texts is reviewed in
+one reviewer call of up to four items instead of one call each (one child call, about 0.62 s,
+saved per further item; the reviewer's model time per call is not measured). The page
+references the app adds (K10) add image-input tokens to each page's Generate, not calls.
+
 The table uses the 1 s decision of a faster model. The setting ships as Strong, with a
 measured 2.1 s decision, which adds 1.1 s to each row; the plan's
 [shipped strong model view](responsiveness-plan.md#shipped-strong-model-view) gives

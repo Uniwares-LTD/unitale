@@ -116,10 +116,10 @@ Each is a place where the code, not the document, should change.
   missing the error named rate limits; **text closed 2026-12-20 (K4)**: it now names transfer storage.
   **Memory setting closed 2026-12-20 (K5):** `maxmemory` 256 MB with `noeviction`, container limit 320 MB
   ([sizing](../../deployment.md#redis-memory)).
-- G17. **Open, low (K5 review, 2026-12-20).** Image upload parts stay in Redis until their 2 hour expiry
-  instead of being removed once consumed (only evidence parts are removed). Removing them on consumption
-  would cut the standing set well below the 180 MB ceiling, but it touches replay and retry behaviour
-  (an interrupted call reuses the original key and chunks), so it needs its own checkpoint.
+- G17. **Closed 2026-12-20.** Upload parts are removed from Redis once the transfer is used: the
+  durable store, then the `completed {inputHash, result}` marker, then a best-effort delete (512 keys per
+  command). An identical retry returns the saved result without reading Redis; a different call
+  asks for the parts again, and resending them costs no new budget. The expiry stays the backstop.
 - G19. **Open, low (integrated review, 2026-12-20).** An upload retry that read a staged original older
   than 24 hours can store its object after the sweep removed the row, leaving one object without a row.
   The retry itself fails with "Retry later" and the next one starts a new row.
@@ -137,9 +137,9 @@ Each is a place where the code, not the document, should change.
   the creator sees "cannot be tried again".
 - G16. Low, open (K4 follow-up). After a transfer row expires (30 days) a re-open of the same
   key counts its bytes against the production's transfer budget again, because the budget
-  is cumulative; and a part row can outlive its transfer by up to 30 days (its own
-  `createdAt` is later than the transfer's). Neither affects a read.
-- G18. Low, open (K6). Booklet pictures have no small variant: the Run asset variant mechanism
+  is cumulative. A part row now takes its transfer's `createdAt`, so it no longer outlives
+  its transfer. The re-open charge does not affect a read.
+- G18. Low, closed (stored WebP width variants `w160`/`w480`/`w1080`, made on first request; the strip asks for `w160`). Was: (K6). Booklet pictures have no small variant: the Run asset variant mechanism
   (`src/lib/server/runs/asset-variants.ts`) is not used for booklets, so the waiting panel's
   storyboard strip downloads each finished picture's original for a 40 to 48 px tile. The browser
   keeps each one (the asset route is immutable and cacheable), so it is paid once per picture.
@@ -244,7 +244,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
 - Either remove the two frames or show one frame per picture being made.
 - **Built 2026-12-20.** A storyboard strip shows one tile per picture of the stage: made,
   being made, or still to come. The owner approved its seven texts on 2026-12-20. The
-  tiles load the full picture (G18).
+  tiles load the 160 px copy (G18 closed).
 - Gate: a visible change to an existing screen; the owner chooses.
 
 ### K7 — Evidence for what is built
@@ -264,6 +264,60 @@ affected checks and two read-only reviews, as the #64 session rules require.
   within the same limit of 4. Built: settlement marks the Run due, the worker continues it
   as the creator's Continue, the maintenance cycle picks up a missed one, and the page only
   shows the book carrying on.
+
+The owner asked on 2026-12-20 to plan and build page references, batched reviews and several
+pictures per decision. The frozen [responsiveness plan](responsiveness-plan.md) is not edited;
+these entries are its amendment.
+
+### K9 — Batched text reviews (app and Quality Reviewer)
+
+- Built 2026-12-20, not published. The texts or specifications one result saves are
+  reviewed in one call of up to four items and 224 KiB, one item per version, each item's
+  own revision first and the shared sources after; a picture is reviewed alone. Each
+  passing version is accepted on its own; a failed item stops the queue, and its next
+  review counts the attempt per version. A single item keeps its old review identity. The
+  reviewer prompt judges each item on its own.
+- Database commands: none added when the batch's versions and their sources were just saved
+  or read (the exchange's memo serves them; otherwise one read for what it lacks); the Fake
+  count test allows 56 for two saved texts where two calls would take about eight more. The
+  attempt counts earlier reviews per version.
+- Acceptance: a passing complete review of the exact revisions, per item (D14), in the
+  exchange tests and a packed-item contract test.
+
+### K10 — Page references in the page specification (app)
+
+- Built 2026-12-20, not published. A page's Prepare carries the layout and the reference
+  pictures of the subjects it shows: Manager-cited first, then the page's speakers, then
+  the subjects of the units it shows, at most four, each cited as a source, mode edit,
+  trimmed to 8 MiB. The specifications are read in one command and the originals in one.
+- Database commands: about four more per page picture (one size read in the fills, one
+  originals read at Prepare and at Generate, one reference read for its review); reviews of
+  pictures with references use fewer than before (one read in place of one per reference).
+  References the app cannot fit in 8 MiB are left out and uncited; the Manager's own are
+  never trimmed.
+- Cost: image-input tokens for up to four references per page; no added calls.
+
+### K11 — Several pictures in one decision (app and Manager 0.6.0)
+
+- Built 2026-12-20, not published. A prepare carries one to four pictures, drawn in order:
+  the queue is split before fills, later items get `<callId>.<n>`, and the next Prepare and
+  Generate start in the exchange that accepts the one before. A refusal, a failure, a
+  discard, a failed retention, a pause, a stop or a new Run ends the queue, and the Manager
+  sees as `checkpoint.undrawn` only the pictures whose Generate never ran or was refused (a
+  drawn one is the app's to keep, save, review or recover, so none is paid for twice).
+  `retain_original` is no longer offered; a 0.5.0 Manager's is refused alone.
+- It amends the frozen plan's "each picture is its own decision": a decision may now name up
+  to four pictures, and each is still its own Prepare, Generate, retention, save and review.
+- The queue is checkpoint state bound to the Run (`checkpoint.pictures`: one shared copy of
+  the prepare and each waiting item, at most 16 KiB), not part of `pending`, which the app
+  clears after each success. The Manager's context does not show it.
+- Gate: a paid corpus replay of 0.5.0 against 0.6.0 and a real book (journey 5) with four
+  pages drawn from one decision.
+
+### K12 — Pictures drawn in parallel (not built)
+
+- Not built: needs picture storage in the worker, a Dify probe of parallel branches in a
+  child, provider rate limits and measured image times.
 
 ## Where the reviews looked
 

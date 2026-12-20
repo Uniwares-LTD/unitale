@@ -557,8 +557,11 @@ sent fence (or `first`) and the Run ID, and `result` is the stored reply. Its ac
 write no receipts of their own, except `request_human`, which keeps the
 `production-v2` receipt the question is found by. The exchange keeps the Manager's
 counters in the opaque checkpoint as revision 29's `consume` node does, and adds
-`final` and `review` to `pending` for the review chain. These are existing fields
-with new values, so the JSON example and both diagrams are unchanged.
+`final` and `review` to `pending` for the review chain. A prepare of several pictures
+(K11) keeps the ones not yet drawn as `pictures` (`runId`, `current`, `drawn`, `shared`,
+`queue`) in the same checkpoint, and when the queue ends early it leaves the targets never
+drawn as `undrawn`. These are
+existing fields with new values, so the JSON example and both diagrams are unchanged.
 
 V2 `requestHuman` receipts additionally retain `result.humanRequest`: request ID,
 original Manager Run, immutable target tuples, `{mode:"raw-v1"}` response contract,
@@ -752,9 +755,19 @@ Aggregate image transfers are bounded by the trusted media byte limit. All reads
 recheck account/ownership and deleted-book access, including after storage IO.
 No TTL deletes accepted originals. A record that stays `staging` for 24 hours (the
 process stopped between the object put and the `ready` update) is removed with its object
-by the worker's sweep; a retry that finds its row gone starts again. Booklet originals have
-no stored variants (a derivative is its own asset); a booklet asset is never deleted
-singly, only by the reset.
+by the worker's sweep; a retry that finds its row gone starts again. A booklet original
+carries optional `variants` (issue 64, G18): WebP width copies `w160`, `w480` and `w1080`
+(fit inside, never enlarged), made on the first `?w=` request of the asset route, never
+while an original is retained or a conversation is read. Each is an object reference with
+its facts (no bytes in Mongo), under a key derived from the asset, size and digest; `null`
+for a size records that it would not be smaller, so the original is served and nothing is
+retried. A build or store write that failed is recorded as `{failedAt}` and tried again after five
+minutes; meanwhile the original answers with `Cache-Control: private, no-store`, so a stand-in
+is never cached as final. Legacy Mongo-chunk assets, no object store, a store with another id,
+and a damaged copy (rebuilt; its replaced object is removed) also serve the original. A derivative is still its own
+asset; a booklet asset is never deleted singly, only by the reset, which also removes the
+variant objects. Both diagrams show the field; the JSON example is unaffected (it is optional and absent
+until a picture is shown in a small size).
 
 `bookletReuseAcceptances` records the authenticated acceptance of exact source
 revisions in a new production. Shared originals acquire the new revision attachment;
@@ -785,7 +798,10 @@ also shows these internal collections:
 - `bookletMcpTransfers`: deterministic owner/production/key identity, immutable
   kind/bytes/hash, creation Date and a transaction fence. Evidence transfers bind
   `evidenceInputHash` before use and retain `completedEvidence {inputHash, result}`
-  for response-loss retries.
+  for response-loss retries. Any transfer may carry `completed {inputHash, result}` (first use,
+  first wins; the result has no undefined keys and is at most 16 KiB, else no marker is written):
+  an identical retry (same Run and request) returns the result and its parts are removed from
+  storage, except inside an exchange transaction, where removal waits for the retry or expiry.
 - `bookletMcpTransferParts`: deterministic transfer/index identity, SHA-256
   and `createdAt`. The row expires 30 days after it, with its transfer, by TTL index. The
   part bytes (at most 8 KiB each) are stored in Redis under a key derived
