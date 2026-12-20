@@ -6894,6 +6894,72 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               "begin_work",
               generationRequest,
             );
+            // #251: the first picture locks the story stage, so story work saved but
+            // not accepted refuses the picture by name until record_acceptance accepts it.
+            // Here the manuscript's newest revision was saved but never accepted (the
+            // acceptance subtest above removed its acceptance).
+            const beforeLock = (await db
+              .collection("bookletProductions")
+              .findOne({ _id: production._id as never }))!;
+            assert.equal(beforeLock.stageLocks.story, null);
+            const saved = beforeLock.subjects[0].artifacts.find(
+              (artifact: { id: string }) => artifact.id === "story-v2",
+            )!;
+            assert.ok(saved.currentRevisionId);
+            assert.notEqual(saved.acceptedRevisionId, saved.currentRevisionId);
+            const unacceptedStory = await invoke("begin_work", {
+              action: "dispatch",
+              callId: generation.callId,
+              requestHash: generationRequest.requestHash,
+              fence: (await successful("context", {})).fence,
+            });
+            assert.equal(unacceptedStory.isError, true);
+            assert.match(
+              unacceptedStory.content[0].text,
+              /Reason: Review and accept story-v2 first: the story stage locks when the first picture starts\.$/,
+            );
+            assert.equal(
+              (await db
+                .collection("bookletProductions")
+                .findOne({ _id: production._id as never }))!.stageLocks.story,
+              null,
+            );
+            const savedRow = (await db
+              .collection<
+                import("../../src/lib/server/booklets/documents-v2").RevisionV2
+              >("bookletRevisions")
+              .findOne({ _id: saved.currentRevisionId }))!;
+            // That revision cites the group-review fixture's concept, which was stored
+            // without being made current; accepting the manuscript makes the book depend
+            // on it, so it is recorded as accepted here (fixture state only).
+            assert.deepEqual(
+              savedRow.sources.map((source) => source.revisionId),
+              ["group-concept-revision"],
+            );
+            await db.collection("bookletProductions").updateOne(
+              { _id: production._id as never },
+              {
+                $set: {
+                  "subjects.$[s].artifacts.$[a].currentRevisionId":
+                    "group-concept-revision",
+                  "subjects.$[s].artifacts.$[a].acceptedRevisionId":
+                    "group-concept-revision",
+                },
+              },
+              {
+                arrayFilters: [
+                  { "s.artifacts.id": "group-concept" },
+                  { "a.id": "group-concept" },
+                ],
+              },
+            );
+            await successful("record_acceptance", {
+              revisionId: savedRow._id,
+              contentHash: savedRow.contentHash,
+              targetIds: [savedRow.artifactId],
+              assetIds: savedRow.assets.map((asset) => asset.assetId),
+              fence: (await successful("context", {})).fence,
+            });
             const newerAssessmentIds = Array.from(
               { length: 9 },
               (_, i) => "newer-preflight-preview-" + i,
@@ -8592,13 +8658,15 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               fence: before.fence,
             });
             assert.ok(indexed.fence > before.fence);
-            const manuscript = (await db
-              .collection("bookletRevisions")
-              .findOne({
+            // The newest call-v2 manuscript: the first picture required it accepted (#251).
+            const manuscript = (await db.collection("bookletRevisions").findOne(
+              {
                 productionId: production._id,
                 artifactId: "story-v2",
                 "provenance.operationId": "call-v2",
-              }))!;
+              },
+              { sort: { createdAt: -1 } },
+            ))!;
             const selected = await successful("read_document", {
               kind: "revision",
               id: manuscript._id,
@@ -9831,6 +9899,42 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
                 .findOne({ _id: production._id as never }))!.version,
               facts.version,
             );
+            // #251: completion names an unaccepted dependency, so the Manager knows
+            // what to accept. The first picture now refuses this state (tested where the
+            // picture starts); the acceptance is cleared and restored here directly.
+            const dependency = layout.sources.find(
+              (row) => row.artifactId !== layout.artifactId,
+            )!;
+            const setDependencyAcceptance = (value: string | null) =>
+              db.collection("bookletProductions").updateOne(
+                { _id: production._id as never },
+                {
+                  $set: {
+                    "subjects.$[s].artifacts.$[a].acceptedRevisionId": value,
+                  },
+                },
+                {
+                  arrayFilters: [
+                    { "s.artifacts.id": dependency.artifactId },
+                    { "a.id": dependency.artifactId },
+                  ],
+                },
+              );
+            await setDependencyAcceptance(null);
+            facts = await successful("context", {});
+            const unaccepted = await invoke("complete", {
+              manifestRevisionId: final.revisionId,
+              fence: facts.fence,
+            });
+            assert.equal(unaccepted.isError, true);
+            assert.match(
+              unaccepted.content[0].text,
+              new RegExp(
+                `Reason: Review and accept ${dependency.artifactId} first: ${layout.artifactId} was made from it and it is not accepted yet\\. Then complete again\\.$`,
+              ),
+            );
+            await setDependencyAcceptance(dependency.revisionId);
+            facts = await successful("context", {});
             const planned = guard();
             const intent = await successful(
               "checkpoint",

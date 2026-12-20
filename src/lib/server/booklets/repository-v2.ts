@@ -57,7 +57,10 @@ import {
   bookletUsageFromCountersV2,
   countDispatchV2,
 } from "./usage-v2";
-import { requireCorrectionFindingV2 } from "./guards";
+import {
+  requireCorrectionFindingV2,
+  requireStoryAcceptedBeforeLock,
+} from "./guards";
 import { readAiModes } from "./ai-modes";
 import {
   appPrepareEvidenceId,
@@ -1916,6 +1919,14 @@ export function bookletRepositoryV2(
                 const [first] = await olderWork(p, inStage, session);
                 if (first)
                   throw bookletConflict(reviseFirst(first[0], first[1]));
+                // Work made from an older version is revised first (above), and the
+                // revision is then accepted here before the story stage locks (#251).
+                if (locking.includes("story"))
+                  requireStoryAcceptedBeforeLock(
+                    p.subjects.flatMap((s) =>
+                      s.artifacts.filter((a) => revisionCategoryOf(s, a).story),
+                    ),
+                  );
               }
               for (const stage of stages)
                 p.stageLocks[stage] ??= {
@@ -2627,6 +2638,8 @@ export function bookletRepositoryV2(
             const source = pending.pop()!;
             const entry = entries.get(source.artifactId);
             if (entry?.artifact.acceptedRevisionId !== source.revisionId)
+              // Name the artifact and why, so the Manager can act on it (#251:
+              // an unnamed refusal led it to re-save the manifest and pause).
               throw bookletConflict(
                 !entry
                   ? `Revise ${source.citedBy} first: it cites ${source.artifactId}, which this book does not have.`
