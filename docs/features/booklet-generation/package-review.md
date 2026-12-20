@@ -14,7 +14,7 @@ differs from the code, this document is the record.
 
 - **Released and live on staging** (release of 2026-12-20, commit `6bdc551d`): K1 (pause messages), K2 and K3 (app side: general-rule fills, answers kept as data), K4 (storage cleanup; `booklets:0009-transfer-expiry` applied by hand the same day), K5 (no bytes in MongoDB outside local work, Redis limits), K6 (waiting-panel strip), K8 (continue with the page closed), and the preparation inside the exchange. Conflicts C1 to C3, C9, C10 and gaps G1, G2, G4, G6, G12 to G15 are closed.
 - **Built on the task branch, waiting for a release or a publication:** G17 (upload parts removed once used), G18 (three picture sizes), K9 (batched text reviews), K10 (page references), K11 (up to four pictures per decision, Manager 0.6.0, not published to Dify) and migration `booklets:0010-reset` (discard of the old staging booklets, G3).
-- **Open:** C4 to C8 and G7 to G9 until the Manager prompt is published and the paid replay rerun; G5, G10, G11, G16, G19, G20; K7 (evidence from real journeys); K12 (not built).
+- **Open:** C4 to C8 and G7 to G9 until the Manager prompt is published and the paid replay rerun; G5, G10, G11, G16, G19 to G24; K7 (evidence from real journeys); K12 (not built).
 
 ## Decisions and documents changed to match the code
 
@@ -147,6 +147,19 @@ unless given.
 - G20. **Open, low (integrated review, 2026-12-20).** Starting a revision or a continue edits the checkpoint
   without raising its version, relying on the earlier Run having ended first. Rate limits and upload
   parts share one Redis instance, so full upload memory also refuses rate-limited requests.
+- G21. **Open, medium (QA flow review, 2026-12-20).** A change typed at a question shows its price only
+  when the question shows an artifact, no option is selected and the stage is open. Typed with an option
+  selected, inside a batched set of questions, after the question expired, or where the order has no
+  allowance for the category, the text is sent as a plain answer with no quote, and the server's reply
+  action does not require one. Whether such an answer should be priced is the owner's decision.
+- G22. **Open, low (QA flow review, 2026-12-20).** The library shows "Paused" for a book the server is
+  about to continue by itself, because the library status ignores the pending auto-continue that the
+  book page honours.
+- G23. **Open, low (QA flow review, 2026-12-20).** A change on a finished book that stops shows no pause
+  and no Continue on the book page; only Book details offers Continue.
+- G24. **Open, low, plausible (QA flow review, 2026-12-20).** Every read, each picture included, counts
+  against the account's 120 reads a minute, so opening a long book, its reader and the library in quick
+  succession could reach "Too many requests".
 
 ## Closing plan
 
@@ -238,7 +251,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
 
 ### K5 — No bytes in MongoDB outside local work (app and deployment)
 
-**Status 2026-12-20:** released (`6bdc551d`). Production still needs a bucket before its first release.
+**Status 2026-12-20:** released (`6bdc551d`). Production's bucket is recorded in its profile (2026-12-20); its credentials are not on a host yet.
 
 - Closes C10, G1, and the memory setting of G12.
 - The app refuses to start with the Mongo store when `APP_ENV` is not local; the
@@ -248,7 +261,7 @@ affected checks and two read-only reviews, as the #64 session rules require.
 - **Built 2026-12-20, released with `6bdc551d`** (the owner approved the deployment-file edits that day): the refusal
   is in `parseAssetConfig`; Redis is `maxmemory` 256 MB, `noeviction`, limit 320 MB. Before a release the
   operator checks the host's memory and that staging's `runtime.env` holds the two `ASSET_S3_*` credentials;
-  production needs a bucket first ([object storage](../../deployment.md#object-storage-for-bytes-staging-and-production)).
+  production's bucket is in its profile and its credentials wait for the host set-up ([object storage](../../deployment.md#object-storage-for-bytes-staging-and-production)).
 
 ### K6 — The waiting panel (app, UI)
 
@@ -328,8 +341,8 @@ these entries are its amendment.
   the queue is split before fills, later items get `<callId>.<n>`, and the next Prepare and
   Generate start in the exchange that accepts the one before. A refused queued picture is
   refused alone; the one before it stays accepted. A refusal, a failure, a discard, a
-  failed retention, a pause or a new Run ends the queue (a stop holds it for the next
-  Run), and the Manager
+  failed retention, a pause or a new Run ends the queue (a stop leaves it untouched and
+  the next Run ends it; a result that Run takes up starts no further picture), and the Manager
   sees as `checkpoint.undrawn` only the pictures whose Generate never ran or was refused (a
   drawn one is the app's to keep, save, review or recover, so none is paid for twice).
   `retain_original` is no longer offered; a 0.5.0 Manager's is refused alone.

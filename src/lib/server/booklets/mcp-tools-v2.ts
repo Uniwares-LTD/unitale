@@ -1179,6 +1179,15 @@ export function createBookletMcpToolsV2(
                   : !canReason && workAttempts.managerTurns >= managerTurnLimit
                     ? "manager_turn_bound_reached"
                     : "production_usage_bound_reached",
+            // Text work may go on while pictures cannot: the pause for a picture then
+            // names why, so the page does not offer a Continue that meets the same gate.
+            ...(canDispatchImage
+              ? {}
+              : {
+                  imageReason: blocked("image")
+                    ? "ai_modes_unavailable"
+                    : "production_usage_bound_reached",
+                }),
             workAttempts,
             costs,
             execution,

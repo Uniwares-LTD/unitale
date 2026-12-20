@@ -2,7 +2,7 @@
 
 ## Current staging release
 
-Staging runs the release of 2026-12-20, commit `6bdc551d` (`main`, promoted through a pull request into `_staging`). It carries the #64 booklet checkpoints K1 to K8 of the [package review](features/booklet-generation/package-review.md#state-as-of-2026-12-20): pause messages, storage cleanup, the object-store requirement outside local work, the waiting-panel strip and continuing with the page closed. Its booklet migrations are applied: `booklets:0008-reset` on 2026-12-17 and `booklets:0009-transfer-expiry` by hand on 2026-12-20. Built on the task branch and not released: picture sizes, removal of upload parts after use, K9 to K11 with Manager package 0.6.0, and `booklets:0010-reset`. Staging's migration controller cannot apply migrations yet, so they are applied by hand; Infrastructure owns that procedure and its open prerequisites: [interim data operations](https://github.com/Uniwares-LTD/infrastructure/blob/main/docs/operations.md#unitale-staging-state-interim-data-operations-and-open-prerequisites). Production needs its own object-store bucket, its three public `ASSET_S3_*` settings and two credentials before its first release ([object storage](#object-storage-for-bytes-staging-and-production)).
+Staging runs the release of 2026-12-20, commit `6bdc551d` (`main`, promoted through a pull request into `_staging`). It carries the #64 booklet checkpoints K1 to K8 of the [package review](features/booklet-generation/package-review.md#state-as-of-2026-12-20): pause messages, storage cleanup, the object-store requirement outside local work, the waiting-panel strip and continuing with the page closed. Its booklet migrations are applied: `booklets:0008-reset` on 2026-12-17 and `booklets:0009-transfer-expiry` by hand on 2026-12-20. Built on the task branch and not released: picture sizes, removal of upload parts after use, K9 to K11 with Manager package 0.6.0, and `booklets:0010-reset`. Staging's migration controller cannot apply migrations yet, so they are applied by hand; Infrastructure owns that procedure and its open prerequisites: [interim data operations](https://github.com/Uniwares-LTD/infrastructure/blob/main/docs/operations.md#unitale-staging-state-interim-data-operations-and-open-prerequisites). Production's bucket and public `ASSET_S3_*` settings are recorded in its profile (2026-12-20); its host still needs the two credentials before its first release ([object storage](#object-storage-for-bytes-staging-and-production)).
 
 Staging follows promotions of `main`.
 Each promotion's Release workflow run records preflight, build/publication,
@@ -325,13 +325,13 @@ local work and tests only and is refused elsewhere). What an operator sets:
 | Setting                                                   | Where                                                                          | Notes                                                                                            |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
 | `ASSET_STORE`                                             | `deploy/environments/<env>.json` (`s3` for staging, production)                | The tooling refuses anything else for a live environment                                         |
-| `ASSET_S3_ENDPOINT`, `ASSET_S3_REGION`, `ASSET_S3_BUCKET` | the same profile; **required**, empty (`null`) in the production profile today | Environment loading fails with `Missing public configuration: runtime.ASSET_S3_BUCKET` and so on |
-| `ASSET_S3_PREFIX`, `ASSET_S3_FORCE_PATH_STYLE`            | the same profile; optional (app defaults `run-assets`, `true`)                 | Staging sets both                                                                                |
+| `ASSET_S3_ENDPOINT`, `ASSET_S3_REGION`, `ASSET_S3_BUCKET` | the same profile; **required**, set for staging and production (separate buckets)   | Environment loading fails with `Missing public configuration: runtime.ASSET_S3_BUCKET` and so on |
+| `ASSET_S3_PREFIX`, `ASSET_S3_FORCE_PATH_STYLE`            | the same profile; optional (app defaults `run-assets`, `true`)                 | Staging and production set both                                                                  |
 | `ASSET_S3_ACCESS_KEY_ID`, `ASSET_S3_SECRET_ACCESS_KEY`    | private host file `runtime.env` only, never tracked                            | Validation fails with `Missing private asset storage setting <name>` when absent                 |
 
-Production prerequisite: a private bucket (and a credential scoped to its prefix) must
-exist and its endpoint, region and bucket be recorded in `production.json` before any
-production provisioning or release; nothing in the repository supplies or guesses them.
+Production: the private bucket's endpoint, region, bucket and prefix are recorded in
+`production.json` (2026-12-20, values from the owner); the credential scoped to that bucket
+is kept by the owner and is not on any host yet, as production is not set up.
 For a new host, initial preparation (`prepare-host.py`) takes an `assetStorage` object
 (`accessKeyId`, `secretAccessKey`) in the protected host input, which the setup helper
 fills from `<project>/<environment>/<environment>-asset-s3-access-key-id.txt` and

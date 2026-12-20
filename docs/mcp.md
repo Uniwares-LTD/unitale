@@ -524,7 +524,10 @@ inside an exchange the app computes a picture's Prepare itself (see Pictures bel
 Image-request review must match an exact retained preparation, including target, source
 tuples and ordered original identities; image generation uses that same retained
 preparation guard. Context separates text (`canDispatch`) and image (`canDispatchImage`)
-call eligibility. All six assessment modes, original retention/publication,
+call eligibility; while pictures cannot be drawn, `usage.imageReason` names why
+(`ai_modes_unavailable` or `production_usage_bound_reached`) and a picture's `usage_gate`
+pause carries it, so the page shows the book-limit message instead of offering a Continue
+that meets the same limit. All six assessment modes, original retention/publication,
 corrective generation and revalidation are locally verified. Whole-book inputs bind
 the selected immutable manifest and actual page-image sources/originals. Registered
 Generate work summaries expose exact preflight facts outside the recent assessment
@@ -984,7 +987,8 @@ imported.
   or discarded picture, a failed retention, a pause, a new decision, the time budget, the
   last level of continuing inside one call, or a new Run ends the queue. A stop (a
   cancellation, an account stop or a change) takes no step and leaves the queue to the
-  next Run, which ends it. The context then lists as `checkpoint.undrawn` only the pictures
+  next Run, which ends it: a result of the earlier Run that it takes up is accepted, and
+  no further queued picture starts. The context then lists as `checkpoint.undrawn` only the pictures
   whose Generate never ran or was refused; a drawn one (its Generate registered) is the
   app's to keep, save, review or recover, like any picture. Undrawn targets not sent again
   stay listed; a prepare removes only the ones it draws, once its step passes the guard (a
@@ -994,7 +998,10 @@ imported.
   two chain starts so far, the exchange should still answer within 7 s of its start. A
   picture's Generate always starts, because its Prepare is already consumed. Otherwise it replies `decide`
   with a `skipped` outcome naming the targets, and the saved versions wait for the
-  Manager's next turn. The MCP timeout answers Dify but does not stop the app's work, so
+  Manager's next turn. A rerun of an exchange after a refused action measures its legs
+  afresh. While a picture queue is open, a "continue" (a picture whose original is not
+  stored yet) past the budget is not followed in the same call; outside a queue it is
+  followed once, as before K11. The MCP timeout answers Dify but does not stop the app's work, so
   stage 2a's five-page chain (about 4.6 s a page in Fake) ran 30 s after a 10 s timeout.
 - **Result wait:** for `childResult`, the exchange polls the work row every 200 ms,
   starts the provider readback at 300 ms and again at 3.5 s, and stops at 7 s. It then

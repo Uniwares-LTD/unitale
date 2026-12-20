@@ -35,3 +35,30 @@ test("the chain's time budget is judged across the levels of one call (K11 revie
   fresh.leg();
   assert.equal(fresh.over(), false);
 });
+
+test("a rerun of a level measures its legs from where the level began (K11 review)", () => {
+  let clock = 0;
+  const now = () => clock;
+  const legs: ChainLegs = { longest: 0, lastStart: null, stop: false };
+  // The exchange keeps a copy of the legs at level entry and restores it before each attempt.
+  const atEntry = { ...legs };
+  const attempt = (start: number) => {
+    Object.assign(legs, atEntry);
+    const level = chainClock(0, legs, now);
+    clock = start;
+    level.leg();
+    clock = start + 3000;
+    level.leg();
+  };
+  attempt(0);
+  assert.equal(legs.longest, 3000);
+  // An aborted attempt that ran 6 s later is rerun: without the restore its last start
+  // would count a 6 s leg that never ran.
+  attempt(9000);
+  assert.equal(legs.longest, 3000);
+  const unrestored: ChainLegs = { ...legs, lastStart: 3000, longest: 3000 };
+  const rerun = chainClock(0, unrestored, now);
+  clock = 12000;
+  rerun.leg();
+  assert.equal(unrestored.longest, 9000);
+});

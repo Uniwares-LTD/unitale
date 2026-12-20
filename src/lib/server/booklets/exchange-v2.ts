@@ -458,7 +458,15 @@ export function creatorView(bookletResult: string, done = true): string {
   const message = typeof value.message === "string" ? value.message.trim() : "";
   if (outcome === "partial" && wordedCodes.includes(String(code)) && message)
     // Only a reason a workflow node wrote for the creator is shown; other details stay private.
-    text = "Booklet paused: " + message.slice(0, 600);
+    // The usage reason a guard pause names is for the page's own message, not the creator.
+    text =
+      "Booklet paused: " +
+      usageReasons
+        .reduce(
+          (shown, reason) => shown.replace(" (" + reason + ")", ""),
+          message,
+        )
+        .slice(0, 600);
   else if (
     outcome === "partial" &&
     typeof code === "string" &&
@@ -879,6 +887,9 @@ export function bookletExchangeToolV2(deps: {
     // The escaped size of that context's `contents`, so the transaction can add what the
     // decision's own saves change before it asks (#64 F3).
     let askContents = 0;
+    // A rerun of this level (after a refusal or a moved production) measures its legs
+    // from where the level began, not from the aborted attempt's last start.
+    const legsAtEntry = { ...legs };
     for (let attempt = 0; ; attempt++) {
       // A retry after another write measures the question again, from the new state.
       if (attempt > 0) askBytes = null;
@@ -966,6 +977,7 @@ export function bookletExchangeToolV2(deps: {
         for (;;) {
           try {
             const later: (() => Promise<void>)[] = [];
+            Object.assign(legs, legsAtEntry);
             const transactionStarted = performance.now();
             const { stored, production } = await transaction(
               request,
@@ -2626,6 +2638,12 @@ export function bookletExchangeToolV2(deps: {
        */
       async function nextPicture() {
         if (refusal || reply.next !== decides) return;
+        // A queue belongs to the Run whose decision sent it: a result taken up by a later
+        // Run (after a stop, a limit or a creator's change) starts no further picture.
+        if ((state.pictures as Obj).runId !== authorized._id) {
+          state = endPictures(state);
+          return;
+        }
         // Each queued picture runs under its own index, the same on a rerun: when the
         // app refuses its registration or dispatch, only that picture is refused, and the
         // result and acceptance of the one before it stand (K11 review F1).
@@ -2797,9 +2815,10 @@ export function bookletExchangeToolV2(deps: {
       // a refusal, the last level of continuing or the time budget ends it, and the
       // context shows the pictures left undrawn. A "continue" past the budget is not
       // followed in this call (K11 review F2): the next exchange stores the original.
+      // A picture outside a queue keeps its one continue, as before K11.
       legs.stop =
         reply.next === "continue" &&
-        (sizing.lastLevel === true || overBudget());
+        (sizing.lastLevel === true || (isObj(state.pictures) && overBudget()));
       if (
         isObj(state.pictures) &&
         (refusal !== null ||

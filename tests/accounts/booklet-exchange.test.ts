@@ -4848,15 +4848,27 @@ test("booklet exchange", async (t) => {
             .toArray()
         ).map((row) => row._id);
         const before = await production();
-        const names = ["q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9"];
+        const names = [
+          "q1",
+          "q2",
+          "q3",
+          "q4",
+          "q5",
+          "q6",
+          "q7",
+          "q8",
+          "q9",
+          "q10",
+          "q11",
+        ];
         const budget = exchangeBudget.ms;
         let executions = 0;
         await db.collection("bookletProductions").updateOne(
           { _id: "production" as never },
           {
             $inc: {
-              "creativeConfigSnapshot.styleSamples": 9,
-              "creativeConfigSnapshot.execution.maxImageCalls": 10,
+              "creativeConfigSnapshot.styleSamples": 11,
+              "creativeConfigSnapshot.execution.maxImageCalls": 12,
               "creativeConfigSnapshot.execution.maxTextCalls": 10,
             },
           },
@@ -5433,6 +5445,100 @@ test("booklet exchange", async (t) => {
             "q1-sample",
           ]);
           assert.equal(await generates("q7"), 1);
+          // 11. A result a LATER Run takes up: the review of the picture before is accepted,
+          // but the queue belongs to the Run that sent it, so the next picture is neither
+          // filled, registered nor dispatched, and it is listed undrawn.
+          const later = await prepare("queue-later", ["q10", "q11"]);
+          assert.equal(later.refusal, null, brief(later));
+          const laterReview = await drawn(later, served);
+          assert.ok(
+            (await checkpoint()).pictures,
+            "the queue still waits for the review",
+          );
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { "checkpoint.pictures.runId": "an-earlier-run" } },
+            );
+          const generatesBefore = await works.countDocuments({
+            productionId: "production",
+            service: "image-executor",
+            operation: "generate",
+          });
+          const taken = await passed(laterReview);
+          assert.ok(
+            taken.outcomes.some(
+              (o: any) => o.action === "chain:record_acceptance",
+            ),
+            brief(taken),
+          );
+          assert.notEqual(taken.next, "child:image-executor", brief(taken));
+          assert.equal(
+            await works.countDocuments({ callId: /^queue-later\.2/ }),
+            0,
+          );
+          assert.equal(await generates("q11"), 0);
+          assert.equal(
+            await works.countDocuments({
+              productionId: "production",
+              service: "image-executor",
+              operation: "generate",
+            }),
+            generatesBefore,
+          );
+          const laterEnded = await checkpoint();
+          assert.equal(laterEnded.pictures, undefined);
+          assert.ok(
+            (laterEnded.undrawn ?? []).includes("q11-sample"),
+            JSON.stringify(laterEnded.undrawn),
+          );
+          // 12. Paid image calls at the book's bound while text work is still allowed: a
+          // picture pauses on its own gate and names the usage bound, which the book page
+          // turns into the limit message (no Continue that meets the same gate).
+          const paidImages = await works.countDocuments({
+            productionId: "production",
+            category: "paidImage",
+          });
+          const allowed = JSON.parse(
+            (await exchange({ fence: await fenceNow() })).context ?? "{}",
+          );
+          assert.equal(allowed.usage?.canDispatchImage, true);
+          assert.equal(allowed.usage?.imageReason, undefined);
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                "creativeConfigSnapshot.execution.maxImageCalls": paidImages,
+              },
+            },
+          );
+          const walled = await prepare("queue-walled", ["q9"]);
+          assert.equal(walled.next, "pause", brief(walled));
+          assert.equal(walled.code, "usage_gate", brief(walled));
+          const walledOutcome = JSON.parse(walled.result);
+          assert.equal(walledOutcome.code, "usage_gate");
+          assert.match(
+            String(walledOutcome.reason),
+            /\(production_usage_bound_reached\)/,
+          );
+          assert.equal(
+            usageReasonFromOutcome(walledOutcome),
+            "production_usage_bound_reached",
+          );
+          assert.equal(
+            pauseMessageFor({
+              code: walledOutcome.code,
+              usageReason: usageReasonFromOutcome(walledOutcome),
+            }),
+            "book-limit",
+          );
+          assert.equal(await generates("q9"), 0);
+          // The creator's text carries no raw usage token (K1).
+          assert.ok(
+            !/_bound_reached|ai_modes/.test(JSON.parse(walled.view).text),
+            walled.view,
+          );
         } finally {
           exchangeBudget.ms = budget;
           globalThis.fetch = previousFetch;
