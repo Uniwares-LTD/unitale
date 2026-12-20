@@ -19,8 +19,8 @@ Status for #64:
   Run: D19's two step limits, kept at 5 and 3 minutes and changeable in Administration,
   and Dify's own Run limits.
 - **Built so far** (state of 2026-12-20: checkpoints 0-7, P1a to P5 and K1 to K8 are released
-  to staging, release `6bdc551d`; K9 to K11, picture sizes and removal of upload parts are
-  built on the task branch, not released; measurement of the released app continues with the
+  to staging, release `6bdc551d`; K9 to K11 (app side), picture sizes and removal of upload parts are
+  released to staging with `0631edf9` but not yet verified on real books; measurement of the released app continues with the
   real journeys, see the [package review](package-review.md#state-as-of-2026-12-20) and the
   frozen [plan's status](responsiveness-plan.md#status-and-resume)):
   - **Measurement:** per-call timing records, the transport probe, the

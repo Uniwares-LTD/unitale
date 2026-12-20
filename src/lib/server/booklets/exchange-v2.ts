@@ -48,6 +48,7 @@ import {
   guardMain as guardMainR29,
   guardRefused,
   guardServices,
+  plainlyAnswered,
   withGuardOptions,
   type GuardStep,
 } from "./guard-v2";
@@ -3850,12 +3851,19 @@ export type AnsweredRecord = {
   prompt: string;
   choices: string[];
   text: string;
+  /** The question part's own ID, when it has one (journey 5: which checkpoint was answered). */
+  id?: string;
+  /** The answered turn's hash (`turnHashOf`), for a plain answer only; the guard's, hidden
+   * from the Manager's view. */
+  turnHash?: string;
+  /** The shown work's hash (`shownHashOf`), kept beside `turnHash`; also hidden. */
+  shownHash?: string;
 };
 /**
  * Appends a question's answers to the checkpoint's list, one record per question: its prompt
- * (or an approval's subject) cut to 160 characters, the chosen IDs, and the typed text cut to
- * 200. The app only records what the creator answered; what it means is the Manager's to read.
- * An answer already recorded for this request is not recorded again.
+ * (or an approval's subject) cut to 160 characters, the chosen IDs, the typed text cut to
+ * 200, and the question's ID. The app only records what the creator answered; what it means
+ * is the Manager's to read. An answer already recorded for this request is not recorded again.
  */
 export function recordAnswers(
   earlier: unknown,
@@ -3871,6 +3879,11 @@ export function recordAnswers(
   if (!isObj(reply)) return list;
   const cut = (v: unknown, n: number) =>
     typeof v === "string" ? v.slice(0, n) : "";
+  // Only a plain answer that started no change marks its turn as answered as shown.
+  const repeatable =
+    typeof interaction.turnHash === "string" &&
+    interaction.change === undefined &&
+    plainlyAnswered(reply);
   const shown = (part: unknown) =>
     isObj(part) ? cut(part.prompt ?? part.subject, 160) : "";
   const entry = (part: unknown, r: unknown): AnsweredRecord | null => {
@@ -3883,7 +3896,23 @@ export function recordAnswers(
           : Array.isArray(r.choices)
             ? r.choices.map((c) => cut(c, 64)).slice(0, 12)
             : [];
-    return { requestId, prompt: shown(part), choices, text: cut(r.text, 200) };
+    const id =
+      isObj(part) && typeof part.id === "string" ? cut(part.id, 64) : "";
+    return {
+      requestId,
+      prompt: shown(part),
+      choices,
+      text: cut(r.text, 200),
+      ...(id ? { id } : {}),
+      ...(repeatable
+        ? {
+            turnHash: interaction.turnHash as string,
+            ...(typeof interaction.shownHash === "string"
+              ? { shownHash: interaction.shownHash }
+              : {}),
+          }
+        : {}),
+    };
   };
   const questions = Array.isArray(interaction.questions)
     ? interaction.questions.filter(isObj)

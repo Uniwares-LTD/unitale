@@ -149,7 +149,7 @@ and the adapter; the table does not require unrelated suites for every task.
   `mcp-transfers.ts` owns bounded staging. `npm run test:booklet-mcp` verifies the
   real MCP handler with disposable persistence. [MCP guidance](mcp.md#unitale-booklet-catalog-t17)
   owns its permissions, transfer protocol and trusted reviewer binding.
-  Storage cleanup (#64, K4) is `storage-cleanup.ts` (the sweep of booklet originals left `staging`, transfer expiry) and the booklet reset is `reset.ts`, run by migrations `booklets:0008-reset` (applied on staging 2026-12-17) and `booklets:0010-reset` (built, not released) in `src/project/booklets/server.ts`; [deployment](deployment.md#database-migrations-on-existing-staging) states their preconditions.
+  Storage cleanup (#64, K4) is `storage-cleanup.ts` (the sweep of booklet originals left `staging`, transfer expiry) and the booklet reset is `reset.ts`, run by migrations `booklets:0008-reset` (applied on staging 2026-12-17) and `booklets:0010-reset` (applied by hand on staging 2026-12-20) in `src/project/booklets/server.ts`; [deployment](deployment.md#database-migrations-on-existing-staging) states their preconditions.
   Booklet lifecycle, prepaid Run admission, guards and original-media services are in `src/lib/server/booklets`; the domain adapter is `src/project/booklets/domain.ts`.
   The existing admission service selects the stored v1/v2 production and matching
   domain version; both adapters reject generic Run-start admission. V2 financial
