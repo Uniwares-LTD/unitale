@@ -885,6 +885,19 @@ test("booklet application facade", async (t) => {
         // The read-only view also refuses writes outside plain collection calls.
         const guarded = readOnlyDb(db);
         const refused = /Read-only booklet view refused/;
+        // Driver getters still work through the guard, and the client view is stable.
+        assert.equal(
+          guarded.collection("auditEvents").collectionName,
+          "auditEvents",
+        );
+        assert.equal(guarded.databaseName, db.databaseName);
+        assert.equal(guarded.client, guarded.client);
+        assert.throws(
+          () => guarded.createIndex("auditEvents", { x: 1 }),
+          refused,
+        );
+        assert.throws(() => guarded.runCursorCommand({ ping: 1 }), refused);
+        assert.throws(() => guarded.setProfilingLevel("all"), refused);
         await assert.rejects(
           async () =>
             guarded.collection("auditEvents").aggregate([{ $merge: "x" }]),

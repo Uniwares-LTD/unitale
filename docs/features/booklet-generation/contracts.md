@@ -104,8 +104,11 @@ consent for a new conversation. A saved order resumes with its accepted terms.
 production ID, including older production IDs of a live book). Opening one at
 `/admin/booklets/books/[productionId]` is read-only (#228): it first runs the owner's
 conversation reader on a database view that refuses writes on collections, `collections()`,
-`db.aggregate` (`$out`/`$merge`), bulk builders, `db.admin()`, database commands and `db.client.db()`
-(plus `client`/`db`/`s` on guarded collections, allowing only `db.client.startSession()` for snapshot reads), and skips the wallet
+`db.aggregate` (`$out`/`$merge`), bulk builders, `db.admin()`, `command`, `runCursorCommand`,
+`createIndex`, `setProfilingLevel`, `removeUser`, collection and database management calls and
+`db.client.db()` (plus `client`/`db`/`s` on guarded collections and `s` on the database, allowing
+only `db.client.startSession()` for snapshot reads; the guard catches mistakes in app
+code and is not a sandbox, because a started session still carries the raw client), and skips the wallet
 transaction, using an intentional read-only scope (`authTime:
 Number.MAX_SAFE_INTEGER`) after `requireAdmin` verifies the admin session. It then writes
 one `auditEvents` record (`event: "booklet-admin-view"`, `actorUid`, `targetUid` as the

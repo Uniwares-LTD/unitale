@@ -63,6 +63,11 @@ const writes = new Set([
 const dbWrites = new Set([
   "admin",
   "command",
+  "runCursorCommand",
+  "createIndex",
+  "setProfilingLevel",
+  "removeUser",
+  "s",
   "createCollection",
   "dropCollection",
   "dropDatabase",
@@ -82,7 +87,7 @@ const writesInPipeline = (pipeline: unknown) =>
 
 function guardCollection(col: Collection, name: string): Collection {
   return new Proxy(col, {
-    get(c, key, r) {
+    get(c, key) {
       if (key === "client" || key === "s" || key === "db")
         return refuse(String(key), name);
       if (typeof key === "string" && writes.has(key)) return refuse(key, name);
@@ -96,7 +101,7 @@ function guardCollection(col: Collection, name: string): Collection {
             ...rest,
           );
         };
-      const member = Reflect.get(c, key, r);
+      const member = Reflect.get(c, key, c);
       return typeof member === "function" ? member.bind(c) : member;
     },
   });
@@ -104,20 +109,20 @@ function guardCollection(col: Collection, name: string): Collection {
 
 /** A view of `db` that refuses writes on collections, database calls, aggregates, and client escapes. */
 export function readOnlyDb(db: Db): Db {
+  // `plainTransaction` needs `client.startSession()` for snapshot reads;
+  // refuse `client.db(...)` and any other escape hatch off the database proxy.
+  // One proxy per view, so caches keyed on `db.client` still hit.
+  const client = new Proxy(db.client, {
+    get(c, key) {
+      if (key === "then") return undefined;
+      if (key === "startSession") return c.startSession.bind(c);
+      return refuse(String(key), "the database client");
+    },
+  });
   return new Proxy(db, {
-    get(target, property, receiver) {
-      const value = Reflect.get(target, property, receiver);
-      if (property === "client") {
-        // `plainTransaction` needs `client.startSession()` for snapshot reads;
-        // refuse `client.db(...)` and any other escape hatch off the database proxy.
-        return new Proxy(target.client, {
-          get(client, key) {
-            if (key === "then") return undefined;
-            if (key === "startSession") return client.startSession.bind(client);
-            return refuse(String(key), "the database client");
-          },
-        });
-      }
+    get(target, property) {
+      if (property === "client") return client;
+      const value = Reflect.get(target, property, target);
       if (typeof property === "string" && dbWrites.has(property))
         return refuse(property, "the database");
       if (property === "aggregate")
