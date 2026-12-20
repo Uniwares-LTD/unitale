@@ -141,6 +141,7 @@ export function bookletLifecycleV2(
       productionId: string,
       requestId: string,
       lateReply?: { requestId: string; text: string },
+      options: { refuseStopped?: boolean } = {},
     ) {
       id.parse(requestId);
       const p = await owned(productionId);
@@ -160,6 +161,9 @@ export function bookletLifecycleV2(
             (live.expiresAt && live.expiresAt <= now())
           )
             throw bookletConflict("Only unfinished production can continue.");
+          // The server's own continuation never clears a stop flagged since it looked.
+          if (options.refuseStopped && live.stopRequested)
+            throw bookletConflict("The booklet was stopped.");
           // Saved with the flow, so a resume after a refused start keeps it.
           if (lateReply) live.pendingLateReply = { flowId, ...lateReply };
           else delete live.pendingLateReply;
@@ -203,6 +207,8 @@ export function bookletLifecycleV2(
       raw: RevisionRequest,
       quoteHash: string,
       credits: number,
+      /** The open question the creator typed this change at, when there is one. */
+      questionRequestId?: string,
     ) {
       const value = revisionRequestSchema.parse(raw);
       const p = await owned(productionId);
@@ -235,6 +241,27 @@ export function bookletLifecycleV2(
           live.lifecycleState = "in-progress";
           // D23: this paying transaction checked the account; a new Run starts unflagged.
           delete live.stopRequested;
+          // A change typed at a question is recorded with that question, as data the Manager
+          // reads (what the app started, never a decision about what to do): the new Run
+          // starts with it, and the next question replaces it.
+          const asked = (live.checkpoint as Record<string, unknown> | null)
+            ?.humanInteraction as Record<string, unknown> | undefined;
+          if (
+            questionRequestId &&
+            asked &&
+            typeof asked === "object" &&
+            asked.requestId === questionRequestId
+          )
+            live.checkpoint = {
+              ...(live.checkpoint as Record<string, unknown>),
+              humanInteraction: {
+                ...asked,
+                change: {
+                  category: value.category,
+                  subjects: [...value.subjects],
+                },
+              },
+            };
           await c.save(live, live.version, session);
         },
       );

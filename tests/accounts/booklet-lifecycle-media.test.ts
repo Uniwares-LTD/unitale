@@ -1495,6 +1495,77 @@ test("booklet lifecycle and original media use real transaction paths", async (t
       },
     );
     await t.test(
+      "a retain that overlaps the sweeper's claim or removal answers Retry later and starts again",
+      async () => {
+        const f = await fixture();
+        await f.generate();
+        const objects = new Map<string, Buffer>();
+        let overlap: "fence" | "gone" | null = "fence";
+        const store: PrivateObjectStore = {
+          id: "fake-private",
+          key: (id) => id,
+          async put(key, bytes) {
+            objects.set(key, Buffer.from(bytes));
+            // What the sweeper does between this put and the ready update.
+            if (overlap === "fence")
+              await f.db
+                .collection("bookletAssets")
+                .updateMany({}, { $inc: { fence: 1 } });
+            if (overlap === "gone")
+              await f.db.collection("bookletAssets").deleteMany({});
+            overlap = overlap === "fence" ? "gone" : null;
+            return { storeId: "fake-private", key };
+          },
+          async get(ref) {
+            return objects.get(ref.key)!;
+          },
+          async head(ref) {
+            const bytes = objects.get(ref.key);
+            return bytes ? { bytes: bytes.length, digest: sha(bytes) } : null;
+          },
+          async remove(ref) {
+            objects.delete(ref.key);
+          },
+        };
+        const media = bookletMedia(f.db, actor, { store });
+        const input = {
+          operationId: "image-op",
+          outputKey: "original",
+          sha256: sha(f.imageBytes),
+          mime: "image/png",
+        };
+        const states = () =>
+          f.db
+            .collection("bookletAssets")
+            .find()
+            .toArray()
+            .then((rows) => rows.map((row) => row.state));
+        // The fence moved: the row stays staging, never ready without its object.
+        await assert.rejects(
+          media.retainOriginal("production", input, f.imageBytes),
+          /Retry later/,
+        );
+        assert.deepEqual(await states(), ["staging"]);
+        // The retry reads the moved fence and the row is removed meanwhile.
+        await assert.rejects(
+          media.retainOriginal("production", input, f.imageBytes),
+          /Retry later/,
+        );
+        assert.deepEqual(await states(), []);
+        // Starting again succeeds.
+        const asset = await media.retainOriginal(
+          "production",
+          input,
+          f.imageBytes,
+        );
+        assert.deepEqual(await states(), ["ready"]);
+        assert.deepEqual(
+          (await media.read("production", asset.id)).bytes,
+          f.imageBytes,
+        );
+      },
+    );
+    await t.test(
       "uncertain object writes resume the same original without another generation",
       async () => {
         const f = await fixture();

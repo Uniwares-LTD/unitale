@@ -32,6 +32,7 @@ import {
   NewResponseButton,
   UserMessage,
   WaitRow,
+  type StoryboardView,
 } from "@/project/components/conversation/messages";
 import {
   bookletChangesSchema,
@@ -79,7 +80,7 @@ import {
   usePauseText,
   useStepText,
 } from "./page-messages";
-import { bookStages, forwardStage } from "../page-progress";
+import { bookStages, forwardStage, storyboardOf } from "../page-progress";
 import Link from "next/link";
 import { Check, Library } from "lucide-react";
 
@@ -111,11 +112,6 @@ export function BookConversation({
   const [data, setData] = useState(initial);
   const [sending, setSending] = useState(false);
   const [continuing, setContinuing] = useState(false);
-  // The Run whose automatic Continue was refused, and the Run it was last sent for.
-  const [autoStopped, setAutoStopped] = useState<string | null>(null);
-  const autoSent = useRef<string | null>(null);
-  // True while the Continue in flight is the automatic one.
-  const autoPress = useRef(false);
   // From a Continue press until the new Run's step line or a new question:
   // the page says at once that the book starts again (#64, question d). Holds
   // the number of turns at the press.
@@ -202,16 +198,16 @@ export function BookConversation({
   const open = data.turns.findLast((turn) => turn.status === "open") ?? null;
   const last = data.turns.at(-1) ?? null;
   // A saved manifest stays readable while a paid/included revision is active.
-  // A Run that only ran out of steps is continued here without a press (owner decision
-  // 2026-12-19): the page keeps showing the work, not a pause. A Continue that was
-  // refused stops this for that Run, and the pause shows with its button.
+  // A Run that only ran out of steps is continued by the server, with this page open or
+  // not (owner decisions 2026-12-19 and 2026-12-20): the page keeps showing the work, not a
+  // pause, while the server has neither started nor refused it. A refusal, or the fourth
+  // Run in a row, shows the pause with its button; the page never presses Continue itself.
   const auto =
     data.autoContinue &&
     data.state === "in-progress" &&
     last?.status !== "expired" &&
     // An open question waits for its answer, whatever ended the Run.
-    last?.status !== "open" &&
-    autoStopped !== data.runId;
+    last?.status !== "open";
   const working = data.working || awaiting || restarting !== null || auto;
   const confirming = data.activity === "confirming";
   // The Run finished; its charge is settling, or could not be made (#64).
@@ -311,6 +307,33 @@ export function BookConversation({
           ],
           current: stageShown,
         };
+
+  // The pictures of the stage being made, one tile each (#64, K6); none for text stages.
+  const board = storyboardOf(data.pictures, data.step, data.activity);
+  const storyboard: StoryboardView | undefined = board
+    ? {
+        label: t("m3c1ce167335b"),
+        summary:
+          board.total === null
+            ? t("mf1e1e74e37ca", { done: board.done })
+            : t("mf34db939efba", { done: board.done, total: board.total }),
+        tiles: board.tiles.map((tile, index) => ({
+          state: tile.state,
+          // An inherited picture is served under the production that owns it.
+          src: tile.assetId
+            ? assetUrl(tile.source ?? data.productionId, tile.assetId)
+            : null,
+          label:
+            tile.state === "done"
+              ? t("m0b30ab3bbf74", { index: index + 1 })
+              : tile.state === "current"
+                ? board.total === null
+                  ? t("m5e07e174f601", { index: index + 1 })
+                  : t("m08d1c2b81dac", { index: index + 1, total: board.total })
+                : t("m7b16dcac6272", { index: index + 1 }),
+        })),
+      }
+    : undefined;
 
   // Takes a conversation read or a woken long poll's copy into the page. `began` is
   // when its request was sent; an answer to an older request than the one shown is
@@ -703,32 +726,14 @@ export function BookConversation({
     } catch {
       if (!chargeOnly) timing.cancel();
       setRestarting(null);
-      if (autoPress.current) {
-        // The automatic Continue was refused: show the pause, not Book details.
-        setAutoStopped(data.runId);
-      } else {
-        setDetailsFocus(null);
-        setDetailsOpen(true);
-      }
+      setDetailsFocus(null);
+      setDetailsOpen(true);
     } finally {
       posting.current = false;
       await refresh();
       setContinuing(false);
     }
   }
-  const continueAutomatically = useEffectEvent(() => {
-    if (autoSent.current === data.runId || continuing) return;
-    autoSent.current = data.runId;
-    autoPress.current = true;
-    void continueBook().finally(() => {
-      autoPress.current = false;
-    });
-  });
-  // `continuing` is a dependency so a press that was in flight when this became due
-  // is followed by the automatic one.
-  useEffect(() => {
-    if (auto && !continuing) continueAutomatically();
-  }, [auto, continuing, data.runId]);
   async function checkPending() {
     const next = await refresh();
     setRetryAvailable(
@@ -848,16 +853,7 @@ export function BookConversation({
           // often silent.
           <li>
             <AgentMessage name={agentName} working>
-              <WaitRow
-                steps={bookSteps}
-                artwork={
-                  data.activity === "art" ||
-                  data.activity === "layout" ||
-                  data.activity === "images"
-                    ? t("mdd7a38647d5f")
-                    : undefined
-                }
-              >
+              <WaitRow steps={bookSteps} storyboard={storyboard}>
                 {waitText}
                 {longWait && (
                   <span className="mt-1 block text-caption font-normal text-muted-foreground">

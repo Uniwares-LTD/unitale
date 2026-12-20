@@ -12,6 +12,10 @@ import {
 import { resumeBookletRetryV2 } from "../../lib/server/booklets/retry-v2";
 import { signalBooklet } from "../../lib/server/booklets/signals";
 import { checkBookletSteps } from "../../lib/server/booklets/step-limits";
+import {
+  continueSettled,
+  markAutoContinue,
+} from "../../lib/server/booklets/auto-continue";
 
 export const bookletDomain: DomainAdapter = {
   id: "booklet",
@@ -60,6 +64,10 @@ export const bookletDomainV2: DomainAdapter = {
     if (job.run?.target?.kind === "booklet-production")
       await signalBooklet(db, job.run.target.id);
   },
+  // A Run that ended at its step budget carries on without the creator (#64, K8).
+  settling: (db, job, result, session) =>
+    markAutoContinue(db, job, result, session),
+  settled: (db, job) => continueSettled(db, job),
   async own(db, uid, id, session) {
     await bookletContext(db, { uid, authTime: 0 }).owned(id, session, 2);
   },

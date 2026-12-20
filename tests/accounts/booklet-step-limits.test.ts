@@ -694,7 +694,13 @@ test("booklet step limits", async (t) => {
         assert.deepEqual(
           await bookletPageState(db, uid, production, picture.job, true),
           {
-            step: { stage: "images", line: "picture", index: 2, total: 2 },
+            step: {
+              stage: "images",
+              line: "picture",
+              index: 2,
+              total: 2,
+              group: "page",
+            },
             pause: null,
             pauseReason: null,
             service: "image-executor",
@@ -854,7 +860,7 @@ test("booklet step limits", async (t) => {
     );
 
     await t.test(
-      "the page continues a Run that ran out of steps itself, until four Runs in a row did",
+      "the page says the book carries on while the server has not decided, until four Runs in a row ended at the step budget",
       async () => {
         const db = await fixture();
         const production = { _id: productionId, subjects: [] };
@@ -868,6 +874,8 @@ test("booklet step limits", async (t) => {
               $set: {
                 createdAt: new Date(at),
                 "execution.outputs": { booklet_result: outcome(code) },
+                // The server's mark, written when the Run settled (#64, K8).
+                autoContinue: { state: "due", at: new Date() },
               },
             },
           );
@@ -894,6 +902,31 @@ test("booklet step limits", async (t) => {
         assert.equal((await stateOf(other)).autoContinue, false);
         const fifth = await make("auto-6", base + 5000, "step_budget");
         assert.equal((await stateOf(fifth)).autoContinue, true);
+        // Once the server started or refused it, or if it never decided, the pause shows.
+        for (const mark of [
+          { state: "declined" as const, at: new Date() },
+          { state: "started" as const, at: new Date() },
+          { state: "due" as const, at: new Date(Date.now() - 11 * 60_000) },
+        ]) {
+          await aiJobs(db).updateOne(
+            { _id: fifth._id },
+            { $set: { autoContinue: mark } },
+          );
+          const shown = await stateOf(
+            (await aiJobs(db).findOne({ _id: fifth._id }))!,
+          );
+          assert.equal(shown.pause, "general");
+          assert.equal(shown.autoContinue, false);
+        }
+        await aiJobs(db).updateOne(
+          { _id: fifth._id },
+          { $unset: { autoContinue: "" } },
+        );
+        assert.equal(
+          (await stateOf((await aiJobs(db).findOne({ _id: fifth._id }))!))
+            .autoContinue,
+          false,
+        );
         void second;
       },
     );

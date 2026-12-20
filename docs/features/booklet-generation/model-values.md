@@ -59,7 +59,9 @@ Counted from the exchange tool's input schema (`mcp-tools-v2.ts`), the child req
 checks (`work-v2.ts`, `repository-v2.ts`) and the 0.4.0 prompt. About 95 fields: some 50
 of class 1, 14 of class 2, 15 of class 3, 8 of class 4 and 8 of class 5.
 
-**Class 1 the Manager types today**
+**Class 1 the Manager typed under the 0.4.0 prompt** (historical: since 0.5.0 the app fills
+sources, the review attempt, pagination's page identities and the kept picture's `outputKey`,
+and the prompt no longer uses `retain_original`)
 
 | Field                                                                         | Where it gets it                                                       | If wrong                                                                                                     |
 | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |

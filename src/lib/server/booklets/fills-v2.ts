@@ -660,6 +660,26 @@ class Filler {
         item.input.pageIds = pageIds;
         ensure(bookArtifact("book-layout"));
       }
+    // Pagination plans the book's indexed page subjects, cover first, each with its role. The
+    // indexed subjects replace a supplied list (as for the other stored values); a book with
+    // no page subject indexed yet leaves the item as the Manager sent it.
+    if (service === "page-composer" && operation === "paginate") {
+      const pages = [...this.subjects.values()]
+        .filter(
+          (s) =>
+            s.kind === "page" &&
+            (s.pageRole === "cover" || s.pageRole === "story"),
+        )
+        .map((s, index) => ({ s, index }))
+        .sort(
+          (x, y) =>
+            Number(x.s.pageRole !== "cover") -
+              Number(y.s.pageRole !== "cover") || x.index - y.index,
+        )
+        .map(({ s }) => ({ id: s.id as string, role: s.pageRole as string }));
+      if (pages.length)
+        for (const item of args.items as Obj[]) item.input.pages = pages;
+    }
     if (
       service === "art-director" &&
       ["character_spec", "location_spec"].includes(operation)

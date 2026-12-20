@@ -1,7 +1,7 @@
 import "server-only";
 import type { Db, Document } from "mongodb";
 import { parseAssetConfig } from "@/lib/config/assets";
-import { configuredObjectStore } from "./object-store";
+import { configuredObjectStore, type ObjectReference } from "./object-store";
 
 export async function processOneAssetDeletion(db: Db) {
   const now = new Date();
@@ -34,7 +34,14 @@ export async function processOneAssetDeletion(db: Db) {
     const config = parseAssetConfig(process.env);
     const store = configuredObjectStore(config);
     if (!store) throw new Error("Storage unavailable");
-    if (stage.storeId !== store.id) throw new Error("Storage changed");
+    // The variants' objects recorded when the deletion was scheduled. Removing a
+    // missing object succeeds, so a retry after a failure finishes what is left.
+    const variants = (stage.variantObjects ?? []) as ObjectReference[];
+    if (
+      stage.storeId !== store.id ||
+      variants.some((variant) => variant.storeId !== store.id)
+    )
+      throw new Error("Storage changed");
     const reference = {
       storeId: stage.storeId,
       key: stage.key,
@@ -51,6 +58,7 @@ export async function processOneAssetDeletion(db: Db) {
       key: stage.key,
       ...(stage.versionId ? { versionId: stage.versionId } : {}),
     });
+    for (const variant of variants) await store.remove(variant);
     if (stage.productAssetId)
       await db.collection("productAssets").updateOne(
         {

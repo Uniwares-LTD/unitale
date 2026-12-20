@@ -460,7 +460,17 @@ export async function createProject(options: Options) {
         ].includes(key)
       )
         delete config.runtime[key];
-    config.runtime.ASSET_STORE = "mongo";
+    // Local work needs no object store; shared environments select it and leave its
+    // public settings empty until the child project has a bucket (ADR 0001). The
+    // deployment tooling names any that are still missing.
+    config.runtime.ASSET_STORE = environment === "local" ? "mongo" : "s3";
+    if (environment !== "local")
+      for (const key of [
+        "ASSET_S3_ENDPOINT",
+        "ASSET_S3_REGION",
+        "ASSET_S3_BUCKET",
+      ])
+        config.runtime[key] = null;
     config.runtime.DIAGNOSTICS_ENABLED = "false";
     if (environment === "local") {
       config.runtime.MONGODB_URI = "mongodb://127.0.0.1:27017";

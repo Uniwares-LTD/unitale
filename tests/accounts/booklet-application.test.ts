@@ -36,6 +36,7 @@ import {
   updateBookletImageChecks,
 } from "../../src/lib/server/booklets/admin";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
+import { requestBookletStop } from "../../src/lib/server/booklets/stop-requests";
 import { libraryStatus } from "../../src/project/booklets/application-contract";
 import { signalBooklet } from "../../src/lib/server/booklets/signals";
 import { stopBookletSignalWatch } from "../../src/lib/server/booklets/signal-watch";
@@ -1062,7 +1063,10 @@ test("booklet application facade", async (t) => {
       "#64: a finished Run shows before settlement, then each charge failure",
       async () => {
         const { db, app, id } = await finishedBook(80);
-        assert.equal((await app.conversation(id)).charge, null);
+        const first = await app.conversation(id);
+        assert.equal(first.charge, null);
+        // K6: the storyboard's pictures are read only while pictures are being made.
+        assert.deepEqual(first.pictures, []);
         const job = (await db
           .collection<{ _id: string }>("aiJobs")
           .findOne({ "run.target.id": id }, { sort: { createdAt: -1 } }))!;
@@ -1531,6 +1535,29 @@ test("booklet application facade", async (t) => {
             /price of this change is different/.test((error as Error).message),
         );
         assert.deepEqual([await jobs(db), await charges(db)], before);
+        // K1: a change stop flagged before the refused start does not stay: the book
+        // falls back to the ordinary pause its creator can continue.
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: id as never },
+            { $set: { stopRequested: { at: new Date(), reason: "change" } } },
+          );
+        await assert.rejects(
+          app.command(id, {
+            ...command,
+            acceptedCredits: quote.credits + 1,
+          }),
+          /price of this change is different/,
+        );
+        assert.equal(
+          "stopRequested" in
+            (await db
+              .collection("bookletProductions")
+              .findOne({ _id: id as never }))!,
+          false,
+        );
+        assert.deepEqual([await jobs(db), await charges(db)], before);
         // The same change at the accepted price starts the revision. The Run
         // had ended, so no stop is flagged and the reply is not submitted here.
         const run = (await app.command(id, command)) as {
@@ -1628,11 +1655,30 @@ test("booklet application facade", async (t) => {
         assert.deepEqual([await jobs(db), await charges(db)], before);
         // The Run ends; the same command (same ids) now starts the revision.
         await settle(db, started.runId, "failed");
+        // The question the Run asked is the checkpoint's latest one, as the exchange keeps it.
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              checkpoint: {
+                humanInteraction: {
+                  requestId: latest,
+                  part: { type: "approval" },
+                },
+              },
+            },
+          },
+        );
         const run = (await waiting.command(id, command(latest))) as {
           productionId: string;
         };
         assert.equal(run.productionId, id);
         assert.equal(await jobs(db), before[0] + 1);
+        // The app records what it started with that question, for the Manager to read.
+        assert.deepEqual((await raw())!.checkpoint.humanInteraction.change, {
+          category: "story",
+          subjects: [],
+        });
       },
     );
 
@@ -3041,6 +3087,21 @@ test("booklet application facade", async (t) => {
           });
         } finally {
           await session.endSession();
+        }
+        assert.equal((await raw())!.stopRequested.reason, "account");
+        // A later cancellation does not replace the account as the reason (K1).
+        const again = db.client.startSession();
+        try {
+          await again.withTransaction(() =>
+            requestBookletStop(
+              db,
+              { ownerId: owner.uid, productionId },
+              "run",
+              again,
+            ),
+          );
+        } finally {
+          await again.endSession();
         }
         assert.equal((await raw())!.stopRequested.reason, "account");
         // Continue checks the account first: while suspended it is refused and the

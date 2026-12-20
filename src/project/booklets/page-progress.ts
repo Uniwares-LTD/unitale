@@ -144,6 +144,8 @@ export type BookletStep = {
   // For pictures: this picture's place among the current stage's pictures.
   index: number | null;
   total: number | null;
+  // For pictures: the group of pictures it belongs to (the storyboard strip's tiles).
+  group?: StoryboardGroup | null;
 };
 
 /**
@@ -164,6 +166,7 @@ export function stepOf(
     if (!subject || !group) return { index: null, total: null };
     const members = subjects.filter((s) => group.includes(s.kind));
     return {
+      group: groupOfSubject[subject.kind] ?? null,
       index: members.findIndex((s) => s.id === subject.id) + 1,
       total: members.length,
     };
@@ -208,6 +211,135 @@ export function stepOf(
   return { stage, line, index: null, total: null };
 }
 
+// ─── Storyboard strip (#64, K6) ──────────────────────────────────────────────
+
+/** The picture groups of a book: style samples, characters and places, pages. */
+export const storyboardGroups = ["style-sample", "character", "page"] as const;
+export type StoryboardGroup = (typeof storyboardGroups)[number];
+/**
+ * One picture of a group as the page data carries it: whether it is accepted, its stored
+ * picture, and the production that owns that picture when it is inherited from the
+ * version this one was made from (null when this production owns it).
+ */
+export type StoryboardPicture = {
+  done: boolean;
+  assetId: string | null;
+  source: string | null;
+};
+export type StoryboardPictures = {
+  group: StoryboardGroup;
+  tiles: StoryboardPicture[];
+}[];
+const groupOfSubject: Record<string, StoryboardGroup> = {
+  "style-sample": "style-sample",
+  character: "character",
+  location: "character",
+  page: "page",
+};
+
+/**
+ * The picture subjects of a book, grouped like `stepOf` groups them and in its order,
+ * each with whether its picture is accepted and which stored picture that is.
+ * `pictureOf` maps an accepted revision to its first picture.
+ */
+export function picturesOf(
+  subjects: readonly {
+    kind: string;
+    artifacts: { kind: string; acceptedRevisionId: string | null }[];
+  }[],
+  pictureOf: (
+    revisionId: string,
+  ) => { assetId: string; source: string | null } | null,
+): StoryboardPictures {
+  const pictures: StoryboardPictures = [];
+  for (const group of storyboardGroups) {
+    const tiles = subjects
+      .filter((s) => groupOfSubject[s.kind] === group)
+      .map((s) => {
+        const revision = s.artifacts.find(
+          (a) =>
+            (a.kind === "reference" || a.kind === "page-image") &&
+            a.acceptedRevisionId,
+        )?.acceptedRevisionId;
+        const found = revision ? pictureOf(revision) : null;
+        return {
+          done: !!revision,
+          assetId: found?.assetId ?? null,
+          source: found?.source ?? null,
+        };
+      });
+    if (tiles.length) pictures.push({ group, tiles });
+  }
+  return pictures;
+}
+
+export type StoryboardTile = {
+  state: "done" | "current" | "pending";
+  /** A finished picture's, also kept under the tile that is being redrawn. */
+  assetId: string | null;
+  source: string | null;
+};
+export type Storyboard = {
+  tiles: StoryboardTile[];
+  /** Finished pictures; one being redrawn is not counted. */
+  done: number;
+  /** Null when the stage's picture count is not known: only the picture being drawn shows. */
+  total: number | null;
+  /** The tile being drawn, 1-based; null when none is. */
+  current: number | null;
+};
+
+/**
+ * The strip of pictures for the stage being made, from data the page already has and
+ * nothing invented. Null for stages without pictures (story, text) and while no
+ * picture is being drawn or checked and the images stage has not started.
+ */
+export function storyboardOf(
+  pictures: StoryboardPictures,
+  step: BookletStep | null,
+  activity: string | null,
+): Storyboard | null {
+  const drawing = step?.line === "picture" || step?.line === "check-picture";
+  if (!drawing && activity !== "images") return null;
+  // The step names its group; between steps the first group with unfinished pictures.
+  const group = drawing
+    ? pictures.find((g) => g.group === step.group)
+    : (pictures.find((g) => g.tiles.some((t) => !t.done)) ?? pictures.at(-1));
+  if (!group || (drawing && step.total && group.tiles.length !== step.total)) {
+    // Nothing known about the stage's pictures: its total, if the step names one,
+    // else only the picture being drawn.
+    if (!drawing) return null;
+    const total = step.total;
+    const current = step.index ?? 1;
+    const tiles: StoryboardTile[] = total
+      ? Array.from({ length: total }, (_, i) => ({
+          state:
+            i + 1 === current ? ("current" as const) : ("pending" as const),
+          assetId: null,
+          source: null,
+        }))
+      : [{ state: "current", assetId: null, source: null }];
+    return { tiles, done: 0, total, current };
+  }
+  // A picture being drawn again (a revision, a correction) is current though its old
+  // one is accepted; that old picture stays until the new one replaces it.
+  const place = drawing
+    ? (step.index ?? group.tiles.findIndex((t) => !t.done) + 1) || null
+    : null;
+  const current = place && place <= group.tiles.length ? place : null;
+  const tiles = group.tiles.map((tile, i): StoryboardTile => ({
+    state: i + 1 === current ? "current" : tile.done ? "done" : "pending",
+    assetId: tile.done ? tile.assetId : null,
+    source: tile.done ? tile.source : null,
+  }));
+  return {
+    tiles,
+    done: tiles.filter((t) => t.state === "done").length,
+    total: tiles.length,
+    current,
+  };
+}
+
 /** The stage indicator never moves back within a Run (S7). */
 export function forwardStage(
   previous: { runId: string | null; stage: number } | null,
@@ -239,6 +371,11 @@ export const pauseMessages = [
   "no-progress",
   "picture-not-kept",
   "keeps-stopping",
+  // K1 (#64): a stop the account, a cancellation or a typed change made, and AI modes off.
+  "account-stopped",
+  "run-cancelled",
+  "change-starting",
+  "ai-unavailable",
   "general",
 ] as const;
 export type PauseMessage = (typeof pauseMessages)[number];
@@ -359,6 +496,8 @@ export function pauseMessageFor(input: {
   failure?: string | null;
   code?: string | null;
   usageReason?: string | null;
+  // Why a `stop_requested` pause was flagged (the production's `stopRequested.reason`).
+  stopReason?: "account" | "run" | "change" | null;
   // A step the worker stopped at its limit: whether it can be tried again.
   stopped?: "retryable" | "final" | null;
   // The previous Run stopped the same way (same `stopKeyOf`): the step keeps stopping.
@@ -369,6 +508,20 @@ export function pauseMessageFor(input: {
   if (chargeFailures.includes(input.failure ?? "")) return "charge-failed";
   if (input.status === "settlement-blocked") return "charge-failed";
   if (input.code === "stopped_step_retries_on_hold") return "retries-on-hold";
+  // K1 (#64, C1): the flag outlives the Run until Continue, a revision or a page edit clears
+  // it, so a flag that is gone means the book can simply continue.
+  if (input.code === "stop_requested") {
+    if (input.stopReason === "account") return "account-stopped";
+    if (input.stopReason === "run") return "run-cancelled";
+    if (input.stopReason === "change") return "change-starting";
+    return "general";
+  }
+  // C2: set in Administration (AI modes), not by the creator; Continue works once it changes.
+  if (
+    input.code === "usage_gate" &&
+    input.usageReason === "ai_modes_unavailable"
+  )
+    return "ai-unavailable";
   if (
     input.code === "usage_gate" &&
     (input.usageReason === "production_usage_bound_reached" ||

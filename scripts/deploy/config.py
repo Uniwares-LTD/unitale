@@ -8,6 +8,10 @@ from urllib.parse import urlsplit, unquote
 from uuid import UUID
 
 
+class SettingError(ValueError):
+    """A configuration failure that may be reported by setting name; the text never holds a value."""
+
+
 def validate_mcp(env, catalog):
     enabled = env.get("MCP_ENABLED", "false")
     if enabled not in ("true", "false"):
@@ -51,7 +55,7 @@ def validate_mcp(env, catalog):
         raise ValueError("Run MCP client is not registered")
 
 
-def validate(root, target, runtime_file=None):
+def validate(root, target, runtime_file=None, host_only=False):
     manifest = json.loads((Path(__file__).resolve().parents[2] / "project.config.json").read_text())
     slug = manifest["slug"]
     if not re.fullmatch(r"[a-z][a-z0-9-]{2,39}", slug):
@@ -125,16 +129,24 @@ def validate(root, target, runtime_file=None):
     # Deployment allowlist mirrors src/lib/design-styles.ts.
     if env.get("APP_STYLE", "classic") not in ("classic", "glass", "soft-blue"):
         raise ValueError("Invalid APP_STYLE")
-    if env.get("ASSET_STORE", "mongo") not in ("mongo", "s3"):
-        raise ValueError("Invalid ASSET_STORE")
-    if env.get("ASSET_STORE") == "s3":
-        asset_url = urlsplit(env.get("ASSET_S3_ENDPOINT", ""))
+    # Staging and production keep bytes in the object store only (ADR 0001). The release
+    # script validates the host's own file BEFORE the tracked profile is merged in (host_only),
+    # when only the private credentials must already be there; the public settings
+    # (ASSET_STORE, endpoint, region, bucket) come from the profile and are checked on the
+    # merged file. Names are reported, never values.
+    if not host_only and env.get("ASSET_STORE") != "s3":
+        raise SettingError("ASSET_STORE must be s3 for a deployed environment")
+    for required in ("ASSET_S3_ACCESS_KEY_ID", "ASSET_S3_SECRET_ACCESS_KEY"):
+        if not env.get(required):
+            raise SettingError("Missing private asset storage setting " + required)
+    if not host_only:
+        for required in ("ASSET_S3_ENDPOINT", "ASSET_S3_REGION", "ASSET_S3_BUCKET"):
+            if not env.get(required):
+                raise SettingError("Missing asset storage setting " + required)
+        asset_url = urlsplit(env["ASSET_S3_ENDPOINT"])
         if (asset_url.scheme != "https" or not asset_url.hostname or asset_url.username or
                 asset_url.password or asset_url.query or asset_url.fragment or asset_url.path not in ("", "/")):
-            raise ValueError("Invalid asset storage endpoint")
-        for required in ("ASSET_S3_REGION", "ASSET_S3_BUCKET", "ASSET_S3_ACCESS_KEY_ID", "ASSET_S3_SECRET_ACCESS_KEY"):
-            if not env.get(required):
-                raise ValueError("Incomplete private asset storage configuration")
+            raise SettingError("Invalid ASSET_S3_ENDPOINT")
     mode = env.get("DIFY_MODE", "disabled")
     if mode not in ("disabled", "fake", "live"):
         raise ValueError("Invalid Dify mode")
@@ -193,6 +205,9 @@ def validate(root, target, runtime_file=None):
 
 if __name__ == "__main__":
     try:
-        print("\n".join(validate(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]) if len(sys.argv) == 4 else None)))
+        print("\n".join(validate(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]) if len(sys.argv) == 4 else None,
+                                 host_only=len(sys.argv) != 4)))
+    except SettingError as error:
+        sys.exit("Invalid Unibase deployment configuration (values suppressed)\n" + str(error))
     except Exception:
         sys.exit("Invalid Unibase deployment configuration (values suppressed)")
