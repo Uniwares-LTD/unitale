@@ -472,8 +472,10 @@ Backup and restore read the root-private `/etc/unitale/staging/recovery.json`. O
 its files and tools were installed on 2026-12-20. The first backup was taken on 2026-12-20
 through report/prepare/apply (plan `4b46fa4c…`, Infrastructure run 50650665014, restic
 snapshot `e70994f1…`, verified), after Infrastructure #25 pointed the approval executor at a
-client that lists Unitale. No restore was rehearsed (owner decision), and the newest
-installed controller bundle predates Infrastructure #21. The file names the restic repository (the staging bucket
+client that lists Unitale. No restore was rehearsed (owner decision). The newest installed
+controller bundle predates Infrastructure #21.
+
+The file names the restic repository (the staging bucket
 under `backups/unitale-staging`), the password file `/etc/unitale/staging/restic-password`
 and, by owner decision, the app's own database user and bucket key. The restic password
 encrypts every backup and unlocks nothing else. It has exactly two copies: the host file

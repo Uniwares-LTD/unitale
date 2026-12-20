@@ -1,8 +1,8 @@
 # Priced changes the Manager proposes (G21)
 
-Status: **draft plan, not implemented** (2026-12-20, issue #64). The owner agreed to the
-direction on 2026-12-20 ("I agree" to "the Manager proposes the change, the app prices it").
-The owner accepted both recommended decisions on 2026-12-20 (decisions 1 and 2 below). This plan sits outside the frozen
+Status: **draft plan, not implemented** (2026-12-20, issue #64). On 2026-12-20 the owner
+agreed that the Manager proposes a typed change and the app prices it, and accepted both
+decisions below. This plan sits outside the frozen
 [responsiveness plan](responsiveness-plan.md).
 
 ## Outcome
@@ -26,7 +26,7 @@ shows the price. The revision runs only after the creator confirms.
   - confirming starts the existing paid revision;
   - the Manager prompt and corpus cases;
   - the docs listed under [Documentation](#documentation).
-- In scope (decision 1, accepted 2026-12-20): retire the book page's own pricing of
+- In scope (decision 1): retire the book page's own pricing of
   typed text, so that every typed change goes through the Manager.
 - Out of scope:
   - changes on a finished book: those stay with the page edit and new version, and G23 is
@@ -46,7 +46,7 @@ shows the price. The revision runs only after the creator confirms.
 - [ ] Before the creator confirms, no revision is made and no credit or allowance is spent.
 - [ ] The price comes from `quoteRevision` on the book as it stands. A change the order's
       package already includes shows as included, and one needing credits shows the credits
-      and the balance. When credits are short, the card offers Get credits and Don't change,
+      and the balance. When credits are short, the card offers Get credits and Cancel,
       and the composer stays usable.
 - [ ] Confirming starts the same revision a book-page quote starts today: the same
       category, subjects, allowance use and lock checks. The Manager then sees
@@ -71,19 +71,20 @@ shows the price. The revision runs only after the creator confirms.
 1. **The Manager asks; the app prices.** The proposal is a `request_human` turn part
    `{type:"change", id, targets:[artifact IDs], summary}`. `summary` is one sentence in the
    book's language saying what will change. The Manager writes nothing else: the app
-   derives the category and subjects from `targets` with the rules `changeScope` uses today
-   (`application.ts`), and it adds the revisions, the hashes and the price.
+   derives the category and subjects from `targets` with the category rules `changeScope`
+   uses today (`application.ts`), and it adds the revisions, the hashes and the price.
 2. **One price path.** The card uses the existing `quote-revision` and `start-revision`
    commands and `useQuestionChange`. Its scope comes from the proposal part, not from the
    question the creator typed at. Confirming sends `start-revision` with `question` set to
    the proposal turn, so the existing route handles the rest: the waiting Run ends, the
    change is priced again on the book as that Run left it, and the revision Run starts.
-3. **Declining is an answer.** The card's Don't change sends a plain reply to the proposal
+3. **Declining is an answer.** The card's Cancel sends a plain reply to the proposal
    turn, which needs no new command. The proposal part has fixed options `confirm` and
    `decline`, which the app adds and labels in the book's language from the page's
    dictionary, so the Manager does not write them.
 4. **Free text stays free.** The `reply` action keeps accepting typed text without a quote.
-   Only a confirmed proposal or a book-page quote can start a revision.
+   At a question, only a confirmed proposal can start a revision; Book details and the page
+   edit keep their own quotes.
 
 ### Checkpoints
 
@@ -96,17 +97,20 @@ shows the price. The revision runs only after the creator confirms.
      - the book has no manifest.
        Otherwise refuse with one of the reasons `change-locked`, `change-not-offered` or
        `change-target`. The answered-proposal guard (rule D) keys on the part `id`.
-   - The conversation's `change` scope is read from an open proposal turn; `changeScope`
-     keeps the rest of its rules.
-   - Decision 2 (accepted 2026-12-20), switched on only after the checkpoint 3 replay shows no refused legitimate repairs: refuse `service` with `intent:"revise"` on an accepted
-     artifact when no `humanInteraction.change` is present and no confirmed finding names
-     it. This closes the free-revision side of G21 in code, not only in the prompt.
+   - `changeScope` is rewritten to read the open proposal part: its targets give the
+     category and subjects, and its gate and lock checks stay. The path that derives a scope
+     from the artifacts any question shows is deleted in checkpoint 4.
+   - Decision 2: refuse `service` with `intent:"revise"` on an accepted artifact when no
+     `humanInteraction.change` is present and no confirmed finding names it. This closes the
+     free-revision side of G21 in code, not only in the prompt.
+     - It is built here but switched on only after the checkpoint 3 replay shows that it
+       refuses no legitimate repair.
    - Tests: module tests for the schema and guard, and account tests for confirm, decline,
      short credits and a lock that closes between proposal and confirmation.
 2. **Book page.**
    - A proposal turn renders the summary, the targets' labels and the
      `QuestionChangeQuote` card, quoted as soon as the turn opens.
-   - Confirm and Don't change use existing strings and primitives; any new string goes
+   - The card's Confirm and Cancel use the existing strings and primitives; any new string goes
      through the typed catalog.
    - The character and place picker still applies when a reference proposal names several
      subjects.
@@ -124,8 +128,7 @@ shows the price. The revision runs only after the creator confirms.
 4. **Retire the book page's pre-quote** (decision 1).
    - `book-conversation.tsx` stops calling `changing.review` on typed text. All typed text
      is sent, and the Manager proposes.
-   - Remove the derived scope from `changeScope` callers, or leave only what the proposal
-     card needs.
+   - Delete the artifact-derived path in `changeScope` (see checkpoint 1).
 5. **Docs, review, release.**
    - Update the docs below, run two reviews, then one release.
    - Sync Dify; the owner then re-registers and re-provisions.
@@ -151,16 +154,16 @@ shows the price. The revision runs only after the creator confirms.
 - Corpus rescoring at no cost, then the paid replay.
 - A staging browser check, then one real journey.
 
-## Open questions and limits
+## Decisions and limits
 
-1. _Accepted 2026-12-20:_ retire the book page's own pricing of typed text (checkpoint 4) so there
-   is one route? The benefit is one behaviour everywhere, and a plain answer at a checkpoint
-   is no longer priced by mistake. The cost is about one Manager exchange (around 4 s at the
-   journey 5 median) before the price shows. **Recommended: yes.**
-2. _Accepted 2026-12-20:_ also enforce "no free revision of accepted work" in the guard? It makes
-   the rule hold even when the prompt is ignored. The risk is refusing a genuine repair: the
-   rule allows confirmed findings, but a repair outside the findings would pause.
-   **Recommended: yes, after the replay shows no refusals of legitimate repairs.**
+1. Decision 1 (accepted 2026-12-20): the book page stops pricing typed text itself
+   (checkpoint 4), so there is one route. Everything behaves the same way, and a plain
+   answer at a checkpoint is no longer priced by mistake. The cost is about one Manager
+   exchange (around 4 s at the journey 5 median) before the price shows.
+2. Decision 2 (accepted 2026-12-20): the guard enforces "no free revision of accepted work",
+   so the rule holds even when the prompt is ignored. The risk is refusing a genuine repair:
+   the rule allows confirmed findings, but a repair outside them would pause. That is why it
+   is switched on only after the replay.
 3. Limit: the Manager judges whether text is a change, so a misjudged plain answer adds one
    proposal the creator declines, and a missed change is answered as a plain answer. The
    replay measures both.
