@@ -116,36 +116,42 @@ T22 private image downloads passed local verification. The
 [booklet delivery map](features/booklet-generation/implementation-plan.md#issue-10-deliverables-and-dependency-map)
 records the browser verification. [Issue #22](https://github.com/Uniwares-LTD/unitale/issues/22)
 
-## Issue 64: booklet responsiveness and package (state of 2026-12-20)
+## Issue 64: booklet responsiveness and package (closed 2026-12-20)
 
-Staging serves commit `673d84ce` (2026-12-20, PR #249, promotion #250, no migration), which carries checkpoints K1 to K8 (first release,
-`6bdc551d`) and the second group: picture sizes (G18), removal of used upload parts (G17), K9 to K11
-on the app side and the review fixes (PR #247, promotion #248), then the journey-5 fixes (G25). Migrations `booklets:0009-transfer-expiry`
-and `booklets:0010-reset` were applied by hand the same day (the old staging booklets are discarded). Manager
-package 0.6.0 is live (registered and provisioned by the owner); the paid replay of its prompt was run and journey 5
-(the fifth of the owner's 8) finished on 2026-12-20. Picture sizes, K10, K11 and G25 are verified on it. The docs-only
-merges after it (PR #252 and the journey-5 record) were promoted to staging the same day. State per item:
+Issue #64 is closed. Its last code release is `673d84ce` (2026-12-20, PR #249, promotion #250, no migration);
+staging serves `67dc3043`, the same code plus docs. It carries checkpoints K1 to K11, picture sizes (G18), removal of
+used upload parts (G17), the review fixes (PR #247) and the journey-5 fixes (G25). Migrations up to
+`booklets:0010-reset` were applied by hand (the old staging booklets are discarded); the first staging backup was
+taken through the approval route on 2026-12-20 ([deployment](deployment.md#ai-activation-and-acceptance)).
+Manager package 0.6.0 is live; journey 5 (the fifth of the owner's 8 real books) finished on 2026-12-20 and is
+recorded in the [journey-5 record](features/booklet-generation/journey-5.md). State per item:
 [package review](features/booklet-generation/package-review.md#state-as-of-2026-12-20). The
-[responsiveness plan](features/booklet-generation/responsiveness-plan.md) is frozen; the
-[package review](features/booklet-generation/package-review.md) records the current status. Procedure
-and preconditions of the data operations are in [deployment](deployment.md#database-migrations-on-existing-staging).
-The [journey-5 record](features/booklet-generation/journey-5.md) holds what the fifth real book showed.
+[responsiveness plan](features/booklet-generation/responsiveness-plan.md) is frozen.
 
-Remaining for #64:
+Carried by other issues:
 
-- QA issue #251 (release QA, assigned to ParhamBeik).
-- G21, the priced-change slice: the owner agreed that the Manager proposes the change and the app prices it. It is
-  planned after QA.
-- G22 and G23, two small fixes.
-- The G5 decision (worker picture storage): journey 5 did not separate the `retain` timing.
-- K12 (pictures drawn in parallel), not built.
-- Not yet verified on a real book: auto-continue at a step limit, the waiting-panel strip, Cancel on a short-credit
-  quote, the cap of 16 references and the four-reference limit on the Manager's own references, G11, the character
-  picker test, the first-exchange command count, a typed change with a finish choice (C7, G7, G9), and the recovery the app now does itself (C4).
-- One more long real journey (3 of the 8 remain).
-- The P8 acceptance report and the owner's acceptance.
-- Production set-up (storage keys, recovery), not started.
-- A follow-up issue for the style gallery, after QA.
+- QA #251 (ParhamBeik): release QA, including part 6 for the flows not yet seen on a real book (auto-continue at a
+  step limit, the waiting-panel strip (picture tiles), Cancel on a short-credit quote, the reference caps, a typed change with a finish
+  choice: C7, G7, G9). Internal evidence (C4, G11, the first-exchange command count) is read from the traces of
+  the books QA finishes.
+- #256 (ParhamBeik): G21 priced changes the Manager proposes
+  ([plan](features/booklet-generation/priced-change-plan.md), owner decisions accepted 2026-12-20), G22 and G23.
+- #257 (ParhamBeik): the style gallery.
+- #258 (sinasava): G20 and G24.
+
+Not tracked by an issue (recorded in the [package review](features/booklet-generation/package-review.md)): the G5
+decision (worker picture storage, waits for `retain` timings), K12 (pictures drawn in parallel, not built), a test
+for the character picker (K7), three of the 8 real journeys, and production set-up (storage keys, recovery).
+
+## Staging fix: typed-change pauses (2026-12-21)
+
+The owner's staging book `52d33945…` paused twice during creation (runs `17d965ef`, `41bc422c`, `421d09d8`).
+A change typed at the story checkpoint kept its charge scope after it was shown, so every picture was refused
+for good; a `needs_input` concept was resent as a revise of nothing. Branch `bug/typed-change-pauses` fixes the
+app (the change ends when its work is shown again or accepted, refusals name the next step, the creator's
+Continue resets the loop counters, specialists get earlier typed answers) and the Manager prompt inside 0.6.0; see the
+[package review](features/booklet-generation/package-review.md). No issue was opened (owner request of
+2026-12-21: fix and release to staging); QA #251 resumes its typed-change steps after the release.
 
 ## Booklet plan refresh after Unibase 0.5.0 merge
 

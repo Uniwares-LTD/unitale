@@ -180,6 +180,27 @@ export function bookletLifecycleV2(
               ?.action === "pause"
           )
             live.checkpoint = { ...checkpoint, pending: null };
+          // A new Run counts its own loop and refusals, as after a Manager pause: a Run
+          // the app ended (a stop, a changed step, a usage gate) kept them, and one more
+          // refusal after Continue ended the next Run at once.
+          // Only the creator's Continue: the server's own continuation keeps them, so a
+          // loop it resumes still reaches its limit.
+          const counted = live.checkpoint;
+          if (
+            !options.refuseStopped &&
+            counted !== null &&
+            typeof counted === "object" &&
+            !Array.isArray(counted) &&
+            (counted.idle ||
+              (Array.isArray(counted.refusals) && counted.refusals.length))
+          )
+            live.checkpoint = {
+              ...counted,
+              ...(counted.idle ? { idle: 0 } : {}),
+              ...(Array.isArray(counted.refusals) && counted.refusals.length
+                ? { refusals: [] }
+                : {}),
+            };
           await c.save(live, live.version, session);
         },
       );
@@ -233,11 +254,23 @@ export function bookletLifecycleV2(
           await c.entitled(live, session);
           validateBookletRevisionScope(live, value);
           await latestVersion(live, session);
+          const previous =
+            live.openRevisionChargeIds ??
+            (live.revisionChargeId ? [live.revisionChargeId] : []);
           live.revisionChargeId = fingerprint([
             live.orderId,
             "revision",
             request.requestId,
           ]);
+          // R06: before the book is assembled, an earlier change not yet shown again stays
+          // open beside this one, so its remaining work is not refused; a finished book's
+          // change replaces the scope.
+          live.openRevisionChargeIds = [
+            ...(live.currentManifestRevisionId === null
+              ? previous.filter((id) => id !== live.revisionChargeId)
+              : []),
+            live.revisionChargeId,
+          ].slice(-8);
           live.lifecycleState = "in-progress";
           // D23: this paying transaction checked the account; a new Run starts unflagged.
           delete live.stopRequested;

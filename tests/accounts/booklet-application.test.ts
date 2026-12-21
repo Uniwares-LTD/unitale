@@ -1571,6 +1571,8 @@ test("booklet application facade", async (t) => {
           .collection("bookletProductions")
           .findOne({ _id: id as never });
         assert.equal(p!.stopRequested?.reason === "change", false);
+        // The change's charge is the one open scope; showing its work ends it.
+        assert.deepEqual(p!.openRevisionChargeIds, [p!.revisionChargeId]);
         assert.deepEqual(await app.command(id, command), run);
       },
     );
@@ -3025,7 +3027,8 @@ test("booklet application facade", async (t) => {
           null,
         );
         // A Continue answers a pause: the pause and its reason leave the checkpoint,
-        // the rest stays (#64, P7 real journey 2).
+        // the rest stays (#64, P7 real journey 2). The new Run counts its own loop and
+        // refusals: a Run the app paused (a stop, a usage gate) kept them (2026-12-21).
         await db.collection("bookletProductions").updateOne(
           { _id: productionId as never },
           {
@@ -3034,6 +3037,8 @@ test("booklet application facade", async (t) => {
                 lastAction: "begin_work",
                 lastResult: { callId: "fix-1", status: "registered" },
                 pending: { action: "pause", reason: "Blocked then." },
+                idle: 7,
+                refusals: [{ action: "begin_work", count: 1 }],
               },
             },
           },
@@ -3045,6 +3050,8 @@ test("booklet application facade", async (t) => {
           lastAction: "begin_work",
           lastResult: { callId: "fix-1", status: "registered" },
           pending: null,
+          idle: 0,
+          refusals: [],
         });
       },
     );

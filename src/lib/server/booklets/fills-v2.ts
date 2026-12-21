@@ -146,6 +146,27 @@ function creatorAnswers(
     .filter((pair) => pair.answer);
 }
 
+/** The creator's own words typed at earlier questions (the checkpoint's answered list,
+ * already cut to 160 and 200 characters): the latest question replaces humanInteraction,
+ * so a clarification answered before an approval reached no later specialist (staging
+ * 2026-12-21). Choices alone stay out: they are option IDs. Oldest first. */
+function earlierAnswers(
+  answered: unknown,
+  asked: unknown,
+): { question: string; answer: string }[] {
+  const latest = isObj(asked) ? asked.requestId : undefined;
+  return (Array.isArray(answered) ? answered : [])
+    .filter(
+      (r): r is Obj =>
+        isObj(r) &&
+        r.requestId !== latest &&
+        typeof r.prompt === "string" &&
+        typeof r.text === "string" &&
+        r.text.trim() !== "",
+    )
+    .map((r) => ({ question: r.prompt as string, answer: r.text as string }));
+}
+
 /** The subjects and artifacts of the production, by ID. */
 function indexOf(production: Obj) {
   const subjects = new Map<string, Obj>();
@@ -625,9 +646,11 @@ class Filler {
           .filter((name) => brief[name] !== undefined)
           .map((name) => [name, brief[name]]),
       );
-      const answers = creatorAnswers(
-        this.store.production.checkpoint?.humanInteraction,
-      );
+      const checkpoint = this.store.production.checkpoint;
+      const answers = [
+        ...earlierAnswers(checkpoint?.answered, checkpoint?.humanInteraction),
+        ...creatorAnswers(checkpoint?.humanInteraction),
+      ];
       if (answers.length) args.constraints.creatorAnswers = answers;
     }
     const cited: unknown[] = Array.isArray(args.sources)
@@ -739,6 +762,13 @@ class Filler {
         );
         if (artifact && typeof artifact.currentRevisionId === "string")
           item.baseline = artifact.currentRevisionId;
+        // Nothing saved to revise (a first draft that came back needs_input, for one):
+        // say so, instead of the generic "baseline missing" refusal the Manager reworded
+        // and repeated until it paused (staging 2026-12-21).
+        else if (artifact)
+          throw new FillRefusal(
+            `Send ${quote(artifact.id)} as new work without intent "revise": it has no saved revision to revise. The app adds the creator's answers to the request.`,
+          );
       }
     // A correction cites the revision its findings were confirmed on: the review that
     // holds them names it, so the Manager never has to (P7 real journey 3: a picture's

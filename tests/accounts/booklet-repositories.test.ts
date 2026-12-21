@@ -1294,7 +1294,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                 },
               },
             );
-            await assert.rejects(call(), /financial consent/);
+            await assert.rejects(call(), /the creator.s [a-z ]*change/);
             await unchanged();
             await f.db.collection("bookletProductions").updateOne(
               { _id: p._id as never },
@@ -1397,7 +1397,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                     callId,
                     requestHash: row.requestHash,
                   });
-                await assert.rejects(dispatch(), /financial consent/);
+                await assert.rejects(dispatch(), /the creator.s [a-z ]*change/);
                 await f.db
                   .collection("consumptionAllocations")
                   .updateOne(
@@ -4340,6 +4340,45 @@ test("booklet repositories preserve embedded identities and transactional bounda
           ),
           /Add correction metadata/,
         );
+        // Work already made and accepted is done: the refusal says to go on, not to add
+        // correction metadata (staging 2026-12-21: a creator's change, revised and
+        // accepted, was sent again and the Manager paused on the refusal).
+        const live = await f.v2.getProduction("production-v2");
+        const accepted = (subjects: typeof live.subjects, id: string | null) =>
+          subjects.map((s) => ({
+            ...s,
+            artifacts: s.artifacts.map((a) =>
+              a.id === "story-v2"
+                ? {
+                    ...a,
+                    currentRevisionId: id ?? a.currentRevisionId,
+                    acceptedRevisionId: id ?? a.acceptedRevisionId,
+                  }
+                : a,
+            ),
+          }));
+        const setSubjects = (subjects: unknown) =>
+          f.db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production-v2" as never },
+              { $set: { subjects } },
+            );
+        await setSubjects(accepted(live.subjects, "accepted-story-fixture"));
+        try {
+          await assert.rejects(
+            f.write((m) =>
+              f.v2.dispatchWork("production-v2", {
+                ...m,
+                callId: disguised.callId,
+                requestHash: disguised.requestHash,
+              }),
+            ),
+            /Go on with the next step: initial already made this work and it is accepted\./,
+          );
+        } finally {
+          await setSubjects(live.subjects);
+        }
         // A result that only asked for input made nothing, so the changed request is a first
         // attempt (#64, P7 real journey 1).
         const asked = {
