@@ -323,6 +323,9 @@ export function BookConversation({
           src: tile.assetId
             ? assetUrl(tile.source ?? data.productionId, tile.assetId, 160)
             : null,
+          zoomSrc: tile.assetId
+            ? assetUrl(tile.source ?? data.productionId, tile.assetId, 1080)
+            : null,
           label:
             tile.state === "done"
               ? t("m0b30ab3bbf74", { index: index + 1 })

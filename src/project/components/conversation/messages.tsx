@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { ArrowDown, Check, ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -171,6 +172,8 @@ export type StoryboardView = {
     state: "done" | "current" | "pending";
     /** The finished picture's thumbnail; null shows a quiet frame. */
     src: string | null;
+    /** A larger copy for the hover preview; the thumbnail stands in when absent. */
+    zoomSrc?: string | null;
     /** The tile's text alternative: ready, being drawn or waiting. */
     label: string;
   }[];
@@ -200,30 +203,14 @@ type StoryboardTileView = StoryboardView["tiles"][number];
 
 /**
  * A finished picture can be looked at while the next is drawn (#251): hover, focus
- * or a tap shows it about twice as big just above the tile (below when there is no
- * room), kept inside the viewport. Escape, leaving or tapping elsewhere hides it.
+ * or a tap shows it large over a dimmed page. The preview ignores the pointer, so
+ * the tile keeps the hover; Escape, leaving or tapping elsewhere hides it.
  */
-function StoryboardTile({ state, src, label }: StoryboardTileView) {
+function StoryboardTile({ state, src, zoomSrc, label }: StoryboardTileView) {
   const zoomable = state === "done" && Boolean(src);
-  const [zoom, setZoom] = useState<{ below: boolean; shift: number } | null>(
-    null,
-  );
-  const show = (tile: HTMLElement) => {
-    const box = tile.getBoundingClientRect();
-    const pop = tile.querySelector<HTMLElement>("[data-unitale-tile-zoom]");
-    const width = pop?.offsetWidth ?? 0;
-    const margin = 8;
-    const left = box.left + box.width / 2 - width / 2;
-    const fitted = Math.min(
-      Math.max(left, margin),
-      window.innerWidth - margin - width,
-    );
-    setZoom({
-      below: box.top < (pop?.offsetHeight ?? 0) + margin * 2,
-      shift: fitted - left,
-    });
-  };
-  const hide = () => setZoom(null);
+  const [zoom, setZoom] = useState(false);
+  const show = () => setZoom(true);
+  const hide = () => setZoom(false);
   return (
     <li
       aria-current={state === "current" ? "step" : undefined}
@@ -232,12 +219,12 @@ function StoryboardTile({ state, src, label }: StoryboardTileView) {
       onPointerEnter={
         zoomable
           ? (event) => {
-              if (event.pointerType === "mouse") show(event.currentTarget);
+              if (event.pointerType === "mouse") show();
             }
           : undefined
       }
       onPointerLeave={zoomable ? hide : undefined}
-      onFocus={zoomable ? (event) => show(event.currentTarget) : undefined}
+      onFocus={zoomable ? show : undefined}
       onBlur={zoomable ? hide : undefined}
       onKeyDown={
         zoomable
@@ -286,35 +273,29 @@ function StoryboardTile({ state, src, label }: StoryboardTileView) {
           />
         )}
       </span>
-      {zoomable && src && (
-        // Decorative: the tile's own text already names the picture. Physical
-        // `left` on purpose: the shift is measured in viewport pixels, so RTL holds.
-        <span
-          aria-hidden="true"
-          data-unitale-tile-zoom=""
-          style={
-            zoom ? { transform: `translateX(${zoom.shift}px)` } : undefined
-          }
-          className={cn(
-            "pointer-events-none absolute left-1/2 z-20 -ml-12 w-24 overflow-hidden rounded-(--x-unitale-radius-media) border border-border bg-card shadow-lg",
-            zoom?.below ? "top-full mt-2" : "bottom-full mb-2",
-            zoom
-              ? "visible opacity-100 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-75 motion-safe:duration-150"
-              : "invisible opacity-0",
-          )}
-        >
-          <Image
-            src={src}
-            alt=""
-            width={96}
-            height={144}
-            unoptimized
-            loading="lazy"
-            decoding="async"
-            className="aspect-2/3 w-full object-cover"
-          />
-        </span>
-      )}
+      {zoom &&
+        src &&
+        createPortal(
+          // Decorative: the tile's own text already names the picture.
+          <div
+            aria-hidden="true"
+            data-unitale-tile-zoom=""
+            className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-black/60 p-2 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150"
+          >
+            {/* The thumbnail shows at once while the larger copy loads over it. */}
+            <Image
+              src={zoomSrc ?? src}
+              alt=""
+              width={1080}
+              height={1620}
+              unoptimized
+              decoding="async"
+              style={{ backgroundImage: `url("${src}")` }}
+              className="aspect-2/3 w-[min(calc(100vw-1rem),52dvh)] rounded-(--x-unitale-radius-media) bg-muted bg-contain bg-center bg-no-repeat object-contain shadow-2xl motion-safe:animate-in motion-safe:zoom-in-95 motion-safe:duration-150"
+            />
+          </div>,
+          document.body,
+        )}
     </li>
   );
 }
