@@ -41,9 +41,6 @@ export default async function Page({
     owner: text(params.owner).slice(0, 128) || undefined,
     book: text(params.book).slice(0, 128) || undefined,
   });
-  const openHref = (productionId: string) =>
-    `/admin/booklets/books/${encodeURIComponent(productionId)}` +
-    (reason ? `?reason=${encodeURIComponent(reason)}` : "");
   return (
     <PageMessages path="/admin/booklets/books">
       <div className="page-stack">
@@ -51,7 +48,11 @@ export default async function Page({
           title="Booklet books"
           description="Open a user's book read-only. Each opening is recorded in Reports with your reason."
         />
-        <form method="get" className="grid max-w-3xl gap-3 sm:grid-cols-2">
+        <form
+          id="book-search"
+          method="get"
+          className="grid max-w-3xl gap-3 sm:grid-cols-2"
+        >
           <Field className="min-w-0">
             <FieldLabel htmlFor="book-owner">Owner UID</FieldLabel>
             <Input
@@ -154,14 +155,17 @@ export default async function Page({
                       )}
                     </TableCell>
                     <TableCell>
-                      <Button variant="outline" size="sm" asChild>
-                        {/* No prefetch: only a deliberate opening is audited. */}
-                        <Link
-                          href={openHref(row.productionId)}
-                          prefetch={false}
-                        >
-                          Open read-only
-                        </Link>
+                      {/* Submits the form above to this book, so the reason typed there
+                          is recorded without pressing Search first. Nothing prefetches
+                          a submit: only a deliberate opening is audited. */}
+                      <Button
+                        type="submit"
+                        form="book-search"
+                        formAction={`/admin/booklets/books/${encodeURIComponent(row.productionId)}`}
+                        variant="outline"
+                        size="sm"
+                      >
+                        Open read-only
                       </Button>
                     </TableCell>
                   </TableRow>

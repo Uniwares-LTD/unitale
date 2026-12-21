@@ -59,6 +59,7 @@ export function AdminBookView({ data }: { data: BookletConversation }) {
             nextLabel={t("mca000000000f")}
             direction={reader.direction}
             hasCover={!!cover}
+            libraryLink={false}
             pageLabel={(index) =>
               reader.pages[index].cover
                 ? t("mfa8d84566676")
