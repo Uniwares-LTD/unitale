@@ -59,6 +59,17 @@ differs from the code, this document is the record.
   passes a locked stage and an earlier attempt, so it can be made again; completion names the
   artifact and its dependency, or the dependency still to accept. Prompt (inside 0.6.0): revise each artifact listing `madeFromOlder` (intent revise) before other work, and complete only with none listed; the fact alone did not move the Manager (0 of 3 replays). Replays of the book's real state: on Continue 4 of 7 revise the cast, 2 pause, 1 completes; after the named completion refusal 3 of 3 revise the cast or text (2 send both in one decision, which the exchange refuses as two steps). Design reviewed by a second model; PR #261 (accept story work before the first picture) overlaps and is to be rebased on
   this.
+- **Older work ignored on Continue (staging 2026-12-21, run ae1686d7).** After that release the
+  owner continued the book: the index listed `madeFromOlder` on the roster, manuscript, style and
+  both descriptions, and the Manager sent a whole-book review instead (refused for its pages), sent
+  it again, and paused. The app now refuses any dispatch while such work remains unless it targets
+  that work or is a review of one artifact (`reviseAll`): the refusal names one revision to send now
+  (the first in book order not made from other flagged work), says a locked stage allows it, and
+  lists the rest "one per decision". The check costs one projected read of the book's current
+  revisions per non-review dispatch. Replays of the run's state with that refusal: listing all five
+  at once, 2 of 4 batched every revision in one decision and 1 of 3 paused believing the story stage
+  locked; with the final wording 5 of 5 revise the roster alone
+  (`made-from-older-refused-review#1`).
 
 ## Decisions and documents changed to match the code
 

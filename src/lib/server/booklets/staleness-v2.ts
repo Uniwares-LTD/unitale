@@ -58,3 +58,24 @@ export function reviseFirst(artifactId: string, older: string[]) {
   const from = older.map((id) => `an earlier ${id}`).join(" and ");
   return `Revise ${artifactId} first: it was made from ${from}. Then send this again.`;
 }
+
+/**
+ * The refusal while work made from older work remains: one revision to send now (the first,
+ * in book order, not made from other flagged work), then the rest. Naming them all at once
+ * led the Manager to batch every revision in one decision (replay 2026-12-21).
+ */
+export function reviseAll(older: Map<string, string[]>) {
+  const names = [...older.keys()];
+  const next =
+    names.find((id) => !older.get(id)!.some((from) => older.has(from))) ??
+    names[0];
+  const rest = names.filter((id) => id !== next);
+  const after = rest.length
+    ? ` Still to revise after it, one per decision: ${rest.slice(0, 5).join(", ")}${rest.length > 5 ? " and more listed madeFromOlder" : ""}.`
+    : "";
+  const from = older
+    .get(next)!
+    .map((id) => `an earlier ${id}`)
+    .join(" and ");
+  return `Revise ${next} first (intent revise): it was made from ${from}. A locked stage allows this revision; nothing else is built or reviewed until then.${after}`;
+}

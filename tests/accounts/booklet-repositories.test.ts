@@ -1378,6 +1378,18 @@ test("booklet repositories preserve embedded identities and transactional bounda
               sources: [],
               correctionRootId: fingerprint("not-this-funding"),
             };
+            // Staging 2026-12-21 (run ae1686d7): on Continue the Manager reviewed the old
+            // book again instead of revising; any other work is refused naming what to revise.
+            const unrelated = {
+              ...first,
+              _id: fingerprint("older-unrelated"),
+              callId: "older-unrelated",
+              actionKey: fingerprint(["older-unrelated", "action"]),
+              service: "quality-reviewer",
+              operation: "whole_book",
+              targetIds: [other.artifact.id],
+              sources: [],
+            };
             try {
               await f.db
                 .collection("bookletProductions")
@@ -1400,7 +1412,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               });
               await f.db
                 .collection("bookletWork")
-                .insertMany([review, remake] as never[]);
+                .insertMany([review, remake, unrelated] as never[]);
               // Work built on it is refused by name.
               await assert.rejects(
                 repo.dispatchWork(p._id, {
@@ -1410,6 +1422,16 @@ test("booklet repositories preserve embedded identities and transactional bounda
                 }),
                 new RegExp(
                   `Revise ${text.artifact.id} first: it was made from an earlier ${other.artifact.id}\\.`,
+                ),
+              );
+              await assert.rejects(
+                repo.dispatchWork(p._id, {
+                  ...m(),
+                  callId: unrelated.callId,
+                  requestHash: unrelated.requestHash,
+                }),
+                new RegExp(
+                  `Revise [\\w-]+ first \\(intent revise\\): it was made from .*A locked stage allows this revision; nothing else is built or reviewed until then\\.`,
                 ),
               );
               // Its own remake passes the locked story stage; the funding check, next,
@@ -1436,7 +1458,9 @@ test("booklet repositories preserve embedded identities and transactional bounda
               );
             } finally {
               await f.db.collection("bookletWork").deleteMany({
-                _id: { $in: [review._id, remake._id] as never[] },
+                _id: {
+                  $in: [review._id, remake._id, unrelated._id] as never[],
+                },
               });
               await f.db
                 .collection("bookletRevisions")
