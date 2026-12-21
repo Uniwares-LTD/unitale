@@ -1749,19 +1749,6 @@ export function bookletRepositoryV2(
             await guardCreativeTargets(p, row.targetIds, session, {
               textCorrection: row.service !== "image-executor",
             });
-          // Its Generate locks the story, which story work saved but not accepted
-          // refuses (#251): refuse the preparation too, before it is spent.
-          if (
-            p.lifecycleState === "in-progress" &&
-            row.service === "image-executor" &&
-            row.operation === "prepare" &&
-            !p.stageLocks.story
-          )
-            requireStoryAcceptedBeforeLock(
-              p.subjects.flatMap((s) =>
-                s.artifacts.filter((a) => revisionCategoryOf(s, a).story),
-              ),
-            );
           // While work made from an older version of other work remains, only its own
           // revision (and the reviews that judge it) is dispatched: everything else is
           // refused naming what to revise first (staging 2026-12-21: pages and pictures were
@@ -1799,6 +1786,20 @@ export function bookletRepositoryV2(
             )
               throw bookletConflict(reviseAll(book));
           }
+          // Its Generate locks the story, which story work saved but not accepted
+          // refuses (#251): refuse the preparation too, before it is spent. Checked after
+          // the older-work rule above, as at Generate: work to revise is not accepted first.
+          if (
+            p.lifecycleState === "in-progress" &&
+            row.service === "image-executor" &&
+            row.operation === "prepare" &&
+            !p.stageLocks.story
+          )
+            requireStoryAcceptedBeforeLock(
+              p.subjects.flatMap((s) =>
+                s.artifacts.filter((a) => revisionCategoryOf(s, a).story),
+              ),
+            );
           const funding = p.revisionChargeId ?? "platform";
           if (row.correctionRootId !== correctionRoot(p, row, funding))
             throw bookletConflict(

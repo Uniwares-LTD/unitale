@@ -1915,6 +1915,62 @@ test("booklet repositories preserve embedded identities and transactional bounda
                       }),
                       /Review and accept [\w-]+(, [\w-]+)* first: the story stage locks when the first picture starts\./,
                     );
+                    // Unaccepted work that was made from an older version is revised, not
+                    // accepted first: the refusal names the revision, as at Generate.
+                    const kept = (await f.db
+                      .collection("bookletProductions")
+                      .findOne({ _id: p._id as never }))!;
+                    const stale = structuredClone(kept);
+                    const saved = stale.subjects.flatMap(
+                      (s: { artifacts: { id: string; kind: string }[] }) =>
+                        s.artifacts,
+                    ) as {
+                      id: string;
+                      kind: string;
+                      currentRevisionId: string | null;
+                      acceptedRevisionId: string | null;
+                    }[];
+                    const text = saved.find((a) => a.kind === "manuscript")!;
+                    const source = saved.find((a) => a.kind === "outline")!;
+                    text.currentRevisionId = "early-from-older";
+                    text.acceptedRevisionId = null;
+                    source.currentRevisionId ??= "early-newer";
+                    source.acceptedRevisionId = source.currentRevisionId;
+                    await f.db.collection("bookletRevisions").insertOne({
+                      _id: "early-from-older" as never,
+                      ownerId: actor.uid,
+                      productionId: p._id,
+                      documentVersion: 2,
+                      artifactId: text.id,
+                      kind: text.kind,
+                      sources: [
+                        {
+                          artifactId: source.id,
+                          revisionId: "early-older",
+                          contentHash: "0".repeat(64),
+                        },
+                      ],
+                    });
+                    try {
+                      await f.db
+                        .collection("bookletProductions")
+                        .replaceOne({ _id: p._id as never }, stale);
+                      await assert.rejects(
+                        repo.dispatchWork(p._id, {
+                          ...m(),
+                          callId: early.callId,
+                          requestHash: early.requestHash,
+                        }),
+                        new RegExp(`Revise ${text.id} first`),
+                      );
+                    } finally {
+                      await f.db
+                        .collection("bookletProductions")
+                        .replaceOne({ _id: p._id as never }, kept);
+                      await f.db
+                        .collection("bookletRevisions")
+                        .deleteOne({ _id: "early-from-older" as never });
+                    }
                   } finally {
                     await f.db
                       .collection("bookletWork")
