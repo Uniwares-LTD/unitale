@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   autoContinuing,
   conversationPaused,
+  replyBoxShown,
   type BookletConversation,
 } from "../src/project/booklets/application-contract";
 
@@ -46,4 +47,26 @@ test("a book the server is about to continue is not paused (G22)", () => {
   assert.equal(autoContinuing({ ...due, turns: [turn("open")] }), false);
   assert.equal(conversationPaused({ ...due, turns: [turn("expired")] }), true);
   assert.equal(autoContinuing({ ...due, state: "completed" }), false);
+});
+
+test("the reply box shows at an expired question, also on a finished book (G23)", () => {
+  const page = {
+    completed: false,
+    paused: false,
+    expired: false,
+    active: false,
+  };
+  assert.equal(replyBoxShown(page), true);
+  assert.equal(replyBoxShown({ ...page, paused: true }), false);
+  assert.equal(replyBoxShown({ ...page, paused: true, expired: true }), true);
+  const finished = { ...page, completed: true };
+  assert.equal(replyBoxShown(finished), false);
+  assert.equal(replyBoxShown({ ...finished, active: true }), true);
+  // An old expired question on a finished book that no change reopened.
+  assert.equal(replyBoxShown({ ...finished, expired: true }), false);
+  assert.equal(
+    replyBoxShown({ ...finished, paused: true, expired: true }),
+    true,
+    "the notice says to write the answer below",
+  );
 });

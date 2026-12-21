@@ -211,7 +211,7 @@ export async function BookLibrary({
                       book.locks.version === "newer-version"
                         ? t("m4023863988ff")
                         : book.status === "paused"
-                          ? // G23: a stopped change waits for Continue, not for work.
+                          ? // G23: a stopped change waits for the creator, not for work.
                             t("mf177fc2506db")
                           : t("mba170f4811a0")}
                     </p>

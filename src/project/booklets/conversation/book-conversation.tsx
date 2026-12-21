@@ -40,6 +40,7 @@ import {
   bookletReplyResultSchema,
   bookletRunReferenceSchema,
   autoContinuing,
+  replyBoxShown,
   conversationPaused,
   type BookletConversation,
 } from "../application-contract";
@@ -1110,36 +1111,40 @@ export function BookConversation({
               }}
             />
           )}
-        {(!data.completed || open || working || confirming) &&
-          (!paused || expired) && (
-            <ReplyDock
-              key={open?.requestId ?? (expired ? "late" : "none")}
-              productionId={data.productionId}
-              simulatedParts={data.simulatedParts}
-              language={data.language}
-              // The reply box stays usable while the new turn's text is revealed.
-              turn={open}
-              working={working || confirming}
-              sending={sending}
-              unconfirmed={unconfirmed}
-              draft={draft}
-              setDraft={setDraft}
-              reviewDrafts={reviewDrafts}
-              setReviewDrafts={setReviewDrafts}
-              onSend={sendReply}
-              change={open ? data.change : null}
-              onChangeStarted={(reply) => {
-                if (open) setShown({ requestId: open.requestId, reply });
-                clearSubmittedDraft(reply);
-                pinned.current = true;
-                setAwaiting(true);
-                void refresh();
-              }}
-              late={expired && !working ? last : null}
-              onSendLate={sendLate}
-              refocusRef={refocusReply}
-            />
-          )}
+        {replyBoxShown({
+          completed: data.completed,
+          paused,
+          expired,
+          active: !!open || working || confirming,
+        }) && (
+          <ReplyDock
+            key={open?.requestId ?? (expired ? "late" : "none")}
+            productionId={data.productionId}
+            simulatedParts={data.simulatedParts}
+            language={data.language}
+            // The reply box stays usable while the new turn's text is revealed.
+            turn={open}
+            working={working || confirming}
+            sending={sending}
+            unconfirmed={unconfirmed}
+            draft={draft}
+            setDraft={setDraft}
+            reviewDrafts={reviewDrafts}
+            setReviewDrafts={setReviewDrafts}
+            onSend={sendReply}
+            change={open ? data.change : null}
+            onChangeStarted={(reply) => {
+              if (open) setShown({ requestId: open.requestId, reply });
+              clearSubmittedDraft(reply);
+              pinned.current = true;
+              setAwaiting(true);
+              void refresh();
+            }}
+            late={expired && !working ? last : null}
+            onSendLate={sendLate}
+            refocusRef={refocusReply}
+          />
+        )}
       </div>
     </div>
   );
