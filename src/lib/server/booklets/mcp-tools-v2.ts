@@ -49,7 +49,7 @@ import {
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
-import { madeFromOlder } from "./staleness-v2";
+import { madeFromOlder, reviseAll } from "./staleness-v2";
 import {
   exchangeInserted,
   exchangeRead,
@@ -612,6 +612,17 @@ export function createBookletMcpToolsV2(
           })),
           64,
         );
+        // Over the whole book, in book order, so it names what the dispatch refusal would
+        // even when the bounded index left the artifact out.
+        const flagged = new Map(
+          s.production.subjects.flatMap((subject) =>
+            subject.artifacts
+              .filter((artifact) => older.get(artifact.id)?.length)
+              .map(
+                (artifact) => [artifact.id, older.get(artifact.id)!] as const,
+              ),
+          ),
+        );
         const workFacts = bounded(work.map(workFact), 16);
         const assessmentFacts = bounded(
           assessments.map((row) => ({
@@ -1163,6 +1174,7 @@ export function createBookletMcpToolsV2(
           sourcesComplete: sources.length === currentIds.length,
           index: indexFacts,
           indexComplete: indexFacts.length === s.production.subjects.length,
+          ...(flagged.size ? { reviseNext: reviseAll(flagged) } : {}),
           indexOmitted: s.production.subjects
             .slice(indexFacts.length)
             .map((subject) => subject.id),

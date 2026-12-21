@@ -774,6 +774,30 @@ export function bookletRepositoryV2(
       // current sources) in a locked stage too: the book cannot complete with it (2026-12-21).
       if (locked && (await olderWork(p, [targetId], session)).has(targetId))
         locked = null;
+      // So is a revision that work made since the lock, until it is accepted: a review
+      // of the revised cast found a defect, and its correction was refused as locked
+      // (staging 2026-12-21, runs be7960dc and 2f79eaa2, paused twice).
+      if (
+        locked &&
+        artifact.currentRevisionId &&
+        artifact.currentRevisionId !== artifact.acceptedRevisionId
+      ) {
+        const lock =
+          p.stageLocks[
+            (locked === "reference"
+              ? "references"
+              : locked) as keyof ProductionV2["stageLocks"]
+          ];
+        const made = await revisions.findOne(
+          {
+            _id: artifact.currentRevisionId,
+            ownerId: actor.uid,
+            productionId: p._id,
+          },
+          { session, projection: { createdAt: 1 } },
+        );
+        if (lock && made && made.createdAt > lock.lockedAt) locked = null;
+      }
       if (locked)
         throw bookletConflict(
           `Choose a target in an open stage: the ${locked} stage is locked.`,
@@ -841,11 +865,20 @@ export function bookletRepositoryV2(
         p.creativeConfigSnapshot.storyPages +
         Number(p.creativeConfigSnapshot.includeCover),
     };
-    if (
-      p.subjects.filter((s) => s.kind === subject.kind).length >=
-      limits[subject.kind]
-    )
-      throw bookletConflict("Reduce the subjects: their capacity is exceeded.");
+    const same = p.subjects.filter((s) => s.kind === subject.kind);
+    // Name the subjects the book already has (staging 2026-12-21, run e9826d88: a cast
+    // remade with new IDs was refused without them, and the Manager paused).
+    if (same.length >= limits[subject.kind])
+      throw bookletConflict(
+        same.length && ["character", "location"].includes(subject.kind)
+          ? `Use the ${subject.kind} subjects the book already has (${same
+              .slice(0, 8)
+              .map((s) => s.id)
+              .join(
+                ", ",
+              )}${same.length > 8 ? ", …" : ""}): it holds at most ${limits[subject.kind]}, so "${subject.id}" cannot be added. If this remakes them, its result cannot be saved: send that work again as the only action of a decision; the app gives it these IDs to keep.`
+          : "Reduce the subjects: their capacity is exceeded.",
+      );
     if (
       subject.pageRole === "cover" &&
       (!p.creativeConfigSnapshot.includeCover ||
@@ -2440,8 +2473,9 @@ export function bookletRepositoryV2(
             await activeManager(p, value.runId, value.holderId, session);
             if (revision.kind !== "book-manifest")
               await guardCreativeTargets(p, [revision.artifactId], session, {
-                // Saves are refused in a locked stage, so its current revision
-                // predates the lock; a repeat acceptance stays refused.
+                // A locked stage's current revision predates the lock, or was made
+                // since under guardCreativeTargets' exceptions (work made from older
+                // work, then its unaccepted revisions); a repeat acceptance stays refused.
                 lockedStagesOpen:
                   artifact.currentRevisionId === revision._id &&
                   artifact.acceptedRevisionId !== revision._id,
@@ -2900,6 +2934,16 @@ export function bookletRepositoryV2(
                 },
                 { session },
               );
+              // The accepted manifest saved again while a newer one is current: it is
+              // current again, with its review and acceptance (staging 2026-12-21, run
+              // 0883fcbd: the Manager re-saved the pages' manifest, got the accepted
+              // revision back, the newer one stayed current, and it paused).
+              if (
+                prior &&
+                prior._id === artifact.acceptedRevisionId &&
+                artifact.currentRevisionId !== prior._id
+              )
+                artifact.currentRevisionId = prior._id;
               if (prior)
                 return { revisionId: prior._id, ordinal: prior.ordinal };
             }
@@ -3469,8 +3513,8 @@ export function bookletRepositoryV2(
               { $addToSet: { attachments: row._id } },
               { session },
             );
-          // Every path here checked guardCreativeTargets first: recordAcceptance relies on
-          // a locked stage's current revision predating its lock (#64, P7).
+          // Every path here checked guardCreativeTargets first: a locked stage's current
+          // revision predates its lock or was made under its exceptions (#64, P7).
           artifact.currentRevisionId = row._id;
           return { revisionId: row._id, ordinal: row.ordinal };
         },
