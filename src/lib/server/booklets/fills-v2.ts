@@ -714,6 +714,23 @@ class Filler {
       if (pages.length)
         for (const item of args.items as Obj[]) item.input.pages = pages;
     }
+    // A cast or locations made again is given the subjects the book already has, so they
+    // keep their IDs (staging 2026-12-21, run e9826d88: a cast remade from the concept and
+    // outline alone proposed new IDs, indexing them exceeded the capacity, and the Manager
+    // paused). They travel as input, not as a cited roster: the one roster holds both kinds,
+    // and a cited revision would refuse the second of a cast and locations saved in turn.
+    if (
+      service === "story-planner" &&
+      ["cast", "locations"].includes(operation)
+    ) {
+      const kind = operation === "cast" ? "character" : "location";
+      const existing = [...this.subjects.values()]
+        .filter((s) => s.kind === kind)
+        .map((s) => ({ id: s.id as string, label: s.label ?? null }));
+      if (existing.length)
+        for (const item of args.items as Obj[])
+          item.input = { ...item.input, existingSubjects: existing };
+    }
     if (
       service === "art-director" &&
       ["character_spec", "location_spec"].includes(operation)

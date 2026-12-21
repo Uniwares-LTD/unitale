@@ -580,6 +580,32 @@ test("the purchase's constraints win, and a maximum takes the smaller value", as
   assert.deepEqual(cast.registration.targets, ["book-roster"]);
 });
 
+test("a cast made again is given the book's subjects of its kind, so they keep their IDs", async () => {
+  // Staging 2026-12-21 (run e9826d88): a cast remade from the concept and outline alone
+  // proposed new subject IDs, and indexing them exceeded the capacity.
+  const send = (operation: string) =>
+    fillAction(
+      "service",
+      {
+        service: "story-planner",
+        callId: "c",
+        operation,
+        items: [{ targetId: "book" }],
+      },
+      store(),
+    );
+  const cast = await send("cast");
+  assert.deepEqual(cast.items[0].input.existingSubjects, [
+    { id: "nour", label: null },
+  ]);
+  // Not a cited roster: the one roster holds both kinds.
+  assert.deepEqual(cast.sources, []);
+  assert.deepEqual(cast.registration.targets, ["book-roster"]);
+  // No location yet: a first locations work is given none.
+  const locations = await send("locations");
+  assert.equal(locations.items[0].input.existingSubjects, undefined);
+});
+
 test("paginate takes its pages and roles from the indexed page subjects", async () => {
   const withCover = (): FillStore & { reads: string[][] } => {
     const s = store();
