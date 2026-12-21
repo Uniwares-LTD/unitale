@@ -22,6 +22,12 @@ export const autoContinueRuns = 4;
  * or once the server declined, the page shows the pause and its button (#64, K8).
  */
 export const autoContinueShowMs = 2 * 60_000;
+/**
+ * How long after the creator confirmed a change at a question the page shows the book as
+ * working while the Run it ended stops: longer than the change request's own wait for
+ * that Run (25 s by default) plus the revision's start.
+ */
+export const changeStartShowMs = 60_000;
 
 /**
  * The one rule behind automatic continuation, for the page and the server (#64, K8,
@@ -72,7 +78,7 @@ export async function bookletPageState(
   uid: string,
   production: {
     _id: string;
-    stopRequested?: { reason: "account" | "run" | "change" };
+    stopRequested?: { at?: Date; reason: "account" | "run" | "change" };
     subjects: {
       id: string;
       kind: string;
@@ -201,6 +207,17 @@ export async function bookletPageState(
     autoContinue = stepBudgetStreakAllows(
       await recentBookletRuns(db, uid, production._id),
     );
+  // A confirmed change ends the Run waiting on its question, and the creator's own
+  // request starts the revision as soon as that Run has ended: the page keeps showing
+  // the work, not a pause, for that handover (owner, 2026-12-21). A change that has not
+  // started by then shows the pause and its Continue button.
+  const changeAt = production.stopRequested?.at;
+  if (
+    pause === "change-starting" &&
+    changeAt !== undefined &&
+    Date.now() - changeAt.getTime() < changeStartShowMs
+  )
+    autoContinue = true;
   return { step: null, service, pauseReason: reason, pause, autoContinue };
 }
 

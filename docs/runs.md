@@ -270,7 +270,9 @@ A Run that ends with the exchange's `stop_requested` pause shows a message by th
 #64). `account` says the account cannot carry the book on and to press Continue once it
 is active again, or contact us (nothing clears the flag on a restore, so Continue stays; it
 is refused while the account is suspended). `change` says the creator's change is saved
-and to press Continue if it has not started; a change whose revision is refused after the
+and to press Continue if it has not started; for 60 s after the creator last confirmed it the page shows
+the book as working instead, since the creator's confirm starts the revision itself
+(`changeStartShowMs`, owner 2026-12-21); a change whose revision is refused after the
 Run ended (price changed, entitlement or account refusal, not a start still pending)
 removes its flag. `run` says the work was cancelled, with Continue, which starts a new
 Run. A later cancellation never replaces an `account` reason. A `usage_gate` pause with
