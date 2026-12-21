@@ -76,7 +76,7 @@ import {
   readImmutables,
   rememberImmutable,
 } from "./session-db";
-import { madeFromOlder, reviseFirst } from "./staleness-v2";
+import { madeFromOlder, reviseAll, reviseFirst } from "./staleness-v2";
 
 type CreateInput = Parameters<
   ReturnType<typeof bookletRepository>["createProduction"]
@@ -684,6 +684,8 @@ export function bookletRepositoryV2(
     p: ProductionV2,
     artifactIds: string[],
     session: ClientSession,
+    // The whole book: one command reading only the revisions' sources, not their content.
+    { projected = false }: { projected?: boolean } = {},
   ) {
     const current = new Map(
       p.subjects
@@ -691,13 +693,35 @@ export function bookletRepositoryV2(
         .filter((a) => artifactIds.includes(a.id) && a.currentRevisionId)
         .map((a) => [String(a.currentRevisionId), a.id] as const),
     );
-    const rows = await readImmutables<RevisionV2>(
-      db,
-      "bookletRevisions",
-      actor.uid,
-      [...current.keys()],
-      session,
-    );
+    const rows: Pick<RevisionV2, "_id" | "productionId" | "sources">[] =
+      projected
+        ? current.size
+          ? await revisions
+              .find(
+                {
+                  ownerId: actor.uid,
+                  productionId: p._id,
+                  _id: { $in: [...current.keys()] },
+                },
+                {
+                  session,
+                  projection: {
+                    _id: 1,
+                    productionId: 1,
+                    "sources.artifactId": 1,
+                    "sources.revisionId": 1,
+                  },
+                },
+              )
+              .toArray()
+          : []
+        : await readImmutables<RevisionV2>(
+            db,
+            "bookletRevisions",
+            actor.uid,
+            [...current.keys()],
+            session,
+          );
     const older = new Map<string, string[]>();
     for (const row of rows) {
       const artifactId = current.get(row._id);
@@ -705,7 +729,12 @@ export function bookletRepositoryV2(
       const from = madeFromOlder(p, { artifactId, sources: row.sources });
       if (from.length) older.set(artifactId, from);
     }
-    return older;
+    // Book order, so a refusal names the same revision first every time.
+    return new Map(
+      [...current.values()].flatMap((id) =>
+        older.has(id) ? [[id, older.get(id)!] as const] : [],
+      ),
+    );
   }
   async function guardCreativeTargets(
     p: ProductionV2,
@@ -1661,17 +1690,42 @@ export function bookletRepositoryV2(
               (row.service === "image-executor" && row.operation === "prepare"))
           )
             await guardCreativeTargets(p, row.targetIds, session);
-          // Nothing is built on work made from an older version of other work: say which
-          // to revise first (staging 2026-12-21: pages and pictures were made from text
-          // written before a story change, and the book could not complete). A review of
-          // the target itself stays open: a remake's own request is reviewed that way.
+          // While work made from an older version of other work remains, only its own
+          // revision (and the reviews that judge it) is dispatched: everything else is
+          // refused naming what to revise first (staging 2026-12-21: pages and pictures were
+          // made from text written before a story change; on Continue the Manager reviewed
+          // the old book again and paused instead of revising it).
           if (p.lifecycleState === "in-progress" && row.service !== "manager") {
-            const cited = row.sources
-              .map((source) => source.artifactId)
-              .filter((artifactId) => !row.targetIds.includes(artifactId));
-            const older = await olderWork(p, [...new Set(cited)], session);
-            const [first] = older;
-            if (first) throw bookletConflict(reviseFirst(first[0], first[1]));
+            const cited = [
+              ...new Set(
+                row.sources
+                  .map((source) => source.artifactId)
+                  .filter((artifactId) => !row.targetIds.includes(artifactId)),
+              ),
+            ];
+            // A review of one artifact judges the work it names, so only its cited sources
+            // are checked (revisions this exchange already read); any other dispatch reads
+            // the whole book's current sources in one projected command.
+            const review =
+              row.service === "quality-reviewer" &&
+              row.operation !== "whole_book";
+            const book = review
+              ? await olderWork(p, cited, session)
+              : await olderWork(
+                  p,
+                  p.subjects.flatMap((s) => s.artifacts.map((a) => a.id)),
+                  session,
+                  { projected: true },
+                );
+            const source = cited.find((id) => book.has(id));
+            if (source)
+              throw bookletConflict(reviseFirst(source, book.get(source)!));
+            if (
+              book.size &&
+              !review &&
+              !row.targetIds.some((id) => book.has(id))
+            )
+              throw bookletConflict(reviseAll(book));
           }
           const funding = p.revisionChargeId ?? "platform";
           if (row.correctionRootId !== correctionRoot(p, row, funding))

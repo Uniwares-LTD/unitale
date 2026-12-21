@@ -1652,8 +1652,10 @@ test("booklet exchange", async (t) => {
           // and insert, its assessment's insert, its acceptance's work read and insert).
           // The batch adds none: its other version was just saved, so the exchange's memo
           // holds it, and its sources are none. Two review calls would instead add a second
-          // registration, dispatch and count, about 8 commands.
-          assert.ok(commands <= 56, "commands: " + commands);
+          // registration, dispatch and count, about 8 commands. 57 since 2026-12-21: the
+          // text's dispatch reads the book's current sources once, to refuse other work
+          // while work made from older work remains (run ae1686d7).
+          assert.ok(commands <= 57, "commands: " + commands);
         } finally {
           client.off("commandStarted", counted);
           await forgetK9Work();
@@ -4931,6 +4933,22 @@ test("booklet exchange", async (t) => {
             JSON.stringify(listed),
           );
 
+          // checked-output was made from the mixed-output this redraw replaced: until it is
+          // revised, the app refuses other work (staging 2026-12-21). The tests after this
+          // one draw other pictures, so the redraw's acceptance is set aside here.
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: { "subjects.$[s].artifacts.$[a].acceptedRevisionId": null },
+            },
+            {
+              arrayFilters: [
+                { "s.artifacts.id": "mixed-output" },
+                { "a.id": "mixed-output" },
+              ],
+            },
+          );
+
           // A drawn picture lost before it was stored (#64, real journey 4): the Manager can
           // send only a Prepare, which repeats the one that succeeded, so the app draws the
           // failed Generate again from that preparation, once the creator's Continue allowed it.
@@ -6094,22 +6112,6 @@ test("booklet exchange", async (t) => {
             },
           });
           assert.equal(indexed.refusal, null, brief(indexed));
-          // An earlier test redrew and accepted mixed-output after checked-output, which
-          // this page cites, was made from it: nothing may be built on checked-output until
-          // it is revised. This test is about the page's references, so that redraw is
-          // set aside here (the subjects are restored below).
-          await db.collection("bookletProductions").updateOne(
-            { _id: "production" as never },
-            {
-              $set: { "subjects.$[s].artifacts.$[a].acceptedRevisionId": null },
-            },
-            {
-              arrayFilters: [
-                { "s.artifacts.id": "mixed-output" },
-                { "a.id": "mixed-output" },
-              ],
-            },
-          );
           const canvas = (await production()).creativeConfigSnapshot.canvas;
           // The page's lettering names Nour as its speaker.
           const panel = {
