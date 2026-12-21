@@ -36,6 +36,11 @@ differs from the code, this document is the record.
   a plain pause reason, a `needs_input` resend without `revise`, a change revised once and then
   shown again before work outside it, and the style checkpoint before character and location
   specifications. See the [package README](workflow-package/README.md#authoring-rules-from-staging-acceptance).
+  After that release the owner's book paused once more on Continue: its change was accepted before
+  the release, so its scope was still open, and the Manager paused on the stale refusal kept in
+  `checkpoint.lastResult`. A follow-up release ends such a scope the first time a target outside it
+  would be refused, if the change's work was accepted after the change started, and the creator's
+  Continue drops a refused `lastResult`. The replay cap moved from 900 to 1,000 (owner, 2026-12-21).
 
 ## Decisions and documents changed to match the code
 

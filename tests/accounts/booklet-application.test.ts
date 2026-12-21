@@ -3035,7 +3035,11 @@ test("booklet application facade", async (t) => {
             $set: {
               checkpoint: {
                 lastAction: "begin_work",
-                lastResult: { callId: "fix-1", status: "registered" },
+                lastResult: {
+                  refused: true,
+                  action: "begin_work",
+                  note: "Refused begin_work: then.",
+                },
                 pending: { action: "pause", reason: "Blocked then." },
                 idle: 7,
                 refusals: [{ action: "begin_work", count: 1 }],
@@ -3048,7 +3052,8 @@ test("booklet application facade", async (t) => {
         assert.equal("pendingLateReply" in (await raw())!, false);
         assert.deepEqual((await raw())!.checkpoint, {
           lastAction: "begin_work",
-          lastResult: { callId: "fix-1", status: "registered" },
+          // A refusal that ended the Run is not shown to the next one (2026-12-21).
+          lastResult: null,
           pending: null,
           idle: 0,
           refusals: [],

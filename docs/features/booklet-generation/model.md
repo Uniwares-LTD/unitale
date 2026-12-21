@@ -695,7 +695,9 @@ separately by the optional v2 `openRevisionChargeIds` (at most 8 charge IDs, set
 same admission; staging 2026-12-21). Before the book is assembled, a change typed at a
 question keeps any earlier change not yet ended beside it, and a charge is removed when a
 `request_human` turn shows, or `record_acceptance` accepts, a target in that charge's
-allocated category (a change names one category): the rest of the book then carries on
+allocated category (a change names one category). A change whose work was accepted before that rule ends
+when a target outside it would next be refused, if an acceptance in its category was
+made after its first allocation. Either way the rest of the book then carries on
 under its package, and a book whose creator asked for no more questions is not held for
 a checkpoint. A question that shows none of it (a clarification) leaves the scope open. After assembly, a change replaces the list and
 it is never ended early. A missing list reads as `[revisionChargeId]`, so an older

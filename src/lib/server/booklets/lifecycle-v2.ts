@@ -21,6 +21,15 @@ import {
 // Financial/lifecycle facts only. Manager owns creative acceptance and next actions.
 // Existing commerce journals supply charge/continuation idempotency and verified
 // termination. No provider dispatch or second scheduler lives in this service.
+/** Whether a checkpoint's last result is an app refusal. */
+function refusedLast(result: unknown) {
+  return (
+    result !== null &&
+    typeof result === "object" &&
+    (result as { refused?: unknown }).refused === true
+  );
+}
+
 export function bookletLifecycleV2(
   db: Db,
   actor: CreditActor,
@@ -192,7 +201,8 @@ export function bookletLifecycleV2(
             typeof counted === "object" &&
             !Array.isArray(counted) &&
             (counted.idle ||
-              (Array.isArray(counted.refusals) && counted.refusals.length))
+              (Array.isArray(counted.refusals) && counted.refusals.length) ||
+              refusedLast(counted.lastResult))
           )
             live.checkpoint = {
               ...counted,
@@ -200,6 +210,9 @@ export function bookletLifecycleV2(
               ...(Array.isArray(counted.refusals) && counted.refusals.length
                 ? { refusals: [] }
                 : {}),
+              // The refusal that ended the Run described the book then: kept, the next
+              // Run paused on it without trying anything (staging 2026-12-21).
+              ...(refusedLast(counted.lastResult) ? { lastResult: null } : {}),
             };
           await c.save(live, live.version, session);
         },

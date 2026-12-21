@@ -1398,6 +1398,69 @@ test("booklet repositories preserve embedded identities and transactional bounda
                     requestHash: row.requestHash,
                   });
                 await assert.rejects(dispatch(), /the creator.s [a-z ]*change/);
+                if (kind === "character") {
+                  // A book changed before the scope could end at acceptance (staging
+                  // 2026-12-21): the change's work, accepted after the change started,
+                  // ends it when a target outside it is next refused. The funding check
+                  // after the scope then refuses this deliberately wrong root instead.
+                  const story = before.subjects
+                    .flatMap((s) => s.artifacts)
+                    .find((a) =>
+                      ["concept", "outline", "manuscript"].includes(a.kind),
+                    )!;
+                  const wrongRoot = {
+                    ...row,
+                    _id: fingerprint([callId, "wrong-root"]),
+                    callId: callId + "-wrong-root",
+                    actionKey: fingerprint([callId, "wrong-root"]),
+                    correctionRootId: fingerprint("not-this-funding"),
+                  };
+                  await f.db
+                    .collection("bookletWork")
+                    .insertOne(wrongRoot as never);
+                  await f.db.collection("consumptionAllocations").insertOne({
+                    _id: "legacy-change-story" as never,
+                    orderId: p.orderId,
+                    ownerId: actor.uid,
+                    chargeId: revised.revisionChargeId,
+                    category: "story",
+                    subjectId: "book-subject",
+                    createdAt: new Date(Date.now() - 60_000).toISOString(),
+                    revoked: false,
+                  });
+                  await f.db.collection("bookletAcceptances").insertOne({
+                    _id: "legacy-change-acceptance" as never,
+                    ownerId: actor.uid,
+                    productionId: p._id,
+                    targetIds: [story.id],
+                    createdAt: new Date(),
+                  });
+                  try {
+                    await assert.rejects(
+                      repo.dispatchWork(p._id, {
+                        ...m(),
+                        callId: wrongRoot.callId,
+                        requestHash: wrongRoot.requestHash,
+                      }),
+                      /funding identity changed/,
+                    );
+                  } finally {
+                    await f.db
+                      .collection("bookletWork")
+                      .deleteOne({ _id: wrongRoot._id as never });
+                    await f.db
+                      .collection("consumptionAllocations")
+                      .deleteOne({ _id: "legacy-change-story" as never });
+                    await f.db
+                      .collection("bookletAcceptances")
+                      .deleteOne({ _id: "legacy-change-acceptance" as never });
+                  }
+                  // Nothing was written: the refused dispatch rolled back.
+                  assert.equal(
+                    (await repo.getProduction(p._id)).openRevisionChargeIds,
+                    undefined,
+                  );
+                }
                 await f.db
                   .collection("consumptionAllocations")
                   .updateOne(
