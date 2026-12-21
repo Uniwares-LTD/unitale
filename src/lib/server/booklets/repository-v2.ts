@@ -841,11 +841,20 @@ export function bookletRepositoryV2(
         p.creativeConfigSnapshot.storyPages +
         Number(p.creativeConfigSnapshot.includeCover),
     };
-    if (
-      p.subjects.filter((s) => s.kind === subject.kind).length >=
-      limits[subject.kind]
-    )
-      throw bookletConflict("Reduce the subjects: their capacity is exceeded.");
+    const same = p.subjects.filter((s) => s.kind === subject.kind);
+    // Name the subjects the book already has (staging 2026-12-21, run e9826d88: a cast
+    // remade with new IDs was refused without them, and the Manager paused).
+    if (same.length >= limits[subject.kind])
+      throw bookletConflict(
+        same.length && ["character", "location"].includes(subject.kind)
+          ? `Use the ${subject.kind} subjects the book already has (${same
+              .slice(0, 8)
+              .map((s) => s.id)
+              .join(
+                ", ",
+              )}${same.length > 8 ? ", …" : ""}): it holds at most ${limits[subject.kind]}, so "${subject.id}" cannot be added. If this remakes them, its result cannot be saved: send that work again as the only action of a decision; the app gives it these IDs to keep.`
+          : "Reduce the subjects: their capacity is exceeded.",
+      );
     if (
       subject.pageRole === "cover" &&
       (!p.creativeConfigSnapshot.includeCover ||

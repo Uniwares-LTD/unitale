@@ -70,6 +70,19 @@ differs from the code, this document is the record.
   at once, 2 of 4 batched every revision in one decision and 1 of 3 paused believing the story stage
   locked; with the final wording 5 of 5 revise the roster alone
   (`made-from-older-refused-review#1`).
+- **A remade cast with new IDs (staging 2026-12-21, run e9826d88).** With that release the Manager
+  revised the roster first, as asked, but remade the cast from the concept and outline alone; the
+  specialist, given no roster, proposed new subject IDs, indexing them was refused for capacity
+  with a refusal that named nothing, the Manager sent two reconciles in one decision and paused.
+  The fill now gives a cast or locations the book's subjects of its kind as
+  `input.existingSubjects` (ID and label), so they keep their IDs (not a cited roster: the one
+  roster holds both kinds, and a cited revision would refuse the second of two saves), and the
+  capacity refusal names the subjects the book has and asks for the work again, alone. The
+  story-planner prompt now names the input: existing subjects listed in `input.existingSubjects`
+  keep their IDs, each described under its own ID, never a new key (the specialist's use of it is
+  checked on the next staging run). Replays of the run's state with that
+  refusal: 5 of 5 remake the cast alone (`cast-new-ids-capacity-refused#1`; an earlier wording that
+  also offered saving to the existing artifacts drew 2 of 4 saves of the unsavable result).
 
 ## Decisions and documents changed to match the code
 

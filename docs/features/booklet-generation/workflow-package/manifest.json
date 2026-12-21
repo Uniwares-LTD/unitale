@@ -36,8 +36,8 @@
     {
       "service": "story-planner",
       "path": "story-planner/workflow.yaml",
-      "sha256": "615502c97f1641b7ce5ae9c47d4c25014be295f586ae831f26c55db692e649a5",
-      "bytes": 29967,
+      "sha256": "9a85c04ef3b086b79cfa9efbbeede60181a4b2486534dd89fce84d3be8ad7382",
+      "bytes": 30178,
       "publicationId": null,
       "workflowToolId": null
     },
