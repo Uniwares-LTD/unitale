@@ -83,6 +83,19 @@ differs from the code, this document is the record.
   checked on the next staging run). Replays of the run's state with that
   refusal: 5 of 5 remake the cast alone (`cast-new-ids-capacity-refused#1`; an earlier wording that
   also offered saving to the existing artifacts drew 2 of 4 saves of the unsavable result).
+- **The accepted manifest saved again, and a review without the creator's answers (staging
+  2026-12-21).** On another book (run 0883fcbd) a newer manifest was current while the accepted one
+  matched the pages; the Manager saved the pages' manifest, the app returned the accepted revision
+  without making it current, its review was refused as a repeat, and the Manager paused. A save that
+  matches the accepted manifest now makes it current again, with its review and acceptance. On the
+  owner's book (run d6c185b9) the remade cast kept its IDs, but the description's review, given the
+  concept and outline only, confirmed the creator's own clarification ("the navies" are the crew) as
+  unsupported, and the Manager paused. Reviews now carry the brief and the creator's answers, as the
+  creative specialists do (`constraints.brief`, `constraints.creatorAnswers`), whether the Manager
+  or the app starts them. On Continue (runs be7960dc and 2f79eaa2) the Manager sent the correction,
+  refused because the story stage was locked, and paused twice: a revision made since a stage locked
+  (by the work-made-from-older-work exception) can now be corrected in that stage until it is
+  accepted.
 
 ## Decisions and documents changed to match the code
 
