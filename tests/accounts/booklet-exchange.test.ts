@@ -55,6 +55,19 @@ import example from "../../docs/features/booklet-generation/model-document-examp
 // transaction. Every database command of a call counts, the Run's authorization and
 // the commit included.
 
+// Reviews carry the brief and the creator's answers (2026-12-21); assertions about the
+// other constraints leave them out.
+const withoutFacts = (constraints: any) => {
+  const {
+    brief: _brief,
+    creatorAnswers: _answers,
+    ...rest
+  } = constraints ?? {};
+  void _brief;
+  void _answers;
+  return rest;
+};
+
 const serviceToken = "s".repeat(43);
 const runToken = "x".repeat(43);
 
@@ -1652,8 +1665,10 @@ test("booklet exchange", async (t) => {
           // and insert, its assessment's insert, its acceptance's work read and insert).
           // The batch adds none: its other version was just saved, so the exchange's memo
           // holds it, and its sources are none. Two review calls would instead add a second
-          // registration, dispatch and count, about 8 commands.
-          assert.ok(commands <= 56, "commands: " + commands);
+          // registration, dispatch and count, about 8 commands. 57 since 2026-12-21: the
+          // text's dispatch reads the book's current sources once, to refuse other work
+          // while work made from older work remains (run ae1686d7).
+          assert.ok(commands <= 57, "commands: " + commands);
         } finally {
           client.off("commandStarted", counted);
           await forgetK9Work();
@@ -2370,7 +2385,9 @@ test("booklet exchange", async (t) => {
           brief(reviewing),
         );
         const review = JSON.parse(reviewing.request);
-        assert.deepEqual(review.constraints, { attempt: 2 });
+        // The reviewer judges against the brief and the creator's answers (2026-12-21).
+        assert.ok(review.constraints.brief);
+        assert.deepEqual(withoutFacts(review.constraints), { attempt: 2 });
         const saved = (await production()).subjects[0].artifacts[0];
         await observe(
           "child-quality-reviewer",
@@ -2630,6 +2647,26 @@ test("booklet exchange", async (t) => {
           JSON.parse(reviewed.context).acceptanceReview?.revisionId,
           revision.revisionId,
         );
+        // R06: accepting a creator's change's work ends its scope before assembly, so a
+        // book whose creator asked for no more questions is not held (staging 2026-12-21).
+        const book = await production();
+        await db.collection("consumptionAllocations").insertOne({
+          _id: "accepted-change-story" as never,
+          orderId: book.orderId,
+          ownerId: "owner",
+          chargeId: "accepted-change-fixture",
+          category: "story",
+          revoked: false,
+        });
+        await db.collection("bookletProductions").updateOne(
+          { _id: "production" as never },
+          {
+            $set: {
+              revisionChargeId: "accepted-change-fixture",
+              openRevisionChargeIds: ["accepted-change-fixture"],
+            },
+          },
+        );
         const acceptedNow = await exchange({
           fence: reviewed.fence,
           decision: {
@@ -2653,6 +2690,17 @@ test("booklet exchange", async (t) => {
         assert.equal(
           (await production()).subjects[0].artifacts[0].acceptedRevisionId,
           revision.revisionId,
+        );
+        assert.deepEqual((await production()).openRevisionChargeIds, []);
+        await db
+          .collection("consumptionAllocations")
+          .deleteOne({ _id: "accepted-change-story" as never });
+        await db.collection("bookletProductions").updateOne(
+          { _id: "production" as never },
+          {
+            $set: { revisionChargeId: book.revisionChargeId },
+            $unset: { openRevisionChargeIds: "" },
+          },
         );
         const asked = await exchange({
           fence: acceptedNow.fence,
@@ -3088,7 +3136,77 @@ test("booklet exchange", async (t) => {
         await pointTo(copyId);
         try {
           // The work it shows changed, so neither C nor D refuses the same ID.
-          await ask(shown(), laterAgain.fence);
+          const last = await ask(shown(), laterAgain.fence);
+          // R06 (staging 2026-12-21): a change typed before the book is assembled ends when
+          // its changed work is shown again; a clarification that shows none keeps it open.
+          // Before, it never ended, and every later picture was refused for good.
+          const charge = "typed-change-fixture";
+          await db.collection("consumptionAllocations").insertOne({
+            _id: "typed-change-story" as never,
+            orderId: book.orderId,
+            ownerId: "owner",
+            chargeId: charge,
+            category: "story",
+            revoked: false,
+          });
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { revisionChargeId: charge } },
+            );
+          try {
+            const clarifying = await exchange({
+              fence: last.fence,
+              humanResponse: await answer(last, ["continue"]),
+              decision: {
+                reason: "Ask what the creator meant.",
+                actions: [
+                  checkpoint(
+                    "Which crew do you mean?",
+                    ["ship", "navy"],
+                    "crew",
+                  ),
+                ],
+              },
+            });
+            assert.equal(clarifying.next, "ask", brief(clarifying));
+            const open = await production();
+            assert.equal(open.openRevisionChargeIds, undefined);
+            assert.equal(open.revisionChargeId, charge);
+            const reshowing = checkpoint(
+              "Is the changed story right?",
+              ["continue", "finish"],
+              "story-checkpoint-3",
+            );
+            reshowing.turn.parts.splice(1, 0, {
+              type: "synopsis",
+              target: "story",
+              title: "The changed story",
+              body: "Now longer.",
+            } as never);
+            const reshown = await exchange({
+              fence: clarifying.fence,
+              humanResponse: await answer(clarifying, ["ship"]),
+              decision: { reason: "Show the change.", actions: [reshowing] },
+            });
+            assert.equal(reshown.next, "ask", brief(reshown));
+            const ended = await production();
+            assert.deepEqual(ended.openRevisionChargeIds, []);
+            // The charge stays the funding identity of the work it started.
+            assert.equal(ended.revisionChargeId, charge);
+          } finally {
+            await db
+              .collection("consumptionAllocations")
+              .deleteOne({ _id: "typed-change-story" as never });
+            await db.collection("bookletProductions").updateOne(
+              { _id: "production" as never },
+              {
+                $set: { revisionChargeId: book.revisionChargeId },
+                $unset: { openRevisionChargeIds: "" },
+              },
+            );
+          }
         } finally {
           await pointTo(current._id as unknown as string);
           await db
@@ -3670,7 +3788,7 @@ test("booklet exchange", async (t) => {
               (reviewed.requestPayload as any).items.map(
                 (item: any) => item.itemId,
               ),
-              (reviewed.requestPayload as any).constraints,
+              withoutFacts((reviewed.requestPayload as any).constraints),
             ],
             [["review"], {}],
           );
@@ -4550,7 +4668,7 @@ test("booklet exchange", async (t) => {
             review.items.map((item: any) => item.itemId),
             ["review", "request"],
           );
-          assert.deepEqual(review.constraints, { checks: 2 });
+          assert.deepEqual(withoutFacts(review.constraints), { checks: 2 });
           const generate = (await db.collection("bookletWork").findOne({
             productionId: "production",
             callId: fingerprint(["exchange-generate", "checked-1"]),
@@ -4691,9 +4809,12 @@ test("booklet exchange", async (t) => {
 
           // The replacement is a first attempt: its Generate needs no correction metadata.
           const second = await picture(accept.fence, "checked-2", "medium");
-          assert.deepEqual(JSON.parse(second.request).constraints, {
-            checks: 2,
-          });
+          assert.deepEqual(
+            withoutFacts(JSON.parse(second.request).constraints),
+            {
+              checks: 2,
+            },
+          );
           const generated = await db.collection("bookletWork").findOne({
             callId: fingerprint(["exchange-generate", "checked-2"]),
           });
@@ -4730,7 +4851,7 @@ test("booklet exchange", async (t) => {
             single.items.map((item: any) => item.itemId),
             ["review"],
           );
-          assert.deepEqual(single.constraints, {});
+          assert.deepEqual(withoutFacts(single.constraints), {});
           const passed = await decided(third, { review: "pass" });
           assert.deepEqual(
             passed.outcomes.map((o: any) => o.action + ":" + o.status),
@@ -4828,6 +4949,22 @@ test("booklet exchange", async (t) => {
           assert.ok(
             listed.some((chain) => chain.rootId === redrawn.correction.rootId),
             JSON.stringify(listed),
+          );
+
+          // checked-output was made from the mixed-output this redraw replaced: until it is
+          // revised, the app refuses other work (staging 2026-12-21). The tests after this
+          // one draw other pictures, so the redraw's acceptance is set aside here.
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: { "subjects.$[s].artifacts.$[a].acceptedRevisionId": null },
+            },
+            {
+              arrayFilters: [
+                { "s.artifacts.id": "mixed-output" },
+                { "a.id": "mixed-output" },
+              ],
+            },
           );
 
           // A drawn picture lost before it was stored (#64, real journey 4): the Manager can
@@ -6355,7 +6492,7 @@ test("booklet exchange", async (t) => {
                 retryOrdinal: row.retryOrdinal,
                 correction: row.correction ?? null,
                 items: row.requestPayload.items.map((i: any) => i.itemId),
-                constraints: row.requestPayload.constraints,
+                constraints: withoutFacts(row.requestPayload.constraints),
                 targetIds: row.targetIds,
               }),
             ),
@@ -6413,7 +6550,7 @@ test("booklet exchange", async (t) => {
             (w: any) => w.service === "quality-reviewer",
           );
           assert.deepEqual(review.items, ["review", "request"]);
-          assert.deepEqual(review.constraints, { checks: 2 });
+          assert.deepEqual(withoutFacts(review.constraints), { checks: 2 });
           assert.equal(two.assessments.length, 2);
           assert.ok(
             two.assessments.every(

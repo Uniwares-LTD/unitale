@@ -73,8 +73,10 @@ import {
   exchangeSession,
   inExchangeCall,
   readImmutable,
+  readImmutables,
   rememberImmutable,
 } from "./session-db";
+import { madeFromOlder, reviseAll, reviseFirst } from "./staleness-v2";
 
 type CreateInput = Parameters<
   ReturnType<typeof bookletRepository>["createProduction"]
@@ -251,6 +253,47 @@ export function retryGrantable(
     !row.retryAuthorization &&
     row.correctionRootId ===
       correctionRootOf(p._id, row, p.revisionChargeId ?? "platform")
+  );
+}
+
+/**
+ * The R06 revision category a creative target belongs to, and the stage flags the
+ * lock checks use: one rule for the charge scope and for ending it (requestHuman).
+ */
+function revisionCategoryOf(
+  subject: Pick<ProductionV2["subjects"][number], "kind">,
+  artifact: Pick<ProductionV2["subjects"][number]["artifacts"][number], "kind">,
+) {
+  const story = [
+    "concept",
+    "outline",
+    "manuscript",
+    "roster",
+    "description",
+  ].includes(artifact.kind);
+  const style = artifact.kind === "style" || subject.kind === "style-sample";
+  const reference =
+    ["character", "location"].includes(subject.kind) &&
+    ["image-spec", "reference"].includes(artifact.kind);
+  const category = style
+    ? "style"
+    : reference
+      ? "reference"
+      : subject.kind === "page"
+        ? "page"
+        : "story";
+  return { story, style, reference, category };
+}
+
+/** Whether the checkpoint records a creator's change the app started (R06): data the
+ * Manager also reads, never a decision about what to ask. */
+function changeRecorded(p: Pick<ProductionV2, "checkpoint">) {
+  const asked = (p.checkpoint as { humanInteraction?: unknown } | null)
+    ?.humanInteraction;
+  return (
+    !!asked &&
+    typeof asked === "object" &&
+    (asked as { change?: unknown }).change !== undefined
   );
 }
 
@@ -527,6 +570,172 @@ export function bookletRepositoryV2(
         );
     }
   }
+  /** The revision charges whose scope bounds creative work now (R06): a list missing on
+   * an older production reads as its `revisionChargeId` alone. */
+  function scopeCharges(p: ProductionV2) {
+    return (
+      p.openRevisionChargeIds ??
+      (p.revisionChargeId ? [p.revisionChargeId] : [])
+    );
+  }
+  /** Each open charge's allocations, by charge, in the charges' order. */
+  async function scopeAllocations(p: ProductionV2, session: ClientSession) {
+    const charges = scopeCharges(p);
+    if (!charges.length) return [];
+    const rows = await db
+      .collection("consumptionAllocations")
+      .find(
+        {
+          orderId: p.orderId,
+          ownerId: actor.uid,
+          chargeId: { $in: charges },
+          revoked: false,
+        },
+        { session },
+      )
+      .toArray();
+    return charges.map((chargeId) => ({
+      chargeId,
+      allocations: rows.filter((row) => row.chargeId === chargeId),
+    }));
+  }
+  /** The open charges whose work was accepted after they started: an acceptance of a
+   * target in a charge's allocated category, made after its first allocation. */
+  async function acceptedChanges(
+    p: ProductionV2,
+    scope: Awaited<ReturnType<typeof scopeAllocations>>,
+    session: ClientSession,
+  ) {
+    const started = (charge: (typeof scope)[number]) =>
+      charge.allocations
+        .map((a) => new Date(String(a.createdAt)).getTime())
+        .filter((t) => Number.isFinite(t))
+        .sort((a, b) => a - b)[0];
+    const times = scope.map(started).filter((t) => t !== undefined);
+    if (!times.length) return new Set<string>();
+    const rows = await acceptances
+      .find(
+        {
+          ownerId: actor.uid,
+          productionId: p._id,
+          createdAt: { $gte: new Date(Math.min(...times)) },
+        },
+        { session, projection: { targetIds: 1, revisionId: 1, createdAt: 1 } },
+      )
+      .toArray();
+    // The accepted artifact: named in targetIds, or (when they name only its subject,
+    // which recordAcceptance also takes) the one whose accepted revision it is.
+    const categoriesOf = (row: { targetIds: string[]; revisionId: string }) =>
+      p.subjects.flatMap((subject) =>
+        subject.artifacts
+          .filter(
+            (a) =>
+              row.targetIds.includes(a.id) ||
+              (row.targetIds.includes(subject.id) &&
+                !!row.revisionId &&
+                a.acceptedRevisionId === row.revisionId),
+          )
+          .map((a) => revisionCategoryOf(subject, a).category),
+      );
+    return new Set(
+      scope
+        .filter((charge) => {
+          const from = started(charge);
+          return (
+            from !== undefined &&
+            rows.some(
+              (row) =>
+                row.createdAt.getTime() >= from &&
+                categoriesOf(row).some((category) =>
+                  charge.allocations.some(
+                    (a) => String(a.category) === category,
+                  ),
+                ),
+            )
+          );
+        })
+        .map((charge) => charge.chargeId),
+    );
+  }
+  /** Before the book is assembled, ends the scope of each open charge whose allocated
+   * categories include one of these (the change's work was shown or accepted). A change
+   * names one category, so a charge holds one. The charge stays the funding identity. */
+  async function endChangeScope(
+    p: ProductionV2,
+    categories: Set<string>,
+    session: ClientSession,
+  ) {
+    if (p.currentManifestRevisionId !== null || !categories.size) return;
+    const scope = await scopeAllocations(p, session);
+    const open = scope
+      .filter(
+        (charge) =>
+          !charge.allocations.some((a) => categories.has(String(a.category))),
+      )
+      .map((charge) => charge.chargeId);
+    if (open.length < scope.length) p.openRevisionChargeIds = open;
+  }
+  /**
+   * The artifacts among `artifactIds` whose current revision was made from an older
+   * version of other work, with what it cites at an older revision. One command for the
+   * revisions this exchange has not read yet (`readImmutables`).
+   */
+  async function olderWork(
+    p: ProductionV2,
+    artifactIds: string[],
+    session: ClientSession,
+    // The whole book: one command reading only the revisions' sources, not their content.
+    { projected = false }: { projected?: boolean } = {},
+  ) {
+    const current = new Map(
+      p.subjects
+        .flatMap((subject) => subject.artifacts)
+        .filter((a) => artifactIds.includes(a.id) && a.currentRevisionId)
+        .map((a) => [String(a.currentRevisionId), a.id] as const),
+    );
+    const rows: Pick<RevisionV2, "_id" | "productionId" | "sources">[] =
+      projected
+        ? current.size
+          ? await revisions
+              .find(
+                {
+                  ownerId: actor.uid,
+                  productionId: p._id,
+                  _id: { $in: [...current.keys()] },
+                },
+                {
+                  session,
+                  projection: {
+                    _id: 1,
+                    productionId: 1,
+                    "sources.artifactId": 1,
+                    "sources.revisionId": 1,
+                  },
+                },
+              )
+              .toArray()
+          : []
+        : await readImmutables<RevisionV2>(
+            db,
+            "bookletRevisions",
+            actor.uid,
+            [...current.keys()],
+            session,
+          );
+    const older = new Map<string, string[]>();
+    for (const row of rows) {
+      const artifactId = current.get(row._id);
+      if (!artifactId || row.productionId !== p._id) continue;
+      const from = madeFromOlder(p, { artifactId, sources: row.sources });
+      if (from.length) older.set(artifactId, from);
+    }
+    // Book order, so a refusal names the same revision first every time.
+    return new Map(
+      [...current.values()].flatMap((id) =>
+        older.has(id) ? [[id, older.get(id)!] as const] : [],
+      ),
+    );
+  }
   async function guardCreativeTargets(
     p: ProductionV2,
     targetIds: string[],
@@ -536,6 +745,8 @@ export function bookletRepositoryV2(
     // locked could never be accepted, and the book never completed).
     { lockedStagesOpen = false }: { lockedStagesOpen?: boolean } = {},
   ) {
+    let scope = await scopeAllocations(p, session);
+    let settled = false;
     for (const targetId of targetIds) {
       const subject = p.subjects.find((s) =>
         s.artifacts.some((a) => a.id === targetId),
@@ -545,20 +756,12 @@ export function bookletRepositoryV2(
         throw bookletConflict(
           "Choose an available creative target: this one is unavailable.",
         );
-      const story = [
-        "concept",
-        "outline",
-        "manuscript",
-        "roster",
-        "description",
-      ].includes(artifact.kind);
-      const style =
-        artifact.kind === "style" || subject.kind === "style-sample";
-      const reference =
-        ["character", "location"].includes(subject.kind) &&
-        ["image-spec", "reference"].includes(artifact.kind);
+      const { story, style, reference, category } = revisionCategoryOf(
+        subject,
+        artifact,
+      );
       // Name the stage, so the Manager can tell which work stays open (#64, P7 journey 2).
-      const locked = lockedStagesOpen
+      let locked = lockedStagesOpen
         ? null
         : story && p.stageLocks.story
           ? "story"
@@ -567,45 +770,80 @@ export function bookletRepositoryV2(
             : reference && p.stageLocks.references
               ? "reference"
               : null;
+      // Work made from an older version of other work is revised (or revalidated with
+      // current sources) in a locked stage too: the book cannot complete with it (2026-12-21).
+      if (locked && (await olderWork(p, [targetId], session)).has(targetId))
+        locked = null;
+      // So is a revision that work made since the lock, until it is accepted: a review
+      // of the revised cast found a defect, and its correction was refused as locked
+      // (staging 2026-12-21, runs be7960dc and 2f79eaa2, paused twice).
+      if (
+        locked &&
+        artifact.currentRevisionId &&
+        artifact.currentRevisionId !== artifact.acceptedRevisionId
+      ) {
+        const lock =
+          p.stageLocks[
+            (locked === "reference"
+              ? "references"
+              : locked) as keyof ProductionV2["stageLocks"]
+          ];
+        const made = await revisions.findOne(
+          {
+            _id: artifact.currentRevisionId,
+            ownerId: actor.uid,
+            productionId: p._id,
+          },
+          { session, projection: { createdAt: 1 } },
+        );
+        if (lock && made && made.createdAt > lock.lockedAt) locked = null;
+      }
       if (locked)
         throw bookletConflict(
           `Choose a target in an open stage: the ${locked} stage is locked.`,
         );
-      if (p.revisionChargeId) {
-        const category = style
-          ? "style"
-          : reference
-            ? "reference"
-            : subject.kind === "page"
-              ? "page"
-              : "story";
-        const allocated = await db
-          .collection("consumptionAllocations")
-          .find(
-            {
-              orderId: p.orderId,
-              ownerId: actor.uid,
-              chargeId: p.revisionChargeId,
-              category,
-              revoked: false,
-            },
-            { session },
-          )
-          .toArray();
-        if (
-          !allocated.some(
-            (allocation) =>
-              category === "story" ||
-              allocation.subjectId === subject.id ||
-              (artifact.kind === "style" &&
-                p.subjects
-                  .filter((s) => s.kind === "style-sample")
-                  .every((s) => allocated.some((a) => a.subjectId === s.id))),
-          )
-        )
-          throw bookletConflict(
-            "Pause: the revision is outside the current financial consent.",
-          );
+      if (!scope.length) continue;
+      const inScope = () => {
+        const allocated = scope.flatMap((charge) =>
+          charge.allocations.filter((a) => a.category === category),
+        );
+        return allocated.some(
+          (allocation) =>
+            category === "story" ||
+            allocation.subjectId === subject.id ||
+            (artifact.kind === "style" &&
+              p.subjects
+                .filter((s) => s.kind === "style-sample")
+                .every((s) => allocated.some((a) => a.subjectId === s.id))),
+        );
+      };
+      // A change whose work was accepted before its scope could end that way (a book
+      // changed before this release: staging 2026-12-21) ends now, read once per call.
+      if (!inScope() && !settled && p.currentManifestRevisionId === null) {
+        settled = true;
+        const ended = await acceptedChanges(p, scope, session);
+        if (ended.size) {
+          scope = scope.filter((charge) => !ended.has(charge.chargeId));
+          p.openRevisionChargeIds = scope.map((charge) => charge.chargeId);
+          if (!scope.length) continue;
+        }
+      }
+      if (!inScope()) {
+        // Before the book is assembled, a creator's change ends when its work is shown
+        // again (requestHuman); a finished book's change covers only what it names.
+        // Neither is a pause: a Continue would meet the same refusal (staging 2026-12-21).
+        const changed = [
+          ...new Set(
+            scope.flatMap((charge) =>
+              charge.allocations.map((a) => String(a.category)),
+            ),
+          ),
+        ].sort();
+        throw bookletConflict(
+          p.currentManifestRevisionId === null
+            ? `Finish the creator's ${changed.join(" and ") || "requested"} change first: revise and accept its work; then other work can start.`
+            : `Stay inside the creator's ${changed.join(" and ") || "requested"} change: this target is outside it. Finish the change, then complete the book.`,
+        );
       }
     }
   }
@@ -627,11 +865,20 @@ export function bookletRepositoryV2(
         p.creativeConfigSnapshot.storyPages +
         Number(p.creativeConfigSnapshot.includeCover),
     };
-    if (
-      p.subjects.filter((s) => s.kind === subject.kind).length >=
-      limits[subject.kind]
-    )
-      throw bookletConflict("Reduce the subjects: their capacity is exceeded.");
+    const same = p.subjects.filter((s) => s.kind === subject.kind);
+    // Name the subjects the book already has (staging 2026-12-21, run e9826d88: a cast
+    // remade with new IDs was refused without them, and the Manager paused).
+    if (same.length >= limits[subject.kind])
+      throw bookletConflict(
+        same.length && ["character", "location"].includes(subject.kind)
+          ? `Use the ${subject.kind} subjects the book already has (${same
+              .slice(0, 8)
+              .map((s) => s.id)
+              .join(
+                ", ",
+              )}${same.length > 8 ? ", …" : ""}): it holds at most ${limits[subject.kind]}, so "${subject.id}" cannot be added. If this remakes them, its result cannot be saved: send that work again as the only action of a decision; the app gives it these IDs to keep.`
+          : "Reduce the subjects: their capacity is exceeded.",
+      );
     if (
       subject.pageRole === "cover" &&
       (!p.creativeConfigSnapshot.includeCover ||
@@ -1476,10 +1723,47 @@ export function bookletRepositoryV2(
               (row.service === "image-executor" && row.operation === "prepare"))
           )
             await guardCreativeTargets(p, row.targetIds, session);
+          // While work made from an older version of other work remains, only its own
+          // revision (and the reviews that judge it) is dispatched: everything else is
+          // refused naming what to revise first (staging 2026-12-21: pages and pictures were
+          // made from text written before a story change; on Continue the Manager reviewed
+          // the old book again and paused instead of revising it).
+          if (p.lifecycleState === "in-progress" && row.service !== "manager") {
+            const cited = [
+              ...new Set(
+                row.sources
+                  .map((source) => source.artifactId)
+                  .filter((artifactId) => !row.targetIds.includes(artifactId)),
+              ),
+            ];
+            // A review of one artifact judges the work it names, so only its cited sources
+            // are checked (revisions this exchange already read); any other dispatch reads
+            // the whole book's current sources in one projected command.
+            const review =
+              row.service === "quality-reviewer" &&
+              row.operation !== "whole_book";
+            const book = review
+              ? await olderWork(p, cited, session)
+              : await olderWork(
+                  p,
+                  p.subjects.flatMap((s) => s.artifacts.map((a) => a.id)),
+                  session,
+                  { projected: true },
+                );
+            const source = cited.find((id) => book.has(id));
+            if (source)
+              throw bookletConflict(reviseFirst(source, book.get(source)!));
+            if (
+              book.size &&
+              !review &&
+              !row.targetIds.some((id) => book.has(id))
+            )
+              throw bookletConflict(reviseAll(book));
+          }
           const funding = p.revisionChargeId ?? "platform";
           if (row.correctionRootId !== correctionRoot(p, row, funding))
             throw bookletConflict(
-              "Read the context again and retry: the work funding identity changed.",
+              "Send this work again with a fresh callId: its funding changed when the creator's change started (the work funding identity changed).",
             );
           if (
             row.category !== "nonPaid" &&
@@ -1509,7 +1793,48 @@ export function bookletRepositoryV2(
                     !onlyAskedForInput(previous.resultPayload) &&
                     !discarded.has(previous.callId),
                 );
-            if (attempted)
+            // Work already made and accepted is done: say so first, so the Manager goes
+            // on rather than pausing on a refusal it cannot fix (staging 2026-12-21: a
+            // creator's change, revised and accepted, was sent again and the book paused).
+            const made = p.subjects
+              .flatMap((s) => s.artifacts)
+              .filter((a) => row.targetIds.includes(a.id));
+            const done =
+              attempted?.status === "succeeded" &&
+              made.length > 0 &&
+              made.every(
+                (a) =>
+                  !!a.acceptedRevisionId &&
+                  a.acceptedRevisionId === a.currentRevisionId,
+              );
+            // Work made from an older version is made again from the current one: an
+            // earlier attempt does not refuse it.
+            // Only a remake that cites the current work counts, so a remake that would be
+            // made from older work again is refused like any repeat.
+            const versions = new Map(
+              p.subjects
+                .flatMap((s) => s.artifacts)
+                .map((a) => [a.id, a] as const),
+            );
+            const remake =
+              !!attempted &&
+              row.sources.every((source) => {
+                const cited = versions.get(source.artifactId);
+                return (
+                  row.targetIds.includes(source.artifactId) ||
+                  !cited ||
+                  source.revisionId === cited.currentRevisionId ||
+                  source.revisionId === cited.acceptedRevisionId
+                );
+              }) &&
+              (await olderWork(p, row.targetIds, session)).size > 0;
+            if (attempted && !remake && done)
+              throw bookletConflict(
+                p.currentManifestRevisionId === null && changeRecorded(p)
+                  ? `Go on with the creator's change: ${attempted.callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`
+                  : `Go on with the next step: ${attempted.callId} already made this work and it is accepted. Send it again only with registration.correction {family, findingIds} naming a confirmed finding.`,
+              );
+            if (attempted && !remake)
               throw bookletConflict(
                 `Add correction metadata: the creative target was already attempted by ${attempted.callId} (${attempted.status}). Review or accept that result, or replace it with registration.correction {family, findingIds} naming a confirmed finding.`,
               );
@@ -1560,6 +1885,31 @@ export function bookletRepositoryV2(
                   : subject.kind === "page"
                     ? ["story", "style", "references"]
                     : ["story", "style"];
+              // A stage locks only with none of its work made from an older version of
+              // other work: once locked, nothing would show it before completion.
+              const locking = stages.filter((stage) => !p.stageLocks[stage]);
+              if (locking.length) {
+                const kinds = new Set(
+                  locking.map((stage) =>
+                    stage === "references" ? "reference" : stage,
+                  ),
+                );
+                const inStage = p.subjects.flatMap((s) =>
+                  s.artifacts
+                    .filter((a) => {
+                      const c = revisionCategoryOf(s, a);
+                      return (
+                        (c.story && kinds.has("story")) ||
+                        (c.style && kinds.has("style")) ||
+                        (c.reference && kinds.has("reference"))
+                      );
+                    })
+                    .map((a) => a.id),
+                );
+                const [first] = await olderWork(p, inStage, session);
+                if (first)
+                  throw bookletConflict(reviseFirst(first[0], first[1]));
+              }
               for (const stage of stages)
                 p.stageLocks[stage] ??= {
                   operationId: row.callId,
@@ -1990,6 +2340,28 @@ export function bookletRepositoryV2(
                   "Include every request target and its retained images in the turn parts: some are missing.",
                 );
           }
+          // A creator's change made before the book is assembled ends when its work is
+          // shown again or accepted: the rest of the book then carries on (staging
+          // 2026-12-21: the scope never ended, so the style sample, references and pages
+          // were refused for good). A question that shows none of it (a clarification)
+          // keeps it open.
+          await endChangeScope(
+            p,
+            new Set(
+              value.targets.flatMap((target) => {
+                const subject = p.subjects.find((s) =>
+                  s.artifacts.some((a) => a.id === target.artifactId),
+                );
+                const artifact = subject?.artifacts.find(
+                  (a) => a.id === target.artifactId,
+                );
+                return subject && artifact
+                  ? [revisionCategoryOf(subject, artifact).category]
+                  : [];
+              }),
+            ),
+            session,
+          );
           const requestId = randomUUID();
           const presentation = uiPayloadSchema.parse({
             version: 1,
@@ -2101,8 +2473,9 @@ export function bookletRepositoryV2(
             await activeManager(p, value.runId, value.holderId, session);
             if (revision.kind !== "book-manifest")
               await guardCreativeTargets(p, [revision.artifactId], session, {
-                // Saves are refused in a locked stage, so its current revision
-                // predates the lock; a repeat acceptance stays refused.
+                // A locked stage's current revision predates the lock, or was made
+                // since under guardCreativeTargets' exceptions (work made from older
+                // work, then its unaccepted revisions); a repeat acceptance stays refused.
                 lockedStagesOpen:
                   artifact.currentRevisionId === revision._id &&
                   artifact.acceptedRevisionId !== revision._id,
@@ -2125,6 +2498,14 @@ export function bookletRepositoryV2(
           boundState(row);
           await acceptances.insertOne(row, { session });
           artifact.acceptedRevisionId = revision._id;
+          // Accepting the change's work ends its scope, so a book whose creator asked for
+          // no more questions is never held for a checkpoint the package skips.
+          if (revision.kind !== "book-manifest")
+            await endChangeScope(
+              p,
+              new Set([revisionCategoryOf(subject, artifact).category]),
+              session,
+            );
           return { acceptanceId: row._id };
         },
       );
@@ -2231,15 +2612,20 @@ export function bookletRepositoryV2(
               "Read the context again and retry: the selected manifest changed before completion.",
             );
           const selected = new Map<string, RevisionV2>();
-          const pending = draft.sources.filter(
-            (source) => source.artifactId !== draft.artifactId,
-          );
+          // Each dependency with the artifact that cites it, so a refusal names both.
+          const pending = draft.sources
+            .filter((source) => source.artifactId !== draft.artifactId)
+            .map((source) => ({ ...source, citedBy: draft.artifactId }));
           while (pending.length) {
             const source = pending.pop()!;
             const entry = entries.get(source.artifactId);
             if (entry?.artifact.acceptedRevisionId !== source.revisionId)
               throw bookletConflict(
-                "Cite exact Manager-selected revisions as manifest dependencies: they are not identified.",
+                !entry
+                  ? `Revise ${source.citedBy} first: it cites ${source.artifactId}, which this book does not have.`
+                  : entry.artifact.currentRevisionId === source.revisionId
+                    ? `Review and accept ${source.artifactId} first: ${source.citedBy} was made from it and it is not accepted yet. Then complete again.`
+                    : reviseFirst(source.citedBy, [source.artifactId]),
               );
             const row =
               selected.get(source.revisionId) ??
@@ -2267,9 +2653,14 @@ export function bookletRepositoryV2(
             selected.set(row._id, row);
             // Same-artifact predecessor sources are historical lineage, not current dependencies.
             pending.push(
-              ...row.sources.filter(
-                (dependency) => dependency.artifactId !== row.artifactId,
-              ),
+              ...row.sources
+                .filter(
+                  (dependency) => dependency.artifactId !== row.artifactId,
+                )
+                .map((dependency) => ({
+                  ...dependency,
+                  citedBy: row.artifactId,
+                })),
             );
           }
           const layout = [...selected.values()].find(
@@ -2543,6 +2934,16 @@ export function bookletRepositoryV2(
                 },
                 { session },
               );
+              // The accepted manifest saved again while a newer one is current: it is
+              // current again, with its review and acceptance (staging 2026-12-21, run
+              // 0883fcbd: the Manager re-saved the pages' manifest, got the accepted
+              // revision back, the newer one stayed current, and it paused).
+              if (
+                prior &&
+                prior._id === artifact.acceptedRevisionId &&
+                artifact.currentRevisionId !== prior._id
+              )
+                artifact.currentRevisionId = prior._id;
               if (prior)
                 return { revisionId: prior._id, ordinal: prior.ordinal };
             }
@@ -3112,8 +3513,8 @@ export function bookletRepositoryV2(
               { $addToSet: { attachments: row._id } },
               { session },
             );
-          // Every path here checked guardCreativeTargets first: recordAcceptance relies on
-          // a locked stage's current revision predating its lock (#64, P7).
+          // Every path here checked guardCreativeTargets first: a locked stage's current
+          // revision predates its lock or was made under its exceptions (#64, P7).
           artifact.currentRevisionId = row._id;
           return { revisionId: row._id, ordinal: row.ordinal };
         },

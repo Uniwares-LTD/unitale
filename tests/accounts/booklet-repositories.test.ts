@@ -1294,7 +1294,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                 },
               },
             );
-            await assert.rejects(call(), /financial consent/);
+            await assert.rejects(call(), /the creator.s [a-z ]*change/);
             await unchanged();
             await f.db.collection("bookletProductions").updateOne(
               { _id: p._id as never },
@@ -1329,6 +1329,199 @@ test("booklet repositories preserve embedded identities and transactional bounda
             key: "automatic-allowance-remains",
           }),
           /latest confirmed/,
+        );
+        await t.test(
+          "work made from an older version of other work is named, and only it passes a lock",
+          async () => {
+            // Staging 2026-12-21: a story change revised the outline; the text written from
+            // the old outline stayed, pages were built on it, and completion refused the book.
+            const before = await repo.getProduction(p._id);
+            const all = before.subjects.flatMap((s) =>
+              s.artifacts.map((a) => ({ subject: s, artifact: a })),
+            );
+            const text = all.find((e) =>
+              ["concept", "outline", "manuscript"].includes(e.artifact.kind),
+            )!;
+            const other = all.find((e) => e.artifact.id !== text.artifact.id)!;
+            const changed = structuredClone(before);
+            for (const s of changed.subjects)
+              for (const a of s.artifacts) {
+                if (a.id === text.artifact.id) {
+                  a.currentRevisionId = "made-from-older";
+                  a.acceptedRevisionId = "made-from-older";
+                }
+                if (a.id === other.artifact.id) {
+                  a.currentRevisionId = "newer-version";
+                  a.acceptedRevisionId = "newer-version";
+                }
+              }
+            const review = {
+              ...first,
+              _id: fingerprint("older-review"),
+              callId: "older-review",
+              actionKey: fingerprint(["older-review", "action"]),
+              targetIds: [other.artifact.id],
+              sources: [
+                {
+                  artifactId: text.artifact.id,
+                  revisionId: "made-from-older",
+                  contentHash: "0".repeat(64),
+                },
+              ],
+            };
+            const remake = {
+              ...first,
+              _id: fingerprint("older-remake"),
+              callId: "older-remake",
+              actionKey: fingerprint(["older-remake", "action"]),
+              targetIds: [text.artifact.id],
+              sources: [],
+              correctionRootId: fingerprint("not-this-funding"),
+            };
+            // Staging 2026-12-21 (run ae1686d7): on Continue the Manager reviewed the old
+            // book again instead of revising; any other work is refused naming what to revise.
+            const unrelated = {
+              ...first,
+              _id: fingerprint("older-unrelated"),
+              callId: "older-unrelated",
+              actionKey: fingerprint(["older-unrelated", "action"]),
+              service: "quality-reviewer",
+              operation: "whole_book",
+              targetIds: [other.artifact.id],
+              sources: [],
+            };
+            const fix = {
+              ...remake,
+              _id: fingerprint("older-fix"),
+              callId: "older-fix",
+              actionKey: fingerprint(["older-fix", "action"]),
+            };
+            try {
+              await f.db
+                .collection("bookletProductions")
+                .replaceOne({ _id: p._id as never }, changed);
+              await f.db.collection("bookletRevisions").insertOne({
+                _id: "made-from-older" as never,
+                ownerId: actor.uid,
+                productionId: p._id,
+                documentVersion: 2,
+                artifactId: text.artifact.id,
+                subjectId: text.subject.id,
+                kind: text.artifact.kind,
+                sources: [
+                  {
+                    artifactId: other.artifact.id,
+                    revisionId: "older-version",
+                    contentHash: "0".repeat(64),
+                  },
+                ],
+              });
+              await f.db
+                .collection("bookletWork")
+                .insertMany([review, remake, unrelated] as never[]);
+              // Work built on it is refused by name.
+              await assert.rejects(
+                repo.dispatchWork(p._id, {
+                  ...m(),
+                  callId: review.callId,
+                  requestHash: review.requestHash,
+                }),
+                new RegExp(
+                  `Revise ${text.artifact.id} first: it was made from an earlier ${other.artifact.id}\\.`,
+                ),
+              );
+              await assert.rejects(
+                repo.dispatchWork(p._id, {
+                  ...m(),
+                  callId: unrelated.callId,
+                  requestHash: unrelated.requestHash,
+                }),
+                new RegExp(
+                  `Revise [\\w-]+ first \\(intent revise\\): it was made from .*A locked stage allows this revision; nothing else is built or reviewed until then\\.`,
+                ),
+              );
+              // Its own remake passes the locked story stage; the funding check, next,
+              // refuses this deliberately wrong root.
+              await f.db.collection("bookletProductions").updateOne(
+                { _id: p._id as never },
+                {
+                  $set: {
+                    "stageLocks.story": {
+                      operationId: "story-locked",
+                      lockedAt: new Date(),
+                      sourceRevisionIds: [],
+                    },
+                  },
+                },
+              );
+              await assert.rejects(
+                repo.dispatchWork(p._id, {
+                  ...m(),
+                  callId: remake.callId,
+                  requestHash: remake.requestHash,
+                }),
+                /work funding identity changed/,
+              );
+              // Its revision made since the lock, until accepted, is corrected in the
+              // locked stage too (staging 2026-12-21, runs be7960dc and 2f79eaa2).
+              await f.db.collection("bookletRevisions").insertOne({
+                _id: "made-after-lock" as never,
+                ownerId: actor.uid,
+                productionId: p._id,
+                documentVersion: 2,
+                ordinal: 9999,
+                artifactId: text.artifact.id,
+                subjectId: text.subject.id,
+                kind: text.artifact.kind,
+                sources: [],
+                createdAt: new Date(Date.now() + 60_000),
+              });
+              await f.db.collection("bookletProductions").updateOne(
+                { _id: p._id as never },
+                {
+                  $set: {
+                    "subjects.$[s].artifacts.$[a].currentRevisionId":
+                      "made-after-lock",
+                  },
+                },
+                {
+                  arrayFilters: [
+                    { "s.id": text.subject.id },
+                    { "a.id": text.artifact.id },
+                  ],
+                },
+              );
+              await f.db
+                .collection("bookletWork")
+                .insertOne({ ...fix } as never);
+              await assert.rejects(
+                repo.dispatchWork(p._id, {
+                  ...m(),
+                  callId: fix.callId,
+                  requestHash: fix.requestHash,
+                }),
+                (error: Error) =>
+                  !/stage is locked/.test(error.message) || assert.fail(error),
+              );
+            } finally {
+              await f.db.collection("bookletWork").deleteMany({
+                _id: {
+                  $in: [
+                    review._id,
+                    remake._id,
+                    unrelated._id,
+                    fix._id,
+                  ] as never[],
+                },
+              });
+              await f.db.collection("bookletRevisions").deleteMany({
+                _id: { $in: ["made-from-older", "made-after-lock"] as never[] },
+              });
+              await f.db
+                .collection("bookletProductions")
+                .replaceOne({ _id: p._id as never }, before);
+            }
+          },
         );
         await t.test(
           "image dispatch preserves funding, stage locks and unresolved target isolation",
@@ -1397,7 +1590,92 @@ test("booklet repositories preserve embedded identities and transactional bounda
                     callId,
                     requestHash: row.requestHash,
                   });
-                await assert.rejects(dispatch(), /financial consent/);
+                await assert.rejects(dispatch(), /the creator.s [a-z ]*change/);
+                if (kind === "character") {
+                  // A book changed before the scope could end at acceptance (staging
+                  // 2026-12-21): the change's work, accepted after the change started,
+                  // ends it when a target outside it is next refused. The funding check
+                  // after the scope then refuses this deliberately wrong root instead.
+                  const story = before.subjects
+                    .flatMap((s) => s.artifacts)
+                    .find((a) =>
+                      ["concept", "outline", "manuscript"].includes(a.kind),
+                    )!;
+                  // The change's work is accepted (marked here directly).
+                  const stored = (await f.db
+                    .collection("bookletProductions")
+                    .findOne({ _id: p._id as never }))!;
+                  const marked = structuredClone(stored);
+                  for (const s of marked.subjects)
+                    for (const a of s.artifacts)
+                      if (a.id === story.id)
+                        a.acceptedRevisionId = "legacy-accepted-revision";
+                  await f.db
+                    .collection("bookletProductions")
+                    .replaceOne({ _id: p._id as never }, marked);
+                  const wrongRoot = {
+                    ...row,
+                    _id: fingerprint([callId, "wrong-root"]),
+                    callId: callId + "-wrong-root",
+                    actionKey: fingerprint([callId, "wrong-root"]),
+                    correctionRootId: fingerprint("not-this-funding"),
+                  };
+                  await f.db
+                    .collection("bookletWork")
+                    .insertOne(wrongRoot as never);
+                  await f.db.collection("consumptionAllocations").insertOne({
+                    _id: "legacy-change-story" as never,
+                    orderId: p.orderId,
+                    ownerId: actor.uid,
+                    chargeId: revised.revisionChargeId,
+                    category: "story",
+                    subjectId: "book-subject",
+                    createdAt: new Date(Date.now() - 60_000).toISOString(),
+                    revoked: false,
+                  });
+                  await f.db.collection("bookletAcceptances").insertOne({
+                    _id: "legacy-change-acceptance" as never,
+                    ownerId: actor.uid,
+                    productionId: p._id,
+                    // recordAcceptance takes the subject ID too; the revision
+                    // names which of its artifacts was accepted.
+                    targetIds: [
+                      before.subjects.find((s) =>
+                        s.artifacts.some((a) => a.id === story.id),
+                      )!.id,
+                    ],
+                    revisionId: "legacy-accepted-revision",
+                    createdAt: new Date(),
+                  });
+                  try {
+                    await assert.rejects(
+                      repo.dispatchWork(p._id, {
+                        ...m(),
+                        callId: wrongRoot.callId,
+                        requestHash: wrongRoot.requestHash,
+                      }),
+                      /work funding identity changed/,
+                    );
+                  } finally {
+                    await f.db
+                      .collection("bookletWork")
+                      .deleteOne({ _id: wrongRoot._id as never });
+                    await f.db
+                      .collection("consumptionAllocations")
+                      .deleteOne({ _id: "legacy-change-story" as never });
+                    await f.db
+                      .collection("bookletAcceptances")
+                      .deleteOne({ _id: "legacy-change-acceptance" as never });
+                    await f.db
+                      .collection("bookletProductions")
+                      .replaceOne({ _id: p._id as never }, stored);
+                  }
+                  // Nothing was written: the refused dispatch rolled back.
+                  assert.equal(
+                    (await repo.getProduction(p._id)).openRevisionChargeIds,
+                    undefined,
+                  );
+                }
                 await f.db
                   .collection("consumptionAllocations")
                   .updateOne(
@@ -4340,6 +4618,45 @@ test("booklet repositories preserve embedded identities and transactional bounda
           ),
           /Add correction metadata/,
         );
+        // Work already made and accepted is done: the refusal says to go on, not to add
+        // correction metadata (staging 2026-12-21: a creator's change, revised and
+        // accepted, was sent again and the Manager paused on the refusal).
+        const live = await f.v2.getProduction("production-v2");
+        const accepted = (subjects: typeof live.subjects, id: string | null) =>
+          subjects.map((s) => ({
+            ...s,
+            artifacts: s.artifacts.map((a) =>
+              a.id === "story-v2"
+                ? {
+                    ...a,
+                    currentRevisionId: id ?? a.currentRevisionId,
+                    acceptedRevisionId: id ?? a.acceptedRevisionId,
+                  }
+                : a,
+            ),
+          }));
+        const setSubjects = (subjects: unknown) =>
+          f.db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production-v2" as never },
+              { $set: { subjects } },
+            );
+        await setSubjects(accepted(live.subjects, "accepted-story-fixture"));
+        try {
+          await assert.rejects(
+            f.write((m) =>
+              f.v2.dispatchWork("production-v2", {
+                ...m,
+                callId: disguised.callId,
+                requestHash: disguised.requestHash,
+              }),
+            ),
+            /Go on with the next step: initial already made this work and it is accepted\./,
+          );
+        } finally {
+          await setSubjects(live.subjects);
+        }
         // A result that only asked for input made nothing, so the changed request is a first
         // attempt (#64, P7 real journey 1).
         const asked = {
@@ -4724,7 +5041,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   requestHash: exhausted.requestHash,
                 }),
               ),
-              /funding identity changed/,
+              /work funding identity changed/,
             );
           }
         }

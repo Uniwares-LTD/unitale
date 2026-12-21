@@ -271,7 +271,10 @@ Correction roots bind task, target
 and funding identity. Counts derive from distinct dispatched corrective actions;
 technical retries reuse an action key. No separate correction-budget collection.
 Dispatch requires correction metadata for a changed request on an already attempted
-creative task/target in the same funding scope. Counts are per target, across target
+creative task/target in the same funding scope; when that attempt succeeded and every
+target artifact's accepted revision is its current one, the refusal says the work is
+done and to go on (while the checkpoint records a creator's change, to carry it into the
+later work it touches or show it to the creator). Counts are per target, across target
 regrouping; independent targets do not spend each other's allowance. Other specialist
 operations remain separate tasks. Historical funding resolves through retained commerce
 receipts. Only dispatched attempts count; technical retries count once. This changes
@@ -681,13 +684,26 @@ revision records its funding origin and reopens working state without changing o
 revisions or the selected manifest. MCP and automatic recovery wiring remain
 subsequent work; no orchestrator is activated here.
 
-No document field, relationship, index or migration changes in this admission slice;
-the JSON example and both Mermaid schema versions remain applicable unchanged.
+The admission slice itself changed no document field, relationship, index or migration;
+the change scope below (2026-12-21) adds one optional field.
 
 Production's nullable `revisionChargeId` retains the originating revision charge
-and allocation scope across continuation workflows. It is set atomically by
-revision admission, replaced only by a new revision request, and defaults to null
-for existing drafts. Text and image writes resolve non-revoked allocations through
+across continuation workflows: it is the funding identity of the work that follows. It
+is set atomically by revision admission, replaced only by a new revision request, and
+defaults to null for existing drafts. Which creative targets a change admits is bounded
+separately by the optional v2 `openRevisionChargeIds` (at most 8 charge IDs, set by the
+same admission; staging 2026-12-21). Before the book is assembled, a change typed at a
+question keeps any earlier change not yet ended beside it, and a charge is removed when a
+`request_human` turn shows, or `record_acceptance` accepts, a target in that charge's
+allocated category (a change names one category). A change whose work was accepted before that rule ends
+when a target outside it would next be refused, if an acceptance in its category (the
+artifact it names, or for a subject the artifact whose accepted revision it names) was made after
+its first allocation. Either way the rest of the book then carries on
+under its package, and a book whose creator asked for no more questions is not held for
+a checkpoint. A question that shows none of it (a clarification) leaves the scope open. After assembly, a change replaces the list and
+it is never ended early. A missing list reads as `[revisionChargeId]`, so an older
+production keeps its scope until its change is shown again. No migration or index; a
+release before this field cannot read a production that carries it. Text and image writes resolve non-revoked allocations through
 this identity while still requiring the current active Run. Continuing does not
 create allocations or charges and cannot reset an image allocation's repair budget.
 

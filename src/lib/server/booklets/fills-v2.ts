@@ -2,6 +2,7 @@ import "server-only";
 import { fingerprint } from "../foundation/canonical";
 import { bookletOperationsV2 } from "./work-v2";
 import { correctionRootOf } from "./repository-v2";
+import { madeFromOlder } from "./staleness-v2";
 
 /**
  * What the exchange fills in before the guard checks a Manager action (#64, one-package
@@ -27,6 +28,7 @@ export type FillRevision = {
   contentHash: string;
   content: Obj;
   assets: { assetId: string; sha256: string }[];
+  sources?: { artifactId: string; revisionId: string }[];
 };
 export type FillWork = {
   callId: string;
@@ -144,6 +146,27 @@ function creatorAnswers(
       answer: words(replies[i]),
     }))
     .filter((pair) => pair.answer);
+}
+
+/** The creator's own words typed at earlier questions (the checkpoint's answered list,
+ * already cut to 160 and 200 characters): the latest question replaces humanInteraction,
+ * so a clarification answered before an approval reached no later specialist (staging
+ * 2026-12-21). Choices alone stay out: they are option IDs. Oldest first. */
+function earlierAnswers(
+  answered: unknown,
+  asked: unknown,
+): { question: string; answer: string }[] {
+  const latest = isObj(asked) ? asked.requestId : undefined;
+  return (Array.isArray(answered) ? answered : [])
+    .filter(
+      (r): r is Obj =>
+        isObj(r) &&
+        r.requestId !== latest &&
+        typeof r.prompt === "string" &&
+        typeof r.text === "string" &&
+        r.text.trim() !== "",
+    )
+    .map((r) => ({ question: r.prompt as string, answer: r.text as string }));
 }
 
 /** The subjects and artifacts of the production, by ID. */
@@ -284,6 +307,37 @@ export async function fillAction(
   return args;
 }
 
+/**
+ * The brief and the creator's answers, which the creative specialists develop the book
+ * from and the reviewer judges it against (staging 2026-12-21, run d6c185b9: a review
+ * without them confirmed the creator's own clarification as a defect, and the Manager
+ * paused). Also sent with the reviews the app starts itself.
+ */
+export function creatorFacts(production: Obj): Obj {
+  const brief = production.brief;
+  if (!isObj(brief)) return {};
+  const checkpoint = production.checkpoint;
+  const answers = [
+    ...earlierAnswers(checkpoint?.answered, checkpoint?.humanInteraction),
+    ...creatorAnswers(checkpoint?.humanInteraction),
+  ];
+  return {
+    brief: Object.fromEntries(
+      [
+        "idea",
+        "audience",
+        "language",
+        "characters",
+        "locations",
+        "visualPreferences",
+      ]
+        .filter((name) => brief[name] !== undefined)
+        .map((name) => [name, brief[name]]),
+    ),
+    ...(answers.length ? { creatorAnswers: answers } : {}),
+  };
+}
+
 class Filler {
   private readonly subjects: Map<string, Obj>;
   private readonly artifacts: Map<string, { artifact: Obj; subject: Obj }>;
@@ -410,6 +464,10 @@ class Filler {
     return this.read.get(revisionId)!;
   }
 
+  private creatorFacts(args: Obj) {
+    Object.assign(args.constraints, creatorFacts(this.store.production));
+  }
+
   async service(args: Obj): Promise<Obj> {
     const service = String(args.service ?? "");
     const review = service === "quality-reviewer";
@@ -431,8 +489,10 @@ class Filler {
     // resent request hashes the same.
     if (typeof args.callId === "string")
       args.invocationId = "inv-" + args.callId.slice(0, 124);
-    if (review) await this.review(args, registration);
-    else await this.creative(args, registration);
+    if (review) {
+      await this.review(args, registration);
+      this.creatorFacts(args);
+    } else await this.creative(args, registration);
     // Stable item IDs from each item's subject and operation, unless the Manager named one.
     const used = new Set<string>();
     args.items.forEach((item: Obj, position: number) => {
@@ -608,28 +668,8 @@ class Filler {
     // the model never copies it (#64, P7 real journey 1: a concept with no brief came
     // back needs_input). The creator's answers to the latest questions travel with it, so
     // an answer, delegation included, reaches the work that follows.
-    const brief = this.store.production.brief;
-    if (
-      ["story-planner", "manuscript", "art-director"].includes(service) &&
-      isObj(brief)
-    ) {
-      args.constraints.brief = Object.fromEntries(
-        [
-          "idea",
-          "audience",
-          "language",
-          "characters",
-          "locations",
-          "visualPreferences",
-        ]
-          .filter((name) => brief[name] !== undefined)
-          .map((name) => [name, brief[name]]),
-      );
-      const answers = creatorAnswers(
-        this.store.production.checkpoint?.humanInteraction,
-      );
-      if (answers.length) args.constraints.creatorAnswers = answers;
-    }
+    if (["story-planner", "manuscript", "art-director"].includes(service))
+      this.creatorFacts(args);
     const cited: unknown[] = Array.isArray(args.sources)
       ? [...args.sources]
       : [];
@@ -691,6 +731,23 @@ class Filler {
       if (pages.length)
         for (const item of args.items as Obj[]) item.input.pages = pages;
     }
+    // A cast or locations made again is given the subjects the book already has, so they
+    // keep their IDs (staging 2026-12-21, run e9826d88: a cast remade from the concept and
+    // outline alone proposed new IDs, indexing them exceeded the capacity, and the Manager
+    // paused). They travel as input, not as a cited roster: the one roster holds both kinds,
+    // and a cited revision would refuse the second of a cast and locations saved in turn.
+    if (
+      service === "story-planner" &&
+      ["cast", "locations"].includes(operation)
+    ) {
+      const kind = operation === "cast" ? "character" : "location";
+      const existing = [...this.subjects.values()]
+        .filter((s) => s.kind === kind)
+        .map((s) => ({ id: s.id as string, label: s.label ?? null }));
+      if (existing.length)
+        for (const item of args.items as Obj[])
+          item.input = { ...item.input, existingSubjects: existing };
+    }
     if (
       service === "art-director" &&
       ["character_spec", "location_spec"].includes(operation)
@@ -739,7 +796,38 @@ class Filler {
         );
         if (artifact && typeof artifact.currentRevisionId === "string")
           item.baseline = artifact.currentRevisionId;
+        // Nothing saved to revise (a first draft that came back needs_input, for one):
+        // say so, instead of the generic "baseline missing" refusal the Manager reworded
+        // and repeated until it paused (staging 2026-12-21).
+        else if (artifact)
+          throw new FillRefusal(
+            `Send ${quote(artifact.id)} as new work without intent "revise": it has no saved revision to revise. The app adds the creator's answers to the request.`,
+          );
       }
+    // Work made from an older version of other work says so when the Manager gave no
+    // feedback: the app knows why it is revised (staging 2026-12-21, run f54f096f: a style
+    // revision without feedback was refused and the Manager paused).
+    if (args.intent === "revise") {
+      const unexplained = (args.items as Obj[]).filter(
+        (item) =>
+          typeof item.baseline === "string" &&
+          (!item.feedback ||
+            (typeof item.feedback === "string" && !item.feedback.trim())),
+      );
+      await this.load(unexplained.map((item) => item.baseline));
+      for (const item of unexplained) {
+        const row = this.read.get(item.baseline);
+        const older = row
+          ? madeFromOlder(this.store.production as never, row)
+          : [];
+        if (older.length)
+          item.feedback = `Bring it up to date: it was made from ${older
+            .map((id) => `an earlier ${id}`)
+            .join(
+              " and ",
+            )}. Follow the current sources; keep what they still support.`;
+      }
+    }
     // A correction cites the revision its findings were confirmed on: the review that
     // holds them names it, so the Manager never has to (P7 real journey 3: a picture's
     // correction without its baseline was refused twice and paused).
@@ -766,6 +854,19 @@ class Filler {
           seen.add(r.artifactId);
           cited.push({ artifactId: r.artifactId, revisionId: r.revisionId });
         }
+    }
+    // A revision reads what it revises: the baseline travels as a source (staging
+    // 2026-12-21, run bd58ed86: the style revision cited only the story, and the
+    // art-director answered needs_input without the style it revises). It comes after a
+    // correction's, which cites the revision its findings were confirmed on.
+    const baselines = (args.intent === "revise" ? (args.items as Obj[]) : [])
+      .map((item) => item.baseline)
+      .filter((id): id is string => typeof id === "string");
+    await this.load(baselines);
+    for (const id of baselines) {
+      const row = this.read.get(id);
+      if (row && !citesArtifact(row.artifactId))
+        cited.push({ artifactId: row.artifactId, revisionId: id });
     }
     args.sources = await this.cite(cited, "sources");
     if (service === "image-executor" && operation === "prepare")
