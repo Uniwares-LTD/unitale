@@ -817,7 +817,7 @@ Manager packages 0.4.0 and later call it (0.5.0 is the registered one); the othe
 version stays the same. Refresh the Dify catalog when the package that uses it is
 imported.
 
-**Release status (2026-12-21):** staging carries the code of commit `461df449` (PR #265, promotion #266: the typed-change pause fixes, on top of `673d84ce`, which carries K1 to K11 on the app side). Described below as "since K9", "since K10" and "since K11", the batched text reviews, page references, several pictures per decision and the removal of upload parts after use (G17) are released. Manager package 0.6.0, which uses them, is live on staging (registered and provisioned by the owner, 2026-12-20; staging serves commit `673d84ce`), and its paid replay was run; journey 5 drew four pictures in one prepare.
+**Release status (2026-12-21):** staging carries the code of commit `461df449` (PR #265, promotion #266: the typed-change pause fixes, on top of `673d84ce`, which carries K1 to K11 on the app side). Described below as "since K9", "since K10" and "since K11", the batched text reviews, page references, several pictures per decision and the removal of upload parts after use (G17) are released. Manager package 0.6.0, which uses them, is live on staging (registered and provisioned by the owner, 2026-12-20, first with `673d84ce`; its prompt was revised inside 0.6.0 on 2026-12-21), and its paid replay was run; journey 5 drew four pictures in one prepare.
 
 - **Input:** `{runContext, request, decision?, reason?, executionReady?}`. `request` is a
   JSON string of
