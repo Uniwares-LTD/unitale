@@ -49,6 +49,7 @@ import {
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
+import { madeFromOlder } from "./staleness-v2";
 import {
   exchangeInserted,
   exchangeRead,
@@ -503,11 +504,18 @@ export function createBookletMcpToolsV2(
                 .find(
                   { ...owned, _id: { $in: currentIds as never[] } },
                   {
-                    projection: { _id: 1, artifactId: 1, contentHash: 1 },
+                    // Their sources show work made from an older version of other work.
+                    // One row per artifact with a revision (currentIds), so it is bounded.
+                    projection: {
+                      _id: 1,
+                      artifactId: 1,
+                      contentHash: 1,
+                      "sources.artifactId": 1,
+                      "sources.revisionId": 1,
+                    },
                   },
                 )
                 .sort({ _id: 1 })
-                .limit(17)
                 .toArray(),
           s.db
             .collection<WorkV2 & { resultAvailable: boolean }>("bookletWork")
@@ -574,6 +582,15 @@ export function createBookletMcpToolsV2(
           })),
           16,
         );
+        const older = new Map(
+          revisions.map((row) => [
+            String(row.artifactId),
+            madeFromOlder(s.production, {
+              artifactId: String(row.artifactId),
+              sources: Array.isArray(row.sources) ? row.sources : [],
+            }),
+          ]),
+        );
         // Indexed identities, including artifacts with no revision yet. Without them a
         // read that replaced lastResult made the Manager index the same book again
         // (#64: staging run 1afb2236 looped read, read, index).
@@ -588,6 +605,9 @@ export function createBookletMcpToolsV2(
               kind: artifact.kind,
               currentRevisionId: artifact.currentRevisionId,
               acceptedRevisionId: artifact.acceptedRevisionId,
+              ...(older.get(artifact.id)?.length
+                ? { madeFromOlder: older.get(artifact.id) }
+                : {}),
             })),
           })),
           64,

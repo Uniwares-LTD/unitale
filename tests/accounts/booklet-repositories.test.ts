@@ -1331,6 +1331,123 @@ test("booklet repositories preserve embedded identities and transactional bounda
           /latest confirmed/,
         );
         await t.test(
+          "work made from an older version of other work is named, and only it passes a lock",
+          async () => {
+            // Staging 2026-12-21: a story change revised the outline; the text written from
+            // the old outline stayed, pages were built on it, and completion refused the book.
+            const before = await repo.getProduction(p._id);
+            const all = before.subjects.flatMap((s) =>
+              s.artifacts.map((a) => ({ subject: s, artifact: a })),
+            );
+            const text = all.find((e) =>
+              ["concept", "outline", "manuscript"].includes(e.artifact.kind),
+            )!;
+            const other = all.find((e) => e.artifact.id !== text.artifact.id)!;
+            const changed = structuredClone(before);
+            for (const s of changed.subjects)
+              for (const a of s.artifacts) {
+                if (a.id === text.artifact.id) {
+                  a.currentRevisionId = "made-from-older";
+                  a.acceptedRevisionId = "made-from-older";
+                }
+                if (a.id === other.artifact.id) {
+                  a.currentRevisionId = "newer-version";
+                  a.acceptedRevisionId = "newer-version";
+                }
+              }
+            const review = {
+              ...first,
+              _id: fingerprint("older-review"),
+              callId: "older-review",
+              actionKey: fingerprint(["older-review", "action"]),
+              targetIds: [other.artifact.id],
+              sources: [
+                {
+                  artifactId: text.artifact.id,
+                  revisionId: "made-from-older",
+                  contentHash: "0".repeat(64),
+                },
+              ],
+            };
+            const remake = {
+              ...first,
+              _id: fingerprint("older-remake"),
+              callId: "older-remake",
+              actionKey: fingerprint(["older-remake", "action"]),
+              targetIds: [text.artifact.id],
+              sources: [],
+              correctionRootId: fingerprint("not-this-funding"),
+            };
+            try {
+              await f.db
+                .collection("bookletProductions")
+                .replaceOne({ _id: p._id as never }, changed);
+              await f.db.collection("bookletRevisions").insertOne({
+                _id: "made-from-older" as never,
+                ownerId: actor.uid,
+                productionId: p._id,
+                documentVersion: 2,
+                artifactId: text.artifact.id,
+                subjectId: text.subject.id,
+                kind: text.artifact.kind,
+                sources: [
+                  {
+                    artifactId: other.artifact.id,
+                    revisionId: "older-version",
+                    contentHash: "0".repeat(64),
+                  },
+                ],
+              });
+              await f.db
+                .collection("bookletWork")
+                .insertMany([review, remake] as never[]);
+              // Work built on it is refused by name.
+              await assert.rejects(
+                repo.dispatchWork(p._id, {
+                  ...m(),
+                  callId: review.callId,
+                  requestHash: review.requestHash,
+                }),
+                new RegExp(
+                  `Revise ${text.artifact.id} first: it was made from an earlier ${other.artifact.id}\\.`,
+                ),
+              );
+              // Its own remake passes the locked story stage; the funding check, next,
+              // refuses this deliberately wrong root.
+              await f.db.collection("bookletProductions").updateOne(
+                { _id: p._id as never },
+                {
+                  $set: {
+                    "stageLocks.story": {
+                      operationId: "story-locked",
+                      lockedAt: new Date(),
+                      sourceRevisionIds: [],
+                    },
+                  },
+                },
+              );
+              await assert.rejects(
+                repo.dispatchWork(p._id, {
+                  ...m(),
+                  callId: remake.callId,
+                  requestHash: remake.requestHash,
+                }),
+                /work funding identity changed/,
+              );
+            } finally {
+              await f.db.collection("bookletWork").deleteMany({
+                _id: { $in: [review._id, remake._id] as never[] },
+              });
+              await f.db
+                .collection("bookletRevisions")
+                .deleteOne({ _id: "made-from-older" as never });
+              await f.db
+                .collection("bookletProductions")
+                .replaceOne({ _id: p._id as never }, before);
+            }
+          },
+        );
+        await t.test(
           "image dispatch preserves funding, stage locks and unresolved target isolation",
           async (referenceTest) => {
             const before = await repo.getProduction(p._id);

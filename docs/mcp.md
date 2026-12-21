@@ -893,7 +893,10 @@ imported.
   `manager-view-v2.ts` (P1b, #64):** the Manager reads `managerView`, a projection of the
   facts the guard and the fills keep whole: no hash, binding, fence or document handle;
   each current revision once, in `sources`, in index order; the index shows `saved` and
-  `accepted` (`current` or `older`); omission lists (`indexOmitted`, `contentsOmitted`,
+  `accepted` (`current` or `older`), and `madeFromOlder` (the other artifacts its current
+  revision cites at a revision that is neither their accepted nor their current one, once they
+  have an accepted one) when
+  there are any (`staleness-v2.ts`, staging 2026-12-21); omission lists (`indexOmitted`, `contentsOmitted`,
   `workOmitted`, `assessmentsOmitted`, `correctionsOmitted`) replace the `*Complete`
   flags; a `standIn` `latest` after a refusal is marked. The app fills the identities the
   Manager used to copy (`fills-v2.ts`: sources and targets from an `artifactId`, item IDs,
