@@ -1390,6 +1390,12 @@ test("booklet repositories preserve embedded identities and transactional bounda
               targetIds: [other.artifact.id],
               sources: [],
             };
+            const fix = {
+              ...remake,
+              _id: fingerprint("older-fix"),
+              callId: "older-fix",
+              actionKey: fingerprint(["older-fix", "action"]),
+            };
             try {
               await f.db
                 .collection("bookletProductions")
@@ -1456,15 +1462,61 @@ test("booklet repositories preserve embedded identities and transactional bounda
                 }),
                 /work funding identity changed/,
               );
+              // Its revision made since the lock, until accepted, is corrected in the
+              // locked stage too (staging 2026-12-21, runs be7960dc and 2f79eaa2).
+              await f.db.collection("bookletRevisions").insertOne({
+                _id: "made-after-lock" as never,
+                ownerId: actor.uid,
+                productionId: p._id,
+                documentVersion: 2,
+                ordinal: 9999,
+                artifactId: text.artifact.id,
+                subjectId: text.subject.id,
+                kind: text.artifact.kind,
+                sources: [],
+                createdAt: new Date(Date.now() + 60_000),
+              });
+              await f.db.collection("bookletProductions").updateOne(
+                { _id: p._id as never },
+                {
+                  $set: {
+                    "subjects.$[s].artifacts.$[a].currentRevisionId":
+                      "made-after-lock",
+                  },
+                },
+                {
+                  arrayFilters: [
+                    { "s.id": text.subject.id },
+                    { "a.id": text.artifact.id },
+                  ],
+                },
+              );
+              await f.db
+                .collection("bookletWork")
+                .insertOne({ ...fix } as never);
+              await assert.rejects(
+                repo.dispatchWork(p._id, {
+                  ...m(),
+                  callId: fix.callId,
+                  requestHash: fix.requestHash,
+                }),
+                (error: Error) =>
+                  !/stage is locked/.test(error.message) || assert.fail(error),
+              );
             } finally {
               await f.db.collection("bookletWork").deleteMany({
                 _id: {
-                  $in: [review._id, remake._id, unrelated._id] as never[],
+                  $in: [
+                    review._id,
+                    remake._id,
+                    unrelated._id,
+                    fix._id,
+                  ] as never[],
                 },
               });
-              await f.db
-                .collection("bookletRevisions")
-                .deleteOne({ _id: "made-from-older" as never });
+              await f.db.collection("bookletRevisions").deleteMany({
+                _id: { $in: ["made-from-older", "made-after-lock"] as never[] },
+              });
               await f.db
                 .collection("bookletProductions")
                 .replaceOne({ _id: p._id as never }, before);

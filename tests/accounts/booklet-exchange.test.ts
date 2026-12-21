@@ -55,6 +55,19 @@ import example from "../../docs/features/booklet-generation/model-document-examp
 // transaction. Every database command of a call counts, the Run's authorization and
 // the commit included.
 
+// Reviews carry the brief and the creator's answers (2026-12-21); assertions about the
+// other constraints leave them out.
+const withoutFacts = (constraints: any) => {
+  const {
+    brief: _brief,
+    creatorAnswers: _answers,
+    ...rest
+  } = constraints ?? {};
+  void _brief;
+  void _answers;
+  return rest;
+};
+
 const serviceToken = "s".repeat(43);
 const runToken = "x".repeat(43);
 
@@ -2372,7 +2385,9 @@ test("booklet exchange", async (t) => {
           brief(reviewing),
         );
         const review = JSON.parse(reviewing.request);
-        assert.deepEqual(review.constraints, { attempt: 2 });
+        // The reviewer judges against the brief and the creator's answers (2026-12-21).
+        assert.ok(review.constraints.brief);
+        assert.deepEqual(withoutFacts(review.constraints), { attempt: 2 });
         const saved = (await production()).subjects[0].artifacts[0];
         await observe(
           "child-quality-reviewer",
@@ -3773,7 +3788,7 @@ test("booklet exchange", async (t) => {
               (reviewed.requestPayload as any).items.map(
                 (item: any) => item.itemId,
               ),
-              (reviewed.requestPayload as any).constraints,
+              withoutFacts((reviewed.requestPayload as any).constraints),
             ],
             [["review"], {}],
           );
@@ -4653,7 +4668,7 @@ test("booklet exchange", async (t) => {
             review.items.map((item: any) => item.itemId),
             ["review", "request"],
           );
-          assert.deepEqual(review.constraints, { checks: 2 });
+          assert.deepEqual(withoutFacts(review.constraints), { checks: 2 });
           const generate = (await db.collection("bookletWork").findOne({
             productionId: "production",
             callId: fingerprint(["exchange-generate", "checked-1"]),
@@ -4794,9 +4809,12 @@ test("booklet exchange", async (t) => {
 
           // The replacement is a first attempt: its Generate needs no correction metadata.
           const second = await picture(accept.fence, "checked-2", "medium");
-          assert.deepEqual(JSON.parse(second.request).constraints, {
-            checks: 2,
-          });
+          assert.deepEqual(
+            withoutFacts(JSON.parse(second.request).constraints),
+            {
+              checks: 2,
+            },
+          );
           const generated = await db.collection("bookletWork").findOne({
             callId: fingerprint(["exchange-generate", "checked-2"]),
           });
@@ -4833,7 +4851,7 @@ test("booklet exchange", async (t) => {
             single.items.map((item: any) => item.itemId),
             ["review"],
           );
-          assert.deepEqual(single.constraints, {});
+          assert.deepEqual(withoutFacts(single.constraints), {});
           const passed = await decided(third, { review: "pass" });
           assert.deepEqual(
             passed.outcomes.map((o: any) => o.action + ":" + o.status),
@@ -6474,7 +6492,7 @@ test("booklet exchange", async (t) => {
                 retryOrdinal: row.retryOrdinal,
                 correction: row.correction ?? null,
                 items: row.requestPayload.items.map((i: any) => i.itemId),
-                constraints: row.requestPayload.constraints,
+                constraints: withoutFacts(row.requestPayload.constraints),
                 targetIds: row.targetIds,
               }),
             ),
@@ -6532,7 +6550,7 @@ test("booklet exchange", async (t) => {
             (w: any) => w.service === "quality-reviewer",
           );
           assert.deepEqual(review.items, ["review", "request"]);
-          assert.deepEqual(review.constraints, { checks: 2 });
+          assert.deepEqual(withoutFacts(review.constraints), { checks: 2 });
           assert.equal(two.assessments.length, 2);
           assert.ok(
             two.assessments.every(
