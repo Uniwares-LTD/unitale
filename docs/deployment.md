@@ -2,7 +2,7 @@
 
 ## Current staging release
 
-The last code release on staging is commit `cb800d1ac77f839a2620774fa957c5a4fe87dba8` (image `ghcr.io/uniwares-ltd/unitale@sha256:8d70fc853488f4187a23b88a2733af1a43e4c340b8e66e0756ba7c38b696fd9f`), released 2026-12-21 (run 50800253230): PR #279 (while work made from older work remains, other work is refused naming the one revision to send next; main `82af2e75`) with #278, through promotion PR #280; no migration, readiness ready, no prompt change. The release before it was `b55f9c47d02a6233f95dfa4c223fd1de8f091f6e` (image `sha256:13cff7c8a7562b0345284362fbe009be5909ed39fa6699c449937bc98c0f8344`, run 50790689083, PR #276: work made from older work shown, refused as a base and named at completion; its Manager prompt was synced to the Dify draft).
+The last code release on staging is commit `d228ba19bba29c58ddc80b2ddce3dd92f2907054` (image `ghcr.io/uniwares-ltd/unitale@sha256:d8ae11d0e35f4ae3c66b3ae163670d21512261ef1e4f824852e12626d3ce1109`), released 2026-12-21 (run 50809197930): PR #282 (a remade cast or locations is given the book's subjects as `input.existingSubjects` and keeps their IDs; the capacity refusal names them; main `1afba753`) with #281, through promotion PR #283; no migration, readiness ready. Its story-planner prompt was synced and published to staging Dify the same day (publication `361881e6`); no re-provisioning is needed. The release before it was `cb800d1ac77f839a2620774fa957c5a4fe87dba8` (image `sha256:8d70fc853488f4187a23b88a2733af1a43e4c340b8e66e0756ba7c38b696fd9f`, run 50800253230, PR #279: other work refused while work made from older work remains).
 
 Staging follows promotions of `main`.
 Each promotion's Release workflow run records preflight, build/publication,
