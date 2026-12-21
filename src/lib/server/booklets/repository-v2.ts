@@ -1543,9 +1543,35 @@ export function bookletRepositoryV2(
                 value.correction,
               ])
             )
-              throw bookletConflict("Retry scope changed.");
-          } else if (value.retryOf)
-            throw bookletConflict("Retry predecessor is unavailable.");
+              throw bookletConflict(
+                `Send this as new work without registration.retryOf: a retry repeats ${previous.callId}'s request, and this one changes it.`,
+              );
+          } else if (value.retryOf) {
+            // Name why, so the Manager sends new work instead of pausing (staging 2026-12-21,
+            // run 87df544c: a retry of work already retried, with new feedback, met the bare
+            // "Retry predecessor is unavailable" and the Manager paused).
+            const predecessor = await work.findOne(
+              { _id: fingerprint([actor.uid, p._id, value.retryOf]) },
+              { projection: { callId: 1 }, session },
+            );
+            const successor = predecessor
+              ? await work.findOne(
+                  {
+                    ownerId: actor.uid,
+                    productionId: p._id,
+                    retryOf: value.retryOf,
+                  },
+                  { projection: { callId: 1 }, session },
+                )
+              : null;
+            throw bookletConflict(
+              !predecessor
+                ? `Send this as new work without registration.retryOf: no work is named ${value.retryOf}.`
+                : successor
+                  ? `Send this as new work without registration.retryOf: ${value.retryOf} was already retried as ${successor.callId}.`
+                  : `Send this as new work without registration.retryOf: a retry repeats ${value.retryOf}'s request unchanged, and this one differs.`,
+            );
+          }
           if (value.correction) {
             // A picture's correction is one image correction from its preparation through
             // its Generate, so both carry the image family.

@@ -3926,6 +3926,11 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               first.retryNotBefore!.getTime(),
             );
             current = await successful("context", {});
+            // Work already retried names its successor (run 87df544c).
+            const retriedRow = current.work.find(
+              (row: { callId: string }) => row.callId === original.callId,
+            );
+            assert.equal(retriedRow.retriedAs, retried.callId);
             const waiting = runNativeCode("manager", "guard", {
               context: JSON.stringify(current),
               decision: {
