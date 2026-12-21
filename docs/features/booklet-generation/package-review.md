@@ -96,6 +96,11 @@ differs from the code, this document is the record.
   refused because the story stage was locked, and paused twice: a revision made since a stage locked
   (by the work-made-from-older-work exception) can now be corrected in that stage until it is
   accepted.
+- **A revision of older work without feedback (staging 2026-12-21, run f54f096f).** The next run
+  revised and accepted the manuscript, then sent the style with intent revise and no feedback,
+  which the request rule refuses; the Manager paused. When the baseline is work made from an older
+  version of other work and the Manager gives no feedback, the fill now supplies it ("Bring it up
+  to date: it was made from an earlier …"); the Manager's own feedback is kept.
 
 ## Decisions and documents changed to match the code
 
