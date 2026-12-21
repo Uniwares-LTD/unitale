@@ -1131,29 +1131,32 @@ export function BookConversation({
               }}
             />
           )}
-        {(!data.completed || open || working || confirming) &&
-          (!paused || expired) && (
-            <ReplyDock
-              key={open?.requestId ?? (expired ? "late" : "none")}
-              productionId={data.productionId}
-              simulatedParts={data.simulatedParts}
-              language={data.language}
-              // The reply box stays usable while the new turn's text is revealed.
-              turn={open}
-              working={working || confirming}
-              sending={sending}
-              unconfirmed={unconfirmed}
-              draft={draft}
-              setDraft={setDraft}
-              reviewDrafts={reviewDrafts}
-              setReviewDrafts={setReviewDrafts}
-              onSend={sendReply}
-              changing={changing}
-              late={expired && !working ? last : null}
-              onSendLate={sendLate}
-              refocusRef={refocusReply}
-            />
-          )}
+        {/* A saved change waiting for Try again keeps its card, also once the step it
+            waited for has ended and the book reads as paused (#256, limit 5). */}
+        {(changing.retrying ||
+          ((!data.completed || open || working || confirming) &&
+            (!paused || expired))) && (
+          <ReplyDock
+            key={open?.requestId ?? (expired ? "late" : "none")}
+            productionId={data.productionId}
+            simulatedParts={data.simulatedParts}
+            language={data.language}
+            // The reply box stays usable while the new turn's text is revealed.
+            turn={open}
+            working={working || confirming}
+            sending={sending}
+            unconfirmed={unconfirmed}
+            draft={draft}
+            setDraft={setDraft}
+            reviewDrafts={reviewDrafts}
+            setReviewDrafts={setReviewDrafts}
+            onSend={sendReply}
+            changing={changing}
+            late={expired && !working ? last : null}
+            onSendLate={sendLate}
+            refocusRef={refocusReply}
+          />
+        )}
       </div>
     </div>
   );

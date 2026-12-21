@@ -195,6 +195,17 @@ export function QuestionChangeQuote({
   return (
     <div className="space-y-3" role="status">
       {problem && <Notice tone="error" title={problemText[problem]} />}
+      {/* Without a price there is no card to cancel: the message is dismissed here. */}
+      {problem && !quote && (
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-(--control-touch-sm)"
+          onClick={state.cancel}
+        >
+          {t("m19766ed6ccb2")}
+        </Button>
+      )}
       {quote && (
         <>
           <p className="text-body font-medium">{t("m0dbae31fbca5")}</p>
