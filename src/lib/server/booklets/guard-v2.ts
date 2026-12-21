@@ -610,10 +610,12 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
       !parts.every(isObj) ||
       !fits
     )
+      // `gallery` is accepted but not named here until the Manager's package offers it:
+      // a refusal must not teach a live Manager to send it.
       throw new GuardReject(
         options.batchedQuestions
-          ? "Send turn {version:1, parts:[...]}: with exactly one styles, gallery or approval part, or 1 to 4 question parts."
-          : "Send turn {version:1, parts:[...]}: with exactly one question, styles, gallery or approval part.",
+          ? "Send turn {version:1, parts:[...]}: with exactly one styles or approval part, or 1 to 4 question parts."
+          : "Send turn {version:1, parts:[...]}: with exactly one question, styles or approval part.",
       );
     if (
       canonical(get(request, "presentation")) !==
