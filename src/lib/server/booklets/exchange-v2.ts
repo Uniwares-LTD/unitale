@@ -3519,8 +3519,10 @@ export function excerptCutOrder(view: Obj): string[] {
  * under `contextLimits.total` bytes (before
  * escaping): over it, excerpts are cut to 256 bytes one at a time in `excerptCutOrder`
  * until it fits (#251: a cut excerpt of the pictures about to be drawn paused Book B), then
- * dropped, then an unsaved `latest.result` is named instead of sent. `excerptsCut` names
- * the artifacts whose excerpt was cut or dropped, and `contextHint` says so in words. The
+ * dropped, then an unsaved `latest.result` is named instead of sent. A cut is made only
+ * when it saves more than listing it costs, and a context that cutting every excerpt
+ * would fit is never dropped. `excerptsCut` names the artifacts whose excerpt was cut or
+ * dropped (when the list fits), and `contextHint` is one fixed sentence about it. The
  * facts the guard needs (usage, state, fences, brief, configuration, indexes) are never
  * trimmed, so a context still over the cap after every step carries `contextOverCap`.
  */
@@ -3542,32 +3544,68 @@ export function managerContext(input: Obj) {
     if (!trimmed.includes(note)) trimmed.push(note);
     context = { ...context, ...next, contextTrimmed: trimmed };
   };
-  const cut: string[] = [];
-  const hint = () => ({
-    excerptsCut: [...cut],
-    contextHint:
-      "To fit the context, the excerpts of these artifacts were cut or dropped: " +
-      cut.join(", ") +
-      ". Their stored content is whole: name them by ID and the app fills their " +
-      "current revisions into the action (a picture's prepare carries its subject's " +
-      "specification and the book style).",
+  const fits = (value: Obj) => size(value) <= contextLimits.total;
+  // The IDs are listed once; the hint is one fixed sentence (#251 review: a hint that
+  // repeats the IDs spends the budget it protects).
+  const listed = (value: Obj, ids: string[]) =>
+    ids.length
+      ? {
+          ...value,
+          excerptsCut: ids,
+          contextHint:
+            "To fit the context, the excerpts of the artifacts in excerptsCut were cut " +
+            "or dropped. Their stored content is whole: name them by ID and the app " +
+            "fills their current revisions into the action.",
+        }
+      : value;
+  const plain = (value: Obj) => {
+    const { excerptsCut: _ids, contextHint: _hint, ...rest } = value;
+    void _ids;
+    void _hint;
+    return rest;
+  };
+  const cutEntry = (entry: Obj) => ({
+    ...entry,
+    excerpt: excerptOf(String(entry.excerpt ?? ""), contextLimits.cutExcerpt),
   });
+  // One excerpt at a time, least needed first, each only when it saves more than its
+  // listing costs.
+  const cut: string[] = [];
   for (const id of excerptCutOrder(context)) {
-    if (size(context) <= contextLimits.total) break;
+    if (fits(context)) break;
     const entry = context.contents[id] as Obj;
-    const excerpt = String(entry.excerpt ?? "");
-    const shorter = excerptOf(excerpt, contextLimits.cutExcerpt);
-    if (shorter === excerpt) continue;
-    cut.push(id);
-    again(
+    const shorter = cutEntry(entry);
+    if (shorter.excerpt === entry.excerpt) continue;
+    const next = listed(
       {
-        contents: { ...context.contents, [id]: { ...entry, excerpt: shorter } },
+        ...context,
+        contents: { ...context.contents, [id]: shorter },
+        contextTrimmed: [...trimmed, "excerpts-cut"].filter(
+          (note, at, all) => all.indexOf(note) === at,
+        ),
       },
-      "excerpts-cut",
+      [...cut, id],
     );
-    Object.assign(context, hint());
+    if (size(next) >= size(context)) continue;
+    cut.push(id);
+    if (!trimmed.includes("excerpts-cut")) trimmed.push("excerpts-cut");
+    context = { ...next, contextTrimmed: trimmed };
   }
-  if (size(context) > contextLimits.total)
+  // Never worse than cutting every excerpt: that, listed if the list fits, before any drop.
+  if (!fits(context)) {
+    const all = Object.keys(contents).filter(
+      (id) =>
+        cutEntry(contents[id] as Obj).excerpt !== (contents[id] as Obj).excerpt,
+    );
+    if (!trimmed.includes("excerpts-cut")) trimmed.push("excerpts-cut");
+    const every = {
+      ...plain(context),
+      contents: map(cutEntry),
+      contextTrimmed: trimmed,
+    };
+    context = fits(listed(every, all)) ? listed(every, all) : every;
+  }
+  if (!fits(context)) {
     again(
       {
         contents: map((entry) =>
@@ -3578,10 +3616,11 @@ export function managerContext(input: Obj) {
       },
       "excerpts-dropped",
     );
-  if (trimmed.includes("excerpts-dropped")) {
-    for (const id of excerptCutOrder(context))
-      if (!cut.includes(id)) cut.push(id);
-    Object.assign(context, hint());
+    const dropped = plain(context);
+    const ids = Object.keys(contents).filter(
+      (id) => String((contents[id] as Obj).excerpt ?? "") !== "",
+    );
+    context = fits(listed(dropped, ids)) ? listed(dropped, ids) : dropped;
   }
   const latest = context.latest as Obj | null;
   if (size(context) > contextLimits.total && latest && latest.result)

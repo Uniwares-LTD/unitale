@@ -445,7 +445,105 @@ test("over the cap, the pictures about to be drawn keep their excerpts and the c
       context.contents[id].excerpt !== input.contents[id].excerpt,
       id,
     );
-  assert.match(context.contextHint, /book-concept/);
+  // Settled work first, oldest first; then the needed, later subjects first.
+  const order = [
+    ...input.index[0].artifacts.map((a: any) => a.id),
+    ...[...input.index.slice(1)]
+      .reverse()
+      .flatMap((subject: any) =>
+        [...subject.artifacts].reverse().map((a: any) => a.id),
+      ),
+  ];
+  const at = context.excerptsCut.map((id: string) => order.indexOf(id));
+  assert.deepEqual(
+    at,
+    [...at].sort((x, y) => x - y),
+    "cut in order",
+  );
+  assert.ok(context.excerptsCut.includes("page-10-spec"));
+  // The hint is one fixed sentence; the IDs are listed once.
+  assert.doesNotMatch(context.contextHint, /book-concept|page-/);
+});
+
+test("a subject named in undrawn keeps its excerpts though its picture is accepted (#251)", () => {
+  const input = bookB();
+  for (const subject of input.index.filter((s: any) => s.kind === "character"))
+    for (const artifact of subject.artifacts)
+      if (artifact.kind === "reference")
+        Object.assign(artifact, {
+          currentRevisionId: "r-" + artifact.id,
+          acceptedRevisionId: "r-" + artifact.id,
+        });
+  input.checkpoint.undrawn = ["char-a-reference"];
+  // Pages settled too, so only the undrawn character is needed.
+  for (const subject of input.index.filter((s: any) => s.kind === "page"))
+    subject.artifacts[1] = {
+      ...subject.artifacts[1],
+      currentRevisionId: "r",
+      acceptedRevisionId: "r",
+    };
+  input.work.push(...input.work);
+  const context = JSON.parse(managerContext(input));
+  for (const id of ["char-a-description", "char-a-image-spec"])
+    assert.equal(context.contents[id].excerpt, input.contents[id].excerpt, id);
+  assert.ok(context.excerptsCut.includes("char-b-image-spec"));
+});
+
+test("a context that cutting every excerpt fits is never dropped, however many are cut (#251)", () => {
+  // 40 settled 300-byte excerpts: each cut saves about 44 bytes, close to what listing it costs.
+  const build = (bytes: number, pad: number): any => {
+    const index: any[] = [];
+    const contents: any = {};
+    for (let n = 0; n < 40; n++) {
+      const id = "place-" + n + "-description";
+      index.push({
+        id: "place-" + n,
+        kind: "location",
+        label: "Place " + n,
+        pageRole: null,
+        artifacts: [
+          {
+            id,
+            kind: "description",
+            currentRevisionId: "r",
+            acceptedRevisionId: "r",
+          },
+        ],
+      });
+      const json = JSON.stringify({
+        kind: "description",
+        text: "z".repeat(bytes),
+      });
+      contents[id] = {
+        kind: "description",
+        revisionId: "r",
+        bytes: Buffer.byteLength(json),
+        excerpt: excerptOf(json, contextLimits.excerpt),
+      };
+    }
+    return {
+      productionId: "many",
+      version: 1,
+      state: "in-progress",
+      checkpointVersion: 1,
+      checkpoint: { journal: [] },
+      index,
+      contents,
+      contentsOmitted: [],
+      work: [{ callId: "pad", note: "p".repeat(pad) }],
+      latest: null,
+    };
+  };
+  // The padding that leaves every excerpt cut 40 bytes under the cap.
+  const base = size(managerView(build(225, 0)));
+  const input = build(270, contextLimits.total - base - 40);
+  assert.ok(size(managerView(input)) > contextLimits.total);
+  const text = managerContext(input);
+  const context = JSON.parse(text);
+  assert.ok(Buffer.byteLength(text) <= contextLimits.total);
+  assert.deepEqual(context.contextTrimmed, ["excerpts-cut"]);
+  for (const entry of Object.values(context.contents) as any[])
+    assert.ok(typeof entry.excerpt === "string" && entry.excerpt.length > 0);
 });
 
 test("a context under the cap carries no cut list or hint (#251)", () => {
