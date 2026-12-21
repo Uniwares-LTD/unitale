@@ -6620,10 +6620,39 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               dispatch: planned.dispatch,
               action: child.service,
             });
+            // #251: the picture's preparation is refused while story work is saved but
+            // not accepted, before it is spent; marked accepted here for this dispatch
+            // only (fixture state), since the Generate's refusal is tested below.
+            const earlyPrepare = await invoke(
+              "begin_work",
+              JSON.parse(ready.dispatch),
+            );
+            assert.equal(earlyPrepare.isError, true);
+            assert.match(
+              earlyPrepare.content[0].text,
+              /Reason: Review and accept story-v2 first: the story stage locks when the first picture starts\.$/,
+            );
+            const storyBefore = (await db
+              .collection("bookletProductions")
+              .findOne({ _id: production._id as never }))!.subjects
+              .flatMap((s: { artifacts: unknown[] }) => s.artifacts)
+              .find((a: { id: string }) => a.id === "story-v2");
+            const markStory = (id: string | null) =>
+              db.collection("bookletProductions").updateOne(
+                { _id: production._id as never },
+                {
+                  $set: {
+                    "subjects.$[].artifacts.$[a].acceptedRevisionId": id,
+                  },
+                },
+                { arrayFilters: [{ "a.id": "story-v2" }] },
+              );
+            await markStory(storyBefore.currentRevisionId);
             const dispatched = await successful(
               "begin_work",
               JSON.parse(ready.dispatch),
             );
+            await markStory(storyBefore.acceptedRevisionId);
             assert.deepEqual(
               await successful("begin_work", JSON.parse(ready.dispatch)),
               dispatched,
