@@ -54,6 +54,11 @@ export function managerView(context: Obj): Obj {
             : artifact.acceptedRevisionId === artifact.currentRevisionId
               ? "current"
               : "older",
+        // Made from an older version of these artifacts: revise or revalidate it first.
+        ...(Array.isArray(artifact.madeFromOlder) &&
+        artifact.madeFromOlder.length
+          ? { madeFromOlder: artifact.madeFromOlder }
+          : {}),
       })),
     })),
     indexOmitted: list(context.indexOmitted),

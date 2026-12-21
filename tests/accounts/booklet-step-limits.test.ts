@@ -773,6 +773,64 @@ test("booklet step limits", async (t) => {
           pausedState.pauseReason,
           "The review found a title mismatch I cannot correct yet.",
         );
+        // A confirmed change ended the Run: the page shows the work while the change
+        // starts, and the pause with Continue only once it has not started in time.
+        const changeEnded = {
+          ...held,
+          execution: {
+            ...held.execution!,
+            outputs: {
+              booklet_result: JSON.stringify({
+                status: "partial",
+                code: "stop_requested",
+              }),
+            },
+          },
+        } as AiJob;
+        const changing = {
+          ...production,
+          stopRequested: { at: new Date(), reason: "change" as const },
+        };
+        const starting = await bookletPageState(
+          db,
+          uid,
+          changing,
+          changeEnded,
+          false,
+        );
+        assert.equal(starting.pause, "change-starting");
+        assert.equal(starting.autoContinue, true);
+        const late = await bookletPageState(
+          db,
+          uid,
+          {
+            ...production,
+            stopRequested: {
+              at: new Date(Date.now() - 61_000),
+              reason: "change" as const,
+            },
+          },
+          changeEnded,
+          false,
+        );
+        assert.equal(late.pause, "change-starting");
+        assert.equal(late.autoContinue, false);
+        // An account stop is a pause at once.
+        assert.equal(
+          (
+            await bookletPageState(
+              db,
+              uid,
+              {
+                ...production,
+                stopRequested: { at: new Date(), reason: "account" },
+              },
+              changeEnded,
+              false,
+            )
+          ).autoContinue,
+          false,
+        );
         // P3: a guard stop names its kind; the same stop in the Run before says
         // the step keeps stopping, and the Manager's note is never returned.
         const guarded = await fixture();

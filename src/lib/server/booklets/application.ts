@@ -1464,7 +1464,9 @@ export function bookletApplication(
     const human = (await humanRequests(productionId)).at(-1)?.human;
     if (human?.requestId !== question.requestId)
       throw bookletConflict("Only the latest question can take a change.");
-    if (!p.stopRequested) {
+    // A repeat confirm refreshes the flag's time: the page shows the handover as work
+    // for a while after it (`changeStartShowMs`). An account or cancellation stop stays.
+    if (!p.stopRequested || p.stopRequested.reason === "change") {
       const session = db.client.startSession();
       try {
         await session.withTransaction(() =>

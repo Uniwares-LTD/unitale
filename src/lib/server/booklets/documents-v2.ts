@@ -58,6 +58,15 @@ export const productionV2Schema = productionDocumentSchema
         reason: z.enum(["account", "run", "change"]),
       })
       .optional(),
+    // The revision charges whose scope still limits creative work (R06). A change typed
+    // at a question before the book is assembled ends when the Manager shows its changed
+    // work again; a change after assembly lasts until the next one. Set by revision
+    // admission; missing on older productions, read as `revisionChargeId` alone. The
+    // funding identity stays `revisionChargeId`: this list only bounds the targets.
+    openRevisionChargeIds: z
+      .array(z.string().min(1).max(128))
+      .max(8)
+      .optional(),
     // D21 (#64 R3): the usage totals an exchange checks its limits against, instead of
     // aggregating the usage records on every call. Text, image and non-paid call
     // counts rise in the same write as their dispatch. All of them are read again

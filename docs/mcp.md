@@ -817,7 +817,7 @@ Manager packages 0.4.0 and later call it (0.5.0 is the registered one); the othe
 version stays the same. Refresh the Dify catalog when the package that uses it is
 imported.
 
-**Release status (2026-12-20):** staging carries the code of commit `673d84ce` (third release of the day, PR #249, promotion #250), which carries K1 to K11 on the app side. Described below as "since K9", "since K10" and "since K11", the batched text reviews, page references, several pictures per decision and the removal of upload parts after use (G17) are released. Manager package 0.6.0, which uses them, is live on staging (registered and provisioned by the owner, 2026-12-20; staging serves commit `673d84ce`), and its paid replay was run; journey 5 drew four pictures in one prepare.
+**Release status (2026-12-21):** staging carries the code of commit `461df449` (PR #265, promotion #266: the typed-change pause fixes, on top of `673d84ce`, which carries K1 to K11 on the app side). Described below as "since K9", "since K10" and "since K11", the batched text reviews, page references, several pictures per decision and the removal of upload parts after use (G17) are released. Manager package 0.6.0, which uses them, is live on staging (registered and provisioned by the owner, 2026-12-20, first with `673d84ce`; its prompt was revised inside 0.6.0 on 2026-12-21), and its paid replay was run; journey 5 drew four pictures in one prepare.
 
 - **Input:** `{runContext, request, decision?, reason?, executionReady?}`. `request` is a
   JSON string of
@@ -893,7 +893,12 @@ imported.
   `manager-view-v2.ts` (P1b, #64):** the Manager reads `managerView`, a projection of the
   facts the guard and the fills keep whole: no hash, binding, fence or document handle;
   each current revision once, in `sources`, in index order; the index shows `saved` and
-  `accepted` (`current` or `older`); omission lists (`indexOmitted`, `contentsOmitted`,
+  `accepted` (`current` or `older`), and `madeFromOlder` (the other artifacts its current
+  revision cites at a revision that is neither their accepted nor their current one, once they
+  have an accepted one) when
+  there are any (`staleness-v2.ts`, staging 2026-12-21; while any is listed, a dispatch that
+  neither targets such work nor reviews one artifact is refused naming the one revision to send
+  next); omission lists (`indexOmitted`, `contentsOmitted`,
   `workOmitted`, `assessmentsOmitted`, `correctionsOmitted`) replace the `*Complete`
   flags; a `standIn` `latest` after a refusal is marked. The app fills the identities the
   Manager used to copy (`fills-v2.ts`: sources and targets from an `artifactId`, item IDs,
