@@ -597,6 +597,64 @@ export function bookletRepositoryV2(
       allocations: rows.filter((row) => row.chargeId === chargeId),
     }));
   }
+  /** The open charges whose work was accepted after they started: an acceptance of a
+   * target in a charge's allocated category, made after its first allocation. */
+  async function acceptedChanges(
+    p: ProductionV2,
+    scope: Awaited<ReturnType<typeof scopeAllocations>>,
+    session: ClientSession,
+  ) {
+    const started = (charge: (typeof scope)[number]) =>
+      charge.allocations
+        .map((a) => new Date(String(a.createdAt)).getTime())
+        .filter((t) => Number.isFinite(t))
+        .sort((a, b) => a - b)[0];
+    const times = scope.map(started).filter((t) => t !== undefined);
+    if (!times.length) return new Set<string>();
+    const rows = await acceptances
+      .find(
+        {
+          ownerId: actor.uid,
+          productionId: p._id,
+          createdAt: { $gte: new Date(Math.min(...times)) },
+        },
+        { session, projection: { targetIds: 1, revisionId: 1, createdAt: 1 } },
+      )
+      .toArray();
+    // The accepted artifact: named in targetIds, or (when they name only its subject,
+    // which recordAcceptance also takes) the one whose accepted revision it is.
+    const categoriesOf = (row: { targetIds: string[]; revisionId: string }) =>
+      p.subjects.flatMap((subject) =>
+        subject.artifacts
+          .filter(
+            (a) =>
+              row.targetIds.includes(a.id) ||
+              (row.targetIds.includes(subject.id) &&
+                !!row.revisionId &&
+                a.acceptedRevisionId === row.revisionId),
+          )
+          .map((a) => revisionCategoryOf(subject, a).category),
+      );
+    return new Set(
+      scope
+        .filter((charge) => {
+          const from = started(charge);
+          return (
+            from !== undefined &&
+            rows.some(
+              (row) =>
+                row.createdAt.getTime() >= from &&
+                categoriesOf(row).some((category) =>
+                  charge.allocations.some(
+                    (a) => String(a.category) === category,
+                  ),
+                ),
+            )
+          );
+        })
+        .map((charge) => charge.chargeId),
+    );
+  }
   /** Before the book is assembled, ends the scope of each open charge whose allocated
    * categories include one of these (the change's work was shown or accepted). A change
    * names one category, so a charge holds one. The charge stays the funding identity. */
@@ -624,7 +682,8 @@ export function bookletRepositoryV2(
     // locked could never be accepted, and the book never completed).
     { lockedStagesOpen = false }: { lockedStagesOpen?: boolean } = {},
   ) {
-    const scope = await scopeAllocations(p, session);
+    let scope = await scopeAllocations(p, session);
+    let settled = false;
     for (const targetId of targetIds) {
       const subject = p.subjects.find((s) =>
         s.artifacts.some((a) => a.id === targetId),
@@ -653,11 +712,11 @@ export function bookletRepositoryV2(
           `Choose a target in an open stage: the ${locked} stage is locked.`,
         );
       if (!scope.length) continue;
-      const allocated = scope.flatMap((charge) =>
-        charge.allocations.filter((a) => a.category === category),
-      );
-      if (
-        !allocated.some(
+      const inScope = () => {
+        const allocated = scope.flatMap((charge) =>
+          charge.allocations.filter((a) => a.category === category),
+        );
+        return allocated.some(
           (allocation) =>
             category === "story" ||
             allocation.subjectId === subject.id ||
@@ -665,8 +724,20 @@ export function bookletRepositoryV2(
               p.subjects
                 .filter((s) => s.kind === "style-sample")
                 .every((s) => allocated.some((a) => a.subjectId === s.id))),
-        )
-      ) {
+        );
+      };
+      // A change whose work was accepted before its scope could end that way (a book
+      // changed before this release: staging 2026-12-21) ends now, read once per call.
+      if (!inScope() && !settled && p.currentManifestRevisionId === null) {
+        settled = true;
+        const ended = await acceptedChanges(p, scope, session);
+        if (ended.size) {
+          scope = scope.filter((charge) => !ended.has(charge.chargeId));
+          p.openRevisionChargeIds = scope.map((charge) => charge.chargeId);
+          if (!scope.length) continue;
+        }
+      }
+      if (!inScope()) {
         // Before the book is assembled, a creator's change ends when its work is shown
         // again (requestHuman); a finished book's change covers only what it names.
         // Neither is a pause: a Continue would meet the same refusal (staging 2026-12-21).
@@ -1555,7 +1626,7 @@ export function bookletRepositoryV2(
           const funding = p.revisionChargeId ?? "platform";
           if (row.correctionRootId !== correctionRoot(p, row, funding))
             throw bookletConflict(
-              "Read the context again and retry: the work funding identity changed.",
+              "Send this work again with a fresh callId: its funding changed when the creator's change started (the work funding identity changed).",
             );
           if (
             row.category !== "nonPaid" &&
