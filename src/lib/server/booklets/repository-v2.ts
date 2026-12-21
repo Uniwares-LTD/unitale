@@ -2371,24 +2371,26 @@ export function bookletRepositoryV2(
           // shown again or accepted: the rest of the book then carries on (staging
           // 2026-12-21: the scope never ended, so the style sample, references and pages
           // were refused for good). A question that shows none of it (a clarification)
-          // keeps it open.
-          await endChangeScope(
-            p,
-            new Set(
-              value.targets.flatMap((target) => {
-                const subject = p.subjects.find((s) =>
-                  s.artifacts.some((a) => a.id === target.artifactId),
-                );
-                const artifact = subject?.artifacts.find(
-                  (a) => a.id === target.artifactId,
-                );
-                return subject && artifact
-                  ? [revisionCategoryOf(subject, artifact).category]
-                  : [];
-              }),
-            ),
-            session,
-          );
+          // keeps it open. So does a proposed change (G21): its card shows the work only to
+          // price another change, so a change still being made goes on.
+          if (!(value.turn && turnChange(value.turn)))
+            await endChangeScope(
+              p,
+              new Set(
+                value.targets.flatMap((target) => {
+                  const subject = p.subjects.find((s) =>
+                    s.artifacts.some((a) => a.id === target.artifactId),
+                  );
+                  const artifact = subject?.artifacts.find(
+                    (a) => a.id === target.artifactId,
+                  );
+                  return subject && artifact
+                    ? [revisionCategoryOf(subject, artifact).category]
+                    : [];
+                }),
+              ),
+              session,
+            );
           const requestId = randomUUID();
           const presentation = uiPayloadSchema.parse({
             version: 1,
