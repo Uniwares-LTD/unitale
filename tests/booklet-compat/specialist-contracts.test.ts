@@ -1245,25 +1245,35 @@ test("an image spec without a style takes the one style source; broken content n
     packed.items[0].proposals[0].content.style.direction,
     "Soft watercolour.",
   );
-  const broken = pack("art-director", r, {
-    items: [
-      {
-        ...item([]).items[0],
-        proposals: [
-          {
-            ...proposal({}),
-            // item() would encode it; this is the model's own string, one brace short.
-            content:
-              '{"purpose":"Sheet.","requiredFeatures":[],"style":{"a":{}}',
-          },
-        ],
-      },
-    ],
-  });
+  const withContent = (content: string) =>
+    pack("art-director", r, {
+      items: [
+        {
+          ...item([]).items[0],
+          proposals: [
+            // item() would encode it; this is the model's own string.
+            { ...proposal({}), content },
+          ],
+        },
+      ],
+    });
+  // One brace short at the end is closed (staging 2026-12-21, run bd58ed86: a style closed
+  // two of its three objects and the work failed).
+  const closed = withContent(
+    '{"purpose":"Sheet.","requiredFeatures":[],"extra":{"a":{}}',
+  );
+  assert.equal(
+    closed.items[0].status,
+    "succeeded",
+    JSON.stringify(closed.items[0].limitations),
+  );
+  assert.equal(closed.items[0].proposals[0].content.purpose, "Sheet.");
+  // Anything else stays refused.
+  const broken = withContent('{"purpose":"Sheet.","requiredFeatures":[}');
   assert.equal(broken.items[0].status, "failed");
   assert.match(
     broken.items[0].limitations.at(-1),
-    /must be one JSON object \(Expecting ',' delimiter: line 1 column \d+/,
+    /must be one JSON object \(Expecting/,
   );
 });
 
