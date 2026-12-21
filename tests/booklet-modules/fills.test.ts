@@ -2180,3 +2180,77 @@ test("a specialist reads the creator's typed answers to earlier questions too, o
   );
   assert.deepEqual(review.constraints.brief, filled.constraints.brief);
 });
+
+test("a revision of work made from older work gets its reason when the Manager gave none", async () => {
+  // Staging 2026-12-21 (run f54f096f): a style revision without feedback was refused and
+  // the Manager paused.
+  const concept = {
+    kind: "concept",
+    title: "T",
+    premise: "P",
+    audience: "A",
+    tone: "W",
+    constraints: [],
+  };
+  const added = [
+    revision("rev-concept-2", "book-concept", "book", concept),
+    {
+      ...revision("rev-style-made-early", "book-style", "book", {
+        ...style,
+        direction: "Older direction",
+      }),
+      sources: [{ artifactId: "book-concept", revisionId: "rev-concept-1" }],
+    },
+  ];
+  rows.push(...added);
+  const s = Object.assign(store(), {
+    production: {
+      ...production,
+      subjects: production.subjects.map((subject) =>
+        subject.id === "book"
+          ? {
+              ...subject,
+              artifacts: subject.artifacts.map((a) =>
+                a.id === "book-concept"
+                  ? {
+                      ...a,
+                      currentRevisionId: "rev-concept-2",
+                      acceptedRevisionId: "rev-concept-2",
+                    }
+                  : a.id === "book-style"
+                    ? { ...a, currentRevisionId: "rev-style-made-early" }
+                    : a,
+              ),
+            }
+          : subject,
+      ),
+    },
+  });
+  try {
+    const send = (feedback?: unknown) =>
+      fillAction(
+        "service",
+        {
+          service: "art-director",
+          callId: "refresh-style",
+          operation: "style",
+          intent: "revise",
+          items: [{ targetId: "book", ...(feedback ? { feedback } : {}) }],
+        },
+        s,
+      );
+    const filled = await send();
+    assert.equal(filled.items[0].baseline, "rev-style-made-early");
+    assert.match(filled.items[0].feedback, /made from an earlier book-concept/);
+    // The Manager's own feedback is kept.
+    assert.equal(
+      (await send("Warmer light")).items[0].feedback,
+      "Warmer light",
+    );
+    assert.deepEqual((await send({ light: "warmer" })).items[0].feedback, {
+      light: "warmer",
+    });
+  } finally {
+    for (const row of added) rows.splice(rows.indexOf(row as never), 1);
+  }
+});
