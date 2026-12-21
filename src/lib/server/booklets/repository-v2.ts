@@ -746,7 +746,14 @@ export function bookletRepositoryV2(
     // Accepting a revision that already exists changes no content, so a locked stage
     // does not refuse it (#64, P7 journey 1: a roster saved and cited before the story
     // locked could never be accepted, and the book never completed).
-    { lockedStagesOpen = false }: { lockedStagesOpen?: boolean } = {},
+    {
+      lockedStagesOpen = false,
+      textCorrection = false,
+    }: {
+      lockedStagesOpen?: boolean;
+      // A text dispatch or text revision (never a picture), for #251's rescue below.
+      textCorrection?: boolean;
+    } = {},
   ) {
     let scope = await scopeAllocations(p, session);
     let settled = false;
@@ -777,17 +784,37 @@ export function bookletRepositoryV2(
       // current sources) in a locked stage too: the book cannot complete with it (2026-12-21).
       if (locked && (await olderWork(p, [targetId], session)).has(targetId))
         locked = null;
-      // So is a current revision never accepted, until it is: a review of the revised
-      // cast found a defect, and its correction was refused as locked (staging
-      // 2026-12-21, runs be7960dc and 2f79eaa2). One saved before the lock but never
-      // accepted is reviewed, corrected and accepted the same way, or the book could
-      // never complete (#251, Book A: moon-description). Accepted work stays locked.
+      // So is a revision that work made since the lock, until it is accepted: a review
+      // of the revised cast found a defect, and its correction was refused as locked
+      // (staging 2026-12-21, runs be7960dc and 2f79eaa2, paused twice).
+      // #251 (Book A, moon-description): text work whose current revision is not the
+      // accepted one (never accepted, or newer than the accepted one), even if saved
+      // before the lock, may also be corrected: otherwise it can never be accepted and
+      // the book never completes. Pictures keep the rule above; accepted work stays locked.
       if (
         locked &&
         artifact.currentRevisionId &&
         artifact.currentRevisionId !== artifact.acceptedRevisionId
-      )
-        locked = null;
+      ) {
+        if (textCorrection) locked = null;
+        else {
+          const lock =
+            p.stageLocks[
+              (locked === "reference"
+                ? "references"
+                : locked) as keyof ProductionV2["stageLocks"]
+            ];
+          const made = await revisions.findOne(
+            {
+              _id: artifact.currentRevisionId,
+              ownerId: actor.uid,
+              productionId: p._id,
+            },
+            { session, projection: { createdAt: 1 } },
+          );
+          if (lock && made && made.createdAt > lock.lockedAt) locked = null;
+        }
+      }
       if (locked)
         throw bookletConflict(
           `Choose a target in an open stage: the ${locked} stage is locked.`,
@@ -1719,7 +1746,22 @@ export function bookletRepositoryV2(
               row.service !== "quality-reviewer") ||
               (row.service === "image-executor" && row.operation === "prepare"))
           )
-            await guardCreativeTargets(p, row.targetIds, session);
+            await guardCreativeTargets(p, row.targetIds, session, {
+              textCorrection: row.service !== "image-executor",
+            });
+          // Its Generate locks the story, which story work saved but not accepted
+          // refuses (#251): refuse the preparation too, before it is spent.
+          if (
+            p.lifecycleState === "in-progress" &&
+            row.service === "image-executor" &&
+            row.operation === "prepare" &&
+            !p.stageLocks.story
+          )
+            requireStoryAcceptedBeforeLock(
+              p.subjects.flatMap((s) =>
+                s.artifacts.filter((a) => revisionCategoryOf(s, a).story),
+              ),
+            );
           // While work made from an older version of other work remains, only its own
           // revision (and the reviews that judge it) is dispatched: everything else is
           // refused naming what to revise first (staging 2026-12-21: pages and pictures were
@@ -3265,7 +3307,11 @@ export function bookletRepositoryV2(
               throw bookletConflict(
                 "Keep the revision inside the registered artifact scope: it escaped.",
               );
-            await guardCreativeTargets(p, [artifact.id], session);
+            await guardCreativeTargets(p, [artifact.id], session, {
+              textCorrection: !["reference", "page-image"].includes(
+                artifact.kind,
+              ),
+            });
             const priorWrite = await revisions.findOne(
               {
                 ownerId: actor.uid,

@@ -334,6 +334,7 @@ test("what is saved but not accepted is listed by artifact, with why (#251)", ()
     { artifactId: saved[0].id, kind: saved[0].kind, reason: "never-accepted" },
     { artifactId: saved[1].id, kind: saved[1].kind, reason: "newer-revision" },
   ]);
+  assert.equal(managerView(context).unacceptedOmitted, 0);
   // The app's list, built over the whole book, wins over the bounded index's.
   context.unaccepted = [
     {

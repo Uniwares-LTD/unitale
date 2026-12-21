@@ -6968,8 +6968,8 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
                   : "never-accepted",
               },
             );
-            // Book A's state: a picture locked the story before this fix, with the
-            // revision saved and never accepted. It is still accepted in the locked stage.
+            // Regression guard (main already allows it, #64): in Book A's state, a story
+            // locked with this revision saved and never accepted, it is still accepted.
             await db.collection("bookletProductions").updateOne(
               { _id: production._id as never },
               {
@@ -9940,9 +9940,9 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
                 .findOne({ _id: production._id as never }))!.version,
               facts.version,
             );
-            // #251: completion names an unaccepted dependency, so the Manager knows
-            // what to accept. The first picture now refuses this state (tested where the
-            // picture starts); the acceptance is cleared and restored here directly.
+            // Regression guard (#276's wording, already on main): completion names an
+            // unaccepted dependency, so the Manager knows what to accept. The first picture
+            // now refuses this state; the acceptance is cleared and restored here directly.
             const dependency = layout.sources.find(
               (row) => row.artifactId !== layout.artifactId,
             )!;

@@ -139,7 +139,13 @@ function unacceptedView(context: Obj, index: Obj[]) {
             : "newer-revision",
       })),
   );
-  return unaccepted.length ? { unaccepted } : {};
+  // Bounded as the app bounds it, with the same count of what was left out.
+  return unaccepted.length
+    ? {
+        unaccepted: unaccepted.slice(0, 16),
+        unacceptedOmitted: Math.max(0, unaccepted.length - 16),
+      }
+    : {};
 }
 
 const list = (value: unknown) => (Array.isArray(value) ? value : []);

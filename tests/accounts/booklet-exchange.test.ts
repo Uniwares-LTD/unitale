@@ -3595,7 +3595,6 @@ test("booklet exchange", async (t) => {
     await t.test(
       "a picture is one decision: Prepare, Generate, the stored original, its revision and review (Fake)",
       async () => {
-        await acceptStory();
         await db
           .collection("bookletSettings")
           .updateOne(
@@ -3745,6 +3744,20 @@ test("booklet exchange", async (t) => {
           };
           // #64: the app computes Prepare itself inside the exchange, in every AI mode, and
           // Fake finishes the Generate at dispatch: a Fake picture runs no child.
+          // #251: with the story saved but not accepted, the picture is refused by
+          // name at its Prepare, before anything is spent; accepted, it is drawn.
+          const early = structuredClone(pictureCall);
+          early.decision.actions[0].callId = "picture-prepare-early";
+          early.decision.actions[0].invocationId = "picture-invocation-early";
+          const refused = await exchange(early);
+          assert.match(
+            refused.refusal?.reason ?? "",
+            /Review and accept story first: the story stage locks when the first picture starts\./,
+            brief(refused),
+          );
+          assert.equal((await production()).stageLocks.story, null);
+          await acceptStory();
+          pictureCall.fence = await fenceNow();
           const drawn = await exchange(pictureCall);
           assert.equal(drawn.refusal, null, brief(drawn));
           assert.equal(drawn.next, "decide", brief(drawn));
