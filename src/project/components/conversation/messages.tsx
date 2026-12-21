@@ -189,47 +189,133 @@ function StoryboardStrip({ label, summary, tiles }: StoryboardView) {
       <p className="text-caption text-muted-foreground">{summary}</p>
       <ul aria-label={label} className="flex flex-wrap gap-2">
         {tiles.map((tile, index) => (
-          <li
-            key={index}
-            aria-current={tile.state === "current" ? "step" : undefined}
-            data-unitale-tile={tile.state}
-            className={cn(
-              "relative grid aspect-2/3 w-10 shrink-0 place-items-center overflow-hidden rounded-(--x-unitale-radius-media) border sm:w-12",
-              tile.state === "done" && "border-border bg-muted",
-              tile.state === "current" && "border-primary bg-muted",
-              tile.state === "pending" && "border-dashed border-border",
-            )}
-            data-unitale-art-skeleton={
-              tile.state === "current" ? "" : undefined
-            }
-          >
-            <span className="sr-only">{tile.label}</span>
-            {tile.state === "done" && (
-              <StoryboardPicture
-                key={tile.src ?? ""}
-                src={tile.src}
-                placeholder={
-                  <Check aria-hidden="true" className="size-4 text-primary" />
-                }
-              />
-            )}
-            {tile.state === "current" && (
-              // A picture drawn again keeps its accepted one under the shimmer.
-              <StoryboardPicture
-                key={tile.src ?? ""}
-                src={tile.src}
-                placeholder={
-                  <ImageIcon
-                    aria-hidden="true"
-                    className="size-5 text-muted-foreground/70"
-                  />
-                }
-              />
-            )}
-          </li>
+          <StoryboardTile key={index} {...tile} />
         ))}
       </ul>
     </div>
+  );
+}
+
+type StoryboardTileView = StoryboardView["tiles"][number];
+
+/**
+ * A finished picture can be looked at while the next is drawn (#251): hover, focus
+ * or a tap shows it about twice as big just above the tile (below when there is no
+ * room), kept inside the viewport. Escape, leaving or tapping elsewhere hides it.
+ */
+function StoryboardTile({ state, src, label }: StoryboardTileView) {
+  const zoomable = state === "done" && Boolean(src);
+  const [zoom, setZoom] = useState<{ below: boolean; shift: number } | null>(
+    null,
+  );
+  const show = (tile: HTMLElement) => {
+    const box = tile.getBoundingClientRect();
+    const pop = tile.querySelector<HTMLElement>("[data-unitale-tile-zoom]");
+    const width = pop?.offsetWidth ?? 0;
+    const margin = 8;
+    const left = box.left + box.width / 2 - width / 2;
+    const fitted = Math.min(
+      Math.max(left, margin),
+      window.innerWidth - margin - width,
+    );
+    setZoom({
+      below: box.top < (pop?.offsetHeight ?? 0) + margin * 2,
+      shift: fitted - left,
+    });
+  };
+  const hide = () => setZoom(null);
+  return (
+    <li
+      aria-current={state === "current" ? "step" : undefined}
+      data-unitale-tile={state}
+      tabIndex={zoomable ? 0 : undefined}
+      onPointerEnter={
+        zoomable
+          ? (event) => {
+              if (event.pointerType === "mouse") show(event.currentTarget);
+            }
+          : undefined
+      }
+      onPointerLeave={zoomable ? hide : undefined}
+      onFocus={zoomable ? (event) => show(event.currentTarget) : undefined}
+      onBlur={zoomable ? hide : undefined}
+      onKeyDown={
+        zoomable
+          ? (event) => {
+              if (event.key === "Escape" && zoom) {
+                event.stopPropagation();
+                hide();
+              }
+            }
+          : undefined
+      }
+      className={cn(
+        "relative aspect-2/3 w-10 shrink-0 rounded-(--x-unitale-radius-media) border sm:w-12",
+        state === "done" && "border-border bg-muted",
+        state === "current" && "border-primary bg-muted",
+        state === "pending" && "border-dashed border-border",
+        zoomable &&
+          "cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+      )}
+    >
+      <span className="sr-only">{label}</span>
+      <span
+        className="absolute inset-0 grid place-items-center overflow-hidden rounded-[inherit]"
+        data-unitale-art-skeleton={state === "current" ? "" : undefined}
+      >
+        {state === "done" && (
+          <StoryboardPicture
+            key={src ?? ""}
+            src={src}
+            placeholder={
+              <Check aria-hidden="true" className="size-4 text-primary" />
+            }
+          />
+        )}
+        {state === "current" && (
+          // A picture drawn again keeps its accepted one under the shimmer.
+          <StoryboardPicture
+            key={src ?? ""}
+            src={src}
+            placeholder={
+              <ImageIcon
+                aria-hidden="true"
+                className="size-5 text-muted-foreground/70"
+              />
+            }
+          />
+        )}
+      </span>
+      {zoomable && src && (
+        // Decorative: the tile's own text already names the picture. Physical
+        // `left` on purpose: the shift is measured in viewport pixels, so RTL holds.
+        <span
+          aria-hidden="true"
+          data-unitale-tile-zoom=""
+          style={
+            zoom ? { transform: `translateX(${zoom.shift}px)` } : undefined
+          }
+          className={cn(
+            "pointer-events-none absolute left-1/2 z-20 -ml-12 w-24 overflow-hidden rounded-(--x-unitale-radius-media) border border-border bg-card shadow-lg",
+            zoom?.below ? "top-full mt-2" : "bottom-full mb-2",
+            zoom
+              ? "visible opacity-100 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-75 motion-safe:duration-150"
+              : "invisible opacity-0",
+          )}
+        >
+          <Image
+            src={src}
+            alt=""
+            width={96}
+            height={144}
+            unoptimized
+            loading="lazy"
+            decoding="async"
+            className="aspect-2/3 w-full object-cover"
+          />
+        </span>
+      )}
+    </li>
   );
 }
 
