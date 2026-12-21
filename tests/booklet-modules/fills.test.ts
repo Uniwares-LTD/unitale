@@ -2163,4 +2163,20 @@ test("a specialist reads the creator's typed answers to earlier questions too, o
     { question: "Which crew do you mean?", answer: "The crew of the ship." },
     { question: "How old is she?", answer: "Six" },
   ]);
+  // The reviewer judges against them too (staging 2026-12-21, run d6c185b9: a review
+  // without them confirmed "the crew" as an unsupported reading, and the Manager paused).
+  const review = await fillAction(
+    "service",
+    {
+      service: "quality-reviewer",
+      callId: "review-after-answers",
+      items: [{ input: { targetIds: ["char-nour-description"] } }],
+    },
+    s,
+  );
+  assert.deepEqual(
+    review.constraints.creatorAnswers,
+    filled.constraints.creatorAnswers,
+  );
+  assert.deepEqual(review.constraints.brief, filled.constraints.brief);
 });

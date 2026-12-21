@@ -305,6 +305,37 @@ export async function fillAction(
   return args;
 }
 
+/**
+ * The brief and the creator's answers, which the creative specialists develop the book
+ * from and the reviewer judges it against (staging 2026-12-21, run d6c185b9: a review
+ * without them confirmed the creator's own clarification as a defect, and the Manager
+ * paused). Also sent with the reviews the app starts itself.
+ */
+export function creatorFacts(production: Obj): Obj {
+  const brief = production.brief;
+  if (!isObj(brief)) return {};
+  const checkpoint = production.checkpoint;
+  const answers = [
+    ...earlierAnswers(checkpoint?.answered, checkpoint?.humanInteraction),
+    ...creatorAnswers(checkpoint?.humanInteraction),
+  ];
+  return {
+    brief: Object.fromEntries(
+      [
+        "idea",
+        "audience",
+        "language",
+        "characters",
+        "locations",
+        "visualPreferences",
+      ]
+        .filter((name) => brief[name] !== undefined)
+        .map((name) => [name, brief[name]]),
+    ),
+    ...(answers.length ? { creatorAnswers: answers } : {}),
+  };
+}
+
 class Filler {
   private readonly subjects: Map<string, Obj>;
   private readonly artifacts: Map<string, { artifact: Obj; subject: Obj }>;
@@ -431,6 +462,10 @@ class Filler {
     return this.read.get(revisionId)!;
   }
 
+  private creatorFacts(args: Obj) {
+    Object.assign(args.constraints, creatorFacts(this.store.production));
+  }
+
   async service(args: Obj): Promise<Obj> {
     const service = String(args.service ?? "");
     const review = service === "quality-reviewer";
@@ -452,8 +487,10 @@ class Filler {
     // resent request hashes the same.
     if (typeof args.callId === "string")
       args.invocationId = "inv-" + args.callId.slice(0, 124);
-    if (review) await this.review(args, registration);
-    else await this.creative(args, registration);
+    if (review) {
+      await this.review(args, registration);
+      this.creatorFacts(args);
+    } else await this.creative(args, registration);
     // Stable item IDs from each item's subject and operation, unless the Manager named one.
     const used = new Set<string>();
     args.items.forEach((item: Obj, position: number) => {
@@ -629,30 +666,8 @@ class Filler {
     // the model never copies it (#64, P7 real journey 1: a concept with no brief came
     // back needs_input). The creator's answers to the latest questions travel with it, so
     // an answer, delegation included, reaches the work that follows.
-    const brief = this.store.production.brief;
-    if (
-      ["story-planner", "manuscript", "art-director"].includes(service) &&
-      isObj(brief)
-    ) {
-      args.constraints.brief = Object.fromEntries(
-        [
-          "idea",
-          "audience",
-          "language",
-          "characters",
-          "locations",
-          "visualPreferences",
-        ]
-          .filter((name) => brief[name] !== undefined)
-          .map((name) => [name, brief[name]]),
-      );
-      const checkpoint = this.store.production.checkpoint;
-      const answers = [
-        ...earlierAnswers(checkpoint?.answered, checkpoint?.humanInteraction),
-        ...creatorAnswers(checkpoint?.humanInteraction),
-      ];
-      if (answers.length) args.constraints.creatorAnswers = answers;
-    }
+    if (["story-planner", "manuscript", "art-director"].includes(service))
+      this.creatorFacts(args);
     const cited: unknown[] = Array.isArray(args.sources)
       ? [...args.sources]
       : [];
