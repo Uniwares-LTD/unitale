@@ -2630,6 +2630,26 @@ test("booklet exchange", async (t) => {
           JSON.parse(reviewed.context).acceptanceReview?.revisionId,
           revision.revisionId,
         );
+        // R06: accepting a creator's change's work ends its scope before assembly, so a
+        // book whose creator asked for no more questions is not held (staging 2026-12-21).
+        const book = await production();
+        await db.collection("consumptionAllocations").insertOne({
+          _id: "accepted-change-story" as never,
+          orderId: book.orderId,
+          ownerId: "owner",
+          chargeId: "accepted-change-fixture",
+          category: "story",
+          revoked: false,
+        });
+        await db.collection("bookletProductions").updateOne(
+          { _id: "production" as never },
+          {
+            $set: {
+              revisionChargeId: "accepted-change-fixture",
+              openRevisionChargeIds: ["accepted-change-fixture"],
+            },
+          },
+        );
         const acceptedNow = await exchange({
           fence: reviewed.fence,
           decision: {
@@ -2653,6 +2673,17 @@ test("booklet exchange", async (t) => {
         assert.equal(
           (await production()).subjects[0].artifacts[0].acceptedRevisionId,
           revision.revisionId,
+        );
+        assert.deepEqual((await production()).openRevisionChargeIds, []);
+        await db
+          .collection("consumptionAllocations")
+          .deleteOne({ _id: "accepted-change-story" as never });
+        await db.collection("bookletProductions").updateOne(
+          { _id: "production" as never },
+          {
+            $set: { revisionChargeId: book.revisionChargeId },
+            $unset: { openRevisionChargeIds: "" },
+          },
         );
         const asked = await exchange({
           fence: acceptedNow.fence,

@@ -134,8 +134,8 @@ decision 2026-12-19). The book page prices it first: the package's included chan
 credits. Only the creator's confirmation sends the reply; the waiting Run then ends and
 the revision starts, with the reply as the question's answer. A question that shows
 nothing revisable, or whose stage is locked, takes typed text as an ordinary answer.
-Before the book is assembled, such a change ends when the Manager shows its changed work
-again at a question; the rest of the book then carries on under its package. A
+Before the book is assembled, such a change ends when its changed work is shown again at
+a question or accepted; the rest of the book then carries on under its package. A
 clarifying question that shows none of it keeps the change open. After assembly, a
 change covers only what it names until the book completes (staging 2026-12-21).
 

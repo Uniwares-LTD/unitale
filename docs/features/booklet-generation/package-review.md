@@ -29,9 +29,9 @@ differs from the code, this document is the record.
   story checkpoint was revised and accepted, every target outside the story was refused as
   "outside the current financial consent" for good, because the change's charge scope never
   ended, and Continue paused again. Fixed in the app: the scope (`openRevisionChargeIds`, see the
-  [model](model.md)) ends when `request_human` shows the changed work; the refusals say what to do
+  [model](model.md)) ends when `request_human` shows or `record_acceptance` accepts the changed work; the refusals say what to do
   and none says "Pause:"; a revise with nothing saved and a repeat of accepted work are refused
-  with the next step; Continue resets the loop and refusal counters a Run paused by the app kept;
+  with the next step; the creator's Continue resets the loop and refusal counters a Run paused by the app kept;
   specialists receive the creator's typed answers to earlier questions too. Prompt (inside 0.6.0):
   a plain pause reason, a `needs_input` resend without `revise`, a change revised once and then
   shown again before work outside it, and the style checkpoint before character and location

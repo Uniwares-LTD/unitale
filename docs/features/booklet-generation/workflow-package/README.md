@@ -229,16 +229,16 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   concept that came back `needs_input` was resent as a revise of nothing, and after a story change
   typed at the checkpoint the app refused all other work for good (see the
   [package review](../package-review.md)). The app now ends the change when its work is shown
-  again and words each refusal as the next step. The prompt asks for a plain pause reason for the
+  again or accepted and words each refusal as the next step. The prompt asks for a plain pause reason for the
   creator, a `needs_input` resend without `"intent":"revise"`, a change revised once and its
   checkpoint shown again before any work outside it, and the style checkpoint before any
   `character_spec`, `location_spec` or reference picture (journey 5's three replays that wrote
   character specifications first are now outside the rule as well as the label): 21,589
   characters, and the cap moved from 21,400 to 21,600. Two corpus cases come from the book's own
   decide prompts (`view: true`, the second with the app's revised refusal wording). Paid replays
-  on 2026-12-21 (42 calls, ledger 892 of 900): with the refusal "add correction metadata" or a
+  on 2026-12-21 (43 calls, ledger 893 of 900): with the refusal "add correction metadata" or a
   generic "go on", the change case paused or sent the concept again in 5 of 6 calls; with the
-  change-aware refusal it carried the change into the outline in 2 of 2. The needs_input case sent
+  change-aware refusal it carried the change into the outline in 3 of 3. The needs_input case sent
   the concept as new work in 3 of 3. An intermediate wording of the change rule made the
   single-sample case write character specifications in 2 of 2; the final wording, with the style
   checkpoint ordered before specifications, asked it in 2 of 2. On the final prompt, 15 of 18 calls

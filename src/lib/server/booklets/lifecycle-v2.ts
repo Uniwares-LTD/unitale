@@ -183,8 +183,11 @@ export function bookletLifecycleV2(
           // A new Run counts its own loop and refusals, as after a Manager pause: a Run
           // the app ended (a stop, a changed step, a usage gate) kept them, and one more
           // refusal after Continue ended the next Run at once.
+          // Only the creator's Continue: the server's own continuation keeps them, so a
+          // loop it resumes still reaches its limit.
           const counted = live.checkpoint;
           if (
+            !options.refuseStopped &&
             counted !== null &&
             typeof counted === "object" &&
             !Array.isArray(counted) &&

@@ -283,6 +283,18 @@ function revisionCategoryOf(
   return { story, style, reference, category };
 }
 
+/** Whether the checkpoint records a creator's change the app started (R06): data the
+ * Manager also reads, never a decision about what to ask. */
+function changeRecorded(p: Pick<ProductionV2, "checkpoint">) {
+  const asked = (p.checkpoint as { humanInteraction?: unknown } | null)
+    ?.humanInteraction;
+  return (
+    !!asked &&
+    typeof asked === "object" &&
+    (asked as { change?: unknown }).change !== undefined
+  );
+}
+
 export function bookletRepositoryV2(
   db: Db,
   actor: CreditActor,
@@ -585,6 +597,24 @@ export function bookletRepositoryV2(
       allocations: rows.filter((row) => row.chargeId === chargeId),
     }));
   }
+  /** Before the book is assembled, ends the scope of each open charge whose allocated
+   * categories include one of these (the change's work was shown or accepted). A change
+   * names one category, so a charge holds one. The charge stays the funding identity. */
+  async function endChangeScope(
+    p: ProductionV2,
+    categories: Set<string>,
+    session: ClientSession,
+  ) {
+    if (p.currentManifestRevisionId !== null || !categories.size) return;
+    const scope = await scopeAllocations(p, session);
+    const open = scope
+      .filter(
+        (charge) =>
+          !charge.allocations.some((a) => categories.has(String(a.category))),
+      )
+      .map((charge) => charge.chargeId);
+    if (open.length < scope.length) p.openRevisionChargeIds = open;
+  }
   async function guardCreativeTargets(
     p: ProductionV2,
     targetIds: string[],
@@ -649,7 +679,7 @@ export function bookletRepositoryV2(
         ].sort();
         throw bookletConflict(
           p.currentManifestRevisionId === null
-            ? `Show the creator's ${changed.join(" and ") || "requested"} change first: ask its checkpoint again with request_human, showing the changed work. That ends the change; then other work can start.`
+            ? `Finish the creator's ${changed.join(" and ") || "requested"} change first: revise and accept its work; then other work can start.`
             : `Stay inside the creator's ${changed.join(" and ") || "requested"} change: this target is outside it. Finish the change, then complete the book.`,
         );
       }
@@ -1571,9 +1601,8 @@ export function bookletRepositoryV2(
               );
             if (attempted && done)
               throw bookletConflict(
-                p.currentManifestRevisionId === null &&
-                  (await scopeAllocations(p, session)).length
-                  ? `Go on with the creator's change: ${attempted.callId} already made this and it is accepted. Revise the later work it touches, or ask its checkpoint again with request_human.`
+                p.currentManifestRevisionId === null && changeRecorded(p)
+                  ? `Go on with the creator's change: ${attempted.callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`
                   : `Go on with the next step: ${attempted.callId} already made this work and it is accepted. Send it again only with registration.correction {family, findingIds} naming a confirmed finding.`,
               );
             if (attempted)
@@ -2057,14 +2086,14 @@ export function bookletRepositoryV2(
                   "Include every request target and its retained images in the turn parts: some are missing.",
                 );
           }
-          // A creator's change made before the book is assembled ends when the Manager
-          // shows them its changed work again: the rest of the book then carries on
-          // (staging 2026-12-21: the scope never ended, so the style sample, references
-          // and pages were refused for good). A question that shows no work of the change
-          // (a clarification) keeps it open. Its charge stays the funding identity.
-          if (p.currentManifestRevisionId === null) {
-            const scope = await scopeAllocations(p, session);
-            const shown = new Set(
+          // A creator's change made before the book is assembled ends when its work is
+          // shown again or accepted: the rest of the book then carries on (staging
+          // 2026-12-21: the scope never ended, so the style sample, references and pages
+          // were refused for good). A question that shows none of it (a clarification)
+          // keeps it open.
+          await endChangeScope(
+            p,
+            new Set(
               value.targets.flatMap((target) => {
                 const subject = p.subjects.find((s) =>
                   s.artifacts.some((a) => a.id === target.artifactId),
@@ -2076,17 +2105,9 @@ export function bookletRepositoryV2(
                   ? [revisionCategoryOf(subject, artifact).category]
                   : [];
               }),
-            );
-            const open = scope
-              .filter(
-                (charge) =>
-                  !charge.allocations.some((a) =>
-                    shown.has(String(a.category)),
-                  ),
-              )
-              .map((charge) => charge.chargeId);
-            if (open.length < scope.length) p.openRevisionChargeIds = open;
-          }
+            ),
+            session,
+          );
           const requestId = randomUUID();
           const presentation = uiPayloadSchema.parse({
             version: 1,
@@ -2222,6 +2243,14 @@ export function bookletRepositoryV2(
           boundState(row);
           await acceptances.insertOne(row, { session });
           artifact.acceptedRevisionId = revision._id;
+          // Accepting the change's work ends its scope, so a book whose creator asked for
+          // no more questions is never held for a checkpoint the package skips.
+          if (revision.kind !== "book-manifest")
+            await endChangeScope(
+              p,
+              new Set([revisionCategoryOf(subject, artifact).category]),
+              session,
+            );
           return { acceptanceId: row._id };
         },
       );
