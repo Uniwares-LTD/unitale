@@ -624,6 +624,24 @@ export function createBookletMcpToolsV2(
               ),
           ),
         );
+        // Over the whole book: each saved artifact whose current revision is not accepted,
+        // so the Manager reviews and accepts it before complete. Without it the Manager read
+        // a null acceptanceReview as the manifest's and paused (#251, Book A).
+        const unaccepted = s.production.subjects
+          .flatMap((subject) => subject.artifacts)
+          .filter(
+            (artifact) =>
+              typeof artifact.currentRevisionId === "string" &&
+              artifact.currentRevisionId !== artifact.acceptedRevisionId,
+          )
+          .map((artifact) => ({
+            artifactId: artifact.id,
+            kind: artifact.kind,
+            reason:
+              artifact.acceptedRevisionId == null
+                ? "never-accepted"
+                : "newer-revision",
+          }));
         // Work already retried names its successor (staging 2026-12-21, run 87df544c: a
         // failed style whose retry came back needs_input was retried a second time, refused,
         // and the Manager paused). Its retryable flag stays: the prompt pauses on a failed
@@ -1192,6 +1210,12 @@ export function createBookletMcpToolsV2(
           index: indexFacts,
           indexComplete: indexFacts.length === s.production.subjects.length,
           ...(flagged.size ? { reviseNext: reviseAll(flagged) } : {}),
+          ...(unaccepted.length
+            ? {
+                unaccepted: unaccepted.slice(0, 16),
+                unacceptedOmitted: Math.max(0, unaccepted.length - 16),
+              }
+            : {}),
           indexOmitted: s.production.subjects
             .slice(indexFacts.length)
             .map((subject) => subject.id),

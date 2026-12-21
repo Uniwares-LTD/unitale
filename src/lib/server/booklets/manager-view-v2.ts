@@ -80,6 +80,10 @@ export function managerView(context: Obj): Obj {
       : older.size
         ? { reviseNext: reviseAll(older) }
         : {}),
+    // What is saved but not accepted at its current revision: review and accept it before
+    // complete (#251: the Manager read a null acceptanceReview as the manifest's and
+    // paused). The app lists it over the whole book; older contexts get it from the index.
+    ...unacceptedView(context, index),
     indexOmitted: list(context.indexOmitted),
     sources,
     contents: Object.fromEntries(
@@ -111,6 +115,31 @@ export function managerView(context: Obj): Obj {
     imageSettings: context.imageSettings ?? null,
   };
   return view;
+}
+
+function unacceptedView(context: Obj, index: Obj[]) {
+  if (Array.isArray(context.unaccepted))
+    return {
+      unaccepted: context.unaccepted,
+      unacceptedOmitted: count(context.unacceptedOmitted),
+    };
+  const unaccepted = index.flatMap((subject) =>
+    (subject.artifacts ?? [])
+      .filter(
+        (artifact: Obj) =>
+          typeof artifact.currentRevisionId === "string" &&
+          artifact.currentRevisionId !== artifact.acceptedRevisionId,
+      )
+      .map((artifact: Obj) => ({
+        artifactId: artifact.id,
+        kind: artifact.kind,
+        reason:
+          artifact.acceptedRevisionId == null
+            ? "never-accepted"
+            : "newer-revision",
+      })),
+  );
+  return unaccepted.length ? { unaccepted } : {};
 }
 
 const list = (value: unknown) => (Array.isArray(value) ? value : []);

@@ -6953,6 +6953,35 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
                 ],
               },
             );
+            // The context names it, so the Manager reviews and accepts it rather than
+            // reading a null acceptanceReview as the manifest's (#251, Book A).
+            const listed = await successful("context", {});
+            assert.deepEqual(
+              listed.unaccepted.find(
+                (row: { artifactId: string }) => row.artifactId === "story-v2",
+              ),
+              {
+                artifactId: "story-v2",
+                kind: saved.kind,
+                reason: saved.acceptedRevisionId
+                  ? "newer-revision"
+                  : "never-accepted",
+              },
+            );
+            // Book A's state: a picture locked the story before this fix, with the
+            // revision saved and never accepted. It is still accepted in the locked stage.
+            await db.collection("bookletProductions").updateOne(
+              { _id: production._id as never },
+              {
+                $set: {
+                  "stageLocks.story": {
+                    operationId: "book-a-lock",
+                    lockedAt: new Date(),
+                    sourceRevisionIds: [],
+                  },
+                },
+              },
+            );
             await successful("record_acceptance", {
               revisionId: savedRow._id,
               contentHash: savedRow.contentHash,
@@ -6960,6 +6989,18 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               assetIds: savedRow.assets.map((asset) => asset.assetId),
               fence: (await successful("context", {})).fence,
             });
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: production._id as never },
+                { $set: { "stageLocks.story": null } },
+              );
+            assert.equal(
+              ((await successful("context", {})).unaccepted ?? []).some(
+                (row: { artifactId: string }) => row.artifactId === "story-v2",
+              ),
+              false,
+            );
             const newerAssessmentIds = Array.from(
               { length: 9 },
               (_, i) => "newer-preflight-preview-" + i,

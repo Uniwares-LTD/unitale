@@ -901,7 +901,7 @@ imported.
   have an accepted one) when
   there are any (`staleness-v2.ts`, staging 2026-12-21; while any is listed, a dispatch that
   neither targets such work nor reviews one artifact is refused naming the one revision to send
-  next, and `reviseNext`, built over the whole book, carries that same text before anything is chosen, run 23194c5f); omission lists (`indexOmitted`, `contentsOmitted`,
+  next, and `reviseNext`, built over the whole book, carries that same text before anything is chosen, run 23194c5f); `unaccepted` lists, over the whole book (16 shown, `unacceptedOmitted` counting the rest), each saved artifact whose current revision is not accepted, with `reason` `never-accepted` or `newer-revision`, so the Manager reviews and accepts it before `complete` (#251, Book A: a null `acceptanceReview` was read as the manifest's); a locked stage still lets such a revision be reviewed, corrected and accepted, and refuses accepted work; omission lists (`indexOmitted`, `contentsOmitted`,
   `workOmitted`, `assessmentsOmitted`, `correctionsOmitted`) replace the `*Complete`
   flags; a `standIn` `latest` after a refusal is marked. The app fills the identities the
   Manager used to copy (`fills-v2.ts`: sources and targets from an `artifactId`, item IDs,

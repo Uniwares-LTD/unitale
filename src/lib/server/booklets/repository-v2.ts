@@ -777,30 +777,17 @@ export function bookletRepositoryV2(
       // current sources) in a locked stage too: the book cannot complete with it (2026-12-21).
       if (locked && (await olderWork(p, [targetId], session)).has(targetId))
         locked = null;
-      // So is a revision that work made since the lock, until it is accepted: a review
-      // of the revised cast found a defect, and its correction was refused as locked
-      // (staging 2026-12-21, runs be7960dc and 2f79eaa2, paused twice).
+      // So is a current revision never accepted, until it is: a review of the revised
+      // cast found a defect, and its correction was refused as locked (staging
+      // 2026-12-21, runs be7960dc and 2f79eaa2). One saved before the lock but never
+      // accepted is reviewed, corrected and accepted the same way, or the book could
+      // never complete (#251, Book A: moon-description). Accepted work stays locked.
       if (
         locked &&
         artifact.currentRevisionId &&
         artifact.currentRevisionId !== artifact.acceptedRevisionId
-      ) {
-        const lock =
-          p.stageLocks[
-            (locked === "reference"
-              ? "references"
-              : locked) as keyof ProductionV2["stageLocks"]
-          ];
-        const made = await revisions.findOne(
-          {
-            _id: artifact.currentRevisionId,
-            ownerId: actor.uid,
-            productionId: p._id,
-          },
-          { session, projection: { createdAt: 1 } },
-        );
-        if (lock && made && made.createdAt > lock.lockedAt) locked = null;
-      }
+      )
+        locked = null;
       if (locked)
         throw bookletConflict(
           `Choose a target in an open stage: the ${locked} stage is locked.`,
