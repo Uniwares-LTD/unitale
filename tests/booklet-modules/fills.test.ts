@@ -580,6 +580,32 @@ test("the purchase's constraints win, and a maximum takes the smaller value", as
   assert.deepEqual(cast.registration.targets, ["book-roster"]);
 });
 
+test("a cast made again is given the book's subjects of its kind, so they keep their IDs", async () => {
+  // Staging 2026-12-21 (run e9826d88): a cast remade from the concept and outline alone
+  // proposed new subject IDs, and indexing them exceeded the capacity.
+  const send = (operation: string) =>
+    fillAction(
+      "service",
+      {
+        service: "story-planner",
+        callId: "c",
+        operation,
+        items: [{ targetId: "book" }],
+      },
+      store(),
+    );
+  const cast = await send("cast");
+  assert.deepEqual(cast.items[0].input.existingSubjects, [
+    { id: "nour", label: null },
+  ]);
+  // Not a cited roster: the one roster holds both kinds.
+  assert.deepEqual(cast.sources, []);
+  assert.deepEqual(cast.registration.targets, ["book-roster"]);
+  // No location yet: a first locations work is given none.
+  const locations = await send("locations");
+  assert.equal(locations.items[0].input.existingSubjects, undefined);
+});
+
 test("paginate takes its pages and roles from the indexed page subjects", async () => {
   const withCover = (): FillStore & { reads: string[][] } => {
     const s = store();
@@ -2137,4 +2163,103 @@ test("a specialist reads the creator's typed answers to earlier questions too, o
     { question: "Which crew do you mean?", answer: "The crew of the ship." },
     { question: "How old is she?", answer: "Six" },
   ]);
+  // The reviewer judges against them too (staging 2026-12-21, run d6c185b9: a review
+  // without them confirmed "the crew" as an unsupported reading, and the Manager paused).
+  const review = await fillAction(
+    "service",
+    {
+      service: "quality-reviewer",
+      callId: "review-after-answers",
+      items: [{ input: { targetIds: ["char-nour-description"] } }],
+    },
+    s,
+  );
+  assert.deepEqual(
+    review.constraints.creatorAnswers,
+    filled.constraints.creatorAnswers,
+  );
+  assert.deepEqual(review.constraints.brief, filled.constraints.brief);
+});
+
+test("a revision of work made from older work gets its reason when the Manager gave none", async () => {
+  // Staging 2026-12-21 (run f54f096f): a style revision without feedback was refused and
+  // the Manager paused.
+  const concept = {
+    kind: "concept",
+    title: "T",
+    premise: "P",
+    audience: "A",
+    tone: "W",
+    constraints: [],
+  };
+  const added = [
+    revision("rev-concept-2", "book-concept", "book", concept),
+    {
+      ...revision("rev-style-made-early", "book-style", "book", {
+        ...style,
+        direction: "Older direction",
+      }),
+      sources: [{ artifactId: "book-concept", revisionId: "rev-concept-1" }],
+    },
+  ];
+  rows.push(...added);
+  const s = Object.assign(store(), {
+    production: {
+      ...production,
+      subjects: production.subjects.map((subject) =>
+        subject.id === "book"
+          ? {
+              ...subject,
+              artifacts: subject.artifacts.map((a) =>
+                a.id === "book-concept"
+                  ? {
+                      ...a,
+                      currentRevisionId: "rev-concept-2",
+                      acceptedRevisionId: "rev-concept-2",
+                    }
+                  : a.id === "book-style"
+                    ? { ...a, currentRevisionId: "rev-style-made-early" }
+                    : a,
+              ),
+            }
+          : subject,
+      ),
+    },
+  });
+  try {
+    const send = (feedback?: unknown) =>
+      fillAction(
+        "service",
+        {
+          service: "art-director",
+          callId: "refresh-style",
+          operation: "style",
+          intent: "revise",
+          items: [{ targetId: "book", ...(feedback ? { feedback } : {}) }],
+        },
+        s,
+      );
+    const filled = await send();
+    assert.equal(filled.items[0].baseline, "rev-style-made-early");
+    assert.match(filled.items[0].feedback, /made from an earlier book-concept/);
+    // The revision reads what it revises (run bd58ed86: the art-director answered
+    // needs_input without the style it was asked to revise).
+    assert.ok(
+      filled.sources.some(
+        (source: { artifactId: string; revisionId: string }) =>
+          source.artifactId === "book-style" &&
+          source.revisionId === "rev-style-made-early",
+      ),
+    );
+    // The Manager's own feedback is kept.
+    assert.equal(
+      (await send("Warmer light")).items[0].feedback,
+      "Warmer light",
+    );
+    assert.deepEqual((await send({ light: "warmer" })).items[0].feedback, {
+      light: "warmer",
+    });
+  } finally {
+    for (const row of added) rows.splice(rows.indexOf(row as never), 1);
+  }
 });

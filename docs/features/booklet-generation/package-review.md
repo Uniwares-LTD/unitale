@@ -70,6 +70,53 @@ differs from the code, this document is the record.
   at once, 2 of 4 batched every revision in one decision and 1 of 3 paused believing the story stage
   locked; with the final wording 5 of 5 revise the roster alone
   (`made-from-older-refused-review#1`).
+- **A remade cast with new IDs (staging 2026-12-21, run e9826d88).** With that release the Manager
+  revised the roster first, as asked, but remade the cast from the concept and outline alone; the
+  specialist, given no roster, proposed new subject IDs, indexing them was refused for capacity
+  with a refusal that named nothing, the Manager sent two reconciles in one decision and paused.
+  The fill now gives a cast or locations the book's subjects of its kind as
+  `input.existingSubjects` (ID and label), so they keep their IDs (not a cited roster: the one
+  roster holds both kinds, and a cited revision would refuse the second of two saves), and the
+  capacity refusal names the subjects the book has and asks for the work again, alone. The
+  story-planner prompt now names the input: existing subjects listed in `input.existingSubjects`
+  keep their IDs, each described under its own ID, never a new key (the specialist's use of it is
+  checked on the next staging run). Replays of the run's state with that
+  refusal: 5 of 5 remake the cast alone (`cast-new-ids-capacity-refused#1`; an earlier wording that
+  also offered saving to the existing artifacts drew 2 of 4 saves of the unsavable result).
+- **The accepted manifest saved again, and a review without the creator's answers (staging
+  2026-12-21).** On another book (run 0883fcbd) a newer manifest was current while the accepted one
+  matched the pages; the Manager saved the pages' manifest, the app returned the accepted revision
+  without making it current, its review was refused as a repeat, and the Manager paused. A save that
+  matches the accepted manifest now makes it current again, with its review and acceptance. On the
+  owner's book (run d6c185b9) the remade cast kept its IDs, but the description's review, given the
+  concept and outline only, confirmed the creator's own clarification ("the navies" are the crew) as
+  unsupported, and the Manager paused. Reviews now carry the brief and the creator's answers, as the
+  creative specialists do (`constraints.brief`, `constraints.creatorAnswers`), whether the Manager
+  or the app starts them. On Continue (runs be7960dc and 2f79eaa2) the Manager sent the correction,
+  refused because the story stage was locked, and paused twice: a revision made since a stage locked
+  (by the work-made-from-older-work exception) can now be corrected in that stage until it is
+  accepted.
+- **A revision of older work without feedback (staging 2026-12-21, run f54f096f).** The next run
+  revised and accepted the manuscript, then sent the style with intent revise and no feedback,
+  which the request rule refuses; the Manager paused. When the baseline is work made from an older
+  version of other work and the Manager gives no feedback, the fill now supplies it ("Bring it up
+  to date: it was made from an earlier …"); the Manager's own feedback is kept.
+- **A stage lock taken to stop a stale revision (staging 2026-12-21, run 23194c5f).** After that
+  fix, the Continue run paused without trying: the Manager read the prompt's "locked work is
+  refused … pause when none remains" as covering the style, though a lock allows revising work
+  listed madeFromOlder. Replays of that decision also chose a correction from an old assessment or
+  a whole-book review. The view now carries `reviseNext` (the refusal text any other work would
+  get: the revision to send now, that a lock allows it, and the rest), and the Manager prompt
+  says a lock never stops a madeFromOlder revision and points at `reviseNext`. Replay
+  `locked-stage-stale-style-revise#1`: with the lock sentence alone, 1 of 3 recorded answers revised
+  the style; with `reviseNext`, 5 of 5.
+- **A revision without what it revises (staging 2026-12-21, run bd58ed86).** With `reviseNext`
+  the Manager sent the style revision, citing only the concept, outline and manuscript. The
+  art-director's first answer was not valid JSON; the retry came back needs_input because the
+  baseline style's content was not supplied, and the Manager paused. The fill now cites each
+  revise item's baseline revision as a source (after a correction's own baseline), so the
+  specialist reads what it revises. The manuscript revision before it had also been sent without
+  its baseline and was rewritten from the story alone.
 
 ## Decisions and documents changed to match the code
 

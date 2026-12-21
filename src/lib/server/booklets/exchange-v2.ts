@@ -20,6 +20,7 @@ import {
 } from "./session-db";
 import {
   FillRefusal,
+  creatorFacts,
   fillAction,
   withAppIndexes,
   type FillStore,
@@ -2331,6 +2332,7 @@ export function bookletExchangeToolV2(deps: {
           // A repeat review of the same version carries the attempt marker (commitment 2);
           // `checks` tells the reviewer to run its two branches.
           constraints: {
+            ...creatorFacts(s.production as Obj),
             ...(attempt > 1 ? { attempt } : {}),
             ...(two ? { checks: 2 } : {}),
           },
@@ -2462,7 +2464,10 @@ export function bookletExchangeToolV2(deps: {
           ],
           references: [],
           // A repeat review of a version carries the attempt marker (commitment 2).
-          constraints: attempt > 1 ? { attempt } : {},
+          constraints: {
+            ...creatorFacts(s.production as Obj),
+            ...(attempt > 1 ? { attempt } : {}),
+          },
         };
         await start(
           child,

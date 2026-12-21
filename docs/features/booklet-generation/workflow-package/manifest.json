@@ -28,16 +28,16 @@
     {
       "service": "manager",
       "path": "manager/workflow.yaml",
-      "sha256": "48c08419708384ed327c3a0fa5cfe759de79fc64384691657a876c14a353c791",
-      "bytes": 88109,
+      "sha256": "b8b8592319550c166f48578f086de942b3e8505c9afa308b8702bf39ac3cdf26",
+      "bytes": 88297,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "story-planner",
       "path": "story-planner/workflow.yaml",
-      "sha256": "615502c97f1641b7ce5ae9c47d4c25014be295f586ae831f26c55db692e649a5",
-      "bytes": 29967,
+      "sha256": "9a85c04ef3b086b79cfa9efbbeede60181a4b2486534dd89fce84d3be8ad7382",
+      "bytes": 30178,
       "publicationId": null,
       "workflowToolId": null
     },
