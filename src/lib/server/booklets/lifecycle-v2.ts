@@ -21,6 +21,39 @@ import {
 // Financial/lifecycle facts only. Manager owns creative acceptance and next actions.
 // Existing commerce journals supply charge/continuation idempotency and verified
 // termination. No provider dispatch or second scheduler lives in this service.
+/**
+ * The checkpoint a Run the creator starts begins from: its loop and refusal counts reset,
+ * as after a Manager pause, and a refusal that ended the last Run marked as possibly
+ * stale. A Run the app ended (a stop, a changed step, a usage gate) kept them, and the
+ * next Run paused on the old refusal without trying anything (staging 2026-12-21). It
+ * stays a refusal, so the newest finished work still stands in for a refused save.
+ */
+function freshRun<T>(checkpoint: T): T {
+  if (
+    checkpoint === null ||
+    typeof checkpoint !== "object" ||
+    Array.isArray(checkpoint)
+  )
+    return checkpoint;
+  const c = checkpoint as Record<string, unknown>;
+  const refusals = Array.isArray(c.refusals) && c.refusals.length > 0;
+  if (!c.idle && !refusals && !refusedLast(c.lastResult)) return checkpoint;
+  return {
+    ...c,
+    ...(c.idle ? { idle: 0 } : {}),
+    ...(refusals ? { refusals: [] } : {}),
+    ...(refusedLast(c.lastResult)
+      ? {
+          lastResult: {
+            refused: true,
+            action: String((c.lastResult as { action?: unknown }).action ?? ""),
+            note: "Act on the current context: the creator restarted the book, so the refusal before may no longer hold.",
+          },
+        }
+      : {}),
+  } as T;
+}
+
 /** Whether a checkpoint's last result is an app refusal. */
 function refusedLast(result: unknown) {
   return (
@@ -194,26 +227,8 @@ export function bookletLifecycleV2(
           // refusal after Continue ended the next Run at once.
           // Only the creator's Continue: the server's own continuation keeps them, so a
           // loop it resumes still reaches its limit.
-          const counted = live.checkpoint;
-          if (
-            !options.refuseStopped &&
-            counted !== null &&
-            typeof counted === "object" &&
-            !Array.isArray(counted) &&
-            (counted.idle ||
-              (Array.isArray(counted.refusals) && counted.refusals.length) ||
-              refusedLast(counted.lastResult))
-          )
-            live.checkpoint = {
-              ...counted,
-              ...(counted.idle ? { idle: 0 } : {}),
-              ...(Array.isArray(counted.refusals) && counted.refusals.length
-                ? { refusals: [] }
-                : {}),
-              // The refusal that ended the Run described the book then: kept, the next
-              // Run paused on it without trying anything (staging 2026-12-21).
-              ...(refusedLast(counted.lastResult) ? { lastResult: null } : {}),
-            };
+          if (!options.refuseStopped)
+            live.checkpoint = freshRun(live.checkpoint);
           await c.save(live, live.version, session);
         },
       );
@@ -287,6 +302,8 @@ export function bookletLifecycleV2(
           live.lifecycleState = "in-progress";
           // D23: this paying transaction checked the account; a new Run starts unflagged.
           delete live.stopRequested;
+          // The creator started this Run: it counts its own loop and refusals.
+          live.checkpoint = freshRun(live.checkpoint);
           // A change typed at a question is recorded with that question, as data the Manager
           // reads (what the app started, never a decision about what to do): the new Run
           // starts with it, and the next question replaces it.

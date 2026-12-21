@@ -1558,6 +1558,23 @@ test("booklet application facade", async (t) => {
           false,
         );
         assert.deepEqual([await jobs(db), await charges(db)], before);
+        // The Run the app ended kept its counts and last refusal; the revision Run
+        // starts fresh (staging 2026-12-21).
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              checkpoint: {
+                idle: 7,
+                lastResult: {
+                  refused: true,
+                  action: "begin_work",
+                  note: "Refused begin_work: then.",
+                },
+              },
+            },
+          },
+        );
         // The same change at the accepted price starts the revision. The Run
         // had ended, so no stop is flagged and the reply is not submitted here.
         const run = (await app.command(id, command)) as {
@@ -1571,6 +1588,11 @@ test("booklet application facade", async (t) => {
           .collection("bookletProductions")
           .findOne({ _id: id as never });
         assert.equal(p!.stopRequested?.reason === "change", false);
+        assert.equal(p!.checkpoint.idle, 0);
+        assert.match(
+          p!.checkpoint.lastResult.note,
+          /^Act on the current context/,
+        );
         // The change's charge is the one open scope; showing its work ends it.
         assert.deepEqual(p!.openRevisionChargeIds, [p!.revisionChargeId]);
         assert.deepEqual(await app.command(id, command), run);
@@ -3052,8 +3074,13 @@ test("booklet application facade", async (t) => {
         assert.equal("pendingLateReply" in (await raw())!, false);
         assert.deepEqual((await raw())!.checkpoint, {
           lastAction: "begin_work",
-          // A refusal that ended the Run is not shown to the next one (2026-12-21).
-          lastResult: null,
+          // A refusal that ended the Run is not shown to the next one (2026-12-21); it
+          // stays a refusal, so the newest finished work still stands in for a save.
+          lastResult: {
+            refused: true,
+            action: "begin_work",
+            note: "Act on the current context: the creator restarted the book, so the refusal before may no longer hold.",
+          },
           pending: null,
           idle: 0,
           refusals: [],

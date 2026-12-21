@@ -1408,6 +1408,18 @@ test("booklet repositories preserve embedded identities and transactional bounda
                     .find((a) =>
                       ["concept", "outline", "manuscript"].includes(a.kind),
                     )!;
+                  // The change's work is accepted (marked here directly).
+                  const stored = (await f.db
+                    .collection("bookletProductions")
+                    .findOne({ _id: p._id as never }))!;
+                  const marked = structuredClone(stored);
+                  for (const s of marked.subjects)
+                    for (const a of s.artifacts)
+                      if (a.id === story.id)
+                        a.acceptedRevisionId = "legacy-accepted-revision";
+                  await f.db
+                    .collection("bookletProductions")
+                    .replaceOne({ _id: p._id as never }, marked);
                   const wrongRoot = {
                     ...row,
                     _id: fingerprint([callId, "wrong-root"]),
@@ -1432,7 +1444,14 @@ test("booklet repositories preserve embedded identities and transactional bounda
                     _id: "legacy-change-acceptance" as never,
                     ownerId: actor.uid,
                     productionId: p._id,
-                    targetIds: [story.id],
+                    // recordAcceptance takes the subject ID too; the revision
+                    // names which of its artifacts was accepted.
+                    targetIds: [
+                      before.subjects.find((s) =>
+                        s.artifacts.some((a) => a.id === story.id),
+                      )!.id,
+                    ],
+                    revisionId: "legacy-accepted-revision",
                     createdAt: new Date(),
                   });
                   try {
@@ -1442,7 +1461,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                         callId: wrongRoot.callId,
                         requestHash: wrongRoot.requestHash,
                       }),
-                      /funding identity changed/,
+                      /work funding identity changed/,
                     );
                   } finally {
                     await f.db
@@ -1454,6 +1473,9 @@ test("booklet repositories preserve embedded identities and transactional bounda
                     await f.db
                       .collection("bookletAcceptances")
                       .deleteOne({ _id: "legacy-change-acceptance" as never });
+                    await f.db
+                      .collection("bookletProductions")
+                      .replaceOne({ _id: p._id as never }, stored);
                   }
                   // Nothing was written: the refused dispatch rolled back.
                   assert.equal(
@@ -4826,7 +4848,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   requestHash: exhausted.requestHash,
                 }),
               ),
-              /funding identity changed/,
+              /work funding identity changed/,
             );
           }
         }

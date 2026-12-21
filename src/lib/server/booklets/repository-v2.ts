@@ -618,18 +618,23 @@ export function bookletRepositoryV2(
           productionId: p._id,
           createdAt: { $gte: new Date(Math.min(...times)) },
         },
-        { session, projection: { targetIds: 1, createdAt: 1 } },
+        { session, projection: { targetIds: 1, revisionId: 1, createdAt: 1 } },
       )
       .toArray();
-    const categoryOf = (target: string) => {
-      const subject = p.subjects.find((s) =>
-        s.artifacts.some((a) => a.id === target),
+    // The accepted artifact: named in targetIds, or (when they name only its subject,
+    // which recordAcceptance also takes) the one whose accepted revision it is.
+    const categoriesOf = (row: { targetIds: string[]; revisionId: string }) =>
+      p.subjects.flatMap((subject) =>
+        subject.artifacts
+          .filter(
+            (a) =>
+              row.targetIds.includes(a.id) ||
+              (row.targetIds.includes(subject.id) &&
+                !!row.revisionId &&
+                a.acceptedRevisionId === row.revisionId),
+          )
+          .map((a) => revisionCategoryOf(subject, a).category),
       );
-      const artifact = subject?.artifacts.find((a) => a.id === target);
-      return subject && artifact
-        ? revisionCategoryOf(subject, artifact).category
-        : null;
-    };
     return new Set(
       scope
         .filter((charge) => {
@@ -639,9 +644,9 @@ export function bookletRepositoryV2(
             rows.some(
               (row) =>
                 row.createdAt.getTime() >= from &&
-                row.targetIds.some((target) =>
+                categoriesOf(row).some((category) =>
                   charge.allocations.some(
-                    (a) => String(a.category) === categoryOf(target),
+                    (a) => String(a.category) === category,
                   ),
                 ),
             )
@@ -732,20 +737,7 @@ export function bookletRepositoryV2(
           if (!scope.length) continue;
         }
       }
-      const allocated = scope.flatMap((charge) =>
-        charge.allocations.filter((a) => a.category === category),
-      );
-      if (
-        !allocated.some(
-          (allocation) =>
-            category === "story" ||
-            allocation.subjectId === subject.id ||
-            (artifact.kind === "style" &&
-              p.subjects
-                .filter((s) => s.kind === "style-sample")
-                .every((s) => allocated.some((a) => a.subjectId === s.id))),
-        )
-      ) {
+      if (!inScope()) {
         // Before the book is assembled, a creator's change ends when its work is shown
         // again (requestHuman); a finished book's change covers only what it names.
         // Neither is a pause: a Continue would meet the same refusal (staging 2026-12-21).
@@ -1634,7 +1626,7 @@ export function bookletRepositoryV2(
           const funding = p.revisionChargeId ?? "platform";
           if (row.correctionRootId !== correctionRoot(p, row, funding))
             throw bookletConflict(
-              "Read the context again and retry: the work funding identity changed.",
+              "Send this work again with a fresh callId: its funding changed when the creator's change started (the work funding identity changed).",
             );
           if (
             row.category !== "nonPaid" &&

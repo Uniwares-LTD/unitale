@@ -39,8 +39,16 @@ differs from the code, this document is the record.
   After that release the owner's book paused once more on Continue: its change was accepted before
   the release, so its scope was still open, and the Manager paused on the stale refusal kept in
   `checkpoint.lastResult`. A follow-up release ends such a scope the first time a target outside it
-  would be refused, if the change's work was accepted after the change started, and the creator's
-  Continue drops a refused `lastResult`. The replay cap moved from 900 to 1,000 (owner, 2026-12-21).
+  would be refused, if the change's work was accepted after the change started. A Run the creator
+  starts (Continue or a change) resets the loop and refusal counts and marks a refused `lastResult` as
+  possibly stale ("Act on the current context…"; it stays a refusal, so the newest finished work
+  still stands in for a refused save). Work registered before a change and sent after it is told to
+  use a fresh callId. Deeper checks (a review list from a second model, 2026-12-21) also found, and
+  left recorded: corrections of work made before a change count from a fresh allowance under the
+  change's charge (as before #265); a correction or call allowance that runs out still pauses, and
+  Continue cannot change it. Replays of the book's own state: no pause; it sends the concept again
+  first (2 of 2), which the app answers with the change wording, then carries the change on (3 of 3
+  in the matching case). The replay cap moved from 900 to 1,000 (owner, 2026-12-21).
 
 ## Decisions and documents changed to match the code
 
