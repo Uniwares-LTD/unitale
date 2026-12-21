@@ -286,3 +286,33 @@ test("a picture queue is the app's own: the Manager reads only what is left undr
   assert.equal(view.checkpoint.pictures, undefined);
   assert.deepEqual(view.checkpoint.undrawn, ["page-4"]);
 });
+
+test("while work made from older work remains, the view names the revision to send now", () => {
+  // Staging 2026-12-21 (run 23194c5f): the Manager paused, taking the style's stage lock
+  // to stop its revision.
+  const context = long();
+  assert.equal(managerView(context).reviseNext, undefined);
+  const artifacts = context.index.flatMap((subject: any) => subject.artifacts);
+  artifacts[0].madeFromOlder = ["book-outline"];
+  artifacts[1].madeFromOlder = [artifacts[0].id];
+  const next = managerView(context).reviseNext;
+  assert.match(
+    next,
+    new RegExp(`^Revise ${artifacts[0].id} first \\(intent revise\\)`),
+  );
+  assert.match(next, /A locked stage allows this revision/);
+  assert.match(
+    next,
+    new RegExp(
+      `Still to revise after it, one per decision: ${artifacts[1].id}\\.`,
+    ),
+  );
+});
+
+test("the app's reviseNext, built over the whole book, wins over the bounded index's", () => {
+  // Review 2026-12-21: an earlier flagged artifact can be left out of the bounded index.
+  const context = long();
+  context.index[0].artifacts[0].madeFromOlder = ["book-outline"];
+  context.reviseNext = "Revise left-out-artifact first (intent revise): …";
+  assert.equal(managerView(context).reviseNext, context.reviseNext);
+});

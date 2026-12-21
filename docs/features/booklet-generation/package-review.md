@@ -101,6 +101,15 @@ differs from the code, this document is the record.
   which the request rule refuses; the Manager paused. When the baseline is work made from an older
   version of other work and the Manager gives no feedback, the fill now supplies it ("Bring it up
   to date: it was made from an earlier …"); the Manager's own feedback is kept.
+- **A stage lock taken to stop a stale revision (staging 2026-12-21, run 23194c5f).** After that
+  fix, the Continue run paused without trying: the Manager read the prompt's "locked work is
+  refused … pause when none remains" as covering the style, though a lock allows revising work
+  listed madeFromOlder. Replays of that decision also chose a correction from an old assessment or
+  a whole-book review. The view now carries `reviseNext` (the refusal text any other work would
+  get: the revision to send now, that a lock allows it, and the rest), and the Manager prompt
+  says a lock never stops a madeFromOlder revision and points at `reviseNext`. Replay
+  `locked-stage-stale-style-revise#1`: with the lock sentence alone, 1 of 3 recorded answers revised
+  the style; with `reviseNext`, 5 of 5.
 
 ## Decisions and documents changed to match the code
 
