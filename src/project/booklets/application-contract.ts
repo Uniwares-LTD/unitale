@@ -512,6 +512,20 @@ export function conversationPaused(c: BookletProgress) {
   );
 }
 /**
+ * Whether the book page shows its reply box. A paused book shows it only at an expired
+ * question, which is answered late there, also when a change reopened a finished book
+ * (G23): the notice above says to write the answer below.
+ */
+export function replyBoxShown(page: {
+  completed: boolean;
+  paused: boolean;
+  expired: boolean;
+  /** A question is open, or the book is working. */
+  active: boolean;
+}) {
+  return page.paused ? page.expired : !page.completed || page.active;
+}
+/**
  * The Library card status (#41 L4): a question waiting for the owner comes
  * first, then a paused book, then work in progress (including a page edit on
  * a finished book), then a finished book.
