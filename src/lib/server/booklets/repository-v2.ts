@@ -73,8 +73,10 @@ import {
   exchangeSession,
   inExchangeCall,
   readImmutable,
+  readImmutables,
   rememberImmutable,
 } from "./session-db";
+import { madeFromOlder, reviseFirst } from "./staleness-v2";
 
 type CreateInput = Parameters<
   ReturnType<typeof bookletRepository>["createProduction"]
@@ -673,6 +675,38 @@ export function bookletRepositoryV2(
       .map((charge) => charge.chargeId);
     if (open.length < scope.length) p.openRevisionChargeIds = open;
   }
+  /**
+   * The artifacts among `artifactIds` whose current revision was made from an older
+   * version of other work, with what it cites at an older revision. One command for the
+   * revisions this exchange has not read yet (`readImmutables`).
+   */
+  async function olderWork(
+    p: ProductionV2,
+    artifactIds: string[],
+    session: ClientSession,
+  ) {
+    const current = new Map(
+      p.subjects
+        .flatMap((subject) => subject.artifacts)
+        .filter((a) => artifactIds.includes(a.id) && a.currentRevisionId)
+        .map((a) => [String(a.currentRevisionId), a.id] as const),
+    );
+    const rows = await readImmutables<RevisionV2>(
+      db,
+      "bookletRevisions",
+      actor.uid,
+      [...current.keys()],
+      session,
+    );
+    const older = new Map<string, string[]>();
+    for (const row of rows) {
+      const artifactId = current.get(row._id);
+      if (!artifactId || row.productionId !== p._id) continue;
+      const from = madeFromOlder(p, { artifactId, sources: row.sources });
+      if (from.length) older.set(artifactId, from);
+    }
+    return older;
+  }
   async function guardCreativeTargets(
     p: ProductionV2,
     targetIds: string[],
@@ -698,7 +732,7 @@ export function bookletRepositoryV2(
         artifact,
       );
       // Name the stage, so the Manager can tell which work stays open (#64, P7 journey 2).
-      const locked = lockedStagesOpen
+      let locked = lockedStagesOpen
         ? null
         : story && p.stageLocks.story
           ? "story"
@@ -707,6 +741,10 @@ export function bookletRepositoryV2(
             : reference && p.stageLocks.references
               ? "reference"
               : null;
+      // Work made from an older version of other work is revised (or revalidated with
+      // current sources) in a locked stage too: the book cannot complete with it (2026-12-21).
+      if (locked && (await olderWork(p, [targetId], session)).has(targetId))
+        locked = null;
       if (locked)
         throw bookletConflict(
           `Choose a target in an open stage: the ${locked} stage is locked.`,
@@ -1623,6 +1661,18 @@ export function bookletRepositoryV2(
               (row.service === "image-executor" && row.operation === "prepare"))
           )
             await guardCreativeTargets(p, row.targetIds, session);
+          // Nothing is built on work made from an older version of other work: say which
+          // to revise first (staging 2026-12-21: pages and pictures were made from text
+          // written before a story change, and the book could not complete). A review of
+          // the target itself stays open: a remake's own request is reviewed that way.
+          if (p.lifecycleState === "in-progress" && row.service !== "manager") {
+            const cited = row.sources
+              .map((source) => source.artifactId)
+              .filter((artifactId) => !row.targetIds.includes(artifactId));
+            const older = await olderWork(p, [...new Set(cited)], session);
+            const [first] = older;
+            if (first) throw bookletConflict(reviseFirst(first[0], first[1]));
+          }
           const funding = p.revisionChargeId ?? "platform";
           if (row.correctionRootId !== correctionRoot(p, row, funding))
             throw bookletConflict(
@@ -1670,13 +1720,34 @@ export function bookletRepositoryV2(
                   !!a.acceptedRevisionId &&
                   a.acceptedRevisionId === a.currentRevisionId,
               );
-            if (attempted && done)
+            // Work made from an older version is made again from the current one: an
+            // earlier attempt does not refuse it.
+            // Only a remake that cites the current work counts, so a remake that would be
+            // made from older work again is refused like any repeat.
+            const versions = new Map(
+              p.subjects
+                .flatMap((s) => s.artifacts)
+                .map((a) => [a.id, a] as const),
+            );
+            const remake =
+              !!attempted &&
+              row.sources.every((source) => {
+                const cited = versions.get(source.artifactId);
+                return (
+                  row.targetIds.includes(source.artifactId) ||
+                  !cited ||
+                  source.revisionId === cited.currentRevisionId ||
+                  source.revisionId === cited.acceptedRevisionId
+                );
+              }) &&
+              (await olderWork(p, row.targetIds, session)).size > 0;
+            if (attempted && !remake && done)
               throw bookletConflict(
                 p.currentManifestRevisionId === null && changeRecorded(p)
                   ? `Go on with the creator's change: ${attempted.callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`
                   : `Go on with the next step: ${attempted.callId} already made this work and it is accepted. Send it again only with registration.correction {family, findingIds} naming a confirmed finding.`,
               );
-            if (attempted)
+            if (attempted && !remake)
               throw bookletConflict(
                 `Add correction metadata: the creative target was already attempted by ${attempted.callId} (${attempted.status}). Review or accept that result, or replace it with registration.correction {family, findingIds} naming a confirmed finding.`,
               );
@@ -1727,6 +1798,31 @@ export function bookletRepositoryV2(
                   : subject.kind === "page"
                     ? ["story", "style", "references"]
                     : ["story", "style"];
+              // A stage locks only with none of its work made from an older version of
+              // other work: once locked, nothing would show it before completion.
+              const locking = stages.filter((stage) => !p.stageLocks[stage]);
+              if (locking.length) {
+                const kinds = new Set(
+                  locking.map((stage) =>
+                    stage === "references" ? "reference" : stage,
+                  ),
+                );
+                const inStage = p.subjects.flatMap((s) =>
+                  s.artifacts
+                    .filter((a) => {
+                      const c = revisionCategoryOf(s, a);
+                      return (
+                        (c.story && kinds.has("story")) ||
+                        (c.style && kinds.has("style")) ||
+                        (c.reference && kinds.has("reference"))
+                      );
+                    })
+                    .map((a) => a.id),
+                );
+                const [first] = await olderWork(p, inStage, session);
+                if (first)
+                  throw bookletConflict(reviseFirst(first[0], first[1]));
+              }
               for (const stage of stages)
                 p.stageLocks[stage] ??= {
                   operationId: row.callId,
@@ -2428,15 +2524,20 @@ export function bookletRepositoryV2(
               "Read the context again and retry: the selected manifest changed before completion.",
             );
           const selected = new Map<string, RevisionV2>();
-          const pending = draft.sources.filter(
-            (source) => source.artifactId !== draft.artifactId,
-          );
+          // Each dependency with the artifact that cites it, so a refusal names both.
+          const pending = draft.sources
+            .filter((source) => source.artifactId !== draft.artifactId)
+            .map((source) => ({ ...source, citedBy: draft.artifactId }));
           while (pending.length) {
             const source = pending.pop()!;
             const entry = entries.get(source.artifactId);
             if (entry?.artifact.acceptedRevisionId !== source.revisionId)
               throw bookletConflict(
-                "Cite exact Manager-selected revisions as manifest dependencies: they are not identified.",
+                !entry
+                  ? `Revise ${source.citedBy} first: it cites ${source.artifactId}, which this book does not have.`
+                  : entry.artifact.currentRevisionId === source.revisionId
+                    ? `Review and accept ${source.artifactId} first: ${source.citedBy} was made from it and it is not accepted yet. Then complete again.`
+                    : reviseFirst(source.citedBy, [source.artifactId]),
               );
             const row =
               selected.get(source.revisionId) ??
@@ -2464,9 +2565,14 @@ export function bookletRepositoryV2(
             selected.set(row._id, row);
             // Same-artifact predecessor sources are historical lineage, not current dependencies.
             pending.push(
-              ...row.sources.filter(
-                (dependency) => dependency.artifactId !== row.artifactId,
-              ),
+              ...row.sources
+                .filter(
+                  (dependency) => dependency.artifactId !== row.artifactId,
+                )
+                .map((dependency) => ({
+                  ...dependency,
+                  citedBy: row.artifactId,
+                })),
             );
           }
           const layout = [...selected.values()].find(

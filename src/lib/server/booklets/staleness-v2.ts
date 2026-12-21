@@ -1,0 +1,60 @@
+/**
+ * Work made from an older version of other work (staging 2026-12-21: a story change
+ * revised the concept and outline, the cast and text made from the old outline stayed, and
+ * pages, pictures and the manifest were built on them until completion refused the book).
+ *
+ * A revision is made from older work when it cites another artifact of this production
+ * that has an accepted revision, at a revision that is neither that accepted one nor the
+ * artifact's current revision. Its
+ * own earlier revisions are lineage, as completion treats them, and a source outside the
+ * production (a predecessor's revision reused by a new paid version) is not checked.
+ * A citation of an artifact never accepted is not flagged here; completion names it as a
+ * dependency to accept, or to revise from when it is not the current revision either.
+ * Only direct sources count: the guards refuse building on such work, so the next
+ * layer shows once this one is revised.
+ */
+
+export type CitedSource = { artifactId: string; revisionId: string };
+
+type Indexed = {
+  subjects: {
+    artifacts: {
+      id: string;
+      currentRevisionId?: string | null;
+      acceptedRevisionId?: string | null;
+    }[];
+  }[];
+};
+
+/** The artifacts `revision` cites at an older revision, in citation order. */
+export function madeFromOlder(
+  production: Indexed,
+  revision: { artifactId: string; sources?: CitedSource[] },
+): string[] {
+  const artifacts = new Map(
+    production.subjects.flatMap((subject) =>
+      subject.artifacts.map((artifact) => [artifact.id, artifact] as const),
+    ),
+  );
+  const older: string[] = [];
+  for (const source of revision.sources ?? []) {
+    if (source.artifactId === revision.artifactId) continue;
+    const artifact = artifacts.get(source.artifactId);
+    // Only an accepted newer version makes it older: an artifact never accepted is an
+    // unaccepted dependency instead, which completion names.
+    if (
+      artifact?.acceptedRevisionId &&
+      source.revisionId !== artifact.acceptedRevisionId &&
+      source.revisionId !== artifact.currentRevisionId &&
+      !older.includes(source.artifactId)
+    )
+      older.push(source.artifactId);
+  }
+  return older;
+}
+
+/** The refusal for work that would be built on, or is, work made from older work. */
+export function reviseFirst(artifactId: string, older: string[]) {
+  const from = older.map((id) => `an earlier ${id}`).join(" and ");
+  return `Revise ${artifactId} first: it was made from ${from}. Then send this again.`;
+}
