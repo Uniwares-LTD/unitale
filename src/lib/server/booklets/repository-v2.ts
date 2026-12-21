@@ -254,6 +254,35 @@ export function retryGrantable(
   );
 }
 
+/**
+ * The R06 revision category a creative target belongs to, and the stage flags the
+ * lock checks use: one rule for the charge scope and for ending it (requestHuman).
+ */
+function revisionCategoryOf(
+  subject: Pick<ProductionV2["subjects"][number], "kind">,
+  artifact: Pick<ProductionV2["subjects"][number]["artifacts"][number], "kind">,
+) {
+  const story = [
+    "concept",
+    "outline",
+    "manuscript",
+    "roster",
+    "description",
+  ].includes(artifact.kind);
+  const style = artifact.kind === "style" || subject.kind === "style-sample";
+  const reference =
+    ["character", "location"].includes(subject.kind) &&
+    ["image-spec", "reference"].includes(artifact.kind);
+  const category = style
+    ? "style"
+    : reference
+      ? "reference"
+      : subject.kind === "page"
+        ? "page"
+        : "story";
+  return { story, style, reference, category };
+}
+
 export function bookletRepositoryV2(
   db: Db,
   actor: CreditActor,
@@ -527,6 +556,35 @@ export function bookletRepositoryV2(
         );
     }
   }
+  /** The revision charges whose scope bounds creative work now (R06): a list missing on
+   * an older production reads as its `revisionChargeId` alone. */
+  function scopeCharges(p: ProductionV2) {
+    return (
+      p.openRevisionChargeIds ??
+      (p.revisionChargeId ? [p.revisionChargeId] : [])
+    );
+  }
+  /** Each open charge's allocations, by charge, in the charges' order. */
+  async function scopeAllocations(p: ProductionV2, session: ClientSession) {
+    const charges = scopeCharges(p);
+    if (!charges.length) return [];
+    const rows = await db
+      .collection("consumptionAllocations")
+      .find(
+        {
+          orderId: p.orderId,
+          ownerId: actor.uid,
+          chargeId: { $in: charges },
+          revoked: false,
+        },
+        { session },
+      )
+      .toArray();
+    return charges.map((chargeId) => ({
+      chargeId,
+      allocations: rows.filter((row) => row.chargeId === chargeId),
+    }));
+  }
   async function guardCreativeTargets(
     p: ProductionV2,
     targetIds: string[],
@@ -536,6 +594,7 @@ export function bookletRepositoryV2(
     // locked could never be accepted, and the book never completed).
     { lockedStagesOpen = false }: { lockedStagesOpen?: boolean } = {},
   ) {
+    const scope = await scopeAllocations(p, session);
     for (const targetId of targetIds) {
       const subject = p.subjects.find((s) =>
         s.artifacts.some((a) => a.id === targetId),
@@ -545,18 +604,10 @@ export function bookletRepositoryV2(
         throw bookletConflict(
           "Choose an available creative target: this one is unavailable.",
         );
-      const story = [
-        "concept",
-        "outline",
-        "manuscript",
-        "roster",
-        "description",
-      ].includes(artifact.kind);
-      const style =
-        artifact.kind === "style" || subject.kind === "style-sample";
-      const reference =
-        ["character", "location"].includes(subject.kind) &&
-        ["image-spec", "reference"].includes(artifact.kind);
+      const { story, style, reference, category } = revisionCategoryOf(
+        subject,
+        artifact,
+      );
       // Name the stage, so the Manager can tell which work stays open (#64, P7 journey 2).
       const locked = lockedStagesOpen
         ? null
@@ -571,41 +622,36 @@ export function bookletRepositoryV2(
         throw bookletConflict(
           `Choose a target in an open stage: the ${locked} stage is locked.`,
         );
-      if (p.revisionChargeId) {
-        const category = style
-          ? "style"
-          : reference
-            ? "reference"
-            : subject.kind === "page"
-              ? "page"
-              : "story";
-        const allocated = await db
-          .collection("consumptionAllocations")
-          .find(
-            {
-              orderId: p.orderId,
-              ownerId: actor.uid,
-              chargeId: p.revisionChargeId,
-              category,
-              revoked: false,
-            },
-            { session },
-          )
-          .toArray();
-        if (
-          !allocated.some(
-            (allocation) =>
-              category === "story" ||
-              allocation.subjectId === subject.id ||
-              (artifact.kind === "style" &&
-                p.subjects
-                  .filter((s) => s.kind === "style-sample")
-                  .every((s) => allocated.some((a) => a.subjectId === s.id))),
-          )
+      if (!scope.length) continue;
+      const allocated = scope.flatMap((charge) =>
+        charge.allocations.filter((a) => a.category === category),
+      );
+      if (
+        !allocated.some(
+          (allocation) =>
+            category === "story" ||
+            allocation.subjectId === subject.id ||
+            (artifact.kind === "style" &&
+              p.subjects
+                .filter((s) => s.kind === "style-sample")
+                .every((s) => allocated.some((a) => a.subjectId === s.id))),
         )
-          throw bookletConflict(
-            "Pause: the revision is outside the current financial consent.",
-          );
+      ) {
+        // Before the book is assembled, a creator's change ends when its work is shown
+        // again (requestHuman); a finished book's change covers only what it names.
+        // Neither is a pause: a Continue would meet the same refusal (staging 2026-12-21).
+        const changed = [
+          ...new Set(
+            scope.flatMap((charge) =>
+              charge.allocations.map((a) => String(a.category)),
+            ),
+          ),
+        ].sort();
+        throw bookletConflict(
+          p.currentManifestRevisionId === null
+            ? `Show the creator's ${changed.join(" and ") || "requested"} change first: ask its checkpoint again with request_human, showing the changed work. That ends the change; then other work can start.`
+            : `Stay inside the creator's ${changed.join(" and ") || "requested"} change: this target is outside it. Finish the change, then complete the book.`,
+        );
       }
     }
   }
@@ -1509,6 +1555,27 @@ export function bookletRepositoryV2(
                     !onlyAskedForInput(previous.resultPayload) &&
                     !discarded.has(previous.callId),
                 );
+            // Work already made and accepted is done: say so first, so the Manager goes
+            // on rather than pausing on a refusal it cannot fix (staging 2026-12-21: a
+            // creator's change, revised and accepted, was sent again and the book paused).
+            const made = p.subjects
+              .flatMap((s) => s.artifacts)
+              .filter((a) => row.targetIds.includes(a.id));
+            const done =
+              attempted?.status === "succeeded" &&
+              made.length > 0 &&
+              made.every(
+                (a) =>
+                  !!a.acceptedRevisionId &&
+                  a.acceptedRevisionId === a.currentRevisionId,
+              );
+            if (attempted && done)
+              throw bookletConflict(
+                p.currentManifestRevisionId === null &&
+                  (await scopeAllocations(p, session)).length
+                  ? `Go on with the creator's change: ${attempted.callId} already made this and it is accepted. Revise the later work it touches, or ask its checkpoint again with request_human.`
+                  : `Go on with the next step: ${attempted.callId} already made this work and it is accepted. Send it again only with registration.correction {family, findingIds} naming a confirmed finding.`,
+              );
             if (attempted)
               throw bookletConflict(
                 `Add correction metadata: the creative target was already attempted by ${attempted.callId} (${attempted.status}). Review or accept that result, or replace it with registration.correction {family, findingIds} naming a confirmed finding.`,
@@ -1989,6 +2056,36 @@ export function bookletRepositoryV2(
                 throw bookletConflict(
                   "Include every request target and its retained images in the turn parts: some are missing.",
                 );
+          }
+          // A creator's change made before the book is assembled ends when the Manager
+          // shows them its changed work again: the rest of the book then carries on
+          // (staging 2026-12-21: the scope never ended, so the style sample, references
+          // and pages were refused for good). A question that shows no work of the change
+          // (a clarification) keeps it open. Its charge stays the funding identity.
+          if (p.currentManifestRevisionId === null) {
+            const scope = await scopeAllocations(p, session);
+            const shown = new Set(
+              value.targets.flatMap((target) => {
+                const subject = p.subjects.find((s) =>
+                  s.artifacts.some((a) => a.id === target.artifactId),
+                );
+                const artifact = subject?.artifacts.find(
+                  (a) => a.id === target.artifactId,
+                );
+                return subject && artifact
+                  ? [revisionCategoryOf(subject, artifact).category]
+                  : [];
+              }),
+            );
+            const open = scope
+              .filter(
+                (charge) =>
+                  !charge.allocations.some((a) =>
+                    shown.has(String(a.category)),
+                  ),
+              )
+              .map((charge) => charge.chargeId);
+            if (open.length < scope.length) p.openRevisionChargeIds = open;
           }
           const requestId = randomUUID();
           const presentation = uiPayloadSchema.parse({

@@ -271,7 +271,9 @@ Correction roots bind task, target
 and funding identity. Counts derive from distinct dispatched corrective actions;
 technical retries reuse an action key. No separate correction-budget collection.
 Dispatch requires correction metadata for a changed request on an already attempted
-creative task/target in the same funding scope. Counts are per target, across target
+creative task/target in the same funding scope; when that attempt succeeded and every
+target artifact's accepted revision is its current one, the refusal says the work is
+done and to go on (with an open change, to carry it forward or ask its checkpoint again). Counts are per target, across target
 regrouping; independent targets do not spend each other's allowance. Other specialist
 operations remain separate tasks. Historical funding resolves through retained commerce
 receipts. Only dispatched attempts count; technical retries count once. This changes
@@ -685,9 +687,18 @@ No document field, relationship, index or migration changes in this admission sl
 the JSON example and both Mermaid schema versions remain applicable unchanged.
 
 Production's nullable `revisionChargeId` retains the originating revision charge
-and allocation scope across continuation workflows. It is set atomically by
-revision admission, replaced only by a new revision request, and defaults to null
-for existing drafts. Text and image writes resolve non-revoked allocations through
+across continuation workflows: it is the funding identity of the work that follows. It
+is set atomically by revision admission, replaced only by a new revision request, and
+defaults to null for existing drafts. Which creative targets a change admits is bounded
+separately by the optional v2 `openRevisionChargeIds` (at most 8 charge IDs, set by the
+same admission; staging 2026-12-21). Before the book is assembled, a change typed at a
+question keeps any earlier change not yet shown beside it, and `request_human` removes
+a charge once its turn shows a target in one of that charge's allocated categories: the
+rest of the book then carries on under its package. A question that shows none of them
+(a clarification) leaves the scope open. After assembly, a change replaces the list and
+it is never ended early. A missing list reads as `[revisionChargeId]`, so an older
+production keeps its scope until its change is shown again. No migration or index; a
+release before this field cannot read a production that carries it. Text and image writes resolve non-revoked allocations through
 this identity while still requiring the current active Run. Continuing does not
 create allocations or charges and cannot reset an image allocation's repair budget.
 

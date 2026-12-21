@@ -143,6 +143,16 @@ Not tracked by an issue (recorded in the [package review](features/booklet-gener
 decision (worker picture storage, waits for `retain` timings), K12 (pictures drawn in parallel, not built), a test
 for the character picker (K7), three of the 8 real journeys, and production set-up (storage keys, recovery).
 
+## Staging fix: typed-change pauses (2026-12-21)
+
+The owner's staging book `52d33945…` paused twice during creation (runs `17d965ef`, `41bc422c`, `421d09d8`).
+A change typed at the story checkpoint kept its charge scope after it was shown, so every picture was refused
+for good; a `needs_input` concept was resent as a revise of nothing. Branch `bug/typed-change-pauses` fixes the
+app (the change ends when its work is shown again, refusals name the next step, Continue resets the loop
+counters, specialists get earlier typed answers) and the Manager prompt inside 0.6.0; see the
+[package review](features/booklet-generation/package-review.md). No issue was opened (owner request of
+2026-12-21: fix and release to staging); QA #251 resumes its typed-change steps after the release.
+
 ## Booklet plan refresh after Unibase 0.5.0 merge
 
 On 2026-11-21 issue branch merge `dfa8d30` incorporated main `99cb6b5`.
