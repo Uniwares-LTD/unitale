@@ -48,7 +48,7 @@ differs from the code, this document is the record.
   change's charge (as before #265); a correction or call allowance that runs out still pauses, and
   Continue cannot change it. Replays of the book's own state: no pause; it sends the concept again
   first (2 of 2), which the app answers with the change wording, then carries the change on (3 of 3
-  in the matching case). The replay cap moved from 900 to 1,000 (owner, 2026-12-21).
+  in the matching case). The replay cap moved from 900 to 1,000 and then to 2,000 for the prompt review in #271 (owner, 2026-12-21).
 
 ## Decisions and documents changed to match the code
 
