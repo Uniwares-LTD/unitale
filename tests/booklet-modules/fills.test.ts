@@ -2064,3 +2064,77 @@ test("a page is drawn beside the references of the subjects it shows, at most fo
     rows.splice(rows.length - added.length, added.length);
   }
 });
+
+test("a revise of work never saved is refused with what to send instead (staging 2026-12-21)", async () => {
+  // A first concept came back needs_input, so nothing was saved; the Manager sent the
+  // creator's answer as a revise, was refused with a vague baseline message three times
+  // and paused.
+  await refused(
+    fillAction(
+      "service",
+      {
+        service: "story-planner",
+        callId: "concept-after-answer",
+        operation: "concept",
+        intent: "revise",
+        items: [{ targetId: "book", feedback: "The crew of the ship." }],
+      },
+      store(),
+    ),
+    /^Send "book-concept" as new work without intent "revise": it has no saved revision/,
+  );
+});
+
+test("a specialist reads the creator's typed answers to earlier questions too, oldest first", async () => {
+  const s = store();
+  s.production = {
+    ...production,
+    checkpoint: {
+      answered: [
+        {
+          requestId: "q-1",
+          prompt: "Which crew do you mean?",
+          choices: [],
+          text: "The crew of the ship.",
+        },
+        {
+          requestId: "q-2",
+          prompt: "The story",
+          choices: ["approve"],
+          text: "",
+        },
+        {
+          requestId: "q-3",
+          prompt: "Which style?",
+          choices: ["s-2"],
+          text: "",
+        },
+        {
+          requestId: "q-4",
+          prompt: "How old is she?",
+          choices: [],
+          text: "Six",
+        },
+      ],
+      humanInteraction: {
+        requestId: "q-4",
+        part: { type: "question", prompt: "How old is she?" },
+        response: { kind: "answer", choices: [], text: "Six" },
+      },
+    },
+  } as never;
+  const filled = await fillAction(
+    "service",
+    {
+      service: "art-director",
+      callId: "style-after-answers",
+      operation: "style",
+      items: [{ targetId: "book" }],
+    },
+    s,
+  );
+  assert.deepEqual(filled.constraints.creatorAnswers, [
+    { question: "Which crew do you mean?", answer: "The crew of the ship." },
+    { question: "How old is she?", answer: "Six" },
+  ]);
+});

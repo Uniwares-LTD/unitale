@@ -23,6 +23,19 @@ differs from the code, this document is the record.
 - **After #64 closed (2026-12-20):** G21, G22 and G23 moved to #256; G20 and G24 to #258; the style gallery is #257;
   the flows not yet seen on a real book are part 6 of QA #251. The others stay recorded here without an issue.
   The first staging backup was taken through the approval route on 2026-12-20.
+- **Typed-change pauses (staging 2026-12-21).** A book paused twice in creation. First, a concept
+  that came back `needs_input` was sent again as `intent: "revise"` with nothing saved, refused
+  three times with a vague baseline message, then paused. Second, after a change typed at the
+  story checkpoint was revised and accepted, every target outside the story was refused as
+  "outside the current financial consent" for good, because the change's charge scope never
+  ended, and Continue paused again. Fixed in the app: the scope (`openRevisionChargeIds`, see the
+  [model](model.md)) ends when `request_human` shows or `record_acceptance` accepts the changed work; the refusals say what to do
+  and none says "Pause:"; a revise with nothing saved and a repeat of accepted work are refused
+  with the next step; the creator's Continue resets the loop and refusal counters a Run paused by the app kept;
+  specialists receive the creator's typed answers to earlier questions too. Prompt (inside 0.6.0):
+  a plain pause reason, a `needs_input` resend without `revise`, a change revised once and then
+  shown again before work outside it, and the style checkpoint before character and location
+  specifications. See the [package README](workflow-package/README.md#authoring-rules-from-staging-acceptance).
 
 ## Decisions and documents changed to match the code
 

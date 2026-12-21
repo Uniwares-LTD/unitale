@@ -2630,6 +2630,26 @@ test("booklet exchange", async (t) => {
           JSON.parse(reviewed.context).acceptanceReview?.revisionId,
           revision.revisionId,
         );
+        // R06: accepting a creator's change's work ends its scope before assembly, so a
+        // book whose creator asked for no more questions is not held (staging 2026-12-21).
+        const book = await production();
+        await db.collection("consumptionAllocations").insertOne({
+          _id: "accepted-change-story" as never,
+          orderId: book.orderId,
+          ownerId: "owner",
+          chargeId: "accepted-change-fixture",
+          category: "story",
+          revoked: false,
+        });
+        await db.collection("bookletProductions").updateOne(
+          { _id: "production" as never },
+          {
+            $set: {
+              revisionChargeId: "accepted-change-fixture",
+              openRevisionChargeIds: ["accepted-change-fixture"],
+            },
+          },
+        );
         const acceptedNow = await exchange({
           fence: reviewed.fence,
           decision: {
@@ -2653,6 +2673,17 @@ test("booklet exchange", async (t) => {
         assert.equal(
           (await production()).subjects[0].artifacts[0].acceptedRevisionId,
           revision.revisionId,
+        );
+        assert.deepEqual((await production()).openRevisionChargeIds, []);
+        await db
+          .collection("consumptionAllocations")
+          .deleteOne({ _id: "accepted-change-story" as never });
+        await db.collection("bookletProductions").updateOne(
+          { _id: "production" as never },
+          {
+            $set: { revisionChargeId: book.revisionChargeId },
+            $unset: { openRevisionChargeIds: "" },
+          },
         );
         const asked = await exchange({
           fence: acceptedNow.fence,
@@ -3088,7 +3119,77 @@ test("booklet exchange", async (t) => {
         await pointTo(copyId);
         try {
           // The work it shows changed, so neither C nor D refuses the same ID.
-          await ask(shown(), laterAgain.fence);
+          const last = await ask(shown(), laterAgain.fence);
+          // R06 (staging 2026-12-21): a change typed before the book is assembled ends when
+          // its changed work is shown again; a clarification that shows none keeps it open.
+          // Before, it never ended, and every later picture was refused for good.
+          const charge = "typed-change-fixture";
+          await db.collection("consumptionAllocations").insertOne({
+            _id: "typed-change-story" as never,
+            orderId: book.orderId,
+            ownerId: "owner",
+            chargeId: charge,
+            category: "story",
+            revoked: false,
+          });
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { revisionChargeId: charge } },
+            );
+          try {
+            const clarifying = await exchange({
+              fence: last.fence,
+              humanResponse: await answer(last, ["continue"]),
+              decision: {
+                reason: "Ask what the creator meant.",
+                actions: [
+                  checkpoint(
+                    "Which crew do you mean?",
+                    ["ship", "navy"],
+                    "crew",
+                  ),
+                ],
+              },
+            });
+            assert.equal(clarifying.next, "ask", brief(clarifying));
+            const open = await production();
+            assert.equal(open.openRevisionChargeIds, undefined);
+            assert.equal(open.revisionChargeId, charge);
+            const reshowing = checkpoint(
+              "Is the changed story right?",
+              ["continue", "finish"],
+              "story-checkpoint-3",
+            );
+            reshowing.turn.parts.splice(1, 0, {
+              type: "synopsis",
+              target: "story",
+              title: "The changed story",
+              body: "Now longer.",
+            } as never);
+            const reshown = await exchange({
+              fence: clarifying.fence,
+              humanResponse: await answer(clarifying, ["ship"]),
+              decision: { reason: "Show the change.", actions: [reshowing] },
+            });
+            assert.equal(reshown.next, "ask", brief(reshown));
+            const ended = await production();
+            assert.deepEqual(ended.openRevisionChargeIds, []);
+            // The charge stays the funding identity of the work it started.
+            assert.equal(ended.revisionChargeId, charge);
+          } finally {
+            await db
+              .collection("consumptionAllocations")
+              .deleteOne({ _id: "typed-change-story" as never });
+            await db.collection("bookletProductions").updateOne(
+              { _id: "production" as never },
+              {
+                $set: { revisionChargeId: book.revisionChargeId },
+                $unset: { openRevisionChargeIds: "" },
+              },
+            );
+          }
         } finally {
           await pointTo(current._id as unknown as string);
           await db

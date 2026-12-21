@@ -3959,8 +3959,10 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
   // in one prepare, page references added by the app) rewrote the picture rule in place and
   // dropped the unused retain_original template: 21,043 characters. Journey 5 (2026-12-20)
   // gave the checkpoint questions fixed ids and a single-sample style checkpoint, about 50 more:
-  // 21,396 characters, and the cap moved to 21,400.
-  assert.ok(prompt.length <= 21400, prompt.length + " characters");
+  // 21,396 characters, and the cap moved to 21,400. The typed-change pauses (staging
+  // 2026-12-21) added the plain pause reason, a needs_input resend without "revise" and the
+  // change shown again before other work: 21,589 characters, and the cap moved to 21,600.
+  assert.ok(prompt.length <= 21600, prompt.length + " characters");
 });
 
 test("manifest.json's sha256 and bytes are those of each workflow file", () => {

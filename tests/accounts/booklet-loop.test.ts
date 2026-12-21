@@ -742,10 +742,12 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           decisions: [writeFinal("loop-story"), pause],
           children: {
             manuscript: (request) => {
-              // The app sends the brief and the creator's latest answer; the model copies neither.
+              // The app sends the brief and the creator's answers, earlier typed ones first;
+              // the model copies neither.
               const { constraints } = JSON.parse(request);
               assert.equal(constraints.brief.idea, idea);
               assert.deepEqual(constraints.creatorAnswers, [
+                { question: "Who is the book for?", answer: "My daughter" },
                 { question: "How old is she?", answer: "Six" },
               ]);
               return story(request, "Once upon a time.");
