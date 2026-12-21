@@ -2,6 +2,7 @@ import "server-only";
 import { fingerprint } from "../foundation/canonical";
 import { bookletOperationsV2 } from "./work-v2";
 import { correctionRootOf } from "./repository-v2";
+import { madeFromOlder } from "./staleness-v2";
 
 /**
  * What the exchange fills in before the guard checks a Manager action (#64, one-package
@@ -27,6 +28,7 @@ export type FillRevision = {
   contentHash: string;
   content: Obj;
   assets: { assetId: string; sha256: string }[];
+  sources?: { artifactId: string; revisionId: string }[];
 };
 export type FillWork = {
   callId: string;
@@ -802,6 +804,30 @@ class Filler {
             `Send ${quote(artifact.id)} as new work without intent "revise": it has no saved revision to revise. The app adds the creator's answers to the request.`,
           );
       }
+    // Work made from an older version of other work says so when the Manager gave no
+    // feedback: the app knows why it is revised (staging 2026-12-21, run f54f096f: a style
+    // revision without feedback was refused and the Manager paused).
+    if (args.intent === "revise") {
+      const unexplained = (args.items as Obj[]).filter(
+        (item) =>
+          typeof item.baseline === "string" &&
+          (!item.feedback ||
+            (typeof item.feedback === "string" && !item.feedback.trim())),
+      );
+      await this.load(unexplained.map((item) => item.baseline));
+      for (const item of unexplained) {
+        const row = this.read.get(item.baseline);
+        const older = row
+          ? madeFromOlder(this.store.production as never, row)
+          : [];
+        if (older.length)
+          item.feedback = `Bring it up to date: it was made from ${older
+            .map((id) => `an earlier ${id}`)
+            .join(
+              " and ",
+            )}. Follow the current sources; keep what they still support.`;
+      }
+    }
     // A correction cites the revision its findings were confirmed on: the review that
     // holds them names it, so the Manager never has to (P7 real journey 3: a picture's
     // correction without its baseline was refused twice and paused).
