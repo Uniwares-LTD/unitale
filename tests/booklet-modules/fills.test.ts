@@ -2242,6 +2242,15 @@ test("a revision of work made from older work gets its reason when the Manager g
     const filled = await send();
     assert.equal(filled.items[0].baseline, "rev-style-made-early");
     assert.match(filled.items[0].feedback, /made from an earlier book-concept/);
+    // The revision reads what it revises (run bd58ed86: the art-director answered
+    // needs_input without the style it was asked to revise).
+    assert.ok(
+      filled.sources.some(
+        (source: { artifactId: string; revisionId: string }) =>
+          source.artifactId === "book-style" &&
+          source.revisionId === "rev-style-made-early",
+      ),
+    );
     // The Manager's own feedback is kept.
     assert.equal(
       (await send("Warmer light")).items[0].feedback,

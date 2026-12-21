@@ -855,6 +855,19 @@ class Filler {
           cited.push({ artifactId: r.artifactId, revisionId: r.revisionId });
         }
     }
+    // A revision reads what it revises: the baseline travels as a source (staging
+    // 2026-12-21, run bd58ed86: the style revision cited only the story, and the
+    // art-director answered needs_input without the style it revises). It comes after a
+    // correction's, which cites the revision its findings were confirmed on.
+    const baselines = (args.intent === "revise" ? (args.items as Obj[]) : [])
+      .map((item) => item.baseline)
+      .filter((id): id is string => typeof id === "string");
+    await this.load(baselines);
+    for (const id of baselines) {
+      const row = this.read.get(id);
+      if (row && !citesArtifact(row.artifactId))
+        cited.push({ artifactId: row.artifactId, revisionId: id });
+    }
     args.sources = await this.cite(cited, "sources");
     if (service === "image-executor" && operation === "prepare")
       this.prepare(args);
