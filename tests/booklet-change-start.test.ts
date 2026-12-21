@@ -42,6 +42,6 @@ test("a start still pending is retried with its exact command after its question
   // Without a pending start, a closed question sends nothing.
   assert.equal(changeStartCommand(null, null, quote, asked), null);
   // A retry never re-prices: the same request key and accepted credits.
-  const other: BookletProductionCommand = { ...unsent, requestId: "other" };
+  const other = { ...unsent, requestId: "other" } as BookletProductionCommand;
   assert.equal(changeStartCommand(other, scope, quote, asked), other);
 });
