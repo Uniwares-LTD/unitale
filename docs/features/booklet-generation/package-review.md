@@ -110,6 +110,13 @@ differs from the code, this document is the record.
   says a lock never stops a madeFromOlder revision and points at `reviseNext`. Replay
   `locked-stage-stale-style-revise#1`: with the lock sentence alone, 1 of 3 recorded answers revised
   the style; with `reviseNext`, 5 of 5.
+- **A revision without what it revises (staging 2026-12-21, run bd58ed86).** With `reviseNext`
+  the Manager sent the style revision, citing only the concept, outline and manuscript. The
+  art-director's first answer was not valid JSON; the retry came back needs_input because the
+  baseline style's content was not supplied, and the Manager paused. The fill now cites each
+  revise item's baseline revision as a source (after a correction's own baseline), so the
+  specialist reads what it revises. The manuscript revision before it had also been sent without
+  its baseline and was rewritten from the story alone.
 
 ## Decisions and documents changed to match the code
 
