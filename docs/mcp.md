@@ -896,7 +896,9 @@ imported.
   `accepted` (`current` or `older`), and `madeFromOlder` (the other artifacts its current
   revision cites at a revision that is neither their accepted nor their current one, once they
   have an accepted one) when
-  there are any (`staleness-v2.ts`, staging 2026-12-21); omission lists (`indexOmitted`, `contentsOmitted`,
+  there are any (`staleness-v2.ts`, staging 2026-12-21; while any is listed, a dispatch that
+  neither targets such work nor reviews one artifact is refused naming the one revision to send
+  next); omission lists (`indexOmitted`, `contentsOmitted`,
   `workOmitted`, `assessmentsOmitted`, `correctionsOmitted`) replace the `*Complete`
   flags; a `standIn` `latest` after a refusal is marked. The app fills the identities the
   Manager used to copy (`fills-v2.ts`: sources and targets from an `artifactId`, item IDs,

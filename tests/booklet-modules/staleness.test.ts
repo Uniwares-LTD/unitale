@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { managerView } from "../../src/lib/server/booklets/manager-view-v2";
 import {
   madeFromOlder,
+  reviseAll,
   reviseFirst,
 } from "../../src/lib/server/booklets/staleness-v2";
 
@@ -104,4 +105,27 @@ test("the Manager's index shows work made from older work only when there is som
     },
     { id: "book-outline", kind: "outline", saved: true, accepted: "current" },
   ]);
+});
+
+test("while older work remains, the refusal names one revision to send now", () => {
+  // The manuscript was made from the flagged roster: the roster comes first.
+  assert.equal(
+    reviseAll(
+      new Map([
+        ["book-manuscript", ["book-outline", "book-roster"]],
+        ["book-roster", ["book-concept", "book-outline"]],
+        ["book-style", ["book-concept"]],
+      ]),
+    ),
+    "Revise book-roster first (intent revise): it was made from an earlier book-concept and an earlier book-outline. A locked stage allows this revision; nothing else is built or reviewed until then. Still to revise after it, one per decision: book-manuscript, book-style.",
+  );
+  const many = new Map(
+    ["a", "b", "c", "d", "e", "f", "g"].map(
+      (id) => [id, ["outline"]] as [string, string[]],
+    ),
+  );
+  assert.match(
+    reviseAll(many),
+    /^Revise a first \(intent revise\): .* one per decision: b, c, d, e, f and more listed madeFromOlder\.$/,
+  );
 });
