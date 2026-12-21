@@ -6094,6 +6094,22 @@ test("booklet exchange", async (t) => {
             },
           });
           assert.equal(indexed.refusal, null, brief(indexed));
+          // An earlier test redrew and accepted mixed-output after checked-output, which
+          // this page cites, was made from it: nothing may be built on checked-output until
+          // it is revised. This test is about the page's references, so that redraw is
+          // set aside here (the subjects are restored below).
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: { "subjects.$[s].artifacts.$[a].acceptedRevisionId": null },
+            },
+            {
+              arrayFilters: [
+                { "s.artifacts.id": "mixed-output" },
+                { "a.id": "mixed-output" },
+              ],
+            },
+          );
           const canvas = (await production()).creativeConfigSnapshot.canvas;
           // The page's lettering names Nour as its speaker.
           const panel = {

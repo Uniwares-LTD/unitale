@@ -49,6 +49,16 @@ differs from the code, this document is the record.
   Continue cannot change it. Replays of the book's own state: no pause; it sends the concept again
   first (2 of 2), which the app answers with the change wording, then carries the change on (3 of 3
   in the matching case). The replay cap moved from 900 to 1,000 and then to 2,000 for the prompt review in #271 (owner, 2026-12-21).
+- **Work made from older work (staging 2026-12-21).** The same book then finished every page but
+  could not complete: the story change revised and accepted the concept and outline, and the cast and
+  text written from the old outline were never revised. Pages and pictures were built on them, and
+  only completion checked the whole chain, with a refusal that named nothing. Fixed in the app
+  (`staleness-v2.ts`): the Manager's index marks such work `madeFromOlder` (read with the current
+  revisions it already reads); a dispatch that cites it and the first picture that
+  would lock its stage are refused with "Revise X first: it was made from an earlier Y…"; such work
+  passes a locked stage and an earlier attempt, so it can be made again; completion names the
+  artifact and its dependency, or the dependency still to accept. Prompt (inside 0.6.0): revise each artifact listing `madeFromOlder` (intent revise) before other work, and complete only with none listed; the fact alone did not move the Manager (0 of 3 replays). Replays of the book's real state: on Continue 4 of 7 revise the cast, 2 pause, 1 completes; after the named completion refusal 3 of 3 revise the cast or text (2 send both in one decision, which the exchange refuses as two steps). Design reviewed by a second model; PR #261 (accept story work before the first picture) overlaps and is to be rebased on
+  this.
 
 ## Decisions and documents changed to match the code
 
