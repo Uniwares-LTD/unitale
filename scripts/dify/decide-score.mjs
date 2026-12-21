@@ -42,7 +42,7 @@ import { median } from "./decide-scoring.mjs";
 import { audienceCases, judge, viewOf } from "./decide-requests.ts";
 
 const NAME = "Unitale decide replay [staging]";
-const CAP = 1000;
+const CAP = 2000;
 // DECIDE_LEDGER points a run from another checkout at the ledger that holds the real count.
 const LEDGER = process.env.DECIDE_LEDGER ?? "output/decide-replay-ledger.json";
 const CORPUS = "tests/booklet-compat/fixtures/decide-corpus.json";
