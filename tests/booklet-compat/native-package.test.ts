@@ -3861,7 +3861,8 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
     "While humanInteraction.change is present, the app started the creator's change from their answer",
     "earliest first, instead of the smallest affected artifact",
     "Without it, revise nothing accepted: when an answer's text asks to change shown or accepted work, propose it as a change part; other text is an ordinary answer for open work.",
-    "After source changes (a creator's change excepted)",
+    "Revise each artifact listing madeFromOlder (intent revise) before other work.",
+    "with no artifact listing madeFromOlder, every revision later work cited accepted",
     "a longer book takes several windows until manifestReview covers every page, original and comparison",
     "A failed Generate is retried by the creator's Continue, never by you",
     "A checkpoint is asked again only when the work it shows changed and nothing later was built on it",
@@ -3964,10 +3965,13 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
   // in one prepare, page references added by the app) rewrote the picture rule in place and
   // dropped the unused retain_original template: 21,043 characters. Journey 5 (2026-12-20)
   // gave the checkpoint questions fixed ids and a single-sample style checkpoint, about 50 more:
-  // 21,396 characters, and the cap moved to 21,400. G21 (2026-12-20: the Manager proposes a
-  // typed change as a change part, which the app prices) added the part, its answer shape and
-  // the propose-instead-of-revise rule, about 590: 21,982 characters, and the cap moved to 21,985.
-  assert.ok(prompt.length <= 21985, prompt.length + " characters");
+  // 21,396 characters, and the cap moved to 21,400. The typed-change pauses (staging
+  // 2026-12-21) added the plain pause reason, a needs_input resend without "revise" and the
+  // change shown again before other work: 21,589 characters, and the cap moved to 21,600.
+  // G21 (2026-12-20: the Manager proposes a typed change as a change part, which the app
+  // prices) added the part, its answer shape and the propose-instead-of-revise rule, about
+  // 580: 22,165 characters, and the cap moved to 22,170.
+  assert.ok(prompt.length <= 22170, prompt.length + " characters");
 });
 
 test("manifest.json's sha256 and bytes are those of each workflow file", () => {

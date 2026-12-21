@@ -136,6 +136,10 @@ category and subjects from the proposal's saved targets and prices it under thes
 (the package's included change, or credits). Only the creator's confirmation of that price
 starts the revision; the waiting Run then ends, with the confirmation as the proposal's
 answer. Declining, and text the Manager judges an ordinary answer, consume nothing.
+Before the book is assembled, such a change ends when its changed work is shown again at
+a question or accepted; the rest of the book then carries on under its package. A
+clarifying question that shows none of it keeps the change open. After assembly, a
+change covers only what it names until the book completes (staging 2026-12-21).
 
 ### R07 — MCP security and operations
 

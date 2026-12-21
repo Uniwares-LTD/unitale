@@ -265,12 +265,18 @@ test("every corpus context converts to the context the 0.6.0 Manager reads, insi
       c.id,
     );
     for (const [id, entry] of Object.entries<any>(view.contents)) {
-      assert.deepEqual(
-        Object.keys(entry).sort(),
-        ["bytes", "excerpt", "kind"],
+      // Over the context cap the app drops the excerpts (exchange-v2, "excerpts-dropped"):
+      // a large finished book was recorded that way (staging 2026-12-21).
+      assert.ok(
+        ["bytes,excerpt,kind", "bytes,kind"].includes(
+          Object.keys(entry).sort().join(),
+        ),
         c.id + " " + id,
       );
-      assert.ok(entry.excerpt.length <= contextLimits.excerpt, c.id + " " + id);
+      assert.ok(
+        (entry.excerpt ?? "").length <= contextLimits.excerpt,
+        c.id + " " + id,
+      );
     }
     for (const flag of [
       "sourcesComplete",
