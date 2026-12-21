@@ -915,8 +915,11 @@ imported.
   text is read with `read_document` (`{kind: "revision", id}`). `latest` keeps only
   `{callId, service, operation, status, saved: true}` once a revision names that work as its
   producer; an unsaved result is sent as before. The context stays under 24 KiB of JSON
-  before escaping: over it, excerpts are cut to 256 bytes, then dropped, then an unsaved
-  `latest.result` is replaced by `resultOmitted`, and `contextTrimmed` names each step.
+  before escaping: over it, excerpts are cut to 256 bytes one at a time until it fits,
+  settled artifacts first and the subjects whose picture is still to draw or accept last
+  (#251), then dropped, then an unsaved `latest.result` is replaced by `resultOmitted`;
+  `contextTrimmed` names each step, `excerptsCut` the artifacts whose excerpt was cut or
+  dropped, and `contextHint` says so in words.
   Usage, state, fences, indexes, work, assessments, brief and configuration are never
   trimmed, so a context they alone keep over the cap carries `contextOverCap: true`.
   A new brief stores its audience as `Not stated`; what to ask stays the package's

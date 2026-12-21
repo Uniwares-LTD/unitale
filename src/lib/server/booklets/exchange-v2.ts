@@ -3460,11 +3460,67 @@ export function bookletExchangeToolV2(deps: {
   }
 }
 
+/** The picture kinds, drawn from their subject's specification. */
+const pictureKinds: readonly string[] = ["reference", "page-image"];
+
+/**
+ * #251: the order in which excerpts are cut, least needed first. Needed: the artifacts of a
+ * subject whose picture is still to draw or accept (its description and specification), of
+ * a subject named in the checkpoint's `undrawn` or `pending`, and any artifact saved but not
+ * accepted as current. Those keep their excerpt longest, later subjects cut first (pictures
+ * are drawn in index order). Settled artifacts are cut first, oldest first.
+ */
+export function excerptCutOrder(view: Obj): string[] {
+  const contents = isObj(view.contents) ? view.contents : {};
+  const index: Obj[] = Array.isArray(view.index) ? view.index : [];
+  const named = JSON.stringify([
+    view.checkpoint?.undrawn ?? null,
+    view.checkpoint?.pending ?? null,
+  ]);
+  const needed = new Set<string>();
+  for (const subject of index) {
+    const artifacts: Obj[] = Array.isArray(subject.artifacts)
+      ? subject.artifacts
+      : [];
+    const hasPicture = artifacts.some((a) => pictureKinds.includes(a.kind));
+    const pictureOpen =
+      artifacts.some(
+        (a) => a.kind === "image-spec" || a.kind === "page-spec",
+      ) &&
+      (!hasPicture ||
+        artifacts.some(
+          (a) => pictureKinds.includes(a.kind) && a.accepted !== "current",
+        ));
+    const open =
+      pictureOpen ||
+      [subject.id, ...artifacts.map((a) => a.id)].some((id) =>
+        named.includes(JSON.stringify(String(id))),
+      );
+    for (const artifact of artifacts)
+      if (open || (artifact.saved && artifact.accepted !== "current"))
+        needed.add(String(artifact.id));
+  }
+  const ordered = [
+    ...index.flatMap((subject) =>
+      (Array.isArray(subject.artifacts) ? subject.artifacts : []).map(
+        (a: Obj) => String(a.id),
+      ),
+    ),
+    ...Object.keys(contents),
+  ].filter((id, at, all) => id in contents && all.indexOf(id) === at);
+  return [
+    ...ordered.filter((id) => !needed.has(id)),
+    ...ordered.filter((id) => needed.has(id)).reverse(),
+  ];
+}
+
 /**
  * The context text: the Manager's view of the facts and documents (manager-view-v2.ts),
  * under `contextLimits.total` bytes (before
- * escaping): over it, the excerpts are cut to 256 bytes, then dropped, then an unsaved
- * `latest.result` is named instead of sent. The
+ * escaping): over it, excerpts are cut to 256 bytes one at a time in `excerptCutOrder`
+ * until it fits (#251: a cut excerpt of the pictures about to be drawn paused Book B), then
+ * dropped, then an unsaved `latest.result` is named instead of sent. `excerptsCut` names
+ * the artifacts whose excerpt was cut or dropped, and `contextHint` says so in words. The
  * facts the guard needs (usage, state, fences, brief, configuration, indexes) are never
  * trimmed, so a context still over the cap after every step carries `contextOverCap`.
  */
@@ -3483,21 +3539,34 @@ export function managerContext(input: Obj) {
     );
   // Each step keeps the ones before it.
   const again = (next: Obj, note: string) => {
-    trimmed.push(note);
+    if (!trimmed.includes(note)) trimmed.push(note);
     context = { ...context, ...next, contextTrimmed: trimmed };
   };
-  again(
-    {
-      contents: map((entry) => ({
-        ...entry,
-        excerpt: excerptOf(
-          String(entry.excerpt ?? ""),
-          contextLimits.cutExcerpt,
-        ),
-      })),
-    },
-    "excerpts-cut",
-  );
+  const cut: string[] = [];
+  const hint = () => ({
+    excerptsCut: [...cut],
+    contextHint:
+      "To fit the context, the excerpts of these artifacts were cut or dropped: " +
+      cut.join(", ") +
+      ". Their stored content is whole: name them by ID and the app fills their " +
+      "current revisions into the action (a picture's prepare carries its subject's " +
+      "specification and the book style).",
+  });
+  for (const id of excerptCutOrder(context)) {
+    if (size(context) <= contextLimits.total) break;
+    const entry = context.contents[id] as Obj;
+    const excerpt = String(entry.excerpt ?? "");
+    const shorter = excerptOf(excerpt, contextLimits.cutExcerpt);
+    if (shorter === excerpt) continue;
+    cut.push(id);
+    again(
+      {
+        contents: { ...context.contents, [id]: { ...entry, excerpt: shorter } },
+      },
+      "excerpts-cut",
+    );
+    Object.assign(context, hint());
+  }
   if (size(context) > contextLimits.total)
     again(
       {
@@ -3509,6 +3578,11 @@ export function managerContext(input: Obj) {
       },
       "excerpts-dropped",
     );
+  if (trimmed.includes("excerpts-dropped")) {
+    for (const id of excerptCutOrder(context))
+      if (!cut.includes(id)) cut.push(id);
+    Object.assign(context, hint());
+  }
   const latest = context.latest as Obj | null;
   if (size(context) > contextLimits.total && latest && latest.result)
     again(
