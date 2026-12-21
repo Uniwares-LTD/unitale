@@ -1513,11 +1513,16 @@ export function bookletRepositoryV2(
                   ? `Reuse the existing result: this exact work already ran as ${previous.callId} (${previous.status}); read it instead of repeating it${previous.service === "quality-reviewer" ? ", or mark a deliberate repeat review with constraints.attempt" : ""}.`
                   : `Reconcile existing work, or reuse it, before retrying: ${previous.callId} is ${previous.status}.`,
               );
-            if (
-              previous.callId !== value.retryOf ||
-              previous.status !== "failed"
-            )
-              throw unresolved();
+            // The app decides what is a retry: the same request as failed work retries it,
+            // whatever retryOf says, and a changed request is new work (staging 2026-12-21,
+            // run 87df544c: the prompt's "fix the request and retry" met refusals for a
+            // changed request, and a fill released mid-book changed every pending retry's).
+            if (previous.status !== "failed") throw unresolved();
+            // A retry is a new call: its callId cannot name the failed work again.
+            if (related.some((row) => row._id === workId))
+              throw bookletConflict(
+                `Use a new callId for the retry: ${value.callId} already names the failed ${previous.service} work.`,
+              );
             // An exhausted failure is stored not retryable, so the allowance is named
             // before the flag; the creator's grant makes it retryable again.
             if (
@@ -1526,7 +1531,7 @@ export function bookletRepositoryV2(
                 previous.retryAuthorization.consumedByCallId !== null)
             )
               throw bookletConflict(
-                "Pause: the action retry allowance is exhausted.",
+                `Pause: ${previous.callId} failed and its retry allowance is exhausted; the creator's Continue allows one more.`,
               );
             if (!previous.retryable) throw unresolved();
             if (
@@ -1549,9 +1554,11 @@ export function bookletRepositoryV2(
                 value.correction,
               ])
             )
-              throw bookletConflict("Retry scope changed.");
-          } else if (value.retryOf)
-            throw bookletConflict("Retry predecessor is unavailable.");
+              throw bookletConflict(
+                `Send it with ${previous.callId}'s correction and review scope, or change the request: it repeats that failed work's request with another scope.`,
+              );
+          }
+          registration.retryOf = previous ? previous.callId : null;
           if (value.correction) {
             // A picture's correction is one image correction from its preparation through
             // its Generate, so both carry the image family.

@@ -2034,10 +2034,20 @@ test("booklet repositories preserve embedded identities and transactional bounda
         const different = structuredClone(retry);
         different.callId = "call-3";
         different.items[0].input.instruction = "Changed instructions.";
-        await assert.rejects(
-          invoke(m(), payload(different, "call-2")),
-          /predecessor/,
+        // A changed request is new work, whatever retryOf names: the app decides what is a
+        // retry (staging 2026-12-21, run 87df544c).
+        const changedRetry = structuredClone(different);
+        changedRetry.callId = "call-3-changed";
+        changedRetry.invocationId = "invocation-3-changed";
+        const changedResult = await invoke(
+          m(),
+          payload(changedRetry, "call-2"),
         );
+        version = changedResult.version;
+        fence = changedResult.fence!;
+        const changedRow = await repo.getWork(p._id, "call-3-changed");
+        assert.equal(changedRow.retryOf, null);
+        assert.equal(changedRow.retryOrdinal, 0);
         await f.db
           .collection("consumptionWorkflows")
           .updateOne(
@@ -2102,7 +2112,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
           await f.db
             .collection("bookletWork")
             .countDocuments({ productionId: p._id }),
-          4 + tasks.length,
+          5 + tasks.length, // with the changed request registered as new work
         );
         const nextJobId = "successor-manager";
         const nextFlowId = "successor-flow";
@@ -3702,7 +3712,26 @@ test("booklet repositories preserve embedded identities and transactional bounda
         // Continue at once: the retry dispatches under a new callId with no backoff,
         // while the first call's end is still unknown.
         const second = await runJob("stop-run-2");
-        await start(second._id, "second", "first");
+        // A retry under the failed work's own callId is refused, naming the fix.
+        const sameCall = request("first");
+        await assert.rejects(
+          registerBookletWorkV2(
+            f.db,
+            actor,
+            "production-v2",
+            second._id,
+            await mutation(second._id),
+            {
+              childRequest: sameCall,
+              requestHash: fingerprint(sameCall),
+              targets: ["story-v2"],
+              retryOf: null,
+            },
+          ),
+          /Use a new callId for the retry: first already names the failed manuscript work/,
+        );
+        // Sent without retryOf: the same request as failed work is its retry.
+        await start(second._id, "second", null);
         const retry = await repo.getWork("production-v2", "second");
         assert.equal(retry.retryOrdinal, 1);
         assert.equal(retry.retryOf, "first");
@@ -3734,6 +3763,33 @@ test("booklet repositories preserve embedded identities and transactional bounda
           ),
           /Reconcile existing work, or reuse it/,
         );
+        // A changed request is new work, whatever retryOf names, here work already
+        // retried (staging 2026-12-21, run 87df544c paused on the refusal).
+        const changed = {
+          ...childRequest,
+          items: [
+            {
+              ...childRequest.items[0],
+              input: { instruction: "Use the current story." },
+            },
+          ],
+        };
+        await registerBookletWorkV2(
+          f.db,
+          actor,
+          "production-v2",
+          third._id,
+          await mutation(third._id),
+          {
+            childRequest: changed,
+            requestHash: fingerprint(changed),
+            targets: ["story-v2"],
+            retryOf: "first",
+          },
+        );
+        const fresh = await repo.getWork("production-v2", "third");
+        assert.equal(fresh.retryOf, null);
+        assert.equal(fresh.retryOrdinal, 0);
       },
     );
     await t.test(

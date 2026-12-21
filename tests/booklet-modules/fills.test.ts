@@ -2263,3 +2263,41 @@ test("a revision of work made from older work gets its reason when the Manager g
     for (const row of added) rows.splice(rows.indexOf(row as never), 1);
   }
 });
+
+test("a text question without its choices or typed-answer flag is completed, not refused", async () => {
+  // Staging 2026-12-21 (run bd58ed86): the prompt says a text question has no options, the
+  // Manager left the field out, the turn contract refused it and the book paused.
+  const filled = await fillAction(
+    "request_human",
+    {
+      turn: {
+        version: 1,
+        parts: [
+          {
+            type: "question",
+            id: "style-guidance",
+            kind: "text",
+            prompt: "What look should the booklet keep?",
+          },
+          {
+            type: "question",
+            id: "pick",
+            kind: "single",
+            prompt: "Which one?",
+            options: [
+              { id: "a", label: "A" },
+              { id: "b", label: "B" },
+            ],
+            freeText: false,
+          },
+        ],
+      },
+    },
+    store(),
+  );
+  assert.deepEqual(filled.turn.parts[0].options, []);
+  assert.equal(filled.turn.parts[0].freeText, true);
+  // A choice question is left as sent.
+  assert.equal(filled.turn.parts[1].freeText, false);
+  assert.equal(filled.turn.parts[1].options.length, 2);
+});
