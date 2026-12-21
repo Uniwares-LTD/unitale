@@ -125,6 +125,23 @@ differs from the code, this document is the record.
   already had, or that a retry repeats its request unchanged.
   Replays: with `retriedAs` both answers sent the style again (one reusing the retry's callId,
   which the app refuses naming it); after the new refusal both sent it as new work.
+- **Invalid replies at their source, and tolerated after (owner request and Fable review,
+  2026-12-21).** Late revisions run a path first drafts never use, and today's pauses were each a
+  gap on it. Three small changes, each app-side or specialist-only:
+  - The app decides what is a retry. The same request as failed, retryable work is its retry,
+    whatever `registration.retryOf` says; a changed request is new work and `retryOf` is dropped.
+    The prompt's "fix the request and retry" no longer meets a refusal, and a fill released
+    mid-book no longer breaks a pending retry.
+  - A text question without `options` or `freeText` gets `[]` and `true` (the prompt says a text
+    question has no options; the turn contract refused the missing field in run bd58ed86).
+  - The specialists' `pack` closes a reply's content left with brackets open at its end. The
+    style that failed in run bd58ed86 ended one `}` short (its third nested object); the repair
+    turns that reply into the style it meant. Any other broken content stays refused. A content
+    object in the structured-output schema (the review's first suggestion) was set aside: one
+    schema serves every operation of a specialist, and strict structured output may refuse an
+    open object; it could not be tried without live calls.
+  - `tests/booklet-compat/late-revision.test.ts` sends late revisions as the Manager sent them,
+    fills them and runs the specialist's own validate step.
 
 ## Decisions and documents changed to match the code
 

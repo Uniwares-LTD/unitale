@@ -341,13 +341,43 @@ workflow:
                 item["status"] = "failed"
                 item["proposals"] = []
                 item["limitations"] = ["contract: " + n for n in NOTES] + ["contract: " + str(rule)[:200]]
+            def close_json(text):
+                # A reply that ends with brackets left open is closed in order; anything else
+                # stays refused (staging 2026-12-21, run bd58ed86: a style closed two of its
+                # three objects and failed as "Expecting ',' delimiter").
+                stack, quoted, escaped = [], False, False
+                for ch in text:
+                    if quoted:
+                        if escaped:
+                            escaped = False
+                        elif ch == "\\":
+                            escaped = True
+                        elif ch == '"':
+                            quoted = False
+                    elif ch == '"':
+                        quoted = True
+                    elif ch in "{[":
+                        stack.append("}" if ch == "{" else "]")
+                    elif ch in "}]":
+                        if not stack or stack.pop() != ch:
+                            return None
+                if quoted or not stack:
+                    return None
+                try:
+                    value = json.loads(text + "".join(reversed(stack)))
+                except ValueError:
+                    return None
+                return value if isinstance(value, dict) else None
             def decode(r, want, p, scope, n):
                 need(isinstance(p, dict), "a proposal must be an object")
                 if isinstance(p.get("content"), str):
                     try:
                         p["content"] = json.loads(p["content"])
                     except ValueError as broken:
-                        raise Contract("proposal content must be one JSON object (" + str(broken) + ")")
+                        closed = close_json(p["content"])
+                        if closed is None:
+                            raise Contract("proposal content must be one JSON object (" + str(broken) + ")")
+                        p["content"] = closed
                 need(isinstance(p.get("content"), dict), "proposal content must be one JSON object")
                 kinds = KINDS[r["operation"]]
                 if len(kinds) == 1:

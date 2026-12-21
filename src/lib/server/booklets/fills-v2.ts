@@ -1448,6 +1448,13 @@ class Filler {
           : undefined;
     for (const part of parts) {
       if (!isObj(part)) continue;
+      // A text question has no choices and takes typed answers: the app knows both, so a
+      // question that leaves them out is completed, not refused (staging 2026-12-21, run
+      // bd58ed86: a text question without options was refused and the Manager paused).
+      if (part.type === "question" && part.kind === "text") {
+        part.options ??= [];
+        part.freeText ??= true;
+      }
       if (part.target !== undefined) named.push(part.target);
       if (Array.isArray(part.options))
         for (const option of part.options)
