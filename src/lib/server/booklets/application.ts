@@ -1362,7 +1362,13 @@ export function bookletApplication(
             (await receipts().findOne({ _id: asked.receiptId }))?.reply,
           )
         : null;
-      if (!held?.success || held.data.key !== question.key)
+      // The page uses one key per question, so the reply itself must match too: a typed
+      // answer held under that key is not a confirmation of the price.
+      if (
+        !held?.success ||
+        held.data.key !== question.key ||
+        held.data.hash !== fingerprint(question.reply)
+      )
         throw bookletConflict(
           "This question has closed. Continue the booklet, then ask for the change.",
         );

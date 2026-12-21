@@ -1532,6 +1532,28 @@ test("booklet application facade", async (t) => {
             /This question has closed/.test((error as Error).message),
         );
         assert.deepEqual([await jobs(db), await charges(db)], before);
+        // It holds the creator's typed answer, under the page's one key per question: a
+        // stale Confirm for the same question starts nothing and charges nothing.
+        const typed = answer([], "Leave the fox as it is.");
+        await db.collection("bookletRepositoryWrites").updateOne(
+          { "result.humanRequest.requestId": requestId },
+          {
+            $set: {
+              reply: {
+                key: question.key,
+                hash: fingerprint(typed),
+                response: typed,
+                authTime: 1,
+                at: new Date(),
+              },
+            },
+          },
+        );
+        await assert.rejects(
+          app.command(id, command),
+          /This question has closed/,
+        );
+        assert.deepEqual([await jobs(db), await charges(db)], before);
         // The question holds this very reply (sent while the Run still waited).
         await db.collection("bookletRepositoryWrites").updateOne(
           { "result.humanRequest.requestId": requestId },

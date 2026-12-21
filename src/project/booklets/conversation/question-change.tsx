@@ -187,12 +187,15 @@ export function QuestionChangeQuote({
   state,
   onCancel = state.cancel,
   cancelLabel,
+  onReprice,
 }: {
   state: ReturnType<typeof useQuestionChange>;
   /** Cancel declines the proposal: a plain reply the Manager reads (G21). */
   onCancel?: () => void;
   /** The proposal's decline wording, so the button says what it does (G21). */
   cancelLabel?: string;
+  /** Prices the proposal again after its price could not be read or changed (G21). */
+  onReprice?: () => void;
 }) {
   const t = useTranslations("ui");
   const { quote, problem } = state;
@@ -207,6 +210,27 @@ export function QuestionChangeQuote({
   return (
     <div className="space-y-3" role="status">
       {problem && <Notice tone="error" title={problemText[problem]} />}
+      {/* Without a price there is no card: the creator can still ask again or decline. */}
+      {!quote && onReprice && (
+        <div className="flex flex-wrap gap-2">
+          <SubmitButton
+            pending={state.quoting}
+            className="min-h-(--control-touch-sm) grow"
+            onClick={onReprice}
+          >
+            {t("md8b8392e2c54")}
+          </SubmitButton>
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-(--control-touch-sm)"
+            disabled={state.quoting}
+            onClick={onCancel}
+          >
+            {cancelLabel ?? t("m19766ed6ccb2")}
+          </Button>
+        </div>
+      )}
       {quote && (
         <>
           <p className="text-body font-medium">{t("m0dbae31fbca5")}</p>
@@ -279,7 +303,9 @@ export function QuestionChangeQuote({
                 type="button"
                 variant="outline"
                 className="min-h-(--control-touch-sm)"
-                disabled={state.starting}
+                // A start that may be saved is tried again, not declined: its
+                // confirmation is already the question's answer.
+                disabled={state.starting || state.retrying}
                 onClick={onCancel}
               >
                 {cancelLabel ?? t("m19766ed6ccb2")}

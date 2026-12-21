@@ -1321,14 +1321,17 @@ function ReplyDock({
   // proposes any change it asks for, so the page never prices typed text itself.
   const quoteChange = changing.review;
   const proposalRequestId = proposal && turn ? turn.requestId : null;
-  useEffect(() => {
+  function priceProposal() {
     if (!proposalRequestId || !answerable || !change) return;
     void quoteChange({
       requestId: proposalRequestId,
       key: keyFor(proposalRequestId),
       reply: { version: 1, kind: "answer", choices: ["confirm"], text: "" },
     });
-    // Quoted once per proposal; the card prices it again when the book changes.
+  }
+  useEffect(() => {
+    priceProposal();
+    // Quoted once per proposal; Try again on the card prices it again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proposalRequestId, answerable, !!change]);
   function decline() {
@@ -1588,6 +1591,7 @@ function ReplyDock({
         state={changing}
         onCancel={proposal ? decline : undefined}
         cancelLabel={proposal ? t("m1c5c33202f9c") : undefined}
+        onReprice={proposal && change ? priceProposal : undefined}
       />
       {problem && (
         <div className="flex flex-wrap items-center gap-2" role="alert">
