@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
 import { Notice, SubmitButton } from "@/components/page-patterns";
@@ -23,6 +23,7 @@ import {
   type BookletProductionCommand,
 } from "../application-contract";
 import type { BookletReply } from "../turn-contract";
+import { changeStartCommand } from "./change-start";
 
 type Scope = NonNullable<BookletConversation["change"]>;
 type Asked = { requestId: string; key: string; reply: BookletReply };
@@ -98,17 +99,9 @@ export function useQuestionChange(
   }
 
   async function start() {
-    if (!scope || !asked || !quote || starting) return;
-    const command: BookletProductionCommand = unsent ?? {
-      action: "start-revision",
-      requestId: quote.requestId,
-      expectedVersion: quote.version,
-      category: scope.category,
-      subjects: quote.subjects,
-      quoteHash: quote.quoteHash,
-      acceptedCredits: quote.credits,
-      question: asked,
-    };
+    if (!asked || !quote || starting) return;
+    const command = changeStartCommand(unsent, scope, quote, asked);
+    if (!command) return;
     setProblem(null);
     setStarting(true);
     try {
@@ -158,19 +151,20 @@ export function useQuestionChange(
     else setQuote((old) => (old ? { ...old, subjects: [] } : old));
   }
 
-  function cancel() {
+  const cancel = useCallback(() => {
     setPicked(null);
     setQuote(null);
     setAsked(null);
     setUnsent(null);
     setProblem(null);
-  }
+  }, []);
 
   return {
     offered: scope !== null,
     asked,
-    // The question moved on: its price is no longer offered.
-    quote: scope ? quote : null,
+    // The question moved on: its price is no longer offered, unless its start is
+    // being retried.
+    quote: scope || unsent ? quote : null,
     quoting,
     starting,
     problem,
