@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, Check, ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -203,14 +203,29 @@ type StoryboardTileView = StoryboardView["tiles"][number];
 
 /**
  * A finished picture can be looked at while the next is drawn (#251): hover, focus
- * or a tap shows it large over a dimmed page. The preview ignores the pointer, so
- * the tile keeps the hover; Escape, leaving or tapping elsewhere hides it.
+ * or a tap shows it large over a dimmed page. A hover's preview ignores the pointer,
+ * so the tile keeps the hover. One opened by focus or a tap takes it, so the tap that
+ * closes it presses nothing hidden under it. Escape, leaving or a tap hides it.
  */
 function StoryboardTile({ state, src, zoomSrc, label }: StoryboardTileView) {
   const zoomable = state === "done" && Boolean(src);
-  const [zoom, setZoom] = useState(false);
-  const show = () => setZoom(true);
-  const hide = () => setZoom(false);
+  const [zoom, setZoom] = useState<"hover" | "held" | null>(null);
+  // Clicking a hovered tile also focuses it: the hover keeps its mode.
+  const hold = () => setZoom((current) => current ?? "held");
+  const hide = () => setZoom(null);
+  // A tile drawn again has no finished picture to show.
+  if (zoom && !zoomable) setZoom(null);
+  useEffect(() => {
+    if (!zoom) return;
+    // A hovered tile has no focus, so Escape is heard on the page.
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setZoom(null);
+    };
+    document.addEventListener("keydown", close, true);
+    return () => document.removeEventListener("keydown", close, true);
+  }, [zoom]);
   return (
     <li
       aria-current={state === "current" ? "step" : undefined}
@@ -219,20 +234,29 @@ function StoryboardTile({ state, src, zoomSrc, label }: StoryboardTileView) {
       onPointerEnter={
         zoomable
           ? (event) => {
-              if (event.pointerType === "mouse") show();
+              // The preview is a React child: entering it is not entering the tile.
+              if (
+                event.pointerType === "mouse" &&
+                event.currentTarget.contains(event.target as Node)
+              )
+                setZoom((current) => current ?? "hover");
             }
           : undefined
       }
-      onPointerLeave={zoomable ? hide : undefined}
-      onFocus={zoomable ? show : undefined}
+      onPointerLeave={
+        zoomable
+          ? () => setZoom((current) => (current === "hover" ? null : current))
+          : undefined
+      }
+      onFocus={zoomable ? hold : undefined}
+      onClick={zoomable ? hold : undefined}
       onBlur={zoomable ? hide : undefined}
       onKeyDown={
         zoomable
           ? (event) => {
-              if (event.key === "Escape" && zoom) {
-                event.stopPropagation();
-                hide();
-              }
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              hold();
             }
           : undefined
       }
@@ -273,14 +297,24 @@ function StoryboardTile({ state, src, zoomSrc, label }: StoryboardTileView) {
           />
         )}
       </span>
-      {zoom &&
+      {zoomable &&
+        zoom &&
         src &&
         createPortal(
           // Decorative: the tile's own text already names the picture.
           <div
             aria-hidden="true"
             data-unitale-tile-zoom=""
-            className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-black/60 p-2 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150"
+            // Keeps the tile's focus, so its blur does not remove the preview mid-tap.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.stopPropagation();
+              hide();
+            }}
+            className={cn(
+              zoom === "hover" && "pointer-events-none",
+              "fixed inset-0 z-50 grid place-items-center bg-black/60 p-2 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150",
+            )}
           >
             {/* The thumbnail shows at once while the larger copy loads over it. */}
             <Image
