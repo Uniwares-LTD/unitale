@@ -117,6 +117,14 @@ differs from the code, this document is the record.
   revise item's baseline revision as a source (after a correction's own baseline), so the
   specialist reads what it revises. The manuscript revision before it had also been sent without
   its baseline and was rewritten from the story alone.
+- **A retry of work already retried (staging 2026-12-21, run 87df544c).** The first style attempt
+  had failed (invalid JSON) and its retry came back needs_input. After Continue the Manager retried
+  the first attempt again, with new feedback; the app refused it with a bare "Retry predecessor is
+  unavailable" and the Manager paused. A work fact now names its retry (`retriedAs`), and the
+  refusals say what to do: send new work without `registration.retryOf`, naming the retry it
+  already had, or that a retry repeats its request unchanged.
+  Replays: with `retriedAs` both answers sent the style again (one reusing the retry's callId,
+  which the app refuses naming it); after the new refusal both sent it as new work.
 
 ## Decisions and documents changed to match the code
 

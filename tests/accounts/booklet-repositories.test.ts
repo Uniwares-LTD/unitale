@@ -2036,7 +2036,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         different.items[0].input.instruction = "Changed instructions.";
         await assert.rejects(
           invoke(m(), payload(different, "call-2")),
-          /predecessor/,
+          /without registration\.retryOf: a retry repeats call-2's request unchanged, and this one differs/,
         );
         await f.db
           .collection("consumptionWorkflows")
@@ -3734,6 +3734,43 @@ test("booklet repositories preserve embedded identities and transactional bounda
           ),
           /Reconcile existing work, or reuse it/,
         );
+        // A retry with a changed request is new work: the refusal says why (staging
+        // 2026-12-21, run 87df544c paused on a bare "Retry predecessor is unavailable").
+        const changed = {
+          ...childRequest,
+          items: [
+            {
+              ...childRequest.items[0],
+              input: { instruction: "Use the current story." },
+            },
+          ],
+        };
+        for (const [retryOf, reason] of [
+          [
+            "first",
+            /without registration\.retryOf: first was already retried as second/,
+          ],
+          [
+            "missing-call",
+            /without registration\.retryOf: no work is named missing-call/,
+          ],
+        ] as const)
+          await assert.rejects(
+            registerBookletWorkV2(
+              f.db,
+              actor,
+              "production-v2",
+              third._id,
+              await mutation(third._id),
+              {
+                childRequest: changed,
+                requestHash: fingerprint(changed),
+                targets: ["story-v2"],
+                retryOf,
+              },
+            ),
+            reason,
+          );
       },
     );
     await t.test(
