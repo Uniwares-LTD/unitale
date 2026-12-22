@@ -768,6 +768,46 @@ export function bookletApplication(
     });
   }
 
+  /**
+   * The current names of the characters and places whose picture is finished, by subject:
+   * a rename changes the description, never the subject's label (#251).
+   */
+  async function drawnNames(p: Awaited<ReturnType<typeof repo.getProduction>>) {
+    const subjectOf = new Map(
+      p.subjects
+        .filter((s) =>
+          s.artifacts.some(
+            (a) => a.kind === "reference" && a.acceptedRevisionId,
+          ),
+        )
+        .flatMap((s) =>
+          s.artifacts.flatMap((a) =>
+            a.kind === "description" && a.acceptedRevisionId
+              ? [[a.acceptedRevisionId, s.id] as const]
+              : [],
+          ),
+        ),
+    );
+    const names = new Map<string, string>();
+    if (p.lifecycleState !== "in-progress" || !subjectOf.size) return names;
+    const rows = await db
+      .collection<{ _id: string; content?: { name?: unknown } }>(
+        "bookletRevisions",
+      )
+      .find(
+        { _id: { $in: [...subjectOf.keys()] }, ownerId: actor.uid },
+        { projection: { "content.name": 1 } },
+      )
+      .toArray();
+    for (const row of rows) {
+      const name = row.content?.name;
+      // The page's contract allows 160 characters, as a label does.
+      if (typeof name === "string" && name.trim() && name.trim().length <= 160)
+        names.set(subjectOf.get(row._id)!, name.trim());
+    }
+    return names;
+  }
+
   /** The first page's picture of each finished version, as the reader shows it. */
   async function manifestCovers(
     ps: Awaited<ReturnType<typeof repo.getProduction>>[],
@@ -2830,7 +2870,10 @@ export function bookletApplication(
         activity,
         ...progress,
         canFinish,
-        finished: finishedOf(p.subjects),
+        finished: finishedOf(p.subjects, {
+          styleLocked: Boolean(p.stageLocks.style),
+          names: await drawnNames(p),
+        }),
         pictures,
         change: await changeScope(p, turns.at(-1)),
         canvas: {
