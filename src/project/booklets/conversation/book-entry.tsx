@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import Image from "next/image";
 import { ExternalLink, Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -31,22 +31,62 @@ import {
   type BookletIdeaStartCommand,
 } from "../application-contract";
 
-// The idea survives the sign-in round trip in this tab only.
+// The idea stays in this tab only. Once somebody is signed in it is kept under
+// their ID, so the next person to use the tab never sees it.
 const draftKey = "unitale-book-idea";
-function readDraft() {
+// Signed out, nobody can be told apart, so an idea waits only long enough to
+// sign in; an abandoned one is gone for whoever uses the tab later.
+const signedOutDraftMs = 30 * 60 * 1000;
+export function writeDraft(ownerId: string | null, value: string | null) {
+  const key = ownerId ? `${draftKey}:${ownerId}` : draftKey;
   try {
-    return sessionStorage.getItem(draftKey) ?? "";
+    if (value === null) sessionStorage.removeItem(key);
+    else
+      sessionStorage.setItem(
+        key,
+        ownerId ? value : JSON.stringify({ idea: value, savedAt: Date.now() }),
+      );
+  } catch {
+    /* Storage unavailable: the idea simply is not kept. */
+  }
+}
+function readSignedOutDraft() {
+  const saved = sessionStorage.getItem(draftKey);
+  if (!saved) return "";
+  try {
+    const { idea, savedAt } = JSON.parse(saved);
+    const age = Date.now() - savedAt;
+    if (typeof idea === "string" && age >= 0 && age < signedOutDraftMs)
+      return idea;
+  } catch {
+    /* Saved by an earlier version, without a time: nobody's to claim. */
+  }
+  sessionStorage.removeItem(draftKey);
+  return "";
+}
+export function readDraft(ownerId: string | null) {
+  try {
+    const signedOut = readSignedOutDraft();
+    if (!ownerId) return signedOut;
+    if (signedOut) {
+      // Written before sign-in: hand it to the person who signed in, once.
+      sessionStorage.removeItem(draftKey);
+      writeDraft(ownerId, signedOut);
+      return signedOut;
+    }
+    return sessionStorage.getItem(`${draftKey}:${ownerId}`) ?? "";
   } catch {
     return "";
   }
 }
-function writeDraft(value: string | null) {
-  try {
-    if (value === null) sessionStorage.removeItem(draftKey);
-    else sessionStorage.setItem(draftKey, value);
-  } catch {
-    /* Storage unavailable: the idea simply is not kept. */
-  }
+
+// The line that states the price; both paid start buttons point to it.
+const priceId = "book-consent-price";
+
+// Send turns into the paid arrow in the same place, so the second click of a
+// double click would buy a book before the price could be read.
+export function isDoublePress(sentAt: number | null, now: number) {
+  return sentAt !== null && now - sentAt < 700;
 }
 
 export type BookEntryProblem =
@@ -114,7 +154,10 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
   const locale = useLocale();
   const router = useRouter();
   const field = useRef<HTMLTextAreaElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+  const focusCard = useRef(false);
   const submitting = useRef(false);
+  const sentAt = useRef<number | null>(null);
   const [idea, setIdea] = useState("");
   const [consent, setConsent] = useState(false);
   const [entry, setEntry] = useState<BookletEntry | null>(null);
@@ -130,7 +173,7 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
   useLeaveGuard({ dirty: !consent && !!idea.trim() });
 
   useEffect(() => {
-    const saved = readDraft();
+    const saved = readDraft(ownerId);
     const pending = readPendingStart(storageKey);
     queueMicrotask(() => {
       if (pending) {
@@ -139,10 +182,17 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
         setConsent(true);
       } else if (saved) {
         setIdea(saved);
-        if (storageKey) setConsent(true);
+        if (ownerId) setConsent(true);
       }
     });
-  }, [storageKey]);
+  }, [ownerId, storageKey]);
+
+  // After Send, take the person to the card that states the price.
+  useEffect(() => {
+    if (!consent || !focusCard.current) return;
+    focusCard.current = false;
+    card.current?.focus();
+  }, [consent]);
 
   function loadEntry() {
     api("/api/booklets?section=default", bookletEntrySchema).then(
@@ -207,12 +257,13 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
   function send() {
     const text = idea.trim();
     if (!text || starting) return;
+    writeDraft(ownerId, text);
     if (!signedIn) {
-      writeDraft(text);
       router.push(signInPath("/books/new"));
       return;
     }
-    writeDraft(text);
+    focusCard.current = true;
+    sentAt.current = performance.now();
     setConsent(true);
     setProblem(null);
   }
@@ -225,6 +276,7 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
 
   async function start() {
     if (!storageKey || submitting.current) return;
+    if (isDoublePress(sentAt.current, performance.now())) return;
     let request = pendingStart;
     if (!request) {
       if (!pack) return;
@@ -264,7 +316,7 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
         timeoutMs: 60000,
         body: request,
       });
-      writeDraft(null);
+      writeDraft(ownerId, null);
       clearPending();
       router.push(`/books/${encodeURIComponent(run.productionId)}`);
     } catch (error) {
@@ -339,6 +391,7 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
           describedBy={!consent ? "book-idea-hint" : undefined}
           placeholder={t("m4966873a89fb")}
           sendLabel={consent ? t("m0ee71f4dfb02") : t("mf6f4688ff23d")}
+          sendDescribedBy={consent && pack && !recovering ? priceId : undefined}
           footer={
             consent && !pendingStart ? (
               // Round pen in Send's place: edit the held idea.
@@ -389,6 +442,7 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
       )}
       {consent && !recovering && (
         <BookEntryConsentCard
+          cardRef={card}
           entry={entry}
           sizes={sizes}
           pack={pack}
@@ -428,6 +482,7 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
 }
 
 export function BookEntryConsentCard({
+  cardRef,
   entry,
   sizes,
   pack,
@@ -442,6 +497,7 @@ export function BookEntryConsentCard({
   onChoose,
   onStart,
 }: {
+  cardRef?: Ref<HTMLDivElement>;
   entry: BookletEntry | null;
   sizes: BookletEntry["packages"];
   pack: BookletEntry["package"];
@@ -461,7 +517,12 @@ export function BookEntryConsentCard({
   // pages, price and balance instead of an AlertDialog.
   return (
     <Card
+      ref={cardRef}
+      // Takes focus after Send, so its name and price are read out.
+      role="group"
+      tabIndex={-1}
       aria-labelledby="book-consent-title"
+      aria-describedby={pack ? priceId : undefined}
       size="sm"
       // Raised like the idea box so the next step stands out.
       className="gap-2 rounded-(--x-unitale-radius-dialog) bg-card shadow-(--x-unitale-shadow-raised) ring-0 motion-safe:animate-in motion-safe:fade-in"
@@ -474,7 +535,7 @@ export function BookEntryConsentCard({
           {t("mee15ab57a7fb")}
         </CardTitle>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="flex flex-col gap-3">
         {!entry && !loadFailed && (
           <div className="space-y-2" aria-label={t("mba3bbbe10d8b")}>
             <Skeleton className="h-4 w-2/3" />
@@ -486,6 +547,7 @@ export function BookEntryConsentCard({
             <Notice tone="error" title={t("mb99fbb363d5b")} />
             <SubmitButton
               variant="outline"
+              className="self-start"
               pending={retrying}
               onClick={onRetryLoad}
             >
@@ -525,15 +587,17 @@ export function BookEntryConsentCard({
             </RadioGroup>
           </FieldSet>
         )}
-        {pack && (
-          <>
-            <div>
+        {/* In the page before the price is, so the price is announced when it
+            loads and again when another size changes it. */}
+        <div role="status" className={pack ? undefined : "sr-only"}>
+          {pack && (
+            <>
               <p className="text-body">
                 {pack.includeCover
                   ? t("m2625981f6078", { pages: pack.storyPages })
                   : t("me047ec3372f2", { pages: pack.storyPages })}
               </p>
-              <p className="text-supporting text-muted-foreground">
+              <p id={priceId} className="text-supporting text-muted-foreground">
                 {t("mcc1d89950812", {
                   credits: pack.credits,
                   available,
@@ -549,7 +613,11 @@ export function BookEntryConsentCard({
                       })}
                 </p>
               )}
-            </div>
+            </>
+          )}
+        </div>
+        {pack && (
+          <>
             {visibleProblem && (
               <Notice
                 tone={
@@ -595,6 +663,7 @@ export function BookEntryConsentCard({
                 <SubmitButton
                   pending={starting}
                   onClick={onStart}
+                  aria-describedby={priceId}
                   className="min-h-(--control-touch-sm) w-full"
                 >
                   {visibleProblem === "pending" ||
