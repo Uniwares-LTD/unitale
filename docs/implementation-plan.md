@@ -138,6 +138,10 @@ Carried by other issues:
   ([plan](features/booklet-generation/priced-change-plan.md), owner decisions accepted 2026-12-20), G22 and G23.
 - #257 (ParhamBeik): the style gallery.
 - #258 (sinasava): G20 and G24.
+- #271 (sinasava): review of the Manager and specialist workflows and prompts, with the staging cases recorded
+  there.
+- #309 (sinasava): what a change may touch after a stage locks, and whether a paid change brings its own
+  allowance. Open for discussion.
 
 Not tracked by an issue (recorded in the [package review](features/booklet-generation/package-review.md)): the G5
 decision (worker picture storage, waits for `retain` timings), K12 (pictures drawn in parallel, not built), a test
@@ -152,6 +156,16 @@ app (the change ends when its work is shown again or accepted, refusals name the
 Continue resets the loop counters, specialists get earlier typed answers) and the Manager prompt inside 0.6.0; see the
 [package review](features/booklet-generation/package-review.md). No issue was opened (owner request of
 2026-12-21: fix and release to staging); QA #251 resumes its typed-change steps after the release.
+
+## Staging fixes: late revisions and finishing as is (2026-12-21 to 2026-12-22)
+
+The owner carried on staging book `52d33945…` through a late change that cascaded through the book. Each pause
+was fixed and released (#288, #292, #295, #298, #302, #306): revisions of stale work get their reason and cite
+their baseline, `reviseNext` orders them, the app decides what is a retry, text questions get defaults, and
+specialists repair content left unclosed. The book then used all 80 text calls before one description was
+reviewed. **Finish with what's done** (#312, #315) lets the creator finish a book at that limit on its accepted
+pages; see [finishing as is](features/booklet-generation/prelaunch-decisions.md#finishing-as-is-at-the-book-limit-pause).
+The owner's book finished that way. No issue was opened (owner requests of 2026-12-21 and 2026-12-22).
 
 ## Booklet plan refresh after Unibase 0.5.0 merge
 
