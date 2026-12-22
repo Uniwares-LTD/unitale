@@ -478,7 +478,7 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   to change shown or accepted work and `humanInteraction.change` is absent, the Manager sends a
   turn with one `{type:"change", id, targets, summary}` part and nothing else to answer. It never
   writes a price, a category or a subject list: the app derives them from the saved artifact IDs
-  in `targets`. A refusal (`change-target`, `change-locked`, `change-not-offered`) is passed on to
+  in `targets`. A refusal (`change-target`, `change-locked`, `change-not-offered`, `change-finished`) is passed on to
   the creator, and a declined proposal is not proposed again (rule D keys on its `id`). Plain
   answers for open work stay ordinary answers. The decide corpus scores this as
   `request_human:change`.

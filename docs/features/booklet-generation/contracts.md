@@ -69,7 +69,8 @@ milestone. Instead of those interactions a turn may hold exactly one **proposed 
 Decline; it answers `answer {choices:["confirm"|"decline"], text}`. The repository refuses a
 proposal whose targets are not saved or not of one category (`change-target`), whose stage
 is locked (`change-locked`), or that the order neither includes nor prices
-(`change-not-offered`), and the Manager passes the reason on. Confirm arrives only through
+(`change-not-offered`), or whose book is already finished, where pages are edited instead
+(`change-finished`), and the Manager passes the reason on. Confirm arrives only through
 `start-revision` with `question` set to the proposal, in the proposal's own scope; the
 `reply` command refuses it. A decline is an ordinary reply. A **reply** is `answer {choices, text}`, `approve {target}` or
 `changes {target, text}`, checked against its turn and sent as the raw-v1 response
