@@ -3926,6 +3926,11 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               first.retryNotBefore!.getTime(),
             );
             current = await successful("context", {});
+            // Work already retried names its successor (run 87df544c).
+            const retriedRow = current.work.find(
+              (row: { callId: string }) => row.callId === original.callId,
+            );
+            assert.equal(retriedRow.retriedAs, retried.callId);
             const waiting = runNativeCode("manager", "guard", {
               context: JSON.stringify(current),
               decision: {
@@ -9204,6 +9209,44 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               .findOne({ _id: production._id as never });
             assert.equal(after!.lifecycleState, "in-progress");
             assert.equal(after!.currentManifestRevisionId, null);
+            // Staging 2026-12-21 (run 0883fcbd): a newer manifest is current, and the
+            // pages' manifest saved again equals the accepted one: the accepted revision is
+            // current again, so it can complete; an unaccepted equal one is not restored.
+            const manifestPath = {
+              arrayFilters: [
+                { "s.artifacts.id": "whole-manifest" },
+                { "a.id": "whole-manifest" },
+              ],
+            };
+            await db.collection("bookletProductions").updateOne(
+              { _id: production._id as never },
+              {
+                $set: {
+                  "subjects.$[s].artifacts.$[a].currentRevisionId":
+                    first.revisionId,
+                },
+              },
+              manifestPath,
+            );
+            const restored = await successful("save_revision", {
+              ...draft,
+              sources: replacementSources,
+              mutationKey: "restore-accepted-manifest",
+              fence: (await successful("context", {})).fence,
+            });
+            assert.equal(restored.revisionId, second.revisionId);
+            const restoredArtifact = (await db
+              .collection("bookletProductions")
+              .findOne({
+                _id: production._id as never,
+              }))!.subjects[0].artifacts.find(
+              (artifact: { id: string }) => artifact.id === "whole-manifest",
+            );
+            assert.equal(restoredArtifact.currentRevisionId, second.revisionId);
+            assert.equal(
+              restoredArtifact.acceptedRevisionId,
+              second.revisionId,
+            );
           },
         );
         await t.test(

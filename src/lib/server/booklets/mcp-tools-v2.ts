@@ -49,6 +49,7 @@ import {
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
+import { madeFromOlder, reviseAll } from "./staleness-v2";
 import {
   exchangeInserted,
   exchangeRead,
@@ -503,11 +504,18 @@ export function createBookletMcpToolsV2(
                 .find(
                   { ...owned, _id: { $in: currentIds as never[] } },
                   {
-                    projection: { _id: 1, artifactId: 1, contentHash: 1 },
+                    // Their sources show work made from an older version of other work.
+                    // One row per artifact with a revision (currentIds), so it is bounded.
+                    projection: {
+                      _id: 1,
+                      artifactId: 1,
+                      contentHash: 1,
+                      "sources.artifactId": 1,
+                      "sources.revisionId": 1,
+                    },
                   },
                 )
                 .sort({ _id: 1 })
-                .limit(17)
                 .toArray(),
           s.db
             .collection<WorkV2 & { resultAvailable: boolean }>("bookletWork")
@@ -527,6 +535,7 @@ export function createBookletMcpToolsV2(
                   category: 1,
                   retryable: 1,
                   retryOrdinal: 1,
+                  retryOf: 1,
                   retryNotBefore: 1,
                   retryAuthorization: 1,
                   correction: 1,
@@ -574,6 +583,15 @@ export function createBookletMcpToolsV2(
           })),
           16,
         );
+        const older = new Map(
+          revisions.map((row) => [
+            String(row.artifactId),
+            madeFromOlder(s.production, {
+              artifactId: String(row.artifactId),
+              sources: Array.isArray(row.sources) ? row.sources : [],
+            }),
+          ]),
+        );
         // Indexed identities, including artifacts with no revision yet. Without them a
         // read that replaced lastResult made the Manager index the same book again
         // (#64: staging run 1afb2236 looped read, read, index).
@@ -588,11 +606,41 @@ export function createBookletMcpToolsV2(
               kind: artifact.kind,
               currentRevisionId: artifact.currentRevisionId,
               acceptedRevisionId: artifact.acceptedRevisionId,
+              ...(older.get(artifact.id)?.length
+                ? { madeFromOlder: older.get(artifact.id) }
+                : {}),
             })),
           })),
           64,
         );
-        const workFacts = bounded(work.map(workFact), 16);
+        // Over the whole book, in book order, so it names what the dispatch refusal would
+        // even when the bounded index left the artifact out.
+        const flagged = new Map(
+          s.production.subjects.flatMap((subject) =>
+            subject.artifacts
+              .filter((artifact) => older.get(artifact.id)?.length)
+              .map(
+                (artifact) => [artifact.id, older.get(artifact.id)!] as const,
+              ),
+          ),
+        );
+        // Work already retried names its successor (staging 2026-12-21, run 87df544c: a
+        // failed style whose retry came back needs_input was retried a second time, refused,
+        // and the Manager paused). Its retryable flag stays: the prompt pauses on a failed
+        // row that is not retryable.
+        const retriedAs = new Map(
+          work
+            .filter((row) => row.retryOf)
+            .map((row) => [row.retryOf as string, row.callId] as const),
+        );
+        const workFacts = bounded(
+          work.map((row) => {
+            const fact = workFact(row);
+            const successor = retriedAs.get(row.callId);
+            return successor ? { ...fact, retriedAs: successor } : fact;
+          }),
+          16,
+        );
         const assessmentFacts = bounded(
           assessments.map((row) => ({
             ...row.assessment,
@@ -1143,6 +1191,7 @@ export function createBookletMcpToolsV2(
           sourcesComplete: sources.length === currentIds.length,
           index: indexFacts,
           indexComplete: indexFacts.length === s.production.subjects.length,
+          ...(flagged.size ? { reviseNext: reviseAll(flagged) } : {}),
           indexOmitted: s.production.subjects
             .slice(indexFacts.length)
             .map((subject) => subject.id),

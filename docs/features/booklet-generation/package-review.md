@@ -23,6 +23,132 @@ differs from the code, this document is the record.
 - **After #64 closed (2026-12-20):** G21, G22 and G23 moved to #256; G20 and G24 to #258; the style gallery is #257;
   the flows not yet seen on a real book are part 6 of QA #251. The others stay recorded here without an issue.
   The first staging backup was taken through the approval route on 2026-12-20.
+- **Typed-change pauses (staging 2026-12-21).** A book paused twice in creation. First, a concept
+  that came back `needs_input` was sent again as `intent: "revise"` with nothing saved, refused
+  three times with a vague baseline message, then paused. Second, after a change typed at the
+  story checkpoint was revised and accepted, every target outside the story was refused as
+  "outside the current financial consent" for good, because the change's charge scope never
+  ended, and Continue paused again. Fixed in the app: the scope (`openRevisionChargeIds`, see the
+  [model](model.md)) ends when `request_human` shows or `record_acceptance` accepts the changed work; the refusals say what to do
+  and none says "Pause:"; a revise with nothing saved and a repeat of accepted work are refused
+  with the next step; the creator's Continue resets the loop and refusal counters a Run paused by the app kept;
+  specialists receive the creator's typed answers to earlier questions too. Prompt (inside 0.6.0):
+  a plain pause reason, a `needs_input` resend without `revise`, a change revised once and then
+  shown again before work outside it, and the style checkpoint before character and location
+  specifications. See the [package README](workflow-package/README.md#authoring-rules-from-staging-acceptance).
+  After that release the owner's book paused once more on Continue: its change was accepted before
+  the release, so its scope was still open, and the Manager paused on the stale refusal kept in
+  `checkpoint.lastResult`. A follow-up release ends such a scope the first time a target outside it
+  would be refused, if the change's work was accepted after the change started. A Run the creator
+  starts (Continue or a change) resets the loop and refusal counts and marks a refused `lastResult` as
+  possibly stale ("Act on the current context…"; it stays a refusal, so the newest finished work
+  still stands in for a refused save). Work registered before a change and sent after it is told to
+  use a fresh callId. Deeper checks (a review list from a second model, 2026-12-21) also found, and
+  left recorded: corrections of work made before a change count from a fresh allowance under the
+  change's charge (as before #265); a correction or call allowance that runs out still pauses, and
+  Continue cannot change it. Replays of the book's own state: no pause; it sends the concept again
+  first (2 of 2), which the app answers with the change wording, then carries the change on (3 of 3
+  in the matching case). The replay cap moved from 900 to 1,000 and then to 2,000 for the prompt review in #271 (owner, 2026-12-21).
+- **Work made from older work (staging 2026-12-21).** The same book then finished every page but
+  could not complete: the story change revised and accepted the concept and outline, and the cast and
+  text written from the old outline were never revised. Pages and pictures were built on them, and
+  only completion checked the whole chain, with a refusal that named nothing. Fixed in the app
+  (`staleness-v2.ts`): the Manager's index marks such work `madeFromOlder` (read with the current
+  revisions it already reads); a dispatch that cites it and the first picture that
+  would lock its stage are refused with "Revise X first: it was made from an earlier Y…"; such work
+  passes a locked stage and an earlier attempt, so it can be made again; completion names the
+  artifact and its dependency, or the dependency still to accept. Prompt (inside 0.6.0): revise each artifact listing `madeFromOlder` (intent revise) before other work, and complete only with none listed; the fact alone did not move the Manager (0 of 3 replays). Replays of the book's real state: on Continue 4 of 7 revise the cast, 2 pause, 1 completes; after the named completion refusal 3 of 3 revise the cast or text (2 send both in one decision, which the exchange refuses as two steps). Design reviewed by a second model; PR #261 (accept story work before the first picture) overlaps and is to be rebased on
+  this.
+- **Older work ignored on Continue (staging 2026-12-21, run ae1686d7).** After that release the
+  owner continued the book: the index listed `madeFromOlder` on the roster, manuscript, style and
+  both descriptions, and the Manager sent a whole-book review instead (refused for its pages), sent
+  it again, and paused. The app now refuses any dispatch while such work remains unless it targets
+  that work or is a review of one artifact (`reviseAll`): the refusal names one revision to send now
+  (the first in book order not made from other flagged work), says a locked stage allows it, and
+  lists the rest "one per decision". The check costs one projected read of the book's current
+  revisions per non-review dispatch. Replays of the run's state with that refusal: listing all five
+  at once, 2 of 4 batched every revision in one decision and 1 of 3 paused believing the story stage
+  locked; with the final wording 5 of 5 revise the roster alone
+  (`made-from-older-refused-review#1`).
+- **A remade cast with new IDs (staging 2026-12-21, run e9826d88).** With that release the Manager
+  revised the roster first, as asked, but remade the cast from the concept and outline alone; the
+  specialist, given no roster, proposed new subject IDs, indexing them was refused for capacity
+  with a refusal that named nothing, the Manager sent two reconciles in one decision and paused.
+  The fill now gives a cast or locations the book's subjects of its kind as
+  `input.existingSubjects` (ID and label), so they keep their IDs (not a cited roster: the one
+  roster holds both kinds, and a cited revision would refuse the second of two saves), and the
+  capacity refusal names the subjects the book has and asks for the work again, alone. The
+  story-planner prompt now names the input: existing subjects listed in `input.existingSubjects`
+  keep their IDs, each described under its own ID, never a new key (the specialist's use of it is
+  checked on the next staging run). Replays of the run's state with that
+  refusal: 5 of 5 remake the cast alone (`cast-new-ids-capacity-refused#1`; an earlier wording that
+  also offered saving to the existing artifacts drew 2 of 4 saves of the unsavable result).
+- **The accepted manifest saved again, and a review without the creator's answers (staging
+  2026-12-21).** On another book (run 0883fcbd) a newer manifest was current while the accepted one
+  matched the pages; the Manager saved the pages' manifest, the app returned the accepted revision
+  without making it current, its review was refused as a repeat, and the Manager paused. A save that
+  matches the accepted manifest now makes it current again, with its review and acceptance. On the
+  owner's book (run d6c185b9) the remade cast kept its IDs, but the description's review, given the
+  concept and outline only, confirmed the creator's own clarification ("the navies" are the crew) as
+  unsupported, and the Manager paused. Reviews now carry the brief and the creator's answers, as the
+  creative specialists do (`constraints.brief`, `constraints.creatorAnswers`), whether the Manager
+  or the app starts them. On Continue (runs be7960dc and 2f79eaa2) the Manager sent the correction,
+  refused because the story stage was locked, and paused twice: a revision made since a stage locked
+  (by the work-made-from-older-work exception) can now be corrected in that stage until it is
+  accepted.
+- **A revision of older work without feedback (staging 2026-12-21, run f54f096f).** The next run
+  revised and accepted the manuscript, then sent the style with intent revise and no feedback,
+  which the request rule refuses; the Manager paused. When the baseline is work made from an older
+  version of other work and the Manager gives no feedback, the fill now supplies it ("Bring it up
+  to date: it was made from an earlier …"); the Manager's own feedback is kept.
+- **A stage lock taken to stop a stale revision (staging 2026-12-21, run 23194c5f).** After that
+  fix, the Continue run paused without trying: the Manager read the prompt's "locked work is
+  refused … pause when none remains" as covering the style, though a lock allows revising work
+  listed madeFromOlder. Replays of that decision also chose a correction from an old assessment or
+  a whole-book review. The view now carries `reviseNext` (the refusal text any other work would
+  get: the revision to send now, that a lock allows it, and the rest), and the Manager prompt
+  says a lock never stops a madeFromOlder revision and points at `reviseNext`. Replay
+  `locked-stage-stale-style-revise#1`: with the lock sentence alone, 1 of 3 recorded answers revised
+  the style; with `reviseNext`, 5 of 5.
+- **A revision without what it revises (staging 2026-12-21, run bd58ed86).** With `reviseNext`
+  the Manager sent the style revision, citing only the concept, outline and manuscript. The
+  art-director's first answer was not valid JSON; the retry came back needs_input because the
+  baseline style's content was not supplied, and the Manager paused. The fill now cites each
+  revise item's baseline revision as a source (after a correction's own baseline), so the
+  specialist reads what it revises. The manuscript revision before it had also been sent without
+  its baseline and was rewritten from the story alone.
+- **A retry of work already retried (staging 2026-12-21, run 87df544c).** The first style attempt
+  had failed (invalid JSON) and its retry came back needs_input. After Continue the Manager retried
+  the first attempt again, with new feedback; the app refused it with a bare "Retry predecessor is
+  unavailable" and the Manager paused. A work fact now names its retry (`retriedAs`), and the
+  refusals say what to do: send new work without `registration.retryOf`, naming the retry it
+  already had, or that a retry repeats its request unchanged.
+  Replays: with `retriedAs` both answers sent the style again (one reusing the retry's callId,
+  which the app refuses naming it); after the new refusal both sent it as new work.
+- **Invalid replies at their source, and tolerated after (owner request and Fable review,
+  2026-12-21).** Late revisions run a path first drafts never use, and today's pauses were each a
+  gap on it. Three small changes, each app-side or specialist-only:
+  - The app decides what is a retry. The same request as failed, retryable work is its retry,
+    whatever `registration.retryOf` says; a changed request is new work and `retryOf` is dropped.
+    The prompt's "fix the request and retry" no longer meets a refusal, and a fill released
+    mid-book no longer breaks a pending retry.
+  - A text question without `options` or `freeText` gets `[]` and `true` (the prompt says a text
+    question has no options; the turn contract refused the missing field in run bd58ed86).
+  - The specialists' `pack` closes a reply's content left with brackets open at its end. The
+    style that failed in run bd58ed86 ended one `}` short (its third nested object); the repair
+    turns that reply into the style it meant. Any other broken content stays refused. A content
+    object in the structured-output schema (the review's first suggestion) was set aside: one
+    schema serves every operation of a specialist, and strict structured output may refuse an
+    open object; it could not be tried without live calls.
+  - `tests/booklet-compat/late-revision.test.ts` sends late revisions as the Manager sent them,
+    fills them and runs the specialist's own validate step.
+- **A correction's registration inside its item (staging 2026-12-22, run c23fb00c).** With those
+  fixes the late revision ran through: the style, layout, references, cover, four pages and the
+  manifest were redone in one run. A review then confirmed a page-3 finding; the Manager sent the
+  correction with `registration` inside the item (refused as an unknown key), then resent it naming
+  the artifact `page-3-page-spec` as its target (refused for want of a subject) and paused. The fill
+  now moves an item's `registration` to the action (the action's own fields win) and maps an
+  artifact named as a creative item's target to its subject.
 
 ## Decisions and documents changed to match the code
 

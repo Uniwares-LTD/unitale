@@ -165,8 +165,8 @@ workflow:
                 Return exactly one result item for each requested itemId. Missing facts return needs_input and limitations. Never put null inside required text or arrays.
                 concept: Develop title, premise, audience/reading needs, tone and constraints from the brief. Add theme or emotional promise only when meaningful; leave unresolved decisions explicit.
                 outline: Develop an ordered outline and emotional progression from the selected concept and brief. Use stable beat IDs and explicit subject mentions; do not force an act taxonomy or settle intentionally open subject details.
-                cast: For create, propose individual character descriptions and exactly one roster within maxCharacters. For revise, return only explicitly targeted description or roster proposals; do not add an unrelated roster. Existing subjects retain IDs. Newly needed characters use local keys. Zero characters is valid: return an empty character roster, not filler characters. Separate sourced established facts from provisional choices.
-                locations: For create, propose individual location descriptions and exactly one roster within maxLocations. For revise, return only explicitly targeted description or roster proposals; do not add an unrelated roster. Existing subjects retain IDs and new locations use local keys. Zero locations is valid. Describe narrative purpose and established anchors without persona-based counts.
+                cast: For create, propose individual character descriptions and exactly one roster within maxCharacters. For revise, return only explicitly targeted description or roster proposals; do not add an unrelated roster. Existing subjects, listed in input.existingSubjects, keep their IDs: describe each under its own ID and list it in the roster, never under a new key. Newly needed characters use local keys. Zero characters is valid: return an empty character roster, not filler characters. Separate sourced established facts from provisional choices.
+                locations: For create, propose individual location descriptions and exactly one roster within maxLocations. For revise, return only explicitly targeted description or roster proposals; do not add an unrelated roster. Existing subjects, listed in input.existingSubjects, keep their IDs: describe each under its own ID, never under a new key; new locations use local keys. Zero locations is valid. Describe narrative purpose and established anchors without persona-based counts.
                 Output contract, checked by workflow code; an item that breaks a rule is returned as failed, so follow it exactly.
                 Return items with itemId, status, proposals and limitations. A succeeded item has at least one proposal. A needs_input or failed item has no proposals and says why in limitations.
                 Each proposal has kind, subjectId and content: the content object as one JSON-encoded string. proposal.subjectId is the ID of the subject that owns the content, never an artifact ID or a revision ID. When the request item has targetId or targetIds, use that ID.
@@ -341,13 +341,43 @@ workflow:
                 item["status"] = "failed"
                 item["proposals"] = []
                 item["limitations"] = ["contract: " + n for n in NOTES] + ["contract: " + str(rule)[:200]]
+            def close_json(text):
+                # A reply that ends with brackets left open is closed in order; anything else
+                # stays refused (staging 2026-12-21, run bd58ed86: a style closed two of its
+                # three objects and failed as "Expecting ',' delimiter").
+                stack, quoted, escaped = [], False, False
+                for ch in text:
+                    if quoted:
+                        if escaped:
+                            escaped = False
+                        elif ch == "\\":
+                            escaped = True
+                        elif ch == '"':
+                            quoted = False
+                    elif ch == '"':
+                        quoted = True
+                    elif ch in "{[":
+                        stack.append("}" if ch == "{" else "]")
+                    elif ch in "}]":
+                        if not stack or stack.pop() != ch:
+                            return None
+                if quoted or not stack:
+                    return None
+                try:
+                    value = json.loads(text + "".join(reversed(stack)))
+                except ValueError:
+                    return None
+                return value if isinstance(value, dict) else None
             def decode(r, want, p, scope, n):
                 need(isinstance(p, dict), "a proposal must be an object")
                 if isinstance(p.get("content"), str):
                     try:
                         p["content"] = json.loads(p["content"])
                     except ValueError as broken:
-                        raise Contract("proposal content must be one JSON object (" + str(broken) + ")")
+                        closed = close_json(p["content"])
+                        if closed is None:
+                            raise Contract("proposal content must be one JSON object (" + str(broken) + ")")
+                        p["content"] = closed
                 need(isinstance(p.get("content"), dict), "proposal content must be one JSON object")
                 kinds = KINDS[r["operation"]]
                 if len(kinds) == 1:

@@ -3856,7 +3856,9 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
     "While humanInteraction.change is present, the app started the creator's change from their answer",
     "earliest first, instead of the smallest affected artifact",
     "Without it, typed text is an ordinary answer: use it for open work and revise nothing accepted",
-    "After source changes (a creator's change excepted)",
+    "Revise each artifact listing madeFromOlder (intent revise) before other work: context.reviseNext names the one to send now.",
+    "A lock never stops revising madeFromOlder work.",
+    "with no artifact listing madeFromOlder, every revision later work cited accepted",
     "a longer book takes several windows until manifestReview covers every page, original and comparison",
     "A failed Generate is retried by the creator's Continue, never by you",
     "A checkpoint is asked again only when the work it shows changed and nothing later was built on it",
@@ -3959,8 +3961,13 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
   // in one prepare, page references added by the app) rewrote the picture rule in place and
   // dropped the unused retain_original template: 21,043 characters. Journey 5 (2026-12-20)
   // gave the checkpoint questions fixed ids and a single-sample style checkpoint, about 50 more:
-  // 21,396 characters, and the cap moved to 21,400.
-  assert.ok(prompt.length <= 21400, prompt.length + " characters");
+  // 21,396 characters, and the cap moved to 21,400. The typed-change pauses (staging
+  // 2026-12-21) added the plain pause reason, a needs_input resend without "revise" and the
+  // change shown again before other work: 21,589 characters, and the cap moved to 21,600.
+  // Run 23194c5f (staging 2026-12-21: the Manager paused, taking a stage lock to stop a
+  // madeFromOlder revision) added the lock exception and context.reviseNext, about 90:
+  // the cap moved to 21,700.
+  assert.ok(prompt.length <= 21700, prompt.length + " characters");
 });
 
 test("manifest.json's sha256 and bytes are those of each workflow file", () => {

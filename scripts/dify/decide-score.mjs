@@ -1,7 +1,7 @@
 // Replays the decide corpus on staging Dify and scores the answers (#64, checkpoint 4 and P5 of
 // docs/features/booklet-generation/responsiveness-plan.md). Each replayed context is one
 // paid model call: it needs the owner's approval for paid decision replays and counts
-// against their cap of 900 calls (800 until 2026-12-20), kept in output/decide-replay-ledger.json (git-ignored;
+// against their cap of 2,000 calls (800 until 2026-12-20, 900 then 1,000 until 2026-12-21; 2,000 for #271), kept in output/decide-replay-ledger.json (git-ignored;
 // run from the checkout that holds it, or the cap is not seen).
 //
 // Run it as: node --conditions=react-server --import tsx scripts/dify/decide-score.mjs ...
@@ -42,7 +42,7 @@ import { median } from "./decide-scoring.mjs";
 import { audienceCases, judge, viewOf } from "./decide-requests.ts";
 
 const NAME = "Unitale decide replay [staging]";
-const CAP = 900;
+const CAP = 2000;
 // DECIDE_LEDGER points a run from another checkout at the ledger that holds the real count.
 const LEDGER = process.env.DECIDE_LEDGER ?? "output/decide-replay-ledger.json";
 const CORPUS = "tests/booklet-compat/fixtures/decide-corpus.json";

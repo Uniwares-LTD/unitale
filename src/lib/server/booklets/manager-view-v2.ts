@@ -1,4 +1,5 @@
 import "server-only";
+import { reviseAll } from "./staleness-v2";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- The context is the app's own untyped JSON, as the Manager reads it. */
 type Obj = Record<string, any>;
@@ -27,6 +28,14 @@ export function managerView(context: Obj): Obj {
   const current = new Map(
     sources.map((s) => [s.artifactId, s.revisionId] as const),
   );
+  const older = new Map<string, string[]>();
+  for (const subject of index)
+    for (const artifact of subject.artifacts ?? [])
+      if (
+        Array.isArray(artifact.madeFromOlder) &&
+        artifact.madeFromOlder.length
+      )
+        older.set(artifact.id, artifact.madeFromOlder);
   const view: Obj = {
     productionId: context.productionId,
     version: context.version,
@@ -54,8 +63,23 @@ export function managerView(context: Obj): Obj {
             : artifact.acceptedRevisionId === artifact.currentRevisionId
               ? "current"
               : "older",
+        // Made from an older version of these artifacts: revise or revalidate it first.
+        ...(Array.isArray(artifact.madeFromOlder) &&
+        artifact.madeFromOlder.length
+          ? { madeFromOlder: artifact.madeFromOlder }
+          : {}),
       })),
     })),
+    // The revision to send now while work made from older work remains: the refusal any
+    // other work would get, told before it is chosen (staging 2026-12-21, run 23194c5f:
+    // the Manager paused, taking the style's stage lock to stop its revision).
+    // The app builds it over the whole book; a context without it (older fixtures) gets it
+    // from the index.
+    ...(typeof context.reviseNext === "string"
+      ? { reviseNext: context.reviseNext }
+      : older.size
+        ? { reviseNext: reviseAll(older) }
+        : {}),
     indexOmitted: list(context.indexOmitted),
     sources,
     contents: Object.fromEntries(
