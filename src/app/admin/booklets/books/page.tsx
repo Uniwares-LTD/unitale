@@ -174,8 +174,8 @@ export default async function Page({
             </Table>
             {rows.length === limit && (
               <p className="text-sm text-muted-foreground">
-                Showing the {limit} most recently updated books. Filter by owner
-                or ID to find others.
+                Showing the {limit} books with the newest start, new version or
+                page change. Filter by owner or ID to find others.
               </p>
             )}
           </>

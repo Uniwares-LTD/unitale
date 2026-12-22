@@ -186,13 +186,17 @@ export async function adminBookletList(
 ) {
   await requireAdmin(db, actor);
   const filters = adminBookletListSchema.parse(raw);
-  // Allow finding a book by an older production ID, not only its current one.
+  // Allow finding a book by an older production ID; the row then opens that version.
   const matchedBookIds: string[] = [];
+  let matchedProduction: string | null = null;
   if (filters.book && id.safeParse(filters.book).success) {
     const prod = await db
       .collection<{ _id: string; bookletId?: string }>("bookletProductions")
       .findOne({ _id: filters.book }, { projection: { bookletId: 1 } });
-    if (prod?.bookletId) matchedBookIds.push(prod.bookletId);
+    if (prod?.bookletId) {
+      matchedBookIds.push(prod.bookletId);
+      matchedProduction = prod._id;
+    }
   }
   const rows = await db
     .collection<{
@@ -231,17 +235,49 @@ export async function adminBookletList(
       },
     )
     .toArray();
+  // Progress updates the production, not the book. A new version is the book's current
+  // production before its paid start; until then the owner still sees its source (R06).
+  const current = new Map(
+    (
+      await db
+        .collection<{
+          _id: string;
+          lifecycleState?: string;
+          sourceProductionId?: string | null;
+          updatedAt?: Date | null;
+        }>("bookletProductions")
+        .find(
+          { _id: { $in: rows.map((row) => row.currentProductionId!) } },
+          {
+            projection: {
+              lifecycleState: 1,
+              sourceProductionId: 1,
+              updatedAt: 1,
+            },
+          },
+        )
+        .toArray()
+    ).map((row) => [row._id, row]),
+  );
   return {
     filters,
     limit: listLimit,
-    rows: rows.map((row) => ({
-      bookId: row._id,
-      productionId: row.currentProductionId!,
-      ownerId: row.ownerId,
-      title: row.title,
-      updatedAt:
-        row.updatedAt instanceof Date ? row.updatedAt.toISOString() : null,
-    })),
+    rows: rows.map((row) => {
+      const production = current.get(row.currentProductionId!);
+      const updatedAt = production?.updatedAt ?? row.updatedAt;
+      return {
+        bookId: row._id,
+        productionId:
+          matchedProduction ??
+          (production?.lifecycleState === "draft"
+            ? production.sourceProductionId
+            : null) ??
+          row.currentProductionId!,
+        ownerId: row.ownerId,
+        title: row.title,
+        updatedAt: updatedAt instanceof Date ? updatedAt.toISOString() : null,
+      };
+    }),
   };
 }
 

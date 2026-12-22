@@ -803,7 +803,7 @@ test("booklet application facade", async (t) => {
         );
         assert.equal((await audits()).length, 3);
 
-        // Older production IDs still find their live book.
+        // Older production IDs find their live book and open that older version.
         const olderProductionId = "f".repeat(64);
         await db.collection("bookletProductions").insertOne({
           _id: olderProductionId as never,
@@ -816,7 +816,31 @@ test("booklet application facade", async (t) => {
           (
             await adminBookletList(db, admin, { book: olderProductionId })
           ).rows.map((row) => row.productionId),
-          [productionId],
+          [olderProductionId],
+        );
+        // A new version not paid for yet: the row opens what the owner still sees, and
+        // shows when the work last changed, not when the book was started.
+        const productions = db.collection("bookletProductions");
+        const changedAt = new Date("2030-01-02T03:04:05.000Z");
+        const { lifecycleState, sourceProductionId, updatedAt } =
+          (await productions.findOne({ _id: productionId as never }))!;
+        await productions.updateOne(
+          { _id: productionId as never },
+          {
+            $set: {
+              lifecycleState: "draft",
+              sourceProductionId: olderProductionId,
+              updatedAt: changedAt,
+            },
+          },
+        );
+        const drafted = (
+          await adminBookletList(db, admin, { owner: owner.uid })
+        ).rows.find((row) => row.productionId === olderProductionId);
+        assert.equal(drafted?.updatedAt, changedAt.toISOString());
+        await productions.updateOne(
+          { _id: productionId as never },
+          { $set: { lifecycleState, sourceProductionId, updatedAt } },
         );
         await db
           .collection("bookletProductions")
