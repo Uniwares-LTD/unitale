@@ -97,6 +97,8 @@ type Receipt = {
     ordinal?: number;
     assessmentId?: string;
     acceptanceId?: string;
+    // Finishing as is: the unreviewed artifacts it took.
+    unreviewed?: string[];
     humanRequest?: z.infer<typeof humanRequestV2Schema>;
   };
   createdAt: Date;
@@ -1148,6 +1150,220 @@ export function bookletRepositoryV2(
       );
       return result;
     });
+  }
+  /** The kinds a finished book shows; finishing as is never takes them unreviewed. */
+  const shownKinds = new Set(["book-manifest", "book-layout", "page-image"]);
+  /**
+   * Completion's dependency walk: every source the manifest depends on is accepted, the
+   * layout matches the purchased structure and each page has its original. `asIs` also
+   * takes unreviewed current revisions of work the reader never shows; it returns them.
+   */
+  async function completionWalk(
+    p: ProductionV2,
+    draft: RevisionV2,
+    config: ProductionV2["creativeConfigSnapshot"],
+    session: ClientSession,
+    asIs = false,
+  ) {
+    const unaccepted = new Set<string>();
+    const entries = new Map(
+      p.subjects.flatMap((subject) =>
+        subject.artifacts.map(
+          (artifact) => [artifact.id, { subject, artifact }] as const,
+        ),
+      ),
+    );
+    if (
+      entries.get(draft.artifactId)?.artifact.acceptedRevisionId !== draft._id
+    )
+      throw bookletConflict(
+        "Read the context again and retry: the selected manifest changed before completion.",
+      );
+    const selected = new Map<string, RevisionV2>();
+    // Each dependency with the artifact that cites it, so a refusal names both.
+    const pending = draft.sources
+      .filter((source) => source.artifactId !== draft.artifactId)
+      .map((source) => ({ ...source, citedBy: draft.artifactId }));
+    while (pending.length) {
+      const source = pending.pop()!;
+      const entry = entries.get(source.artifactId);
+      // Finishing as is (owner decision 2026-12-22) also takes a current revision
+      // nobody reviewed, of work the reader never shows: not the manifest, the layout
+      // or a page picture. Work replaced since stays refused.
+      const unreviewed =
+        asIs &&
+        !!entry &&
+        entry.artifact.currentRevisionId === source.revisionId &&
+        !shownKinds.has(entry.artifact.kind);
+      if (unreviewed && entry.artifact.acceptedRevisionId !== source.revisionId)
+        unaccepted.add(source.artifactId);
+      if (
+        !unreviewed &&
+        entry?.artifact.acceptedRevisionId !== source.revisionId
+      )
+        throw bookletConflict(
+          !entry
+            ? `Revise ${source.citedBy} first: it cites ${source.artifactId}, which this book does not have.`
+            : entry.artifact.currentRevisionId === source.revisionId
+              ? `Review and accept ${source.artifactId} first: ${source.citedBy} was made from it and it is not accepted yet. Then complete again.`
+              : reviseFirst(source.citedBy, [source.artifactId]),
+        );
+      const row =
+        selected.get(source.revisionId) ??
+        (await revisions.findOne(
+          {
+            ownerId: actor.uid,
+            productionId: p._id,
+            _id: source.revisionId,
+            artifactId: source.artifactId,
+            contentHash: source.contentHash,
+          },
+          { session },
+        ));
+      if (
+        !entry ||
+        !row ||
+        row.contentHash !== source.contentHash ||
+        row.artifactId !== source.artifactId ||
+        row.kind !== entry.artifact.kind ||
+        row.subjectId !== entry.subject.id
+      )
+        throw bookletConflict(
+          "Match the manifest dependency identity to its owned revision: it differs.",
+        );
+      if (selected.has(row._id)) continue;
+      selected.set(row._id, row);
+      // Same-artifact predecessor sources are historical lineage, not current dependencies.
+      pending.push(
+        ...row.sources
+          .filter((dependency) => dependency.artifactId !== row.artifactId)
+          .map((dependency) => ({
+            ...dependency,
+            citedBy: row.artifactId,
+          })),
+      );
+    }
+    const layout = [...selected.values()].find(
+      (row) => row.content.kind === "book-layout",
+    );
+    const manifest = draft.content;
+    if (
+      manifest.kind !== "book-manifest" ||
+      layout?.content.kind !== "book-layout" ||
+      layout.content.canvas.width !== config.canvas.width ||
+      layout.content.canvas.height !== config.canvas.height ||
+      layout.content.direction !== p.brief.language.direction ||
+      fingerprint(layout.content.pages.map((page) => page.id)) !==
+        fingerprint(manifest.pages.map((page) => page.pageId)) ||
+      layout.content.pages.filter((page) => page.role === "story").length !==
+        config.storyPages ||
+      layout.content.pages.filter((page) => page.role === "cover").length !==
+        Number(config.includeCover) ||
+      layout.content.pages.some(
+        (page) =>
+          page.panels.length > config.maxPanelsPerPage ||
+          !p.subjects.some(
+            (subject) =>
+              subject.id === page.id &&
+              subject.kind === "page" &&
+              subject.pageRole === page.role,
+          ),
+      )
+    )
+      throw bookletConflict(
+        "Match the manifest to the purchased structure: its order, layout, roles, canvas or panel capacity differs.",
+      );
+    for (const page of manifest.pages) {
+      const image = [...selected.values()].find(
+        (row) =>
+          row.subjectId === page.pageId && row.content.kind === "page-image",
+      );
+      if (image?.content.kind !== "page-image")
+        throw bookletConflict(
+          "Select an original revision for every manifest page: one has none.",
+        );
+      const original = image.content.asset;
+      if (
+        original.assetId !== page.assetId ||
+        !draft.assets.some(
+          (asset) =>
+            asset.assetId === page.assetId && asset.sha256 === original.sha256,
+        )
+      )
+        throw bookletConflict(
+          "Match the manifest page to its selected original revision: it differs.",
+        );
+    }
+    if (
+      await work.findOne(
+        {
+          ownerId: actor.uid,
+          productionId: p._id,
+          category: { $in: ["paidLlm", "paidImage"] },
+          status: { $in: ["dispatching", "unknown"] },
+        },
+        { session, projection: { _id: 1 } },
+      )
+    )
+      throw bookletConflict(
+        "Reconcile unresolved paid work before completion.",
+      );
+    return [...unaccepted];
+  }
+  /** Completion's original bytes: unchanged, with the purchased canvas and format. */
+  async function verifyOriginals(
+    productionId: string,
+    draft: RevisionV2,
+    config: ProductionV2["creativeConfigSnapshot"],
+  ) {
+    if (draft.content.kind !== "book-manifest")
+      throw bookletConflict("Correct the manifest: it is invalid.");
+    // Verify unchanged original bytes outside the short metadata transaction.
+    for (const page of draft.content.pages) {
+      const original = (
+        await bookletMedia(db, actor, { documentVersion: 2 }).read(
+          productionId,
+          page.assetId,
+        )
+      ).asset;
+      if (
+        original.originalAssetId ||
+        !draft.assets.some(
+          (asset) =>
+            asset.assetId === page.assetId && asset.sha256 === original.sha256,
+        ) ||
+        original.width !== config.canvas.width ||
+        original.height !== config.canvas.height ||
+        original.mime !== config.canvas.mime
+      )
+        throw bookletConflict(
+          "Use exact original bytes with the purchased canvas and format: the manifest's differ.",
+        );
+    }
+  }
+  /** The selected manifest of an unfinished book, with every purchased page. */
+  function completable(p: ProductionV2, draft: RevisionV2 | null) {
+    const artifact = p.subjects
+      .flatMap((subject) => subject.artifacts)
+      .find((artifact) => artifact.id === draft?.artifactId);
+    if (
+      !draft ||
+      p.lifecycleState !== "in-progress" ||
+      draft.content.kind !== "book-manifest" ||
+      artifact?.acceptedRevisionId !== draft._id
+    )
+      throw bookletConflict(
+        "Select the immutable manifest before completing: completion requires it.",
+      );
+    if (
+      draft.content.pages.length !==
+      p.creativeConfigSnapshot.storyPages +
+        Number(p.creativeConfigSnapshot.includeCover)
+    )
+      throw bookletConflict(
+        "Include every purchased page in the manifest: some are missing.",
+      );
+    return draft;
   }
   return {
     async createProduction(
@@ -2549,54 +2765,14 @@ export function bookletRepositoryV2(
           },
           { session },
         );
-        const artifact = p.subjects
-          .flatMap((subject) => subject.artifacts)
-          .find((artifact) => artifact.id === draft?.artifactId);
-        if (
-          p.lifecycleState !== "in-progress" ||
-          draft?.content.kind !== "book-manifest" ||
-          artifact?.acceptedRevisionId !== draft._id
-        )
-          throw bookletConflict(
-            "Select the immutable manifest before completing: completion requires it.",
-          );
-        if (
-          draft.content.pages.length !==
-          p.creativeConfigSnapshot.storyPages +
-            Number(p.creativeConfigSnapshot.includeCover)
-        )
-          throw bookletConflict(
-            "Include every purchased page in the manifest: some are missing.",
-          );
-        return { draft, config: p.creativeConfigSnapshot };
+        return {
+          draft: completable(p, draft),
+          config: p.creativeConfigSnapshot,
+        };
       });
       if ("replay" in snapshot) return snapshot.replay!;
       const { draft, config } = snapshot;
-      if (draft.content.kind !== "book-manifest")
-        throw bookletConflict("Correct the manifest: it is invalid.");
-      // Verify unchanged original bytes outside the short metadata transaction.
-      for (const page of draft.content.pages) {
-        const original = (
-          await bookletMedia(db, actor, { documentVersion: 2 }).read(
-            productionId,
-            page.assetId,
-          )
-        ).asset;
-        if (
-          original.originalAssetId ||
-          !draft.assets.some(
-            (asset) =>
-              asset.assetId === page.assetId &&
-              asset.sha256 === original.sha256,
-          ) ||
-          original.width !== config.canvas.width ||
-          original.height !== config.canvas.height ||
-          original.mime !== config.canvas.mime
-        )
-          throw bookletConflict(
-            "Use exact original bytes with the purchased canvas and format: the manifest's differ.",
-          );
-      }
+      await verifyOriginals(productionId, draft, config);
       return mutate(
         productionId,
         value,
@@ -2604,144 +2780,144 @@ export function bookletRepositoryV2(
         value,
         async (p, session) => {
           await activeManager(p, value.runId, value.holderId, session);
-          const entries = new Map(
-            p.subjects.flatMap((subject) =>
-              subject.artifacts.map(
-                (artifact) => [artifact.id, { subject, artifact }] as const,
-              ),
-            ),
-          );
-          if (
-            entries.get(draft.artifactId)?.artifact.acceptedRevisionId !==
-            draft._id
-          )
-            throw bookletConflict(
-              "Read the context again and retry: the selected manifest changed before completion.",
-            );
-          const selected = new Map<string, RevisionV2>();
-          // Each dependency with the artifact that cites it, so a refusal names both.
-          const pending = draft.sources
-            .filter((source) => source.artifactId !== draft.artifactId)
-            .map((source) => ({ ...source, citedBy: draft.artifactId }));
-          while (pending.length) {
-            const source = pending.pop()!;
-            const entry = entries.get(source.artifactId);
-            if (entry?.artifact.acceptedRevisionId !== source.revisionId)
-              throw bookletConflict(
-                !entry
-                  ? `Revise ${source.citedBy} first: it cites ${source.artifactId}, which this book does not have.`
-                  : entry.artifact.currentRevisionId === source.revisionId
-                    ? `Review and accept ${source.artifactId} first: ${source.citedBy} was made from it and it is not accepted yet. Then complete again.`
-                    : reviseFirst(source.citedBy, [source.artifactId]),
-              );
-            const row =
-              selected.get(source.revisionId) ??
-              (await revisions.findOne(
-                {
-                  ownerId: actor.uid,
-                  productionId: p._id,
-                  _id: source.revisionId,
-                  artifactId: source.artifactId,
-                  contentHash: source.contentHash,
-                },
-                { session },
-              ));
-            if (
-              !row ||
-              row.contentHash !== source.contentHash ||
-              row.artifactId !== source.artifactId ||
-              row.kind !== entry.artifact.kind ||
-              row.subjectId !== entry.subject.id
-            )
-              throw bookletConflict(
-                "Match the manifest dependency identity to its owned revision: it differs.",
-              );
-            if (selected.has(row._id)) continue;
-            selected.set(row._id, row);
-            // Same-artifact predecessor sources are historical lineage, not current dependencies.
-            pending.push(
-              ...row.sources
-                .filter(
-                  (dependency) => dependency.artifactId !== row.artifactId,
-                )
-                .map((dependency) => ({
-                  ...dependency,
-                  citedBy: row.artifactId,
-                })),
-            );
-          }
-          const layout = [...selected.values()].find(
-            (row) => row.content.kind === "book-layout",
-          );
-          const manifest = draft.content;
-          if (
-            manifest.kind !== "book-manifest" ||
-            layout?.content.kind !== "book-layout" ||
-            layout.content.canvas.width !== config.canvas.width ||
-            layout.content.canvas.height !== config.canvas.height ||
-            layout.content.direction !== p.brief.language.direction ||
-            fingerprint(layout.content.pages.map((page) => page.id)) !==
-              fingerprint(manifest.pages.map((page) => page.pageId)) ||
-            layout.content.pages.filter((page) => page.role === "story")
-              .length !== config.storyPages ||
-            layout.content.pages.filter((page) => page.role === "cover")
-              .length !== Number(config.includeCover) ||
-            layout.content.pages.some(
-              (page) =>
-                page.panels.length > config.maxPanelsPerPage ||
-                !p.subjects.some(
-                  (subject) =>
-                    subject.id === page.id &&
-                    subject.kind === "page" &&
-                    subject.pageRole === page.role,
-                ),
-            )
-          )
-            throw bookletConflict(
-              "Match the manifest to the purchased structure: its order, layout, roles, canvas or panel capacity differs.",
-            );
-          for (const page of manifest.pages) {
-            const image = [...selected.values()].find(
-              (row) =>
-                row.subjectId === page.pageId &&
-                row.content.kind === "page-image",
-            );
-            if (image?.content.kind !== "page-image")
-              throw bookletConflict(
-                "Select an original revision for every manifest page: one has none.",
-              );
-            const original = image.content.asset;
-            if (
-              original.assetId !== page.assetId ||
-              !draft.assets.some(
-                (asset) =>
-                  asset.assetId === page.assetId &&
-                  asset.sha256 === original.sha256,
-              )
-            )
-              throw bookletConflict(
-                "Match the manifest page to its selected original revision: it differs.",
-              );
-          }
-          if (
-            await work.findOne(
-              {
-                ownerId: actor.uid,
-                productionId: p._id,
-                category: { $in: ["paidLlm", "paidImage"] },
-                status: { $in: ["dispatching", "unknown"] },
-              },
-              { session, projection: { _id: 1 } },
-            )
-          )
-            throw bookletConflict(
-              "Reconcile unresolved paid work before completion.",
-            );
+          await completionWalk(p, draft, config, session);
           p.lifecycleState = "completed";
           p.currentManifestRevisionId = draft._id;
+          delete p.completedAsIs;
           return { revisionId: draft._id };
         },
       );
+    },
+    /**
+     * Finishing as is (owner decision 2026-12-22): the creator ends a book that reached
+     * its limit with its accepted manifest, when only work the reader never shows is
+     * unreviewed. No Run, Manager, acceptance, usage or charge is involved; the caller
+     * checks that no Run is live. `check` only answers whether it would succeed.
+     * Returns the unreviewed artifacts it took.
+     */
+    async finishAsIs(
+      productionId: string,
+      input: { key: string; check?: boolean; expectedVersion?: number },
+    ): Promise<{ revisionId: string; unreviewed: string[] }> {
+      const value = z
+        .strictObject({
+          key: id,
+          check: z.boolean().optional(),
+          expectedVersion: z.number().int().positive().safe().optional(),
+        })
+        .parse(input);
+      const identity = fingerprint([
+        actor.uid,
+        "production-v2",
+        productionId,
+        value.key,
+      ]);
+      const inputHash = fingerprint({ method: "finishAsIs", input: {} });
+      const snapshot = await context.transaction(async (session) => {
+        const p = await owned(productionId, session);
+        const prior = value.check
+          ? null
+          : await receipts.findOne({ _id: identity }, { session });
+        if (prior) {
+          if (prior.inputHash !== inputHash)
+            throw bookletConflict(
+              "Use a new key for changed content: this key was used with a different payload.",
+            );
+          return {
+            replay: {
+              revisionId: prior.result.revisionId ?? "",
+              unreviewed: prior.result.unreviewed ?? [],
+            },
+          };
+        }
+        const manifest = p.subjects
+          .flatMap((subject) => subject.artifacts)
+          .find((artifact) => artifact.kind === "book-manifest");
+        // A finished book reopened by a change keeps its manifest until the change
+        // shows its work again: finishing on it would drop the paid change.
+        if (
+          !manifest?.acceptedRevisionId ||
+          manifest.acceptedRevisionId === p.currentManifestRevisionId
+        )
+          throw bookletConflict(
+            "Accept a newer manifest first: finishing as is ends the book on its accepted pages.",
+          );
+        const draft = await revisions.findOne(
+          {
+            ownerId: actor.uid,
+            productionId: p._id,
+            _id: manifest.acceptedRevisionId,
+          },
+          { session },
+        );
+        const checked = completable(p, draft);
+        if (value.check)
+          return {
+            replay: {
+              revisionId: checked._id,
+              unreviewed: await completionWalk(
+                p,
+                checked,
+                p.creativeConfigSnapshot,
+                session,
+                true,
+              ),
+            },
+          };
+        return { draft: checked, config: p.creativeConfigSnapshot };
+      });
+      if ("replay" in snapshot) return snapshot.replay!;
+      const { draft, config } = snapshot;
+      await verifyOriginals(productionId, draft, config);
+      return context.transaction(async (session) => {
+        const p = await owned(productionId, session);
+        // A concurrent finish with the same key (a double press) replays.
+        const done = await receipts.findOne({ _id: identity }, { session });
+        if (done?.inputHash === inputHash)
+          return {
+            revisionId: done.result.revisionId ?? "",
+            unreviewed: done.result.unreviewed ?? [],
+          };
+        // The version the caller checked that no Run was live at: a Continue since then
+        // moved it.
+        mutable(p, value.expectedVersion ?? p.version);
+        // A Manager still holding the book is work in progress.
+        if (p.mutationLease && p.mutationLease.expiresAt > now())
+          throw bookletConflict(
+            "Wait until the work in progress on this book finishes.",
+          );
+        const unreviewed = await completionWalk(
+          p,
+          draft,
+          config,
+          session,
+          true,
+        );
+        p.lifecycleState = "completed";
+        p.currentManifestRevisionId = draft._id;
+        p.completedAsIs = { at: now(), unreviewed };
+        await save(p, p.version, session);
+        const result = {
+          id: p._id,
+          version: p.version,
+          revisionId: draft._id,
+          unreviewed,
+        };
+        await receipts.insertOne(
+          {
+            _id: identity,
+            ownerId: actor.uid,
+            productionId: p._id,
+            scope: "production-v2:" + p._id,
+            key: value.key,
+            inputHash,
+            result,
+            createdAt: now(),
+          },
+          { session },
+        );
+        return { revisionId: draft._id, unreviewed };
+      });
     },
     getRevision(productionId: string, revisionId: string) {
       return context.transaction(async (session) => {
