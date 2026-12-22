@@ -1,9 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Actions and stored records are untyped JSON here, as the exchange reads them. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { askedForInput } from "../../src/lib/server/booklets/documents-v2";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
+import { recordAnswers } from "../../src/lib/server/booklets/exchange-v2";
 import {
   FillRefusal,
+  creatorFacts,
   defaultImageModel,
   fillAction,
   withAppIndexes,
@@ -2141,6 +2144,13 @@ test("a specialist reads the creator's typed answers to earlier questions too, o
           choices: [],
           text: "Six",
         },
+        {
+          requestId: "q-5",
+          prompt: "What should I prioritize?",
+          choices: ["two"],
+          labels: ["Keep the two-character limit and focus on two friends"],
+          text: "",
+        },
       ],
       humanInteraction: {
         requestId: "q-4",
@@ -2161,6 +2171,10 @@ test("a specialist reads the creator's typed answers to earlier questions too, o
   );
   assert.deepEqual(filled.constraints.creatorAnswers, [
     { question: "Which crew do you mean?", answer: "The crew of the ship." },
+    {
+      question: "What should I prioritize?",
+      answer: "Keep the two-character limit and focus on two friends",
+    },
     { question: "How old is she?", answer: "Six" },
   ]);
   // The reviewer judges against them too (staging 2026-12-21, run d6c185b9: a review
@@ -2328,4 +2342,100 @@ test("a correction with its registration inside the item, naming an artifact, is
   assert.equal(filled.registration.retryOf, "earlier-call");
   assert.equal(filled.registration.fence, undefined);
   assert.ok(filled.registration.targets.includes("page-1-spec"));
+});
+
+test("only a result that made nothing is marked as asking for input (#251)", () => {
+  const item = (
+    status: string,
+    proposals: unknown[],
+    limitations: string[],
+  ) => ({
+    itemId: status,
+    status,
+    proposals,
+    limitations,
+  });
+  assert.deepEqual(
+    askedForInput({ items: [item("needs_input", [], ["Seven friends."])] }),
+    { proposals: 0, limitations: ["Seven friends."] },
+  );
+  // Something was made: it stays a plain partial result.
+  assert.equal(
+    askedForInput({
+      items: [item("succeeded", [{}], []), item("needs_input", [], ["Age."])],
+    }),
+    null,
+  );
+  assert.equal(askedForInput(undefined), null);
+  // Long or many reasons cannot push other work out of the bounded facts.
+  const long = askedForInput({
+    items: [item("needs_input", [], Array(9).fill("x".repeat(5000)))],
+  })!;
+  assert.equal(long.limitations.length, 3);
+  assert.ok(Buffer.byteLength(JSON.stringify(long)) < 700);
+});
+
+// Staging 2026-12-22 (#251): a button answer reached the cast specialist as its option ID,
+// "two", so it asked again which characters may be left out, and the book paused.
+test("a chosen option reaches the specialists as the words the creator chose", () => {
+  const part = {
+    type: "question",
+    id: "cast-choice",
+    kind: "single",
+    prompt: "What would you like me to prioritize?",
+    options: [
+      { id: "two", label: "Keep two friends" },
+      { id: "seven", label: "Keep all seven friends" },
+    ],
+  };
+  const facts = (interaction: object, answered: unknown[] = []) =>
+    creatorFacts({
+      brief: { idea: "Seven friends" },
+      checkpoint: { humanInteraction: interaction, answered },
+    }).creatorAnswers;
+  const response = { kind: "answer", choices: ["two"], text: "Mina and Sam" };
+  const asked = { requestId: "q-1", part, response };
+  const said = [
+    { question: part.prompt, answer: "Keep two friends; Mina and Sam" },
+  ];
+  assert.deepEqual(facts(asked), said);
+  // Several questions in one turn.
+  assert.deepEqual(
+    facts({
+      requestId: "q-1",
+      part,
+      questions: [part, { type: "question", prompt: "How old?" }],
+      response: {
+        kind: "answers",
+        items: [
+          { reply: response },
+          { reply: { kind: "answer", choices: [], text: "Six" } },
+        ],
+      },
+    }),
+    [...said, { question: "How old?", answer: "Six" }],
+  );
+  // An ID the question does not offer is passed on as it is.
+  assert.deepEqual(
+    facts({ ...asked, response: { choices: ["other"], text: "" } }),
+    [{ question: part.prompt, answer: "other" }],
+  );
+  // The answer outlives its question: the next question replaces humanInteraction.
+  const kept = recordAnswers([], asked, response);
+  assert.deepEqual(kept[0].choices, ["two"]);
+  assert.deepEqual(kept[0].labels, ["Keep two friends"]);
+  assert.deepEqual(
+    facts(
+      { requestId: "q-2", part: { type: "approval", subject: "Story" } },
+      kept,
+    ),
+    said,
+  );
+  // An entry recorded before labels were kept still gives only its typed words.
+  assert.equal(
+    facts({ requestId: "q-2" }, [
+      { requestId: "q-0", prompt: "Old?", choices: ["two"], text: "" },
+    ]),
+    undefined,
+  );
 });

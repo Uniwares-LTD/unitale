@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
   contextLimits,
   excerptOf,
+  managerContext,
   recordAnswers,
 } from "../../src/lib/server/booklets/exchange-v2";
 import { managerView } from "../../src/lib/server/booklets/manager-view-v2";
@@ -315,4 +316,291 @@ test("the app's reviseNext, built over the whole book, wins over the bounded ind
   context.index[0].artifacts[0].madeFromOlder = ["book-outline"];
   context.reviseNext = "Revise left-out-artifact first (intent revise): …";
   assert.equal(managerView(context).reviseNext, context.reviseNext);
+});
+
+// #251, staging Book B (Dify run 66058540): over the cap, every excerpt was cut to 256
+// bytes, the character descriptions (453 B) and image-specs (2,909-3,117 B) of the
+// references about to be drawn too, and the Manager paused. A context in that shape.
+const bookB = (): any => {
+  const text = (kind: string, bytes: number) => {
+    const base = { kind, text: "" };
+    const room = bytes - Buffer.byteLength(JSON.stringify(base));
+    return { ...base, text: "x".repeat(room) };
+  };
+  const entry = (content: any) => {
+    const json = JSON.stringify(content);
+    return {
+      kind: content.kind,
+      revisionId: "rev",
+      bytes: Buffer.byteLength(json),
+      excerpt: excerptOf(json, contextLimits.excerpt),
+    };
+  };
+  const index: any[] = [];
+  const contents: any = {};
+  const add = (
+    subject: any,
+    artifacts: [string, string, number, boolean][],
+  ) => {
+    index.push({
+      ...subject,
+      pageRole: subject.pageRole ?? null,
+      artifacts: artifacts.map(([id, kind, bytes, saved]) => {
+        if (saved) contents[id] = entry(text(kind, bytes));
+        return saved
+          ? {
+              id,
+              kind,
+              currentRevisionId: "r-" + id,
+              acceptedRevisionId: "r-" + id,
+            }
+          : { id, kind };
+      }),
+    });
+  };
+  add({ id: "book", kind: "book", label: "Book" }, [
+    ["book-concept", "concept", 1800, true],
+    ["book-outline", "outline", 2600, true],
+    ["book-roster", "roster", 900, true],
+    ["book-manuscript", "manuscript", 6000, true],
+    ["book-style", "style", 1200, true],
+    ["book-layout", "book-layout", 2400, true],
+    ["book-manifest", "book-manifest", 0, false],
+  ]);
+  for (const [n, spec] of [
+    ["a", 2909],
+    ["b", 3010],
+    ["c", 3117],
+  ] as const)
+    add({ id: "char-" + n, kind: "character", label: n }, [
+      ["char-" + n + "-description", "description", 453, true],
+      ["char-" + n + "-image-spec", "image-spec", spec, true],
+      ["char-" + n + "-reference", "reference", 0, false],
+    ]);
+  for (let page = 1; page <= 10; page++)
+    add(
+      {
+        id: "page-" + page,
+        kind: "page",
+        label: "Page " + page,
+        pageRole: "story",
+      },
+      [
+        ["page-" + page + "-spec", "page-spec", 1500, true],
+        ["page-" + page + "-image", "page-image", 0, false],
+      ],
+    );
+  return {
+    productionId: "book-b",
+    version: 40,
+    state: "in-progress",
+    checkpointVersion: 20,
+    checkpoint: { lastAction: "record_acceptance", pending: null, journal: [] },
+    index,
+    contents,
+    contentsOmitted: [],
+    work: Array.from({ length: 12 }, (_, i) => ({
+      callId: "call-" + i,
+      service: "writer",
+      status: "succeeded",
+      note: "y".repeat(300),
+    })),
+    latest: null,
+  };
+};
+
+test("over the cap, the pictures about to be drawn keep their excerpts and the cut ones are named (#251)", () => {
+  const input = bookB();
+  assert.ok(
+    size(managerView(input)) > contextLimits.total,
+    "Book B is over the cap",
+  );
+  const text = managerContext(input);
+  const context = JSON.parse(text);
+  assert.ok(Buffer.byteLength(text) <= contextLimits.total);
+  assert.deepEqual(context.contextTrimmed, ["excerpts-cut"]);
+  for (const n of ["a", "b", "c"])
+    for (const id of [
+      "char-" + n + "-description",
+      "char-" + n + "-image-spec",
+    ]) {
+      const kept = context.contents[id];
+      assert.equal(
+        kept.excerpt,
+        input.contents[id].excerpt,
+        id + " keeps its excerpt",
+      );
+      assert.equal(
+        Buffer.byteLength(kept.excerpt),
+        Math.min(kept.bytes, contextLimits.excerpt),
+        id,
+      );
+    }
+  // What was cut is named, settled work first, and nothing kept is listed.
+  assert.ok(context.excerptsCut.length > 0);
+  assert.equal(context.excerptsCut[0], "book-concept");
+  for (const id of Object.keys(context.contents))
+    assert.equal(
+      context.excerptsCut.includes(id),
+      context.contents[id].excerpt !== input.contents[id].excerpt,
+      id,
+    );
+  // Settled work first, oldest first; then the needed, later subjects first.
+  const order = [
+    ...input.index[0].artifacts.map((a: any) => a.id),
+    ...[...input.index.slice(1)]
+      .reverse()
+      .flatMap((subject: any) =>
+        [...subject.artifacts].reverse().map((a: any) => a.id),
+      ),
+  ];
+  const at = context.excerptsCut.map((id: string) => order.indexOf(id));
+  assert.deepEqual(
+    at,
+    [...at].sort((x, y) => x - y),
+    "cut in order",
+  );
+  assert.ok(context.excerptsCut.includes("page-10-spec"));
+  // The hint is one fixed sentence; the IDs are listed once.
+  assert.doesNotMatch(context.contextHint, /book-concept|page-/);
+});
+
+test("a subject named in undrawn keeps its excerpts though its picture is accepted (#251)", () => {
+  const input = bookB();
+  for (const subject of input.index.filter((s: any) => s.kind === "character"))
+    for (const artifact of subject.artifacts)
+      if (artifact.kind === "reference")
+        Object.assign(artifact, {
+          currentRevisionId: "r-" + artifact.id,
+          acceptedRevisionId: "r-" + artifact.id,
+        });
+  input.checkpoint.undrawn = ["char-a-reference"];
+  // Pages settled too, so only the undrawn character is needed.
+  for (const subject of input.index.filter((s: any) => s.kind === "page"))
+    subject.artifacts[1] = {
+      ...subject.artifacts[1],
+      currentRevisionId: "r",
+      acceptedRevisionId: "r",
+    };
+  input.work.push(...input.work);
+  const context = JSON.parse(managerContext(input));
+  for (const id of ["char-a-description", "char-a-image-spec"])
+    assert.equal(context.contents[id].excerpt, input.contents[id].excerpt, id);
+  assert.ok(context.excerptsCut.includes("char-b-image-spec"));
+});
+
+test("a context that cutting every excerpt fits is never dropped, however many are cut (#251)", () => {
+  // 40 settled 300-byte excerpts: each cut saves about 44 bytes, close to what listing it costs.
+  const build = (bytes: number, pad: number): any => {
+    const index: any[] = [];
+    const contents: any = {};
+    for (let n = 0; n < 40; n++) {
+      const id = "place-" + n + "-description";
+      index.push({
+        id: "place-" + n,
+        kind: "location",
+        label: "Place " + n,
+        pageRole: null,
+        artifacts: [
+          {
+            id,
+            kind: "description",
+            currentRevisionId: "r",
+            acceptedRevisionId: "r",
+          },
+        ],
+      });
+      const json = JSON.stringify({
+        kind: "description",
+        text: "z".repeat(bytes),
+      });
+      contents[id] = {
+        kind: "description",
+        revisionId: "r",
+        bytes: Buffer.byteLength(json),
+        excerpt: excerptOf(json, contextLimits.excerpt),
+      };
+    }
+    return {
+      productionId: "many",
+      version: 1,
+      state: "in-progress",
+      checkpointVersion: 1,
+      checkpoint: { journal: [] },
+      index,
+      contents,
+      contentsOmitted: [],
+      work: [{ callId: "pad", note: "p".repeat(pad) }],
+      latest: null,
+    };
+  };
+  // The padding that leaves every excerpt cut 40 bytes under the cap.
+  const base = size(managerView(build(225, 0)));
+  const input = build(270, contextLimits.total - base - 40);
+  assert.ok(size(managerView(input)) > contextLimits.total);
+  const text = managerContext(input);
+  const context = JSON.parse(text);
+  assert.ok(Buffer.byteLength(text) <= contextLimits.total);
+  assert.deepEqual(context.contextTrimmed, ["excerpts-cut"]);
+  for (const entry of Object.values(context.contents) as any[])
+    assert.ok(typeof entry.excerpt === "string" && entry.excerpt.length > 0);
+});
+
+test("the first excerpt in order is cut though it saves less than the hint costs (#251)", () => {
+  const input = bookB();
+  // The oldest settled excerpt: 450 bytes, so its cut saves less than the hint's text.
+  const json = JSON.stringify({ kind: "concept", text: "c".repeat(420) });
+  input.contents["book-concept"] = {
+    kind: "concept",
+    revisionId: "rev",
+    bytes: Buffer.byteLength(json),
+    excerpt: excerptOf(json, contextLimits.excerpt),
+  };
+  const context = JSON.parse(managerContext(input));
+  assert.deepEqual(context.contextTrimmed, ["excerpts-cut"]);
+  assert.equal(context.excerptsCut[0], "book-concept");
+});
+
+test("a context under the cap carries no cut list or hint (#251)", () => {
+  const input = bookB();
+  input.work = [];
+  input.contents = Object.fromEntries(
+    Object.entries(input.contents).filter(([id]) => id.startsWith("char-")),
+  );
+  const context = JSON.parse(managerContext(input));
+  assert.equal(context.contextTrimmed, undefined);
+  assert.equal(context.excerptsCut, undefined);
+  assert.equal(context.contextHint, undefined);
+});
+
+test("what is saved but not accepted is listed by artifact, with why (#251)", () => {
+  // Staging Book A: moon-description was saved, never accepted, and the Manager read the
+  // null acceptanceReview as the manifest's and paused instead of reviewing it.
+  const context = long();
+  for (const subject of context.index)
+    for (const artifact of subject.artifacts)
+      artifact.acceptedRevisionId = artifact.currentRevisionId ?? null;
+  assert.equal(managerView(context).unaccepted, undefined);
+  const saved = context.index
+    .flatMap((subject: any) => subject.artifacts)
+    .filter((artifact: any) => typeof artifact.currentRevisionId === "string");
+  saved[0].acceptedRevisionId = null;
+  saved[1].acceptedRevisionId = "an-older-revision";
+  assert.deepEqual(managerView(context).unaccepted, [
+    { artifactId: saved[0].id, kind: saved[0].kind, reason: "never-accepted" },
+    { artifactId: saved[1].id, kind: saved[1].kind, reason: "newer-revision" },
+  ]);
+  assert.equal(managerView(context).unacceptedOmitted, 0);
+  // The app's list, built over the whole book, wins over the bounded index's.
+  context.unaccepted = [
+    {
+      artifactId: "moon-description",
+      kind: "description",
+      reason: "never-accepted",
+    },
+  ];
+  context.unacceptedOmitted = 2;
+  const view = managerView(context);
+  assert.deepEqual(view.unaccepted, context.unaccepted);
+  assert.equal(view.unacceptedOmitted, 2);
 });

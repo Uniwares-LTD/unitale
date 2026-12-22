@@ -115,8 +115,8 @@ decision after the answer that was not refused, and `change` (`{category, subjec
 creator typed a change at that question and the app started it, and `turnHash`, the
 fingerprint of the asked turn's filled parts, and `shownHash`, the fingerprint of the sorted
 revision IDs those parts show. A new question overwrites it.
-`checkpoint.answered` keeps the last 6 answers (`{requestId, prompt, choices, text, id?,
-turnHash?, shownHash?}`: the question's own ID, and the turn and shown-work hashes for a plain
+`checkpoint.answered` keeps the last 6 answers (`{requestId, prompt, choices, labels?, text,
+id?, turnHash?, shownHash?}`: the chosen options' words, the question's own ID, and the turn and shown-work hashes for a plain
 answer only), recorded
 where each answer is recorded; both live in the opaque checkpoint JSON, so no schema changes.
 
