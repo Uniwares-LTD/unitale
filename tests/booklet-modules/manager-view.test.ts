@@ -557,3 +557,35 @@ test("a context under the cap carries no cut list or hint (#251)", () => {
   assert.equal(context.excerptsCut, undefined);
   assert.equal(context.contextHint, undefined);
 });
+
+test("what is saved but not accepted is listed by artifact, with why (#251)", () => {
+  // Staging Book A: moon-description was saved, never accepted, and the Manager read the
+  // null acceptanceReview as the manifest's and paused instead of reviewing it.
+  const context = long();
+  for (const subject of context.index)
+    for (const artifact of subject.artifacts)
+      artifact.acceptedRevisionId = artifact.currentRevisionId ?? null;
+  assert.equal(managerView(context).unaccepted, undefined);
+  const saved = context.index
+    .flatMap((subject: any) => subject.artifacts)
+    .filter((artifact: any) => typeof artifact.currentRevisionId === "string");
+  saved[0].acceptedRevisionId = null;
+  saved[1].acceptedRevisionId = "an-older-revision";
+  assert.deepEqual(managerView(context).unaccepted, [
+    { artifactId: saved[0].id, kind: saved[0].kind, reason: "never-accepted" },
+    { artifactId: saved[1].id, kind: saved[1].kind, reason: "newer-revision" },
+  ]);
+  assert.equal(managerView(context).unacceptedOmitted, 0);
+  // The app's list, built over the whole book, wins over the bounded index's.
+  context.unaccepted = [
+    {
+      artifactId: "moon-description",
+      kind: "description",
+      reason: "never-accepted",
+    },
+  ];
+  context.unacceptedOmitted = 2;
+  const view = managerView(context);
+  assert.deepEqual(view.unaccepted, context.unaccepted);
+  assert.equal(view.unacceptedOmitted, 2);
+});

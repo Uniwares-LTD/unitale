@@ -202,6 +202,25 @@ async function reusedRevision(
   );
 }
 
+/** #251: the first picture locks the story stage, and a locked stage takes no
+ * new work, so story work saved but not accepted would stay unaccepted for good
+ * and the book could never complete. Refuse that lock until it is accepted.
+ * Named by artifact only: the Manager never sees revision IDs (#276 style). */
+export function requireStoryAcceptedBeforeLock(
+  story: readonly Pick<
+    ProductionV2["subjects"][number]["artifacts"][number],
+    "id" | "currentRevisionId" | "acceptedRevisionId"
+  >[],
+) {
+  const pending = story.filter(
+    (a) => a.currentRevisionId && a.acceptedRevisionId !== a.currentRevisionId,
+  );
+  if (pending.length)
+    throw bookletConflict(
+      `Review and accept ${pending.map((a) => a.id).join(", ")} first: the story stage locks when the first picture starts.`,
+    );
+}
+
 export async function guardBookletAppend(
   db: Db,
   p: ProductionDocument,

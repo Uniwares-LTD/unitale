@@ -204,6 +204,29 @@ test("booklet exchange", async (t) => {
       .collection("bookletProductions")
       .findOne({ _id: "production" as never }) as Promise<any>;
   const fenceNow = async () => (await production()).fenceCounter as number;
+  // The first picture locks the story, which needs its saved story work accepted
+  // (#251): recorded here directly before each picture test (fixture state only).
+  const acceptStory = async () => {
+    const p = await production();
+    for (const s of p.subjects)
+      for (const a of s.artifacts)
+        if (
+          [
+            "concept",
+            "outline",
+            "manuscript",
+            "roster",
+            "description",
+          ].includes(a.kind)
+        )
+          a.acceptedRevisionId = a.currentRevisionId;
+    await db
+      .collection("bookletProductions")
+      .updateOne(
+        { _id: "production" as never },
+        { $set: { subjects: p.subjects } },
+      );
+  };
   // The worker records each child's output; the exchange reads it by call id.
   const observe = async (
     nodeId: string,
@@ -3721,6 +3744,20 @@ test("booklet exchange", async (t) => {
           };
           // #64: the app computes Prepare itself inside the exchange, in every AI mode, and
           // Fake finishes the Generate at dispatch: a Fake picture runs no child.
+          // #251: with the story saved but not accepted, the picture is refused by
+          // name at its Prepare, before anything is spent; accepted, it is drawn.
+          const early = structuredClone(pictureCall);
+          early.decision.actions[0].callId = "picture-prepare-early";
+          early.decision.actions[0].invocationId = "picture-invocation-early";
+          const refused = await exchange(early);
+          assert.match(
+            refused.refusal?.reason ?? "",
+            /Review and accept story first: the story stage locks when the first picture starts\./,
+            brief(refused),
+          );
+          assert.equal((await production()).stageLocks.story, null);
+          await acceptStory();
+          pictureCall.fence = await fenceNow();
           const drawn = await exchange(pictureCall);
           assert.equal(drawn.refusal, null, brief(drawn));
           assert.equal(drawn.next, "decide", brief(drawn));
@@ -3842,6 +3879,7 @@ test("booklet exchange", async (t) => {
     await t.test(
       "a Fake final Generate sent as package 0.4.0's decision parameter is applied once along the chain",
       async () => {
+        await acceptStory();
         await db
           .collection("bookletSettings")
           .updateOne(
@@ -4281,6 +4319,7 @@ test("booklet exchange", async (t) => {
     await t.test(
       "two image checks: one call reviews the picture and its request; a failed request check discards it, at most twice",
       async () => {
+        await acceptStory();
         // Real children with scripted results: a Fake picture would get a Fake review, which always passes.
         await db.collection("bookletProductions").updateOne(
           { _id: "production" as never },
@@ -5275,6 +5314,7 @@ test("booklet exchange", async (t) => {
     await t.test(
       "several pictures in one decision are drawn one after another; a lost one ends the queue, a stop holds it, and the Manager sends the rest again; a drawn picture is never listed undrawn (K11)",
       async () => {
+        await acceptStory();
         const imageGraph = parseYaml(
           readFileSync(
             "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
@@ -6065,6 +6105,7 @@ test("booklet exchange", async (t) => {
     await t.test(
       "a page is prepared beside its speaker's stored reference, cited as a source; an original past 8 MiB is neither sent nor cited (K10)",
       async () => {
+        await acceptStory();
         const previousMode = process.env.DIFY_MODE,
           previousBase = process.env.DIFY_BASE_URL;
         process.env.DIFY_MODE = "live";
@@ -6348,6 +6389,7 @@ test("booklet exchange", async (t) => {
     await t.test(
       "with imageChecks 1, a picture's work, usage and Run records are today's",
       async () => {
+        await acceptStory();
         await db
           .collection("bookletSettings")
           .updateOne(
@@ -7155,6 +7197,7 @@ test("booklet exchange", async (t) => {
     await t.test(
       "a chained review is sized with the outcomes before it, so one over the limit is not dispatched",
       async () => {
+        await acceptStory();
         // A real picture whose first original download fails: its result's exchange ends to store the
         // original, and a second step in the same call saves it and dispatches its review.
         await db
