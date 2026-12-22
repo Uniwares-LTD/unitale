@@ -3586,7 +3586,14 @@ export function managerContext(input: Obj) {
       },
       [...cut, id],
     );
-    if (size(next) >= size(context)) continue;
+    // The first cut also adds the hint and the list: that cost is paid once, so it is not
+    // held against this one excerpt.
+    const { contents: _next, ...frame } = next;
+    void _next;
+    const before = cut.length
+      ? context
+      : { ...frame, excerptsCut: [], contents: context.contents };
+    if (size(next) >= size(before)) continue;
     cut.push(id);
     if (!trimmed.includes("excerpts-cut")) trimmed.push("excerpts-cut");
     context = { ...next, contextTrimmed: trimmed };

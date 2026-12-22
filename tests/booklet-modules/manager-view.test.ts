@@ -546,6 +546,21 @@ test("a context that cutting every excerpt fits is never dropped, however many a
     assert.ok(typeof entry.excerpt === "string" && entry.excerpt.length > 0);
 });
 
+test("the first excerpt in order is cut though it saves less than the hint costs (#251)", () => {
+  const input = bookB();
+  // The oldest settled excerpt: 450 bytes, so its cut saves less than the hint's text.
+  const json = JSON.stringify({ kind: "concept", text: "c".repeat(420) });
+  input.contents["book-concept"] = {
+    kind: "concept",
+    revisionId: "rev",
+    bytes: Buffer.byteLength(json),
+    excerpt: excerptOf(json, contextLimits.excerpt),
+  };
+  const context = JSON.parse(managerContext(input));
+  assert.deepEqual(context.contextTrimmed, ["excerpts-cut"]);
+  assert.equal(context.excerptsCut[0], "book-concept");
+});
+
 test("a context under the cap carries no cut list or hint (#251)", () => {
   const input = bookB();
   input.work = [];
