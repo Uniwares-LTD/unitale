@@ -863,7 +863,8 @@ imported.
   entry's `id`, showing the same work (`shownHash`), while it still offers every option the creator
   chose there (a typed-text-only answer never blocks, and the same question showing changed work is
   asked). A change the app started at the
-  question, an empty answer, an approval or a styles pick is never compared. The repeat after that refusal pauses
+  question, an empty answer, an approval, a styles pick or a gallery pick (issue 257: a turn part that
+  carries only the prompt, for which the app offers its own styles and records the chosen ID) is never compared. The repeat after that refusal pauses
   (`app_refused`) as any repeated refusal does. A Prepare for a picture whose last
   attempt failed as lost is answered by drawing that picture again as a retry, when the
   preparation is the same task; `retryOf` and `callId` in the request are not needed. A

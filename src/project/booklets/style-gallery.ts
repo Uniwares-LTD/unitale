@@ -1,7 +1,8 @@
 // App-owned style gallery (issue 257, local demo; contract open for senior review).
 // Browser-safe pure data: a `gallery` turn part carries only the Manager's prompt,
 // and the app offers these styles plus "let the art director choose". The answer
-// is one id below or `galleryDirector`; the Manager maps it to `description`.
+// is one id below or `galleryDirector`. Nothing sends `description` yet: it is the wording
+// proposed for the Manager's package, which must map each id to a style (issue 257).
 // Sample pictures are ready-made stand-ins in public/images/style-gallery/.
 export const galleryDirector = "director";
 
