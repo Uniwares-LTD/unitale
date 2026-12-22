@@ -485,6 +485,16 @@ class Filler {
         "Send each item in service.items as an object: one of them is not.",
       );
     args.items = args.items.map((item: Obj) => ({ ...item }));
+    // A registration sent inside an item belongs to the action: the app moves it, with the
+    // action's own taking precedence (staging 2026-12-22, run c23fb00c: a page correction
+    // with its registration in the item was refused and, resent, paused the book). With
+    // several items, the first to name a key gives it.
+    for (const item of args.items as Obj[])
+      if (isObj(item.registration)) {
+        for (const [key, value] of Object.entries(item.registration))
+          if (key !== "fence") registration[key] ??= value;
+        delete item.registration;
+      }
     // The call ID is the Manager's own handle; the invocation is derived from it, so a
     // resent request hashes the same.
     if (typeof args.callId === "string")
@@ -537,8 +547,21 @@ class Filler {
       kinds.length === 1
         ? [...this.subjects.values()].filter((s) => s.kind === kinds[0])
         : [];
+    // An item may name an artifact where its subject belongs: the app knows the subject
+    // (run c23fb00c: a compose naming "page-3-page-spec" was refused for want of a target).
+    const subjectOf = new Map<string, string>();
+    for (const subject of this.subjects.values())
+      for (const artifact of subject.artifacts ?? [])
+        subjectOf.set(artifact.id, subject.id);
+    const asSubject = (id: unknown) =>
+      typeof id === "string" && !this.subjects.has(id) && subjectOf.has(id)
+        ? subjectOf.get(id)!
+        : id;
     for (const item of args.items as Obj[]) {
       if (!isObj(item)) continue;
+      if (item.targetId !== undefined) item.targetId = asSubject(item.targetId);
+      if (Array.isArray(item.targetIds))
+        item.targetIds = [...new Set(item.targetIds.map(asSubject))];
       if (
         item.targetId === undefined &&
         item.targetIds === undefined &&
