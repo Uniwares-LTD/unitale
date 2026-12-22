@@ -143,6 +143,8 @@ function creatorAnswers(
         part.type === "question" &&
         typeof part.prompt === "string",
     );
+  const confirmed =
+    Array.isArray(reply.choices) && reply.choices.includes("confirm");
   const replies =
     reply.kind === "answers" && Array.isArray(reply.items)
       ? reply.items.map((item) => (isObj(item) ? item.reply : null))
@@ -150,7 +152,10 @@ function creatorAnswers(
   return questions
     .map((part, i) => ({
       question: part.prompt as string,
-      answer: words(replies[i]),
+      // A confirmed proposal's answer is the words that asked for it, not "confirm" alone.
+      answer: [confirmed ? asked.asked : "", words(replies[i])]
+        .filter((text) => typeof text === "string" && text !== "")
+        .join("; "),
     }))
     .filter((pair) => pair.answer);
 }

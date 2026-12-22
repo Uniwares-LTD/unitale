@@ -1156,10 +1156,15 @@ export function consumeSuccess(
       get(get(request, "turn") || {}, "parts", []) as Obj[]
     ).filter((part) => get(part, "type") === "question");
     const turnHash = turnHashOf(request);
+    const asked =
+      get(interaction, "type") === "change"
+        ? askedWords(before.humanInteraction)
+        : "";
     state.humanInteraction = interaction
       ? {
           requestId: result.requestId,
           part: interaction,
+          ...(asked ? { asked } : {}),
           ...(turnHash ? { turnHash, shownHash: shownHashOf(request) } : {}),
           ...(questions.length > 1 ? { questions } : {}),
         }
@@ -1178,6 +1183,31 @@ export function consumeSuccess(
       ...Object.keys(get(result, "artifacts") || {}),
     ].join(",");
   return remember(state, before, action, "ok", ref);
+}
+
+/** The creator's own words a proposal answers (G21): it replaces the question that holds
+ * them, and `answered` keeps only 200 characters. A reply typed at an earlier proposal adds
+ * to the words that one carried; a declined proposal's words end with it. */
+function askedWords(previous: unknown): string {
+  if (!isObj(previous)) return "";
+  let reply: J = previous.response;
+  if (typeof reply === "string")
+    try {
+      reply = JSON.parse(reply);
+    } catch {
+      return "";
+    }
+  if (!isObj(reply)) return "";
+  const replies: J[] =
+    reply.kind === "answers" && Array.isArray(reply.items)
+      ? reply.items.map((item: J) => get(item || {}, "reply"))
+      : [reply];
+  const declined =
+    Array.isArray(reply.choices) && reply.choices.includes("decline");
+  return [declined ? "" : previous.asked, ...replies.map((r) => r?.text)]
+    .filter((text) => typeof text === "string" && text.trim() !== "")
+    .join("\n")
+    .slice(-4000);
 }
 
 export const repeatedQuestionRefusal =

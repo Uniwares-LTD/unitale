@@ -11,6 +11,7 @@ import {
 } from "../../src/lib/server/booklets/guard-v2";
 import {
   FillRefusal,
+  creatorFacts,
   fillAction,
   freeRevisionRefusal,
   reviseNeedsChange,
@@ -19,6 +20,7 @@ import {
 import {
   changeProblemReasons,
   proposalCategory,
+  proposalScope,
 } from "../../src/lib/server/booklets/change-scope";
 
 // G21 (priced-change-plan.md, checkpoint 1): the Manager proposes a typed change as a
@@ -127,6 +129,49 @@ test("a proposal is the checkpoint's interaction, and a decline is answered unde
     { version: 1, kind: "answer", choices: ["confirm"], text: "" },
   );
   assert.equal(repeatsAnsweredId(confirmed, null, reworded), null);
+});
+
+test("a proposal keeps every word that asked for it, for the Manager and the specialists", () => {
+  const ask = (before: object, requestId: string) =>
+    consumeSuccess(
+      before,
+      "request_human",
+      request(proposal()),
+      { requestId },
+      {},
+    ) as any;
+  const reply = (choices: string[], text: string) =>
+    JSON.stringify({ version: 1, kind: "answer", choices, text });
+  const long = "Set it by the sea. ".repeat(50).trim() + " Keep the red boat.";
+  const first = ask(
+    {
+      humanInteraction: {
+        requestId: "q",
+        part: question,
+        response: reply([], long),
+      },
+    },
+    "r1",
+  );
+  assert.equal(first.humanInteraction.asked, long);
+  // Typing again at the proposal adds to it.
+  first.humanInteraction.response = reply([], "And make it night.");
+  const second = ask(first, "r2");
+  assert.equal(second.humanInteraction.asked, `${long}\nAnd make it night.`);
+  // The revising specialist gets the words, not "confirm" alone.
+  second.humanInteraction.response = reply(["confirm"], "");
+  assert.deepEqual(
+    (creatorFacts({ brief: {}, checkpoint: second }) as any).creatorAnswers,
+    [
+      {
+        question: "Set the story by the sea.",
+        answer: `${long}\nAnd make it night.; confirm`,
+      },
+    ],
+  );
+  // A declined proposal's words do not follow the next one, nor a plain question.
+  second.humanInteraction.response = reply(["decline"], "");
+  assert.equal(ask(second, "r3").humanInteraction.asked, undefined);
 });
 
 const production = {
@@ -273,6 +318,15 @@ test("the app derives the category and subjects from the targets, never the Mana
   // Every refusal starts with what to do, within 100 characters.
   for (const reason of Object.values(changeProblemReasons))
     assert.ok(reason.length <= 100, reason);
+});
+
+test("a finished book's refusal points to its page edit, not to the package", async () => {
+  const finished = { ...production, currentManifestRevisionId: "m1" };
+  const problem = await proposalScope({} as any, "o", finished as any, [
+    "book-concept",
+  ]);
+  assert.equal(problem, "change-finished");
+  assert.match(changeProblemReasons["change-finished"], /edit its pages/);
 });
 
 test("decision 2: a revise of accepted work needs a confirmed change or a confirmed finding", () => {

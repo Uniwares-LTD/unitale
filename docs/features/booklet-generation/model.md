@@ -114,7 +114,8 @@ the creator's `response` once answered, and `acted: true` once an exchange carri
 decision after the answer that was not refused, and `change` (`{category, subjects}`) when the
 creator typed a change at that question and the app started it, and `turnHash`, the
 fingerprint of the asked turn's filled parts, and `shownHash`, the fingerprint of the sorted
-revision IDs those parts show. A new question overwrites it.
+revision IDs those parts show. A proposed change also keeps `asked`, the creator's own words
+that led to it (at most 4,000 characters). A new question overwrites it.
 `checkpoint.answered` keeps the last 6 answers (`{requestId, prompt, choices, text, id?,
 turnHash?, shownHash?}`: the question's own ID, and the turn and shown-work hashes for a plain
 answer only), recorded

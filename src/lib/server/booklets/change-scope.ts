@@ -21,7 +21,7 @@ export type ChangeScope = {
 };
 /** Why the app cannot price a proposed change (G21); the Manager passes it on. */
 export type ChangeProblem =
-  "change-locked" | "change-not-offered" | "change-target";
+  "change-finished" | "change-locked" | "change-not-offered" | "change-target";
 
 /**
  * R06 gates: open/locked per category and what the order's frozen package still
@@ -150,7 +150,7 @@ export async function proposalScope(
   session?: ClientSession,
 ): Promise<ChangeScope | ChangeProblem> {
   // After the book is assembled a page changes through the page edit.
-  if (p.currentManifestRevisionId !== null) return "change-not-offered";
+  if (p.currentManifestRevisionId !== null) return "change-finished";
   const scope = proposalCategory(p, targets);
   if (scope === "change-target") return scope;
   const gate = (await bookletRevisionGates(db, ownerId, p, session)).find(
@@ -164,6 +164,8 @@ export async function proposalScope(
 
 /** The refusal the Manager reads for each problem: what to do first, in 100 characters. */
 export const changeProblemReasons: Record<ChangeProblem, string> = {
+  "change-finished":
+    "The book is finished: tell the creator to edit its pages there instead (change-finished).",
   "change-locked":
     "Tell the creator this work is locked and can't change now (change-locked).",
   "change-not-offered":
