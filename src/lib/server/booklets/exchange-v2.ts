@@ -1235,6 +1235,13 @@ export function bookletExchangeToolV2(deps: {
           );
           stale = false;
         });
+      // The creator's answer arrives with the decision made on it, and is stored only when this
+      // exchange closes: requests are filled from the state that has it, or a specialist sent
+      // again after its question misses the answer and is refused as a repeat (#251).
+      const answeredProduction = (): Obj => ({
+        ...(s.production as Obj),
+        checkpoint: state,
+      });
       const effectPhases: Record<
         string,
         Parameters<NonNullable<ToolContext["phase"]>>[0]
@@ -1498,7 +1505,7 @@ export function bookletExchangeToolV2(deps: {
               fillAction(
                 name,
                 childArgs,
-                fillStore(bound, actor.uid, s.production as Obj, c),
+                fillStore(bound, actor.uid, answeredProduction(), c),
               ),
             ));
           if (name === "service") childArgs.service = guardAction;
@@ -2694,7 +2701,7 @@ export function bookletExchangeToolV2(deps: {
             fillAction(
               "service",
               { ...args },
-              fillStore(bound, actor.uid, s.production as Obj, c),
+              fillStore(bound, actor.uid, answeredProduction(), c),
             ),
           );
         } catch (error) {

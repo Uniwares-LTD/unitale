@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Actions and stored records are untyped JSON here, as the exchange reads them. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { askedForInput } from "../../src/lib/server/booklets/documents-v2";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import {
   FillRefusal,
@@ -2328,4 +2329,35 @@ test("a correction with its registration inside the item, naming an artifact, is
   assert.equal(filled.registration.retryOf, "earlier-call");
   assert.equal(filled.registration.fence, undefined);
   assert.ok(filled.registration.targets.includes("page-1-spec"));
+});
+
+test("only a result that made nothing is marked as asking for input (#251)", () => {
+  const item = (
+    status: string,
+    proposals: unknown[],
+    limitations: string[],
+  ) => ({
+    itemId: status,
+    status,
+    proposals,
+    limitations,
+  });
+  assert.deepEqual(
+    askedForInput({ items: [item("needs_input", [], ["Seven friends."])] }),
+    { proposals: 0, limitations: ["Seven friends."] },
+  );
+  // Something was made: it stays a plain partial result.
+  assert.equal(
+    askedForInput({
+      items: [item("succeeded", [{}], []), item("needs_input", [], ["Age."])],
+    }),
+    null,
+  );
+  assert.equal(askedForInput(undefined), null);
+  // Long or many reasons cannot push other work out of the bounded facts.
+  const long = askedForInput({
+    items: [item("needs_input", [], Array(9).fill("x".repeat(5000)))],
+  })!;
+  assert.equal(long.limitations.length, 3);
+  assert.ok(Buffer.byteLength(JSON.stringify(long)) < 700);
 });

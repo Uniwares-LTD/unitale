@@ -2193,6 +2193,133 @@ test("booklet exchange", async (t) => {
         assert.equal(back.refusal ?? null, null, brief(back));
         const after = (await production()).subjects[0].artifacts[0];
         assert.equal(after.currentRevisionId, before.currentRevisionId);
+        const asked = {
+          proposals: 0,
+          limitations: ["The child's age is not known."],
+        };
+        const rowOf = (reply: any) =>
+          JSON.parse(reply.context).work.find(
+            (w: any) => w.callId === "call-ask",
+          );
+        assert.deepEqual(rowOf(back).needs_input, asked);
+        // Sent again with nothing new in it, it is refused; the refusal names no result to
+        // read, because there is none.
+        const same = await exchange({
+          fence: back.fence,
+          decision: {
+            reason: "Write again.",
+            actions: [write("call-ask-same", true)],
+          },
+        });
+        assert.match(
+          same.refusal.reason,
+          /Ask the creator for what is missing: call-ask made nothing/,
+        );
+        assert.doesNotMatch(same.refusal.reason, /existing result/);
+        // #251, Book C: the creator is asked and answers, so the last action is no longer
+        // this work and its result leaves the context. The row still says that nothing
+        // was made; before, it read as a partial result and the Manager paused each time.
+        const question = await exchange({
+          fence: same.fence,
+          decision: {
+            reason: "Ask.",
+            actions: [
+              {
+                action: "request_human",
+                question: "How old is the child?",
+                targets: [],
+                responseContract: { mode: "raw-v1" },
+                presentation: { version: 1, cards: [] },
+                turn: {
+                  version: 1,
+                  parts: [
+                    {
+                      type: "question",
+                      kind: "text",
+                      prompt: "How old is the child?",
+                      options: [],
+                      freeText: true,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        });
+        assert.equal(question.next, "ask", brief(question));
+        // This context is what the Manager decides from once the answer is in.
+        assert.equal(JSON.parse(question.context).latest, null);
+        assert.deepEqual(rowOf(question).needs_input, asked);
+        assert.ok(
+          Buffer.byteLength(
+            JSON.stringify(JSON.parse(question.context).work),
+          ) <= 8192,
+        );
+        await db.collection("runDecisions").insertOne({
+          _id: randomUUID() as never,
+          uid: "owner",
+          jobId: "run",
+          nodeId: "human",
+          status: "submitted",
+          answerSource: { type: "user" },
+          intent: {
+            action: "continue",
+            inputs: {
+              response: JSON.stringify({
+                version: 1,
+                kind: "answer",
+                choices: [],
+                text: "Seven.",
+              }),
+            },
+          },
+          form: {
+            form_content: question.form + "\n{{#$output.response#}}",
+          },
+          createdAt: new Date(),
+        } as never);
+        // The same work, sent again as new work, is accepted and reaches the specialist.
+        const again = await exchange({
+          fence: question.fence,
+          humanResponse: {
+            requestId: question.outcomes[0].result.document.id,
+          },
+          decision: {
+            reason: "Write with the age.",
+            actions: [write("call-ask-2", true)],
+          },
+        });
+        assert.equal(again.next, "child:manuscript", brief(again));
+        assert.deepEqual(JSON.parse(again.request).constraints.creatorAnswers, [
+          { question: "How old is the child?", answer: "Seven." },
+        ]);
+        // One answer buys one new attempt: asked for input again, the same request is refused.
+        await observe(
+          "child-manuscript",
+          "manuscript-execution-2",
+          pack("manuscript", again.request, {
+            items: [
+              {
+                itemId: "item-1",
+                status: "needs_input",
+                proposals: [],
+                limitations: ["The child's name is not known."],
+              },
+            ],
+          }),
+        );
+        const still = await exchange({
+          fence: again.fence,
+          childResult: { callId: "call-ask-2" },
+        });
+        const repeat = await exchange({
+          fence: still.fence,
+          decision: {
+            reason: "Write again.",
+            actions: [write("call-ask-3", true)],
+          },
+        });
+        assert.match(repeat.refusal.reason, /call-ask-2 made nothing/);
       },
     );
     await t.test(
