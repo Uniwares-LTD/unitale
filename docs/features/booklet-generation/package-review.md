@@ -142,6 +142,13 @@ differs from the code, this document is the record.
     open object; it could not be tried without live calls.
   - `tests/booklet-compat/late-revision.test.ts` sends late revisions as the Manager sent them,
     fills them and runs the specialist's own validate step.
+- **A correction's registration inside its item (staging 2026-12-22, run c23fb00c).** With those
+  fixes the late revision ran through: the style, layout, references, cover, four pages and the
+  manifest were redone in one run. A review then confirmed a page-3 finding; the Manager sent the
+  correction with `registration` inside the item (refused as an unknown key), then resent it naming
+  the artifact `page-3-page-spec` as its target (refused for want of a subject) and paused. The fill
+  now moves an item's `registration` to the action (the action's own fields win) and maps an
+  artifact named as a creative item's target to its subject.
 
 ## Decisions and documents changed to match the code
 
