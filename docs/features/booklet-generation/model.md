@@ -183,6 +183,16 @@ policy using exact-revision full-history coverage facts; no human/quality prereq
 is added to the application lifecycle. Native Run termination is separate. This adds
 behavior over existing fields, so JSON and both diagrams remain structurally applicable.
 
+Finishing as is (owner decision 2026-12-22, see
+[prelaunch decisions](prelaunch-decisions.md#finishing-as-is-at-the-book-limit-pause)) is the
+creator's own completion at the book-limit pause, with no Run. It uses the same walk with
+one exception: a source may be the current, unaccepted revision of an artifact the reader
+never shows (not the manifest, the layout or a page picture). It sets the same two fields
+and adds the optional v2 production field `completedAsIs {at, unreviewed[]}`, which lists
+those artifacts. It writes no acceptance, work, usage or charge. A later completion removes
+the field. It needs no migration or index. The JSON example notes it, and both diagrams
+show it.
+
 V2 image registration/dispatch now consumes the exact retained preparation, preserving
 its call ID/hash, target and source identities. Image eligibility uses its own configured
 call ceiling; Manager retains preflight policy ownership. Partial native image results

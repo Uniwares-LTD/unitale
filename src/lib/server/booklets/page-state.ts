@@ -221,6 +221,29 @@ export async function bookletPageState(
   return { step: null, service, pauseReason: reason, pause, autoContinue };
 }
 
+/**
+ * Whether a booklet's newest Run ended at the book's own limit: the page's "book-limit"
+ * pause, where the creator may finish the book as it is (owner decision 2026-12-22).
+ * A stop flag or a stopped step takes precedence, as on the page.
+ */
+export function endedAtBookLimit(
+  latest: AiJob | null,
+  stopReason: "account" | "run" | "change" | null,
+) {
+  if (!latest) return false;
+  const outcome = outcomeOf(latest);
+  return (
+    pauseMessageFor({
+      status: latest.status,
+      failure: latest.failure,
+      code: typeof outcome.code === "string" ? outcome.code : null,
+      usageReason: usageReasonFromOutcome(outcome),
+      stopReason,
+      stopped: latest.stopReason === "step-limit" ? "final" : null,
+    }) === "book-limit"
+  );
+}
+
 /** The usage reason an outcome names: in its text, or as the data field `usageReason`. */
 export function usageReasonFromOutcome(outcome: {
   reason?: unknown;

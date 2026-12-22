@@ -527,7 +527,9 @@ preparation guard. Context separates text (`canDispatch`) and image (`canDispatc
 call eligibility; while pictures cannot be drawn, `usage.imageReason` names why
 (`ai_modes_unavailable` or `production_usage_bound_reached`) and a picture's `usage_gate`
 pause carries it, so the page shows the book-limit message instead of offering a Continue
-that meets the same limit. All six assessment modes, original retention/publication,
+that meets the same limit. At that message the creator can finish the book as it is. That
+is an application command, not an MCP tool, and the Manager never sees it
+([finishing as is](features/booklet-generation/prelaunch-decisions.md#finishing-as-is-at-the-book-limit-pause)). All six assessment modes, original retention/publication,
 corrective generation and revalidation are locally verified. Whole-book inputs bind
 the selected immutable manifest and actual page-image sources/originals. Registered
 Generate work summaries expose exact preflight facts outside the recent assessment
