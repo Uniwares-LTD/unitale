@@ -688,7 +688,10 @@ A specialist node that ended `failed` or `exception` is recorded as work `failed
 redacted `failureReason` of at most 300 characters (links and long tokens removed), so
 reconciliation answers at once instead of leaving the row `dispatching`. It is `retryable`
 while the stored retry policy for its category allows, and a retry is a new registration
-with `retryOf`; a failed earlier attempt needs no correction metadata. Context `work[]`
+with a new callId; a failed earlier attempt needs no correction metadata. The app decides what
+is a retry (staging 2026-12-21): the same request as failed, retryable work is its retry, and
+`retryOf` is stored as that work's callId whatever the Manager sent; a changed request is new
+work, with `retryOf` dropped. Context `work[]` rows name their retry in `retriedAs`. Context `work[]`
 rows and the reconcile summary both carry `failureReason`.
 A dispatch its Run never started is released the same way (#64): when the worker's
 readback finds the parent execution ended, the row never started and every node of its
@@ -898,7 +901,7 @@ imported.
   have an accepted one) when
   there are any (`staleness-v2.ts`, staging 2026-12-21; while any is listed, a dispatch that
   neither targets such work nor reviews one artifact is refused naming the one revision to send
-  next); omission lists (`indexOmitted`, `contentsOmitted`,
+  next, and `reviseNext`, built over the whole book, carries that same text before anything is chosen, run 23194c5f); omission lists (`indexOmitted`, `contentsOmitted`,
   `workOmitted`, `assessmentsOmitted`, `correctionsOmitted`) replace the `*Complete`
   flags; a `standIn` `latest` after a refusal is marked. The app fills the identities the
   Manager used to copy (`fills-v2.ts`: sources and targets from an `artifactId`, item IDs,

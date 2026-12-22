@@ -2242,6 +2242,15 @@ test("a revision of work made from older work gets its reason when the Manager g
     const filled = await send();
     assert.equal(filled.items[0].baseline, "rev-style-made-early");
     assert.match(filled.items[0].feedback, /made from an earlier book-concept/);
+    // The revision reads what it revises (run bd58ed86: the art-director answered
+    // needs_input without the style it was asked to revise).
+    assert.ok(
+      filled.sources.some(
+        (source: { artifactId: string; revisionId: string }) =>
+          source.artifactId === "book-style" &&
+          source.revisionId === "rev-style-made-early",
+      ),
+    );
     // The Manager's own feedback is kept.
     assert.equal(
       (await send("Warmer light")).items[0].feedback,
@@ -2253,4 +2262,70 @@ test("a revision of work made from older work gets its reason when the Manager g
   } finally {
     for (const row of added) rows.splice(rows.indexOf(row as never), 1);
   }
+});
+
+test("a text question without its choices or typed-answer flag is completed, not refused", async () => {
+  // Staging 2026-12-21 (run bd58ed86): the prompt says a text question has no options, the
+  // Manager left the field out, the turn contract refused it and the book paused.
+  const filled = await fillAction(
+    "request_human",
+    {
+      turn: {
+        version: 1,
+        parts: [
+          {
+            type: "question",
+            id: "style-guidance",
+            kind: "text",
+            prompt: "What look should the booklet keep?",
+          },
+          {
+            type: "question",
+            id: "pick",
+            kind: "single",
+            prompt: "Which one?",
+            options: [
+              { id: "a", label: "A" },
+              { id: "b", label: "B" },
+            ],
+            freeText: false,
+          },
+        ],
+      },
+    },
+    store(),
+  );
+  assert.deepEqual(filled.turn.parts[0].options, []);
+  assert.equal(filled.turn.parts[0].freeText, true);
+  // A choice question is left as sent.
+  assert.equal(filled.turn.parts[1].freeText, false);
+  assert.equal(filled.turn.parts[1].options.length, 2);
+});
+
+test("a correction with its registration inside the item, naming an artifact, is filled", async () => {
+  // Staging 2026-12-22 (run c23fb00c): a page correction sent its registration inside the
+  // item and was refused; resent naming "page-3-page-spec" it was refused for want of a
+  // target, and the book paused.
+  const filled = await fillAction(
+    "service",
+    {
+      service: "page-composer",
+      callId: "fix-page-1-spec",
+      operation: "compose",
+      intent: "revise",
+      items: [
+        {
+          targetIds: ["page-1-spec"],
+          feedback: "Show the crew gone.",
+          registration: { retryOf: "earlier-call", fence: 9 },
+        },
+      ],
+    },
+    store(),
+  );
+  assert.deepEqual(filled.items[0].targetIds, ["page-1"]);
+  assert.equal(filled.items[0].registration, undefined);
+  assert.equal(filled.registration.retryOf, "earlier-call");
+  assert.equal(filled.registration.fence, undefined);
+  assert.ok(filled.registration.targets.includes("page-1-spec"));
 });
