@@ -3216,6 +3216,162 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
+      "G21: a proposed change the order does not offer is refused with its reason, and nothing is asked",
+      async () => {
+        // The story is saved; this order's terms include no change allowances.
+        const story = (await production()).subjects[0].artifacts[0];
+        assert.ok(story.currentRevisionId);
+        const questions = () =>
+          db.collection("bookletRepositoryWrites").countDocuments({
+            productionId: "production",
+            "result.humanRequest.turn": { $type: "object" },
+          });
+        const asked = await questions();
+        const proposal = (targets: string[]) => ({
+          action: "request_human",
+          question: "Change the story?",
+          targets: [],
+          responseContract: { mode: "raw-v1" },
+          presentation: { version: 1, cards: [] },
+          turn: {
+            version: 1,
+            parts: [
+              { type: "prose", text: "You asked for a seaside story." },
+              {
+                type: "change",
+                id: "seaside",
+                targets,
+                summary: "Set the story by the sea.",
+              },
+            ],
+          },
+        });
+        const refused = await exchange({
+          fence: await fenceNow(),
+          decision: { reason: "Propose it.", actions: [proposal(["story"])] },
+        });
+        assert.match(
+          String(refused.refusal?.reason),
+          /\(change-not-offered\)/,
+          brief(refused),
+        );
+        // An unsaved or unknown target is refused before any price is read.
+        const unknown = await exchange({
+          fence: refused.fence,
+          decision: { reason: "Propose it.", actions: [proposal(["nothing"])] },
+        });
+        assert.match(
+          String(unknown.refusal?.reason),
+          /\(change-target\)/,
+          brief(unknown),
+        );
+        assert.equal(await questions(), asked);
+        assert.equal(
+          (await production()).checkpoint.humanInteraction?.part?.type ===
+            "change",
+          false,
+        );
+      },
+    );
+    await t.test(
+      "G21: proposing a second change keeps the creator's open change open",
+      async () => {
+        // A change to the story is open (its charge funds the work in progress). The
+        // creator types another change and the Manager proposes it: the proposal shows the
+        // story only to price it, so the open change must not end (#265's rule ends a change
+        // when its changed work is shown again).
+        const book = await production();
+        const order = (await db
+          .collection("consumptionOrders")
+          .findOne({ _id: book.orderId }))!;
+        const charge = "open-change-fixture";
+        await db.collection("consumptionOrders").updateOne(
+          { _id: book.orderId },
+          {
+            $set: {
+              // A real order carries its locks; this fixture's has none.
+              locks: [],
+              "value.terms.allowances": [
+                {
+                  category: "story",
+                  unit: "request",
+                  included: 1,
+                  extraCredits: 5,
+                },
+              ],
+            },
+          },
+        );
+        await db.collection("consumptionAllocations").insertOne({
+          _id: "open-change-story" as never,
+          orderId: book.orderId,
+          ownerId: "owner",
+          chargeId: charge,
+          category: "story",
+          revoked: false,
+        });
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { revisionChargeId: charge } },
+          );
+        try {
+          const proposed = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Propose the second change.",
+              actions: [
+                {
+                  action: "request_human",
+                  question: "Change the story again?",
+                  targets: [],
+                  responseContract: { mode: "raw-v1" },
+                  presentation: { version: 1, cards: [] },
+                  turn: {
+                    version: 1,
+                    parts: [
+                      { type: "prose", text: "You also asked for a storm." },
+                      {
+                        type: "change",
+                        id: "storm",
+                        targets: ["story"],
+                        summary: "Add a storm to the story.",
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          });
+          assert.equal(proposed.next, "ask", brief(proposed));
+          const after = await production();
+          assert.equal(after.checkpoint.humanInteraction?.part?.type, "change");
+          // Still open: the first change's work goes on under its charge.
+          assert.equal(after.openRevisionChargeIds, undefined);
+          assert.equal(after.revisionChargeId, charge);
+        } finally {
+          await db.collection("consumptionOrders").updateOne(
+            { _id: book.orderId },
+            {
+              $set: { "value.terms": order.value.terms },
+              $unset: { locks: "" },
+            },
+          );
+          await db
+            .collection("consumptionAllocations")
+            .deleteOne({ _id: "open-change-story" as never });
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: { revisionChargeId: book.revisionChargeId },
+              $unset: { openRevisionChargeIds: "" },
+            },
+          );
+        }
+      },
+    );
+    await t.test(
       "a question over toolResultBytes rolls back before its save (#64, question k)",
       async () => {
         const fence = await fenceNow();

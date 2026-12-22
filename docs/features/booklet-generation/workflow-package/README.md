@@ -474,6 +474,14 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   pictures; the app draws them one after another and, when one is not accepted, shows the rest
   as `checkpoint.undrawn`. Don't make the Manager choose Generate, retention or the next
   picture: the app does each, and a rule that names one of them again would be refused.
+- **The Manager proposes a change; the app prices it** (G21, #256). When an answer's text asks
+  to change shown or accepted work and `humanInteraction.change` is absent, the Manager sends a
+  turn with one `{type:"change", id, targets, summary}` part and nothing else to answer. It never
+  writes a price, a category or a subject list: the app derives them from the saved artifact IDs
+  in `targets`. A refusal (`change-target`, `change-locked`, `change-not-offered`) is passed on to
+  the creator, and a declined proposal is not proposed again (rule D keys on its `id`). Plain
+  answers for open work stay ordinary answers. The decide corpus scores this as
+  `request_human:change`.
 - **Refresh `sha256` and `bytes` together in `manifest.json`** after any change to a
   `workflow.yaml`. The test "manifest.json's sha256 and bytes are those of each workflow file" in
   `tests/booklet-compat/native-package.test.ts` checks them (#114 review).

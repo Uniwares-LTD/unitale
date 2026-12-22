@@ -11,10 +11,12 @@ import {
 } from "../../../project/booklets/contracts-v2";
 import { assetIdentitySchema } from "../../../project/booklets/contracts";
 import {
+  turnChange,
   turnFence,
   turnReferences,
   type BookletTurn,
 } from "../../../project/booklets/turn-contract";
+import { changeProblemReasons, proposalScope } from "./change-scope";
 import type { CreditActor } from "../store/credit-types";
 import { fingerprint } from "../foundation/canonical";
 import { bookletRepository } from "./repository";
@@ -163,6 +165,10 @@ function turnFallbackCards(turn: BookletTurn) {
     if (part.type === "image") lines.push(part.alt);
     if (part.type === "approval")
       lines.push(`Approve ${part.subject}, or describe the changes you want.`);
+    if (part.type === "change")
+      lines.push(
+        `Proposed change: ${part.summary} Confirm it on the book page.`,
+      );
     if (part.type === "question" || part.type === "styles")
       // Questions asked together keep unique card IDs; a single question's stays "turn-question".
       cards.push({
@@ -1507,11 +1513,16 @@ export function bookletRepositoryV2(
                   ? `Reuse the existing result: this exact work already ran as ${previous.callId} (${previous.status}); read it instead of repeating it${previous.service === "quality-reviewer" ? ", or mark a deliberate repeat review with constraints.attempt" : ""}.`
                   : `Reconcile existing work, or reuse it, before retrying: ${previous.callId} is ${previous.status}.`,
               );
-            if (
-              previous.callId !== value.retryOf ||
-              previous.status !== "failed"
-            )
-              throw unresolved();
+            // The app decides what is a retry: the same request as failed work retries it,
+            // whatever retryOf says, and a changed request is new work (staging 2026-12-21,
+            // run 87df544c: the prompt's "fix the request and retry" met refusals for a
+            // changed request, and a fill released mid-book changed every pending retry's).
+            if (previous.status !== "failed") throw unresolved();
+            // A retry is a new call: its callId cannot name the failed work again.
+            if (related.some((row) => row._id === workId))
+              throw bookletConflict(
+                `Use a new callId for the retry: ${value.callId} already names the failed ${previous.service} work.`,
+              );
             // An exhausted failure is stored not retryable, so the allowance is named
             // before the flag; the creator's grant makes it retryable again.
             if (
@@ -1520,7 +1531,7 @@ export function bookletRepositoryV2(
                 previous.retryAuthorization.consumedByCallId !== null)
             )
               throw bookletConflict(
-                "Pause: the action retry allowance is exhausted.",
+                `Pause: ${previous.callId} failed and its retry allowance is exhausted; the creator's Continue allows one more.`,
               );
             if (!previous.retryable) throw unresolved();
             if (
@@ -1543,9 +1554,11 @@ export function bookletRepositoryV2(
                 value.correction,
               ])
             )
-              throw bookletConflict("Retry scope changed.");
-          } else if (value.retryOf)
-            throw bookletConflict("Retry predecessor is unavailable.");
+              throw bookletConflict(
+                `Send it with ${previous.callId}'s correction and review scope, or change the request: it repeats that failed work's request with another scope.`,
+              );
+          }
+          registration.retryOf = previous ? previous.callId : null;
           if (value.correction) {
             // A picture's correction is one image correction from its preparation through
             // its Generate, so both carry the image family.
@@ -2339,29 +2352,52 @@ export function bookletRepositoryV2(
                 throw bookletConflict(
                   "Include every request target and its retained images in the turn parts: some are missing.",
                 );
+            // G21: a proposed change is asked only when the app can price it now. Its
+            // targets are request targets (current, saved revisions), checked above.
+            const proposal = turnChange(value.turn);
+            if (proposal) {
+              if (
+                proposal.targets.some(
+                  (artifactId) =>
+                    !value.targets.some((t) => t.artifactId === artifactId),
+                )
+              )
+                throw bookletConflict(changeProblemReasons["change-target"]);
+              const scope = await proposalScope(
+                db,
+                actor.uid,
+                p,
+                proposal.targets,
+                session,
+              );
+              if (typeof scope === "string")
+                throw bookletConflict(changeProblemReasons[scope]);
+            }
           }
           // A creator's change made before the book is assembled ends when its work is
           // shown again or accepted: the rest of the book then carries on (staging
           // 2026-12-21: the scope never ended, so the style sample, references and pages
           // were refused for good). A question that shows none of it (a clarification)
-          // keeps it open.
-          await endChangeScope(
-            p,
-            new Set(
-              value.targets.flatMap((target) => {
-                const subject = p.subjects.find((s) =>
-                  s.artifacts.some((a) => a.id === target.artifactId),
-                );
-                const artifact = subject?.artifacts.find(
-                  (a) => a.id === target.artifactId,
-                );
-                return subject && artifact
-                  ? [revisionCategoryOf(subject, artifact).category]
-                  : [];
-              }),
-            ),
-            session,
-          );
+          // keeps it open. So does a proposed change (G21): its card shows the work only to
+          // price another change, so a change still being made goes on.
+          if (!(value.turn && turnChange(value.turn)))
+            await endChangeScope(
+              p,
+              new Set(
+                value.targets.flatMap((target) => {
+                  const subject = p.subjects.find((s) =>
+                    s.artifacts.some((a) => a.id === target.artifactId),
+                  );
+                  const artifact = subject?.artifacts.find(
+                    (a) => a.id === target.artifactId,
+                  );
+                  return subject && artifact
+                    ? [revisionCategoryOf(subject, artifact).category]
+                    : [];
+                }),
+              ),
+              session,
+            );
           const requestId = randomUUID();
           const presentation = uiPayloadSchema.parse({
             version: 1,

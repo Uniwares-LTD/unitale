@@ -7,6 +7,7 @@ import {
   heldChangeReply,
   readTurn,
   replyTextLimit,
+  turnChange,
   turnReferences,
   type BookletTurn,
 } from "../src/project/booklets/turn-contract";
@@ -248,48 +249,197 @@ test("a page edit's text waits for a turn that takes free text", () => {
 });
 
 test("a turn asks up to four independent questions, and one reply answers each in order", () => {
-  const ask = (id: string, kind: "text" | "single" | "multiple" = "single") => ({ ...question(kind), id });
+  const ask = (
+    id: string,
+    kind: "text" | "single" | "multiple" = "single",
+  ) => ({ ...question(kind), id });
   for (const count of [1, 2, 3, 4])
-    assert.ok(bookletTurnSchema.safeParse({ version: 1, parts: [{ type: "prose", text: "A few things." },
-      ...Array.from({ length: count }, (_, i) => ask("q" + i))] }).success, String(count));
+    assert.ok(
+      bookletTurnSchema.safeParse({
+        version: 1,
+        parts: [
+          { type: "prose", text: "A few things." },
+          ...Array.from({ length: count }, (_, i) => ask("q" + i)),
+        ],
+      }).success,
+      String(count),
+    );
   for (const parts of [
     // Five questions; a question with an approval or a style choice; a missing or duplicate id.
     Array.from({ length: 5 }, (_, i) => ask("q" + i)),
     [ask("q1"), { type: "approval", target, subject: "the outline" }],
-    [ask("q1"), { type: "styles", prompt: "Pick one.", options: [
-      { id: "s1", label: "One", target, assetId: "asset-1" }, { id: "s2", label: "Two", target, assetId: "asset-2" }] }],
+    [
+      ask("q1"),
+      {
+        type: "styles",
+        prompt: "Pick one.",
+        options: [
+          { id: "s1", label: "One", target, assetId: "asset-1" },
+          { id: "s2", label: "Two", target, assetId: "asset-2" },
+        ],
+      },
+    ],
     [ask("q1"), question("text")],
     [ask("q1"), ask("q1", "text")],
   ])
-    assert.equal(bookletTurnSchema.safeParse({ version: 1, parts }).success, false, JSON.stringify(parts.map((p) => ("id" in p ? p.id : p.type))));
+    assert.equal(
+      bookletTurnSchema.safeParse({ version: 1, parts }).success,
+      false,
+      JSON.stringify(parts.map((p) => ("id" in p ? p.id : p.type))),
+    );
   const three = turn(ask("who"), ask("where", "text"), ask("what", "multiple"));
-  const answers = (items: [string, unknown][]) =>
-    ({ version: 1, kind: "answers", items: items.map(([partId, reply]) => ({ partId, reply })) });
-  const good = answers([["who", answer(["a"])], ["where", answer([], "By the sea")], ["what", answer(["a", "b"])]]);
+  const answers = (items: [string, unknown][]) => ({
+    version: 1,
+    kind: "answers",
+    items: items.map(([partId, reply]) => ({ partId, reply })),
+  });
+  const good = answers([
+    ["who", answer(["a"])],
+    ["where", answer([], "By the sea")],
+    ["what", answer(["a", "b"])],
+  ]);
   assert.deepEqual(checkReply(three, good), { ok: true, reply: good });
   // Every question answered once, in turn order, each by its own rule.
-  assert.deepEqual(checkReply(three, answer(["a"])), { ok: false, reason: "answer-each" });
-  assert.deepEqual(checkReply(three, answers([["who", answer(["a"])], ["where", answer([], "x")]])), { ok: false, reason: "answer-each" });
-  assert.deepEqual(checkReply(three, answers([["where", answer([], "x")], ["who", answer(["a"])], ["what", answer(["a"])]])),
-    { ok: false, reason: "answer-each" });
-  assert.deepEqual(checkReply(three, answers([["who", answer(["a", "b"])], ["where", answer([], "x")], ["what", answer(["a"])]])),
-    { ok: false, reason: "choose-one" });
-  assert.deepEqual(checkReply(three, answers([["who", answer(["a"])], ["where", answer(["a"])], ["what", answer(["a"])]])),
-    { ok: false, reason: "offered-only" });
+  assert.deepEqual(checkReply(three, answer(["a"])), {
+    ok: false,
+    reason: "answer-each",
+  });
+  assert.deepEqual(
+    checkReply(
+      three,
+      answers([
+        ["who", answer(["a"])],
+        ["where", answer([], "x")],
+      ]),
+    ),
+    { ok: false, reason: "answer-each" },
+  );
+  assert.deepEqual(
+    checkReply(
+      three,
+      answers([
+        ["where", answer([], "x")],
+        ["who", answer(["a"])],
+        ["what", answer(["a"])],
+      ]),
+    ),
+    { ok: false, reason: "answer-each" },
+  );
+  assert.deepEqual(
+    checkReply(
+      three,
+      answers([
+        ["who", answer(["a", "b"])],
+        ["where", answer([], "x")],
+        ["what", answer(["a"])],
+      ]),
+    ),
+    { ok: false, reason: "choose-one" },
+  );
+  assert.deepEqual(
+    checkReply(
+      three,
+      answers([
+        ["who", answer(["a"])],
+        ["where", answer(["a"])],
+        ["what", answer(["a"])],
+      ]),
+    ),
+    { ok: false, reason: "offered-only" },
+  );
   // A single question keeps today's answer reply.
-  assert.deepEqual(checkReply(turn(ask("only")), answers([["only", answer(["a"])], ["only", answer(["b"])]])),
-    { ok: false, reason: "answer-question" });
+  assert.deepEqual(
+    checkReply(
+      turn(ask("only")),
+      answers([
+        ["only", answer(["a"])],
+        ["only", answer(["b"])],
+      ]),
+    ),
+    { ok: false, reason: "answer-question" },
+  );
   assert.equal(checkReply(turn(ask("only")), answer(["a"])).ok, true);
   // The encoded reply must fit one raw-v1 response, or the Run refuses it after it is
   // held: long answers together are refused before that.
   const two = turn(ask("one", "text"), ask("two", "text"));
-  const long = answers([["one", answer([], "a".repeat(2000))], ["two", answer([], "b".repeat(2000))]]);
+  const long = answers([
+    ["one", answer([], "a".repeat(2000))],
+    ["two", answer([], "b".repeat(2000))],
+  ]);
   assert.deepEqual(checkReply(two, long), { ok: false, reason: "too-long" });
   assert.throws(() => rawResponseText(encodeReply(long as never)));
-  const fits = answers([["one", answer([], "a".repeat(1900))], ["two", answer([], "b".repeat(1900))]]);
+  const fits = answers([
+    ["one", answer([], "a".repeat(1900))],
+    ["two", answer([], "b".repeat(1900))],
+  ]);
   assert.equal(checkReply(two, fits).ok, true);
   assert.ok(encodeReply(fits as never).length <= replyTextLimit);
-  assert.equal(rawResponseText(encodeReply(fits as never)), encodeReply(fits as never));
+  assert.equal(
+    rawResponseText(encodeReply(fits as never)),
+    encodeReply(fits as never),
+  );
   // A page edit's text never answers a batched turn; it waits for one that takes it.
-  assert.equal(heldChangeReply({ text: "Make it shorter.", known: new Set() }, { requestId: "r", turn: three }), null);
+  assert.equal(
+    heldChangeReply(
+      { text: "Make it shorter.", known: new Set() },
+      { requestId: "r", turn: three },
+    ),
+    null,
+  );
+});
+
+// G21: the Manager proposes a change; the app adds Confirm and Decline.
+test("a proposed change is answered alone, with confirm, decline or typed text", () => {
+  const change = {
+    type: "change" as const,
+    id: "seaside",
+    targets: ["book-concept"],
+    summary: "Set the story by the sea.",
+  };
+  const turn = bookletTurnSchema.parse({
+    version: 1,
+    parts: [{ type: "prose", text: "You asked for this." }, change],
+  });
+  assert.equal(turnChange(turn)?.id, "seaside");
+  // It shows nothing itself: its targets are bound as request targets.
+  assert.deepEqual(turnReferences(turn), []);
+  for (const parts of [
+    [change, question("text")],
+    [change, { ...change, id: "other" }],
+    [change, { type: "approval", target, subject: "the story" }],
+    [{ ...change, targets: ["a", "a"] }],
+    [{ ...change, targets: [] }],
+    // The Manager never writes options, a price or a category.
+    [{ ...change, options: [{ id: "confirm", label: "Yes" }] }],
+    [{ ...change, category: "story" }],
+  ])
+    assert.equal(
+      bookletTurnSchema.safeParse({ version: 1, parts }).success,
+      false,
+      JSON.stringify(parts),
+    );
+  const answer = (choices: string[], text = "") => ({
+    version: 1,
+    kind: "answer",
+    choices,
+    text,
+  });
+  for (const ok of [
+    answer(["confirm"]),
+    answer(["decline"]),
+    answer([], "Make it the beach, not the harbour."),
+  ])
+    assert.equal(checkReply(turn, ok).ok, true, JSON.stringify(ok));
+  assert.deepEqual(checkReply(turn, answer(["maybe"])), {
+    ok: false,
+    reason: "offered-only",
+  });
+  assert.deepEqual(checkReply(turn, answer(["confirm", "decline"])), {
+    ok: false,
+    reason: "choose-one",
+  });
+  assert.deepEqual(checkReply(turn, { version: 1, kind: "approve", target }), {
+    ok: false,
+    reason: "answer-question",
+  });
 });

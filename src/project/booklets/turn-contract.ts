@@ -67,6 +67,17 @@ const approval = z.strictObject({
   subject: label,
 });
 const milestone = z.strictObject({ type: z.literal("milestone"), label });
+// G21: the Manager proposes a change to shown or accepted work. It names the artifacts and
+// says in one sentence what will change; the app derives the category, subjects and price
+// from the targets, and supplies the fixed options (`changeOptions`) and their labels.
+const change = z.strictObject({
+  type: z.literal("change"),
+  id: optionId,
+  targets: z.array(bookletSourceV2Schema.shape.artifactId).min(1).max(12),
+  summary: body(300),
+});
+/** A proposal's options, added and labelled by the app, never written by the Manager. */
+export const changeOptions = ["confirm", "decline"] as const;
 
 export const bookletTurnPartSchema = z.discriminatedUnion("type", [
   prose,
@@ -79,14 +90,19 @@ export const bookletTurnPartSchema = z.discriminatedUnion("type", [
   image,
   approval,
   milestone,
+  change,
 ]);
 export type BookletTurnPart = z.infer<typeof bookletTurnPartSchema>;
-const interactive = new Set(["question", "styles", "approval"]);
+const interactive = new Set(["question", "styles", "approval", "change"]);
 /** Questions asked together in one turn (owner decision, 2026-12-13). */
 export const maxTurnQuestions = 4;
 type Question = Extract<BookletTurnPart, { type: "question" }>;
 export const turnQuestions = (turn: { parts: BookletTurnPart[] }) =>
   turn.parts.filter((p): p is Question => p.type === "question");
+export type ChangeProposal = Extract<BookletTurnPart, { type: "change" }>;
+/** The change a turn proposes, or null. */
+export const turnChange = (turn: { parts: BookletTurnPart[] }) =>
+  turn.parts.find((p): p is ChangeProposal => p.type === "change") ?? null;
 const unique = (values: string[]) => new Set(values).size === values.length;
 
 export const bookletTurnSchema = z
@@ -99,10 +115,28 @@ export const bookletTurnSchema = z
       ctx.addIssue({ code: "custom", message });
     // One reply answers one style choice or approval, or up to four independent questions.
     const asks = turnQuestions(turn);
-    const choices = turn.parts.filter((p) => p.type === "styles" || p.type === "approval").length;
-    if (choices ? choices !== 1 || asks.length : !asks.length || asks.length > maxTurnQuestions)
-      issue("A turn needs exactly one style choice or approval, or 1 to 4 questions.");
-    else if (asks.length > 1 && !(asks.every((q) => q.id) && unique(asks.map((q) => q.id!))))
+    const choices = turn.parts.filter(
+      (p) => p.type === "styles" || p.type === "approval",
+    ).length;
+    // A proposed change is answered alone: nothing else asks beside it.
+    const proposals = turn.parts.filter((p) => p.type === "change").length;
+    if (proposals) {
+      if (proposals !== 1 || choices || asks.length)
+        issue(
+          "A turn proposes at most one change, with nothing else to answer beside it.",
+        );
+    } else if (
+      choices
+        ? choices !== 1 || asks.length
+        : !asks.length || asks.length > maxTurnQuestions
+    )
+      issue(
+        "A turn needs exactly one style choice or approval, or 1 to 4 questions.",
+      );
+    else if (
+      asks.length > 1 &&
+      !(asks.every((q) => q.id) && unique(asks.map((q) => q.id!)))
+    )
       issue("Each question in a turn with several needs its own id.");
     if (turn.parts.filter((p) => p.type === "milestone").length > 1)
       issue("A turn has at most one milestone.");
@@ -119,6 +153,8 @@ export const bookletTurnSchema = z
       }
       if (part.type === "styles" && !unique(part.options.map((o) => o.id)))
         issue("Style option IDs must be unique.");
+      if (part.type === "change" && !unique(part.targets))
+        issue("A change names each target once.");
     }
   });
 export type BookletTurn = z.infer<typeof bookletTurnSchema>;
@@ -221,8 +257,15 @@ export function checkReply(
   const asks = turnQuestions(turn);
   if (asks.length > 1) {
     // Every question answered once, in turn order.
-    if (reply.kind !== "answers") return { ok: false, reason: reply.kind === "answer" ? "answer-each" : "answer-question" };
-    if (reply.items.length !== asks.length || reply.items.some((item, i) => item.partId !== asks[i].id))
+    if (reply.kind !== "answers")
+      return {
+        ok: false,
+        reason: reply.kind === "answer" ? "answer-each" : "answer-question",
+      };
+    if (
+      reply.items.length !== asks.length ||
+      reply.items.some((item, i) => item.partId !== asks[i].id)
+    )
       return { ok: false, reason: "answer-each" };
     for (const [i, item] of reply.items.entries()) {
       const problem = answerProblem(asks[i], item.reply);
@@ -230,7 +273,8 @@ export function checkReply(
     }
     // Several long answers can pass the raw response's cap, which the Run would
     // refuse after the reply is held (#64); refuse them here instead.
-    if (encodeReply(reply).length > replyTextLimit) return { ok: false, reason: "too-long" };
+    if (encodeReply(reply).length > replyTextLimit)
+      return { ok: false, reason: "too-long" };
     return { ok: true, reply };
   }
   const part = turn.parts.find(
@@ -238,9 +282,17 @@ export function checkReply(
       p,
     ): p is Extract<
       BookletTurnPart,
-      { type: "question" | "styles" | "approval" }
+      { type: "question" | "styles" | "approval" | "change" }
     > => interactive.has(p.type),
   )!;
+  if (part.type === "change") {
+    // Confirm or decline, or a typed answer the Manager reads. A confirmation starts a
+    // paid revision, so the server takes it only from the priced start (start-revision).
+    if (reply.kind !== "answer")
+      return { ok: false, reason: "answer-question" };
+    const problem = answerProblem(changeQuestion(part), reply);
+    return problem ? { ok: false, reason: problem } : { ok: true, reply };
+  }
   if (part.type === "approval") {
     if (reply.kind === "answer" || reply.kind === "answers")
       return { ok: false, reason: "approve-or-change" };
@@ -251,6 +303,18 @@ export function checkReply(
   if (reply.kind !== "answer") return { ok: false, reason: "answer-question" };
   const problem = answerProblem(part, reply);
   return problem ? { ok: false, reason: problem } : { ok: true, reply };
+}
+
+/** A proposal as the single choice it is answered with: confirm or decline, or typed text. */
+export function changeQuestion(part: ChangeProposal): Question {
+  return {
+    type: "question",
+    id: part.id,
+    kind: "single",
+    prompt: part.summary,
+    options: changeOptions.map((id) => ({ id, label: id })),
+    freeText: true,
+  };
 }
 
 // Why one answer does not fit its question or style choice, or null.

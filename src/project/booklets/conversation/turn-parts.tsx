@@ -16,7 +16,7 @@ import type {
   BookletTurn,
   BookletTurnPart,
 } from "../turn-contract";
-import { turnQuestions } from "../turn-contract";
+import { turnChange, turnQuestions } from "../turn-contract";
 
 // A width asks for a stored smaller copy (strips, covers); none is the original.
 export const assetUrl = (
@@ -220,6 +220,13 @@ function Part({
           {part.prompt}
         </p>
       );
+    // G21: the proposal's summary stays in the history; its price is in the dock.
+    case "change":
+      return (
+        <p dir="auto" className={`${prose} font-medium`}>
+          {part.summary}
+        </p>
+      );
     case "approval":
       return null;
   }
@@ -281,7 +288,12 @@ export function ReplyText({
   const options =
     interactive?.type === "question" || interactive?.type === "styles"
       ? interactive.options
-      : [];
+      : turnChange(turn)
+        ? [
+            { id: "confirm", label: t("m722b33bcc7fa") },
+            { id: "decline", label: t("m1c5c33202f9c") },
+          ]
+        : [];
   return <AnswerText options={options} reply={reply} />;
 }
 

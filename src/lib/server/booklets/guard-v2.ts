@@ -1,5 +1,6 @@
 import "server-only";
 import { canonical, fingerprint } from "../foundation/canonical";
+import { changeOptions } from "../../../project/booklets/turn-contract";
 
 /**
  * The exchange's guard, `carried` and `consume` steps (#64), first ported from Manager
@@ -597,11 +598,15 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
           ).length
         : 0;
     const questions = count(["question"]),
-      choices = count(["styles", "approval"]);
-    const fits = options.batchedQuestions
-      ? (choices === 1 && questions === 0) ||
-        (choices === 0 && questions >= 1 && questions <= 4)
-      : questions + choices === 1;
+      choices = count(["styles", "approval"]),
+      proposals = count(["change"]);
+    // G21: a proposed change is answered alone, with nothing else asking beside it.
+    const fits = proposals
+      ? proposals === 1 && questions + choices === 0
+      : options.batchedQuestions
+        ? (choices === 1 && questions === 0) ||
+          (choices === 0 && questions >= 1 && questions <= 4)
+        : questions + choices === 1;
     if (
       !Array.isArray(parts) ||
       !isInt(get(turn, "version")) ||
@@ -612,8 +617,8 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
     )
       throw new GuardReject(
         options.batchedQuestions
-          ? "Send turn {version:1, parts:[...]}: with exactly one styles or approval part, or 1 to 4 question parts."
-          : "Send turn {version:1, parts:[...]}: with exactly one question, styles or approval part.",
+          ? "Send turn {version:1, parts:[...]}: with exactly one styles, approval or change part, or 1 to 4 question parts."
+          : "Send turn {version:1, parts:[...]}: with exactly one question, styles, approval or change part.",
       );
     if (
       canonical(get(request, "presentation")) !==
@@ -1142,7 +1147,9 @@ export function consumeSuccess(
     // Keep the small interaction available while later reads replace lastResult.
     const interaction =
       (get(get(request, "turn") || {}, "parts", []) as Obj[]).find((part) =>
-        ["question", "styles", "approval"].includes(get(part, "type")),
+        ["question", "styles", "approval", "change"].includes(
+          get(part, "type"),
+        ),
       ) ?? null;
     // Questions asked together: the first stays `part`, as revision 29 keeps it; all are listed.
     const questions = (
@@ -1284,12 +1291,15 @@ export function repeatsAnsweredId(
       : undefined;
   const shown = shownHashOf(request);
   for (const part of parts) {
-    if (!isObj(part) || part.type !== "question") continue;
+    if (!isObj(part) || !["question", "change"].includes(part.type)) continue;
     if (typeof part.id !== "string" || !part.id) continue;
+    // G21: a declined proposal is answered under its id with the app's fixed options.
     const offered = new Set(
-      (Array.isArray(part.options) ? part.options : [])
-        .map((o: J) => (isObj(o) ? o.id : null))
-        .filter((id: J) => typeof id === "string"),
+      part.type === "change"
+        ? changeOptions
+        : (Array.isArray(part.options) ? part.options : [])
+            .map((o: J) => (isObj(o) ? o.id : null))
+            .filter((id: J) => typeof id === "string"),
     );
     const hit = answered
       .filter(

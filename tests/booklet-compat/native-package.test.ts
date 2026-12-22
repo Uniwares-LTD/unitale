@@ -3812,7 +3812,12 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
     "Pictures: choose image-executor prepare with final true, one item per picture (up to four) in drawing order",
     "never across a stage lock or creator checkpoint (references and pages never share one)",
     "then the next once it is accepted. checkpoint.undrawn lists only pictures whose Generate never ran or was refused: send them again.",
-    "A turn holds either exactly one styles or approval part, or 1 to 4 question parts.",
+    "A turn holds either exactly one styles, approval or change part, or 1 to 4 question parts.",
+    // G21: the Manager proposes a typed change; the app prices it and adds its options.
+    '{type:"change",id,targets,summary} to propose a change the creator asked for',
+    "The app prices it and adds Confirm and Decline. Ask which work first when unclear; never propose a declined change again.",
+    'a change part is answered {version:1,kind:"answer",choices:["confirm"] or ["decline"],text}.',
+    "Pass a refused proposal's reason on to the creator.",
     "Ask at most 4 together, and never together with an approval or a style choice",
     '{version:1,kind:"answers",items:[{partId,reply}]}',
     "A late reply (late:true) is text the creator sent on Continue",
@@ -3855,7 +3860,7 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
     'a "finish" in it stands for the rest of the book, and a checkpoint whose id is answered there is done while the work it shows is unchanged: the app refuses it asked again',
     "While humanInteraction.change is present, the app started the creator's change from their answer",
     "earliest first, instead of the smallest affected artifact",
-    "Without it, typed text is an ordinary answer: use it for open work and revise nothing accepted",
+    "Without it, revise nothing accepted: when an answer's text asks to change shown or accepted work, propose it as a change part; other text is an ordinary answer for open work.",
     "Revise each artifact listing madeFromOlder (intent revise) before other work: context.reviseNext names the one to send now.",
     "A lock never stops revising madeFromOlder work.",
     "with no artifact listing madeFromOlder, every revision later work cited accepted",
@@ -3966,8 +3971,11 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
   // change shown again before other work: 21,589 characters, and the cap moved to 21,600.
   // Run 23194c5f (staging 2026-12-21: the Manager paused, taking a stage lock to stop a
   // madeFromOlder revision) added the lock exception and context.reviseNext, about 90:
-  // the cap moved to 21,700.
-  assert.ok(prompt.length <= 21700, prompt.length + " characters");
+  // the cap moved to 21,700. G21 (2026-12-20: the Manager proposes a typed change as a
+  // change part, which the app prices) added the part, its answer shape and the
+  // propose-instead-of-revise rule, about 580: 22,259
+  // characters, and the cap moved to 22,260.
+  assert.ok(prompt.length <= 22260, prompt.length + " characters");
 });
 
 test("manifest.json's sha256 and bytes are those of each workflow file", () => {

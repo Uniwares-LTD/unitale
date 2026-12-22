@@ -3890,7 +3890,7 @@ export function recordAnswers(
     interaction.change === undefined &&
     plainlyAnswered(reply);
   const shown = (part: unknown) =>
-    isObj(part) ? cut(part.prompt ?? part.subject, 160) : "";
+    isObj(part) ? cut(part.prompt ?? part.subject ?? part.summary, 160) : "";
   const entry = (part: unknown, r: unknown): AnsweredRecord | null => {
     if (!isObj(r)) return null;
     const choices =

@@ -117,6 +117,31 @@ differs from the code, this document is the record.
   revise item's baseline revision as a source (after a correction's own baseline), so the
   specialist reads what it revises. The manuscript revision before it had also been sent without
   its baseline and was rewritten from the story alone.
+- **A retry of work already retried (staging 2026-12-21, run 87df544c).** The first style attempt
+  had failed (invalid JSON) and its retry came back needs_input. After Continue the Manager retried
+  the first attempt again, with new feedback; the app refused it with a bare "Retry predecessor is
+  unavailable" and the Manager paused. A work fact now names its retry (`retriedAs`), and the
+  refusals say what to do: send new work without `registration.retryOf`, naming the retry it
+  already had, or that a retry repeats its request unchanged.
+  Replays: with `retriedAs` both answers sent the style again (one reusing the retry's callId,
+  which the app refuses naming it); after the new refusal both sent it as new work.
+- **Invalid replies at their source, and tolerated after (owner request and Fable review,
+  2026-12-21).** Late revisions run a path first drafts never use, and today's pauses were each a
+  gap on it. Three small changes, each app-side or specialist-only:
+  - The app decides what is a retry. The same request as failed, retryable work is its retry,
+    whatever `registration.retryOf` says; a changed request is new work and `retryOf` is dropped.
+    The prompt's "fix the request and retry" no longer meets a refusal, and a fill released
+    mid-book no longer breaks a pending retry.
+  - A text question without `options` or `freeText` gets `[]` and `true` (the prompt says a text
+    question has no options; the turn contract refused the missing field in run bd58ed86).
+  - The specialists' `pack` closes a reply's content left with brackets open at its end. The
+    style that failed in run bd58ed86 ended one `}` short (its third nested object); the repair
+    turns that reply into the style it meant. Any other broken content stays refused. A content
+    object in the structured-output schema (the review's first suggestion) was set aside: one
+    schema serves every operation of a specialist, and strict structured output may refuse an
+    open object; it could not be tried without live calls.
+  - `tests/booklet-compat/late-revision.test.ts` sends late revisions as the Manager sent them,
+    fills them and runs the specialist's own validate step.
 
 ## Decisions and documents changed to match the code
 
@@ -253,12 +278,19 @@ unless given.
   selected, inside a batched set of questions, after the question expired, or where the order has no
   allowance for the category, the text is sent as a plain answer with no quote, and the server's reply
   action does not require one. The owner agreed (2026-12-20) that the Manager proposes such a change and
-  the app prices it: [draft plan](priced-change-plan.md).
+  the app prices it: [plan](priced-change-plan.md). **Implemented locally, not released (2026-12-20):**
+  checkpoints 1, 2 and 4 and the local part of 3 (prompt, pins, corpus). The paid replay, the Dify sync,
+  the decision 2 switch and the staging journey remain.
 - G22. **Open, low (QA flow review, 2026-12-20; tracked in #256).** The library shows "Paused" for a book the server is
   about to continue by itself, because the library status ignores the pending auto-continue that the
-  book page honours.
+  book page honours. **Fixed, not released (2026-12-20):** the library and the book page read one
+  rule (`autoContinuing` in `application-contract.ts`), and the library reads the page state only for a
+  book whose newest Run carries a due auto-continue mark.
 - G23. **Open, low (QA flow review, 2026-12-20; tracked in #256).** A change on a finished book that stops shows no pause
-  and no Continue on the book page; only Book details offers Continue.
+  and no Continue on the book page; only Book details offers Continue. **Fixed, not released
+  (2026-12-20):** a finished book that a change reopened counts as paused when nothing runs or asks, so
+  the book page shows the pause and Continue and hides the change box, and the library shows Paused with
+  a note to press Continue.
 - G24. **Open, low, plausible (QA flow review, 2026-12-20; tracked in #258).** Every read, each picture included, counts
   against the account's 120 reads a minute, so opening a long book, its reader and the library in quick
   succession could reach "Too many requests".

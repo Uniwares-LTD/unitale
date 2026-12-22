@@ -1427,15 +1427,37 @@ test("booklet application facade", async (t) => {
       });
       return requestId;
     }
-    const changeText = (text: string) => ({
+    // G21: the Manager proposes the change; the app prices it from the targets.
+    const proposalTurn = {
+      version: 1,
+      parts: [
+        { type: "prose", text: "You asked to change the outline." },
+        {
+          type: "change",
+          id: "fox-blue",
+          targets: ["outline"],
+          summary: "Make the fox blue.",
+        },
+      ],
+    };
+    const answer = (choices: string[], text = "") => ({
+      version: 1 as const,
+      kind: "answer" as const,
+      choices,
+      text,
+    });
+    const confirm = answer(["confirm"]);
+    const changeReply = () => ({
       version: 1 as const,
       kind: "changes" as const,
       target: outline,
-      text,
+      text: "Make the fox blue.",
     });
+    const raw = (db: Db, id: string) =>
+      db.collection("bookletProductions").findOne({ _id: id as never });
 
     await t.test(
-      "R06 at a question: the conversation names what a typed change would revise",
+      "G21: the conversation prices only a change the Manager proposed",
       async () => {
         const { db, catalog, app } = await fixture(100);
         const id = (await app.start(start(catalog))).productionId;
@@ -1447,8 +1469,13 @@ test("booklet application facade", async (t) => {
         await ask(db, id, textTurn);
         assert.equal((await app.conversation(id)).turns.at(-1)?.status, "open");
         assert.equal(await change(), null);
-        // The outline's approval targets the book's story.
+        // An approval shows the outline, but typed text there is sent to the Manager
+        // unpriced (decision 1): only a proposal is priced.
         await ask(db, id, approvalTurn, 1);
+        assert.equal((await app.conversation(id)).turns.at(-1)?.status, "open");
+        assert.equal(await change(), null);
+        // The proposal names the outline, so the app prices the book's story.
+        await ask(db, id, proposalTurn, 2);
         assert.equal((await app.conversation(id)).turns.at(-1)?.status, "open");
         assert.deepEqual(await change(), { category: "story", subjects: [] });
         // Once the story stage is locked, nothing here can be revised.
@@ -1475,7 +1502,7 @@ test("booklet application facade", async (t) => {
         const started = await app.start(start(catalog));
         const id = started.productionId;
         await showBook(db, id);
-        const requestId = await ask(db, id, approvalTurn);
+        const requestId = await ask(db, id, proposalTurn);
         await settle(db, started.runId, "failed");
         const view = await app.view(id);
         const scope = {
@@ -1488,11 +1515,7 @@ test("booklet application facade", async (t) => {
           action: "quote-revision",
           ...scope,
         })) as { quoteHash: string; credits: number };
-        const question = {
-          key: randomUUID(),
-          requestId,
-          reply: changeText("Make the fox blue."),
-        };
+        const question = { key: randomUUID(), requestId, reply: confirm };
         const command = {
           action: "start-revision" as const,
           ...scope,
@@ -1507,6 +1530,28 @@ test("booklet application facade", async (t) => {
           (error: unknown) =>
             (error as { code?: string }).code === "BOOKLET_CONFLICT" &&
             /This question has closed/.test((error as Error).message),
+        );
+        assert.deepEqual([await jobs(db), await charges(db)], before);
+        // It holds the creator's typed answer, under the page's one key per question: a
+        // stale Confirm for the same question starts nothing and charges nothing.
+        const typed = answer([], "Leave the fox as it is.");
+        await db.collection("bookletRepositoryWrites").updateOne(
+          { "result.humanRequest.requestId": requestId },
+          {
+            $set: {
+              reply: {
+                key: question.key,
+                hash: fingerprint(typed),
+                response: typed,
+                authTime: 1,
+                at: new Date(),
+              },
+            },
+          },
+        );
+        await assert.rejects(
+          app.command(id, command),
+          /This question has closed/,
         );
         assert.deepEqual([await jobs(db), await charges(db)], before);
         // The question holds this very reply (sent while the Run still waited).
@@ -1610,8 +1655,8 @@ test("booklet application facade", async (t) => {
           changeWaitMs: 300,
         });
         await showBook(db, id);
-        const older = await ask(db, id, approvalTurn, 0);
-        const latest = await ask(db, id, approvalTurn, 1);
+        const older = await ask(db, id, proposalTurn, 0);
+        const latest = await ask(db, id, proposalTurn, 1);
         const view = await waiting.view(id);
         const scope = {
           requestId: randomUUID(),
@@ -1631,7 +1676,7 @@ test("booklet application facade", async (t) => {
           question: {
             key: "00000000-0000-4000-8000-000000000001",
             requestId,
-            reply: changeText("Make the fox blue."),
+            reply: confirm,
           },
         });
         const raw = () =>
@@ -1649,10 +1694,7 @@ test("booklet application facade", async (t) => {
             ...command(latest),
             question: {
               ...command(latest).question,
-              reply: {
-                ...changeText("Make the fox blue."),
-                target: { ...outline, revisionId: "other" },
-              },
+              reply: answer(["confirm", "decline"]),
             },
           }),
           (error: unknown) =>
@@ -1675,7 +1717,7 @@ test("booklet application facade", async (t) => {
           receipt!.reply.key,
           "00000000-0000-4000-8000-000000000001",
         );
-        assert.equal(receipt!.reply.response.text, "Make the fox blue.");
+        assert.deepEqual(receipt!.reply.response.choices, ["confirm"]);
         assert.deepEqual([await jobs(db), await charges(db)], before);
         // The Run ends; the same command (same ids) now starts the revision.
         await settle(db, started.runId, "failed");
@@ -1687,7 +1729,7 @@ test("booklet application facade", async (t) => {
               checkpoint: {
                 humanInteraction: {
                   requestId: latest,
-                  part: { type: "approval" },
+                  part: proposalTurn.parts[1],
                 },
               },
             },
@@ -1703,6 +1745,158 @@ test("booklet application facade", async (t) => {
           category: "story",
           subjects: [],
         });
+      },
+    );
+
+    await t.test(
+      "G21: only a confirmed proposal starts at a question, in its own scope; a decline is an answer",
+      async () => {
+        const { db, catalog, app } = await fixture(100);
+        const started = await app.start(start(catalog));
+        const id = started.productionId;
+        await showBook(db, id);
+        const approval = await ask(db, id, approvalTurn, 0);
+        const view = await app.view(id);
+        const scope = {
+          requestId: randomUUID(),
+          expectedVersion: view.version,
+          category: "story" as const,
+          subjects: [],
+        };
+        const quote = (await app.command(id, {
+          action: "quote-revision",
+          ...scope,
+        })) as { quoteHash: string; credits: number };
+        const command = (requestId: string, reply: object = confirm) => ({
+          action: "start-revision" as const,
+          ...scope,
+          quoteHash: quote.quoteHash,
+          acceptedCredits: quote.credits,
+          question: { key: randomUUID(), requestId, reply },
+        });
+        const raw = () =>
+          db.collection("bookletProductions").findOne({ _id: id as never });
+        const before = [await jobs(db), await charges(db)];
+        // Typed text at an ordinary question never starts a paid revision.
+        await assert.rejects(
+          app.command(id, command(approval, changeReply())),
+          /Send your text as an answer/,
+        );
+        const proposal = await ask(db, id, proposalTurn, 1);
+        // A scope other than the proposal's is refused.
+        await assert.rejects(
+          app.command(id, { ...command(proposal), category: "style" }),
+          /differs from the one proposed/,
+        );
+        // The confirmation comes only from the priced start, never as a plain reply.
+        await assert.rejects(
+          app.command(id, {
+            action: "reply",
+            key: randomUUID(),
+            requestId: proposal,
+            reply: confirm,
+          }),
+          /Confirm the change from its price/,
+        );
+        assert.equal("stopRequested" in (await raw())!, false);
+        assert.deepEqual([await jobs(db), await charges(db)], before);
+        // Declining is an ordinary answer: held for the Manager, nothing consumed.
+        const declined = (await app.command(id, {
+          action: "reply",
+          key: randomUUID(),
+          requestId: proposal,
+          reply: answer(["decline"]),
+        })) as { status: string };
+        assert.equal(declined.status, "held");
+        assert.deepEqual([await jobs(db), await charges(db)], before);
+        assert.equal("stopRequested" in (await raw())!, false);
+      },
+    );
+
+    await t.test(
+      "G21: a lock that closes after the proposal refuses its start; short credits show before Confirm",
+      async () => {
+        // 20 credits pay for the start, so a story change past the included one is short.
+        const { db, catalog, app } = await fixture(20);
+        const started = await app.start(start(catalog));
+        const id = started.productionId;
+        await showBook(db, id);
+        const requestId = await ask(db, id, proposalTurn);
+        await settle(db, started.runId, "failed");
+        const view = await app.view(id);
+        const scope = {
+          requestId: randomUUID(),
+          expectedVersion: view.version,
+          category: "story" as const,
+          subjects: [],
+        };
+        const priced = async () =>
+          (await app.command(id, { action: "quote-revision", ...scope })) as {
+            quoteHash: string;
+            credits: number;
+            availableCredits: number;
+          };
+        const quote = await priced();
+        // The package includes one story change.
+        assert.deepEqual([quote.credits, quote.availableCredits], [0, 0]);
+        const question = { key: randomUUID(), requestId, reply: confirm };
+        await db.collection("bookletRepositoryWrites").updateOne(
+          { "result.humanRequest.requestId": requestId },
+          {
+            $set: {
+              reply: {
+                key: question.key,
+                hash: fingerprint(question.reply),
+                response: question.reply,
+                authTime: 1,
+                at: new Date(),
+              },
+            },
+          },
+        );
+        const before = [await jobs(db), await charges(db)];
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              "stageLocks.story": {
+                operationId: "pictures",
+                lockedAt: new Date(),
+                sourceRevisionIds: [],
+              },
+            },
+          },
+        );
+        assert.equal((await app.conversation(id)).change, null);
+        await assert.rejects(
+          app.command(id, {
+            action: "start-revision",
+            ...scope,
+            quoteHash: quote.quoteHash,
+            acceptedCredits: quote.credits,
+            question,
+          }),
+          /stage is locked/,
+        );
+        assert.deepEqual([await jobs(db), await charges(db)], before);
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: id as never },
+            { $set: { "stageLocks.story": null } },
+          );
+        // The included change is used elsewhere: the next one costs credits the wallet lacks.
+        const { orderId } = (await raw(db, id))!;
+        await db.collection("consumptionAllocations").insertOne({
+          _id: randomUUID() as never,
+          orderId,
+          category: "story",
+          subjectId: null,
+          funding: { kind: "included" },
+          revoked: false,
+        });
+        const short = await priced();
+        assert.equal(short.availableCredits < short.credits, true);
       },
     );
 

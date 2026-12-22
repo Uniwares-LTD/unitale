@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useCallback, useState } from "react";
+import { useCallback, useState, useRef } from "react";
 import { ExternalLink } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
 import { Notice, SubmitButton } from "@/components/page-patterns";
@@ -30,9 +30,9 @@ type Asked = { requestId: string; key: string; reply: BookletReply };
 type Problem = "failed" | "busy" | "unknown" | "changed";
 
 /**
- * R06 at a question: a change the creator types at an open question is a revision of
- * what the question shows. It is priced first (the package's included change, or
- * credits), and only their confirmation sends the reply and starts the change.
+ * G21: a change the Manager proposes at a question is priced as soon as the turn opens
+ * (the package's included change, or credits), and only the creator's confirmation sends
+ * the reply and starts the change. Its scope is the app's, derived from the proposal.
  */
 export function useQuestionChange(
   productionId: string,
@@ -63,8 +63,15 @@ export function useQuestionChange(
     .map((subject) => subject.id)
     .filter((id) => !choosable || !picked || picked.includes(id));
 
-  async function review(next: Asked, chosen: string[] = subjects) {
-    if (!scope || quoting) return;
+  // The latest price asked for: one that arrives after its question moved on is dropped.
+  const pricing = useRef(0);
+
+  async function review(next: Asked, chosen?: string[]) {
+    // Another question's change starts afresh; the same one is priced once at a time.
+    const fresh = asked?.requestId !== next.requestId;
+    if (!scope || (quoting && !fresh)) return;
+    chosen ??= fresh ? scope.subjects.map((subject) => subject.id) : subjects;
+    const turn = ++pricing.current;
     setAsked(next);
     setProblem(null);
     setQuoting(true);
@@ -82,6 +89,7 @@ export function useQuestionChange(
           subjects: chosen,
         },
       });
+      if (turn !== pricing.current) return;
       setQuote({
         requestId,
         subjects: chosen,
@@ -91,10 +99,11 @@ export function useQuestionChange(
         available: result.availableCredits,
       });
     } catch {
+      if (turn !== pricing.current) return;
       setQuote(null);
       setProblem("failed");
     } finally {
-      setQuoting(false);
+      if (turn === pricing.current) setQuoting(false);
     }
   }
 
@@ -118,7 +127,12 @@ export function useQuestionChange(
       const code = error instanceof ApiError ? error.code : "";
       if (code === "INSUFFICIENT_CREDITS") {
         setUnsent(null);
-        await review(asked);
+        // Its question closed: there is nothing left to price, so the card says so.
+        if (scope) await review(asked);
+        else {
+          setQuote(null);
+          setProblem("changed");
+        }
       } else if (code === "BOOKLET_START_PENDING") {
         setUnsent(command);
         setProblem(
@@ -152,6 +166,8 @@ export function useQuestionChange(
   }
 
   const cancel = useCallback(() => {
+    pricing.current++;
+    setQuoting(false);
     setPicked(null);
     setQuote(null);
     setAsked(null);
@@ -179,8 +195,17 @@ export function useQuestionChange(
 
 export function QuestionChangeQuote({
   state,
+  onCancel = state.cancel,
+  cancelLabel,
+  onReprice,
 }: {
   state: ReturnType<typeof useQuestionChange>;
+  /** Cancel declines the proposal: a plain reply the Manager reads (G21). */
+  onCancel?: () => void;
+  /** The proposal's decline wording, so the button says what it does (G21). */
+  cancelLabel?: string;
+  /** Prices the proposal again after its price could not be read or changed (G21). */
+  onReprice?: () => void;
 }) {
   const t = useTranslations("ui");
   const { quote, problem } = state;
@@ -195,8 +220,29 @@ export function QuestionChangeQuote({
   return (
     <div className="space-y-3" role="status">
       {problem && <Notice tone="error" title={problemText[problem]} />}
-      {/* Without a price there is no card to cancel: the message is dismissed here. */}
-      {problem && !quote && (
+      {/* Without a price there is no card: the creator can still ask again or decline,
+          and once the question closed, dismiss the message. */}
+      {!quote && onReprice && (
+        <div className="flex flex-wrap gap-2">
+          <SubmitButton
+            pending={state.quoting}
+            className="min-h-(--control-touch-sm) grow"
+            onClick={onReprice}
+          >
+            {t("md8b8392e2c54")}
+          </SubmitButton>
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-(--control-touch-sm)"
+            disabled={state.quoting}
+            onClick={onCancel}
+          >
+            {cancelLabel ?? t("m19766ed6ccb2")}
+          </Button>
+        </div>
+      )}
+      {problem && !quote && !onReprice && (
         <Button
           type="button"
           variant="outline"
@@ -259,9 +305,9 @@ export function QuestionChangeQuote({
                 type="button"
                 variant="outline"
                 className="min-h-(--control-touch-sm) w-full"
-                onClick={state.cancel}
+                onClick={onCancel}
               >
-                {t("m19766ed6ccb2")}
+                {cancelLabel ?? t("m19766ed6ccb2")}
               </Button>
             </>
           ) : (
@@ -278,10 +324,16 @@ export function QuestionChangeQuote({
                 type="button"
                 variant="outline"
                 className="min-h-(--control-touch-sm)"
-                disabled={state.starting}
-                onClick={state.cancel}
+                // A start that may be saved is tried again, not declined: its
+                // confirmation is already the question's answer. Once the question
+                // closed, Cancel only dismisses the card.
+                disabled={
+                  state.starting ||
+                  (state.retrying && onCancel !== state.cancel)
+                }
+                onClick={onCancel}
               >
-                {t("m19766ed6ccb2")}
+                {cancelLabel ?? t("m19766ed6ccb2")}
               </Button>
             </div>
           )}
