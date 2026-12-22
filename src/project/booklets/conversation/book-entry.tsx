@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import Image from "next/image";
 import { ExternalLink, Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -83,10 +83,11 @@ export function readDraft(ownerId: string | null) {
 // The line that states the price; both paid start buttons point to it.
 const priceId = "book-consent-price";
 
-// Send turns into the paid arrow in the same place, so the second click of a
-// double click would buy a book before the price could be read.
-export function isDoublePress(sentAt: number | null, now: number) {
-  return sentAt !== null && now - sentAt < 700;
+// Send turns into the paid arrow in the same place, and the arrow goes live when the
+// price loads, so an impatient second click would buy a book before the price could
+// be read. Counted from Send, then again from the moment the price shows.
+export function isDoublePress(since: number | null, now: number) {
+  return since !== null && now - since < 700;
 }
 
 export type BookEntryProblem =
@@ -157,7 +158,7 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
   const card = useRef<HTMLDivElement>(null);
   const focusCard = useRef(false);
   const submitting = useRef(false);
-  const sentAt = useRef<number | null>(null);
+  const changedAt = useRef<number | null>(null);
   const [idea, setIdea] = useState("");
   const [consent, setConsent] = useState(false);
   const [entry, setEntry] = useState<BookletEntry | null>(null);
@@ -210,6 +211,14 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
   useEffect(() => {
     if (consent && !entry && !pendingStart) loadEntry();
   }, [consent, entry, pendingStart]);
+  // The price has just appeared: the card grew after it took focus, so show it whole.
+  // Before the paid arrow is drawn, so no click can reach it unguarded.
+  const priced = consent && !!entry;
+  useLayoutEffect(() => {
+    if (!priced) return;
+    changedAt.current = performance.now();
+    card.current?.scrollIntoView({ block: "nearest" });
+  }, [priced]);
   const {
     sizes,
     pack,
@@ -263,7 +272,7 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
       return;
     }
     focusCard.current = true;
-    sentAt.current = performance.now();
+    changedAt.current = performance.now();
     setConsent(true);
     setProblem(null);
   }
@@ -276,7 +285,7 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
 
   async function start() {
     if (!storageKey || submitting.current) return;
-    if (isDoublePress(sentAt.current, performance.now())) return;
+    if (isDoublePress(changedAt.current, performance.now())) return;
     let request = pendingStart;
     if (!request) {
       if (!pack) return;
