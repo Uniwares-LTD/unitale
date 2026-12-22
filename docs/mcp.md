@@ -694,7 +694,15 @@ with a new callId; a failed earlier attempt needs no correction metadata. The ap
 is a retry (staging 2026-12-21): the same request as failed, retryable work is its retry, and
 `retryOf` is stored as that work's callId whatever the Manager sent; a changed request is new
 work, with `retryOf` dropped. Context `work[]` rows name their retry in `retriedAs`. Context `work[]`
-rows and the reconcile summary both carry `failureReason`.
+rows and the reconcile summary both carry `failureReason`. A specialist that only asked for
+input made nothing and is stored as `partial`; its context `work[]` row carries
+`needs_input: {proposals: 0, limitations}` (three reasons of at most 200 characters), so the
+Manager still knows it may send that work again after the creator's answer, when
+`latest.result` is gone (#251). The same request sent again unchanged is still refused, and the
+refusal says to ask the creator, not to read a result. Story, art and review
+requests are filled with the answer that arrives in the same exchange, so work sent again on an
+answered question carries it in `constraints.creatorAnswers` and is new work. An answer given
+with a button is sent as the option's words, never its ID.
 A dispatch its Run never started is released the same way (#64): when the worker's
 readback finds the parent execution ended, the row never started and every node of its
 service in the trace recorded on another row, it reads once more, and on the second such
@@ -840,8 +848,8 @@ imported.
   its file is gone (the Run then pauses with `retention_failed`). An exchange that
   carries a decision after the creator's answer sets `humanInteraction.acted` on the
   checkpoint, so the context shows the answer as dealt with. The exchange also keeps the
-  creator's last 6 answers in `checkpoint.answered` (`{requestId, prompt, choices, text, id?}`, cut to
-  160 and 200 characters; `id` is the question part's own ID, when it has one, since journey 5),
+  creator's last 6 answers in `checkpoint.answered` (`{requestId, prompt, choices, labels?, text, id?}`, cut to
+  160 and 200 characters; `labels` are the chosen options' words, since #251; `id` is the question part's own ID, when it has one, since journey 5),
   recorded in the same write as the answer, so a later question does not erase them; the app only
   records them. A plain answer's entry also keeps the answered turn's hash (`turnHash`, a fingerprint
   of the filled turn parts) and the shown work's hash (`shownHash`, a fingerprint of the sorted

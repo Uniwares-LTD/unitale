@@ -13,6 +13,7 @@ import { isLiveManagerJob, liveManagerStatuses } from "./live-run";
 import { bookletRepositoryV2 } from "./repository-v2";
 import { registerBookletWorkV2, bookletReferencesV2Schema } from "./work-v2";
 import {
+  askedForInput,
   workRegistrationV2Schema,
   artifactKindV2Schema,
   type ProductionV2,
@@ -112,6 +113,8 @@ function issuePaths(error: z.ZodError) {
 
 /** One context work row. A failed row carries the bounded reason it produced no result. */
 export function workFact(row: WorkV2 & { resultAvailable: boolean }) {
+  const asked =
+    row.status === "partial" ? askedForInput(row.resultPayload) : null;
   return {
     callId: row.callId,
     requestHash: row.requestHash,
@@ -135,6 +138,7 @@ export function workFact(row: WorkV2 & { resultAvailable: boolean }) {
     resultAvailable:
       row.resultAvailable && row.failureReason !== lostPicture.reason,
     ...(row.failureReason ? { failureReason: row.failureReason } : {}),
+    ...(asked ? { needs_input: asked } : {}),
     ...(row.status === "failed" && row.failureReason === lostPicture.reason
       ? {
           recovery:
@@ -542,6 +546,10 @@ export function createBookletMcpToolsV2(
                   correctionRootId: 1,
                   failureReason: 1,
                   resultObservation: 1,
+                  // Only what `askedForInput` reads, never a proposal's content.
+                  "resultPayload.items.status": 1,
+                  "resultPayload.items.limitations": 1,
+                  "resultPayload.items.proposals.kind": 1,
                   resultAvailable: {
                     $ne: [{ $type: "$resultPayload" }, "missing"],
                   },

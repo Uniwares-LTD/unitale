@@ -20,6 +20,7 @@ import {
 } from "./session-db";
 import {
   FillRefusal,
+  chosenLabels,
   creatorFacts,
   fillAction,
   withAppIndexes,
@@ -1235,6 +1236,13 @@ export function bookletExchangeToolV2(deps: {
           );
           stale = false;
         });
+      // The creator's answer arrives with the decision made on it, and is stored only when this
+      // exchange closes: requests are filled from the state that has it, or a specialist sent
+      // again after its question misses the answer and is refused as a repeat (#251).
+      const answeredProduction = (): Obj => ({
+        ...(s.production as Obj),
+        checkpoint: state,
+      });
       const effectPhases: Record<
         string,
         Parameters<NonNullable<ToolContext["phase"]>>[0]
@@ -1498,7 +1506,7 @@ export function bookletExchangeToolV2(deps: {
               fillAction(
                 name,
                 childArgs,
-                fillStore(bound, actor.uid, s.production as Obj, c),
+                fillStore(bound, actor.uid, answeredProduction(), c),
               ),
             ));
           if (name === "service") childArgs.service = guardAction;
@@ -2694,7 +2702,7 @@ export function bookletExchangeToolV2(deps: {
             fillAction(
               "service",
               { ...args },
-              fillStore(bound, actor.uid, s.production as Obj, c),
+              fillStore(bound, actor.uid, answeredProduction(), c),
             ),
           );
         } catch (error) {
@@ -3855,6 +3863,8 @@ export type AnsweredRecord = {
   requestId: string;
   prompt: string;
   choices: string[];
+  /** The chosen options' labels, for a question's choices: what the creator read and chose. */
+  labels?: string[];
   text: string;
   /** The question part's own ID, when it has one (journey 5: which checkpoint was answered). */
   id?: string;
@@ -3866,8 +3876,8 @@ export type AnsweredRecord = {
 };
 /**
  * Appends a question's answers to the checkpoint's list, one record per question: its prompt
- * (or an approval's subject) cut to 160 characters, the chosen IDs, the typed text cut to
- * 200, and the question's ID. The app only records what the creator answered; what it means
+ * (or an approval's subject) cut to 160 characters, the chosen IDs and their labels (cut to
+ * 160), the typed text cut to 200, and the question's ID. The app only records what the creator answered; what it means
  * is the Manager's to read. An answer already recorded for this request is not recorded again.
  */
 export function recordAnswers(
@@ -3907,6 +3917,9 @@ export function recordAnswers(
       requestId,
       prompt: shown(part),
       choices,
+      ...(isObj(part) && part.type === "question" && choices.length
+        ? { labels: chosenLabels(part, choices).map((v) => cut(v, 160)) }
+        : {}),
       text: cut(r.text, 200),
       ...(id ? { id } : {}),
       ...(repeatable

@@ -369,3 +369,21 @@ export function onlyAskedForInput(result: unknown) {
     )
   );
 }
+
+/**
+ * What the Manager reads on the work row of a specialist that only asked for input
+ * (#251): the row is stored as `partial`, and once the creator has answered, the result
+ * itself is no longer in the context. It says that nothing was made, and why, in the
+ * prompt's own words, so the Manager can send the work again. Null for other results.
+ */
+export function askedForInput(result: unknown) {
+  if (!onlyAskedForInput(result)) return null;
+  const limitations = (result as { items: { limitations?: unknown }[] }).items
+    .flatMap((item) =>
+      Array.isArray(item.limitations) ? item.limitations : [],
+    )
+    .filter((value): value is string => typeof value === "string")
+    .slice(0, 3)
+    .map((value) => (value.length > 200 ? `${value.slice(0, 199)}…` : value));
+  return { proposals: 0, limitations };
+}

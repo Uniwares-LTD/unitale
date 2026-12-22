@@ -1717,11 +1717,16 @@ export function bookletRepositoryV2(
           if (previous) {
             // Name the existing work, so the Manager can reuse or reconcile it (real journey 2:
             // a repeat review of an unchanged picture paused on an unnamed "unresolved" work).
+            // Work that only asked for input has no result to read: sent to look for one, the
+            // Manager paused the book twice (staging 2026-12-22, run 24cc110d).
             const unresolved = () =>
               bookletConflict(
-                ["succeeded", "partial"].includes(previous.status)
-                  ? `Reuse the existing result: this exact work already ran as ${previous.callId} (${previous.status}); read it instead of repeating it${previous.service === "quality-reviewer" ? ", or mark a deliberate repeat review with constraints.attempt" : ""}.`
-                  : `Reconcile existing work, or reuse it, before retrying: ${previous.callId} is ${previous.status}.`,
+                previous.service !== "quality-reviewer" &&
+                  onlyAskedForInput(previous.resultPayload)
+                  ? `Ask the creator for what is missing: ${previous.callId} made nothing, it only asked for input, and this is the same request. Send it again only with something new in it, such as their answer in the item's instruction.`
+                  : ["succeeded", "partial"].includes(previous.status)
+                    ? `Reuse the existing result: this exact work already ran as ${previous.callId} (${previous.status}); read it instead of repeating it${previous.service === "quality-reviewer" ? ", or mark a deliberate repeat review with constraints.attempt" : ""}.`
+                    : `Reconcile existing work, or reuse it, before retrying: ${previous.callId} is ${previous.status}.`,
               );
             // The app decides what is a retry: the same request as failed work retries it,
             // whatever retryOf says, and a changed request is new work (staging 2026-12-21,
