@@ -3075,6 +3075,324 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         }
       },
     );
+    // A fresh production whose call IDs an earlier journey here may have used.
+    const fresh = async () => {
+      await reset();
+      await db.collection("bookletCallOrigins").deleteMany({});
+    };
+    await named(
+      "an answer that contradicts the accepted concept lets the Manager revise it, once, before the story locks (#251, Book C)",
+      async () => {
+        // Staging 2026-12-22, run 31a82cde: the concept was accepted with seven friends, the
+        // creator then chose two, and the manuscript asked which one holds. Both revisions
+        // of the concept were refused as work already made, and the book paused.
+        const brief = [ask("friends", "The book holds two characters. Who?")];
+        const revise = (callId: string) => [
+          {
+            action: "service",
+            final: true,
+            service: "story-planner",
+            callId,
+            operation: "concept",
+            intent: "revise",
+            items: [
+              {
+                targetId: "book-subject",
+                feedback: "Follow the creator's choice: two friends.",
+              },
+            ],
+            sources: [],
+          },
+        ];
+        const asksWhich = (request: string) =>
+          pack("manuscript", request, {
+            items: [
+              {
+                itemId: JSON.parse(request).items[0].itemId,
+                status: "needs_input",
+                proposals: [],
+                limitations: [
+                  "The concept preserves seven friends, while the creator chose two.",
+                ],
+              },
+            ],
+          });
+        const plan = [
+          async () => [
+            indexed("concept", "concept"),
+            ...(await service("story-planner", "concept", "concept", [], {
+              instruction: "Propose the concept.",
+            })),
+          ],
+          async () => [
+            indexed("outline", "outline"),
+            ...(await service(
+              "story-planner",
+              "outline",
+              "outline",
+              ["concept"],
+              { instruction: "Outline the story." },
+            )),
+          ],
+        ];
+        // The manuscript runs on the scripted specialist, which asks for input.
+        const manuscript = (callId: string) => async () => {
+          await fake(false);
+          return service(
+            "manuscript",
+            "write",
+            "story",
+            ["concept", "outline"],
+            { instruction: "Write the story." },
+            { callId },
+          );
+        };
+        const then = (actions: object[]) => async () => {
+          await fake(true);
+          return actions;
+        };
+        const refusals = (run: Awaited<ReturnType<typeof journey>>) =>
+          run.replies.filter((r) => r.refusal).map((r) => r.refusal.reason);
+        const currentOf = async (id: string) =>
+          (await production()).subjects
+            .flatMap((s: any) => s.artifacts)
+            .find((a: any) => a.id === id);
+        try {
+          // Asked for input with no answer since the concept: nothing contradicts it.
+          await fake(true);
+          await fresh();
+          const unanswered = await journey({
+            decisions: [
+              ...plan,
+              manuscript("ask-1"),
+              then(revise("concept-2")),
+              pause,
+            ],
+            children: { manuscript: asksWhich },
+          });
+          assert.equal(refusals(unanswered).length, 1);
+          assert.match(
+            refusals(unanswered)[0],
+            /Go on with the next step: walk-concept already made this work and it is accepted/,
+          );
+
+          // An answer alone does not open it either: no later step was stopped by it.
+          await fresh();
+          const unblocked = await journey({
+            decisions: [
+              ...plan,
+              question(brief),
+              then(revise("concept-2")),
+              pause,
+            ],
+            answers: [answersTo(brief, ["Only two friends"])],
+          });
+          assert.match(refusals(unblocked)[0], /already made this work/);
+
+          // Book C: accepted concept, a later answer, and a manuscript that asks which holds.
+          await fresh();
+          let first: any;
+          const run = await journey({
+            decisions: [
+              ...plan,
+              question(brief),
+              manuscript("ask-1"),
+              async () => {
+                first = await currentOf("concept");
+                return then(revise("concept-2"))();
+              },
+              // What was made from the old concept follows it, as after any story change.
+              (prompt) => (
+                assert.match(prompt, /"reviseNext":"Revise outline first/),
+                // Once: the revision is made and nothing asked for input since.
+                revise("concept-3")
+              ),
+              [
+                {
+                  action: "service",
+                  final: true,
+                  service: "story-planner",
+                  callId: "outline-2",
+                  operation: "outline",
+                  intent: "revise",
+                  items: [{ targetId: "book-subject" }],
+                  sources: ["concept"],
+                },
+              ],
+              async () =>
+                service(
+                  "manuscript",
+                  "write",
+                  "story",
+                  ["concept", "outline"],
+                  { instruction: "Write the story." },
+                  { callId: "write-2" },
+                ),
+              pause,
+            ],
+            answers: [answersTo(brief, ["Only two friends"])],
+            children: { manuscript: asksWhich },
+          });
+          assert.equal(refusals(run).length, 1, JSON.stringify(refusals(run)));
+          const concept = await currentOf("concept");
+          assert.notEqual(concept.currentRevisionId, first.currentRevisionId);
+          assert.equal(concept.acceptedRevisionId, concept.currentRevisionId);
+          const story = await currentOf("story");
+          assert.ok(story.acceptedRevisionId);
+          assert.equal(story.acceptedRevisionId, story.currentRevisionId);
+
+          // Once the story is locked, the same conflict reopens nothing (R06).
+          await fresh();
+          const locked = await journey({
+            decisions: [
+              ...plan,
+              question(brief),
+              manuscript("ask-1"),
+              async () => {
+                await db.collection("bookletProductions").updateOne(
+                  { _id: "production" as never },
+                  {
+                    $set: {
+                      "stageLocks.story": {
+                        operationId: "picture",
+                        lockedAt: new Date(),
+                        sourceRevisionIds: [],
+                      },
+                    },
+                  },
+                );
+                return then(revise("concept-2"))();
+              },
+              pause,
+            ],
+            answers: [answersTo(brief, ["Only two friends"])],
+            children: { manuscript: asksWhich },
+          });
+          assert.match(refusals(locked)[0], /the story stage is locked/);
+        } finally {
+          await fake(false);
+        }
+      },
+    );
+    await named(
+      "an item that only asked for input is sent again, though its sibling was made (#251)",
+      async () => {
+        const samples = ["sample-1", "sample-2"];
+        const specs = (callId: string, subjects: string[], input = {}) => ({
+          action: "service",
+          final: false,
+          service: "art-director",
+          callId,
+          operation: "sample_spec",
+          intent: "create",
+          items: subjects.map((id) => ({
+            itemId: "item-" + id,
+            targetId: id,
+            input: { instruction: "Specify a style sample.", ...input },
+          })),
+          sources: ["style"],
+          registration: { targets: subjects.map((id) => id + "-spec") },
+        });
+        try {
+          await fake(true);
+          await fresh();
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              { $set: { "creativeConfigSnapshot.styleSamples": 2 } },
+            );
+          const run = await journey({
+            decisions: [
+              async () => [
+                indexed("concept", "concept"),
+                ...(await service("story-planner", "concept", "concept", [], {
+                  instruction: "Propose the concept.",
+                })),
+              ],
+              async () => [
+                indexed("style", "style"),
+                ...(await service(
+                  "art-director",
+                  "style",
+                  "style",
+                  ["concept"],
+                  { instruction: "Propose a style." },
+                )),
+              ],
+              async () => {
+                await fake(false);
+                return [
+                  {
+                    action: "index",
+                    subjects: samples.map((id) => ({
+                      id,
+                      kind: "style-sample",
+                      label: id,
+                      pageRole: null,
+                    })),
+                    artifacts: samples.map((id) => ({
+                      artifactId: id + "-spec",
+                      subjectId: id,
+                      kind: "image-spec",
+                    })),
+                  },
+                  specs("both", samples),
+                ];
+              },
+              // The first was made: sending it again is still a repeat.
+              [specs("again-1", ["sample-1"], { note: "Again." })],
+              // The second made nothing, so it is new work.
+              async () => {
+                await fake(true);
+                return [specs("again-2", ["sample-2"], { note: "At dusk." })];
+              },
+              pause,
+            ],
+            children: {
+              "art-director": (request) =>
+                pack("art-director", request, {
+                  items: [
+                    {
+                      itemId: "item-sample-1",
+                      status: "succeeded",
+                      proposals: [
+                        {
+                          subjectId: "sample-1",
+                          kind: "image-spec",
+                          content: {
+                            purpose: "A lantern in the woods.",
+                            requiredFeatures: [],
+                            style: {},
+                          },
+                        },
+                      ],
+                      limitations: [],
+                    },
+                    {
+                      itemId: "item-sample-2",
+                      status: "needs_input",
+                      proposals: [],
+                      limitations: ["Which time of day?"],
+                    },
+                  ],
+                }),
+            },
+          });
+          const refused = run.replies
+            .filter((r) => r.refusal)
+            .map((r) => r.refusal.reason);
+          assert.equal(refused.length, 1, JSON.stringify(refused));
+          assert.match(refused[0], /already attempted by both \(partial\)/);
+          const resent = await db
+            .collection("bookletWork")
+            .findOne({ callId: "again-2" });
+          assert.equal(resent?.status, "succeeded");
+        } finally {
+          await fake(false);
+        }
+      },
+    );
     if (process.env.DECIDE_CORPUS_OUT)
       writeFileSync(
         process.env.DECIDE_CORPUS_OUT,
