@@ -138,6 +138,9 @@ never reviewed. The page could only say "Contact us to carry on".
 **Decision.** At the book-limit pause (`production_usage_bound_reached` or
 `manager_turn_bound_reached`), the book's owner can choose **Finish with what's done**.
 The book is finished on its accepted manifest, with no Run, no paid call and no charge.
+A pause the Manager chose itself after the book used all its text calls is the same
+pause: on staging the Manager paused with its own reason, and Continue would only pause
+again, spending a Manager turn each time. The page shows the book-limit message for it.
 
 - **When it is offered:** the book is unfinished and not expired. Its newest Run ended at
   the book limit, and no Run or saved step is still to run. The manifest is accepted,
