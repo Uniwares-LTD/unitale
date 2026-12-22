@@ -551,3 +551,26 @@ test("creative content rejects ambiguous stable unit and panel identities", () =
     false,
   );
 });
+
+test("finishing as is is a keyed command, and the page offers it only when told", async () => {
+  const { bookletProductionCommandSchema, bookletFinishResultSchema } =
+    await import("../src/project/booklets/application-contract");
+  const key = "11111111-1111-4111-8111-111111111111";
+  assert.deepEqual(
+    bookletProductionCommandSchema.parse({ action: "finish", key }),
+    { action: "finish", key },
+  );
+  assert.throws(() =>
+    bookletProductionCommandSchema.parse({ action: "finish" }),
+  );
+  assert.throws(() =>
+    bookletProductionCommandSchema.parse({
+      action: "finish",
+      key,
+      check: true,
+    }),
+  );
+  assert.deepEqual(bookletFinishResultSchema.parse({ finished: true }), {
+    finished: true,
+  });
+});
