@@ -838,6 +838,13 @@ test("booklet application facade", async (t) => {
           await adminBookletList(db, admin, { owner: owner.uid })
         ).rows.find((row) => row.productionId === olderProductionId);
         assert.equal(drafted?.updatedAt, changedAt.toISOString());
+        // Searching for the unpaid version itself opens the same book.
+        assert.deepEqual(
+          (await adminBookletList(db, admin, { book: productionId })).rows.map(
+            (row) => row.productionId,
+          ),
+          [olderProductionId],
+        );
         await productions.updateOne(
           { _id: productionId as never },
           { $set: { lifecycleState, sourceProductionId, updatedAt } },

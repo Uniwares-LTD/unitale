@@ -186,7 +186,7 @@ export async function adminBookletList(
 ) {
   await requireAdmin(db, actor);
   const filters = adminBookletListSchema.parse(raw);
-  // Allow finding a book by an older production ID; the row then opens that version.
+  // An older production ID also finds its book; the row then opens that version.
   const matchedBookIds: string[] = [];
   let matchedProduction: string | null = null;
   if (filters.book && id.safeParse(filters.book).success) {
@@ -268,7 +268,9 @@ export async function adminBookletList(
       return {
         bookId: row._id,
         productionId:
-          matchedProduction ??
+          (matchedProduction !== row.currentProductionId
+            ? matchedProduction
+            : null) ??
           (production?.lifecycleState === "draft"
             ? production.sourceProductionId
             : null) ??
