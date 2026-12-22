@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useTranslations } from "next-intl";
 import { CopyId } from "@/components/copy-id";
 import { Notice } from "@/components/page-patterns";
 import { Badge } from "@/components/ui/badge";
@@ -9,8 +10,8 @@ import type {
   AdminHistory,
   AdminHistoryKind,
 } from "@/lib/server/booklets/admin-history";
+import type { shownPause } from "./application-contract";
 import { usePauseText } from "./conversation/page-messages";
-import type { PauseMessage } from "./page-progress";
 
 const kinds: Record<AdminHistoryKind, string> = {
   owner: "Owner",
@@ -27,12 +28,12 @@ const kinds: Record<AdminHistoryKind, string> = {
 export function AdminBookHistory({
   history,
   pause,
-  pauseReason,
 }: {
   history: AdminHistory;
-  pause: PauseMessage | null;
-  pauseReason: string | null;
+  /** What the owner's page says now; null when it shows no pause. */
+  pause: ReturnType<typeof shownPause>;
 }) {
+  const t = useTranslations("ui");
   const pauseText = usePauseText();
   const [problems, setProblems] = useState(false);
   const failed = history.entries.filter((entry) => entry.error);
@@ -40,9 +41,22 @@ export function AdminBookHistory({
   return (
     <section aria-labelledby="book-history" className="space-y-4">
       {pause && (
-        <Notice tone="warning" title="This book is paused">
-          <p dir="auto">{pauseText(pause)}</p>
-          {pauseReason && <p dir="auto">{pauseReason}</p>}
+        <Notice
+          tone="warning"
+          title={
+            pause.message === "charge-failed"
+              ? "The charge did not go through"
+              : "This book is paused"
+          }
+        >
+          <p dir="auto">
+            {pause.message === "expired"
+              ? t("m28220663726d")
+              : pause.message === "stopped"
+                ? t("md49bc7868bc1")
+                : pauseText(pause.message)}
+          </p>
+          {pause.reason && <p dir="auto">{pause.reason}</p>}
         </Notice>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">

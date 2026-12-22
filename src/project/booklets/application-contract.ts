@@ -3,6 +3,7 @@ import {
   bookStages,
   doneLines,
   pauseMessages,
+  type PauseMessage,
   stepLines,
   storyboardGroups,
 } from "./page-progress";
@@ -488,6 +489,31 @@ export function conversationPaused(c: BookletProgress) {
     c.charge !== "confirming" &&
     !c.turns.some((t) => t.status === "open" || t.status === "sent")
   );
+}
+/**
+ * The pause the owner's page shows now, or null: `book-conversation.tsx` applies the same
+ * rule. `pause` alone is not enough, because the server fills it in for every ended Run.
+ */
+export function shownPause(
+  c: BookletProgress &
+    Pick<
+      BookletConversation,
+      "state" | "pause" | "pauseReason" | "autoContinue"
+    >,
+): {
+  message: PauseMessage | "expired" | "stopped";
+  reason: string | null;
+} | null {
+  // The owner's page shows a charge problem first, also on a finished book.
+  if (c.charge === "failed") return { message: "charge-failed", reason: null };
+  if (c.charge === "confirming" || c.activity === "confirming") return null;
+  if (!conversationPaused(c)) return null;
+  if (c.turns.at(-1)?.status === "expired")
+    return { message: "expired", reason: null };
+  if (c.state !== "in-progress") return { message: "stopped", reason: null };
+  // The server is about to continue this book by itself.
+  if (c.autoContinue) return null;
+  return { message: c.pause ?? "general", reason: c.pauseReason };
 }
 /**
  * The Library card status (#41 L4): a question waiting for the owner comes
