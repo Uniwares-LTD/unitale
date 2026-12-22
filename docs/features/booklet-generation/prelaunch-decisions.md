@@ -127,3 +127,49 @@ are not verified.
 Option A is accepted: record a cancelled page-data request as a separate
 `request-cancelled` event with status `499`, not as a `500`. The fix is made in Unibase
 and reaches Unitale through the normal template update.
+
+## Finishing as is at the book-limit pause
+
+Accepted by the owner on 2026-12-22, after a Fable review of the code and workflows. A
+staging book used all 80 of its text calls while a late change was still being reviewed.
+It could not be finished, because one description the Manager had used for pictures was
+never reviewed. The page could only say "Contact us to carry on".
+
+**Decision.** At the book-limit pause (`production_usage_bound_reached` or
+`manager_turn_bound_reached`), the book's owner can choose **Finish with what's done**.
+The book is finished on its accepted manifest, with no Run, no paid call and no charge.
+
+- **When it is offered:** the book is unfinished and not expired. Its newest Run ended at
+  the book limit, and no Run or saved step is still to run. The manifest is accepted,
+  covers every purchased page, and is newer than the one the book was last finished with.
+  No paid work is unresolved. The page asks the server, and the server checks again when
+  the button is pressed.
+- **What it accepts:** the completion walk is the Manager's own, with one exception. A
+  source may be the current, unaccepted revision of work the reader never shows, such as
+  a description or a picture spec. The manifest, layout and page pictures must be
+  accepted. Work replaced since it was used is still refused.
+- **The whole-book review is not skipped.** Accepting the manifest already required the
+  review of every page of it (the guard's `wholeBookPass`).
+- **No fallback to older accepted revisions.** The pictures were made from the newer
+  text, so a fallback would record a history that never happened.
+- **What is recorded:** `lifecycleState: completed` and `currentManifestRevisionId`, as a
+  normal completion. The production also gets `completedAsIs {at, unreviewed[]}`, for
+  audit only and not shown to anyone. No acceptance, work, usage or charge record is
+  written.
+- **A finished book reopened by a paid change:** finishing is refused until the change
+  produces a newer accepted manifest, so the paid change is never dropped.
+- **Who:** the book's owner, from the pause message. It costs nothing and ends further
+  work; a new paid version can still change the book. Administration has no booklet
+  actions today.
+
+This amends [PRD R10](prd.md): a completion over unaccepted work is refused, except
+this one case. D22 holds, because this is a creator command like Continue, not a question
+the Manager asks.
+
+### Alternatives considered
+
+- **Raise the book's limit from Administration:** finishes books that have no accepted
+  manifest too, but it spends provider money and needs a new admin action and a model
+  field. It is kept as the support fallback.
+- **A paid change brings its own allowance:** a pricing and consent change that belongs
+  with the change-checkpoint review (#309).

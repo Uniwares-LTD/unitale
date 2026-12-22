@@ -91,6 +91,15 @@ export const productionV2Schema = productionDocumentSchema
         readAt: z.date(),
       })
       .optional(),
+    // Finished as is (owner decision 2026-12-22): the creator ended the book at its limit
+    // with its accepted manifest while some work the reader never shows was unreviewed;
+    // those artifacts are listed. Audit only; a later completion removes it.
+    completedAsIs: z
+      .strictObject({
+        at: z.date(),
+        unreviewed: z.array(id).max(1000),
+      })
+      .optional(),
     checkpointVersion: z.number().int().nonnegative().safe(),
     checkpoint: z.json().nullable(),
   })
