@@ -90,6 +90,7 @@ import {
   bookletPageState,
   endedAtBookLimit,
   outcomeOf,
+  textAllowanceSpent,
   recentBookletRuns,
   stepBudgetStreakAllows,
 } from "./page-state";
@@ -403,7 +404,11 @@ export function bookletApplication(
       p.lifecycleState === "in-progress" &&
       !(p.expiresAt && p.expiresAt.getTime() <= Date.now()) &&
       !!latest &&
-      endedAtBookLimit(latest, p.stopRequested?.reason ?? null) &&
+      endedAtBookLimit(
+        latest,
+        p.stopRequested?.reason ?? null,
+        textAllowanceSpent(p),
+      ) &&
       (latest.status === "succeeded" || canStartNewAttempt(latest)) &&
       (await unboundFlow(p.orderId)) === null
     );

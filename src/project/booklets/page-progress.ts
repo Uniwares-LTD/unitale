@@ -502,6 +502,9 @@ export function pauseMessageFor(input: {
   stopped?: "retryable" | "final" | null;
   // The previous Run stopped the same way (same `stopKeyOf`): the step keeps stopping.
   repeated?: boolean;
+  // The book has used all its text calls (its usage totals): a pause the Manager chose
+  // then is the book's limit, as Continue would only pause again (staging 2026-12-22).
+  textSpent?: boolean;
 }): PauseMessage {
   if (input.stopped === "retryable") return "step-too-long";
   if (input.stopped === "final") return "step-cannot-retry";
@@ -528,6 +531,7 @@ export function pauseMessageFor(input: {
       input.usageReason === "manager_turn_bound_reached")
   )
     return "book-limit";
+  if (input.code === "paused" && input.textSpent) return "book-limit";
   // The Manager's own stop at its turn budget is a pause to continue, though the
   // worker records its partial outcome as failed (#64, owner decision 2026-12-15).
   if (input.code === "step_budget") return "general";
