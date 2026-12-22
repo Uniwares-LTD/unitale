@@ -33,6 +33,7 @@ import {
   type BookletConversation,
   type BookletEntry,
   type BookletReplyResult,
+  type BookletFinishResult,
   type BookletLibraryStatus,
   bookletHistoryKinds,
   bookletBusyMessage,
@@ -87,7 +88,9 @@ import { readWallet } from "../store/credits";
 import { readDefaultBookletPackage } from "./settings";
 import {
   bookletPageState,
+  endedAtBookLimit,
   outcomeOf,
+  textAllowanceSpent,
   recentBookletRuns,
   stepBudgetStreakAllows,
 } from "./page-state";
@@ -386,6 +389,29 @@ export function bookletApplication(
     )
       throw bookletConflict("Run request key was reused with changed inputs.");
     return { productionId, runId: job.run.logicalId };
+  }
+
+  /**
+   * The gate for finishing as is (owner decision 2026-12-22), before the repository's own
+   * checks: an unfinished, unexpired book whose newest Run ended at its limit, with no Run
+   * or saved step still to run.
+   */
+  async function finishable(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+    latest: AiJob | null,
+  ) {
+    return (
+      p.lifecycleState === "in-progress" &&
+      !(p.expiresAt && p.expiresAt.getTime() <= Date.now()) &&
+      !!latest &&
+      endedAtBookLimit(
+        latest,
+        p.stopRequested?.reason ?? null,
+        textAllowanceSpent(p),
+      ) &&
+      (latest.status === "succeeded" || canStartNewAttempt(latest)) &&
+      (await unboundFlow(p.orderId)) === null
+    );
   }
 
   async function latestRun(productionId: string) {
@@ -2121,6 +2147,7 @@ export function bookletApplication(
       | BookletRunReference
       | BookletRetryResult
       | BookletReplyResult
+      | BookletFinishResult
     > {
       requireModule("booklets");
       pathId(productionId);
@@ -2316,6 +2343,25 @@ export function bookletApplication(
             return resumeFlow(productionId);
           case "reply":
             return reply(productionId, command);
+          case "finish": {
+            const p = await repo.getProduction(productionId);
+            // On a finished book only a repeat of the same key succeeds (its receipt
+            // replays); the repository refuses any other.
+            if (
+              p.lifecycleState !== "completed" &&
+              !(await finishable(p, await latestRun(productionId)))
+            )
+              throw bookletConflict(
+                "Only a book that reached its limit, with nothing running, can be finished as it is.",
+              );
+            // The version read with the gate: a Continue since then changed it, and the
+            // repository refuses.
+            await repo.finishAsIs(productionId, {
+              key: command.key,
+              expectedVersion: p.version,
+            });
+            return { finished: true };
+          }
         }
       } finally {
         // The book page's long poll wakes on every command but a quote (#64).
@@ -2750,6 +2796,21 @@ export function bookletApplication(
             : null;
         });
       }
+      // Finishing as is is offered only at the book-limit pause, so its checks (one
+      // transaction walking the manifest's dependencies) run there and nowhere else.
+      const canFinish =
+        !working &&
+        progress.pause === "book-limit" &&
+        (await finishable(p, latest)) &&
+        (await repo
+          .finishAsIs(productionId, {
+            key: fingerprint([productionId, "finish-check"]),
+            check: true,
+          })
+          .then(
+            () => true,
+            () => false,
+          ));
       const references = turns.flatMap(({ turn }) => turnReferences(turn));
       const simulatedParts = await fakeParts(db, actor.uid, {
         revisionIds: references.map(({ target }) => target.revisionId),
@@ -2768,6 +2829,7 @@ export function bookletApplication(
         working,
         activity,
         ...progress,
+        canFinish,
         finished: finishedOf(p.subjects),
         pictures,
         change: await changeScope(p, turns.at(-1)),

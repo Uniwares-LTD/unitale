@@ -79,6 +79,8 @@ export async function bookletPageState(
   production: {
     _id: string;
     stopRequested?: { at?: Date; reason: "account" | "run" | "change" };
+    usage?: { textCalls: number };
+    creativeConfigSnapshot?: { execution: { maxTextCalls: number } };
     subjects: {
       id: string;
       kind: string;
@@ -182,6 +184,7 @@ export async function bookletPageState(
     stopReason: production.stopRequested?.reason ?? null,
     stopped,
     repeated,
+    textSpent: textAllowanceSpent(production),
   });
   // The Manager's own pause carries a readable reason its prompt writes for the
   // creator; the page shows it under the general pause message only, never under
@@ -219,6 +222,44 @@ export async function bookletPageState(
   )
     autoContinue = true;
   return { step: null, service, pauseReason: reason, pause, autoContinue };
+}
+
+/** Whether the book has used all its text calls, by its usage totals (D21). */
+export function textAllowanceSpent(production: {
+  usage?: { textCalls: number };
+  creativeConfigSnapshot?: { execution: { maxTextCalls: number } };
+}) {
+  const limit = production.creativeConfigSnapshot?.execution.maxTextCalls;
+  return (
+    !!production.usage &&
+    limit !== undefined &&
+    production.usage.textCalls >= limit
+  );
+}
+
+/**
+ * Whether a booklet's newest Run ended at the book's own limit: the page's "book-limit"
+ * pause, where the creator may finish the book as it is (owner decision 2026-12-22).
+ * A stop flag or a stopped step takes precedence, as on the page.
+ */
+export function endedAtBookLimit(
+  latest: AiJob | null,
+  stopReason: "account" | "run" | "change" | null,
+  textSpent = false,
+) {
+  if (!latest) return false;
+  const outcome = outcomeOf(latest);
+  return (
+    pauseMessageFor({
+      status: latest.status,
+      failure: latest.failure,
+      code: typeof outcome.code === "string" ? outcome.code : null,
+      usageReason: usageReasonFromOutcome(outcome),
+      stopReason,
+      stopped: latest.stopReason === "step-limit" ? "final" : null,
+      textSpent,
+    }) === "book-limit"
+  );
 }
 
 /** The usage reason an outcome names: in its text, or as the data field `usageReason`. */

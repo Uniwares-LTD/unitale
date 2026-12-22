@@ -202,6 +202,12 @@ review of that exact revision, and a completion without a whole-book review that
 the current manifest. What is reviewed, and what follows a failed review, stays Manager
 policy.
 
+Amended on 2026-12-22 (owner decision,
+[finishing as is](prelaunch-decisions.md#finishing-as-is-at-the-book-limit-pause)): at the
+book-limit pause the creator may finish the book on its accepted manifest, whose review of
+every page was required when it was accepted. That completion alone may include
+unreviewed current revisions of work the reader never shows, and it records them.
+
 Review criteria include missing/wrong/unreadable lettering, missing required story
 content, material character/location inconsistency and unusable layout. Manager
 reviews artifacts before acceptance/downstream use, not every temporary draft.

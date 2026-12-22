@@ -190,6 +190,7 @@ import {
 import {
   productionV2Schema,
   revisionV2Schema,
+  type ProductionV2,
   assessmentDocumentV2Schema,
 } from "../../src/lib/server/booklets/documents-v2";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
@@ -10098,6 +10099,157 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             await db
               .collection("bookletAssessments")
               .deleteMany({ _id: { $in: newer.map((row) => row._id) } });
+          },
+        );
+        await t.test(
+          "finishing as is ends a book on its accepted manifest, taking only unreviewed work the reader never shows",
+          async () => {
+            // The book above, reopened as unfinished at its limit (owner decision 2026-12-22).
+            const productions =
+              db.collection<ProductionV2>("bookletProductions");
+            const saved = (await productions.findOne({ _id: production._id }))!;
+            const owner = bookletRepositoryV2(db, {
+              uid: "owner",
+              authTime: 1,
+            });
+            const set = (patch: Partial<ProductionV2>) =>
+              productions.updateOne({ _id: production._id }, { $set: patch });
+            try {
+              await set({
+                lifecycleState: "in-progress",
+                currentManifestRevisionId: null,
+                mutationLease: null,
+              });
+              const artifacts = saved.subjects.flatMap((s) => s.artifacts);
+              const manifestId = artifacts.find(
+                (a) => a.kind === "book-manifest",
+              )!.acceptedRevisionId!;
+              const layoutRow = revisionV2Schema.parse(
+                await db.collection("bookletRevisions").findOne({
+                  _id: artifacts.find((a) => a.kind === "book-layout")!
+                    .acceptedRevisionId as never,
+                }),
+              );
+              // One source of the layout the reader never shows, left unreviewed.
+              const hidden = layoutRow.sources.find(
+                (source) =>
+                  !["book-manifest", "book-layout", "page-image"].includes(
+                    artifacts.find((a) => a.id === source.artifactId)?.kind ??
+                      "",
+                  ),
+              )!;
+              assert.ok(hidden);
+              const withEntry = async (patch: {
+                acceptedRevisionId: string | null;
+                currentRevisionId: string;
+              }) =>
+                productions.updateOne(
+                  { _id: production._id },
+                  {
+                    $set: {
+                      "subjects.$[].artifacts.$[a].acceptedRevisionId":
+                        patch.acceptedRevisionId,
+                      "subjects.$[].artifacts.$[a].currentRevisionId":
+                        patch.currentRevisionId,
+                    },
+                  },
+                  { arrayFilters: [{ "a.id": hidden.artifactId }] },
+                );
+              await withEntry({
+                acceptedRevisionId: null,
+                currentRevisionId: hidden.revisionId,
+              });
+              const before = (await productions.findOne({
+                _id: production._id,
+              }))!.version;
+              assert.deepEqual(
+                await owner.finishAsIs(production._id, {
+                  key: "finish-check",
+                  check: true,
+                }),
+                { revisionId: manifestId, unreviewed: [hidden.artifactId] },
+              );
+              assert.equal(
+                (await productions.findOne({ _id: production._id }))!.version,
+                before,
+              ); // A check writes nothing.
+              // Work replaced since it was used stays refused.
+              await withEntry({
+                acceptedRevisionId: null,
+                currentRevisionId: "newer-unrelated-revision",
+              });
+              await assert.rejects(
+                owner.finishAsIs(production._id, {
+                  key: "finish-check",
+                  check: true,
+                }),
+                /Revise/,
+              );
+              await withEntry({
+                acceptedRevisionId: null,
+                currentRevisionId: hidden.revisionId,
+              });
+              const at = (await productions.findOne({ _id: production._id }))!
+                .version;
+              const acceptancesBefore = await db
+                .collection("bookletAcceptances")
+                .countDocuments({ productionId: production._id });
+              // A version moved since the caller's check (a Continue) is refused.
+              await assert.rejects(
+                owner.finishAsIs(production._id, {
+                  key: "finish-stale",
+                  expectedVersion: at - 1,
+                }),
+                /Read the context again/,
+              );
+              const finished = await owner.finishAsIs(production._id, {
+                key: "finish-as-is",
+                expectedVersion: at,
+              });
+              assert.deepEqual(finished, {
+                revisionId: manifestId,
+                unreviewed: [hidden.artifactId],
+              });
+              const done = (await productions.findOne({
+                _id: production._id,
+              }))!;
+              assert.equal(done.lifecycleState, "completed");
+              assert.equal(done.currentManifestRevisionId, manifestId);
+              assert.deepEqual(done.completedAsIs?.unreviewed, [
+                hidden.artifactId,
+              ]);
+              assert.equal(
+                await db
+                  .collection("bookletAcceptances")
+                  .countDocuments({ productionId: production._id }),
+                acceptancesBefore,
+              ); // No acceptance is written.
+              // The same key replays; another is refused on the finished book.
+              assert.deepEqual(
+                await owner.finishAsIs(production._id, { key: "finish-as-is" }),
+                finished,
+              );
+              await assert.rejects(
+                owner.finishAsIs(production._id, { key: "finish-again" }),
+                /Accept a newer manifest|Select the immutable manifest/,
+              );
+              // A finished book reopened by a change keeps its manifest until the change
+              // shows its work again: finishing would drop the paid change.
+              await set({ lifecycleState: "in-progress" });
+              await assert.rejects(
+                owner.finishAsIs(production._id, {
+                  key: "finish-reopened",
+                  check: true,
+                }),
+                /Accept a newer manifest/,
+              );
+            } finally {
+              await productions.replaceOne({ _id: production._id }, saved);
+              await db.collection("bookletRepositoryWrites").deleteMany({
+                productionId: production._id,
+                key: { $in: ["finish-as-is"] },
+              });
+            }
           },
         );
         await t.test(

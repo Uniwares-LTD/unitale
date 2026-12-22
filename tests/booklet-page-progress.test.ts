@@ -723,3 +723,25 @@ test("storyboard: groups come from the subjects, in step order", () => {
   });
   assert.equal(groups[2].tiles[2].assetId, "asset-r4");
 });
+
+test("a pause the Manager chose after the book used all its text calls is the book's limit", () => {
+  // Staging 2026-12-22: Continue only paused again, so the page offers finishing instead.
+  assert.equal(
+    pauseMessageFor({ code: "paused", textSpent: true }),
+    "book-limit",
+  );
+  assert.equal(pauseMessageFor({ code: "paused" }), "general");
+  // Anything that takes precedence over a Manager pause still does.
+  assert.equal(
+    pauseMessageFor({
+      code: "stop_requested",
+      stopReason: "run",
+      textSpent: true,
+    }),
+    "run-cancelled",
+  );
+  assert.equal(
+    pauseMessageFor({ code: "step_budget", textSpent: true }),
+    "general",
+  );
+});
