@@ -2301,3 +2301,31 @@ test("a text question without its choices or typed-answer flag is completed, not
   assert.equal(filled.turn.parts[1].freeText, false);
   assert.equal(filled.turn.parts[1].options.length, 2);
 });
+
+test("a correction with its registration inside the item, naming an artifact, is filled", async () => {
+  // Staging 2026-12-22 (run c23fb00c): a page correction sent its registration inside the
+  // item and was refused; resent naming "page-3-page-spec" it was refused for want of a
+  // target, and the book paused.
+  const filled = await fillAction(
+    "service",
+    {
+      service: "page-composer",
+      callId: "fix-page-1-spec",
+      operation: "compose",
+      intent: "revise",
+      items: [
+        {
+          targetIds: ["page-1-spec"],
+          feedback: "Show the crew gone.",
+          registration: { retryOf: "earlier-call", fence: 9 },
+        },
+      ],
+    },
+    store(),
+  );
+  assert.deepEqual(filled.items[0].targetIds, ["page-1"]);
+  assert.equal(filled.items[0].registration, undefined);
+  assert.equal(filled.registration.retryOf, "earlier-call");
+  assert.equal(filled.registration.fence, undefined);
+  assert.ok(filled.registration.targets.includes("page-1-spec"));
+});
