@@ -118,5 +118,5 @@ export function acceptNext(
   const after = rest.length
     ? " Then the rest listed in unaccepted, one at a time."
     : "";
-  return `Review ${next.artifactId} next, then record_acceptance of it: it is saved but not accepted, and the book cannot complete without it. Use quality-reviewer, operation ${operation}, items [{"input":{"targetIds":["${next.artifactId}"]}}]. A stage lock allows this. The page list is already accepted and fully reviewed: do not review it again.${after}`;
+  return `Review ${next.artifactId} next, then record_acceptance of it: it is saved but not accepted, and the book cannot complete without it. Use quality-reviewer, operation ${operation}, items [{"input":{"targetIds":["${next.artifactId}"]}}]. A stage lock allows this. If that review already ran and confirmed findings, correct them first (intent revise). The page list is already accepted and fully reviewed: do not review it again.${after}`;
 }

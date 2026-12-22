@@ -1691,6 +1691,32 @@ test("a whole-book review of an accepted, fully reviewed book names the part lef
     review(book("rev-manifest", "rev-old"), 5, { pageIds: ["page-4"] }),
     named,
   );
+  // A failed review of the part is corrected, not bought again.
+  await refused(
+    review(book("rev-manifest", null), 5, { pageIds: ["page-4"] }),
+    /already ran and confirmed findings, correct them first \(intent revise\)/,
+  );
+  // The part's pass already waits: accept it, and pay for no second review.
+  await refused(
+    fillAction(
+      "service",
+      {
+        service: "quality-reviewer",
+        callId: "review-again",
+        operation: "whole_book",
+        final: false,
+        items: [{ input: { pageIds: ["page-4"] } }],
+      },
+      {
+        ...store([], {
+          ...facts(5),
+          acceptanceReview: { revisionId: "rev-moon" },
+        }),
+        production: book("rev-manifest", null),
+      },
+    ),
+    /^Record_acceptance of moon-description next: its review already passed/,
+  );
   // Any other book reaches the review as before (these fixtures store no manifest text).
   for (const [subjects, covered] of [
     [book("rev-manifest", "rev-moon"), 5],
