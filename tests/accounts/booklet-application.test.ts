@@ -1885,7 +1885,7 @@ test("booklet application facade", async (t) => {
         const job = (await jobs.findOne({ _id: runId as never }))!;
         const endOf = async (
           set: object,
-          shown: "general" | "book-limit" | null = null,
+          shown: "general" | "book-limit" | "charge-failed" | null = null,
         ) => {
           await jobs.replaceOne({ _id: runId as never }, { ...job, ...set });
           const row = (await db
@@ -1961,6 +1961,14 @@ test("booklet application facade", async (t) => {
           "book-limit",
           true,
         ]);
+        // A finished book whose charge failed is not called paused.
+        assert.deepEqual(
+          await endOf(
+            { status: "completed", failure: null, execution: ran("succeeded") },
+            "charge-failed",
+          ),
+          ["The charge did not go through", "charge-failed", true],
+        );
         // An older stopped Run: the book no longer knows why, so nothing is quoted.
         await jobs.insertOne({
           ...job,

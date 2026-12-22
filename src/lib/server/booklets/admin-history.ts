@@ -552,30 +552,34 @@ export async function adminBookletHistory(
             : null,
         repeated: stopKey !== null && stopKey === previousStop,
       });
+    // The book keeps only its latest stop request, so what an older stopped Run
+    // showed is not known and not guessed.
+    const quoted = !paused
+      ? null
+      : newest
+        ? // The page's own notice words these two; they are not Run pauses.
+          shown!.message === "expired" || shown!.message === "stopped"
+          ? null
+          : shown!.message
+        : code === "stop_requested"
+          ? null
+          : pause();
     add(
       `end:${job._id}`,
       job.updatedAt,
       paused ? "pause" : "run",
       paused
-        ? "Book paused"
+        ? // A failed charge can also belong to a finished book.
+          quoted === "charge-failed"
+          ? "The charge did not go through"
+          : "Book paused"
         : carriedOn
           ? "Work reached its step limit and continues by itself"
           : unconfirmed
             ? "Work has no confirmed result"
             : `Work ended: ${settling ? job.execution!.status : job.status}`,
       {
-        // The book keeps only its latest stop request, so what an older stopped Run
-        // showed is not known and not guessed.
-        pause: !paused
-          ? null
-          : newest
-            ? // The page's own notice words these two; they are not Run pauses.
-              shown!.message === "expired" || shown!.message === "stopped"
-              ? null
-              : shown!.message
-            : code === "stop_requested"
-              ? null
-              : pause(),
+        pause: quoted,
         detail: lines(
           text(reason),
           code && `Code: ${code}`,
