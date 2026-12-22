@@ -35,6 +35,7 @@ import {
   adminBookletView,
   readOnlyDb,
 } from "../../src/lib/server/booklets/admin-books";
+import { adminBookletHistory } from "../../src/lib/server/booklets/admin-history";
 import {
   bookletAdminView,
   updateBookletDefaultPackage,
@@ -1851,7 +1852,8 @@ test("booklet application facade", async (t) => {
             ["refusal", "App refused: service", true],
             ["refusal", "An answer could not be delivered", true],
             ["step", "Tool call failed: booklet_exchange_v2", true],
-            ["pause", "Book paused", true],
+            // The question's work changed, so the owner's page asks about that: no pause.
+            ["run", "Work ended: failed", true],
           ],
         );
         const of = (title: string) =>
@@ -1864,10 +1866,10 @@ test("booklet application facade", async (t) => {
         assert.equal(of("Answer").detail, "Keep two friends\nMira and Tom.");
         assert.match(of("App refused: service").detail!, /cast-1 already ran/);
         assert.match(
-          of("Book paused").detail!,
+          of("Work ended: failed").detail!,
           /The cast result is not shown here\./,
         );
-        assert.ok(of("Book paused").pause);
+        assert.equal(of("Work ended: failed").pause, null);
         assert.ok(
           of("App refused: service").ids.some((ref) => ref.value === runId),
         );
@@ -1877,6 +1879,131 @@ test("booklet application facade", async (t) => {
           JSON.stringify(history),
           /abc\.def|hidden|decision-token|Another book/,
         );
+
+        // Only a real pause is called one, and only what the owner saw is quoted.
+        const jobs = db.collection("aiJobs");
+        const job = (await jobs.findOne({ _id: runId as never }))!;
+        const endOf = async (
+          set: object,
+          shown: "general" | "book-limit" | null = null,
+        ) => {
+          await jobs.replaceOne({ _id: runId as never }, { ...job, ...set });
+          const row = (await db
+            .collection("bookletProductions")
+            .findOne({ _id: id as never }))!;
+          const { entries } = await adminBookletHistory(
+            readOnlyDb(db),
+            row as never,
+            shown && { message: shown, reason: null },
+          );
+          const end = entries.find((e) => e.id === "end:" + runId);
+          return end && [end.title, end.pause, end.error];
+        };
+        const ran = (status: string, result?: object) => ({
+          status,
+          outputs: result ? { booklet_result: JSON.stringify(result) } : {},
+        });
+        // Between two polls the job is "unknown" while its Run still works.
+        assert.equal(
+          await endOf({
+            status: "unknown",
+            failure: "timeout",
+            execution: ran("running"),
+          }),
+          undefined,
+        );
+        // Finished well, with its charge still settling.
+        assert.deepEqual(
+          await endOf({
+            status: "unknown",
+            failure: "timeout",
+            execution: ran("succeeded"),
+          }),
+          ["Work ended: succeeded", null, false],
+        );
+        // The owner reads "confirming the charge" here, not a pause.
+        assert.deepEqual(
+          await endOf({
+            status: "unknown",
+            failure: null,
+            execution: ran("succeeded", { code: "paused" }),
+          }),
+          ["Work ended: succeeded", null, false],
+        );
+        const budget = ran("succeeded", { code: "step_budget" });
+        assert.deepEqual(
+          await endOf({
+            execution: budget,
+            autoContinue: { state: "started", at: at(6) },
+          }),
+          ["Work reached its step limit and continues by itself", null, false],
+        );
+        assert.deepEqual(
+          await endOf(
+            {
+              execution: budget,
+              autoContinue: { state: "declined", at: at(6) },
+            },
+            "general",
+          ),
+          ["Book paused", "general", true],
+        );
+        // The newest Run quotes the owner's own page, also when the Run has no code.
+        assert.deepEqual(
+          await endOf(
+            { status: "cancelled", failure: null, execution: null },
+            "general",
+          ),
+          ["Book paused", "general", true],
+        );
+        assert.deepEqual(await endOf({}, "book-limit"), [
+          "Book paused",
+          "book-limit",
+          true,
+        ]);
+        // An older stopped Run: the book no longer knows why, so nothing is quoted.
+        await jobs.insertOne({
+          ...job,
+          _id: "history-later-run" as never,
+          status: "running",
+          execution: null,
+          createdAt: at(7),
+        });
+        assert.deepEqual(
+          await endOf({
+            execution: ran("succeeded", { code: "stop_requested" }),
+          }),
+          ["Book paused", null, true],
+        );
+        // A revision inside the allowance: free, at the time its Run started.
+        const { orderId } = (await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never }))!;
+        await db.collection("consumptionCharges").insertOne({
+          _id: "history-revision" as never,
+          uid: owner.uid,
+          orderId,
+          kind: "revision",
+          amount: 0,
+          refunded: 0,
+          ledgerId: null,
+        });
+        await db.collection("consumptionWorkflows").insertOne({
+          _id: "history-revision" as never,
+          uid: owner.uid,
+          orderId,
+          inputHash: "a".repeat(64),
+          state: "active",
+          jobId: "history-later-run",
+        });
+        const later = (await jobs.findOne({
+          _id: "history-later-run" as never,
+        }))!;
+        const free = (
+          await adminBookletView(db, admin, id, null)
+        ).history.entries.find((e) => e.id === "charge:history-revision");
+        assert.equal(free?.title, "Included revision, no charge");
+        assert.equal(free?.at, later.createdAt.toISOString());
 
         // Past a source's limit the newest records are kept, and the page is told.
         await db.collection("bookletWork").insertMany(

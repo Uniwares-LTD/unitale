@@ -2801,6 +2801,7 @@ test("booklet exchange", async (t) => {
         const { entries } = await adminBookletHistory(
           readOnlyDb(db),
           await production(),
+          null,
         );
         const refused = entries.filter((e) =>
           e.title.startsWith("App refused: "),

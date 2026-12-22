@@ -1,5 +1,6 @@
 import "server-only";
 import type { Db } from "mongodb";
+import type { shownPause } from "../../../project/booklets/application-contract";
 import {
   pauseMessageFor,
   stopKeyOf,
@@ -14,7 +15,12 @@ import {
 import { aiJobs, type AiJob } from "../ai/jobs";
 import { redactEvidence } from "../execution/measurements";
 import { humanRequestV2Schema } from "./documents-v2";
-import { outcomeOf, usageReasonFromOutcome } from "./page-state";
+import { chargeFailures } from "./conversation-state";
+import {
+  autoContinueShowMs,
+  outcomeOf,
+  usageReasonFromOutcome,
+} from "./page-state";
 
 // The administrator's debug history of one booklet (#228): what the owner typed and
 // was shown, each Run, and every recorded failure, oldest first. It only reads records
@@ -46,6 +52,9 @@ const detailMax = 4000;
 // A Run has ended for the owner in these states, whatever its settlement still does.
 const ended = ["succeeded", "failed", "cancelled"];
 const endedExecutions = ["succeeded", "failed", "stopped", "partial-succeeded"];
+// The worker gave up on these. `unknown` is not one: it is the state between two polls
+// of a Run that is still working.
+const stuck = ["needs-review", "settlement-blocked"];
 
 const text = (value: unknown) => {
   if (typeof value !== "string" || !value.trim()) return null;
@@ -162,8 +171,9 @@ export async function adminBookletHistory(
     orderId?: string;
     createdAt?: Date;
     brief?: { idea?: string } | null;
-    stopRequested?: { reason?: "account" | "run" | "change" } | null;
   },
+  /** The pause the owner's page shows now: it decides for the newest Run. */
+  shown: ReturnType<typeof shownPause>,
 ): Promise<AdminHistory> {
   const { _id: productionId, ownerId } = production;
   const shortened: string[] = [];
@@ -295,7 +305,7 @@ export async function adminBookletHistory(
   ]);
   const runs = capped("Runs", jobs);
   const runIds = runs.map((job) => job._id);
-  const [decisions, stages, ledger] = await Promise.all([
+  const [decisions, stages, ledger, flows] = await Promise.all([
     db
       .collection<{
         _id: string;
@@ -349,6 +359,19 @@ export async function adminBookletHistory(
           _id: { $in: charges.flatMap((row) => row.ledgerId ?? []) },
         },
         { projection: { timestamp: 1 } },
+      )
+      .toArray(),
+    // A revision inside the package's allowance has no ledger row: its Run has the time.
+    db
+      .collection<{ _id: string; jobId?: string | null }>(
+        "consumptionWorkflows",
+      )
+      .find(
+        {
+          _id: { $in: charges.flatMap((row) => (row.ledgerId ? [] : row._id)) },
+          uid: ownerId,
+        },
+        { projection: { jobId: 1 } },
       )
       .toArray(),
   ]);
@@ -483,47 +506,80 @@ export async function adminBookletHistory(
     const code = typeof outcome.code === "string" ? outcome.code : null;
     const reason = outcome.reason ?? outcome.message;
     const stopKey = stopKeyOf(code, reason);
-    const over =
-      ended.includes(job.status) ||
-      endedExecutions.includes(job.execution?.status ?? "") ||
-      ["unknown", "needs-review", "settlement-blocked"].includes(job.status);
-    if (!over) continue;
+    const executed = endedExecutions.includes(job.execution?.status ?? "");
+    if (!ended.includes(job.status) && !executed && !stuck.includes(job.status))
+      continue;
+    const newest = index === runs.length - 1;
+    // Between the Run's end and its settlement the job keeps its last poll's failure.
+    const settling =
+      executed && !ended.includes(job.status) && !stuck.includes(job.status);
+    const failure =
+      settling && !chargeFailures.includes(job.failure ?? "")
+        ? null
+        : job.failure;
+    // The server carries on a Run that only ran out of steps: the owner saw work, no pause.
+    const carriedOn =
+      code === "step_budget" &&
+      (job.autoContinue?.state === "started" ||
+        (job.autoContinue?.state === "due" &&
+          Date.now() - job.autoContinue.at.getTime() < autoContinueShowMs));
+    // The owner's page says it is confirming, not paused, while the outcome is unknown.
+    const unconfirmed = job.status === "needs-review" && !executed;
     // The Run ended well when nothing recorded says otherwise.
-    const paused = Boolean(code || job.failure || job.stopReason);
+    const paused = newest
+      ? shown !== null
+      : !carriedOn &&
+        !unconfirmed &&
+        Boolean(code || failure || job.stopReason);
     const stopRow = work.find((row) => row.runId === job._id && row.stop);
     const failed =
-      Boolean(job.failure || job.stopReason) ||
-      !["succeeded", "cancelled"].includes(job.status);
+      !carriedOn &&
+      (Boolean(failure || (job.stopReason && !settling)) ||
+        job.status === "failed" ||
+        stuck.includes(job.status));
+    const pause = () =>
+      pauseMessageFor({
+        status: job.status,
+        failure,
+        code,
+        usageReason: usageReasonFromOutcome(outcome),
+        stopReason: null,
+        stopped:
+          job.stopReason === "step-limit"
+            ? stopRow?.retryable
+              ? "retryable"
+              : "final"
+            : null,
+        repeated: stopKey !== null && stopKey === previousStop,
+      });
     add(
       `end:${job._id}`,
       job.updatedAt,
       paused ? "pause" : "run",
-      paused ? "Book paused" : `Work ended: ${job.status}`,
+      paused
+        ? "Book paused"
+        : carriedOn
+          ? "Work reached its step limit and continues by itself"
+          : unconfirmed
+            ? "Work has no confirmed result"
+            : `Work ended: ${settling ? job.execution!.status : job.status}`,
       {
-        pause: paused
-          ? pauseMessageFor({
-              status: job.status,
-              failure: job.failure,
-              code,
-              usageReason: usageReasonFromOutcome(outcome),
-              // The book keeps only its latest stop request.
-              stopReason:
-                index === runs.length - 1
-                  ? (production.stopRequested?.reason ?? null)
-                  : null,
-              stopped:
-                job.stopReason === "step-limit"
-                  ? stopRow?.retryable
-                    ? "retryable"
-                    : "final"
-                  : null,
-              repeated: stopKey !== null && stopKey === previousStop,
-            })
-          : null,
+        // The book keeps only its latest stop request, so what an older stopped Run
+        // showed is not known and not guessed.
+        pause: !paused
+          ? null
+          : newest
+            ? // The page's own notice words these two; they are not Run pauses.
+              shown!.message === "expired" || shown!.message === "stopped"
+              ? null
+              : shown!.message
+            : code === "stop_requested"
+              ? null
+              : pause(),
         detail: lines(
           text(reason),
           code && `Code: ${code}`,
-          job.failure && `Failure: ${job.failure}`,
+          failure && `Failure: ${failure}`,
           job.failureDetail && `Cause: ${job.failureDetail.reason}`,
           job.stopReason && `Stopped by: ${job.stopReason}`,
           job.autoContinue && `Continues by itself: ${job.autoContinue.state}`,
@@ -598,14 +654,23 @@ export async function adminBookletHistory(
   }
 
   const times = new Map(ledger.map((row) => [row._id, row.timestamp]));
+  const startedBy = new Map(flows.map((row) => [row._id, row.jobId]));
+  const revisionTime = (chargeId: string) =>
+    runs.find((job) => job._id === startedBy.get(chargeId))?.createdAt;
   for (const row of charges)
     add(
       `charge:${row._id}`,
-      row.ledgerId ? times.get(row.ledgerId) : production.createdAt,
+      row.ledgerId
+        ? times.get(row.ledgerId)
+        : row.kind === "revision"
+          ? revisionTime(row._id)
+          : production.createdAt,
       "credits",
       row.ledgerId
         ? `Charged ${row.amount} for this ${row.kind}`
-        : `Price of this ${row.kind}: ${row.amount}, not charged yet`,
+        : row.amount
+          ? `Price of this ${row.kind}: ${row.amount}, not charged yet`
+          : `Included ${row.kind}, no charge`,
       {
         detail: row.refunded ? `Refunded: ${row.refunded}` : null,
         ids: ids({ Ledger: row.ledgerId }),

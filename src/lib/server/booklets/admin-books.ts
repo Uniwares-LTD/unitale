@@ -11,6 +11,7 @@ import {
 import { requireModule } from "../modules";
 import { extensionProductTypes } from "../extensions";
 import { moduleEnabled } from "../../project";
+import { shownPause } from "../../../project/booklets/application-contract";
 import { serverExtensions } from "../../../project/server";
 import { bookletApplication } from "./application";
 import { adminBookletHistory } from "./admin-history";
@@ -279,7 +280,6 @@ export async function adminBookletView(
           orderId: 1,
           createdAt: 1,
           "brief.idea": 1,
-          "stopRequested.reason": 1,
         },
       },
     );
@@ -288,7 +288,11 @@ export async function adminBookletView(
   const conversation = await ownerReader(db, row.ownerId).conversation(
     productionId,
   );
-  const history = await adminBookletHistory(readOnlyDb(db), row);
+  const history = await adminBookletHistory(
+    readOnlyDb(db),
+    row,
+    shownPause(conversation),
+  );
   await accessTransaction(
     db,
     actor.uid,
