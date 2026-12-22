@@ -11,6 +11,7 @@ import { moduleEnabled } from "@/lib/project";
 import { adminPageSession } from "@/lib/server/admin-view";
 import { adminBookletView } from "@/lib/server/booklets/admin-books";
 import { database } from "@/lib/server/mongo";
+import { AdminBookHistory } from "@/project/booklets/admin-book-history";
 import { AdminBookView } from "@/project/booklets/admin-book-view";
 
 export const metadata: Metadata = { title: "Booklet (read-only)" };
@@ -27,7 +28,7 @@ export default async function Page({
   const actor = await adminPageSession();
   const { productionId } = await params;
   const { reason: raw } = await searchParams;
-  const { ownerId, reason, conversation } = await adminBookletView(
+  const { ownerId, reason, conversation, history } = await adminBookletView(
     database(),
     actor,
     productionId,
@@ -86,6 +87,12 @@ export default async function Page({
             <bdi>{conversation.language}</bdi>
           </dd>
         </dl>
+        <AdminBookHistory
+          history={history}
+          pause={conversation.pause}
+          pauseReason={conversation.pauseReason}
+        />
+        <h2 className="text-lg font-semibold">The book as the owner sees it</h2>
         {/* The admin frame stays English; the book keeps its own direction. */}
         <div
           lang={conversation.language}

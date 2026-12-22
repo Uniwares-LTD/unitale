@@ -1711,6 +1711,202 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
+      "#228 the administrator's history explains a stuck book on its own",
+      async () => {
+        const { db, catalog, app } = await fixture(100);
+        const { productionId: id, runId } = await app.start(start(catalog));
+        const other = await app.start(start(catalog));
+        const requestId = await ask(
+          db,
+          id,
+          {
+            version: 1,
+            parts: [
+              { type: "prose", text: "The package allows two characters." },
+              {
+                type: "question",
+                id: "cast",
+                kind: "single",
+                prompt: "What should I prioritize?",
+                options: [
+                  { id: "two", label: "Keep two friends" },
+                  { id: "seven", label: "Keep all seven" },
+                ],
+                freeText: true,
+              },
+            ],
+          },
+          1,
+        );
+        const at = (seconds: number) => new Date(Date.now() + seconds * 1000);
+        await db.collection("bookletRepositoryWrites").updateOne(
+          { "result.humanRequest.requestId": requestId },
+          {
+            $set: {
+              reply: {
+                key: "reply",
+                hash: "a".repeat(64),
+                response: {
+                  version: 1,
+                  kind: "answer",
+                  choices: ["two"],
+                  text: "Mira and Tom.",
+                },
+                authTime: 1,
+                at: at(2),
+              },
+            },
+          },
+        );
+        const refusal = (productionId: string, run: string, reason: string) =>
+          db.collection("bookletRepositoryWrites").insertOne({
+            _id: fingerprint(["refusal", productionId]) as never,
+            ownerId: owner.uid,
+            productionId,
+            scope: "exchange-v2:" + productionId,
+            key: "5:" + run,
+            inputHash: "a".repeat(64),
+            result: {
+              next: "decide-strong",
+              outcomes: [{ action: "service", status: "refused" }],
+              refusal: { action: "service", reason },
+            },
+            createdAt: at(3),
+          });
+        await refusal(
+          id,
+          runId,
+          "Refused begin_work: cast-1 already ran. Bearer abc.def https://x.test/a?token=hidden",
+        );
+        await refusal(
+          other.productionId,
+          other.runId,
+          "Another book's refusal",
+        );
+        await db.collection("runDecisions").insertOne({
+          _id: "history-decision" as never,
+          uid: owner.uid,
+          jobId: runId,
+          nodeId: "human",
+          token: "decision-token",
+          status: "pending",
+          error: "The answer was not accepted.",
+          createdAt: at(4),
+        });
+        await db.collection("runtimeLogs").insertOne({
+          _id: "history-log" as never,
+          event: "mcp-tool",
+          productionId: id,
+          toolName: "booklet_exchange_v2",
+          outcome: "timeout",
+          requestId: "request-1",
+          timestamp: at(5),
+        });
+        await settle(db, runId, "failed");
+        await db.collection("aiJobs").updateOne(
+          { _id: runId as never },
+          {
+            $set: {
+              updatedAt: at(6),
+              execution: {
+                status: "succeeded",
+                outputs: {
+                  booklet_result: JSON.stringify({
+                    status: "partial",
+                    code: "paused",
+                    reason: "The cast result is not shown here.",
+                  }),
+                },
+              },
+            },
+          },
+        );
+
+        const names = (await db.listCollections().toArray())
+          .map((c) => c.name)
+          .filter((name) => !["auditEvents", "control"].includes(name))
+          .sort();
+        const snapshot = async () =>
+          JSON.stringify(
+            await Promise.all(
+              names.map((name) =>
+                db.collection(name).find().sort({ _id: 1 }).toArray(),
+              ),
+            ),
+          );
+        const before = await snapshot();
+        const { history } = await adminBookletView(db, admin, id, null);
+        assert.equal(await snapshot(), before);
+
+        // What the owner typed, was shown and answered, then each failure, in order.
+        assert.deepEqual(
+          history.entries
+            .filter((e) => e.kind !== "credits")
+            .map((e) => [e.kind, e.title, e.error]),
+          [
+            ["owner", "Story idea", false],
+            ["run", "Work started", false],
+            ["shown", "Question", false],
+            ["owner", "Answer", false],
+            ["refusal", "App refused: service", true],
+            ["refusal", "An answer could not be delivered", true],
+            ["step", "Tool call failed: booklet_exchange_v2", true],
+            ["pause", "Book paused", true],
+          ],
+        );
+        const of = (title: string) =>
+          history.entries.find((e) => e.title === title)!;
+        assert.equal(of("Story idea").detail, brief.idea);
+        assert.equal(
+          of("Question").detail,
+          "The package allows two characters.\nWhat should I prioritize?\n• Keep two friends\n• Keep all seven",
+        );
+        assert.equal(of("Answer").detail, "Keep two friends\nMira and Tom.");
+        assert.match(of("App refused: service").detail!, /cast-1 already ran/);
+        assert.match(
+          of("Book paused").detail!,
+          /The cast result is not shown here\./,
+        );
+        assert.ok(of("Book paused").pause);
+        assert.ok(
+          of("App refused: service").ids.some((ref) => ref.value === runId),
+        );
+        assert.deepEqual(history.shortened, []);
+        // No credential, no decision token and no other book reaches the page.
+        assert.doesNotMatch(
+          JSON.stringify(history),
+          /abc\.def|hidden|decision-token|Another book/,
+        );
+
+        // Past a source's limit the newest records are kept, and the page is told.
+        await db.collection("bookletWork").insertMany(
+          Array.from({ length: 301 }, (_, n) => ({
+            _id: "history-work-" + n,
+            ownerId: owner.uid,
+            productionId: id,
+            callId: "call-" + n,
+            actionKey: "history-" + n,
+            runId,
+            service: "story-planner",
+            operation: "cast",
+            targetIds: ["book"],
+            status: "failed",
+            retryOrdinal: 0,
+            retryable: false,
+            failureReason: "x".repeat(5000),
+            updatedAt: at(10 + n),
+          })) as never,
+        );
+        const long = (await adminBookletView(db, admin, id, null)).history;
+        const steps = long.entries.filter((e) => e.id.startsWith("step:"));
+        assert.deepEqual(long.shortened, ["Steps"]);
+        assert.equal(steps.length, 300);
+        assert.ok(!steps.some((e) => e.id === "step:history-work-0"));
+        assert.ok(steps.every((e) => e.detail!.length <= 4001));
+      },
+    );
+
+    await t.test(
       "R06 at a question: a change after the Run ended starts the revision at the fresh price",
       async () => {
         const { db, catalog, app } = await fixture(100);

@@ -119,6 +119,16 @@ it also advances the shared `control` access tick. Pictures come from
 `GET /api/admin/booklets/[productionId]/assets/[assetId]` and are not audited one by one.
 No owner session is created, and the stored booklet model is unchanged.
 
+Above the conversation the page shows the book's history (`admin-history.ts`), oldest first:
+the story idea, every question as the owner read it and the answer they gave, each Run's start
+and end, the pause message their page showed, each specialist step, every action the app refused
+with its reason, failed tool calls and workflow stages, and charges. "Problems only" keeps the
+failures. It is read on the same write-refusing view from records that already exist, so it adds
+no collection. Each source is read newest first up to 300 records, and the page names a source
+that was cut. Texts pass `redactEvidence` and stop at 4,000 characters; decision tokens are never
+read. It cannot show what was never stored: a request refused before the book saved anything (a
+failed Start, Continue or answer) and an error inside the owner's browser.
+
 ## Versioning
 
 Persist `schemaVersion: 1`; catalog/profile/policy revisions identify immutable

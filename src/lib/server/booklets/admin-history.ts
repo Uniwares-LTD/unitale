@@ -1,0 +1,621 @@
+import "server-only";
+import type { Db } from "mongodb";
+import {
+  pauseMessageFor,
+  stopKeyOf,
+  type PauseMessage,
+} from "../../../project/booklets/page-progress";
+import {
+  bookletReplySchema,
+  turnQuestions,
+  type BookletReply,
+  type BookletTurn,
+} from "../../../project/booklets/turn-contract";
+import { aiJobs, type AiJob } from "../ai/jobs";
+import { redactEvidence } from "../execution/measurements";
+import { humanRequestV2Schema } from "./documents-v2";
+import { outcomeOf, usageReasonFromOutcome } from "./page-state";
+
+// The administrator's debug history of one booklet (#228): what the owner typed and
+// was shown, each Run, and every recorded failure, oldest first. It only reads records
+// that already exist, on the caller's read-only database. Each source has a limit, and
+// the page says when one was reached, so a shortened history never looks complete.
+
+export type AdminHistoryKind =
+  "owner" | "shown" | "run" | "pause" | "step" | "refusal" | "credits";
+export type AdminHistoryEntry = {
+  id: string;
+  at: string;
+  kind: AdminHistoryKind;
+  title: string;
+  /** Owner, Manager or app text, as stored; bounded and stripped of access strings. */
+  detail: string | null;
+  /** The pause the owner's page showed; the page adds its current wording. */
+  pause: PauseMessage | null;
+  error: boolean;
+  ids: { label: string; value: string }[];
+};
+export type AdminHistory = {
+  entries: AdminHistoryEntry[];
+  /** Sources with more records than were read; their oldest records are missing. */
+  shortened: string[];
+};
+
+const sourceLimit = 300;
+const detailMax = 4000;
+// A Run has ended for the owner in these states, whatever its settlement still does.
+const ended = ["succeeded", "failed", "cancelled"];
+const endedExecutions = ["succeeded", "failed", "stopped", "partial-succeeded"];
+
+const text = (value: unknown) => {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const safe = String(redactEvidence(value.trim()));
+  return safe.length > detailMax ? `${safe.slice(0, detailMax)}…` : safe;
+};
+const lines = (...values: (string | null | undefined | false)[]) =>
+  text(values.filter(Boolean).join("\n"));
+const ids = (values: Record<string, string | null | undefined>) =>
+  Object.entries(values).flatMap(([label, value]) =>
+    value ? [{ label, value }] : [],
+  );
+
+/** A question as the owner read it, in plain lines. */
+export function turnText(turn: BookletTurn) {
+  return turn.parts
+    .map((part) => {
+      switch (part.type) {
+        case "prose":
+          return part.text;
+        case "question":
+        case "styles":
+          return [
+            part.prompt,
+            ...part.options.map((option) => `• ${option.label}`),
+          ].join("\n");
+        case "overview":
+          return [
+            part.title,
+            ...part.facts.map((fact) => `${fact.label}: ${fact.value}`),
+          ].join("\n");
+        case "synopsis":
+          return `${part.title}\n${part.body}`;
+        case "character":
+        case "location":
+          return `${part.name}: ${part.description}`;
+        case "image":
+          return `[Picture] ${part.alt}`;
+        case "approval":
+          return `[Approve or change] ${part.subject}`;
+        case "milestone":
+          return part.label;
+      }
+    })
+    .join("\n");
+}
+
+/** An answer with the labels the owner chose, not their option IDs. */
+export function replyText(turn: BookletTurn, reply: BookletReply): string {
+  if (reply.kind === "approve") return "Approved";
+  if (reply.kind === "changes") return `Asked for a change: ${reply.text}`;
+  const answer = (
+    options: { id: string; label: string }[],
+    value: { choices: string[]; text: string },
+  ) =>
+    [
+      ...value.choices.map(
+        (id) => options.find((option) => option.id === id)?.label ?? id,
+      ),
+      value.text,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  if (reply.kind === "answers")
+    return reply.items
+      .map((item) => {
+        const asked = turnQuestions(turn).find((q) => q.id === item.partId);
+        return `${asked?.prompt ?? item.partId}\n${answer(asked?.options ?? [], item.reply)}`;
+      })
+      .join("\n");
+  return answer(
+    turn.parts.flatMap((part) =>
+      part.type === "question" || part.type === "styles" ? part.options : [],
+    ),
+    reply,
+  );
+}
+
+type Receipt = {
+  _id: string;
+  createdAt: Date;
+  key?: string;
+  result: {
+    humanRequest?: unknown;
+    refusal?: { action?: unknown; reason?: unknown } | null;
+    outcomes?: { action: string; status: string }[];
+    code?: string;
+    reason?: string;
+  };
+  reply?: { response?: unknown; at?: Date };
+};
+type WorkRow = {
+  _id: string;
+  callId: string;
+  runId: string;
+  service: string;
+  operation: string;
+  targetIds: string[];
+  status: string;
+  retryOrdinal: number;
+  retryable: boolean;
+  failureReason?: string;
+  dispatchedAt?: Date;
+  updatedAt: Date;
+  stop?: { stoppedAt: Date; limitSeconds: number };
+};
+
+/** `db` must be the read-only view; the caller has already checked the administrator. */
+export async function adminBookletHistory(
+  db: Db,
+  production: {
+    _id: string;
+    ownerId: string;
+    orderId?: string;
+    createdAt?: Date;
+    brief?: { idea?: string } | null;
+    stopRequested?: { reason?: "account" | "run" | "change" } | null;
+  },
+): Promise<AdminHistory> {
+  const { _id: productionId, ownerId } = production;
+  const shortened: string[] = [];
+  // Newest first, so a shortened history keeps the records around the last failure.
+  const capped = <T>(name: string, rows: T[]) => {
+    if (rows.length > sourceLimit) shortened.push(name);
+    return rows.slice(0, sourceLimit).reverse();
+  };
+  const page = { sort: { createdAt: -1, _id: -1 } as const };
+  const receipts = db.collection<Receipt>("bookletRepositoryWrites");
+  const receiptFields = {
+    createdAt: 1,
+    key: 1,
+    reply: 1,
+    "result.humanRequest": 1,
+    "result.refusal": 1,
+    "result.outcomes.action": 1,
+    "result.outcomes.status": 1,
+    "result.code": 1,
+    "result.reason": 1,
+  } as const;
+  const [asked, stopped, jobs, work, tools, charges] = await Promise.all([
+    receipts
+      .find(
+        {
+          ownerId,
+          productionId,
+          "result.humanRequest.turn": { $type: "object" },
+        },
+        { ...page, limit: sourceLimit + 1, projection: receiptFields },
+      )
+      .toArray(),
+    receipts
+      .find(
+        {
+          ownerId,
+          productionId,
+          scope: "exchange-v2:" + productionId,
+          $or: [
+            { "result.refusal": { $type: "object" } },
+            { "result.outcomes.status": "refused" },
+            { "result.code": { $type: "string", $nin: ["", "paused"] } },
+          ],
+        } as never,
+        { ...page, limit: sourceLimit + 1, projection: receiptFields },
+      )
+      .toArray(),
+    aiJobs(db)
+      .find(
+        {
+          uid: ownerId,
+          "run.target.adapter": "booklet",
+          "run.target.id": productionId,
+        },
+        {
+          ...page,
+          limit: sourceLimit + 1,
+          projection: {
+            run: 1,
+            runId: 1,
+            status: 1,
+            failure: 1,
+            failureDetail: 1,
+            stopReason: 1,
+            autoContinue: 1,
+            "inputs.late_reply": 1,
+            "execution.status": 1,
+            "execution.outputs.booklet_result": 1,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        },
+      )
+      .toArray() as Promise<AiJob[]>,
+    db
+      .collection<WorkRow>("bookletWork")
+      .find(
+        { ownerId, productionId },
+        {
+          sort: { updatedAt: -1, _id: -1 },
+          limit: sourceLimit + 1,
+          projection: {
+            callId: 1,
+            runId: 1,
+            service: 1,
+            operation: 1,
+            targetIds: 1,
+            status: 1,
+            retryOrdinal: 1,
+            retryable: 1,
+            failureReason: 1,
+            dispatchedAt: 1,
+            updatedAt: 1,
+            stop: 1,
+          },
+        },
+      )
+      .toArray(),
+    db
+      .collection<{
+        _id: string;
+        timestamp: Date;
+        toolName?: string;
+        outcome?: string;
+        requestId?: string;
+        runId?: string;
+      }>("runtimeLogs")
+      .find(
+        {
+          productionId,
+          event: "mcp-tool",
+          outcome: { $type: "string", $ne: "succeeded" },
+        },
+        { sort: { timestamp: -1 }, limit: sourceLimit + 1 },
+      )
+      .toArray(),
+    production.orderId
+      ? db
+          .collection<{
+            _id: string;
+            kind: string;
+            amount: number;
+            refunded: number;
+            ledgerId: string | null;
+          }>("consumptionCharges")
+          .find({ uid: ownerId, orderId: production.orderId }, { limit: 100 })
+          .toArray()
+      : [],
+  ]);
+  const runs = capped("Runs", jobs);
+  const runIds = runs.map((job) => job._id);
+  const [decisions, stages, ledger] = await Promise.all([
+    db
+      .collection<{
+        _id: string;
+        jobId: string;
+        createdAt: Date;
+        error?: string;
+        intent?: { response?: unknown; inputs?: { response?: unknown } };
+        form?: { form_content?: string };
+      }>("runDecisions")
+      .find(
+        { uid: ownerId, jobId: { $in: runIds } },
+        {
+          ...page,
+          limit: sourceLimit + 1,
+          // Never the decision's token: it can answer for the owner.
+          projection: {
+            jobId: 1,
+            createdAt: 1,
+            error: 1,
+            "intent.response": 1,
+            "intent.inputs.response": 1,
+            "form.form_content": 1,
+          },
+        },
+      )
+      .toArray(),
+    db
+      .collection<{
+        _id: string;
+        jobId: string;
+        timestamp: Date;
+        event: { type: string; nodeId?: string; title?: string };
+      }>("runEvents")
+      .find(
+        {
+          uid: ownerId,
+          jobId: { $in: runIds },
+          $or: [
+            { "event.status": "failed" },
+            { "event.type": "decision-expired" },
+          ],
+        },
+        { sort: { timestamp: -1, _id: -1 }, limit: sourceLimit + 1 },
+      )
+      .toArray(),
+    db
+      .collection<{ _id: string; timestamp?: Date }>("creditLedger")
+      .find(
+        {
+          uid: ownerId,
+          _id: { $in: charges.flatMap((row) => row.ledgerId ?? []) },
+        },
+        { projection: { timestamp: 1 } },
+      )
+      .toArray(),
+  ]);
+
+  const entries: AdminHistoryEntry[] = [];
+  const add = (
+    id: string,
+    at: Date | undefined,
+    kind: AdminHistoryKind,
+    title: string,
+    rest: Partial<Omit<AdminHistoryEntry, "id" | "at" | "kind" | "title">> = {},
+  ) => {
+    // A record without its time cannot be placed; it is counted, never guessed.
+    if (!(at instanceof Date) || Number.isNaN(at.getTime())) {
+      if (!shortened.includes("Records without a time"))
+        shortened.push("Records without a time");
+      return;
+    }
+    entries.push({
+      id,
+      at: at.toISOString(),
+      kind,
+      title,
+      detail: null,
+      pause: null,
+      error: false,
+      ids: [],
+      ...rest,
+    });
+  };
+  const runRefs = new Map(
+    runs.map((job) => [
+      job._id,
+      ids({
+        Run: job.run?.logicalId,
+        Attempt: job._id,
+        "Dify run": job.runId,
+      }),
+    ]),
+  );
+  const refs = (jobId: string) => runRefs.get(jobId) ?? ids({ Attempt: jobId });
+
+  add("idea", production.createdAt, "owner", "Story idea", {
+    detail: text(production.brief?.idea),
+    ids: ids({ Book: productionId, Owner: ownerId }),
+  });
+
+  for (const row of capped("Questions", asked)) {
+    const human = humanRequestV2Schema.safeParse(row.result.humanRequest);
+    if (!human.success || !human.data.turn) {
+      add(`question:${row._id}`, row.createdAt, "shown", "Question", {
+        detail: "This question's record can't be read.",
+        error: true,
+      });
+      continue;
+    }
+    const { turn, requestId, runId, formContent } = human.data;
+    const question = ids({ Question: requestId });
+    add(`question:${row._id}`, row.createdAt, "shown", "Question", {
+      detail: text(turnText(turn)),
+      ids: [...question, ...refs(runId)],
+    });
+    // The held reply has its own time. An answer without one (made before replies
+    // were held, or typed on the Run page) is placed right after its question.
+    const native = decisions.find(
+      (d) =>
+        d.jobId === runId &&
+        d.intent !== undefined &&
+        d.form?.form_content?.startsWith(formContent),
+    );
+    const reply = bookletReplySchema.safeParse(
+      row.reply?.response ?? native?.intent?.response,
+    );
+    // An answer kept only as the form's raw text is shown as that text.
+    const answered = reply.success
+      ? text(replyText(turn, reply.data))
+      : text(native?.intent?.inputs?.response);
+    if (answered)
+      add(
+        `reply:${row._id}`,
+        row.reply?.at ?? row.createdAt,
+        "owner",
+        row.reply?.at ? "Answer" : "Answer (its time was not stored)",
+        { detail: answered, ids: question },
+      );
+  }
+
+  for (const row of capped("Refusals and stops", stopped)) {
+    const refusal = row.result.refusal;
+    const refused = (row.result.outcomes ?? [])
+      .filter((outcome) => outcome.status === "refused")
+      .map((outcome) => outcome.action);
+    const attempt = row.key?.split(":").slice(1).join(":");
+    add(
+      `refusal:${row._id}`,
+      row.createdAt,
+      "refusal",
+      refusal || refused.length
+        ? `App refused: ${String(refusal?.action ?? refused.join(", "))}`
+        : `App stopped the Run: ${row.result.code}`,
+      {
+        detail: lines(
+          text(refusal?.reason),
+          row.result.reason !== refusal?.reason && text(row.result.reason),
+          row.result.code && `Code: ${row.result.code}`,
+        ),
+        error: true,
+        ids: attempt ? refs(attempt) : [],
+      },
+    );
+  }
+
+  let previousStop: string | null = null;
+  for (const [index, job] of runs.entries()) {
+    const late = text(job.inputs?.late_reply);
+    if (late)
+      add(
+        `late:${job._id}`,
+        job.createdAt,
+        "owner",
+        "Answer sent with Continue, after its question closed",
+        { detail: late },
+      );
+    add(
+      `run:${job._id}`,
+      job.createdAt,
+      "run",
+      job.run?.predecessorId || index > 0 ? "Work continued" : "Work started",
+      { ids: refs(job._id) },
+    );
+    const outcome = outcomeOf(job);
+    const code = typeof outcome.code === "string" ? outcome.code : null;
+    const reason = outcome.reason ?? outcome.message;
+    const stopKey = stopKeyOf(code, reason);
+    const over =
+      ended.includes(job.status) ||
+      endedExecutions.includes(job.execution?.status ?? "") ||
+      ["unknown", "needs-review", "settlement-blocked"].includes(job.status);
+    if (!over) continue;
+    // The Run ended well when nothing recorded says otherwise.
+    const paused = Boolean(code || job.failure || job.stopReason);
+    const stopRow = work.find((row) => row.runId === job._id && row.stop);
+    const failed =
+      Boolean(job.failure || job.stopReason) ||
+      !["succeeded", "cancelled"].includes(job.status);
+    add(
+      `end:${job._id}`,
+      job.updatedAt,
+      paused ? "pause" : "run",
+      paused ? "Book paused" : `Work ended: ${job.status}`,
+      {
+        pause: paused
+          ? pauseMessageFor({
+              status: job.status,
+              failure: job.failure,
+              code,
+              usageReason: usageReasonFromOutcome(outcome),
+              // The book keeps only its latest stop request.
+              stopReason:
+                index === runs.length - 1
+                  ? (production.stopRequested?.reason ?? null)
+                  : null,
+              stopped:
+                job.stopReason === "step-limit"
+                  ? stopRow?.retryable
+                    ? "retryable"
+                    : "final"
+                  : null,
+              repeated: stopKey !== null && stopKey === previousStop,
+            })
+          : null,
+        detail: lines(
+          text(reason),
+          code && `Code: ${code}`,
+          job.failure && `Failure: ${job.failure}`,
+          job.failureDetail && `Cause: ${job.failureDetail.reason}`,
+          job.stopReason && `Stopped by: ${job.stopReason}`,
+          job.autoContinue && `Continues by itself: ${job.autoContinue.state}`,
+          `Run status: ${job.status}`,
+        ),
+        error: paused || failed,
+        ids: refs(job._id),
+      },
+    );
+    previousStop = stopKey;
+  }
+
+  for (const row of capped("Steps", work)) {
+    const bad =
+      Boolean(row.failureReason || row.stop) || row.status === "failed";
+    add(
+      `step:${row._id}`,
+      // A failed step is placed when it failed, any other when it was sent.
+      bad
+        ? (row.stop?.stoppedAt ?? row.updatedAt)
+        : (row.dispatchedAt ?? row.updatedAt),
+      "step",
+      `${row.service}: ${row.operation} (${row.status})`,
+      {
+        detail: lines(
+          Boolean(row.targetIds?.length) &&
+            `For: ${(row.targetIds ?? []).join(", ")}`,
+          row.retryOrdinal > 0 && `Retry ${row.retryOrdinal}`,
+          row.stop && `Stopped at its ${row.stop.limitSeconds} s limit`,
+          text(row.failureReason),
+        ),
+        error: bad,
+        ids: [...ids({ Call: row.callId }), ...refs(row.runId)],
+      },
+    );
+  }
+
+  for (const row of capped("Failed tool calls", tools))
+    add(
+      `tool:${row._id}`,
+      row.timestamp,
+      "step",
+      `Tool call failed: ${row.toolName ?? "unknown tool"}`,
+      {
+        detail: row.outcome ? `Outcome: ${row.outcome}` : null,
+        error: true,
+        ids: ids({ Request: row.requestId, "Dify run": row.runId }),
+      },
+    );
+
+  for (const row of capped("Failed Run stages", stages))
+    add(
+      `stage:${row._id}`,
+      row.timestamp,
+      "step",
+      row.event.type === "decision-expired"
+        ? "Question expired before an answer"
+        : `Workflow stage failed: ${row.event.title ?? row.event.nodeId ?? "unknown"}`,
+      { error: true, ids: refs(row.jobId) },
+    );
+
+  for (const row of capped("Run questions", decisions)) {
+    const problem = text(row.error);
+    if (problem)
+      add(
+        `decision:${row._id}`,
+        row.createdAt,
+        "refusal",
+        "An answer could not be delivered",
+        { detail: problem, error: true, ids: refs(row.jobId) },
+      );
+  }
+
+  const times = new Map(ledger.map((row) => [row._id, row.timestamp]));
+  for (const row of charges)
+    add(
+      `charge:${row._id}`,
+      row.ledgerId ? times.get(row.ledgerId) : production.createdAt,
+      "credits",
+      row.ledgerId
+        ? `Charged ${row.amount} for this ${row.kind}`
+        : `Price of this ${row.kind}: ${row.amount}, not charged yet`,
+      {
+        detail: row.refunded ? `Refunded: ${row.refunded}` : null,
+        ids: ids({ Ledger: row.ledgerId }),
+      },
+    );
+
+  // Same time: a question before its answer, a Run's start before its end.
+  const order = entries.map((entry, index) => ({ entry, index }));
+  order.sort(
+    (a, b) => a.entry.at.localeCompare(b.entry.at) || a.index - b.index,
+  );
+  return { entries: order.map(({ entry }) => entry), shortened };
+}

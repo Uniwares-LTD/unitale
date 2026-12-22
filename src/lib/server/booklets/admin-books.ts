@@ -13,6 +13,7 @@ import { extensionProductTypes } from "../extensions";
 import { moduleEnabled } from "../../project";
 import { serverExtensions } from "../../../project/server";
 import { bookletApplication } from "./application";
+import { adminBookletHistory } from "./admin-history";
 import { bookletMissing } from "./context";
 import { id } from "./documents";
 import { exchangeCallDb } from "./session-db";
@@ -269,13 +270,25 @@ export async function adminBookletView(
   const reason = normalizeViewReason(rawReason);
   await requireAdmin(db, actor);
   const row = await db
-    .collection<{ _id: string; ownerId: string }>("bookletProductions")
-    .findOne({ _id: productionId }, { projection: { ownerId: 1 } });
+    .collection<Parameters<typeof adminBookletHistory>[1]>("bookletProductions")
+    .findOne(
+      { _id: productionId },
+      {
+        projection: {
+          ownerId: 1,
+          orderId: 1,
+          createdAt: 1,
+          "brief.idea": 1,
+          "stopRequested.reason": 1,
+        },
+      },
+    );
   if (!row) throw bookletMissing();
   // Read first, so a deleted or unreadable book records no opening.
   const conversation = await ownerReader(db, row.ownerId).conversation(
     productionId,
   );
+  const history = await adminBookletHistory(readOnlyDb(db), row);
   await accessTransaction(
     db,
     actor.uid,
@@ -295,7 +308,7 @@ export async function adminBookletView(
     },
     actor.auth_time,
   );
-  return { ownerId: row.ownerId, reason, conversation };
+  return { ownerId: row.ownerId, reason, conversation, history };
 }
 
 /** One picture of the booklet, for the read-only view. Not audited per picture. */
