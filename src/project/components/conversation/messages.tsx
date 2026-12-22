@@ -226,49 +226,8 @@ function StoryboardTile({ state, src, zoomSrc, label }: StoryboardTileView) {
     document.addEventListener("keydown", close, true);
     return () => document.removeEventListener("keydown", close, true);
   }, [zoom]);
-  return (
-    <li
-      aria-current={state === "current" ? "step" : undefined}
-      data-unitale-tile={state}
-      tabIndex={zoomable ? 0 : undefined}
-      onPointerEnter={
-        zoomable
-          ? (event) => {
-              // The preview is a React child: entering it is not entering the tile.
-              if (
-                event.pointerType === "mouse" &&
-                event.currentTarget.contains(event.target as Node)
-              )
-                setZoom((current) => current ?? "hover");
-            }
-          : undefined
-      }
-      onPointerLeave={
-        zoomable
-          ? () => setZoom((current) => (current === "hover" ? null : current))
-          : undefined
-      }
-      onFocus={zoomable ? hold : undefined}
-      onClick={zoomable ? hold : undefined}
-      onBlur={zoomable ? hide : undefined}
-      onKeyDown={
-        zoomable
-          ? (event) => {
-              if (event.key !== "Enter" && event.key !== " ") return;
-              event.preventDefault();
-              hold();
-            }
-          : undefined
-      }
-      className={cn(
-        "relative aspect-2/3 w-10 shrink-0 rounded-(--x-unitale-radius-media) border sm:w-12",
-        state === "done" && "border-border bg-muted",
-        state === "current" && "border-primary bg-muted",
-        state === "pending" && "border-dashed border-border",
-        zoomable &&
-          "cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-      )}
-    >
+  const picture = (
+    <>
       <span className="sr-only">{label}</span>
       <span
         className="absolute inset-0 grid place-items-center overflow-hidden rounded-[inherit]"
@@ -297,11 +256,45 @@ function StoryboardTile({ state, src, zoomSrc, label }: StoryboardTileView) {
           />
         )}
       </span>
+    </>
+  );
+  return (
+    <li
+      aria-current={state === "current" ? "step" : undefined}
+      data-unitale-tile={state}
+      className={cn(
+        "relative aspect-2/3 w-10 shrink-0 rounded-(--x-unitale-radius-media) border sm:w-12",
+        state === "done" && "border-border bg-muted",
+        state === "current" && "border-primary bg-muted",
+        state === "pending" && "border-dashed border-border",
+      )}
+    >
+      {zoomable ? (
+        <button
+          type="button"
+          onPointerEnter={(event) => {
+            if (event.pointerType === "mouse")
+              setZoom((current) => current ?? "hover");
+          }}
+          onPointerLeave={() =>
+            setZoom((current) => (current === "hover" ? null : current))
+          }
+          onFocus={hold}
+          onClick={hold}
+          onBlur={hide}
+          className="absolute inset-0 cursor-zoom-in rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          {picture}
+        </button>
+      ) : (
+        picture
+      )}
       {zoomable &&
         zoom &&
         src &&
         createPortal(
-          // Decorative: the tile's own text already names the picture.
+          // Decorative: the tile's own text already names the picture. It is beside the
+          // button, so its pointer and clicks never count as the button's.
           <div
             aria-hidden="true"
             data-unitale-tile-zoom=""
