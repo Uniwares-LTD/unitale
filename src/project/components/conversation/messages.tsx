@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, Check, ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -213,6 +213,9 @@ function StoryboardTile({ state, src, zoomSrc, label }: StoryboardTileView) {
   // Clicking a hovered tile also focuses it: the hover keeps its mode.
   const hold = () => setZoom((current) => current ?? "held");
   const hide = () => setZoom(null);
+  // Leaving the window blurs the tile but keeps it the page's focus, and coming back
+  // focuses it again: that focus is not a request to see the picture.
+  const returning = useRef(false);
   // A tile drawn again has no finished picture to show.
   if (zoom && !zoomable) setZoom(null);
   useEffect(() => {
@@ -279,9 +282,15 @@ function StoryboardTile({ state, src, zoomSrc, label }: StoryboardTileView) {
           onPointerLeave={() =>
             setZoom((current) => (current === "hover" ? null : current))
           }
-          onFocus={hold}
+          onFocus={() => {
+            if (!returning.current) hold();
+            returning.current = false;
+          }}
           onClick={hold}
-          onBlur={hide}
+          onBlur={(event) => {
+            returning.current = document.activeElement === event.currentTarget;
+            hide();
+          }}
           className="absolute inset-0 cursor-zoom-in rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
           {picture}
