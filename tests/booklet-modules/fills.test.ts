@@ -1,7 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Actions and stored records are untyped JSON here, as the exchange reads them. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedForInput } from "../../src/lib/server/booklets/documents-v2";
+import {
+  askedForInput,
+  askedForInputAbout,
+} from "../../src/lib/server/booklets/documents-v2";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import { recordAnswers } from "../../src/lib/server/booklets/exchange-v2";
 import {
@@ -2373,6 +2376,146 @@ test("only a result that made nothing is marked as asking for input (#251)", () 
   })!;
   assert.equal(long.limitations.length, 3);
   assert.ok(Buffer.byteLength(JSON.stringify(long)) < 700);
+});
+
+// Review of #329: one item may make several subjects, so an item that only asked does not
+// show that nothing was made for the subject it names.
+test("a subject a sibling item made is not counted as only asked about", () => {
+  const work = (
+    requested: [itemId: string, targetId: string, pageIds?: string[]][],
+    returned: [itemId: string, status: string, made: string[]][],
+  ) => ({
+    requestPayload: {
+      items: requested.map(([itemId, targetId, pageIds]) => ({
+        itemId,
+        targetId,
+        input: pageIds ? { pageIds } : {},
+      })),
+    },
+    resultPayload: {
+      items: returned.map(([itemId, status, made]) => ({
+        itemId,
+        status,
+        proposals: made.map((subjectId) => ({ subjectId, content: {} })),
+        limitations: [],
+      })),
+    },
+  });
+  // A composition: the first item covers both pages, the second names page 2 again.
+  const pages = [
+    ["a", "page-1", ["page-1", "page-2"]],
+    ["b", "page-2", ["page-2"]],
+  ] as [string, string, string[]][];
+  const both = work(pages, [
+    ["a", "succeeded", ["page-1", "page-2"]],
+    ["b", "needs_input", []],
+  ]);
+  assert.equal(askedForInputAbout(both, ["page-2"]), false);
+  assert.equal(askedForInputAbout(both, ["page-1"]), false);
+  // The first item failed on both pages: page 2 was attempted, not only asked about.
+  const failed = work(pages, [
+    ["a", "failed", []],
+    ["b", "needs_input", []],
+  ]);
+  assert.equal(askedForInputAbout(failed, ["page-2"]), false);
+  // A cast: the character's item also returned the book's roster.
+  const cast = work(
+    [
+      ["a", "pip"],
+      ["b", "book"],
+    ],
+    [
+      ["a", "succeeded", ["pip", "book"]],
+      ["b", "needs_input", []],
+    ],
+  );
+  assert.equal(askedForInputAbout(cast, ["book"]), false);
+  // Nothing was made for the second page: it may be sent again, the first may not.
+  const apart = work(
+    [
+      ["a", "page-1", ["page-1"]],
+      ["b", "page-2", ["page-2"]],
+    ],
+    [
+      ["a", "succeeded", ["page-1"]],
+      ["b", "needs_input", []],
+    ],
+  );
+  assert.equal(askedForInputAbout(apart, ["page-2"]), true);
+  assert.equal(askedForInputAbout(apart, ["page-1"]), false);
+  assert.equal(askedForInputAbout(apart, ["page-1", "page-2"]), false);
+});
+
+// The Manager's prompt teaches a composition as targetIds with pageIds; a stored item may
+// also carry targetIds alone, or pageIds alone.
+test("an item's subjects are read from targetId, targetIds and pageIds", () => {
+  const work = (
+    requested: object[],
+    second: { status: string; made?: string[] },
+  ) => ({
+    requestPayload: {
+      items: requested.map((item, n) => ({
+        itemId: "item-" + (n + 1),
+        input: {},
+        ...item,
+      })),
+    },
+    resultPayload: {
+      items: [
+        { status: "succeeded", made: ["page-1"] },
+        { made: [] as string[], ...second },
+      ].map(({ status, made }, n) => ({
+        itemId: "item-" + (n + 1),
+        status,
+        proposals: made.map((subjectId) => ({ subjectId, content: {} })),
+        limitations: [],
+      })),
+    },
+  });
+  const asked = { status: "needs_input" };
+  const shapes: ((id: string) => object)[] = [
+    (id) => ({ targetId: id }),
+    (id) => ({ targetIds: [id] }),
+    (id) => ({ input: { pageIds: [id] } }),
+    (id) => ({ targetIds: [id], input: { pageIds: [id] } }),
+  ];
+  // Each shape beside each other shape: the one that asked is open, the made one is not.
+  for (const first of shapes)
+    for (const second of shapes) {
+      const items = [first("page-1"), second("page-2")];
+      const about = (result: { status: string; made?: string[] }, id: string) =>
+        askedForInputAbout(work(items, result), [id]);
+      assert.equal(about(asked, "page-2"), true, JSON.stringify(items));
+      assert.equal(about(asked, "page-1"), false);
+      assert.equal(about({ status: "failed" }, "page-2"), false);
+      assert.equal(
+        about({ status: "succeeded", made: ["page-2"] }, "page-2"),
+        false,
+      );
+      // Not named by any item.
+      assert.equal(about(asked, "page-3"), false);
+    }
+  // One asking item with several subjects: all are open, unless a sibling made one.
+  const several = [
+    { targetIds: ["page-1"] },
+    { targetIds: ["page-2", "page-3"] },
+  ];
+  assert.equal(
+    askedForInputAbout(work(several, asked), ["page-2", "page-3"]),
+    true,
+  );
+  const overlapping = [
+    { targetIds: ["page-1"] },
+    { targetIds: ["page-1", "page-2"] },
+  ];
+  assert.equal(askedForInputAbout(work(overlapping, asked), ["page-1"]), false);
+  // An item that names nothing may have been for the subject.
+  assert.equal(
+    askedForInputAbout(work([{}, { targetIds: ["page-2"] }], asked), [
+      "page-2",
+    ]),
+    false,
+  );
 });
 
 // Staging 2026-12-22 (#251): a button answer reached the cast specialist as its option ID,
