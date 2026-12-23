@@ -83,6 +83,8 @@ test("disabled booklets module refuses every application and admin entry point",
 test("#325: the library lists the deleted books during a search too", async () => {
   const deleted = [{ id: "p", title: "Gone", recoverUntil: new Date(0) }];
   const stub = () => null;
+  // The real one needs React's client build, which this test's condition leaves out.
+  mock.module("next/navigation", { exports: { notFound: stub } });
   mock.module("next-intl/server", {
     exports: { getTranslations: async () => String },
   });

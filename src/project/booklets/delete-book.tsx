@@ -149,8 +149,12 @@ export function RestoreBook({ id, title }: { id: string; title: string }) {
       document.getElementById("library-title")?.focus();
       toast.confirm(t("m205de9d33c67"));
       router.refresh();
-    } catch {
-      toast.error(t("m3c93196b1cd5"));
+    } catch (error) {
+      // The recovery time ended while this page was open: the refresh removes the entry.
+      const ended =
+        error instanceof ApiError && error.code === "BOOKLET_NOT_FOUND";
+      toast.error(ended ? t("m5e0b7c42d918") : t("m3c93196b1cd5"));
+      if (ended) router.refresh();
       setPending(false);
     }
   }
