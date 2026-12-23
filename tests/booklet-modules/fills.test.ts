@@ -1797,6 +1797,171 @@ test("G: a manifest's pages follow the layout's order with the cover first, and 
   }
 });
 
+test("a cover is drawn beside the references of the characters its specification names (#251)", async () => {
+  // Staging 2026-12-22: a cover prints only the title, so it was given the characters of
+  // the title's unit alone, and one who joins the story later was drawn without a reference.
+  const people = [
+    { id: "char-nour", label: "Nour", kind: "character" },
+    { id: "char-ann", label: "Ann", kind: "character" },
+    { id: "harbour", label: "Old Harbour", kind: "location" },
+    { id: "char-hazel", label: "Hazel", kind: "character" },
+    { id: "char-huda", label: "هدى", kind: "character" },
+  ];
+  const asset = (id: string) => ({
+    assetId: "asset-" + id,
+    sha256: "e".repeat(64),
+  });
+  const title = {
+    textId: "title",
+    kind: "title",
+    text: "Home",
+    start: 0,
+    end: 4,
+  };
+  const manuscript = {
+    kind: "manuscript",
+    units: [
+      {
+        id: "u1",
+        subjects: ["char-nour"],
+        texts: [{ id: "title", kind: "title", text: "Home" }],
+      },
+      {
+        id: "u2",
+        subjects: ["char-hazel"],
+        texts: [{ id: "t2", kind: "narration", text: "Hazel arrives." }],
+      },
+    ],
+  };
+  const fill = async (
+    composition: string,
+    pageRole = "cover",
+    lettering: object[] = [title],
+    more: object = {},
+  ) => {
+    const spec = {
+      kind: "page-spec",
+      pageId: "page-c",
+      composition,
+      ...more,
+      panels: [{ id: "p1", lettering, noText: !lettering.length }],
+    };
+    const added = [
+      revision("rev-cover-spec", "page-c-spec", "page-c", spec),
+      revision("rev-cover-script", "book-manuscript", "book", manuscript),
+      ...people.map(({ id }) =>
+        revision(
+          "rev-ref-" + id,
+          id + "-reference",
+          id,
+          { kind: "reference", asset: asset(id) },
+          [asset(id)],
+        ),
+      ),
+    ];
+    rows.push(...added);
+    try {
+      const s = store();
+      const filled = await fillAction(
+        "service",
+        {
+          service: "image-executor",
+          callId: "c",
+          operation: "prepare",
+          items: [{ targetId: "page-c" }],
+        },
+        {
+          ...s,
+          production: {
+            ...production,
+            subjects: [
+              {
+                id: "book",
+                kind: "book",
+                artifacts: [
+                  artifact("book-style", "style", "rev-style"),
+                  artifact("book-layout", "book-layout", "rev-layout"),
+                  artifact("book-manuscript", "manuscript", "rev-cover-script"),
+                ],
+              },
+              ...people.map((subject) => ({
+                ...subject,
+                artifacts: [
+                  artifact(
+                    subject.id + "-reference",
+                    "reference",
+                    "rev-ref-" + subject.id,
+                  ),
+                ],
+              })),
+              {
+                id: "page-c",
+                kind: "page",
+                pageRole,
+                artifacts: [
+                  artifact("page-c-spec", "page-spec", "rev-cover-spec"),
+                  artifact("page-c-image", "page-image"),
+                ],
+              },
+            ],
+          },
+        },
+      );
+      assert.equal(s.reads.length, 1, "still one read");
+      const references = filled.references.map((r: any) => r.assetId);
+      // Every reference is cited, so the cover's review sees it.
+      assert.deepEqual(
+        filled.sources
+          .map((source: any) => source.artifactId)
+          .filter((id: string) => id.endsWith("-reference")),
+        references.map(
+          (id: string) => id.slice("asset-".length) + "-reference",
+        ),
+      );
+      return references;
+    } finally {
+      rows.splice(rows.length - added.length, added.length);
+    }
+  };
+  // Named characters come first, then the title's unit, then named places. "Ann" is not
+  // found inside "planned", and an ID, another case or another script is found too.
+  assert.deepEqual(
+    await fill("At the old\nharbour, HAZEL waves as planned.\nهدى beside her."),
+    ["asset-char-hazel", "asset-char-huda", "asset-char-nour", "asset-harbour"],
+  );
+  assert.deepEqual(await fill("char-hazel alone.", "cover", []), [
+    "asset-char-hazel",
+  ]);
+  // A named place never takes the slot of a character of the title's unit.
+  assert.deepEqual(await fill("Hazel, Ann وهدى at the Old Harbour."), [
+    "asset-char-ann",
+    "asset-char-hazel",
+    "asset-char-huda",
+    "asset-char-nour",
+  ]);
+  // The composer's own keys may list who is there by ID.
+  assert.deepEqual(
+    await fill("A quiet street.", "cover", [title], {
+      figures: [{ id: "char-hazel", pose: "waving" }],
+    }),
+    ["asset-char-hazel", "asset-char-nour"],
+  );
+  assert.deepEqual(
+    await fill("A quiet street.", "cover", [title], {
+      figures: { "char-hazel": "waving" },
+    }),
+    ["asset-char-hazel", "asset-char-nour"],
+  );
+  // Vowel marks and joined Arabic words do not hide a name, nor make one of another word.
+  for (const text of ["هُدى تلوّح.", "ولهدى ابتسامة."])
+    assert.deepEqual(await fill(text), ["asset-char-huda", "asset-char-nour"]);
+  assert.deepEqual(await fill("مَهدى"), ["asset-char-nour"]);
+  // One that names nobody keeps the title's unit, as before.
+  assert.deepEqual(await fill("A quiet street."), ["asset-char-nour"]);
+  // A story page is unchanged: its text says who is on it.
+  assert.deepEqual(await fill("Hazel waves.", "story"), ["asset-char-nour"]);
+});
+
 test("a page is drawn beside the references of the subjects it shows, at most four, in one read (K10)", async () => {
   const names = ["nour", "sami", "lina", "omar", "huda", "forest"];
   const reference = (name: string) => ({
