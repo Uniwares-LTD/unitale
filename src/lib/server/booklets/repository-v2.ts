@@ -45,6 +45,7 @@ import {
   type AcceptanceV2,
   humanRequestInputV2Schema,
   humanRequestV2Schema,
+  askedForInputAbout,
   onlyAskedForInput,
 } from "./documents-v2";
 import { bookletMedia, type BookletAsset } from "./media";
@@ -2044,6 +2045,11 @@ export function bookletRepositoryV2(
             // returned failed result was produced and paid for, so it still needs
             // correction metadata. Correction counters count only rows that carry
             // correction metadata, so they are unaffected.
+            const subjectIds = p.subjects
+              .filter((s) =>
+                s.artifacts.some((a) => row.targetIds.includes(a.id)),
+              )
+              .map((s) => s.id);
             const attempted = row.correction
               ? undefined
               : history.find(
@@ -2054,6 +2060,7 @@ export function bookletRepositoryV2(
                       previous.resultPayload === undefined
                     ) &&
                     !onlyAskedForInput(previous.resultPayload) &&
+                    !askedForInputAbout(previous, subjectIds) &&
                     !discarded.has(previous.callId),
                 );
             // Work already made and accepted is done: say so first, so the Manager goes
