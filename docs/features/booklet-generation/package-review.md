@@ -169,7 +169,7 @@ differs from the code, this document is the record.
   The review found that `creatorAnswers` left out a change typed on an approval until a newer
   question replaced it, so an older answer could win over a concept revised for that change; the
   app now sends it at once (#331, released 2026-12-23 as `afeb0ebd`). The story planner,
-  manuscript, art director and quality reviewer were published after it; the Manager's draft was updated and waits for the owner to re-register and re-provision it
+  manuscript, art director and quality reviewer were published after it; the owner then re-registered the Manager (`5fb98439`) and re-provisioned
   (versions in the [deployment guide](../../deployment.md#current-staging-release)). Not yet
   tried on a real book, and only the planner's answer rule has run on a live model.
 
