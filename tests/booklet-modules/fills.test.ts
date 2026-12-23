@@ -1628,6 +1628,107 @@ test("the manifest is accepted by naming its artifact: the app takes the revisio
   }
 });
 
+test("a whole-book review of an accepted, fully reviewed book names the part left to accept (#251)", async () => {
+  // Staging Book A, Dify run e79b16d1: only moon-description was not accepted, yet the
+  // Manager reviewed the accepted manifest again and paused.
+  const row = (id: string, kind: string, current: string, accepted: any) => ({
+    id,
+    kind,
+    currentRevisionId: current,
+    acceptedRevisionId: accepted,
+  });
+  const book = (manifestAccepted: any, moonAccepted: any) => ({
+    ...production,
+    subjects: [
+      {
+        id: "book",
+        kind: "book",
+        artifacts: [
+          row(
+            "book-manifest",
+            "book-manifest",
+            "rev-manifest",
+            manifestAccepted,
+          ),
+        ],
+      },
+      {
+        id: "moon",
+        kind: "character",
+        artifacts: [
+          row("moon-description", "description", "rev-moon", moonAccepted),
+        ],
+      },
+    ],
+  });
+  const facts = (covered: number) => ({
+    manifestReview: {
+      manifestRevisionId: "rev-manifest",
+      required: { pages: 5, originals: 5, comparisons: 0 },
+      covered: { pages: covered, originals: covered, comparisons: 0 },
+    },
+  });
+  const review = (subjects: any, covered: number, input: any) =>
+    fillAction(
+      "service",
+      {
+        service: "quality-reviewer",
+        callId: "review-again",
+        operation: "whole_book",
+        final: false,
+        items: [{ input }],
+      },
+      { ...store([], facts(covered)), production: subjects },
+    );
+  const named =
+    /^Review moon-description next.*operation text.*"targetIds":\["moon-description"\]/;
+  // Both requests of the staging run: the manifest by name, then one page window.
+  await refused(
+    review(book("rev-manifest", null), 5, { targetIds: ["book-manifest"] }),
+    named,
+  );
+  await refused(
+    review(book("rev-manifest", "rev-old"), 5, { pageIds: ["page-4"] }),
+    named,
+  );
+  // A failed review of the part is corrected, not bought again.
+  await refused(
+    review(book("rev-manifest", null), 5, { pageIds: ["page-4"] }),
+    /already ran and confirmed findings, correct them first \(intent revise\)/,
+  );
+  // The part's pass already waits: accept it, and pay for no second review.
+  await refused(
+    fillAction(
+      "service",
+      {
+        service: "quality-reviewer",
+        callId: "review-again",
+        operation: "whole_book",
+        final: false,
+        items: [{ input: { pageIds: ["page-4"] } }],
+      },
+      {
+        ...store([], {
+          ...facts(5),
+          acceptanceReview: { revisionId: "rev-moon" },
+        }),
+        production: book("rev-manifest", null),
+      },
+    ),
+    /^Record_acceptance of moon-description next: its review already passed/,
+  );
+  // Any other book reaches the review as before (these fixtures store no manifest text).
+  for (const [subjects, covered] of [
+    [book("rev-manifest", "rev-moon"), 5],
+    [book(null, null), 5],
+    [book("rev-manifest", null), 4],
+  ] as const)
+    await assert.rejects(
+      review(subjects, covered, { pageIds: ["page-4"] }),
+      (error: Error) => !named.test(error.message),
+    );
+});
+
 test("a service writing an artifact index lacks gets the app's index just before it", () => {
   const subjects = [
     {

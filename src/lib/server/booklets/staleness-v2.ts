@@ -79,3 +79,44 @@ export function reviseAll(older: Map<string, string[]>) {
     .join(" and ");
   return `Revise ${next} first (intent revise): it was made from ${from}. A locked stage allows this revision; nothing else is built or reviewed until then.${after}`;
 }
+
+type Reviewed = {
+  manifestRevisionId?: unknown;
+  required?: Record<string, unknown>;
+  covered?: Record<string, unknown>;
+};
+
+/**
+ * What to do once the page list is accepted and its review covers the whole book, while
+ * saved work is still not accepted: review that work, not the book again (#251, Book A,
+ * staging 2026-12-22: the Manager was given the unaccepted list, reviewed the accepted
+ * manifest again, read a null acceptanceReview and paused). Null in every other state.
+ */
+export function acceptNext(
+  manifest:
+    | { currentRevisionId?: unknown; acceptedRevisionId?: unknown }
+    | null
+    | undefined,
+  review: Reviewed | null | undefined,
+  unaccepted: { artifactId: string; kind: string }[],
+): string | null {
+  const done =
+    typeof manifest?.currentRevisionId === "string" &&
+    manifest.acceptedRevisionId === manifest.currentRevisionId &&
+    review?.manifestRevisionId === manifest.currentRevisionId &&
+    Number(review.required?.pages) > 0 &&
+    ["pages", "originals", "comparisons"].every(
+      (k) => review.covered?.[k] === review.required?.[k],
+    );
+  const [next, ...rest] = unaccepted;
+  if (!done || !next) return null;
+  const operation = ["reference", "page-image"].includes(next.kind)
+    ? "image"
+    : ["image-spec", "book-layout", "page-spec"].includes(next.kind)
+      ? "specification"
+      : "text";
+  const after = rest.length
+    ? " Then the rest listed in unaccepted, one at a time."
+    : "";
+  return `Review ${next.artifactId} next, then record_acceptance of it: it is saved but not accepted, and the book cannot complete without it. Use quality-reviewer, operation ${operation}, items [{"input":{"targetIds":["${next.artifactId}"]}}]. A stage lock allows this. If that review already ran and confirmed findings, correct them first (intent revise). The page list is already accepted and fully reviewed: do not review it again.${after}`;
+}
