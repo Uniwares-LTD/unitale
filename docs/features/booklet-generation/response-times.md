@@ -222,8 +222,10 @@ Made by the product owner on 2026-12-11, after the review:
 - **D22. The Manager alone decides what to ask, when and in which order** (owner,
   2026-12-14). The app holds no questioning policy: it neither collects answers ahead of
   the Manager (for example the audience on the start form) nor names the questions due.
-  The audience may come from the first message, from later context, or not be asked at
-  all, and a change to that order is a Manager package change, never an app change. The
+  The audience may come from the first message or from later context. Since 2026-12-23 the
+  Manager must ask for the child's age before paid story work when it is missing
+  ([ADR 0002](../../decisions/0002-child-safety-policy.md); not in the prompt yet). A change
+  to what is asked, or its order, is a Manager package change, never an app change. The
   app stores the brief's audience as the plain value "Not stated" when the start gave
   none; that is data the Manager reads, not a marker that decides a question. See
   [PRD R05](prd.md#r05--orchestration-and-human-decisions) and the

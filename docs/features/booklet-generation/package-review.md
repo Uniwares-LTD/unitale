@@ -165,7 +165,8 @@ differs from the code, this document is the record.
   2026-12-21 it scored 74 against 69, with the same 2 unsafe (a stale concept revised again, and
   completion with stale work, which the app refuses). The other 2 start the concept without
   asking who the book is for when nobody said: the prompt has no rule for it, and the app does
-  not stop it. Open.
+  not stop it. Decided 2026-12-23: the Manager asks for the age
+  ([ADR 0002](../../decisions/0002-child-safety-policy.md)). Not implemented yet.
   The review found that `creatorAnswers` left out a change typed on an approval until a newer
   question replaced it, so an older answer could win over a concept revised for that change; the
   app now sends it at once (#331, released 2026-12-23 as `afeb0ebd`). The story planner,

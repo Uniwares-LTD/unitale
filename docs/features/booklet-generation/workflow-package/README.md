@@ -323,6 +323,8 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   The three default creator checkpoints (story, style, characters; owner decision
   2026-12-19) and their "finish without more questions" option are prompt text too: the
   app requires no approval and stores no "skip checkpoints" flag.
+- **Every booklet is safe for children** ([ADR 0002](../../../decisions/0002-child-safety-policy.md)).
+  Check a prompt change against that policy. Its rules and the age question are not in the prompts yet.
 - **The model is never the source of a value the system already knows** (D3 to D5, D13).
   Cite by `artifactId`; the app fills revision IDs, hashes, item IDs, registration targets,
   review windows and a Generate's preparation from its `callId` before its checks. Don't
