@@ -700,7 +700,7 @@ input made nothing and is stored as `partial`; its context `work[]` row carries
 Manager still knows it may send that work again after the creator's answer, when
 `latest.result` is gone (#251). The same request sent again unchanged is still refused, and the
 refusal says to ask the creator, not to read a result. Story, art and review
-requests are filled with the answer that arrives in the same exchange, so work sent again on an
+requests the Manager sends are filled with the answer that arrives in the same exchange (a review the app starts itself reads the stored answers, so it has that one from the next exchange), so work sent again on an
 answered question carries it in `constraints.creatorAnswers` and is new work. An answer given
 with a button is sent as the option's words, never its ID.
 A dispatch its Run never started is released the same way (#64): when the worker's
