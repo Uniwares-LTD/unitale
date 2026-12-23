@@ -1919,6 +1919,21 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
             ],
           });
           noRefusals(run);
+          // What the Story Planner was really sent names the package's limits (#251).
+          const planned = (
+            await db
+              .collection("bookletWork")
+              .find({ service: "story-planner" })
+              .toArray()
+          ).map(({ operation, requestPayload: { constraints } }) => [
+            operation,
+            constraints.maxCharacters,
+            constraints.maxLocations,
+          ]);
+          assert.deepEqual(planned.sort(), [
+            ["concept", 4, 4],
+            ["outline", 4, 4],
+          ]);
         } finally {
           await fake(false);
         }

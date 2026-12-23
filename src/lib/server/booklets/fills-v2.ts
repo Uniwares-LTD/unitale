@@ -687,7 +687,15 @@ class Filler {
         includeCover: pack.includeCover,
       },
     };
+    // The concept and the outline plan who and where the book is about, so they are told
+    // the limits too, or they promise more than the cast may hold (#251, staging 2026-12-22).
+    const roster = {
+      maxCharacters: pack.maxCharacters,
+      maxLocations: pack.maxLocations,
+    };
     const maxima: Obj = {
+      "story-planner:concept": roster,
+      "story-planner:outline": roster,
       "story-planner:cast": { maxCharacters: pack.maxCharacters },
       "story-planner:locations": { maxLocations: pack.maxLocations },
       "page-composer:paginate": { maxPanelsPerPage: pack.maxPanelsPerPage },

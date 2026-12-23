@@ -583,6 +583,51 @@ test("the purchase's constraints win, and a maximum takes the smaller value", as
   assert.deepEqual(cast.registration.targets, ["book-roster"]);
 });
 
+test("the concept and the outline are given the package's limits, so they plan no more than the book can hold (#251)", async () => {
+  // Staging 2026-12-22: only the cast was told its limit, so the concept promised seven
+  // friends in a package of two and the question offered to keep them all.
+  for (const operation of ["concept", "outline"]) {
+    const send = (constraints?: object) =>
+      fillAction(
+        "service",
+        {
+          service: "story-planner",
+          callId: "c",
+          operation,
+          items: [{ targetId: "book" }],
+          ...(constraints ? { constraints } : {}),
+        },
+        {
+          ...store(),
+          production: {
+            ...production,
+            subjects: [
+              {
+                id: "book",
+                kind: "book",
+                artifacts: [
+                  artifact("book-concept", "concept"),
+                  artifact("book-outline", "outline"),
+                ],
+              },
+            ],
+          },
+        },
+      );
+    const limits = ({ constraints }: any) => [
+      constraints.maxCharacters,
+      constraints.maxLocations,
+    ];
+    assert.deepEqual(limits(await send()), [3, 2], operation);
+    // The purchase wins over a larger number; a smaller one the Manager chose stays.
+    assert.deepEqual(
+      limits(await send({ maxCharacters: 7, maxLocations: 1 })),
+      [3, 1],
+      operation,
+    );
+  }
+});
+
 test("a cast made again is given the book's subjects of its kind, so they keep their IDs", async () => {
   // Staging 2026-12-21 (run e9826d88): a cast remade from the concept and outline alone
   // proposed new subject IDs, and indexing them exceeded the capacity.

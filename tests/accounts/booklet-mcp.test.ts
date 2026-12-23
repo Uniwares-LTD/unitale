@@ -10513,6 +10513,47 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               fence: 0,
             });
             assert.ok(indexed.fence > 0);
+            // Registered outside an exchange, the story steps are given the package's limits
+            // too (none allowed here), and a number the caller sent stays (#251).
+            for (const [operation, constraints, expected] of [
+              ["concept", undefined, [0, 0]],
+              ["outline", { maxCharacters: 7 }, [7, 0]],
+            ] as const) {
+              const callId = "connected-limits-" + operation;
+              const { childRequest } = await ok("begin_work", {
+                action: "register",
+                childRequest: {
+                  contractVersion: 2,
+                  invocationId: callId,
+                  callId,
+                  service: "story-planner",
+                  operation,
+                  intent: "create",
+                  items: [
+                    {
+                      itemId: callId + "-item",
+                      targetId: "connected-book-subject",
+                      input: { instruction: "Plan the book." },
+                    },
+                  ],
+                  sources: [],
+                  ...(constraints ? { constraints } : {}),
+                },
+                targets: ["connected-" + operation],
+                fence: (await ok("context", {})).fence,
+              });
+              assert.deepEqual(
+                [
+                  childRequest.constraints.maxCharacters,
+                  childRequest.constraints.maxLocations,
+                ],
+                expected,
+              );
+              // Never dispatched: the journey below registers its own work.
+              await db
+                .collection("bookletWork")
+                .deleteOne({ productionId, callId });
+            }
             let sequence = 0;
             type Source = {
               artifactId: string;
