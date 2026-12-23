@@ -117,8 +117,10 @@ export function chosenLabels(part: unknown, choices: unknown): string[] {
   );
 }
 
-/** The creator's answers to the latest questions, each with its question's prompt: only
- * question parts, so an approval or a style choice adds nothing; [] when unanswered. */
+/** The creator's answers to the latest questions, each with its question's prompt. An approval
+ * or a style choice adds only the words typed at it, as earlierAnswers does once a newer
+ * question replaces it: else an older answer outweighs the change just asked for (#271).
+ * [] when unanswered. */
 function creatorAnswers(
   asked: unknown,
 ): { question: string; answer: string }[] {
@@ -148,6 +150,15 @@ function creatorAnswers(
       part.type === "question" &&
       typeof part.prompt === "string",
   );
+  const part = asked.part;
+  if (!questions.length && isObj(part)) {
+    const about = part.prompt ?? part.subject;
+    return typeof about === "string" &&
+      typeof reply.text === "string" &&
+      reply.text.trim()
+      ? [{ question: about, answer: reply.text.slice(0, 2000) }]
+      : [];
+  }
   const replies =
     reply.kind === "answers" && Array.isArray(reply.items)
       ? reply.items.map((item) => (isObj(item) ? item.reply : null))

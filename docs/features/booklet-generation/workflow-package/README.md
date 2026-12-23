@@ -266,8 +266,9 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
 - **Earlier in 0.6.0 (K11).** Two corpus cases were added (four characters ready: one prepare of four; part-way through,
   `checkpoint.undrawn` of two: one prepare of two), and the two-pictures case now also accepts
   one prepare of both. The corpus records no page pictures, so characters stand in for pages.
-  A rerun of the corpus is 71 paid calls on one prompt (75 with the derived audience cases,
-  doubled for both prompts).
+  A rerun of the corpus was then 71 paid calls on one prompt; since 2026-12-22 it is 85, or 92
+  with `--cases all` (four audience and three context-rule cases), doubled for both prompts.
+  `--package FILE` replays another Manager YAML, such as the published one beside a revision.
 
 Release order for 0.6.0 (each step needs the owner's approval for that action). State 2026-12-20: all five steps are done (the app is released, last as commit `673d84ce`; the Quality Reviewer draft was replaced and published, workflow `749d30a5` to `5ced248f`; the Manager draft is synced; the owner re-registered the Manager and re-provisioned), and the paid replay of the 0.6.0 prompt was run:
 
@@ -585,7 +586,7 @@ Implementation SHA-256 at that checkpoint (historical; not recomputed since):
 `b10028f3205c200e78bae889767cfdfafebc03ad1b51cb540e0cb0268a9cae70`.
 The 13-path algorithm described below covered native YAML, five fixtures and
 the compatibility test; application code and documentation are outside that digest.
-The seven YAML files totalled 253,664 bytes then and total 342,954 bytes now (the sum of
+The seven YAML files totalled 253,664 bytes then and total 356,081 bytes now (the sum of
 the `bytes` recorded in `manifest.json`, which a compatibility test checks).
 
 Checkpoint 10C.3 adds typed conversation turns to the Manager's existing native

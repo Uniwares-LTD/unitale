@@ -2195,6 +2195,44 @@ test("a specialist reads the creator's typed answers to earlier questions too, o
   assert.deepEqual(review.constraints.brief, filled.constraints.brief);
 });
 
+// #271: the latest answer wins over the concept, so a change typed on an approval has to be
+// the latest one, not wait until a newer question replaces the approval.
+test("a change typed on an approval reaches the specialists at once, after the older answers", () => {
+  const facts = (interaction: object, answered: unknown[]) =>
+    creatorFacts({
+      brief: { idea: "A walk" },
+      checkpoint: { humanInteraction: interaction, answered },
+    }).creatorAnswers;
+  const place = {
+    requestId: "q-1",
+    part: { type: "question", prompt: "Where does it happen?" },
+  };
+  const before = recordAnswers([], place, {
+    kind: "answer",
+    choices: [],
+    text: "At the beach",
+  });
+  const approval = {
+    requestId: "q-2",
+    part: { type: "approval", subject: "The concept" },
+  };
+  const reply = { kind: "changes", text: "Make it a forest instead" };
+  const said = [
+    { question: "Where does it happen?", answer: "At the beach" },
+    { question: "The concept", answer: "Make it a forest instead" },
+  ];
+  // Recorded in the same exchange: once, and the same once a newer question replaces it.
+  const after = recordAnswers(before, approval, reply);
+  assert.deepEqual(facts({ ...approval, response: reply }, after), said);
+  assert.deepEqual(facts({ requestId: "q-3" }, after), said);
+  // A plain approval or a chosen style has no words to pass on.
+  for (const response of [
+    { kind: "approve" },
+    { kind: "answer", choices: ["s-2"], text: "" },
+  ])
+    assert.deepEqual(facts({ ...approval, response }, before), [said[0]]);
+});
+
 test("a revision of work made from older work gets its reason when the Manager gave none", async () => {
   // Staging 2026-12-21 (run f54f096f): a style revision without feedback was refused and
   // the Manager paused.
