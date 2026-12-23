@@ -7,6 +7,7 @@ import {
 } from "../../src/lib/server/booklets/documents-v2";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import { recordAnswers } from "../../src/lib/server/booklets/exchange-v2";
+import { unmadeItems } from "../../src/lib/server/booklets/mcp-tools-v2";
 import {
   FillRefusal,
   creatorFacts,
@@ -2555,6 +2556,105 @@ test("a failed item counts as making nothing only when saving asks", () => {
   // Succeeded without its proposal, or never named: the save is tried and refused.
   assert.equal(skipped("succeeded", [], "sample-2"), false);
   assert.equal(skipped("failed", [], "sample-3"), false);
+});
+
+// Once the made sibling is saved, its row is all that says why the others have no version.
+test("a mixed result's row names the items that made nothing, until something newer (#251)", () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 23, 9, minute));
+  const samples = Array.from({ length: 16 }, (_, n) => "sample-" + (n + 1));
+  const subjects = samples.map((id) => ({
+    id,
+    artifacts: [{ id: id + "-spec" }],
+  })) as any;
+  const row = (results: [status: string, limitations: string[]][]) =>
+    ({
+      status: "partial",
+      service: "art-director",
+      createdAt: at(10),
+      targetIds: results.map((_, n) => samples[n] + "-spec"),
+      requestPayload: {
+        items: results.map((_, n) => ({
+          itemId: "item-" + n,
+          targetIds: [samples[n]],
+        })),
+      },
+      resultPayload: {
+        items: results.map(([status, limitations], n) => ({
+          itemId: "item-" + n,
+          status,
+          proposals: status === "succeeded" ? [{ subjectId: samples[n] }] : [],
+          limitations,
+        })),
+      },
+    }) as any;
+  const mixed = row([
+    ["succeeded", []],
+    ["needs_input", ["Which time of day?"]],
+    ["failed", ["contract: a note", "contract: style is missing"]],
+  ]);
+  const asked = {
+    targetIds: ["sample-2-spec"],
+    status: "needs_input",
+    limitations: ["Which time of day?"],
+  };
+  const failed = {
+    targetIds: ["sample-3-spec"],
+    status: "failed",
+    failureReason: "contract: style is missing",
+  };
+  const none = new Map<string, Date>();
+  assert.deepEqual(unmadeItems(mixed, subjects, [], none), [asked, failed]);
+  // A newer result for a target settles that target only; a review or open work does not.
+  const newer = (service: string, status: string) =>
+    [{ service, status, targetIds: ["sample-2-spec"] }] as any;
+  for (const status of ["succeeded", "partial", "failed"])
+    assert.deepEqual(
+      unmadeItems(mixed, subjects, newer("art-director", status), none),
+      [failed],
+    );
+  for (const other of [
+    newer("quality-reviewer", "succeeded"),
+    newer("art-director", "dispatching"),
+  ])
+    assert.deepEqual(unmadeItems(mixed, subjects, other, none), [
+      asked,
+      failed,
+    ]);
+  // So does a newer version, but not the one a revision started from.
+  const saved = (minute: number) => new Map([["sample-2-spec", at(minute)]]);
+  assert.deepEqual(unmadeItems(mixed, subjects, [], saved(20)), [failed]);
+  assert.deepEqual(unmadeItems(mixed, subjects, [], saved(5)), [asked, failed]);
+  // Only asked: the row keeps its `needs_input`. Asked and failed, nothing made: both named.
+  assert.equal(
+    unmadeItems(row([["needs_input", ["Age?"]]]), subjects, [], none),
+    null,
+  );
+  assert.equal(
+    unmadeItems(
+      row([
+        ["needs_input", ["Age?"]],
+        ["failed", ["Broken."]],
+      ]),
+      subjects,
+      [],
+      none,
+    )?.length,
+    2,
+  );
+  // Many long reasons in a script of several bytes a letter leave room for other rows.
+  const long = unmadeItems(
+    row(
+      samples.map((_, n) => [
+        n ? "needs_input" : "succeeded",
+        Array(3).fill("سؤال ".repeat(500)),
+      ]),
+    ),
+    subjects,
+    [],
+    none,
+  )!;
+  assert.equal(long.length, 15);
+  assert.ok(Buffer.byteLength(JSON.stringify(long)) < 4096);
 });
 
 // Staging 2026-12-22 (#251): a button answer reached the cast specialist as its option ID,

@@ -3228,6 +3228,34 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
               .collection("bookletRevisions")
               .countDocuments({ artifactId: "sample-1-spec" });
             assert.equal(kept, final ? 1 : 0, JSON.stringify(refused));
+            // Every later context says why the second has no version, until its own newer
+            // result: after the save, the result that said so is no longer in it.
+            const unmade = [
+              {
+                targetIds: ["sample-2-spec"],
+                status: second,
+                ...(second === "failed"
+                  ? { failureReason: "Which time of day?" }
+                  : { limitations: ["Which time of day?"] }),
+              },
+            ];
+            let named = 0;
+            let settled = 0;
+            for (const reply of run.replies) {
+              if (!reply.context) continue;
+              const facts: any[] = JSON.parse(reply.context).work ?? [];
+              const row = facts.find((w) => w.callId === "both");
+              if (row?.status !== "partial") continue;
+              const answered = facts.some(
+                (w) => w.callId === "again-2" && w.status === "succeeded",
+              );
+              assert.deepEqual(row.unmade, answered ? undefined : unmade);
+              assert.equal(row.needs_input, undefined);
+              if (answered) settled++;
+              else named++;
+            }
+            assert.ok(named >= 2, "named in " + named + " contexts");
+            assert.equal(settled > 0, second === "needs_input");
           } finally {
             await fake(false);
           }
