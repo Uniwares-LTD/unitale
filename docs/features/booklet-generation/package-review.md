@@ -149,6 +149,23 @@ differs from the code, this document is the record.
   the artifact `page-3-page-spec` as its target (refused for want of a subject) and paused. The fill
   now moves an item's `registration` to the action (the action's own fields win) and maps an
   artifact named as a creative item's target to its subject.
+- **The creator's latest answer, and what the context now shows (#271, 2026-12-22 to 2026-12-23;
+  not published).** Book C's cast asked again after the creator answered "two" (run 3a141422):
+  the brief names seven friends and the package allows two. The four text specialists now let the
+  latest answer win over the brief, concept and outline for what its question asked, and the
+  Story Planner chooses the most central subjects itself when an answer gives only a number. On
+  that request the planner's draft went from 0 of 6 (first wording) to 6 of 6; the button's full
+  text worked 3 of 3 with either wording. The Manager prompt describes `unaccepted`,
+  `excerptsCut` and `contextHint`. Its first wording scored 77 of 92 with 7 unsafe answers, two
+  of them needless concept rewrites, so "the latest wins" now says it reopens no saved work. Ten
+  cases (the newly missed and the new ones) then ran three times on each prompt: published 19 of
+  30 acceptable, 1 unsafe; revised 23 of 30, 0 unsafe. Three of the revised answers first scored
+  unsafe because a projected context hides the review's hash and bindings: the check now puts stand-ins back
+  and the label accepts the reviewed roster. The final wording has not run on the other 82 cases;
+  do that before publishing. 179 calls: 161 Manager (ledger 1,209 of 2,000), 18 planner.
+  Known limit, to settle before publishing: `creatorAnswers` leaves out a change typed on an
+  approval until a newer question replaces it, so an older answer can win over a concept
+  revised for that change.
 
 ## Decisions and documents changed to match the code
 
