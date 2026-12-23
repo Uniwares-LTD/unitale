@@ -867,10 +867,11 @@ also shows these internal collections:
   `src/lib/server/booklets/manager-model.ts` reads it in each `booklet_exchange_v2`
   call: `fast` names Manager package 0.4.0's `decide` node, `strong` its
   `decide-strong` node, and a refusal always names `decide-strong`. A missing or
-  invalid row means the shipped `strong`. Any active admin can change it; stale edits
-  fail, and each change is saved with a `booklet-manager-model-updated` audit event. It
-  holds no creative, order or billing state either, so it stays outside the diagrams and
-  example.
+  invalid row means the shipped `strong`. `fast` cannot be saved until a faster model
+  passes the decision replay (#271); a row that already holds it is still used. Any active
+  admin can change it to `strong`; stale edits fail, and each change is saved with a
+  `booklet-manager-model-updated` audit event. It holds no creative, order or billing state
+  either, so it stays outside the diagrams and example.
 - `bookletWorkflowPolicies`: a unique execution profile/revision and orchestrator/
   configuration-revision binding to `reviewer {id, revision, publicationId}`.
   Trusted T19/T20 integration owns publication verification and immutable provisioning;
