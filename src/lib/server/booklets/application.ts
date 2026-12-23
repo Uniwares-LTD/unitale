@@ -87,6 +87,7 @@ import { accessPermitsSession, accountAccess } from "../store/access";
 import { readWallet } from "../store/credits";
 import { readDefaultBookletPackage } from "./settings";
 import {
+  autoContinueShowMs,
   bookletPageState,
   endedAtBookLimit,
   outcomeOf,
@@ -2630,8 +2631,8 @@ export function bookletApplication(
         ),
       ]);
       const statusOf = new Map(jobs.map((j) => [j._id, j.status]));
-      owned.forEach((p, index) => {
-        const state = conversationState({
+      const states = owned.map((p) =>
+        conversationState({
           production: p,
           asked: asked
             .filter((a) => a.productionId === p._id)
@@ -2641,13 +2642,31 @@ export function bookletApplication(
           latest: latest.get(p._id) ?? null,
           late: late.get(p._id) ?? new Map(),
           now: Date.now(),
-        });
+        }),
+      );
+      // G22: the same auto-continue the book page honours. Read only for a book whose
+      // newest Run carries a due mark, so the library adds no read for any other book.
+      const autoContinue = await Promise.all(
+        owned.map(async (p, index) => {
+          const job = latest.get(p._id);
+          return !states[index].working &&
+            job?.autoContinue?.state === "due" &&
+            Date.now() - job.autoContinue.at.getTime() < autoContinueShowMs
+            ? (await bookletPageState(db, actor.uid, p, job, false))
+                .autoContinue
+            : false;
+        }),
+      );
+      owned.forEach((p, index) => {
+        const state = states[index];
         const completed = p.currentManifestRevisionId !== null;
         result.set(p._id, {
           title: titles[index],
           completed,
           status: libraryStatus({
             completed,
+            state: p.lifecycleState,
+            autoContinue: autoContinue[index],
             turns: state.turns,
             working: state.working,
             charge: state.charge,
