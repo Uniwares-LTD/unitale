@@ -2,7 +2,7 @@ import "server-only";
 import { fingerprint } from "../foundation/canonical";
 import { bookletOperationsV2 } from "./work-v2";
 import { correctionRootOf } from "./repository-v2";
-import { madeFromOlder } from "./staleness-v2";
+import { acceptNext, madeFromOlder } from "./staleness-v2";
 
 /**
  * What the exchange fills in before the guard checks a Manager action (#64, one-package
@@ -117,8 +117,10 @@ export function chosenLabels(part: unknown, choices: unknown): string[] {
   );
 }
 
-/** The creator's answers to the latest questions, each with its question's prompt: only
- * question parts, so an approval or a style choice adds nothing; [] when unanswered. */
+/** The creator's answers to the latest questions, each with its question's prompt. An approval
+ * or a style choice adds only the words typed at it, as earlierAnswers does once a newer
+ * question replaces it: else an older answer outweighs the change just asked for (#271).
+ * [] when unanswered. */
 function creatorAnswers(
   asked: unknown,
 ): { question: string; answer: string }[] {
@@ -148,6 +150,15 @@ function creatorAnswers(
       part.type === "question" &&
       typeof part.prompt === "string",
   );
+  const part = asked.part;
+  if (!questions.length && isObj(part)) {
+    const about = part.prompt ?? part.subject;
+    return typeof about === "string" &&
+      typeof reply.text === "string" &&
+      reply.text.trim()
+      ? [{ question: about, answer: reply.text.slice(0, 2000) }]
+      : [];
+  }
   const replies =
     reply.kind === "answers" && Array.isArray(reply.items)
       ? reply.items.map((item) => (isObj(item) ? item.reply : null))
@@ -1341,6 +1352,34 @@ class Filler {
     if (!manifest)
       throw new FillRefusal(
         "Index and save the book manifest first: a whole-book review reads it.",
+      );
+    const waiting = this.store.facts?.acceptanceReview?.revisionId;
+    const passed = [...this.artifacts.values()].find(
+      ({ artifact }) =>
+        waiting &&
+        artifact.kind !== "book-manifest" &&
+        artifact.currentRevisionId === waiting &&
+        artifact.acceptedRevisionId !== waiting,
+    );
+    const next = acceptNext(
+      manifest,
+      this.store.facts?.manifestReview,
+      [...this.artifacts.values()]
+        .filter(
+          ({ artifact }) =>
+            typeof artifact.currentRevisionId === "string" &&
+            artifact.currentRevisionId !== artifact.acceptedRevisionId,
+        )
+        .map(({ artifact }) => ({
+          artifactId: artifact.id,
+          kind: artifact.kind,
+        })),
+    );
+    if (next)
+      throw new FillRefusal(
+        passed
+          ? `Record_acceptance of ${passed.artifact.id} next: its review already passed (acceptanceReview). Do not review it or the page list again.`
+          : next,
       );
     const manifestId = this.current(manifest.id, "the book manifest");
     await this.load([manifestId]);

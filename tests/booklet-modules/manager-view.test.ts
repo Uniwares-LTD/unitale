@@ -604,3 +604,48 @@ test("what is saved but not accepted is listed by artifact, with why (#251)", ()
   assert.deepEqual(view.unaccepted, context.unaccepted);
   assert.equal(view.unacceptedOmitted, 2);
 });
+
+test("a finished book with one part not accepted says which part to review next (#251)", () => {
+  const context: any = {
+    index: [
+      {
+        id: "book",
+        kind: "book",
+        artifacts: [
+          {
+            id: "book-manifest",
+            kind: "book-manifest",
+            currentRevisionId: "rev-manifest",
+            acceptedRevisionId: "rev-manifest",
+          },
+        ],
+      },
+    ],
+    unaccepted: [
+      {
+        artifactId: "moon-description",
+        kind: "description",
+        reason: "never-accepted",
+      },
+    ],
+    acceptanceReview: null,
+    manifestReview: {
+      manifestRevisionId: "rev-manifest",
+      required: { pages: 5, originals: 5, comparisons: 0 },
+      covered: { pages: 5, originals: 5, comparisons: 0 },
+    },
+  };
+  assert.match(
+    managerView(context).acceptNext,
+    /^Review moon-description next.*operation text/,
+  );
+  // Not while the pages still need reviewing, a pass waits to be accepted, older work
+  // must be revised first, or nothing is left.
+  for (const change of [
+    { manifestReview: { ...context.manifestReview, covered: { pages: 4 } } },
+    { acceptanceReview: { revisionId: "rev-moon" } },
+    { reviseNext: "Revise book-outline first" },
+    { unaccepted: [] },
+  ])
+    assert.equal(managerView({ ...context, ...change }).acceptNext, undefined);
+});
