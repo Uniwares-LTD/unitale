@@ -227,7 +227,10 @@ export async function BookLibrary({
                     {book.locks.pages === "newer-version" ||
                     book.locks.version === "newer-version"
                       ? t("m4023863988ff")
-                      : t("mba170f4811a0")}
+                      : book.status === "paused"
+                        ? // G23: a stopped change waits for the creator, not for work.
+                          t("mf177fc2506db")
+                        : t("mba170f4811a0")}
                   </p>
                 )}
               </div>

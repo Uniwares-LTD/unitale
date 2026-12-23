@@ -54,3 +54,14 @@ test("library cards tell a waiting question from work in progress", () => {
   );
   assert.equal(status({ turns: [turn("stale")] }), "in-progress");
 });
+
+test("the library agrees with the book page on auto-continue and reopened books", () => {
+  const status = (c: Partial<BookletConversation>) =>
+    libraryStatus({ ...base, ...c });
+  // G22: the server is about to continue the book by itself.
+  assert.equal(status({ state: "in-progress", autoContinue: true }), "working");
+  assert.equal(status({ state: "in-progress" }), "paused");
+  // G23: a change on a finished book that stopped.
+  assert.equal(status({ completed: true, state: "in-progress" }), "paused");
+  assert.equal(status({ completed: true, state: "completed" }), "ready");
+});
