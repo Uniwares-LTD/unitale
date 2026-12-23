@@ -1272,9 +1272,10 @@
   {
    "id": "journey5-story-just-answered#1",
    "node": "decide-strong",
-   "note": "Real journey 5: the story checkpoint was just answered \"continue\" (the reply is in this decision): carry on with the style, never the same checkpoint again. The recorded question wording is replaced by what the revised prompt asks (ids, prompt and option labels).",
+   "note": "Real journey 5: the story checkpoint was just answered \"continue\" (the reply is in this decision): carry on with the style, never the same checkpoint again; accepting the roster its passing acceptanceReview names first is right too. The recorded question wording is replaced by what the revised prompt asks (ids, prompt and option labels).",
    "acceptable": [
     [
+     "record_acceptance?",
      "index*",
      "service:art-director.style"
     ]

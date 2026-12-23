@@ -167,6 +167,7 @@ import { reconcileBookletWorkV2 } from "../../src/lib/server/booklets/reconcile-
 import { sessionDb } from "../../src/lib/server/booklets/session-db";
 import { bookletRepositoryV2 } from "../../src/lib/server/booklets/repository-v2";
 import { bookletRepository } from "../../src/lib/server/booklets/repository";
+import { managerView } from "../../src/lib/server/booklets/manager-view-v2";
 import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
 import { enqueueBookletRun } from "../../src/lib/server/booklets/runs";
 import { createConsumptionIndexes } from "../../src/lib/server/commerce/orders";
@@ -9884,6 +9885,45 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               facts.manifestReview.covered,
               facts.manifestReview.required,
             );
+            const dependency = layout.sources.find(
+              (row) => row.artifactId !== layout.artifactId,
+            )!;
+            const setDependencyAcceptance = (value: string | null) =>
+              db.collection("bookletProductions").updateOne(
+                { _id: production._id as never },
+                {
+                  $set: {
+                    "subjects.$[s].artifacts.$[a].acceptedRevisionId": value,
+                  },
+                },
+                {
+                  arrayFilters: [
+                    { "s.artifacts.id": dependency.artifactId },
+                    { "a.id": dependency.artifactId },
+                  ],
+                },
+              );
+            // Book A's state (#251), from the stored facts: the manifest is accepted and
+            // fully reviewed, one dependency is not accepted. The Manager is told to
+            // review the first such artifact; with none waiting for that, nothing is said.
+            await setDependencyAcceptance(null);
+            const stuck = await successful("context", {});
+            assert.ok(
+              stuck.unaccepted.some(
+                (row: { artifactId: string }) =>
+                  row.artifactId === dependency.artifactId,
+              ),
+            );
+            assert.match(
+              managerView({ ...stuck, acceptanceReview: null }).acceptNext,
+              new RegExp(`^Review ${stuck.unaccepted[0].artifactId} next, `),
+            );
+            assert.equal(
+              managerView({ ...stuck, acceptanceReview: null, unaccepted: [] })
+                .acceptNext,
+              undefined,
+            );
+            await setDependencyAcceptance(dependency.revisionId);
             const extra = await db
               .collection("bookletRevisions")
               .findOne({ _id: "prepare-source-0" as never });
@@ -9973,24 +10013,6 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             // Regression guard (#276's wording, already on main): completion names an
             // unaccepted dependency, so the Manager knows what to accept. The first picture
             // now refuses this state; the acceptance is cleared and restored here directly.
-            const dependency = layout.sources.find(
-              (row) => row.artifactId !== layout.artifactId,
-            )!;
-            const setDependencyAcceptance = (value: string | null) =>
-              db.collection("bookletProductions").updateOne(
-                { _id: production._id as never },
-                {
-                  $set: {
-                    "subjects.$[s].artifacts.$[a].acceptedRevisionId": value,
-                  },
-                },
-                {
-                  arrayFilters: [
-                    { "s.artifacts.id": dependency.artifactId },
-                    { "a.id": dependency.artifactId },
-                  ],
-                },
-              );
             await setDependencyAcceptance(null);
             facts = await successful("context", {});
             const unaccepted = await invoke("complete", {

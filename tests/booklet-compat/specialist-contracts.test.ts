@@ -1813,3 +1813,26 @@ test("the two checks pack their own items, and the join returns one result in th
   });
   assert.deepEqual([one.checks, one.picture, one.asked], ["1", "", ""]);
 });
+
+test("the specialists that read the creator's answers let the latest one win over the brief, concept and outline (#271)", () => {
+  // Staging Book C: the concept kept seven friends, the creator chose two, and the cast asked again.
+  const rule =
+    "Where one conflicts with constraints.brief, the concept or the outline, the latest answer wins for what its question asked; package counts and these rules still apply.";
+  for (const role of ["story-planner", "manuscript", "art-director"] as const) {
+    assert.ok(prompt(role).includes(rule), role);
+    assert.match(prompt(role), /do not return needs_input for that conflict/);
+  }
+  // Book C again: "two" says how many, not which, and the cast still asked (replay 2026-12-22).
+  assert.match(
+    prompt("story-planner"),
+    /an answer gives only a number or leaves the choice to you, that is a decision made, not a conflict or a missing fact/,
+  );
+  const reviews = apps["quality-reviewer"].workflow.graph.nodes
+    .filter((n: any) => n.data.type === "llm")
+    .map((n: any) => n.data.prompt_template[0].text as string);
+  assert.equal(reviews.length, 3);
+  for (const text of reviews) {
+    assert.ok(text.includes(rule));
+    assert.match(text, /not defective for departing from them/);
+  }
+});
