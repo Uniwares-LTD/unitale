@@ -3080,125 +3080,159 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
       await reset();
       await db.collection("bookletCallOrigins").deleteMany({});
     };
-    await named(
-      "an item that only asked for input is sent again, though its sibling was made (#251)",
-      async () => {
-        const samples = ["sample-1", "sample-2"];
-        const specs = (callId: string, subjects: string[], input = {}) => ({
-          action: "service",
-          final: false,
-          service: "art-director",
-          callId,
-          operation: "sample_spec",
-          intent: "create",
-          items: subjects.map((id) => ({
-            itemId: "item-" + id,
-            targetId: id,
-            input: { instruction: "Specify a style sample.", ...input },
-          })),
-          sources: ["style"],
-          registration: { targets: subjects.map((id) => id + "-spec") },
-        });
-        try {
-          await fake(true);
-          await fresh();
-          await db
-            .collection("bookletProductions")
-            .updateOne(
-              { _id: "production" as never },
-              { $set: { "creativeConfigSnapshot.styleSamples": 2 } },
-            );
-          const run = await journey({
-            decisions: [
-              async () => [
-                indexed("concept", "concept"),
-                ...(await service("story-planner", "concept", "concept", [], {
-                  instruction: "Propose the concept.",
-                })),
-              ],
-              async () => [
-                indexed("style", "style"),
-                ...(await service(
-                  "art-director",
-                  "style",
-                  "style",
-                  ["concept"],
-                  { instruction: "Propose a style." },
-                )),
-              ],
-              async () => {
-                await fake(false);
-                return [
-                  {
-                    action: "index",
-                    subjects: samples.map((id) => ({
-                      id,
-                      kind: "style-sample",
-                      label: id,
-                      pageRole: null,
-                    })),
-                    artifacts: samples.map((id) => ({
-                      artifactId: id + "-spec",
-                      subjectId: id,
-                      kind: "image-spec",
-                    })),
-                  },
-                  specs("both", samples),
-                ];
-              },
-              // The first was made: sending it again is still a repeat.
-              [specs("again-1", ["sample-1"], { note: "Again." })],
-              // The second made nothing, so it is new work.
-              async () => {
-                await fake(true);
-                return [specs("again-2", ["sample-2"], { note: "At dusk." })];
-              },
-              pause,
-            ],
-            children: {
-              "art-director": (request) =>
-                pack("art-director", request, {
-                  items: [
-                    {
-                      itemId: "item-sample-1",
-                      status: "succeeded",
-                      proposals: [
-                        {
-                          subjectId: "sample-1",
-                          kind: "image-spec",
-                          content: {
-                            purpose: "A lantern in the woods.",
-                            requiredFeatures: [],
-                            style: {},
-                          },
-                        },
-                      ],
-                      limitations: [],
-                    },
-                    {
-                      itemId: "item-sample-2",
-                      status: "needs_input",
-                      proposals: [],
-                      limitations: ["Which time of day?"],
-                    },
-                  ],
-                }),
-            },
+    // The Manager sends specifications as final; the rule is the same either way.
+    // A failed item is not sent again as new work, but a final step still keeps its sibling.
+    for (const [final, second] of [
+      [false, "needs_input"],
+      [true, "needs_input"],
+      [true, "failed"],
+    ] as const)
+      await named(
+        "an item that made nothing (" +
+          second +
+          ") leaves its made sibling, and is sent again if it only asked, final " +
+          final +
+          " (#251)",
+        async () => {
+          const samples = ["sample-1", "sample-2"];
+          const specs = (callId: string, subjects: string[], input = {}) => ({
+            action: "service",
+            final,
+            service: "art-director",
+            callId,
+            operation: "sample_spec",
+            intent: "create",
+            items: subjects.map((id) => ({
+              itemId: "item-" + id,
+              // Both ways the Manager names an item's subject.
+              ...(final ? { targetIds: [id] } : { targetId: id }),
+              input: { instruction: "Specify a style sample.", ...input },
+            })),
+            sources: ["style"],
+            registration: { targets: subjects.map((id) => id + "-spec") },
           });
-          const refused = run.replies
-            .filter((r) => r.refusal)
-            .map((r) => r.refusal.reason);
-          assert.equal(refused.length, 1, JSON.stringify(refused));
-          assert.match(refused[0], /already attempted by both \(partial\)/);
-          const resent = await db
-            .collection("bookletWork")
-            .findOne({ callId: "again-2" });
-          assert.equal(resent?.status, "succeeded");
-        } finally {
-          await fake(false);
-        }
-      },
-    );
+          try {
+            await fake(true);
+            await fresh();
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $set: { "creativeConfigSnapshot.styleSamples": 2 } },
+              );
+            const run = await journey({
+              decisions: [
+                async () => [
+                  indexed("concept", "concept"),
+                  ...(await service("story-planner", "concept", "concept", [], {
+                    instruction: "Propose the concept.",
+                  })),
+                ],
+                async () => [
+                  indexed("style", "style"),
+                  ...(await service(
+                    "art-director",
+                    "style",
+                    "style",
+                    ["concept"],
+                    { instruction: "Propose a style." },
+                  )),
+                ],
+                async () => {
+                  await fake(false);
+                  return [
+                    {
+                      action: "index",
+                      subjects: samples.map((id) => ({
+                        id,
+                        kind: "style-sample",
+                        label: id,
+                        pageRole: null,
+                      })),
+                      artifacts: samples.map((id) => ({
+                        artifactId: id + "-spec",
+                        subjectId: id,
+                        kind: "image-spec",
+                      })),
+                    },
+                    specs("both", samples),
+                  ];
+                },
+                // The first was made: sending it again is still a repeat.
+                [specs("again-1", ["sample-1"], { note: "Again." })],
+                // The second made nothing, so it is new work.
+                ...(second === "needs_input"
+                  ? [
+                      async () => {
+                        await fake(true);
+                        return [
+                          specs("again-2", ["sample-2"], { note: "At dusk." }),
+                        ];
+                      },
+                    ]
+                  : []),
+                pause,
+              ],
+              children: {
+                // A final result that is saved goes on to its review.
+                "quality-reviewer": (request) => verdict(request, "pass"),
+                "art-director": (request) =>
+                  pack("art-director", request, {
+                    items: [
+                      {
+                        itemId: "item-sample-1",
+                        status: "succeeded",
+                        proposals: [
+                          {
+                            subjectId: "sample-1",
+                            kind: "image-spec",
+                            content: {
+                              purpose: "A lantern in the woods.",
+                              requiredFeatures: [],
+                              style: {},
+                            },
+                          },
+                        ],
+                        limitations: [],
+                      },
+                      {
+                        itemId: "item-sample-2",
+                        status: second,
+                        proposals: [],
+                        limitations: ["Which time of day?"],
+                      },
+                    ],
+                  }),
+              },
+            });
+            const refused = run.replies
+              .filter((r) => r.refusal)
+              .map((r) => r.refusal.reason);
+            // Only the made sample's repeat, not the other's.
+            assert.equal(
+              refused.filter((reason) =>
+                /already attempted by both \(partial\)/.test(reason),
+              ).length,
+              1,
+              JSON.stringify(refused),
+            );
+            const resent = await db
+              .collection("bookletWork")
+              .findOne({ callId: "again-2" });
+            assert.equal(
+              resent?.status,
+              second === "needs_input" ? "succeeded" : undefined,
+            );
+            // A final result keeps what was made, though a sibling item made nothing.
+            const kept = await db
+              .collection("bookletRevisions")
+              .countDocuments({ artifactId: "sample-1-spec" });
+            assert.equal(kept, final ? 1 : 0, JSON.stringify(refused));
+          } finally {
+            await fake(false);
+          }
+        },
+      );
     if (process.env.DECIDE_CORPUS_OUT)
       writeFileSync(
         process.env.DECIDE_CORPUS_OUT,

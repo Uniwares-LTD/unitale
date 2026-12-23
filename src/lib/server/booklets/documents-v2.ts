@@ -372,29 +372,78 @@ export function onlyAskedForInput(result: unknown) {
 
 /** Whether every item of `work` for one of `subjectIds` only asked for input, though a
  * sibling item made something (#251): nothing was made for those subjects, so the next
- * request for them is a first attempt too. False when no item names a given subject. */
+ * request for them is a first attempt too. An item names its subjects in `targetId`,
+ * `targetIds` or a composition's `input.pageIds`. False when an item names none, when no
+ * item names a given subject, or when any item returned a proposal for it: one item may
+ * make several subjects (a composition its pages, a cast the book's roster). A proposal's
+ * `subjectId` is what its saving matches too. With `orFailed`, an item that failed and
+ * proposed nothing counts as well: there is nothing to save for it either. */
 export function askedForInputAbout(
   work: { requestPayload?: unknown; resultPayload?: unknown },
   subjectIds: string[],
+  { orFailed = false } = {},
 ) {
   const requested = z
     .object({
-      items: z.array(z.object({ itemId: z.string(), targetId: z.string() })),
+      items: z.array(
+        z.object({
+          itemId: z.string(),
+          targetId: z.string().optional(),
+          targetIds: z.array(z.string()).optional(),
+          input: z
+            .object({ pageIds: z.array(z.string()).optional() })
+            .optional(),
+        }),
+      ),
     })
     .safeParse(work.requestPayload);
   const returned = z
-    .object({ items: z.array(z.looseObject({ itemId: z.string() })) })
+    .object({
+      items: z.array(
+        z.looseObject({
+          itemId: z.string(),
+          proposals: z.array(z.looseObject({})).default([]),
+        }),
+      ),
+    })
     .safeParse(work.resultPayload);
   if (!requested.success || !returned.success || !subjectIds.length)
     return false;
+  const asked = requested.data.items.map((item) => ({
+    itemId: item.itemId,
+    subjects: [
+      ...(item.targetId === undefined ? [] : [item.targetId]),
+      ...(item.targetIds ?? []),
+      ...(item.input?.pageIds ?? []),
+    ],
+  }));
+  // An item that names no subject may have been for any of them.
+  if (asked.some((item) => !item.subjects.length)) return false;
+  const made = new Set(
+    returned.data.items.flatMap((item) =>
+      item.proposals.map((proposal) => proposal.subjectId),
+    ),
+  );
   return subjectIds.every((subjectId) => {
-    const itemIds = requested.data.items
-      .filter((item) => item.targetId === subjectId)
+    if (made.has(subjectId)) return false;
+    const itemIds = asked
+      .filter((item) => item.subjects.includes(subjectId))
       .map((item) => item.itemId);
     const items = returned.data.items.filter((item) =>
       itemIds.includes(item.itemId),
     );
-    return items.length === itemIds.length && onlyAskedForInput({ items });
+    return (
+      items.length === itemIds.length &&
+      onlyAskedForInput({
+        items: orFailed
+          ? items.map((item) =>
+              item.status === "failed"
+                ? { ...item, status: "needs_input" }
+                : item,
+            )
+          : items,
+      })
+    );
   });
 }
 
