@@ -1059,6 +1059,263 @@ test("booklet application facade", async (t) => {
       return { db, catalog, app, id };
     }
 
+    const thirtyDays = 30 * 86400_000;
+    await t.test(
+      "#325: the owner deletes a finished book, and it is gone everywhere at once",
+      async () => {
+        const { db, app, id } = await finishedBook(80);
+        const kept = ["consumptionCharges", "creditLedger", "aiJobs"];
+        const counts = () =>
+          Promise.all(kept.map((name) => db.collection(name).countDocuments()));
+        const before = await counts();
+        const deleted = await app.command(id, { action: "delete" });
+        assert.ok("recoverUntil" in deleted && deleted.recoverUntil);
+        const book = await db.collection("bookletBooks").findOne({});
+        // The data model's rule: both dates together, exactly 30 days apart.
+        assert.equal(
+          book!.deletion.recoverUntil - book!.deletion.deletedAt,
+          thirtyDays,
+        );
+        assert.deepEqual((await app.picker()).rows, []);
+        assert.equal((await app.library([id])).size, 0);
+        for (const read of [
+          () => app.view(id),
+          () => app.conversation(id),
+          () => app.changes(id, ""),
+          () => app.history(id, { kind: "versions" }),
+          () => app.original(id, "any"),
+          () => app.picture(id, "any", 480),
+          () => app.command(id, { action: "continue", key: randomUUID() }),
+          () => app.versionEntry(id),
+        ])
+          await assert.rejects(read(), { status: 404 });
+        // A second press changes nothing, the deadline included.
+        assert.deepEqual(await app.command(id, { action: "delete" }), deleted);
+        // Money and Run history stay.
+        assert.deepEqual(await counts(), before);
+      },
+    );
+    await t.test(
+      "#325: only the owner can delete, see or bring back a deleted book",
+      async () => {
+        const { db, app, id } = await finishedBook(80);
+        const other = bookletApplication(db, stranger, { types });
+        await assert.rejects(other.command(id, { action: "delete" }), {
+          status: 404,
+        });
+        assert.equal((await app.picker()).rows.length, 1);
+        await app.command(id, { action: "delete" });
+        await assert.rejects(other.command(id, { action: "restore" }), {
+          status: 404,
+        });
+        assert.deepEqual(await other.deletedBooks(), []);
+        const [row] = await app.deletedBooks();
+        assert.equal(row.id, id);
+        assert.equal(row.title, "The lantern");
+        assert.deepEqual(await app.command(id, { action: "restore" }), {
+          recoverUntil: null,
+        });
+        // Bringing it back twice is harmless.
+        await app.command(id, { action: "restore" });
+        assert.deepEqual(await app.deletedBooks(), []);
+        assert.equal((await app.picker()).rows.length, 1);
+        assert.equal((await app.conversation(id)).title, "The lantern");
+      },
+    );
+    await t.test(
+      "#325: after 30 days a deleted book cannot be brought back",
+      async () => {
+        const { db, app, id } = await finishedBook(80);
+        await app.command(id, { action: "delete" });
+        const past = new Date(Date.now() - 1000);
+        await db.collection("bookletBooks").updateOne(
+          {},
+          {
+            $set: {
+              "deletion.deletedAt": new Date(past.getTime() - thirtyDays),
+              "deletion.recoverUntil": past,
+            },
+          },
+        );
+        assert.deepEqual(await app.deletedBooks(), []);
+        for (const action of ["restore", "delete"])
+          await assert.rejects(app.command(id, { action }), { status: 404 });
+      },
+    );
+    await t.test(
+      "#325: a book with work running, unconfirmed or paid but not started is not deleted",
+      async () => {
+        const { db, app, id } = await finishedBook(80);
+        const job = (await db.collection("aiJobs").findOne({}))!;
+        const refused = async (why: string) => {
+          await assert.rejects(
+            app.command(id, { action: "delete" }),
+            { code: "BOOKLET_CONFLICT" },
+            why,
+          );
+          assert.equal((await app.picker()).rows.length, 1, why);
+        };
+        const set = (fields: object) =>
+          db.collection("aiJobs").updateOne({ _id: job._id }, { $set: fields });
+        for (const status of [
+          "queued",
+          "dispatching",
+          "running",
+          "paused",
+          "unknown",
+          "needs-review",
+          "settlement-blocked",
+        ]) {
+          await set({ status });
+          await refused(status);
+        }
+        await set({ status: "failed", terminationEvidence: "unverified" });
+        await refused("failed with an unknown outcome");
+        await set({ status: "failed", terminationEvidence: "provider-failed" });
+        // A helper Run of a finished Run still works for this book.
+        await db.collection("aiJobs").insertOne({
+          _id: "helper" as never,
+          uid: owner.uid,
+          status: "running",
+          responder: { parentId: job._id },
+        });
+        await refused("helper");
+        await db.collection("aiJobs").deleteOne({ _id: "helper" as never });
+        // The paid step was saved, but its Run never started.
+        const flow = { _id: job.consumption.workflowId };
+        await db
+          .collection("consumptionOrders")
+          .updateOne({}, { $set: { activeWorkflow: flow._id } });
+        await db
+          .collection("consumptionWorkflows")
+          .updateOne(flow, { $set: { jobId: null } });
+        await set({ "consumption.workflowId": "another" });
+        await refused("paid, not started");
+        // Once its order has expired that step can never start, so it no longer counts.
+        await db
+          .collection("consumptionOrders")
+          .updateOne(
+            {},
+            { $set: { "value.expiresAt": new Date(0).toISOString() } },
+          );
+        await app.command(id, { action: "delete" });
+        assert.deepEqual((await app.picker()).rows, []);
+      },
+    );
+    await t.test(
+      "#325: a deleted book with an unpaid new version keeps its story's title",
+      async () => {
+        const { db, catalog, app, id } = await finishedBook(80);
+        const productions = db.collection("bookletProductions");
+        const next = (await app.command(id, {
+          action: "start-version",
+          key: randomUUID(),
+          catalogId: catalog.id,
+          revision: catalog.revision,
+          quoteHash: catalog.hash,
+          acceptedCredits: 20,
+          change: "Make it rain.",
+        })) as { productionId: string; runId: string };
+        // The finished version has an approved story title.
+        const concept = {
+          id: "concept",
+          kind: "concept",
+          currentRevisionId: "rev-concept",
+          acceptedRevisionId: "rev-concept",
+        };
+        await productions.updateOne(
+          { _id: id as never },
+          {
+            $push: {
+              subjects: {
+                id: "book",
+                kind: "book",
+                label: "Book",
+                pageRole: null,
+                artifacts: [concept],
+              },
+            } as never,
+          },
+        );
+        await db.collection("bookletRevisions").insertOne({
+          _id: "rev-concept" as never,
+          ownerId: owner.uid,
+          content: { kind: "concept", title: "The Glowing Harbour" },
+        });
+        // The new version as it is before its paid start.
+        await settle(db, next.runId, "succeeded");
+        await productions.updateOne(
+          { _id: next.productionId as never },
+          { $set: { lifecycleState: "draft" } },
+        );
+        const [shown] = (await app.picker()).rows;
+        assert.equal(shown.id, id);
+        const { title } = (await app.library([id])).get(id)!;
+        assert.equal(title, "The Glowing Harbour");
+        await app.command(id, { action: "delete" });
+        assert.deepEqual(
+          (await app.deletedBooks()).map((row) => [row.id, row.title]),
+          [[id, title]],
+        );
+      },
+    );
+    await t.test(
+      "#325: two deletes at the same moment delete once, with one deadline",
+      async () => {
+        const { db, app, id } = await finishedBook(80);
+        const books = db.collection("bookletBooks");
+        const before = (await books.findOne({}))!.version;
+        const [first, second] = await Promise.all([
+          app.command(id, { action: "delete" }),
+          app.command(id, { action: "delete" }),
+        ]);
+        assert.ok("recoverUntil" in first && first.recoverUntil);
+        assert.deepEqual(second, first);
+        const book = (await books.findOne({}))!;
+        assert.equal(book.version, before + 1);
+        assert.equal(
+          book.deletion.recoverUntil.toISOString(),
+          first.recoverUntil,
+        );
+      },
+    );
+    await t.test(
+      "#325: a delete and a new start at the same moment never both win",
+      async () => {
+        // Later each time, so the delete meets a different step of the start.
+        for (const wait of [0, 10, 25, 50, 100]) {
+          const { db, catalog, app, id } = await finishedBook(80);
+          const [removed, started] = await Promise.allSettled([
+            delay(wait).then(() => app.command(id, { action: "delete" })),
+            app.command(id, {
+              action: "start-version",
+              key: randomUUID(),
+              catalogId: catalog.id,
+              revision: catalog.revision,
+              quoteHash: catalog.hash,
+              acceptedCredits: 20,
+              change: "Make it rain.",
+            }),
+          ]);
+          const book = await db.collection("bookletBooks").findOne({});
+          const running = await db
+            .collection("aiJobs")
+            .countDocuments({ status: "queued" });
+          assert.equal(
+            !!book!.deletion.deletedAt,
+            removed.status === "fulfilled",
+          );
+          assert.ok(
+            !(book!.deletion.deletedAt && running),
+            "a deleted book has no Run",
+          );
+          assert.ok(
+            removed.status === "fulfilled" || started.status === "fulfilled",
+          );
+        }
+      },
+    );
+
     await t.test(
       "#64: a finished Run shows before settlement, then each charge failure",
       async () => {
@@ -1434,6 +1691,26 @@ test("booklet application facade", async (t) => {
       text,
     });
 
+    await t.test(
+      "#325: a book waiting for an answer is not deleted until its Run has ended",
+      async () => {
+        const { db, catalog, app } = await fixture(100);
+        const { productionId: id, runId } = await app.start(start(catalog));
+        await showBook(db, id);
+        await ask(db, id, textTurn);
+        await db
+          .collection("aiJobs")
+          .updateOne({ "run.target.id": id }, { $set: { status: "paused" } });
+        assert.equal((await app.library([id])).get(id)?.status, "needs-answer");
+        await assert.rejects(app.command(id, { action: "delete" }), {
+          code: "BOOKLET_CONFLICT",
+        });
+        assert.equal((await app.picker()).rows.length, 1);
+        await settle(db, runId, "succeeded");
+        await app.command(id, { action: "delete" });
+        assert.deepEqual((await app.picker()).rows, []);
+      },
+    );
     await t.test(
       "R06 at a question: the conversation names what a typed change would revise",
       async () => {
