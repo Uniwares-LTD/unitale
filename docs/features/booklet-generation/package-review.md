@@ -163,9 +163,9 @@ differs from the code, this document is the record.
   unsafe because a projected context hides the review's hash and bindings: the check now puts stand-ins back
   and the label accepts the reviewed roster. The final wording has not run on the other 82 cases;
   do that before publishing. 179 calls: 161 Manager (ledger 1,209 of 2,000), 18 planner.
-  Known limit, to settle before publishing: `creatorAnswers` leaves out a change typed on an
-  approval until a newer question replaces it, so an older answer can win over a concept
-  revised for that change.
+  The review found that `creatorAnswers` left out a change typed on an approval until a newer
+  question replaced it, so an older answer could win over a concept revised for that change; the
+  app now sends it at once (2026-12-23). Release that app change before publishing the package.
 
 ## Decisions and documents changed to match the code
 

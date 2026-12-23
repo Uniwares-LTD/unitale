@@ -702,7 +702,8 @@ Manager still knows it may send that work again after the creator's answer, when
 refusal says to ask the creator, not to read a result. Story, art and review
 requests the Manager sends are filled with the answer that arrives in the same exchange (a review the app starts itself reads the stored answers, so it has that one from the next exchange), so work sent again on an
 answered question carries it in `constraints.creatorAnswers` and is new work. An answer given
-with a button is sent as the option's words, never its ID.
+with a button is sent as the option's words, never its ID. Words typed on an approval or a style choice are
+sent the same way, with its subject or prompt as the question (#271).
 A dispatch its Run never started is released the same way (#64): when the worker's
 readback finds the parent execution ended, the row never started and every node of its
 service in the trace recorded on another row, it reads once more, and on the second such
