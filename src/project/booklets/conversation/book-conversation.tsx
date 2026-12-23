@@ -15,6 +15,17 @@ import {
 import { api, ApiError } from "@/lib/client/api";
 import { Notice } from "@/components/page-patterns";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { useGuardedNavigation, useLeaveGuard } from "@/components/leave-guard";
 import { ChoiceGroup } from "@/project/components/conversation/choice-group";
 import {
@@ -37,6 +48,7 @@ import {
 import {
   bookletChangesSchema,
   bookletConversationSchema,
+  bookletFinishResultSchema,
   bookletReplyResultSchema,
   bookletRunReferenceSchema,
   autoContinuing,
@@ -117,6 +129,9 @@ export function BookConversation({
   const [data, setData] = useState(initial);
   const [sending, setSending] = useState(false);
   const [continuing, setContinuing] = useState(false);
+  // Finishing as is at the book-limit pause (owner decision 2026-12-22).
+  const [finishOpen, setFinishOpen] = useState(false);
+  const [finishing, setFinishing] = useState(false);
   // From a Continue press until the new Run's step line or a new question:
   // the page says at once that the book starts again (#64, question d). Holds
   // the number of turns at the press.
@@ -734,6 +749,28 @@ export function BookConversation({
       setContinuing(false);
     }
   }
+  async function finishBook() {
+    setFinishing(true);
+    posting.current = true;
+    try {
+      await api(
+        `/api/booklets/${encodeURIComponent(data.productionId)}`,
+        bookletFinishResultSchema,
+        {
+          method: "POST",
+          timeoutMs: 60000,
+          body: { action: "finish", key: crypto.randomUUID() },
+        },
+      );
+    } catch {
+      setDetailsFocus(null);
+      setDetailsOpen(true);
+    } finally {
+      posting.current = false;
+      await refresh();
+      setFinishing(false);
+    }
+  }
   async function checkPending() {
     const next = await refresh();
     setRetryAvailable(
@@ -1029,6 +1066,47 @@ export function BookConversation({
                   >
                     {t("m31fbef162594")}
                   </Button>
+                )}
+              {!expired &&
+                data.state === "in-progress" &&
+                data.pause === "book-limit" &&
+                data.canFinish && (
+                  // Finishing as is: the book ends with the pages it has (2026-12-22).
+                  <AlertDialog open={finishOpen} onOpenChange={setFinishOpen}>
+                    <AlertDialogTrigger asChild>
+                      <Button
+                        type="button"
+                        className="me-2 mt-2 min-h-11"
+                        disabled={finishing}
+                        aria-busy={finishing}
+                      >
+                        {t("mb4d88599c785")}
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>
+                          {t("mb4d88599c785")}
+                        </AlertDialogTitle>
+                        <AlertDialogDescription>
+                          {t("mbbbc4b92fbb2")}
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>
+                          {t("m19766ed6ccb2")}
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                          onClick={() => {
+                            setFinishOpen(false);
+                            void finishBook();
+                          }}
+                        >
+                          {t("m237bb4aba29e")}
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
                 )}
               <Button
                 asChild

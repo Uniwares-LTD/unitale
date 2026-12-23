@@ -22,12 +22,15 @@
 //       saves the replay app's draft for each prompt, then replays and scores
 //
 // selection: --ids id,id  or  --limit N  (default: every context);
-//            --cases corpus|audience|all  (default corpus: the 71 recorded contexts; audience:
-//            the cases for a brief that says "Not stated"; all: both)
+//            --cases corpus|audience|rules|all  (default corpus: the recorded contexts;
+//            audience: the cases for a brief that says "Not stated"; rules: unaccepted story
+//            work, cut excerpts and a button answer (#271); all: every set)
 // prompt:    --prompt 0.4.0|0.5.0|0.6.0|both  (default 0.6.0). 0.4.0 and 0.5.0 are the frozen
 //            packages at tests/booklet-compat/fixtures/manager-<version>.yaml; 0.6.0 is the package
 //            YAML. With both (0.5.0 and 0.6.0), each prompt replays every selected context, and the
 //            ledger counts both.
+//            --package FILE replays another Manager YAML as 0.6.0, such as the published one
+//            beside a revision of it. Rounds share one app draft: never run two at once.
 // candidate: --model NAME [--param key=value ...]  (default: decide-strong's model and
 //            parameters in the package YAML, today's model)
 //
@@ -39,7 +42,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import { api } from "./dify.mjs";
 import { median } from "./decide-scoring.mjs";
-import { audienceCases, judge, viewOf } from "./decide-requests.ts";
+import {
+  audienceCases,
+  contextRuleCases,
+  judge,
+  viewOf,
+} from "./decide-requests.ts";
 
 const NAME = "Unitale decide replay [staging]";
 const CAP = 2000;
@@ -62,6 +70,7 @@ const value = (name) => {
 };
 const values = (name) =>
   argv.flatMap((a, i) => (a === name ? [argv[i + 1]] : []));
+if (value("--package")) PACKAGES["0.6.0"] = value("--package");
 
 // process.exit after a fetch trips a libuv assertion on Windows, so each mode returns.
 async function models() {
@@ -76,12 +85,13 @@ async function models() {
 const tokens = (text) => Math.ceil(text.length / 4);
 const selectedContexts = () => {
   const cases = value("--cases") ?? "corpus";
-  if (!["corpus", "audience", "all"].includes(cases))
-    throw new Error("--cases is corpus, audience or all");
+  if (!["corpus", "audience", "rules", "all"].includes(cases))
+    throw new Error("--cases is corpus, audience, rules or all");
   const corpus = JSON.parse(readFileSync(CORPUS, "utf8")).contexts;
   const all = [
-    ...(cases === "audience" ? [] : corpus),
-    ...(cases === "corpus" ? [] : audienceCases(corpus)),
+    ...(["corpus", "all"].includes(cases) ? corpus : []),
+    ...(["audience", "all"].includes(cases) ? audienceCases(corpus) : []),
+    ...(["rules", "all"].includes(cases) ? contextRuleCases(corpus) : []),
   ];
   const ids = value("--ids")?.split(",");
   const limit = Number(value("--limit") ?? all.length);
@@ -398,7 +408,11 @@ async function round() {
     const file = `output/decide-replay-${version}-${candidate.name}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
     writeFileSync(
       file,
-      JSON.stringify({ model: candidate, prompt: version, results }, null, 1),
+      JSON.stringify(
+        { model: candidate, prompt: version, file: PACKAGES[version], results },
+        null,
+        1,
+      ),
     );
     console.log("answers in", file);
   }
@@ -414,7 +428,9 @@ async function rescore(file) {
   const validTurn = (turn) => bookletTurnSchema.safeParse(turn).success;
   const corpus = JSON.parse(readFileSync(CORPUS, "utf8")).contexts;
   const labels = Object.fromEntries(
-    [...corpus, ...audienceCases(corpus)].map((c) => [c.id, c]),
+    [...corpus, ...audienceCases(corpus), ...contextRuleCases(corpus)].map(
+      (c) => [c.id, c],
+    ),
   );
   const saved = JSON.parse(readFileSync(file, "utf8"));
   const scored = [];

@@ -33,6 +33,7 @@ import {
   type BookletConversation,
   type BookletEntry,
   type BookletReplyResult,
+  type BookletFinishResult,
   type BookletLibraryStatus,
   bookletHistoryKinds,
   bookletBusyMessage,
@@ -95,7 +96,9 @@ import { readDefaultBookletPackage } from "./settings";
 import {
   autoContinueShowMs,
   bookletPageState,
+  endedAtBookLimit,
   outcomeOf,
+  textAllowanceSpent,
   recentBookletRuns,
   stepBudgetStreakAllows,
 } from "./page-state";
@@ -394,6 +397,29 @@ export function bookletApplication(
     )
       throw bookletConflict("Run request key was reused with changed inputs.");
     return { productionId, runId: job.run.logicalId };
+  }
+
+  /**
+   * The gate for finishing as is (owner decision 2026-12-22), before the repository's own
+   * checks: an unfinished, unexpired book whose newest Run ended at its limit, with no Run
+   * or saved step still to run.
+   */
+  async function finishable(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+    latest: AiJob | null,
+  ) {
+    return (
+      p.lifecycleState === "in-progress" &&
+      !(p.expiresAt && p.expiresAt.getTime() <= Date.now()) &&
+      !!latest &&
+      endedAtBookLimit(
+        latest,
+        p.stopRequested?.reason ?? null,
+        textAllowanceSpent(p),
+      ) &&
+      (latest.status === "succeeded" || canStartNewAttempt(latest)) &&
+      (await unboundFlow(p.orderId)) === null
+    );
   }
 
   async function latestRun(productionId: string) {
@@ -748,6 +774,46 @@ export function bookletApplication(
         ? content.title.trim()
         : stored;
     });
+  }
+
+  /**
+   * The current names of the characters and places whose picture is finished, by subject:
+   * a rename changes the description, never the subject's label (#251).
+   */
+  async function drawnNames(p: Awaited<ReturnType<typeof repo.getProduction>>) {
+    const subjectOf = new Map(
+      p.subjects
+        .filter((s) =>
+          s.artifacts.some(
+            (a) => a.kind === "reference" && a.acceptedRevisionId,
+          ),
+        )
+        .flatMap((s) =>
+          s.artifacts.flatMap((a) =>
+            a.kind === "description" && a.acceptedRevisionId
+              ? [[a.acceptedRevisionId, s.id] as const]
+              : [],
+          ),
+        ),
+    );
+    const names = new Map<string, string>();
+    if (p.lifecycleState !== "in-progress" || !subjectOf.size) return names;
+    const rows = await db
+      .collection<{ _id: string; content?: { name?: unknown } }>(
+        "bookletRevisions",
+      )
+      .find(
+        { _id: { $in: [...subjectOf.keys()] }, ownerId: actor.uid },
+        { projection: { "content.name": 1 } },
+      )
+      .toArray();
+    for (const row of rows) {
+      const name = row.content?.name;
+      // The page's contract allows 160 characters, as a label does.
+      if (typeof name === "string" && name.trim() && name.trim().length <= 160)
+        names.set(subjectOf.get(row._id)!, name.trim());
+    }
+    return names;
   }
 
   /** The first page's picture of each finished version, as the reader shows it. */
@@ -2075,6 +2141,7 @@ export function bookletApplication(
       | BookletRunReference
       | BookletRetryResult
       | BookletReplyResult
+      | BookletFinishResult
     > {
       requireModule("booklets");
       pathId(productionId);
@@ -2272,6 +2339,25 @@ export function bookletApplication(
             return resumeFlow(productionId);
           case "reply":
             return reply(productionId, command);
+          case "finish": {
+            const p = await repo.getProduction(productionId);
+            // On a finished book only a repeat of the same key succeeds (its receipt
+            // replays); the repository refuses any other.
+            if (
+              p.lifecycleState !== "completed" &&
+              !(await finishable(p, await latestRun(productionId)))
+            )
+              throw bookletConflict(
+                "Only a book that reached its limit, with nothing running, can be finished as it is.",
+              );
+            // The version read with the gate: a Continue since then changed it, and the
+            // repository refuses.
+            await repo.finishAsIs(productionId, {
+              key: command.key,
+              expectedVersion: p.version,
+            });
+            return { finished: true };
+          }
         }
       } finally {
         // The book page's long poll wakes on every command but a quote (#64).
@@ -2724,6 +2810,21 @@ export function bookletApplication(
             : null;
         });
       }
+      // Finishing as is is offered only at the book-limit pause, so its checks (one
+      // transaction walking the manifest's dependencies) run there and nowhere else.
+      const canFinish =
+        !working &&
+        progress.pause === "book-limit" &&
+        (await finishable(p, latest)) &&
+        (await repo
+          .finishAsIs(productionId, {
+            key: fingerprint([productionId, "finish-check"]),
+            check: true,
+          })
+          .then(
+            () => true,
+            () => false,
+          ));
       const references = turns.flatMap(({ turn }) => turnReferences(turn));
       const simulatedParts = await fakeParts(db, actor.uid, {
         revisionIds: references.map(({ target }) => target.revisionId),
@@ -2742,7 +2843,11 @@ export function bookletApplication(
         working,
         activity,
         ...progress,
-        finished: finishedOf(p.subjects),
+        canFinish,
+        finished: finishedOf(p.subjects, {
+          styleLocked: Boolean(p.stageLocks.style),
+          names: await drawnNames(p),
+        }),
         pictures,
         change: await changeScope(p, turns.at(-1)),
         canvas: {

@@ -116,8 +116,8 @@ creator typed a change at that question and the app started it, and `turnHash`, 
 fingerprint of the asked turn's filled parts, and `shownHash`, the fingerprint of the sorted
 revision IDs those parts show. A proposed change also keeps `asked`, the creator's own words
 that led to it (at most 4,000 characters). A new question overwrites it.
-`checkpoint.answered` keeps the last 6 answers (`{requestId, prompt, choices, text, id?,
-turnHash?, shownHash?}`: the question's own ID, and the turn and shown-work hashes for a plain
+`checkpoint.answered` keeps the last 6 answers (`{requestId, prompt, choices, labels?, text,
+id?, turnHash?, shownHash?}`: the chosen options' words, the question's own ID, and the turn and shown-work hashes for a plain
 answer only), recorded
 where each answer is recorded; both live in the opaque checkpoint JSON, so no schema changes.
 
@@ -183,6 +183,16 @@ The existing production fields become `lifecycleState:completed` and
 policy using exact-revision full-history coverage facts; no human/quality prerequisite
 is added to the application lifecycle. Native Run termination is separate. This adds
 behavior over existing fields, so JSON and both diagrams remain structurally applicable.
+
+Finishing as is (owner decision 2026-12-22, see
+[prelaunch decisions](prelaunch-decisions.md#finishing-as-is-at-the-book-limit-pause)) is the
+creator's own completion at the book-limit pause, with no Run. It uses the same walk with
+one exception: a source may be the current, unaccepted revision of an artifact the reader
+never shows (not the manifest, the layout or a page picture). It sets the same two fields
+and adds the optional v2 production field `completedAsIs {at, unreviewed[]}`, which lists
+those artifacts. It writes no acceptance, work, usage or charge. A later completion removes
+the field. It needs no migration or index. The JSON example notes it, and both diagrams
+show it.
 
 V2 image registration/dispatch now consumes the exact retained preparation, preserving
 its call ID/hash, target and source identities. Image eligibility uses its own configured

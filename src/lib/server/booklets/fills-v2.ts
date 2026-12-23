@@ -2,7 +2,7 @@ import "server-only";
 import { fingerprint } from "../foundation/canonical";
 import { bookletOperationsV2 } from "./work-v2";
 import { correctionRootOf } from "./repository-v2";
-import { madeFromOlder } from "./staleness-v2";
+import { acceptNext, madeFromOlder } from "./staleness-v2";
 
 /**
  * What the exchange fills in before the guard checks a Manager action (#64, one-package
@@ -105,8 +105,22 @@ const isObj = (v: unknown): v is Obj =>
 const quote = (v: unknown) => JSON.stringify(String(v)).slice(0, 80);
 const short = (v: unknown) => quote(v).slice(1, -1);
 
-/** The creator's answers to the latest questions, each with its question's prompt: only
- * question parts, so an approval or a style choice adds nothing; [] when unanswered. */
+/** The words the creator chose: each option's label, since its ID ("two") means nothing to
+ * a specialist (#251, staging 2026-12-22). An ID the question does not offer stays an ID. */
+export function chosenLabels(part: unknown, choices: unknown): string[] {
+  const options =
+    isObj(part) && Array.isArray(part.options)
+      ? part.options.filter(isObj)
+      : [];
+  return (Array.isArray(choices) ? choices : []).map((id) =>
+    String(options.find((o) => o.id === id)?.label ?? id),
+  );
+}
+
+/** The creator's answers to the latest questions, each with its question's prompt. An approval
+ * or a style choice adds only the words typed at it, as earlierAnswers does once a newer
+ * question replaces it: else an older answer outweighs the change just asked for (#271).
+ * [] when unanswered. */
 function creatorAnswers(
   asked: unknown,
 ): { question: string; answer: string }[] {
@@ -119,10 +133,10 @@ function creatorAnswers(
       return [];
     }
   if (!isObj(reply)) return [];
-  const words = (r: unknown) =>
+  const words = (part: Obj, r: unknown) =>
     isObj(r)
       ? [
-          ...(Array.isArray(r.choices) ? r.choices.map(String) : []),
+          ...chosenLabels(part, r.choices),
           ...(typeof r.text === "string" && r.text.trim() ? [r.text] : []),
         ]
           .join("; ")
@@ -145,6 +159,15 @@ function creatorAnswers(
     );
   const confirmed =
     Array.isArray(reply.choices) && reply.choices.includes("confirm");
+  const part = asked.part;
+  if (!questions.length && isObj(part)) {
+    const about = part.prompt ?? part.subject;
+    return typeof about === "string" &&
+      typeof reply.text === "string" &&
+      reply.text.trim()
+      ? [{ question: about, answer: reply.text.slice(0, 2000) }]
+      : [];
+  }
   const replies =
     reply.kind === "answers" && Array.isArray(reply.items)
       ? reply.items.map((item) => (isObj(item) ? item.reply : null))
@@ -153,7 +176,7 @@ function creatorAnswers(
     .map((part, i) => ({
       question: part.prompt as string,
       // A confirmed proposal's answer is the words that asked for it, not "confirm" alone.
-      answer: [confirmed ? asked.asked : "", words(replies[i])]
+      answer: [confirmed ? asked.asked : "", words(part, replies[i])]
         .filter((text) => typeof text === "string" && text !== "")
         .join("; "),
     }))
@@ -200,10 +223,10 @@ export function freeRevisionRefusal(
     : `Propose the change to the creator first (a change part): ${quote(accepted)} is accepted work.`;
 }
 
-/** The creator's own words typed at earlier questions (the checkpoint's answered list,
+/** What the creator chose and typed at earlier questions (the checkpoint's answered list,
  * already cut to 160 and 200 characters): the latest question replaces humanInteraction,
  * so a clarification answered before an approval reached no later specialist (staging
- * 2026-12-21). Choices alone stay out: they are option IDs. Oldest first. */
+ * 2026-12-21). An entry kept without labels gives only its typed words. Oldest first. */
 function earlierAnswers(
   answered: unknown,
   asked: unknown,
@@ -212,13 +235,15 @@ function earlierAnswers(
   return (Array.isArray(answered) ? answered : [])
     .filter(
       (r): r is Obj =>
-        isObj(r) &&
-        r.requestId !== latest &&
-        typeof r.prompt === "string" &&
-        typeof r.text === "string" &&
-        r.text.trim() !== "",
+        isObj(r) && r.requestId !== latest && typeof r.prompt === "string",
     )
-    .map((r) => ({ question: r.prompt as string, answer: r.text as string }));
+    .map((r) => ({
+      question: r.prompt as string,
+      answer: [...(Array.isArray(r.labels) ? r.labels : []), r.text]
+        .filter((v) => typeof v === "string" && v.trim())
+        .join("; "),
+    }))
+    .filter((pair) => pair.answer);
 }
 
 /** The subjects and artifacts of the production, by ID. */
@@ -1383,6 +1408,34 @@ class Filler {
     if (!manifest)
       throw new FillRefusal(
         "Index and save the book manifest first: a whole-book review reads it.",
+      );
+    const waiting = this.store.facts?.acceptanceReview?.revisionId;
+    const passed = [...this.artifacts.values()].find(
+      ({ artifact }) =>
+        waiting &&
+        artifact.kind !== "book-manifest" &&
+        artifact.currentRevisionId === waiting &&
+        artifact.acceptedRevisionId !== waiting,
+    );
+    const next = acceptNext(
+      manifest,
+      this.store.facts?.manifestReview,
+      [...this.artifacts.values()]
+        .filter(
+          ({ artifact }) =>
+            typeof artifact.currentRevisionId === "string" &&
+            artifact.currentRevisionId !== artifact.acceptedRevisionId,
+        )
+        .map(({ artifact }) => ({
+          artifactId: artifact.id,
+          kind: artifact.kind,
+        })),
+    );
+    if (next)
+      throw new FillRefusal(
+        passed
+          ? `Record_acceptance of ${passed.artifact.id} next: its review already passed (acceptanceReview). Do not review it or the page list again.`
+          : next,
       );
     const manifestId = this.current(manifest.id, "the book manifest");
     await this.load([manifestId]);

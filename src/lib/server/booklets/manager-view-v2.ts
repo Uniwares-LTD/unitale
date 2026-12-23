@@ -1,5 +1,5 @@
 import "server-only";
-import { reviseAll } from "./staleness-v2";
+import { acceptNext, reviseAll } from "./staleness-v2";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- The context is the app's own untyped JSON, as the Manager reads it. */
 type Obj = Record<string, any>;
@@ -80,6 +80,10 @@ export function managerView(context: Obj): Obj {
       : older.size
         ? { reviseNext: reviseAll(older) }
         : {}),
+    // What is saved but not accepted at its current revision: review and accept it before
+    // complete (#251: the Manager read a null acceptanceReview as the manifest's and
+    // paused). The app lists it over the whole book; older contexts get it from the index.
+    ...unacceptedView(context, index),
     indexOmitted: list(context.indexOmitted),
     sources,
     contents: Object.fromEntries(
@@ -110,7 +114,51 @@ export function managerView(context: Obj): Obj {
     latest: strip(context.latest ?? null),
     imageSettings: context.imageSettings ?? null,
   };
+  // The unaccepted list alone did not stop a finished book from pausing (#251, Book A):
+  // say what to review next, unless a pass already waits or older work comes first.
+  const next =
+    view.reviseNext || view.acceptanceReview
+      ? null
+      : acceptNext(
+          index
+            .flatMap((subject) => subject.artifacts ?? [])
+            .find((artifact: Obj) => artifact.kind === "book-manifest"),
+          context.manifestReview,
+          view.unaccepted ?? [],
+        );
+  if (next) view.acceptNext = next;
   return view;
+}
+
+function unacceptedView(context: Obj, index: Obj[]) {
+  if (Array.isArray(context.unaccepted))
+    return {
+      unaccepted: context.unaccepted,
+      unacceptedOmitted: count(context.unacceptedOmitted),
+    };
+  const unaccepted = index.flatMap((subject) =>
+    (subject.artifacts ?? [])
+      .filter(
+        (artifact: Obj) =>
+          typeof artifact.currentRevisionId === "string" &&
+          artifact.currentRevisionId !== artifact.acceptedRevisionId,
+      )
+      .map((artifact: Obj) => ({
+        artifactId: artifact.id,
+        kind: artifact.kind,
+        reason:
+          artifact.acceptedRevisionId == null
+            ? "never-accepted"
+            : "newer-revision",
+      })),
+  );
+  // Bounded as the app bounds it, with the same count of what was left out.
+  return unaccepted.length
+    ? {
+        unaccepted: unaccepted.slice(0, 16),
+        unacceptedOmitted: Math.max(0, unaccepted.length - 16),
+      }
+    : {};
 }
 
 const list = (value: unknown) => (Array.isArray(value) ? value : []);

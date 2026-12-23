@@ -3855,7 +3855,12 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
     'options {id:"continue",label:"Looks good, continue"} and {id:"finish",label:"Make the rest without asking me"}, in the book\'s language, never worded as finishing or stopping here',
     'or a single sample as {type:"image",target,alt} with a checkpoint question',
     "The reply answers the question in checkpoint.humanInteraction (part or questions): a checkpoint asked there is now answered.",
-    "answered: the last 6 answers [{id,prompt,choices,text}]",
+    "answered: the last 6 answers [{id,prompt,choices,labels,text}]",
+    // What the app shows since #310, #261 and #305 (#271).
+    "A cut or dropped excerpt is not missing content: cite the artifact and go on, never pause for it.",
+    "Review and accept its story work before the first picture and all the book uses before complete; stage locks allow this for text.",
+    "a row with needs_input made nothing",
+    "the creator's earlier answers (the latest wins for what it was asked; alone it reopens no saved work)",
     'After "finish", or when the creator asked for no questions, skip the remaining checkpoints',
     'a "finish" in it stands for the rest of the book, and a checkpoint whose id is answered there is done while the work it shows is unchanged: the app refuses it asked again',
     "While humanInteraction.change is present, the app started the creator's change from their answer",
@@ -3910,6 +3915,11 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
     ["retryPolicy", view, /^\s+retryPolicy: context\.retryPolicy,/m],
     ["usage", view, /^\s+usage: context\.usage,/m],
     ["aiModes", view, /\{ aiModes: context\.aiModes \}/],
+    ["unaccepted", view, /unaccepted: context\.unaccepted,/],
+    ["unacceptedOmitted", view, /unacceptedOmitted: count\(/],
+    ["excerptsCut", exchange, /excerptsCut: ids,/],
+    ["contextHint", exchange, /contextHint:/],
+    ["labels", exchange, /\{ labels: chosenLabels\(/],
     ["checkpoint", view, /^\s+checkpoint: checkpointView\(/m],
     ["humanInteraction", guard, /state\.humanInteraction = /],
     ["acted", exchange, /acted: true/],
@@ -3971,11 +3981,12 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
   // change shown again before other work: 21,589 characters, and the cap moved to 21,600.
   // Run 23194c5f (staging 2026-12-21: the Manager paused, taking a stage lock to stop a
   // madeFromOlder revision) added the lock exception and context.reviseNext, about 90:
-  // the cap moved to 21,700. G21 (2026-12-20: the Manager proposes a typed change as a
-  // change part, which the app prices) added the part, its answer shape and the
-  // propose-instead-of-revise rule, about 580: 22,259
-  // characters, and the cap moved to 22,260.
-  assert.ok(prompt.length <= 22260, prompt.length + " characters");
+  // the cap moved to 21,700. #271 (2026-12-22) added the unaccepted list, cut excerpts and the
+  // latest answer, and removed sentences other rules repeat: 21,700 characters, same cap.
+  // G21 (2026-12-20, merged after #271: the Manager proposes a typed change as a change part,
+  // which the app prices) added the part, its answer shape and the propose-instead-of-revise
+  // rule, 573 more: 22,273 characters, and the cap moved to 22,273.
+  assert.ok(prompt.length <= 22273, prompt.length + " characters");
 });
 
 test("manifest.json's sha256 and bytes are those of each workflow file", () => {

@@ -89,6 +89,7 @@ export function Composer({
   labelledBy,
   describedBy,
   sendLabel,
+  sendDescribedBy,
   size = "dock",
   maxLength,
   inputRef,
@@ -112,6 +113,8 @@ export function Composer({
   labelledBy?: string;
   describedBy?: string;
   sendLabel: string;
+  /** ID of a visible element that describes what Send does, such as a price. */
+  sendDescribedBy?: string;
   /** `entry` is the opening idea composer; `dock` the conversation reply. */
   size?: "entry" | "dock";
   maxLength?: number;
@@ -150,6 +153,7 @@ export function Composer({
       aria-disabled={pending || undefined}
       aria-busy={pending || undefined}
       aria-label={sendLabel}
+      aria-describedby={sendDescribedBy}
     >
       {pending ? (
         <LoaderCircle
