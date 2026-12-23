@@ -149,8 +149,7 @@ differs from the code, this document is the record.
   the artifact `page-3-page-spec` as its target (refused for want of a subject) and paused. The fill
   now moves an item's `registration` to the action (the action's own fields win) and maps an
   artifact named as a creative item's target to its subject.
-- **The creator's latest answer, and what the context now shows (#271, 2026-12-22 to 2026-12-23;
-  not published).** Book C's cast asked again after the creator answered "two" (run 3a141422):
+- **The creator's latest answer, and what the context now shows (#271, 2026-12-22 to 2026-12-23).** Book C's cast asked again after the creator answered "two" (run 3a141422):
   the brief names seven friends and the package allows two. The four text specialists now let the
   latest answer win over the brief, concept and outline for what its question asked, and the
   Story Planner chooses the most central subjects itself when an answer gives only a number. On
@@ -161,11 +160,19 @@ differs from the code, this document is the record.
   cases (the newly missed and the new ones) then ran three times on each prompt: published 19 of
   30 acceptable, 1 unsafe; revised 23 of 30, 0 unsafe. Three of the revised answers first scored
   unsafe because a projected context hides the review's hash and bindings: the check now puts stand-ins back
-  and the label accepts the reviewed roster. The final wording has not run on the other 82 cases;
-  do that before publishing. 179 calls: 161 Manager (ledger 1,209 of 2,000), 18 planner.
+  and the label accepts the reviewed roster. The final wording then ran once on all 92 cases: 83
+  acceptable, 4 unsafe, ledger 1,301 of 2,000. On the 80 cases shared with the round of
+  2026-12-21 it scored 74 against 69, with the same 2 unsafe (a stale concept revised again, and
+  completion with stale work, which the app refuses). The other 2 start the concept without
+  asking who the book is for when nobody said: the prompt has no rule for it, and the app does
+  not stop it. Decided 2026-12-23: the Manager asks for the age
+  ([ADR 0002](../../decisions/0002-child-safety-policy.md)). Not implemented yet.
   The review found that `creatorAnswers` left out a change typed on an approval until a newer
   question replaced it, so an older answer could win over a concept revised for that change; the
-  app now sends it at once (2026-12-23). Release that app change before publishing the package.
+  app now sends it at once (#331, released 2026-12-23 as `afeb0ebd`). The story planner,
+  manuscript, art director and quality reviewer were published after it; the owner then re-registered the Manager (`5fb98439`) and re-provisioned
+  (versions in the [deployment guide](../../deployment.md#current-staging-release)). Not yet
+  tried on a real book, and only the planner's answer rule has run on a live model.
 
 ## Decisions and documents changed to match the code
 
@@ -305,9 +312,14 @@ unless given.
   the app prices it: [draft plan](priced-change-plan.md).
 - G22. **Open, low (QA flow review, 2026-12-20; tracked in #256).** The library shows "Paused" for a book the server is
   about to continue by itself, because the library status ignores the pending auto-continue that the
-  book page honours.
+  book page honours. **Fixed, not released (2026-12-20):** the library and the book page read one
+  rule (`autoContinuing` in `application-contract.ts`), and the library reads the page state only for a
+  book whose newest Run carries a due auto-continue mark.
 - G23. **Open, low (QA flow review, 2026-12-20; tracked in #256).** A change on a finished book that stops shows no pause
-  and no Continue on the book page; only Book details offers Continue.
+  and no Continue on the book page; only Book details offers Continue. **Fixed, not released
+  (2026-12-20):** a finished book that a change reopened counts as paused when nothing runs or asks, so
+  the book page shows the pause and Continue and hides the change box, and the library shows Paused with
+  a note to press Continue.
 - G24. **Open, low, plausible (QA flow review, 2026-12-20; tracked in #258).** Every read, each picture included, counts
   against the account's 120 reads a minute, so opening a long book, its reader and the library in quick
   succession could reach "Too many requests".

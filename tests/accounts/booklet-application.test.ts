@@ -2140,6 +2140,73 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
+      "#251: a finished character's line uses its current name",
+      async () => {
+        const { db, app, id } = await finishedBook(30);
+        const character = (key: string, label: string) => ({
+          id: key,
+          kind: "character",
+          label,
+          pageRole: null,
+          artifacts: ["description", "reference"].map((kind) => ({
+            id: `${key}-${kind}`,
+            kind,
+            currentRevisionId: `rev-${key}-${kind}`,
+            acceptedRevisionId: `rev-${key}-${kind}`,
+          })),
+        });
+        const description = (key: string, ownerId: string, name: string) => ({
+          _id: `rev-${key}-description` as never,
+          documentVersion: 2,
+          ownerId,
+          productionId: id,
+          artifactId: `${key}-description`,
+          subjectId: key,
+          kind: "description",
+          ordinal: 2,
+          content: {
+            kind: "description",
+            name,
+            subjectKind: "character",
+            description: "A small forest animal.",
+            establishedFacts: [],
+            continuityConstraints: [],
+          },
+          sources: [],
+          assets: [],
+          provenance: { operationId: "op", runId: "run", evidenceIds: [] },
+          contentHash: "a".repeat(64),
+          createdAt: new Date(),
+        });
+        await db
+          .collection("bookletRevisions")
+          .insertMany([
+            description("squirrel", owner.uid, " Hazel "),
+            description("owl", owner.uid, "O".repeat(161)),
+            description("fox", "someone-else", "Not yours"),
+          ]);
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              lifecycleState: "in-progress",
+              subjects: [
+                character("squirrel", "Squirrel"),
+                character("owl", "Owl"),
+                character("fox", "Fox"),
+              ],
+            },
+          },
+        );
+        // Renamed: the new name. Too long to show, or not the owner's: the label.
+        assert.deepEqual(
+          (await app.conversation(id)).finished.map((done) => done.label),
+          ["Hazel", "Owl", "Fox"],
+        );
+      },
+    );
+
+    await t.test(
       "#41: a page edit and a new version never run at once",
       async () => {
         const { db, catalog, app, id } = await finishedBook(80);

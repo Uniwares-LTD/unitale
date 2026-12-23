@@ -444,6 +444,32 @@ test("finished artifacts list one line each, in the order a book is made, accept
   assert.deepEqual(finishedOf([]), []);
 });
 
+test("the style line waits until the style is settled (#251)", async () => {
+  const { finishedOf } = await import("../src/project/booklets/page-progress");
+  const subject = (id: string, kind: string, artifact: string) => ({
+    id,
+    kind,
+    label: id,
+    pageRole: null,
+    artifacts: [{ kind: artifact, acceptedRevisionId: "rev" }],
+  });
+  const lines = (...args: Parameters<typeof finishedOf>) =>
+    finishedOf(...args).map((done) => done.line);
+  const drafted = [
+    subject("book", "book", "style"),
+    subject("sample", "style-sample", "reference"),
+  ];
+  // The Manager accepted the style's text; the creator has not chosen the look yet.
+  assert.deepEqual(lines(drafted), ["sample"]);
+  // The first character or page picture locks the style.
+  assert.deepEqual(lines(drafted, { styleLocked: true }), ["sample", "style"]);
+  // A new version starts unlocked and keeps the pictures already drawn in the style.
+  assert.deepEqual(
+    lines([...drafted, subject("Leo", "character", "reference")]),
+    ["sample", "style", "character"],
+  );
+});
+
 // K1 (#64, C1, C2): the message and the offered Continue for every pause the exchange,
 // its guard and the page can produce. A message that offers Continue is one the Continue
 // can carry on; the others name their one next action in the text.
