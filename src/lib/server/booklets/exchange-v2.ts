@@ -20,6 +20,7 @@ import {
 } from "./session-db";
 import {
   FillRefusal,
+  chosenLabels,
   creatorFacts,
   fillAction,
   withAppIndexes,
@@ -1235,6 +1236,13 @@ export function bookletExchangeToolV2(deps: {
           );
           stale = false;
         });
+      // The creator's answer arrives with the decision made on it, and is stored only when this
+      // exchange closes: requests are filled from the state that has it, or a specialist sent
+      // again after its question misses the answer and is refused as a repeat (#251).
+      const answeredProduction = (): Obj => ({
+        ...(s.production as Obj),
+        checkpoint: state,
+      });
       const effectPhases: Record<
         string,
         Parameters<NonNullable<ToolContext["phase"]>>[0]
@@ -1498,7 +1506,7 @@ export function bookletExchangeToolV2(deps: {
               fillAction(
                 name,
                 childArgs,
-                fillStore(bound, actor.uid, s.production as Obj, c),
+                fillStore(bound, actor.uid, answeredProduction(), c),
               ),
             ));
           if (name === "service") childArgs.service = guardAction;
@@ -2694,7 +2702,7 @@ export function bookletExchangeToolV2(deps: {
             fillAction(
               "service",
               { ...args },
-              fillStore(bound, actor.uid, s.production as Obj, c),
+              fillStore(bound, actor.uid, answeredProduction(), c),
             ),
           );
         } catch (error) {
@@ -3460,11 +3468,69 @@ export function bookletExchangeToolV2(deps: {
   }
 }
 
+/** The picture kinds, drawn from their subject's specification. */
+const pictureKinds: readonly string[] = ["reference", "page-image"];
+
+/**
+ * #251: the order in which excerpts are cut, least needed first. Needed: the artifacts of a
+ * subject whose picture is still to draw or accept (its description and specification), of
+ * a subject named in the checkpoint's `undrawn` or `pending`, and any artifact saved but not
+ * accepted as current. Those keep their excerpt longest, later subjects cut first (pictures
+ * are drawn in index order). Settled artifacts are cut first, oldest first.
+ */
+export function excerptCutOrder(view: Obj): string[] {
+  const contents = isObj(view.contents) ? view.contents : {};
+  const index: Obj[] = Array.isArray(view.index) ? view.index : [];
+  const named = JSON.stringify([
+    view.checkpoint?.undrawn ?? null,
+    view.checkpoint?.pending ?? null,
+  ]);
+  const needed = new Set<string>();
+  for (const subject of index) {
+    const artifacts: Obj[] = Array.isArray(subject.artifacts)
+      ? subject.artifacts
+      : [];
+    const hasPicture = artifacts.some((a) => pictureKinds.includes(a.kind));
+    const pictureOpen =
+      artifacts.some(
+        (a) => a.kind === "image-spec" || a.kind === "page-spec",
+      ) &&
+      (!hasPicture ||
+        artifacts.some(
+          (a) => pictureKinds.includes(a.kind) && a.accepted !== "current",
+        ));
+    const open =
+      pictureOpen ||
+      [subject.id, ...artifacts.map((a) => a.id)].some((id) =>
+        named.includes(JSON.stringify(String(id))),
+      );
+    for (const artifact of artifacts)
+      if (open || (artifact.saved && artifact.accepted !== "current"))
+        needed.add(String(artifact.id));
+  }
+  const ordered = [
+    ...index.flatMap((subject) =>
+      (Array.isArray(subject.artifacts) ? subject.artifacts : []).map(
+        (a: Obj) => String(a.id),
+      ),
+    ),
+    ...Object.keys(contents),
+  ].filter((id, at, all) => id in contents && all.indexOf(id) === at);
+  return [
+    ...ordered.filter((id) => !needed.has(id)),
+    ...ordered.filter((id) => needed.has(id)).reverse(),
+  ];
+}
+
 /**
  * The context text: the Manager's view of the facts and documents (manager-view-v2.ts),
  * under `contextLimits.total` bytes (before
- * escaping): over it, the excerpts are cut to 256 bytes, then dropped, then an unsaved
- * `latest.result` is named instead of sent. The
+ * escaping): over it, excerpts are cut to 256 bytes one at a time in `excerptCutOrder`
+ * until it fits (#251: a cut excerpt of the pictures about to be drawn paused Book B), then
+ * dropped, then an unsaved `latest.result` is named instead of sent. A cut is made only
+ * when it saves more than listing it costs, and a context that cutting every excerpt
+ * would fit is never dropped. `excerptsCut` names the artifacts whose excerpt was cut or
+ * dropped (when the list fits), and `contextHint` is one fixed sentence about it. The
  * facts the guard needs (usage, state, fences, brief, configuration, indexes) are never
  * trimmed, so a context still over the cap after every step carries `contextOverCap`.
  */
@@ -3483,22 +3549,78 @@ export function managerContext(input: Obj) {
     );
   // Each step keeps the ones before it.
   const again = (next: Obj, note: string) => {
-    trimmed.push(note);
+    if (!trimmed.includes(note)) trimmed.push(note);
     context = { ...context, ...next, contextTrimmed: trimmed };
   };
-  again(
-    {
-      contents: map((entry) => ({
-        ...entry,
-        excerpt: excerptOf(
-          String(entry.excerpt ?? ""),
-          contextLimits.cutExcerpt,
+  const fits = (value: Obj) => size(value) <= contextLimits.total;
+  // The IDs are listed once; the hint is one fixed sentence (#251 review: a hint that
+  // repeats the IDs spends the budget it protects).
+  const listed = (value: Obj, ids: string[]) =>
+    ids.length
+      ? {
+          ...value,
+          excerptsCut: ids,
+          contextHint:
+            "To fit the context, the excerpts of the artifacts in excerptsCut were cut " +
+            "or dropped. Their stored content is whole: name them by ID and the app " +
+            "fills their current revisions into the action.",
+        }
+      : value;
+  const plain = (value: Obj) => {
+    const { excerptsCut: _ids, contextHint: _hint, ...rest } = value;
+    void _ids;
+    void _hint;
+    return rest;
+  };
+  const cutEntry = (entry: Obj) => ({
+    ...entry,
+    excerpt: excerptOf(String(entry.excerpt ?? ""), contextLimits.cutExcerpt),
+  });
+  // One excerpt at a time, least needed first, each only when it saves more than its
+  // listing costs.
+  const cut: string[] = [];
+  for (const id of excerptCutOrder(context)) {
+    if (fits(context)) break;
+    const entry = context.contents[id] as Obj;
+    const shorter = cutEntry(entry);
+    if (shorter.excerpt === entry.excerpt) continue;
+    const next = listed(
+      {
+        ...context,
+        contents: { ...context.contents, [id]: shorter },
+        contextTrimmed: [...trimmed, "excerpts-cut"].filter(
+          (note, at, all) => all.indexOf(note) === at,
         ),
-      })),
-    },
-    "excerpts-cut",
-  );
-  if (size(context) > contextLimits.total)
+      },
+      [...cut, id],
+    );
+    // The first cut also adds the hint and the list: that cost is paid once, so it is not
+    // held against this one excerpt.
+    const { contents: _next, ...frame } = next;
+    void _next;
+    const before = cut.length
+      ? context
+      : { ...frame, excerptsCut: [], contents: context.contents };
+    if (size(next) >= size(before)) continue;
+    cut.push(id);
+    if (!trimmed.includes("excerpts-cut")) trimmed.push("excerpts-cut");
+    context = { ...next, contextTrimmed: trimmed };
+  }
+  // Never worse than cutting every excerpt: that, listed if the list fits, before any drop.
+  if (!fits(context)) {
+    const all = Object.keys(contents).filter(
+      (id) =>
+        cutEntry(contents[id] as Obj).excerpt !== (contents[id] as Obj).excerpt,
+    );
+    if (!trimmed.includes("excerpts-cut")) trimmed.push("excerpts-cut");
+    const every = {
+      ...plain(context),
+      contents: map(cutEntry),
+      contextTrimmed: trimmed,
+    };
+    context = fits(listed(every, all)) ? listed(every, all) : every;
+  }
+  if (!fits(context)) {
     again(
       {
         contents: map((entry) =>
@@ -3509,6 +3631,12 @@ export function managerContext(input: Obj) {
       },
       "excerpts-dropped",
     );
+    const dropped = plain(context);
+    const ids = Object.keys(contents).filter(
+      (id) => String((contents[id] as Obj).excerpt ?? "") !== "",
+    );
+    context = fits(listed(dropped, ids)) ? listed(dropped, ids) : dropped;
+  }
   const latest = context.latest as Obj | null;
   if (size(context) > contextLimits.total && latest && latest.result)
     again(
@@ -3855,6 +3983,8 @@ export type AnsweredRecord = {
   requestId: string;
   prompt: string;
   choices: string[];
+  /** The chosen options' labels, for a question's choices: what the creator read and chose. */
+  labels?: string[];
   text: string;
   /** The question part's own ID, when it has one (journey 5: which checkpoint was answered). */
   id?: string;
@@ -3866,8 +3996,8 @@ export type AnsweredRecord = {
 };
 /**
  * Appends a question's answers to the checkpoint's list, one record per question: its prompt
- * (or an approval's subject) cut to 160 characters, the chosen IDs, the typed text cut to
- * 200, and the question's ID. The app only records what the creator answered; what it means
+ * (or an approval's subject) cut to 160 characters, the chosen IDs and their labels (cut to
+ * 160), the typed text cut to 200, and the question's ID. The app only records what the creator answered; what it means
  * is the Manager's to read. An answer already recorded for this request is not recorded again.
  */
 export function recordAnswers(
@@ -3907,6 +4037,9 @@ export function recordAnswers(
       requestId,
       prompt: shown(part),
       choices,
+      ...(isObj(part) && part.type === "question" && choices.length
+        ? { labels: chosenLabels(part, choices).map((v) => cut(v, 160)) }
+        : {}),
       text: cut(r.text, 200),
       ...(id ? { id } : {}),
       ...(repeatable

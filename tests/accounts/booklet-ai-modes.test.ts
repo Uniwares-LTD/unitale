@@ -1203,6 +1203,18 @@ test("the same journey works in all four modes through the real tools", async (t
         mutationKey: "save-" + name,
         fence: await b.fence(),
       });
+      // The first picture locks the story, which needs the manuscript accepted
+      // (#251): recorded here directly (fixture state only).
+      await db.collection("bookletProductions").updateOne(
+        { _id: b.production._id as never },
+        {
+          $set: {
+            "subjects.$[].artifacts.$[a].acceptedRevisionId":
+              savedStory.revisionId,
+          },
+        },
+        { arrayFilters: [{ "a.id": "a-manuscript" }] },
+      );
 
       const contents = [
         {

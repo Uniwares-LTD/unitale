@@ -278,8 +278,13 @@ removes its flag. `run` says the work was cancelled, with Continue, which starts
 Run. A later cancellation never replaces an `account` reason. A `usage_gate` pause with
 `ai_modes_unavailable` (the Administration AI mode setting) says to press Continue again
 later or contact us. The Manager's own usage gate (the facts step) now carries its usage
-reason as data (`usageReason`), so a book at its limit shows the book-limit message. A stop
-with no flag left shows the general pause.
+reason as data (`usageReason`), so a book at its limit shows the book-limit message. A
+pause the Manager chose itself once the book's text calls are all used (its `usage`
+totals) shows that message too, since Continue would only pause again. When
+the book can be finished on its accepted manifest, that message also offers **Finish with
+what's done**: the `finish` command and the conversation's `canFinish` flag (owner decision
+2026-12-22, [finishing as is](features/booklet-generation/prelaunch-decisions.md#finishing-as-is-at-the-book-limit-pause)).
+A stop with no flag left shows the general pause.
 
 `responsiveness.report` and the daily record count the stops (see the
 [Diagnostics API](diagnostics-api.md#capabilities)). Read them with this table:

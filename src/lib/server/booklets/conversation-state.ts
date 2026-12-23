@@ -104,7 +104,15 @@ export function conversationState(input: {
       decision.status === "expired" ||
       (decision.form?.expiration_time ?? Infinity) * 1000 < now
     )
-      status = "expired";
+      // While a later Run works, as after a change on a finished book, the question
+      // it left behind takes no answer: the book is working, not paused at it (G23).
+      status =
+        latest &&
+        latest._id !== human.runId &&
+        activeStatuses.includes(latest.status) &&
+        !terminal
+          ? "closed"
+          : "expired";
     else if (latest?._id === human.runId && decision.status === "unknown")
       status = "confirming";
     else if (latest?._id === human.runId && decision.status === "submitting")
