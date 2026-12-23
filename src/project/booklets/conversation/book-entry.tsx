@@ -23,6 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Composer } from "@/project/components/conversation/composer";
 import { InspirationList } from "@/project/components/conversation/inspiration-list";
 import {
+  bookStartLanguage,
   bookletBusyMessage,
   bookletEntrySchema,
   bookletIdeaStartCommandSchema,
@@ -457,6 +458,7 @@ export function BookEntryConsentCard({
   onStart: () => void;
 }) {
   const t = useTranslations("ui");
+  const locale = useLocale();
   // Accepted exception (2026-11-23): an inline consent card that states
   // pages, price and balance instead of an AlertDialog.
   return (
@@ -532,6 +534,15 @@ export function BookEntryConsentCard({
                 {pack.includeCover
                   ? t("m2625981f6078", { pages: pack.storyPages })
                   : t("me047ec3372f2", { pages: pack.storyPages })}
+              </p>
+              {/* The book follows the page's language, so say it before paying. */}
+              <p className="text-body">
+                {t("mdb9a56b8d88f", {
+                  language:
+                    new Intl.DisplayNames([locale], { type: "language" }).of(
+                      bookStartLanguage(pack.languages, locale).tag,
+                    ) ?? "",
+                })}
               </p>
               <p className="text-supporting text-muted-foreground">
                 {t("mcc1d89950812", {
