@@ -140,8 +140,10 @@ Carried by other issues:
 - #258 (sinasava): G20 and G24.
 - #271 (sinasava): review of the Manager and specialist workflows and prompts, with the staging cases recorded
   there.
-- #309 (sinasava): what a change may touch after a stage locks, and whether a paid change brings its own
-  allowance. Open for discussion.
+- #309 (sinasava): what a change may touch after a stage locks.
+  [Decided by the owner on 2026-12-23](https://github.com/Uniwares-LTD/unitale/issues/309#issuecomment-8000929248),
+  not implemented: a locked stage stays locked and finished work is kept, and each confirmed change brings its own
+  text and image allowance. The size of that allowance is not set.
 
 Not tracked by an issue (recorded in the [package review](features/booklet-generation/package-review.md)): the G5
 decision (worker picture storage, waits for `retain` timings), K12 (pictures drawn in parallel, not built), a test
