@@ -54,13 +54,15 @@ const bookDone: [string, DoneLine][] = [
   ["outline", "outline"],
   ["roster", "characters"],
   ["manuscript", "manuscript"],
-  ["style", "style"],
-  ["book-layout", "layout"],
 ];
 
 /**
  * The artifacts the creator would recognise that are finished (accepted), in the order
  * a book is made: one chat line each. Specifications and descriptions stay unlisted.
+ * The style's text is accepted before its sample is drawn and shown, so its line waits
+ * until the style is settled: locked by the first character or page picture, or (a new
+ * version starts unlocked) with such a picture already kept (#251). `names` holds a
+ * subject's current name where it differs from the label it was first given.
  */
 export function finishedOf(
   subjects: readonly {
@@ -70,6 +72,10 @@ export function finishedOf(
     pageRole: string | null;
     artifacts: { kind: string; acceptedRevisionId: string | null }[];
   }[],
+  {
+    styleLocked = false,
+    names,
+  }: { styleLocked?: boolean; names?: ReadonlyMap<string, string> } = {},
 ): FinishedArtifact[] {
   const accepted = (subject: (typeof subjects)[number], kind: string) =>
     subject.artifacts.some((a) => a.kind === kind && a.acceptedRevisionId);
@@ -80,19 +86,26 @@ export function finishedOf(
     index: number | null = null,
   ) => done.push({ line, label, index });
   const book = subjects.filter((s) => s.kind === "book");
-  for (const [kind, name] of bookDone.slice(0, 5))
+  for (const [kind, name] of bookDone)
     if (book.some((s) => accepted(s, kind))) line(name);
   if (
     subjects.some((s) => s.kind === "style-sample" && accepted(s, "reference"))
   )
     line("sample");
+  const styled = subjects.some(
+    (s) =>
+      s.kind !== "style-sample" &&
+      (accepted(s, "reference") || accepted(s, "page-image")),
+  );
+  if ((styleLocked || styled) && book.some((s) => accepted(s, "style")))
+    line("style");
   if (book.some((s) => accepted(s, "book-layout"))) line("layout");
   for (const s of subjects)
     if (
       (s.kind === "character" || s.kind === "location") &&
       accepted(s, "reference")
     )
-      line("character", s.label);
+      line("character", names?.get(s.id) ?? s.label);
   const pages = subjects.filter((s) => s.kind === "page");
   for (const s of pages)
     if (s.pageRole === "cover" && accepted(s, "page-image")) line("cover");
@@ -502,6 +515,9 @@ export function pauseMessageFor(input: {
   stopped?: "retryable" | "final" | null;
   // The previous Run stopped the same way (same `stopKeyOf`): the step keeps stopping.
   repeated?: boolean;
+  // The book has used all its text calls (its usage totals): a pause the Manager chose
+  // then is the book's limit, as Continue would only pause again (staging 2026-12-22).
+  textSpent?: boolean;
 }): PauseMessage {
   if (input.stopped === "retryable") return "step-too-long";
   if (input.stopped === "final") return "step-cannot-retry";
@@ -528,6 +544,7 @@ export function pauseMessageFor(input: {
       input.usageReason === "manager_turn_bound_reached")
   )
     return "book-limit";
+  if (input.code === "paused" && input.textSpent) return "book-limit";
   // The Manager's own stop at its turn budget is a pause to continue, though the
   // worker records its partial outcome as failed (#64, owner decision 2026-12-15).
   if (input.code === "step_budget") return "general";

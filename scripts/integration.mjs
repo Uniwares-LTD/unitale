@@ -1,3 +1,4 @@
+import "./mongo-guard.mjs";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { MongoClient } from "mongodb";
 import { spawn } from "node:child_process";

@@ -30,6 +30,7 @@ import {
 import { privateToolPermissions } from "../../mcp/private-catalog";
 import { inspectPrivateContextConfiguration } from "../../runs/capabilities";
 import { define, iso, type DiagnosticContext } from "../context";
+import { readLimit } from "../../db-time";
 
 const empty = z.strictObject({});
 const env = () => process.env as Record<string, string | undefined>;
@@ -70,7 +71,7 @@ export const runtimeStatus = define({
         mongodb: await timed(() =>
           context.db.command(
             { ping: 1 },
-            { timeoutMS: Math.min(4000, context.timeoutMS()) },
+            { ...readLimit(Math.min(4000, context.timeoutMS())) },
           ),
         ),
         redis: await timed(() => context.redisPing()),
@@ -88,7 +89,7 @@ export const workersStatus = define({
     const web = releaseCommit() ?? "local";
     const rows = await context.db
       .collection<WorkerHeartbeat>("workerHeartbeats")
-      .find({}, { timeoutMS: context.timeoutMS() })
+      .find({}, readLimit(context.timeoutMS()))
       .sort({ updatedAt: -1 })
       .limit(50)
       .toArray();

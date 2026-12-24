@@ -98,6 +98,9 @@ export const bookletProductionCommandSchema = z.discriminatedUnion("action", [
     acceptedCredits: positive,
     change: z.string().trim().min(1).max(2000),
   }),
+  // Finishing as is (owner decision 2026-12-22): at the book-limit pause, the owner ends
+  // the book with its accepted pages; nothing runs and nothing is charged.
+  z.strictObject({ action: z.literal("finish"), key }),
   // The owner's typed reply to one conversation turn (checked against it).
   z.strictObject({
     action: z.literal("reply"),
@@ -384,6 +387,9 @@ export const bookletConversationSchema = z.object({
   // The Run only ran out of steps and the server has not yet continued or refused it: the
   // page shows the book carrying on, not a pause (#64, K8).
   autoContinue: z.boolean().default(false),
+  // At the book-limit pause: the book can be finished as it is, with its accepted pages
+  // (owner decision 2026-12-22). False everywhere else.
+  canFinish: z.boolean().default(false),
   // The finished artifacts the creator would recognise, one chat line each.
   finished: z
     .array(
@@ -472,22 +478,58 @@ export type BookletConversation = z.infer<typeof bookletConversationSchema>;
  * The person cannot move this unfinished book on from its page: its last
  * question expired, or nothing is running, asking or being confirmed.
  */
-/** What `conversationPaused` and `libraryStatus` read. */
+/** What `conversationPaused`, `autoContinuing` and `libraryStatus` read. */
 export type BookletProgress = Pick<
   BookletConversation,
-  "completed" | "turns" | "working" | "activity" | "charge"
+  | "completed"
+  | "state"
+  | "autoContinue"
+  | "turns"
+  | "working"
+  | "activity"
+  | "charge"
 >;
+/**
+ * The server is about to continue a Run that only ran out of steps (#64, K8), and no
+ * question waits: the book is working, not paused, on its page and in the library (G22).
+ */
+export function autoContinuing(c: BookletProgress) {
+  const last = c.turns.at(-1);
+  return (
+    c.autoContinue &&
+    c.state === "in-progress" &&
+    last?.status !== "expired" &&
+    // An open question waits for its answer, whatever ended the Run.
+    last?.status !== "open"
+  );
+}
 export function conversationPaused(c: BookletProgress) {
-  if (c.completed) return false;
+  // A finished book is never paused, unless a change reopened it and stopped (G23).
+  if (c.completed && c.state !== "in-progress") return false;
   const last = c.turns.at(-1);
   if (last?.status === "expired") return true;
   if (last?.status === "stale") return false;
   return (
     !c.working &&
+    !autoContinuing(c) &&
     c.activity === null &&
     c.charge !== "confirming" &&
     !c.turns.some((t) => t.status === "open" || t.status === "sent")
   );
+}
+/**
+ * Whether the book page shows its reply box. A paused book shows it only at an expired
+ * question, which is answered late there, also when a change reopened a finished book
+ * (G23): the notice above says to write the answer below.
+ */
+export function replyBoxShown(page: {
+  completed: boolean;
+  paused: boolean;
+  expired: boolean;
+  /** A question is open, or the book is working. */
+  active: boolean;
+}) {
+  return page.paused ? page.expired : !page.completed || page.active;
 }
 /**
  * The Library card status (#41 L4): a question waiting for the owner comes
@@ -502,6 +544,7 @@ export function libraryStatus(c: BookletProgress): BookletLibraryStatus {
   if (conversationPaused(c)) return "paused";
   if (
     c.working ||
+    autoContinuing(c) ||
     c.activity !== null ||
     c.charge === "confirming" ||
     c.turns.some((t) => t.status === "sent" || t.status === "confirming")
@@ -514,6 +557,10 @@ export const bookletReplyResultSchema = z.object({
   status: z.enum(["held", "submitting", "submitted"]),
 });
 export type BookletReplyResult = z.infer<typeof bookletReplyResultSchema>;
+export const bookletFinishResultSchema = z.object({
+  finished: z.literal(true),
+});
+export type BookletFinishResult = z.infer<typeof bookletFinishResultSchema>;
 // The book page's long poll (#64): the new stamp, or null after 25 s unchanged.
 // A woken poll also carries the conversation, so the page makes no second request.
 export const bookletChangesSchema = z.object({
