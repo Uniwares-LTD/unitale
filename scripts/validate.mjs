@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { removeStale } from "./mongo-temp.mjs";
 import { cleanHead, plan } from "./validation-scope.mjs";
 
 const scope = plan(process.argv.slice(2));
@@ -117,12 +118,13 @@ function stopTree(child) {
     if (e.code !== "ESRCH") throw e;
   }
 }
+const mongoGuard = path.resolve(import.meta.dirname, "mongo-guard.mjs");
 function commands(check) {
   if (check.name === "test:files" || check.name === "test:accounts:files")
     return [
       [
         ...(check.name === "test:accounts:files"
-          ? ["--conditions=react-server"]
+          ? ["--conditions=react-server", "--require", mongoGuard]
           : []),
         "--import",
         "tsx",
@@ -240,6 +242,8 @@ async function run(check, args) {
   }
   process.off("SIGINT", interrupt);
   process.off("SIGTERM", interrupt);
+  // Stopping the tree also kills whatever would have deleted a test database.
+  if (timedOut || interrupted) removeStale(5000);
   if (interrupted) {
     persist();
     process.exit(interrupted === "SIGINT" ? 130 : 143);
