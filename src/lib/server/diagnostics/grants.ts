@@ -9,6 +9,7 @@ import type { Db } from "mongodb";
 import { AppError } from "../../auth-policy";
 import type { GrantView } from "../../contracts/diagnostics";
 import type { AuditEntry } from "../store/access";
+import { readLimit, writeWithin } from "../db-time";
 
 /**
  * One permanent, full-access grant per issuing administrator (#91). A grant is
@@ -50,17 +51,19 @@ async function audit(
   actorUid: string,
   grant: Pick<GrantRecord, "id" | "issuerUid">,
 ) {
-  await db.collection<AuditEntry>("auditEvents").insertOne(
-    {
-      _id: randomUUID(),
-      event,
-      actorUid,
-      targetUid: grant.issuerUid,
-      reason: `grant:${grant.id}`,
-      timestamp: new Date(),
-      grant: { id: grant.id },
-    },
-    { timeoutMS: 5000 },
+  await writeWithin(5000, (limit) =>
+    db.collection<AuditEntry>("auditEvents").insertOne(
+      {
+        _id: randomUUID(),
+        event,
+        actorUid,
+        targetUid: grant.issuerUid,
+        reason: `grant:${grant.id}`,
+        timestamp: new Date(),
+        grant: { id: grant.id },
+      },
+      limit,
+    ),
   );
 }
 
@@ -83,10 +86,12 @@ export async function createGrant(
     lastUsedAt: null,
   };
   try {
-    await grants(db).replaceOne({ _id: grant._id }, grant, {
-      upsert: true,
-      timeoutMS: 5000,
-    });
+    await writeWithin(5000, (limit) =>
+      grants(db).replaceOne({ _id: grant._id }, grant, {
+        upsert: true,
+        ...limit,
+      }),
+    );
   } catch {
     throw unavailable();
   }
@@ -113,7 +118,7 @@ export async function listGrants(
 ): Promise<{ grants: GrantView[] }> {
   try {
     const rows = await grants(db)
-      .find({ scope }, { timeoutMS: 5000 })
+      .find({ scope }, readLimit(5000))
       .sort({ createdAt: -1 })
       .limit(100)
       .toArray();
@@ -141,9 +146,8 @@ export async function revokeGrant(
 ) {
   let removed;
   try {
-    removed = await grants(db).findOneAndDelete(
-      { scope, id },
-      { timeoutMS: 5000 },
+    removed = await writeWithin(5000, (limit) =>
+      grants(db).findOneAndDelete({ scope, id }, limit),
     );
   } catch {
     throw unavailable();
@@ -172,7 +176,7 @@ export async function findGrant(
   id: string,
   secret: Buffer,
 ) {
-  const grant = await grants(db).findOne({ scope, id }, { timeoutMS: 3000 });
+  const grant = await grants(db).findOne({ scope, id }, readLimit(3000));
   if (!grant) return null;
   const expected = Buffer.from(grant.secretHash, "hex");
   const actual = Buffer.from(hash(secret), "hex");
@@ -185,13 +189,11 @@ export async function findGrant(
 export async function touchGrant(db: Db, grant: GrantRecord, now: Date) {
   if (grant.lastUsedAt && now.getTime() - grant.lastUsedAt.getTime() < 60_000)
     return;
-  await grants(db)
-    .updateOne(
+  await writeWithin(1000, (limit) =>
+    grants(db).updateOne(
       { _id: grant._id, id: grant.id },
       { $set: { lastUsedAt: now } },
-      {
-        timeoutMS: 1000,
-      },
-    )
-    .catch(() => undefined);
+      limit,
+    ),
+  ).catch(() => undefined);
 }

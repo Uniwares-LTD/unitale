@@ -34,6 +34,7 @@ import {
   type DiagnosticContext,
 } from "../context";
 import { bounded, clean } from "../shape";
+import { readLimit } from "../../db-time";
 
 /** `run.get` lists this many of the newest transitions. */
 const TRANSITIONS = 100;
@@ -147,7 +148,7 @@ function attemptSummary(job: AiJob) {
 }
 /** Accept a logical Run ID (latest attempt) or an exact attempt ID. */
 async function resolveAttempt(context: DiagnosticContext, id: string) {
-  const options = { timeoutMS: context.timeoutMS() };
+  const options = readLimit(context.timeoutMS());
   const exact = await jobs(context).findOne({ _id: id }, options);
   if (exact) return exact;
   const latest = await jobs(context)
@@ -199,7 +200,7 @@ export const runSearch = define({
     if (input.accountUid)
       context.target({ resource: "runs", accountUid: input.accountUid });
     const rows = await jobs(context)
-      .find(query, { timeoutMS: context.timeoutMS() })
+      .find(query, readLimit(context.timeoutMS()))
       .sort({ createdAt: -1, _id: -1 })
       .limit(PAGE_SIZE + 1)
       .toArray();
@@ -243,7 +244,7 @@ export const runGet = define({
     });
     const criteria = { id: logicalId ?? anchor._id };
     const after = context.readCursor(criteria, input.cursor);
-    const options = { timeoutMS: context.timeoutMS() };
+    const options = readLimit(context.timeoutMS());
     const attempts = logicalId
       ? await jobs(context)
           .find(
@@ -267,7 +268,7 @@ export const runGet = define({
     const ids = attempts.slice(0, PAGE_SIZE).map((row) => row._id);
     const events = await context.db
       .collection<Document & { _id: string }>("runEvents")
-      .find({ jobId: { $in: ids } }, { timeoutMS: context.timeoutMS() })
+      .find({ jobId: { $in: ids } }, readLimit(context.timeoutMS()))
       .sort({ timestamp: -1 })
       .limit(TRANSITIONS + 1)
       .toArray();
@@ -276,7 +277,7 @@ export const runGet = define({
       .find(
         { jobId: { $in: ids } },
         {
-          timeoutMS: context.timeoutMS(),
+          ...readLimit(context.timeoutMS()),
           projection: {
             jobId: 1,
             nodeId: 1,
@@ -305,7 +306,7 @@ export const runGet = define({
               .filter((id): id is string => !!id),
           },
         },
-        { timeoutMS: context.timeoutMS() },
+        readLimit(context.timeoutMS()),
       )
       .toArray();
     const [applications, assets, productAssets] = await Promise.all([
@@ -314,7 +315,7 @@ export const runGet = define({
         .find(
           { uid: anchor.uid, jobId: { $in: ids } },
           {
-            timeoutMS: context.timeoutMS(),
+            ...readLimit(context.timeoutMS()),
             projection: {
               jobId: 1,
               status: 1,
@@ -333,7 +334,7 @@ export const runGet = define({
         .find(
           { uid: anchor.uid, jobId: { $in: ids } },
           {
-            timeoutMS: context.timeoutMS(),
+            ...readLimit(context.timeoutMS()),
             projection: { jobId: 1, status: 1, bytes: 1, retained: 1 },
           },
         )
@@ -344,7 +345,7 @@ export const runGet = define({
         .find(
           { uid: anchor.uid, jobId: { $in: ids } },
           {
-            timeoutMS: context.timeoutMS(),
+            ...readLimit(context.timeoutMS()),
             projection: { jobId: 1, state: 1, references: 1 },
           },
         )
@@ -477,7 +478,7 @@ export const runEvents = define({
             ? after("timestamp", position)
             : before("timestamp", position)),
         },
-        { timeoutMS: context.timeoutMS() },
+        readLimit(context.timeoutMS()),
       )
       .sort(oldest ? { timestamp: 1, _id: 1 } : { timestamp: -1, _id: -1 })
       .limit(PAGE_SIZE + 1)
@@ -544,7 +545,7 @@ export const runDiagnose = define({
       });
       const workers = await context.db
         .collection<WorkerHeartbeat>("workerHeartbeats")
-        .find({ kind: "ai" }, { timeoutMS: context.timeoutMS() })
+        .find({ kind: "ai" }, readLimit(context.timeoutMS()))
         .sort({ updatedAt: -1 })
         .limit(5)
         .toArray();
@@ -665,7 +666,7 @@ export const runContent = define({
   async run(context, input: z.infer<typeof contentInput>) {
     const job = await jobs(context).findOne(
       { _id: input.id },
-      { timeoutMS: context.timeoutMS() },
+      readLimit(context.timeoutMS()),
     );
     if (!job) throw missing();
     context.target({
@@ -693,7 +694,7 @@ export const runContent = define({
             : {}),
         },
         {
-          timeoutMS: context.timeoutMS(),
+          ...readLimit(context.timeoutMS()),
           projection: {
             token: 0,
             uid: 0,
@@ -715,7 +716,7 @@ export const runContent = define({
     const first = !after;
     const result = await context.db
       .collection<Document & { _id: string }>("runResults")
-      .findOne({ _id: job._id }, { timeoutMS: context.timeoutMS() });
+      .findOne({ _id: job._id }, readLimit(context.timeoutMS()));
     const inputs = job.run
       ? publicRunInputs(job.inputs, job.run.orchestrator)
       : job.responder
@@ -725,7 +726,7 @@ export const runContent = define({
       .collection<{ _id: string; jobId: string }>("runCapabilities")
       .findOne(
         { jobId: job._id },
-        { timeoutMS: context.timeoutMS(), projection: { _id: 1 } },
+        { ...readLimit(context.timeoutMS()), projection: { _id: 1 } },
       );
     const content = bounded(
       withoutCapabilityToken(

@@ -90,7 +90,7 @@ does not prove runtime timeout cancellation or perform visual evaluation.
 The affected existing transport and T01 tests run separately:
 
 ```powershell
-node --conditions=react-server --import tsx --test tests/accounts/dify.test.ts tests/booklet-contracts.test.ts
+node --conditions=react-server --require ./scripts/mongo-guard.mjs --import tsx --test tests/accounts/dify.test.ts tests/booklet-contracts.test.ts
 ```
 
 Task validation and status live in the [delivery plan](implementation-plan.md).

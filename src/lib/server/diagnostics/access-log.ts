@@ -1,6 +1,7 @@
 import "server-only";
 import type { Db } from "mongodb";
 import type { AccessTarget } from "./context";
+import { writeWithin } from "../db-time";
 
 export const accessRecords = "diagnosticAccess";
 export const ACCESS_RETENTION_SECONDS = 30 * 86400;
@@ -21,9 +22,9 @@ export async function writeAccessRecord(
   record: AccessRecord,
   timeoutMS = 3000,
 ) {
-  await db
-    .collection<AccessRecord>(accessRecords)
-    .insertOne(record, { timeoutMS });
+  await writeWithin(timeoutMS, (limit) =>
+    db.collection<AccessRecord>(accessRecords).insertOne(record, limit),
+  );
 }
 export async function createDiagnosticIndexes(db: Db) {
   const records = db.collection(accessRecords);

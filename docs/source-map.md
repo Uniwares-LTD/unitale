@@ -26,6 +26,8 @@ and the adapter; the table does not require unrelated suites for every task.
 
 - [Decisions](decisions/0001-binary-data-in-object-storage.md): binary data lives in object
   storage; MongoDB keeps metadata and references (ADR 0001).
+- [Child-safety policy](decisions/0002-child-safety-policy.md): what a booklet may contain, who
+  it is for, and when the Manager asks for the age (ADR 0002).
 
 - [Pre-launch decisions](features/booklet-generation/prelaunch-decisions.md) own the
   accepted MVP creator-journey choices, starting revision values and Real/Fake
@@ -312,6 +314,10 @@ the accepted project implementation plan.
 collects advisory checks; compilation/bundling failures remain build failures.
 [Tests](../tests) use local/disposable fixtures. Handbook readiness and entrypoint drift
 checks run offline; setup and lazy refresh use the separately authorized Handbook clone.
+[The MongoDB guard](../scripts/mongo-guard.mjs) deletes each disposable database's
+`mongo-mem-*` folder from Temp when a run ends, and folders of killed runs at the next start.
+A new command that runs account tests needs `--require ./scripts/mongo-guard.mjs`; a new
+script that starts a database imports the guard first.
 
 ## Generated areas
 

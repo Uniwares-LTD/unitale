@@ -100,8 +100,10 @@ async function childAppId(db: Db, row: WorkV2) {
       },
       { projection: { suite: 1 } },
     );
-  return z.uuid().safeParse(policy?.suite?.children?.[row.service]?.appId)
-    .data ?? null;
+  return (
+    z.uuid().safeParse(policy?.suite?.children?.[row.service]?.appId).data ??
+    null
+  );
 }
 
 /** Lists the app's runs from newest to the node start minus a minute. */
@@ -176,16 +178,14 @@ async function lookUp(
   }
   // Still running inside the window, or not seen yet: look again next minute.
   if (!expired && appId && (!detail || !ended(detail.status))) return;
-  const retry = await db
-    .collection<WorkV2>("bookletWork")
-    .findOne(
-      {
-        ownerId: row.ownerId,
-        productionId: row.productionId,
-        retryOf: row.callId,
-      },
-      { projection: { dispatchedAt: 1 } },
-    );
+  const retry = await db.collection<WorkV2>("bookletWork").findOne(
+    {
+      ownerId: row.ownerId,
+      productionId: row.productionId,
+      retryOf: row.callId,
+    },
+    { projection: { dispatchedAt: 1 } },
+  );
   const finishedAt =
     detail?.finished_at === null || detail?.finished_at === undefined
       ? null
@@ -233,7 +233,9 @@ async function lookUp(
       operation: row.operation,
       outcome: outcome.outcome,
       ...(outcome.childRunId ? { childRunId: outcome.childRunId } : {}),
-      ...(outcome.durationMs === null ? {} : { durationMs: outcome.durationMs }),
+      ...(outcome.durationMs === null
+        ? {}
+        : { durationMs: outcome.durationMs }),
       ...(outcome.tokens === null ? {} : { tokens: outcome.tokens }),
       ...(outcome.endedAfterRetry === null
         ? {}
@@ -295,7 +297,13 @@ export async function stepMaintenance(
       break;
     }
     const budget = { deadline: index ? deadline : null, clock };
-    const result = await lookUp(db, workV2Schema.parse(raw), now, request, budget);
+    const result = await lookUp(
+      db,
+      workV2Schema.parse(raw),
+      now,
+      request,
+      budget,
+    );
     if (result === "out-of-time") {
       cut();
       break;

@@ -5,11 +5,15 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ar from "../messages/ar.json";
 import en from "../messages/en.json";
+import { Composer } from "../src/project/components/conversation/composer";
 import type { BookletEntry } from "../src/project/booklets/application-contract";
 import { NewVersionQuote } from "../src/project/booklets/new-version";
 import {
   BookEntryConsentCard,
+  isDoublePress,
+  readDraft,
   resolveBookEntryChoice,
+  writeDraft,
   type BookEntryProblem,
 } from "../src/project/booklets/conversation/book-entry";
 
@@ -226,4 +230,136 @@ test("a new version can be cancelled with and without enough credits", () => {
     );
     assert.match(html, />Cancel<\/button>/, `${available} credits`);
   }
+});
+
+function useTabStorage() {
+  const saved = new Map<string, string>();
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => void saved.set(key, value),
+      removeItem: (key: string) => void saved.delete(key),
+    },
+  });
+  return saved;
+}
+
+test("a signed-in person's idea is kept for that person only", () => {
+  useTabStorage();
+  writeDraft("first", "A fox who counts stars");
+  assert.equal(readDraft("second"), "");
+  assert.equal(readDraft(null), "");
+  assert.equal(readDraft("first"), "A fox who counts stars");
+});
+
+test("an idea written before sign-in follows the person who signs in, once", () => {
+  const saved = useTabStorage();
+  writeDraft(null, "A lighthouse that sings");
+  // Back from the sign-in page without signing in: the idea is still there.
+  assert.equal(readDraft(null), "A lighthouse that sings");
+  assert.equal(readDraft("first"), "A lighthouse that sings");
+  // The same person reloads; then somebody else uses the tab.
+  assert.equal(readDraft("first"), "A lighthouse that sings");
+  assert.equal(readDraft(null), "");
+  assert.equal(readDraft("second"), "");
+  writeDraft("first", null);
+  assert.equal(readDraft("first"), "");
+  assert.equal(saved.size, 0);
+});
+
+test("an idea left at sign-in expires, and an undated older one is dropped", (t) => {
+  const saved = useTabStorage();
+  t.mock.timers.enable({ apis: ["Date"] });
+  writeDraft(null, "A lighthouse that sings");
+  t.mock.timers.tick(29 * 60 * 1000);
+  assert.equal(readDraft(null), "A lighthouse that sings");
+  t.mock.timers.tick(60 * 1000);
+  assert.equal(readDraft("second"), "");
+  assert.equal(saved.size, 0);
+  // Earlier versions saved the bare text for everybody.
+  for (const old of [
+    "Somebody else's idea",
+    "null",
+    "7",
+    '{"idea":"A fox"}',
+    JSON.stringify({ idea: "A fox", savedAt: Date.now() + 60_000 }),
+  ]) {
+    saved.set("unitale-book-idea", old);
+    assert.equal(readDraft("second"), "");
+    assert.equal(saved.size, 0);
+  }
+});
+
+test("blocked storage never breaks the page", () => {
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    get() {
+      throw new Error("blocked");
+    },
+  });
+  writeDraft("first", "A fox");
+  assert.equal(readDraft("first"), "");
+});
+
+test("both paid start buttons are described by the price", () => {
+  const entry: BookletEntry = {
+    package: pack4,
+    packages: [pack4],
+    availableCredits: 100,
+  };
+  const { html } = renderCard("en", entry);
+  const price = html.match(/<p id="([^"]+)"[^>]*>Uses 20 credits\./)?.[1];
+  assert.ok(price, "the price line needs an id");
+  const start = html.match(/<button[^>]*>Start my book/)?.[0];
+  assert.ok(start?.includes(`aria-describedby="${price}"`));
+
+  const composer = renderToStaticMarkup(
+    React.createElement(
+      NextIntlClientProvider,
+      {
+        locale: "en",
+        timeZone: "UTC",
+        messages: en,
+      } as React.ComponentProps<typeof NextIntlClientProvider>,
+      React.createElement(Composer, {
+        id: "book-idea",
+        size: "entry",
+        value: "A fox",
+        onChange: () => {},
+        onSend: () => {},
+        canSend: true,
+        placeholder: "Idea",
+        sendLabel: "Start with this idea",
+        sendDescribedBy: price,
+      }),
+    ),
+  );
+  const arrow = composer.match(/<button[^>]*Start with this idea[^>]*>/)?.[0];
+  assert.ok(arrow?.includes(`aria-describedby="${price}"`));
+});
+
+test("the price arrives in a status region that exists while it loads", () => {
+  const region = /role="status"/g;
+  const loading = renderCard("en", null).html;
+  assert.equal(loading.match(region)?.length, 1);
+  const { html } = renderCard("en", {
+    package: pack4,
+    packages: [pack4],
+    availableCredits: 100,
+  });
+  assert.match(html, /role="status"[^>]*>(?:(?!<\/div>).)*Uses 20 credits\./);
+  // The card has a role, so its name and price are read when it takes focus.
+  assert.match(
+    html,
+    /role="group"[^>]*tabindex="-1"|tabindex="-1"[^>]*role="group"/,
+  );
+});
+
+test("the second click of a double click on Send never starts a paid book", () => {
+  assert.equal(isDoublePress(1000, 1250), true);
+  assert.equal(isDoublePress(1000, 1500), true);
+  assert.equal(isDoublePress(1000, 1700), false);
+  // A held idea or a retry was not just sent.
+  assert.equal(isDoublePress(null, 10), false);
 });

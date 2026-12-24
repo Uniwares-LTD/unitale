@@ -24,12 +24,11 @@ import {
 import { accessRecords, type AccessRecord } from "../access-log";
 import { clean } from "../shape";
 import { storedSettings } from "./content";
+import { readLimit } from "../../db-time";
 
 const missing = () =>
   new AppError("DIAGNOSTIC_NOT_FOUND", "No matching record.", 404);
-const options = (context: DiagnosticContext) => ({
-  timeoutMS: context.timeoutMS(),
-});
+const options = (context: DiagnosticContext) => readLimit(context.timeoutMS());
 
 const orchestrator = (row: OrchestratorRecord) => ({
   id: row._id,

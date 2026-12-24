@@ -88,6 +88,7 @@ import { accessPermitsSession, accountAccess } from "../store/access";
 import { readWallet } from "../store/credits";
 import { readDefaultBookletPackage } from "./settings";
 import {
+  autoContinueShowMs,
   bookletPageState,
   endedAtBookLimit,
   outcomeOf,
@@ -767,6 +768,46 @@ export function bookletApplication(
         ? content.title.trim()
         : stored;
     });
+  }
+
+  /**
+   * The current names of the characters and places whose picture is finished, by subject:
+   * a rename changes the description, never the subject's label (#251).
+   */
+  async function drawnNames(p: Awaited<ReturnType<typeof repo.getProduction>>) {
+    const subjectOf = new Map(
+      p.subjects
+        .filter((s) =>
+          s.artifacts.some(
+            (a) => a.kind === "reference" && a.acceptedRevisionId,
+          ),
+        )
+        .flatMap((s) =>
+          s.artifacts.flatMap((a) =>
+            a.kind === "description" && a.acceptedRevisionId
+              ? [[a.acceptedRevisionId, s.id] as const]
+              : [],
+          ),
+        ),
+    );
+    const names = new Map<string, string>();
+    if (p.lifecycleState !== "in-progress" || !subjectOf.size) return names;
+    const rows = await db
+      .collection<{ _id: string; content?: { name?: unknown } }>(
+        "bookletRevisions",
+      )
+      .find(
+        { _id: { $in: [...subjectOf.keys()] }, ownerId: actor.uid },
+        { projection: { "content.name": 1 } },
+      )
+      .toArray();
+    for (const row of rows) {
+      const name = row.content?.name;
+      // The page's contract allows 160 characters, as a label does.
+      if (typeof name === "string" && name.trim() && name.trim().length <= 160)
+        names.set(subjectOf.get(row._id)!, name.trim());
+    }
+    return names;
   }
 
   /** The first page's picture of each finished version, as the reader shows it. */
@@ -2590,8 +2631,8 @@ export function bookletApplication(
         ),
       ]);
       const statusOf = new Map(jobs.map((j) => [j._id, j.status]));
-      owned.forEach((p, index) => {
-        const state = conversationState({
+      const states = owned.map((p) =>
+        conversationState({
           production: p,
           asked: asked
             .filter((a) => a.productionId === p._id)
@@ -2601,13 +2642,31 @@ export function bookletApplication(
           latest: latest.get(p._id) ?? null,
           late: late.get(p._id) ?? new Map(),
           now: Date.now(),
-        });
+        }),
+      );
+      // G22: the same auto-continue the book page honours. Read only for a book whose
+      // newest Run carries a due mark, so the library adds no read for any other book.
+      const autoContinue = await Promise.all(
+        owned.map(async (p, index) => {
+          const job = latest.get(p._id);
+          return !states[index].working &&
+            job?.autoContinue?.state === "due" &&
+            Date.now() - job.autoContinue.at.getTime() < autoContinueShowMs
+            ? (await bookletPageState(db, actor.uid, p, job, false))
+                .autoContinue
+            : false;
+        }),
+      );
+      owned.forEach((p, index) => {
+        const state = states[index];
         const completed = p.currentManifestRevisionId !== null;
         result.set(p._id, {
           title: titles[index],
           completed,
           status: libraryStatus({
             completed,
+            state: p.lifecycleState,
+            autoContinue: autoContinue[index],
             turns: state.turns,
             working: state.working,
             charge: state.charge,
@@ -2830,7 +2889,10 @@ export function bookletApplication(
         activity,
         ...progress,
         canFinish,
-        finished: finishedOf(p.subjects),
+        finished: finishedOf(p.subjects, {
+          styleLocked: Boolean(p.stageLocks.style),
+          names: await drawnNames(p),
+        }),
         pictures,
         change: await changeScope(p, turns.at(-1)),
         canvas: {

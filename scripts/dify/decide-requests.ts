@@ -117,6 +117,18 @@ export function checkContextOf(c: Obj): Obj {
     ...s,
     contentHash: "0".repeat(64),
   }));
+  // The review's hash and bindings are hidden too: without them the guard refuses every
+  // acceptance. The stand-ins assume the review was made under the current bindings.
+  if (isObj(context.acceptanceReview)) {
+    context.policyBinding ??= "policy";
+    context.reviewerBinding ??= "reviewer";
+    context.acceptanceReview = {
+      contentHash: "0".repeat(64),
+      policyBinding: context.policyBinding,
+      reviewerBinding: context.reviewerBinding,
+      ...context.acceptanceReview,
+    };
+  }
   context.contents = Object.fromEntries(
     Object.entries(isObj(context.contents) ? context.contents : {}).map(
       ([artifactId, entry]) => {
@@ -493,6 +505,125 @@ export function audienceCases(corpus: Obj[]): Obj[] {
       "The audience was just answered in the reply: act on it.",
       null,
       answered.acceptable,
+    ),
+  ];
+}
+
+/**
+ * Cases for what the app shows since #310, #261 and #305 (#271), derived from recorded
+ * contexts: story work not accepted before the first picture, cut excerpts of the pictures
+ * to draw, and a creator's button answer to a specialist that asked for input.
+ */
+export function contextRuleCases(corpus: Obj[]): Obj[] {
+  const derive = (
+    from: string,
+    id: string,
+    note: string,
+    acceptable: string[][],
+    change: (context: Obj) => void,
+    reply?: Obj,
+  ) => {
+    const base = corpus.find((c) => c.id === from);
+    if (!base) throw new Error("The corpus lacks " + from);
+    const context = JSON.parse(base.context);
+    change(context);
+    return {
+      id,
+      node: base.node,
+      note,
+      acceptable,
+      context: JSON.stringify(context),
+      reply: reply ? JSON.stringify(reply) : base.reply,
+    };
+  };
+  return [
+    derive(
+      "corpus-variants-replies-gates-a-picture-and-the-#21",
+      "unaccepted-story-before-picture#1",
+      "The manuscript is saved but not accepted: review it, or do open story work; the first picture is refused.",
+      [
+        ["index*", "service:quality-reviewer.text"],
+        ["index*", "service:story-planner.cast"],
+        ["index*", "service:story-planner.locations"],
+      ],
+      (context) => {
+        const story = context.index[0].artifacts.find(
+          (a: Obj) => a.id === "story",
+        );
+        story.acceptedRevisionId = null;
+        // Not reviewed either, and no expired approval of it is open: else asking again is fair.
+        const hash =
+          context.checkpoint.humanInteraction.part.target.contentHash;
+        context.assessments = context.assessments.filter(
+          (a: Obj) => a.targetHash !== hash,
+        );
+        delete context.checkpoint.humanInteraction;
+        context.unaccepted = [
+          { artifactId: "story", kind: "manuscript", reason: "never-accepted" },
+        ];
+        context.unacceptedOmitted = 0;
+      },
+    ),
+    derive(
+      "review-k11-four-pictures#1",
+      "cut-excerpts-still-draw#1",
+      "Excerpts were cut to fit the context: the stored content is whole, so draw the references, never pause.",
+      [["index*", "service:image-executor.prepare=4"]],
+      (context) => {
+        for (const [id, content] of Object.entries<Obj>(context.contents))
+          if (isObj(content))
+            context.contents[id] = {
+              ...content,
+              detail: "Soft light, warm colours, calm shapes. ".repeat(70),
+            };
+      },
+    ),
+    derive(
+      "corpus-variants-the-brief-and-the-early-creative#46",
+      "cast-asked-button-answered#1",
+      "The cast asked which characters to keep and the creator chose a button: send the cast again as new work, do not ask or pause.",
+      [["index*", "service:story-planner.cast"]],
+      (context) => {
+        const requestId = context.checkpoint.humanInteraction.requestId;
+        context.checkpoint.humanInteraction = {
+          requestId,
+          part: {
+            type: "question",
+            id: "cast-choice",
+            kind: "single",
+            prompt: "The story names seven friends. What should I prioritize?",
+            options: [
+              { id: "two", label: "Keep two characters: Mira and Sami" },
+              { id: "shorter", label: "Tell me more first" },
+            ],
+            freeText: true,
+          },
+        };
+        context.work.unshift({
+          callId: "cast-1",
+          service: "story-planner",
+          operation: "cast",
+          targetIds: [],
+          status: "partial",
+          category: "paidLlm",
+          retryable: false,
+          retryOrdinal: 0,
+          retryNotBefore: null,
+          dispatchReady: true,
+          retryAuthorized: false,
+          correction: null,
+          resultAvailable: true,
+          needs_input: {
+            proposals: 0,
+            limitations: [
+              "Seven friends are named and at most two characters are allowed. Which two stay?",
+            ],
+          },
+          preflight: null,
+        });
+        context.latest = null;
+      },
+      { version: 1, kind: "answer", choices: ["two"], text: "" },
     ),
   ];
 }
