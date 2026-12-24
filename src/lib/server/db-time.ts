@@ -2,34 +2,42 @@ import "server-only";
 
 /**
  * Time limits for one database operation. `maxTimeMS` stops the work on the server; the
- * client-side half also covers waiting for a connection and a silent network. The driver's
- * own `timeoutMS` has no effect since 7.8, so do not pass it.
+ * signal also covers waiting for a connection and a silent network. The driver applies the
+ * signal to a cursor's first batch only, and passes no `maxTimeMS` on for `db.command`.
+ * Its own `timeoutMS` no longer has any effect, so do not pass it.
  */
 export function readLimit(ms?: number) {
   if (ms === undefined) return {};
   return { maxTimeMS: ms, signal: AbortSignal.timeout(ms) };
 }
 
+// Writes whose caller stopped waiting but that still wait for, or hold, a connection.
+let abandoned = 0;
+const MAX_ABANDONED = 4;
+
 /**
  * A write takes no abort signal: on a client-side timeout the caller stops waiting, and
- * whether the write was applied is unknown.
+ * whether the write was applied is unknown. While the database is stalled, only a few
+ * abandoned writes may remain, so they cannot use up the shared connections.
  */
 export async function writeWithin<T>(
   ms: number,
   write: (limit: { maxTimeMS: number }) => Promise<T>,
 ): Promise<T> {
+  if (abandoned >= MAX_ABANDONED)
+    throw new DOMException("Earlier writes are still waiting.", "TimeoutError");
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const written = write({ maxTimeMS: ms });
   try {
     return await Promise.race([
-      write({ maxTimeMS: ms }),
+      written,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () =>
-            reject(
-              new DOMException("The write took too long.", "TimeoutError"),
-            ),
-          ms,
-        );
+        timer = setTimeout(() => {
+          abandoned++;
+          const settled = () => void abandoned--;
+          written.then(settled, settled);
+          reject(new DOMException("The write took too long.", "TimeoutError"));
+        }, ms);
       }),
     ]);
   } finally {

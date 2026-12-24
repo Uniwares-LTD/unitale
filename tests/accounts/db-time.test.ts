@@ -86,3 +86,31 @@ test("work within its limit returns normally, and other failures are not timeout
     (failure) => !timeLimitReached(failure),
   );
 });
+
+test("a stalled database holds only a few abandoned writes, then writes work again", async () => {
+  await slow("find", 1500);
+  const holder = items().findOne({ _id: "first" });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  let started = 0;
+  const results = [];
+  for (let n = 0; n < 8; n++)
+    results.push(
+      await writeWithin(50, (limit) => {
+        started++;
+        return items().updateOne({ _id: "second" }, { $inc: { n: 1 } }, limit);
+      }).catch(timeLimitReached),
+    );
+  assert.deepEqual(results, Array(8).fill(true));
+  assert.equal(started, 4);
+  await holder;
+  // The connection is free again, so the abandoned writes finish and release their places.
+  const deadline = performance.now() + 5000;
+  while (
+    await writeWithin(1000, (limit) =>
+      items().updateOne({ _id: "third" }, { $set: { n: 1 } }, limit),
+    ).then(() => false, timeLimitReached)
+  ) {
+    assert.ok(performance.now() < deadline);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+});
