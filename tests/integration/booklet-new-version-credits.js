@@ -65,26 +65,37 @@ async (page) => {
     // details view read fails once and its Try again reads both.
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
-    const conversationRead = /\/api\/booklets\/[a-f0-9]{64}\?section=conversation$/;
+    const conversationRead =
+      /\/api\/booklets\/[a-f0-9]{64}\?section=conversation$/;
     const viewRead = /\/api\/booklets\/[a-f0-9]{64}$/;
     let viewFails = 1;
     await page.route(conversationRead, async (route) => {
       const response = await route.fetch();
-      await route.fulfill({ response, json: { ...(await response.json()), charge: "failed" } });
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), charge: "failed" },
+      });
     });
     await page.route(viewRead, async (route) => {
-      if (route.request().method() !== "GET" || viewFails-- <= 0) return route.continue();
+      if (route.request().method() !== "GET" || viewFails-- <= 0)
+        return route.continue();
       await route.abort();
     });
     try {
-      require(await button("Start a new version").count() === 1, "The change box is missing before the failed charge");
+      require((await button("Start a new version").count()) ===
+        1, "The change box is missing before the failed charge");
       await button("Book details").click();
       await button("Try again").click();
-      await page.getByText(/We could not confirm the charge/).first().waitFor();
+      await page
+        .getByText(/We could not confirm the charge/)
+        .first()
+        .waitFor();
       await page.keyboard.press("Escape");
       await page.getByRole("dialog").waitFor({ state: "hidden" });
-      require(!(await button("Start a new version").count()) && !(await page.locator("#book-change").count()),
-        "The change box shows after a failed charge");
+      require(!(await button("Start a new version").count()) &&
+        !(await page
+          .locator("#book-change")
+          .count()), "The change box shows after a failed charge");
     } finally {
       await page.unroute(conversationRead);
       await page.unroute(viewRead);
@@ -93,4 +104,4 @@ async (page) => {
   } finally {
     await page.unroute(price);
   }
-}
+};
