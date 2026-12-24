@@ -196,7 +196,10 @@ export function otherStopReason(
 ): "creator-cancel" | "dify-limit" | null {
   if (job.cancelRequested && job.stopReason !== "step-limit")
     return "creator-cancel";
-  if (job.execution?.status === "failed" && job.execution.failure === difyTimeout)
+  if (
+    job.execution?.status === "failed" &&
+    job.execution.failure === difyTimeout
+  )
     return "dify-limit";
   return null;
 }
@@ -404,7 +407,11 @@ export async function breakerOpen(
  * each change of state). Called after a stop and by maintenance.
  */
 /** The stop records in `timestamp`, counted by service and reason. */
-function stopCounts(db: Db, timestamp: Record<string, Date>, timeoutMS?: number) {
+function stopCounts(
+  db: Db,
+  timestamp: Record<string, Date>,
+  timeoutMS?: number,
+) {
   return db
     .collection("runtimeLogs")
     .aggregate<{
@@ -449,13 +456,14 @@ export async function stopSignals(db: Db, limits: StepLimits, now: Date) {
       { count, byService: total("service"), byReason: total("reason") },
       `booklet-stopped-steps-high:${now.toISOString().slice(0, 13)}`,
     );
-  const isOpen = !!limits.stopBreakerPerHour && hour >= limits.stopBreakerPerHour;
+  const isOpen =
+    !!limits.stopBreakerPerHour && hour >= limits.stopBreakerPerHour;
   const last = await db
     .collection<{ _id: string; step?: { open?: boolean } }>("runtimeLogs")
-    .findOne(
-      { event: "booklet-stop-breaker" } as never,
-      { sort: { timestamp: -1, _id: -1 }, projection: { step: 1 } },
-    );
+    .findOne({ event: "booklet-stop-breaker" } as never, {
+      sort: { timestamp: -1, _id: -1 },
+      projection: { step: 1 },
+    });
   if ((last?.step?.open ?? false) !== isOpen)
     await writeStepRecord(db, "booklet-stop-breaker", {
       open: isOpen,
@@ -517,7 +525,8 @@ export async function stoppedStepReport(
       }))
       .sort(
         (a, b) =>
-          a.service.localeCompare(b.service) || a.reason.localeCompare(b.reason),
+          a.service.localeCompare(b.service) ||
+          a.reason.localeCompare(b.reason),
       ),
     retried,
     abandoned: calls
