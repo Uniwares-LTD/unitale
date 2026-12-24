@@ -370,6 +370,34 @@ export function onlyAskedForInput(result: unknown) {
   );
 }
 
+/** Whether every item of `work` for one of `subjectIds` only asked for input, though a
+ * sibling item made something (#251): nothing was made for those subjects, so the next
+ * request for them is a first attempt too. False when no item names a given subject. */
+export function askedForInputAbout(
+  work: { requestPayload?: unknown; resultPayload?: unknown },
+  subjectIds: string[],
+) {
+  const requested = z
+    .object({
+      items: z.array(z.object({ itemId: z.string(), targetId: z.string() })),
+    })
+    .safeParse(work.requestPayload);
+  const returned = z
+    .object({ items: z.array(z.looseObject({ itemId: z.string() })) })
+    .safeParse(work.resultPayload);
+  if (!requested.success || !returned.success || !subjectIds.length)
+    return false;
+  return subjectIds.every((subjectId) => {
+    const itemIds = requested.data.items
+      .filter((item) => item.targetId === subjectId)
+      .map((item) => item.itemId);
+    const items = returned.data.items.filter((item) =>
+      itemIds.includes(item.itemId),
+    );
+    return items.length === itemIds.length && onlyAskedForInput({ items });
+  });
+}
+
 /**
  * What the Manager reads on the work row of a specialist that only asked for input
  * (#251): the row is stored as `partial`, and once the creator has answered, the result

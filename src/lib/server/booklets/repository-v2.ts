@@ -45,6 +45,7 @@ import {
   type AcceptanceV2,
   humanRequestInputV2Schema,
   humanRequestV2Schema,
+  askedForInputAbout,
   onlyAskedForInput,
 } from "./documents-v2";
 import { bookletMedia, type BookletAsset } from "./media";
@@ -302,6 +303,26 @@ function changeRecorded(p: Pick<ProductionV2, "checkpoint">) {
   );
 }
 
+/** The creator's answers a specialist's request carried (`creatorFacts`), each as one
+ * comparable string; [] for a request without any. An answer is sent whole at first and cut
+ * once later ones follow it (`recordAnswers`), so only what both forms keep is compared. */
+function answersSent(row: Pick<WorkV2, "requestPayload">): string[] {
+  const parsed = z
+    .object({
+      constraints: z.object({
+        creatorAnswers: z.array(
+          z.object({ question: z.string(), answer: z.string() }),
+        ),
+      }),
+    })
+    .safeParse(row.requestPayload);
+  return parsed.success
+    ? parsed.data.constraints.creatorAnswers.map(({ question, answer }) =>
+        JSON.stringify([question.slice(0, 160), answer.slice(0, 160)]),
+      )
+    : [];
+}
+
 export function bookletRepositoryV2(
   db: Db,
   actor: CreditActor,
@@ -441,6 +462,52 @@ export function bookletRepositoryV2(
         history.push(previous);
     }
     return history;
+  }
+  /**
+   * Whether an answer of the creator stopped the story at accepted work (#251, Book C,
+   * staging 2026-12-22, run 31a82cde): the concept was accepted with seven friends, the
+   * creator then chose two, and the manuscript could only ask which one holds. The records
+   * say so without reading what the answer means:
+   * - `targetIds` are all accepted story work;
+   * - the newest story step made from their accepted revisions made nothing, it only asked
+   *   for input;
+   * - that step was sent an answer that none of the attempts at the targets was sent;
+   * - the targets were not made again since, so one such stop allows one revision.
+   * The caller checks that the story is not locked (R06).
+   */
+  async function answerStopsStory(
+    p: ProductionV2,
+    targetIds: string[],
+    attempts: WorkV2[],
+    session: ClientSession,
+  ) {
+    const targets = p.subjects.flatMap((s) =>
+      s.artifacts
+        .filter((a) => targetIds.includes(a.id))
+        .map((a) => ({
+          story: revisionCategoryOf(s, a).story,
+          acceptedRevisionId: a.acceptedRevisionId,
+        })),
+    );
+    if (!targets.length || !targets.every((t) => t.story)) return false;
+    const stopped = await work.findOne(
+      {
+        ownerId: actor.uid,
+        productionId: p._id,
+        service: { $in: ["story-planner", "manuscript"] },
+        status: { $ne: "registered" },
+        targetIds: { $nin: targetIds },
+        "sources.revisionId": {
+          $in: targets.map((t) => String(t.acceptedRevisionId)),
+        },
+      },
+      { session, sort: { createdAt: -1 } },
+    );
+    if (!stopped || !onlyAskedForInput(stopped.resultPayload)) return false;
+    if (attempts.some((attempt) => attempt.createdAt > stopped.createdAt))
+      return false;
+    const known = new Set(attempts.flatMap(answersSent));
+    return answersSent(stopped).some((answer) => !known.has(answer));
   }
   /** The Generate calls in `history` whose picture a request check discarded: a repair
    * image assessment that carries the prepared request's hash, from a review with
@@ -2044,9 +2111,14 @@ export function bookletRepositoryV2(
             // returned failed result was produced and paid for, so it still needs
             // correction metadata. Correction counters count only rows that carry
             // correction metadata, so they are unaffected.
-            const attempted = row.correction
-              ? undefined
-              : history.find(
+            const subjectIds = p.subjects
+              .filter((s) =>
+                s.artifacts.some((a) => row.targetIds.includes(a.id)),
+              )
+              .map((s) => s.id);
+            const attempts = row.correction
+              ? []
+              : history.filter(
                   (previous) =>
                     previous.actionKey !== row.actionKey &&
                     !(
@@ -2054,8 +2126,10 @@ export function bookletRepositoryV2(
                       previous.resultPayload === undefined
                     ) &&
                     !onlyAskedForInput(previous.resultPayload) &&
+                    !askedForInputAbout(previous, subjectIds) &&
                     !discarded.has(previous.callId),
                 );
+            const attempted = attempts[0];
             // Work already made and accepted is done: say so first, so the Manager goes
             // on rather than pausing on a refusal it cannot fix (staging 2026-12-21: a
             // creator's change, revised and accepted, was sent again and the book paused).
@@ -2091,13 +2165,21 @@ export function bookletRepositoryV2(
                 );
               }) &&
               (await olderWork(p, row.targetIds, session)).size > 0;
-            if (attempted && !remake && done)
+            // Accepted story work that a later answer of the creator contradicts is made
+            // again too, before the story locks (#251, Book C): see answerStopsStory.
+            const contradicted =
+              done &&
+              !remake &&
+              !p.stageLocks.story &&
+              made.length === row.targetIds.length &&
+              (await answerStopsStory(p, row.targetIds, attempts, session));
+            if (attempted && !remake && !contradicted && done)
               throw bookletConflict(
                 p.currentManifestRevisionId === null && changeRecorded(p)
                   ? `Go on with the creator's change: ${attempted.callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`
                   : `Go on with the next step: ${attempted.callId} already made this work and it is accepted. Send it again only with registration.correction {family, findingIds} naming a confirmed finding.`,
               );
-            if (attempted && !remake)
+            if (attempted && !remake && !contradicted)
               throw bookletConflict(
                 `Add correction metadata: the creative target was already attempted by ${attempted.callId} (${attempted.status}). Review or accept that result, or replace it with registration.correction {family, findingIds} naming a confirmed finding.`,
               );
