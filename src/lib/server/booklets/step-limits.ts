@@ -9,6 +9,7 @@ import { fingerprint } from "../foundation/canonical";
 import { aiJobs, type AiJob } from "../ai/jobs";
 import { workflowFailure } from "../ai/provider-errors";
 import type { ProviderNodeObservation } from "../ai/types";
+import { readLimit } from "../db-time";
 import { workV2Schema, type WorkV2 } from "./documents-v2";
 
 // Step limits (#64, checkpoint 7, D19). Dify has no time limit on a tool node, so
@@ -419,7 +420,7 @@ function stopCounts(db: Db, timestamp: Record<string, Date>, timeoutMS?: number)
           },
         },
       ],
-      { timeoutMS },
+      readLimit(timeoutMS),
     )
     .toArray();
 }
@@ -479,7 +480,7 @@ export async function stoppedStepReport(
     stopCounts(db, range, timeoutMS),
     logs.countDocuments(
       { event: "booklet-step-retried", timestamp: range },
-      { timeoutMS },
+      readLimit(timeoutMS),
     ),
     logs
       .aggregate<{ _id: string | null; count: number; tokens: number }>(
@@ -493,14 +494,14 @@ export async function stoppedStepReport(
             },
           },
         ],
-        { timeoutMS },
+        readLimit(timeoutMS),
       )
       .toArray(),
     work(db)
       .find(
         { status: "failed", "stop.stoppedAt": range },
         {
-          timeoutMS,
+          ...readLimit(timeoutMS),
           limit: 1000,
           projection: { ownerId: 1, productionId: 1, actionKey: 1 },
         },
@@ -550,7 +551,7 @@ async function stoppedTwice(
         actionKey: row.actionKey,
         stop: { $exists: true },
       },
-      { timeoutMS, limit: 2 },
+      { ...readLimit(timeoutMS), limit: 2 },
     );
     if (stops >= 2) twice.add(row.productionId);
   }

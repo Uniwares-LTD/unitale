@@ -6,6 +6,7 @@ import { probeReadiness } from "../readiness";
 import { getAuthConfig } from "./auth-config";
 import { adminAuth } from "./firebase";
 import { database } from "./mongo";
+import { readLimit } from "./db-time";
 
 async function credentialsAvailable(signal: AbortSignal) {
   const config = getAuthConfig();
@@ -42,7 +43,7 @@ export async function isReady() {
     credentialsAvailable,
     rateReady,
     async () => {
-      await database().command({ ping: 1 }, { timeoutMS: 4000 });
+      await database().command({ ping: 1 }, readLimit(4000));
     },
   ]);
 }
