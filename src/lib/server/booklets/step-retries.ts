@@ -24,7 +24,9 @@ export async function stoppedRetry(
   callId: string,
   session: ClientSession,
   now = new Date(),
-): Promise<{ hold: string } | { hold?: undefined; record: () => Promise<void> } | null> {
+): Promise<
+  { hold: string } | { hold?: undefined; record: () => Promise<void> } | null
+> {
   const work = bound.collection<WorkV2>("bookletWork");
   const row = await work.findOne(
     { ownerId, productionId, callId },

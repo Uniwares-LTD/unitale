@@ -16,7 +16,7 @@ export type DiagnosticContext = {
   capability: string;
   signal: AbortSignal;
   now: Date;
-  /** Remaining time for one database operation (driver CSOT `timeoutMS`). */
+  /** Remaining time for one database operation in milliseconds (see `db-time.ts`). */
   timeoutMS(): number;
   /** Record the affected account/resource for the access record. */
   target(target: AccessTarget): void;
