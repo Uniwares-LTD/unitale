@@ -91,6 +91,15 @@ export const productionV2Schema = productionDocumentSchema
         readAt: z.date(),
       })
       .optional(),
+    // Finished as is (owner decision 2026-12-22): the creator ended the book at its limit
+    // with its accepted manifest while some work the reader never shows was unreviewed;
+    // those artifacts are listed. Audit only; a later completion removes it.
+    completedAsIs: z
+      .strictObject({
+        at: z.date(),
+        unreviewed: z.array(id).max(1000),
+      })
+      .optional(),
     checkpointVersion: z.number().int().nonnegative().safe(),
     checkpoint: z.json().nullable(),
   })
@@ -359,4 +368,22 @@ export function onlyAskedForInput(result: unknown) {
         ),
     )
   );
+}
+
+/**
+ * What the Manager reads on the work row of a specialist that only asked for input
+ * (#251): the row is stored as `partial`, and once the creator has answered, the result
+ * itself is no longer in the context. It says that nothing was made, and why, in the
+ * prompt's own words, so the Manager can send the work again. Null for other results.
+ */
+export function askedForInput(result: unknown) {
+  if (!onlyAskedForInput(result)) return null;
+  const limitations = (result as { items: { limitations?: unknown }[] }).items
+    .flatMap((item) =>
+      Array.isArray(item.limitations) ? item.limitations : [],
+    )
+    .filter((value): value is string => typeof value === "string")
+    .slice(0, 3)
+    .map((value) => (value.length > 200 ? `${value.slice(0, 199)}…` : value));
+  return { proposals: 0, limitations };
 }

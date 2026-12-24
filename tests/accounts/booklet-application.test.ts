@@ -804,7 +804,7 @@ test("booklet application facade", async (t) => {
         );
         assert.equal((await audits()).length, 3);
 
-        // Older production IDs still find their live book.
+        // Older production IDs find their live book and open that older version.
         const olderProductionId = "f".repeat(64);
         await db.collection("bookletProductions").insertOne({
           _id: olderProductionId as never,
@@ -817,7 +817,38 @@ test("booklet application facade", async (t) => {
           (
             await adminBookletList(db, admin, { book: olderProductionId })
           ).rows.map((row) => row.productionId),
-          [productionId],
+          [olderProductionId],
+        );
+        // A new version not paid for yet: the row opens what the owner still sees, and
+        // shows when the work last changed, not when the book was started.
+        const productions = db.collection("bookletProductions");
+        const changedAt = new Date("2030-01-02T03:04:05.000Z");
+        const { lifecycleState, sourceProductionId, updatedAt } =
+          (await productions.findOne({ _id: productionId as never }))!;
+        await productions.updateOne(
+          { _id: productionId as never },
+          {
+            $set: {
+              lifecycleState: "draft",
+              sourceProductionId: olderProductionId,
+              updatedAt: changedAt,
+            },
+          },
+        );
+        const drafted = (
+          await adminBookletList(db, admin, { owner: owner.uid })
+        ).rows.find((row) => row.productionId === olderProductionId);
+        assert.equal(drafted?.updatedAt, changedAt.toISOString());
+        // Searching for the unpaid version itself opens the same book.
+        assert.deepEqual(
+          (await adminBookletList(db, admin, { book: productionId })).rows.map(
+            (row) => row.productionId,
+          ),
+          [olderProductionId],
+        );
+        await productions.updateOne(
+          { _id: productionId as never },
+          { $set: { lifecycleState, sourceProductionId, updatedAt } },
         );
         await db
           .collection("bookletProductions")
@@ -2709,6 +2740,73 @@ test("booklet application facade", async (t) => {
           { id, title: "The lantern" },
         ]);
         assert.equal(await assertLibraryMatches(app), 1);
+      },
+    );
+
+    await t.test(
+      "#251: a finished character's line uses its current name",
+      async () => {
+        const { db, app, id } = await finishedBook(30);
+        const character = (key: string, label: string) => ({
+          id: key,
+          kind: "character",
+          label,
+          pageRole: null,
+          artifacts: ["description", "reference"].map((kind) => ({
+            id: `${key}-${kind}`,
+            kind,
+            currentRevisionId: `rev-${key}-${kind}`,
+            acceptedRevisionId: `rev-${key}-${kind}`,
+          })),
+        });
+        const description = (key: string, ownerId: string, name: string) => ({
+          _id: `rev-${key}-description` as never,
+          documentVersion: 2,
+          ownerId,
+          productionId: id,
+          artifactId: `${key}-description`,
+          subjectId: key,
+          kind: "description",
+          ordinal: 2,
+          content: {
+            kind: "description",
+            name,
+            subjectKind: "character",
+            description: "A small forest animal.",
+            establishedFacts: [],
+            continuityConstraints: [],
+          },
+          sources: [],
+          assets: [],
+          provenance: { operationId: "op", runId: "run", evidenceIds: [] },
+          contentHash: "a".repeat(64),
+          createdAt: new Date(),
+        });
+        await db
+          .collection("bookletRevisions")
+          .insertMany([
+            description("squirrel", owner.uid, " Hazel "),
+            description("owl", owner.uid, "O".repeat(161)),
+            description("fox", "someone-else", "Not yours"),
+          ]);
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              lifecycleState: "in-progress",
+              subjects: [
+                character("squirrel", "Squirrel"),
+                character("owl", "Owl"),
+                character("fox", "Fox"),
+              ],
+            },
+          },
+        );
+        // Renamed: the new name. Too long to show, or not the owner's: the label.
+        assert.deepEqual(
+          (await app.conversation(id)).finished.map((done) => done.label),
+          ["Hazel", "Owl", "Fox"],
+        );
       },
     );
 

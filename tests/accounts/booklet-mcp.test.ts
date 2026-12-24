@@ -167,6 +167,7 @@ import { reconcileBookletWorkV2 } from "../../src/lib/server/booklets/reconcile-
 import { sessionDb } from "../../src/lib/server/booklets/session-db";
 import { bookletRepositoryV2 } from "../../src/lib/server/booklets/repository-v2";
 import { bookletRepository } from "../../src/lib/server/booklets/repository";
+import { managerView } from "../../src/lib/server/booklets/manager-view-v2";
 import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
 import { enqueueBookletRun } from "../../src/lib/server/booklets/runs";
 import { createConsumptionIndexes } from "../../src/lib/server/commerce/orders";
@@ -190,6 +191,7 @@ import {
 import {
   productionV2Schema,
   revisionV2Schema,
+  type ProductionV2,
   assessmentDocumentV2Schema,
 } from "../../src/lib/server/booklets/documents-v2";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
@@ -6620,10 +6622,39 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               dispatch: planned.dispatch,
               action: child.service,
             });
+            // #251: the picture's preparation is refused while story work is saved but
+            // not accepted, before it is spent; marked accepted here for this dispatch
+            // only (fixture state), since the Generate's refusal is tested below.
+            const earlyPrepare = await invoke(
+              "begin_work",
+              JSON.parse(ready.dispatch),
+            );
+            assert.equal(earlyPrepare.isError, true);
+            assert.match(
+              earlyPrepare.content[0].text,
+              /Reason: Review and accept story-v2 first: the story stage locks when the first picture starts\.$/,
+            );
+            const storyBefore = (await db
+              .collection("bookletProductions")
+              .findOne({ _id: production._id as never }))!.subjects
+              .flatMap((s: { artifacts: unknown[] }) => s.artifacts)
+              .find((a: { id: string }) => a.id === "story-v2");
+            const markStory = (id: string | null) =>
+              db.collection("bookletProductions").updateOne(
+                { _id: production._id as never },
+                {
+                  $set: {
+                    "subjects.$[].artifacts.$[a].acceptedRevisionId": id,
+                  },
+                },
+                { arrayFilters: [{ "a.id": "story-v2" }] },
+              );
+            await markStory(storyBefore.currentRevisionId);
             const dispatched = await successful(
               "begin_work",
               JSON.parse(ready.dispatch),
             );
+            await markStory(storyBefore.acceptedRevisionId);
             assert.deepEqual(
               await successful("begin_work", JSON.parse(ready.dispatch)),
               dispatched,
@@ -6893,6 +6924,113 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             const imageRegistered = await successful(
               "begin_work",
               generationRequest,
+            );
+            // #251: the first picture locks the story stage, so story work saved but
+            // not accepted refuses the picture by name until record_acceptance accepts it.
+            // Here the manuscript's newest revision was saved but never accepted (the
+            // acceptance subtest above removed its acceptance).
+            const beforeLock = (await db
+              .collection("bookletProductions")
+              .findOne({ _id: production._id as never }))!;
+            assert.equal(beforeLock.stageLocks.story, null);
+            const saved = beforeLock.subjects[0].artifacts.find(
+              (artifact: { id: string }) => artifact.id === "story-v2",
+            )!;
+            assert.ok(saved.currentRevisionId);
+            assert.notEqual(saved.acceptedRevisionId, saved.currentRevisionId);
+            const unacceptedStory = await invoke("begin_work", {
+              action: "dispatch",
+              callId: generation.callId,
+              requestHash: generationRequest.requestHash,
+              fence: (await successful("context", {})).fence,
+            });
+            assert.equal(unacceptedStory.isError, true);
+            assert.match(
+              unacceptedStory.content[0].text,
+              /Reason: Review and accept story-v2 first: the story stage locks when the first picture starts\.$/,
+            );
+            assert.equal(
+              (await db
+                .collection("bookletProductions")
+                .findOne({ _id: production._id as never }))!.stageLocks.story,
+              null,
+            );
+            const savedRow = (await db
+              .collection<
+                import("../../src/lib/server/booklets/documents-v2").RevisionV2
+              >("bookletRevisions")
+              .findOne({ _id: saved.currentRevisionId }))!;
+            // That revision cites the group-review fixture's concept, which was stored
+            // without being made current; accepting the manuscript makes the book depend
+            // on it, so it is recorded as accepted here (fixture state only).
+            assert.deepEqual(
+              savedRow.sources.map((source) => source.revisionId),
+              ["group-concept-revision"],
+            );
+            await db.collection("bookletProductions").updateOne(
+              { _id: production._id as never },
+              {
+                $set: {
+                  "subjects.$[s].artifacts.$[a].currentRevisionId":
+                    "group-concept-revision",
+                  "subjects.$[s].artifacts.$[a].acceptedRevisionId":
+                    "group-concept-revision",
+                },
+              },
+              {
+                arrayFilters: [
+                  { "s.artifacts.id": "group-concept" },
+                  { "a.id": "group-concept" },
+                ],
+              },
+            );
+            // The context names it, so the Manager reviews and accepts it rather than
+            // reading a null acceptanceReview as the manifest's (#251, Book A).
+            const listed = await successful("context", {});
+            assert.deepEqual(
+              listed.unaccepted.find(
+                (row: { artifactId: string }) => row.artifactId === "story-v2",
+              ),
+              {
+                artifactId: "story-v2",
+                kind: saved.kind,
+                reason: saved.acceptedRevisionId
+                  ? "newer-revision"
+                  : "never-accepted",
+              },
+            );
+            // Regression guard (main already allows it, #64): in Book A's state, a story
+            // locked with this revision saved and never accepted, it is still accepted.
+            await db.collection("bookletProductions").updateOne(
+              { _id: production._id as never },
+              {
+                $set: {
+                  "stageLocks.story": {
+                    operationId: "book-a-lock",
+                    lockedAt: new Date(),
+                    sourceRevisionIds: [],
+                  },
+                },
+              },
+            );
+            await successful("record_acceptance", {
+              revisionId: savedRow._id,
+              contentHash: savedRow.contentHash,
+              targetIds: [savedRow.artifactId],
+              assetIds: savedRow.assets.map((asset) => asset.assetId),
+              fence: (await successful("context", {})).fence,
+            });
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: production._id as never },
+                { $set: { "stageLocks.story": null } },
+              );
+            assert.equal(
+              ((await successful("context", {})).unaccepted ?? []).some(
+                (row: { artifactId: string }) => row.artifactId === "story-v2",
+              ),
+              false,
             );
             const newerAssessmentIds = Array.from(
               { length: 9 },
@@ -8592,13 +8730,15 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               fence: before.fence,
             });
             assert.ok(indexed.fence > before.fence);
-            const manuscript = (await db
-              .collection("bookletRevisions")
-              .findOne({
+            // The newest call-v2 manuscript: the first picture required it accepted (#251).
+            const manuscript = (await db.collection("bookletRevisions").findOne(
+              {
                 productionId: production._id,
                 artifactId: "story-v2",
                 "provenance.operationId": "call-v2",
-              }))!;
+              },
+              { sort: { createdAt: -1 } },
+            ))!;
             const selected = await successful("read_document", {
               kind: "revision",
               id: manuscript._id,
@@ -9745,6 +9885,45 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               facts.manifestReview.covered,
               facts.manifestReview.required,
             );
+            const dependency = layout.sources.find(
+              (row) => row.artifactId !== layout.artifactId,
+            )!;
+            const setDependencyAcceptance = (value: string | null) =>
+              db.collection("bookletProductions").updateOne(
+                { _id: production._id as never },
+                {
+                  $set: {
+                    "subjects.$[s].artifacts.$[a].acceptedRevisionId": value,
+                  },
+                },
+                {
+                  arrayFilters: [
+                    { "s.artifacts.id": dependency.artifactId },
+                    { "a.id": dependency.artifactId },
+                  ],
+                },
+              );
+            // Book A's state (#251), from the stored facts: the manifest is accepted and
+            // fully reviewed, one dependency is not accepted. The Manager is told to
+            // review the first such artifact; with none waiting for that, nothing is said.
+            await setDependencyAcceptance(null);
+            const stuck = await successful("context", {});
+            assert.ok(
+              stuck.unaccepted.some(
+                (row: { artifactId: string }) =>
+                  row.artifactId === dependency.artifactId,
+              ),
+            );
+            assert.match(
+              managerView({ ...stuck, acceptanceReview: null }).acceptNext,
+              new RegExp(`^Review ${stuck.unaccepted[0].artifactId} next, `),
+            );
+            assert.equal(
+              managerView({ ...stuck, acceptanceReview: null, unaccepted: [] })
+                .acceptNext,
+              undefined,
+            );
+            await setDependencyAcceptance(dependency.revisionId);
             const extra = await db
               .collection("bookletRevisions")
               .findOne({ _id: "prepare-source-0" as never });
@@ -9831,6 +10010,24 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
                 .findOne({ _id: production._id as never }))!.version,
               facts.version,
             );
+            // Regression guard (#276's wording, already on main): completion names an
+            // unaccepted dependency, so the Manager knows what to accept. The first picture
+            // now refuses this state; the acceptance is cleared and restored here directly.
+            await setDependencyAcceptance(null);
+            facts = await successful("context", {});
+            const unaccepted = await invoke("complete", {
+              manifestRevisionId: final.revisionId,
+              fence: facts.fence,
+            });
+            assert.equal(unaccepted.isError, true);
+            assert.match(
+              unaccepted.content[0].text,
+              new RegExp(
+                `Reason: Review and accept ${dependency.artifactId} first: ${layout.artifactId} was made from it and it is not accepted yet\\. Then complete again\\.$`,
+              ),
+            );
+            await setDependencyAcceptance(dependency.revisionId);
+            facts = await successful("context", {});
             const planned = guard();
             const intent = await successful(
               "checkpoint",
@@ -9924,6 +10121,157 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             await db
               .collection("bookletAssessments")
               .deleteMany({ _id: { $in: newer.map((row) => row._id) } });
+          },
+        );
+        await t.test(
+          "finishing as is ends a book on its accepted manifest, taking only unreviewed work the reader never shows",
+          async () => {
+            // The book above, reopened as unfinished at its limit (owner decision 2026-12-22).
+            const productions =
+              db.collection<ProductionV2>("bookletProductions");
+            const saved = (await productions.findOne({ _id: production._id }))!;
+            const owner = bookletRepositoryV2(db, {
+              uid: "owner",
+              authTime: 1,
+            });
+            const set = (patch: Partial<ProductionV2>) =>
+              productions.updateOne({ _id: production._id }, { $set: patch });
+            try {
+              await set({
+                lifecycleState: "in-progress",
+                currentManifestRevisionId: null,
+                mutationLease: null,
+              });
+              const artifacts = saved.subjects.flatMap((s) => s.artifacts);
+              const manifestId = artifacts.find(
+                (a) => a.kind === "book-manifest",
+              )!.acceptedRevisionId!;
+              const layoutRow = revisionV2Schema.parse(
+                await db.collection("bookletRevisions").findOne({
+                  _id: artifacts.find((a) => a.kind === "book-layout")!
+                    .acceptedRevisionId as never,
+                }),
+              );
+              // One source of the layout the reader never shows, left unreviewed.
+              const hidden = layoutRow.sources.find(
+                (source) =>
+                  !["book-manifest", "book-layout", "page-image"].includes(
+                    artifacts.find((a) => a.id === source.artifactId)?.kind ??
+                      "",
+                  ),
+              )!;
+              assert.ok(hidden);
+              const withEntry = async (patch: {
+                acceptedRevisionId: string | null;
+                currentRevisionId: string;
+              }) =>
+                productions.updateOne(
+                  { _id: production._id },
+                  {
+                    $set: {
+                      "subjects.$[].artifacts.$[a].acceptedRevisionId":
+                        patch.acceptedRevisionId,
+                      "subjects.$[].artifacts.$[a].currentRevisionId":
+                        patch.currentRevisionId,
+                    },
+                  },
+                  { arrayFilters: [{ "a.id": hidden.artifactId }] },
+                );
+              await withEntry({
+                acceptedRevisionId: null,
+                currentRevisionId: hidden.revisionId,
+              });
+              const before = (await productions.findOne({
+                _id: production._id,
+              }))!.version;
+              assert.deepEqual(
+                await owner.finishAsIs(production._id, {
+                  key: "finish-check",
+                  check: true,
+                }),
+                { revisionId: manifestId, unreviewed: [hidden.artifactId] },
+              );
+              assert.equal(
+                (await productions.findOne({ _id: production._id }))!.version,
+                before,
+              ); // A check writes nothing.
+              // Work replaced since it was used stays refused.
+              await withEntry({
+                acceptedRevisionId: null,
+                currentRevisionId: "newer-unrelated-revision",
+              });
+              await assert.rejects(
+                owner.finishAsIs(production._id, {
+                  key: "finish-check",
+                  check: true,
+                }),
+                /Revise/,
+              );
+              await withEntry({
+                acceptedRevisionId: null,
+                currentRevisionId: hidden.revisionId,
+              });
+              const at = (await productions.findOne({ _id: production._id }))!
+                .version;
+              const acceptancesBefore = await db
+                .collection("bookletAcceptances")
+                .countDocuments({ productionId: production._id });
+              // A version moved since the caller's check (a Continue) is refused.
+              await assert.rejects(
+                owner.finishAsIs(production._id, {
+                  key: "finish-stale",
+                  expectedVersion: at - 1,
+                }),
+                /Read the context again/,
+              );
+              const finished = await owner.finishAsIs(production._id, {
+                key: "finish-as-is",
+                expectedVersion: at,
+              });
+              assert.deepEqual(finished, {
+                revisionId: manifestId,
+                unreviewed: [hidden.artifactId],
+              });
+              const done = (await productions.findOne({
+                _id: production._id,
+              }))!;
+              assert.equal(done.lifecycleState, "completed");
+              assert.equal(done.currentManifestRevisionId, manifestId);
+              assert.deepEqual(done.completedAsIs?.unreviewed, [
+                hidden.artifactId,
+              ]);
+              assert.equal(
+                await db
+                  .collection("bookletAcceptances")
+                  .countDocuments({ productionId: production._id }),
+                acceptancesBefore,
+              ); // No acceptance is written.
+              // The same key replays; another is refused on the finished book.
+              assert.deepEqual(
+                await owner.finishAsIs(production._id, { key: "finish-as-is" }),
+                finished,
+              );
+              await assert.rejects(
+                owner.finishAsIs(production._id, { key: "finish-again" }),
+                /Accept a newer manifest|Select the immutable manifest/,
+              );
+              // A finished book reopened by a change keeps its manifest until the change
+              // shows its work again: finishing would drop the paid change.
+              await set({ lifecycleState: "in-progress" });
+              await assert.rejects(
+                owner.finishAsIs(production._id, {
+                  key: "finish-reopened",
+                  check: true,
+                }),
+                /Accept a newer manifest/,
+              );
+            } finally {
+              await productions.replaceOne({ _id: production._id }, saved);
+              await db.collection("bookletRepositoryWrites").deleteMany({
+                productionId: production._id,
+                key: { $in: ["finish-as-is"] },
+              });
+            }
           },
         );
         await t.test(

@@ -26,6 +26,8 @@ and the adapter; the table does not require unrelated suites for every task.
 
 - [Decisions](decisions/0001-binary-data-in-object-storage.md): binary data lives in object
   storage; MongoDB keeps metadata and references (ADR 0001).
+- [Child-safety policy](decisions/0002-child-safety-policy.md): what a booklet may contain, who
+  it is for, and when the Manager asks for the age (ADR 0002).
 
 - [Pre-launch decisions](features/booklet-generation/prelaunch-decisions.md) own the
   accepted MVP creator-journey choices, starting revision values and Real/Fake

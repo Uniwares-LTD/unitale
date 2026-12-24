@@ -344,6 +344,21 @@ test("booklet repositories preserve embedded identities and transactional bounda
       },
     };
   }
+  /** The first picture locks the story, so it needs the story's saved work accepted
+   * (#251); the fixture's revisions are recorded as accepted (fixture state only). */
+  async function acceptSaved(db: Parameters<typeof bookletRepositoryV2>[0]) {
+    const p = (await db
+      .collection("bookletProductions")
+      .findOne({ _id: "production-v2" as never }))!;
+    for (const s of p.subjects)
+      for (const a of s.artifacts) a.acceptedRevisionId = a.currentRevisionId;
+    await db
+      .collection("bookletProductions")
+      .updateOne(
+        { _id: "production-v2" as never },
+        { $set: { subjects: p.subjects } },
+      );
+  }
   try {
     await t.test(
       "Reviewer registration retains both immutable correction revisions without duplicate sources",
@@ -1271,6 +1286,27 @@ test("booklet repositories preserve embedded identities and transactional bounda
             await f.db
               .collection("aiUsage")
               .deleteOne({ _id: costId as never });
+            // Its targets are accepted, so the lock refuses them; a current revision
+            // never accepted still passes a lock (#251), tested with older work below.
+            const targets = (await repo.getProduction(p._id)).subjects.flatMap(
+              (s) => s.artifacts.filter((a) => first.targetIds.includes(a.id)),
+            );
+            const acceptTargets = (accepted: (string | null)[]) =>
+              Promise.all(
+                targets.map((a, i) =>
+                  f.db.collection("bookletProductions").updateOne(
+                    { _id: p._id as never },
+                    {
+                      $set: {
+                        "subjects.$[].artifacts.$[a].acceptedRevisionId":
+                          accepted[i],
+                      },
+                    },
+                    { arrayFilters: [{ "a.id": a.id }] },
+                  ),
+                ),
+              );
+            await acceptTargets(targets.map((a) => a.currentRevisionId));
             await f.db.collection("bookletProductions").updateOne(
               { _id: p._id as never },
               {
@@ -1285,6 +1321,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             );
             await assert.rejects(call(), /stage is locked/);
             await unchanged();
+            await acceptTargets(targets.map((a) => a.acceptedRevisionId));
             await f.db.collection("bookletProductions").updateOne(
               { _id: p._id as never },
               {
@@ -1503,6 +1540,58 @@ test("booklet repositories preserve embedded identities and transactional bounda
                 (error: Error) =>
                   !/stage is locked/.test(error.message) || assert.fail(error),
               );
+              // #251 (staging Book A, moon-description): a revision saved before the
+              // lock and never accepted is reviewed, corrected and accepted in the locked
+              // stage too, or the book could never complete.
+              await f.db.collection("bookletRevisions").insertOne({
+                _id: "made-before-lock" as never,
+                ownerId: actor.uid,
+                productionId: p._id,
+                documentVersion: 2,
+                ordinal: 9998,
+                artifactId: text.artifact.id,
+                subjectId: text.subject.id,
+                kind: text.artifact.kind,
+                sources: [],
+                createdAt: new Date(Date.now() - 3_600_000),
+              });
+              const setText = (current: string, accepted: string | null) =>
+                f.db.collection("bookletProductions").updateOne(
+                  { _id: p._id as never },
+                  {
+                    $set: {
+                      "subjects.$[s].artifacts.$[a].currentRevisionId": current,
+                      "subjects.$[s].artifacts.$[a].acceptedRevisionId":
+                        accepted,
+                    },
+                  },
+                  {
+                    arrayFilters: [
+                      { "s.id": text.subject.id },
+                      { "a.id": text.artifact.id },
+                    ],
+                  },
+                );
+              await setText("made-before-lock", null);
+              await assert.rejects(
+                repo.dispatchWork(p._id, {
+                  ...m(),
+                  callId: fix.callId,
+                  requestHash: fix.requestHash,
+                }),
+                (error: Error) =>
+                  !/stage is locked/.test(error.message) || assert.fail(error),
+              );
+              // Accepted work in the locked stage stays locked.
+              await setText("made-before-lock", "made-before-lock");
+              await assert.rejects(
+                repo.dispatchWork(p._id, {
+                  ...m(),
+                  callId: fix.callId,
+                  requestHash: fix.requestHash,
+                }),
+                /the story stage is locked/,
+              );
             } finally {
               await f.db.collection("bookletWork").deleteMany({
                 _id: {
@@ -1515,7 +1604,13 @@ test("booklet repositories preserve embedded identities and transactional bounda
                 },
               });
               await f.db.collection("bookletRevisions").deleteMany({
-                _id: { $in: ["made-from-older", "made-after-lock"] as never[] },
+                _id: {
+                  $in: [
+                    "made-from-older",
+                    "made-after-lock",
+                    "made-before-lock",
+                  ] as never[],
+                },
               });
               await f.db
                 .collection("bookletProductions")
@@ -1698,6 +1793,44 @@ test("booklet repositories preserve embedded identities and transactional bounda
                 );
                 if (kind !== "page") {
                   await assert.rejects(dispatch(), /stage is locked/);
+                  if (kind === "character") {
+                    // #251's rescue is for text: a picture of a reference saved before
+                    // the lock and never accepted is still refused in a locked stage.
+                    await f.db.collection("bookletRevisions").insertOne({
+                      _id: "reference-before-lock" as never,
+                      ownerId: actor.uid,
+                      productionId: p._id,
+                      documentVersion: 2,
+                      ordinal: 9997,
+                      artifactId: targetId,
+                      subjectId,
+                      kind: "reference",
+                      sources: [],
+                      createdAt: new Date(Date.now() - 3_600_000),
+                    });
+                    const setTarget = (id: string | null) =>
+                      f.db.collection("bookletProductions").updateOne(
+                        { _id: p._id as never },
+                        {
+                          $set: {
+                            "subjects.$[].artifacts.$[a].currentRevisionId": id,
+                          },
+                        },
+                        { arrayFilters: [{ "a.id": targetId }] },
+                      );
+                    try {
+                      await setTarget("reference-before-lock");
+                      await assert.rejects(
+                        dispatch(),
+                        /the reference stage is locked/,
+                      );
+                    } finally {
+                      await setTarget(null);
+                      await f.db
+                        .collection("bookletRevisions")
+                        .deleteOne({ _id: "reference-before-lock" as never });
+                    }
+                  }
                   // Its preparation is refused too, before a child runs.
                   const prepare = {
                     ...row,
@@ -1747,6 +1880,126 @@ test("booklet repositories preserve embedded identities and transactional bounda
                     },
                   },
                 );
+                if (kind === "character") {
+                  // #251: the first picture's preparation is refused while story work
+                  // is saved but not accepted, before it is spent on a Generate the
+                  // same check would refuse.
+                  assert.equal(
+                    (await repo.getProduction(p._id)).stageLocks.story,
+                    null,
+                  );
+                  const early = {
+                    ...row,
+                    _id: fingerprint([callId, "early-prepare"]),
+                    callId: callId + "-early-prepare",
+                    actionKey: fingerprint([callId, "early-prepare"]),
+                    operation: "prepare",
+                    category: "nonPaid",
+                    correctionRootId: fingerprint([
+                      p._id,
+                      "image-executor",
+                      "prepare",
+                      [targetId],
+                      revised.revisionChargeId,
+                    ]),
+                  };
+                  await f.db
+                    .collection("bookletWork")
+                    .insertOne(early as never);
+                  try {
+                    await assert.rejects(
+                      repo.dispatchWork(p._id, {
+                        ...m(),
+                        callId: early.callId,
+                        requestHash: early.requestHash,
+                      }),
+                      /Review and accept [\w-]+(, [\w-]+)* first: the story stage locks when the first picture starts\./,
+                    );
+                    // Unaccepted work that was made from an older version is revised, not
+                    // accepted first: the refusal names the revision, as at Generate.
+                    const kept = (await f.db
+                      .collection("bookletProductions")
+                      .findOne({ _id: p._id as never }))!;
+                    const stale = structuredClone(kept);
+                    const saved = stale.subjects.flatMap(
+                      (s: { artifacts: { id: string; kind: string }[] }) =>
+                        s.artifacts,
+                    ) as {
+                      id: string;
+                      kind: string;
+                      currentRevisionId: string | null;
+                      acceptedRevisionId: string | null;
+                    }[];
+                    const text = saved.find((a) => a.kind === "manuscript")!;
+                    const source = saved.find((a) => a.kind === "outline")!;
+                    text.currentRevisionId = "early-from-older";
+                    text.acceptedRevisionId = null;
+                    source.currentRevisionId ??= "early-newer";
+                    source.acceptedRevisionId = source.currentRevisionId;
+                    await f.db.collection("bookletRevisions").insertOne({
+                      _id: "early-from-older" as never,
+                      ownerId: actor.uid,
+                      productionId: p._id,
+                      documentVersion: 2,
+                      artifactId: text.id,
+                      kind: text.kind,
+                      sources: [
+                        {
+                          artifactId: source.id,
+                          revisionId: "early-older",
+                          contentHash: "0".repeat(64),
+                        },
+                      ],
+                    });
+                    try {
+                      await f.db
+                        .collection("bookletProductions")
+                        .replaceOne({ _id: p._id as never }, stale);
+                      await assert.rejects(
+                        repo.dispatchWork(p._id, {
+                          ...m(),
+                          callId: early.callId,
+                          requestHash: early.requestHash,
+                        }),
+                        new RegExp(`Revise ${text.id} first`),
+                      );
+                    } finally {
+                      await f.db
+                        .collection("bookletProductions")
+                        .replaceOne({ _id: p._id as never }, kept);
+                      await f.db
+                        .collection("bookletRevisions")
+                        .deleteOne({ _id: "early-from-older" as never });
+                    }
+                  } finally {
+                    await f.db
+                      .collection("bookletWork")
+                      .deleteOne({ _id: early._id as never });
+                  }
+                }
+                // The first picture locks the story, which needs its saved work
+                // accepted (#251): recorded here directly (fixture state only).
+                const unlocked = (await f.db
+                  .collection("bookletProductions")
+                  .findOne({ _id: p._id as never }))!;
+                for (const s of unlocked.subjects)
+                  for (const a of s.artifacts)
+                    if (
+                      [
+                        "concept",
+                        "outline",
+                        "manuscript",
+                        "roster",
+                        "description",
+                      ].includes(a.kind)
+                    )
+                      a.acceptedRevisionId = a.currentRevisionId;
+                await f.db
+                  .collection("bookletProductions")
+                  .updateOne(
+                    { _id: p._id as never },
+                    { $set: { subjects: unlocked.subjects } },
+                  );
                 if (kind === "style-sample") {
                   // #64: inside an exchange the app computes a Prepare itself; a request its
                   // check refuses is refused at dispatch, the row stays registered, and no
@@ -2703,6 +2956,22 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   save("changed-source", { sources: [] }),
                   /retained creative work/,
                 );
+                // Accepted story work is refused in a locked stage; a current revision
+                // never accepted is not (#251), so story-v2 is accepted for this check.
+                const story = (await repo.getProduction(p._id)).subjects
+                  .flatMap((s) => s.artifacts)
+                  .find((a) => a.id === "story-v2")!;
+                const acceptStory = (id: string | null) =>
+                  f.db.collection("bookletProductions").updateOne(
+                    { _id: p._id as never },
+                    {
+                      $set: {
+                        "subjects.$[].artifacts.$[a].acceptedRevisionId": id,
+                      },
+                    },
+                    { arrayFilters: [{ "a.id": "story-v2" }] },
+                  );
+                await acceptStory(story.currentRevisionId);
                 await f.db.collection("bookletProductions").updateOne(
                   { _id: p._id as never },
                   {
@@ -2719,6 +2988,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   save("locked-story"),
                   /the story stage is locked/,
                 );
+                await acceptStory(story.acceptedRevisionId);
                 await f.db
                   .collection("bookletProductions")
                   .updateOne(
@@ -4524,6 +4794,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
         await f.write((m) =>
           f.v2.registerWork("production-v2", { ...m, ...image }),
         );
+        await acceptSaved(f.db);
         await f.write((m) =>
           f.v2.dispatchWork("production-v2", {
             ...m,
@@ -4994,6 +5265,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
           operation: "generate",
           category: "paidImage" as const,
         };
+        await acceptSaved(f.db);
         await dispatch(image);
         await outcome(image.callId, "succeeded");
         const imageRoot = (await f.v2.getWork("production-v2", image.callId))

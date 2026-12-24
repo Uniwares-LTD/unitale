@@ -101,7 +101,8 @@ under the current workflow policy. A stale selection or quote requires fresh
 consent for a new conversation. A saved order resumes with its accepted terms.
 
 `/admin/booklets/books` lists live books (newest 50, filtered by owner UID or book or
-production ID, including older production IDs of a live book). Opening one at
+production ID, including older production IDs of a live book, which then open that older
+version; a new version not paid for yet opens its source, as the owner sees). Opening one at
 `/admin/booklets/books/[productionId]` is read-only (#228): it first runs the owner's
 conversation reader on a database view that refuses writes on collections, `collections()`,
 `db.aggregate` (`$out`/`$merge`), bulk builders, `db.admin()`, `command`, `runCursorCommand`,
