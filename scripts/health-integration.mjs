@@ -10,6 +10,7 @@ import {
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import "./mongo-guard.mjs";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { prepareStandalone } from "./standalone.mjs";
 
