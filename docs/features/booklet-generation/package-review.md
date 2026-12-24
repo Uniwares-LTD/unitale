@@ -310,14 +310,15 @@ unless given.
   allowance for the category, the text is sent as a plain answer with no quote, and the server's reply
   action does not require one. The owner agreed (2026-12-20) that the Manager proposes such a change and
   the app prices it: [draft plan](priced-change-plan.md).
-- G22. **Open, low (QA flow review, 2026-12-20; tracked in #256).** The library shows "Paused" for a book the server is
+- G22. **Released, low (QA flow review, 2026-12-20; tracked in #256).** The library shows "Paused" for a book the server is
   about to continue by itself, because the library status ignores the pending auto-continue that the
-  book page honours. **Fixed, not released (2026-12-20):** the library and the book page read one
+  book page honours. **Fixed 2026-12-20, released to staging
+  2026-12-23 (#262, `47094535`), not yet checked there:** the library and the book page read one
   rule (`autoContinuing` in `application-contract.ts`), and the library reads the page state only for a
   book whose newest Run carries a due auto-continue mark.
-- G23. **Open, low (QA flow review, 2026-12-20; tracked in #256).** A change on a finished book that stops shows no pause
-  and no Continue on the book page; only Book details offers Continue. **Fixed, not released
-  (2026-12-20):** a finished book that a change reopened counts as paused when nothing runs or asks, so
+- G23. **Released, low (QA flow review, 2026-12-20; tracked in #256).** A change on a finished book that stops shows no pause
+  and no Continue on the book page; only Book details offers Continue. **Fixed 2026-12-20,
+  released to staging 2026-12-23 (#262, `47094535`), not yet checked there:** a finished book that a change reopened counts as paused when nothing runs or asks, so
   the book page shows the pause and Continue and hides the change box, and the library shows Paused with
   a note to press Continue.
 - G24. **Open, low, plausible (QA flow review, 2026-12-20; tracked in #258).** Every read, each picture included, counts

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Db } from "mongodb";
+import type { Abortable, Db, FindOneOptions } from "mongodb";
 import { signinAppearance } from "../../src/lib/server/store/signin-appearance";
 import { sessionResultSchema } from "../../src/lib/contracts/profile";
 
@@ -9,11 +9,13 @@ function databaseReturning(value: unknown, failure?: Error) {
     collection(name: string) {
       assert.equal(name, "profiles");
       return {
-        async findOne(filter: unknown, options: unknown) {
+        async findOne(filter: unknown, options: FindOneOptions) {
           assert.deepEqual(filter, { uid: "verified-owner" });
-          assert.deepEqual(options, {
+          const { signal, ...rest } = options as FindOneOptions & Abortable;
+          assert.ok(signal instanceof AbortSignal);
+          assert.deepEqual(rest, {
             projection: { _id: 0, theme: 1, style: 1 },
-            timeoutMS: 1000,
+            maxTimeMS: 1000,
           });
           if (failure) throw failure;
           return value;
