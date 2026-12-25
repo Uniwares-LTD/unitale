@@ -1971,7 +1971,7 @@ test("unified Dify batch (#251): supersededFacts, existingSubjects check, title/
     /supersededFacts ignored/,
   );
 
-  // 2. Manuscript fails on unknown speaker when existingSubjects is provided, allows book targetId, and splits mixed title/credit units.
+  // 2. Manuscript drops an unknown speaker or subject when existingSubjects is provided, allows book targetId, and splits mixed title/credit units.
   const msReq = request("manuscript", "write", {
     items: [
       {
@@ -1987,15 +1987,24 @@ test("unified Dify batch (#251): supersededFacts, existingSubjects check, title/
   });
   const badMs = structuredClone(manuscript);
   (badMs.units[0].texts[1] as any).speaker = "char-maya";
-  const failedMs = pack(
+  (badMs.units[0] as any).subjects = ["book", "char-ryan", "char-maya"];
+  const droppedMs = pack(
     "manuscript",
     msReq,
     item([{ kind: "manuscript", subjectId: "book", content: badMs }]),
   );
-  assert.equal(failedMs.status, "failed");
+  // One wrong name must not fail the whole story.
+  assert.equal(
+    droppedMs.status,
+    "succeeded",
+    JSON.stringify(droppedMs.items[0].limitations),
+  );
+  const droppedUnit = droppedMs.items[0].proposals[0].content.units[0];
+  assert.deepEqual(droppedUnit.subjects, ["book", "char-ryan"]);
+  assert.equal("speaker" in droppedUnit.texts[1], false);
   assert.match(
-    failedMs.items[0].limitations.join(" "),
-    /unknown speaker not in existingSubjects: char-maya/,
+    droppedMs.items[0].limitations.join(" "),
+    /unknown unit subjects dropped: char-maya.*unknown speaker dropped: char-maya/,
   );
 
   const reorderedMs = {

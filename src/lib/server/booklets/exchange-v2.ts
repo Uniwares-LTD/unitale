@@ -3993,6 +3993,11 @@ function guardPending(
 export const answeredLimit = 6;
 /** Maximum pinned change-starting answers and max characters per pinned text (prevents 64 KiB overflow). */
 export const pinnedChangeLimit = 6;
+/** All kept answers together; past it the oldest go first, changes included. */
+export const answeredTotalLimit = 18;
+/** Their size as JSON (UTF-8), so long Persian answers leave the Manager's 24 KiB context room
+ * for the work itself. The newest `answeredLimit` always stay. */
+export const answeredBytesMax = 14 * 1024;
 export const pinnedChangeTextMax = 500;
 export type AnsweredRecord = {
   requestId: string;
@@ -4008,15 +4013,15 @@ export type AnsweredRecord = {
   turnHash?: string;
   /** The shown work's hash (`shownHashOf`), kept beside `turnHash`; also hidden. */
   shownHash?: string;
-  /** True for an answer that started a creator change; kept past `answeredLimit`. */
+  /** True for an answer that started a creator change; kept past `answeredLimit`, with every answer after it. */
   change?: boolean;
 };
 /**
  * Appends a question's answers to the checkpoint's list, one record per question: its prompt
  * (or an approval's subject) cut to 160 characters, the chosen IDs and their labels (cut to
  * 160), the typed text cut to 200 (or `pinnedChangeTextMax` = 500 for an answer that started
- * a creator change, marked `change: true` and capped separately at `pinnedChangeLimit` = 6 so
- * later plain answers never push it out), and the question's ID. The app only records what
+ * a creator change, marked `change: true`; the last `pinnedChangeLimit` = 6 stay, together with
+ * every answer given after them, up to `answeredTotalLimit` and `answeredBytesMax` in all), and the question's ID. The app only records what
  * the creator answered; what it means is the Manager's to read. An answer already recorded
  * for this request is not recorded again.
  */
@@ -4087,16 +4092,26 @@ export function recordAnswers(
     ...list,
     ...added.filter((r): r is AnsweredRecord => r !== null),
   ];
-  // Keep at most the newest pinned change answers (each capped) plus the latest plain
-  // answers, so the checkpoint stays strictly bounded even with long Persian replies (#251).
+  // The latest answer wins for the specialists, so a change never outlives an answer given
+  // after it: both stay, or the older one goes first (#251). The total keeps the checkpoint
+  // bounded even with long Persian replies.
   const pinned = combined
     .filter((r) => r.change === true)
     .slice(-pinnedChangeLimit);
   const recent = combined
     .filter((r) => r.change !== true)
     .slice(-answeredLimit);
+  const oldest = pinned.length ? combined.indexOf(pinned[0]) : combined.length;
   const keep = new Set([...pinned, ...recent]);
-  return combined.filter((r) => keep.has(r));
+  const kept = combined
+    .filter((r, i) => keep.has(r) || (r.change !== true && i > oldest))
+    .slice(-answeredTotalLimit);
+  while (
+    kept.length > answeredLimit &&
+    Buffer.byteLength(JSON.stringify(kept)) > answeredBytesMax
+  )
+    kept.shift();
+  return kept;
 }
 /** The status and response of a human_response read, whether whole or in sections. */
 function answerOf(read: unknown): Obj | null {
