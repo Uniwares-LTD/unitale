@@ -22,12 +22,11 @@ import {
   type DiagnosticContext,
 } from "../context";
 import { clean } from "../shape";
+import { readLimit } from "../../db-time";
 
 const missing = () =>
   new AppError("DIAGNOSTIC_NOT_FOUND", "No matching record.", 404);
-const options = (context: DiagnosticContext) => ({
-  timeoutMS: context.timeoutMS(),
-});
+const options = (context: DiagnosticContext) => readLimit(context.timeoutMS());
 
 /** Stored settings without seeding; defaults are reported as such. */
 export async function storedSettings(context: DiagnosticContext) {

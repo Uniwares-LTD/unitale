@@ -115,10 +115,12 @@ decision after the answer that was not refused, and `change` (`{category, subjec
 creator typed a change at that question and the app started it, and `turnHash`, the
 fingerprint of the asked turn's filled parts, and `shownHash`, the fingerprint of the sorted
 revision IDs those parts show. A new question overwrites it.
-`checkpoint.answered` keeps the last 6 answers (`{requestId, prompt, choices, labels?, text,
-id?, turnHash?, shownHash?}`: the chosen options' words, the question's own ID, and the turn and shown-work hashes for a plain
-answer only), recorded
-where each answer is recorded; both live in the opaque checkpoint JSON, so no schema changes.
+`checkpoint.answered` keeps the last 6 plain answers, up to 6 pinned change-starting
+answers and every answer given after the oldest of those, 18 and 14 KiB in all with the oldest dropped first (never the newest 6) (`{requestId, prompt, choices, labels?, text, id?, turnHash?, shownHash?, change?}`:
+the chosen options' words, the question's own ID, `change: true` for answers that started a
+creator change with text cut to 500 characters instead of 200, and the turn and shown-work
+hashes for a plain answer only), recorded where each answer is recorded; both live in the
+opaque checkpoint JSON, so no schema changes.
 
 V2 content preserves exact manuscript text and useful JSON creative fields. It adds
 native image-spec/book-layout/page-spec variants and source contentHash identities;
@@ -876,10 +878,11 @@ also shows these internal collections:
   `src/lib/server/booklets/manager-model.ts` reads it in each `booklet_exchange_v2`
   call: `fast` names Manager package 0.4.0's `decide` node, `strong` its
   `decide-strong` node, and a refusal always names `decide-strong`. A missing or
-  invalid row means the shipped `strong`. Any active admin can change it; stale edits
-  fail, and each change is saved with a `booklet-manager-model-updated` audit event. It
-  holds no creative, order or billing state either, so it stays outside the diagrams and
-  example.
+  invalid row means the shipped `strong`. `fast` cannot be saved until a faster model
+  passes the decision replay (#271); a row that already holds it is still used. Any active
+  admin can change it to `strong`; stale edits fail, and each change is saved with a
+  `booklet-manager-model-updated` audit event. It holds no creative, order or billing state
+  either, so it stays outside the diagrams and example.
 - `bookletWorkflowPolicies`: a unique execution profile/revision and orchestrator/
   configuration-revision binding to `reviewer {id, revision, publicationId}`.
   Trusted T19/T20 integration owns publication verification and immutable provisioning;

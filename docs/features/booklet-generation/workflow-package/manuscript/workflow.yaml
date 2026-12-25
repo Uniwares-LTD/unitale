@@ -169,7 +169,7 @@ workflow:
                 Every id you author (new subject keys, beat, unit, text, panel and page ids) is a string of 1-128 letters, digits, "_", ".", ":" or "-" that starts with a letter or digit: never a number, a name with spaces or non-Latin text. Copy supplied IDs unchanged.
                 Omit an optional field instead of writing null. Content may carry extra descriptive keys beside the required ones unless a rule says otherwise.
                 Content by operation:
-                write: one proposal, kind "manuscript", subjectId the book subject. content {units}: a non-empty ordered array of units, each {id, action, subjects, texts} with a unique string id. texts is always present ([] when the unit shows no text); each text is {id, kind, text, speaker} with an id unique in the whole manuscript, kind exactly one of "narration", "dialogue", "sound-effect", "in-scene", "title", "credit", and text the exact non-empty string to render. speaker is the speaking character's subject ID; omit it when there is none, never write a display name or null. When a roster is supplied, a speaker or unit subject that is not in it is dropped by the workflow. Put title and credit texts first, in the first unit, before any other text.
+                write: one proposal, kind "manuscript", subjectId the book subject. content {units}: a non-empty ordered array of units, each {id, action, subjects, texts} with a unique string id. texts is always present ([] when the unit shows no text); each text is {id, kind, text, speaker} with an id unique in the whole manuscript, kind exactly one of "narration", "dialogue", "sound-effect", "in-scene", "title", "credit", and text the exact non-empty string to render. speaker is the speaking character's subject ID; omit it when there is none, never write a display name or null. When item.input.existingSubjects is supplied, use only its exact IDs for speaker and unit.subjects (plus the book targetId if a unit references the book); the workflow drops an unknown speaker or subject. When a roster is supplied instead, it does the same. Put title and credit texts first, in the first unit (title before credit), before any other text.
                 reconcile_characters and reconcile_locations: one proposal per supplied subject, kind "description", subjectId that subject's ID. content {name, subjectKind, description, establishedFacts, continuityConstraints}: name and description are strings; subjectKind is "character" for reconcile_characters and "location" for reconcile_locations; establishedFacts and continuityConstraints are arrays (empty when there are none) whose entries are strings or objects {statement, source} with statement a string.
             - id: input
               role: user
@@ -293,8 +293,70 @@ workflow:
                     return
                 if isinstance(want.get("targetId"), str):
                     p["subjectId"] = want["targetId"]
-                known = roster(r)
                 units = p["content"].get("units")
+                if isinstance(units, list):
+                    # Cover texts (title/credit) must come before story texts so paginate always matches manuscript order (#251).
+                    def is_cover_text(t):
+                        return isinstance(t, dict) and t.get("kind") in ("title", "credit")
+                    cover_rank = lambda t: 0 if t.get("kind") == "title" else 1
+                    flat_texts = [t for u in units if isinstance(u, dict) and isinstance(u.get("texts"), list) for t in u["texts"]]
+                    cover_flags = [is_cover_text(t) for t in flat_texts]
+                    already_ordered = (
+                        all(not cover_flags[idx] or all(cover_flags[:idx]) for idx in range(len(cover_flags)))
+                        and [cover_rank(t) for t in flat_texts if is_cover_text(t)]
+                        == sorted(cover_rank(t) for t in flat_texts if is_cover_text(t))
+                    )
+                    if not already_ordered:
+                        titles_credits = []
+                        story_units = []
+                        for unit in units:
+                            if not isinstance(unit, dict):
+                                story_units.append(unit)
+                                continue
+                            texts = unit.get("texts")
+                            if not isinstance(texts, list) or not texts:
+                                story_units.append(unit)
+                                continue
+                            front = [t for t in texts if is_cover_text(t)]
+                            back = [t for t in texts if not is_cover_text(t)]
+                            if front and not back:
+                                titles_credits.extend(front)
+                            elif front and back:
+                                titles_credits.extend(front)
+                                unit["texts"] = back
+                                story_units.append(unit)
+                            else:
+                                story_units.append(unit)
+                        if titles_credits:
+                            sorted_cover = sorted(titles_credits, key=cover_rank)
+                            existing_ids = {u.get("id") for u in units if isinstance(u, dict) and isinstance(u.get("id"), str)}
+                            cid = "cover-texts"
+                            suffix = 2
+                            while cid in existing_ids:
+                                cid = "cover-texts-" + str(suffix)
+                                suffix += 1
+                            p["content"]["units"] = [{"id": cid, "action": "Cover title and credits.", "subjects": [], "texts": sorted_cover}] + story_units
+                            units = p["content"]["units"]
+                            note("title/credit texts moved to the front of the manuscript")
+                supplied = want.get("input", {}).get("existingSubjects") if isinstance(want.get("input"), dict) else None
+                known_subjects = {x["id"] for x in supplied if isinstance(x, dict) and isinstance(x.get("id"), str)} if isinstance(supplied, list) else set()
+                if known_subjects and isinstance(units, list):
+                    allowed_unit_subjects = set(known_subjects)
+                    if isinstance(want.get("targetId"), str):
+                        allowed_unit_subjects.add(want["targetId"])
+                    for unit in units:
+                        if not isinstance(unit, dict):
+                            continue
+                        # Dropped with a note, as for a roster: one wrong name must not fail a whole story (#251).
+                        if isinstance(unit.get("subjects"), list):
+                            unit["subjects"] = only_known(unit["subjects"], allowed_unit_subjects, "unit subjects")
+                        for t in unit.get("texts") if isinstance(unit.get("texts"), list) else []:
+                            drop_null(t, "speaker")
+                            if isinstance(t, dict) and "speaker" in t and t["speaker"] not in known_subjects:
+                                note("unknown speaker dropped: " + str(t["speaker"])[:60])
+                                del t["speaker"]
+                    return
+                known = roster(r)
                 if known and isinstance(units, list):
                     for unit in units:
                         if not isinstance(unit, dict):

@@ -149,6 +149,11 @@ export const bookletPackageSummarySchema = z.object({
   ),
   available: z.boolean(),
 });
+/** The language a new book is made in: the page's own, when the package sells it. */
+export const bookStartLanguage = <L extends { tag: string }>(
+  languages: readonly L[],
+  pageLanguage: string,
+) => languages.find((l) => l.tag === pageLanguage) ?? languages[0];
 export const bookletEntrySchema = z.object({
   package: bookletPackageSummarySchema.nullable(),
   // #126: every available package on sale, by story pages then price.

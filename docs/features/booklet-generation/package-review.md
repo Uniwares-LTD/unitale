@@ -58,7 +58,7 @@ differs from the code, this document is the record.
   would lock its stage are refused with "Revise X first: it was made from an earlier Y…"; such work
   passes a locked stage and an earlier attempt, so it can be made again; completion names the
   artifact and its dependency, or the dependency still to accept. Prompt (inside 0.6.0): revise each artifact listing `madeFromOlder` (intent revise) before other work, and complete only with none listed; the fact alone did not move the Manager (0 of 3 replays). Replays of the book's real state: on Continue 4 of 7 revise the cast, 2 pause, 1 completes; after the named completion refusal 3 of 3 revise the cast or text (2 send both in one decision, which the exchange refuses as two steps). Design reviewed by a second model; PR #261 (accept story work before the first picture) overlaps and is to be rebased on
-  this.
+  this. Since #309 (owner decision 2026-12-23) accepted work in a locked stage is kept instead: it is not marked `madeFromOlder`, does not pass its lock, and completion accepts the older versions it cites; the model diagrams are unaffected.
 - **Older work ignored on Continue (staging 2026-12-21, run ae1686d7).** After that release the
   owner continued the book: the index listed `madeFromOlder` on the roster, manuscript, style and
   both descriptions, and the Manager sent a whole-book review instead (refused for its pages), sent
@@ -310,14 +310,15 @@ unless given.
   allowance for the category, the text is sent as a plain answer with no quote, and the server's reply
   action does not require one. The owner agreed (2026-12-20) that the Manager proposes such a change and
   the app prices it: [draft plan](priced-change-plan.md).
-- G22. **Open, low (QA flow review, 2026-12-20; tracked in #256).** The library shows "Paused" for a book the server is
+- G22. **Released, low (QA flow review, 2026-12-20; tracked in #256).** The library shows "Paused" for a book the server is
   about to continue by itself, because the library status ignores the pending auto-continue that the
-  book page honours. **Fixed, not released (2026-12-20):** the library and the book page read one
+  book page honours. **Fixed 2026-12-20, released to staging
+  2026-12-23 (#262, `47094535`), not yet checked there:** the library and the book page read one
   rule (`autoContinuing` in `application-contract.ts`), and the library reads the page state only for a
   book whose newest Run carries a due auto-continue mark.
-- G23. **Open, low (QA flow review, 2026-12-20; tracked in #256).** A change on a finished book that stops shows no pause
-  and no Continue on the book page; only Book details offers Continue. **Fixed, not released
-  (2026-12-20):** a finished book that a change reopened counts as paused when nothing runs or asks, so
+- G23. **Released, low (QA flow review, 2026-12-20; tracked in #256).** A change on a finished book that stops shows no pause
+  and no Continue on the book page; only Book details offers Continue. **Fixed 2026-12-20,
+  released to staging 2026-12-23 (#262, `47094535`), not yet checked there:** a finished book that a change reopened counts as paused when nothing runs or asks, so
   the book page shows the pause and Continue and hides the change box, and the library shows Paused with
   a note to press Continue.
 - G24. **Open, low, plausible (QA flow review, 2026-12-20; tracked in #258).** Every read, each picture included, counts

@@ -138,10 +138,14 @@ Carried by other issues:
   ([plan](features/booklet-generation/priced-change-plan.md), owner decisions accepted 2026-12-20), G22 and G23.
 - #257 (ParhamBeik): the style gallery.
 - #258 (sinasava): G20 and G24.
-- #271 (sinasava): review of the Manager and specialist workflows and prompts, with the staging cases recorded
-  there.
-- #309 (sinasava): what a change may touch after a stage locks, and whether a paid change brings its own
-  allowance. Open for discussion.
+- #271 (ParhamBeik since 2026-12-23; Sina reviews the final PR): review of the Manager and specialist workflows
+  and prompts, with the staging cases recorded there. It includes building the
+  [child-safety policy](decisions/0002-child-safety-policy.md).
+- #309 (sinasava): what a change may touch after a stage locks.
+  [Decided by the owner on 2026-12-23](https://github.com/Uniwares-LTD/unitale/issues/309#issuecomment-8000929248),
+  a locked stage stays locked and finished work is kept (released to staging 2026-12-25, #346), and each confirmed
+  change brings its own text and image allowance (#264, not implemented). The owner chose on 2026-12-25 that the
+  allowance scales with the items redone, starting from 2 pictures and 8 text calls per item.
 
 Not tracked by an issue (recorded in the [package review](features/booklet-generation/package-review.md)): the G5
 decision (worker picture storage, waits for `retain` timings), K12 (pictures drawn in parallel, not built), a test

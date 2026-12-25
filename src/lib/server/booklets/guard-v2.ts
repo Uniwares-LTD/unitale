@@ -745,7 +745,11 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
             get(x, "family") === get(correction, "family"),
         );
         const defaultLimit = correction.family === "image" ? 1 : 3;
-        if (!chain || chain.used >= Math.min(chain.limit, defaultLimit))
+        if (
+          !chain ||
+          (chain.used >= Math.min(chain.limit, defaultLimit) &&
+            !(get(work, "retryOrdinal", 0) > 0))
+        )
           throw new GuardReject(
             "Pause or ask the creator: this target's correction allowance is used up; do not correct it again.",
           );

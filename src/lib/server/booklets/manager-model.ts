@@ -48,8 +48,10 @@ export async function readManagerModel(
 }
 
 type Actor = { uid: string; auth_time: number };
+/** `fast` cannot be saved until a faster model passes the decision replay (#271); a row that
+ * already holds it is still read and used. */
 export const managerModelUpdateSchema = z.strictObject({
-  value: managerModelSchema,
+  value: managerModelSchema.exclude(["fast"]),
   expectedVersion: z.string().regex(/^[a-f0-9]{64}$/),
 });
 

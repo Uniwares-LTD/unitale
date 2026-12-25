@@ -26,6 +26,7 @@ export const SPECIALIST_APPS = {
   "art-director": "fb94c6dc-afd4-4a09-b431-a37041e2f993",
   "page-composer": "b29b9f8e-bfec-4920-83bb-5a02dd2ece65",
   "quality-reviewer": "82a0e104-4506-4de5-882b-5bf902e3bd66",
+  "image-executor": "5673d28b-8368-470d-81db-006e6758055f",
 };
 
 /** Reads a credential file under ~/.config/unitale/unitale/staging. */

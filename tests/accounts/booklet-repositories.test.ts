@@ -1368,7 +1368,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
           /latest confirmed/,
         );
         await t.test(
-          "work made from an older version of other work is named, and only it passes a lock",
+          "work made from an older version of other work is named, and kept once its stage locks",
           async () => {
             // Staging 2026-12-21: a story change revised the outline; the text written from
             // the old outline stayed, pages were built on it, and completion refused the book.
@@ -1427,6 +1427,15 @@ test("booklet repositories preserve embedded identities and transactional bounda
               targetIds: [other.artifact.id],
               sources: [],
             };
+            // A review of one artifact that cites the same work.
+            const citing = {
+              ...review,
+              _id: fingerprint("older-citing"),
+              callId: "older-citing",
+              actionKey: fingerprint(["older-citing", "action"]),
+              service: "quality-reviewer",
+              operation: "text",
+            };
             const fix = {
               ...remake,
               _id: fingerprint("older-fix"),
@@ -1455,7 +1464,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
               });
               await f.db
                 .collection("bookletWork")
-                .insertMany([review, remake, unrelated] as never[]);
+                .insertMany([review, remake, unrelated, citing] as never[]);
               // Work built on it is refused by name.
               await assert.rejects(
                 repo.dispatchWork(p._id, {
@@ -1474,11 +1483,30 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   requestHash: unrelated.requestHash,
                 }),
                 new RegExp(
-                  `Revise [\\w-]+ first \\(intent revise\\): it was made from .*A locked stage allows this revision; nothing else is built or reviewed until then\\.`,
+                  `Revise [\\w-]+ first \\(intent revise\\): it was made from .*Nothing else is built or reviewed until then\\.`,
                 ),
               );
-              // Its own remake passes the locked story stage; the funding check, next,
-              // refuses this deliberately wrong root.
+              await assert.rejects(
+                repo.dispatchWork(p._id, {
+                  ...m(),
+                  callId: citing.callId,
+                  requestHash: citing.requestHash,
+                }),
+                new RegExp(`Revise ${text.artifact.id} first`),
+              );
+              // Its own remake passes while the story stage is open; the funding check,
+              // next, refuses this deliberately wrong root.
+              await assert.rejects(
+                repo.dispatchWork(p._id, {
+                  ...m(),
+                  callId: remake.callId,
+                  requestHash: remake.requestHash,
+                }),
+                /work funding identity changed/,
+              );
+              // #309 (owner decision 2026-12-23): once the story locks, the accepted text
+              // is kept. Its remake is refused, and other work goes on past it to the
+              // funding check, whether it cites the kept text or not.
               await f.db.collection("bookletProductions").updateOne(
                 { _id: p._id as never },
                 {
@@ -1497,8 +1525,17 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   callId: remake.callId,
                   requestHash: remake.requestHash,
                 }),
-                /work funding identity changed/,
+                /the story stage is locked/,
               );
+              for (const row of [unrelated, citing])
+                await assert.rejects(
+                  repo.dispatchWork(p._id, {
+                    ...m(),
+                    callId: row.callId,
+                    requestHash: row.requestHash,
+                  }),
+                  /work funding identity changed/,
+                );
               // Its revision made since the lock, until accepted, is corrected in the
               // locked stage too (staging 2026-12-21, runs be7960dc and 2f79eaa2).
               await f.db.collection("bookletRevisions").insertOne({
@@ -1599,6 +1636,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                     review._id,
                     remake._id,
                     unrelated._id,
+                    citing._id,
                     fix._id,
                   ] as never[],
                 },

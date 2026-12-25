@@ -1,7 +1,8 @@
 "use client";
 
 import Image from "next/image";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { ArrowDown, Check, ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -171,6 +172,8 @@ export type StoryboardView = {
     state: "done" | "current" | "pending";
     /** The finished picture's thumbnail; null shows a quiet frame. */
     src: string | null;
+    /** A larger copy for the hover preview; the thumbnail stands in when absent. */
+    zoomSrc?: string | null;
     /** The tile's text alternative: ready, being drawn or waiting. */
     label: string;
   }[];
@@ -189,47 +192,147 @@ function StoryboardStrip({ label, summary, tiles }: StoryboardView) {
       <p className="text-caption text-muted-foreground">{summary}</p>
       <ul aria-label={label} className="flex flex-wrap gap-2">
         {tiles.map((tile, index) => (
-          <li
-            key={index}
-            aria-current={tile.state === "current" ? "step" : undefined}
-            data-unitale-tile={tile.state}
-            className={cn(
-              "relative grid aspect-2/3 w-10 shrink-0 place-items-center overflow-hidden rounded-(--x-unitale-radius-media) border sm:w-12",
-              tile.state === "done" && "border-border bg-muted",
-              tile.state === "current" && "border-primary bg-muted",
-              tile.state === "pending" && "border-dashed border-border",
-            )}
-            data-unitale-art-skeleton={
-              tile.state === "current" ? "" : undefined
-            }
-          >
-            <span className="sr-only">{tile.label}</span>
-            {tile.state === "done" && (
-              <StoryboardPicture
-                key={tile.src ?? ""}
-                src={tile.src}
-                placeholder={
-                  <Check aria-hidden="true" className="size-4 text-primary" />
-                }
-              />
-            )}
-            {tile.state === "current" && (
-              // A picture drawn again keeps its accepted one under the shimmer.
-              <StoryboardPicture
-                key={tile.src ?? ""}
-                src={tile.src}
-                placeholder={
-                  <ImageIcon
-                    aria-hidden="true"
-                    className="size-5 text-muted-foreground/70"
-                  />
-                }
-              />
-            )}
-          </li>
+          <StoryboardTile key={index} {...tile} />
         ))}
       </ul>
     </div>
+  );
+}
+
+type StoryboardTileView = StoryboardView["tiles"][number];
+
+/**
+ * A finished picture can be looked at while the next is drawn (#251): hover, focus
+ * or a tap shows it large over a dimmed page. A hover's preview ignores the pointer,
+ * so the tile keeps the hover. One opened by focus or a tap takes it, so the tap that
+ * closes it presses nothing hidden under it. Escape, leaving or a tap hides it.
+ */
+function StoryboardTile({ state, src, zoomSrc, label }: StoryboardTileView) {
+  const zoomable = state === "done" && Boolean(src);
+  const [zoom, setZoom] = useState<"hover" | "held" | null>(null);
+  // Clicking a hovered tile also focuses it: the hover keeps its mode.
+  const hold = () => setZoom((current) => current ?? "held");
+  const hide = () => setZoom(null);
+  // Leaving the window blurs the tile but keeps it the page's focus, and coming back
+  // focuses it again: that focus is not a request to see the picture.
+  const returning = useRef(false);
+  // A tile drawn again has no finished picture to show.
+  if (zoom && !zoomable) setZoom(null);
+  useEffect(() => {
+    if (!zoom) return;
+    // A hovered tile has no focus, so Escape is heard on the page.
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setZoom(null);
+    };
+    document.addEventListener("keydown", close, true);
+    return () => document.removeEventListener("keydown", close, true);
+  }, [zoom]);
+  const picture = (
+    <>
+      <span className="sr-only">{label}</span>
+      <span
+        className="absolute inset-0 grid place-items-center overflow-hidden rounded-[inherit]"
+        data-unitale-art-skeleton={state === "current" ? "" : undefined}
+      >
+        {state === "done" && (
+          <StoryboardPicture
+            key={src ?? ""}
+            src={src}
+            placeholder={
+              <Check aria-hidden="true" className="size-4 text-primary" />
+            }
+          />
+        )}
+        {state === "current" && (
+          // A picture drawn again keeps its accepted one under the shimmer.
+          <StoryboardPicture
+            key={src ?? ""}
+            src={src}
+            placeholder={
+              <ImageIcon
+                aria-hidden="true"
+                className="size-5 text-muted-foreground/70"
+              />
+            }
+          />
+        )}
+      </span>
+    </>
+  );
+  return (
+    <li
+      aria-current={state === "current" ? "step" : undefined}
+      data-unitale-tile={state}
+      className={cn(
+        "relative aspect-2/3 w-10 shrink-0 rounded-(--x-unitale-radius-media) border sm:w-12",
+        state === "done" && "border-border bg-muted",
+        state === "current" && "border-primary bg-muted",
+        state === "pending" && "border-dashed border-border",
+      )}
+    >
+      {zoomable ? (
+        <button
+          type="button"
+          onPointerEnter={(event) => {
+            if (event.pointerType === "mouse")
+              setZoom((current) => current ?? "hover");
+          }}
+          onPointerLeave={() =>
+            setZoom((current) => (current === "hover" ? null : current))
+          }
+          onFocus={() => {
+            if (!returning.current) hold();
+            returning.current = false;
+          }}
+          onClick={hold}
+          onBlur={(event) => {
+            returning.current = document.activeElement === event.currentTarget;
+            hide();
+          }}
+          className="absolute inset-0 cursor-zoom-in rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          {picture}
+        </button>
+      ) : (
+        picture
+      )}
+      {zoomable &&
+        zoom &&
+        src &&
+        createPortal(
+          // Decorative: the tile's own text already names the picture. It is beside the
+          // button, so its pointer and clicks never count as the button's.
+          <div
+            aria-hidden="true"
+            data-unitale-tile-zoom=""
+            // Keeps the tile's focus, so its blur does not remove the preview mid-tap.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.stopPropagation();
+              hide();
+            }}
+            className={cn(
+              zoom === "hover" && "pointer-events-none",
+              "fixed inset-0 z-50 grid place-items-center bg-black/60 p-2 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150",
+            )}
+          >
+            {/* The thumbnail shows at once while the larger copy loads over it. */}
+            <Image
+              src={zoomSrc ?? src}
+              alt=""
+              width={1080}
+              height={1620}
+              unoptimized
+              decoding="async"
+              style={{ backgroundImage: `url("${src}")` }}
+              className="aspect-2/3 w-[min(calc(100vw-1rem),52dvh)] rounded-(--x-unitale-radius-media) bg-muted bg-contain bg-center bg-no-repeat object-contain shadow-2xl motion-safe:animate-in motion-safe:zoom-in-95 motion-safe:duration-150"
+            />
+          </div>,
+          document.body,
+        )}
+    </li>
   );
 }
 

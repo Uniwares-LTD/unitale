@@ -99,10 +99,21 @@ export const bookletTurnSchema = z
       ctx.addIssue({ code: "custom", message });
     // One reply answers one style choice or approval, or up to four independent questions.
     const asks = turnQuestions(turn);
-    const choices = turn.parts.filter((p) => p.type === "styles" || p.type === "approval").length;
-    if (choices ? choices !== 1 || asks.length : !asks.length || asks.length > maxTurnQuestions)
-      issue("A turn needs exactly one style choice or approval, or 1 to 4 questions.");
-    else if (asks.length > 1 && !(asks.every((q) => q.id) && unique(asks.map((q) => q.id!))))
+    const choices = turn.parts.filter(
+      (p) => p.type === "styles" || p.type === "approval",
+    ).length;
+    if (
+      choices
+        ? choices !== 1 || asks.length
+        : !asks.length || asks.length > maxTurnQuestions
+    )
+      issue(
+        "A turn needs exactly one style choice or approval, or 1 to 4 questions.",
+      );
+    else if (
+      asks.length > 1 &&
+      !(asks.every((q) => q.id) && unique(asks.map((q) => q.id!)))
+    )
       issue("Each question in a turn with several needs its own id.");
     if (turn.parts.filter((p) => p.type === "milestone").length > 1)
       issue("A turn has at most one milestone.");
@@ -221,8 +232,15 @@ export function checkReply(
   const asks = turnQuestions(turn);
   if (asks.length > 1) {
     // Every question answered once, in turn order.
-    if (reply.kind !== "answers") return { ok: false, reason: reply.kind === "answer" ? "answer-each" : "answer-question" };
-    if (reply.items.length !== asks.length || reply.items.some((item, i) => item.partId !== asks[i].id))
+    if (reply.kind !== "answers")
+      return {
+        ok: false,
+        reason: reply.kind === "answer" ? "answer-each" : "answer-question",
+      };
+    if (
+      reply.items.length !== asks.length ||
+      reply.items.some((item, i) => item.partId !== asks[i].id)
+    )
       return { ok: false, reason: "answer-each" };
     for (const [i, item] of reply.items.entries()) {
       const problem = answerProblem(asks[i], item.reply);
@@ -230,7 +248,8 @@ export function checkReply(
     }
     // Several long answers can pass the raw response's cap, which the Run would
     // refuse after the reply is held (#64); refuse them here instead.
-    if (encodeReply(reply).length > replyTextLimit) return { ok: false, reason: "too-long" };
+    if (encodeReply(reply).length > replyTextLimit)
+      return { ok: false, reason: "too-long" };
     return { ok: true, reply };
   }
   const part = turn.parts.find(

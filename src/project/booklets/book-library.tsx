@@ -246,20 +246,22 @@ export async function BookLibrary({
           <h2 className="font-heading text-section-title">
             {search ? t("m1ec415261fe5") : t("mf8806e8297c6")}
           </h2>
-          <p className="mt-3 text-body text-muted-foreground">
-            {search ? t("m8d9a6f305128") : t("m93d6c7a1115c")}
-          </p>
           {search && (
-            <Button
-              asChild
-              variant="outline"
-              className="mt-6 min-h-11 rounded-full"
-            >
-              <Link href="/books">
-                <X aria-hidden="true" />
-                {t("m3b7ea51793e9")}
-              </Link>
-            </Button>
+            <>
+              <p className="mt-3 text-body text-muted-foreground">
+                {t("m8d9a6f305128")}
+              </p>
+              <Button
+                asChild
+                variant="outline"
+                className="mt-6 min-h-11 rounded-full"
+              >
+                <Link href="/books">
+                  <X aria-hidden="true" />
+                  {t("m3b7ea51793e9")}
+                </Link>
+              </Button>
+            </>
           )}
         </div>
       )}
