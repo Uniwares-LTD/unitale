@@ -115,8 +115,8 @@ decision after the answer that was not refused, and `change` (`{category, subjec
 creator typed a change at that question and the app started it, and `turnHash`, the
 fingerprint of the asked turn's filled parts, and `shownHash`, the fingerprint of the sorted
 revision IDs those parts show. A new question overwrites it.
-`checkpoint.answered` keeps the last 6 plain answers plus up to 6 pinned change-starting
-answers (`{requestId, prompt, choices, labels?, text, id?, turnHash?, shownHash?, change?}`:
+`checkpoint.answered` keeps the last 6 plain answers, up to 6 pinned change-starting
+answers and every answer given after the oldest of those, 18 and 14 KiB in all with the oldest dropped first (never the newest 6) (`{requestId, prompt, choices, labels?, text, id?, turnHash?, shownHash?, change?}`:
 the chosen options' words, the question's own ID, `change: true` for answers that started a
 creator change with text cut to 500 characters instead of 200, and the turn and shown-work
 hashes for a plain answer only), recorded where each answer is recorded; both live in the

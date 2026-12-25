@@ -169,7 +169,7 @@ workflow:
                 Every id you author (new subject keys, beat, unit, text, panel and page ids) is a string of 1-128 letters, digits, "_", ".", ":" or "-" that starts with a letter or digit: never a number, a name with spaces or non-Latin text. Copy supplied IDs unchanged.
                 Omit an optional field instead of writing null. Content may carry extra descriptive keys beside the required ones unless a rule says otherwise.
                 Content by operation:
-                write: one proposal, kind "manuscript", subjectId the book subject. content {units}: a non-empty ordered array of units, each {id, action, subjects, texts} with a unique string id. texts is always present ([] when the unit shows no text); each text is {id, kind, text, speaker} with an id unique in the whole manuscript, kind exactly one of "narration", "dialogue", "sound-effect", "in-scene", "title", "credit", and text the exact non-empty string to render. speaker is the speaking character's subject ID; omit it when there is none, never write a display name or null. When item.input.existingSubjects is supplied, use only its exact IDs for speaker and unit.subjects (plus the book targetId if a unit references the book); an unknown speaker or subject fails the item instead of being dropped. Otherwise, when a roster is supplied, an unknown speaker or unit subject is dropped by the workflow. Put title and credit texts first, in the first unit (title before credit), before any other text.
+                write: one proposal, kind "manuscript", subjectId the book subject. content {units}: a non-empty ordered array of units, each {id, action, subjects, texts} with a unique string id. texts is always present ([] when the unit shows no text); each text is {id, kind, text, speaker} with an id unique in the whole manuscript, kind exactly one of "narration", "dialogue", "sound-effect", "in-scene", "title", "credit", and text the exact non-empty string to render. speaker is the speaking character's subject ID; omit it when there is none, never write a display name or null. When item.input.existingSubjects is supplied, use only its exact IDs for speaker and unit.subjects (plus the book targetId if a unit references the book); the workflow drops an unknown speaker or subject. When a roster is supplied instead, it does the same. Put title and credit texts first, in the first unit (title before credit), before any other text.
                 reconcile_characters and reconcile_locations: one proposal per supplied subject, kind "description", subjectId that subject's ID. content {name, subjectKind, description, establishedFacts, continuityConstraints}: name and description are strings; subjectKind is "character" for reconcile_characters and "location" for reconcile_locations; establishedFacts and continuityConstraints are arrays (empty when there are none) whose entries are strings or objects {statement, source} with statement a string.
             - id: input
               role: user
@@ -347,12 +347,14 @@ workflow:
                     for unit in units:
                         if not isinstance(unit, dict):
                             continue
-                        bad_subjects = [x for x in (unit.get("subjects") if isinstance(unit.get("subjects"), list) else []) if x not in allowed_unit_subjects]
-                        need(not bad_subjects, "unknown unit subjects not in existingSubjects: " + ", ".join(str(x) for x in bad_subjects)[:150])
+                        # Dropped with a note, as for a roster: one wrong name must not fail a whole story (#251).
+                        if isinstance(unit.get("subjects"), list):
+                            unit["subjects"] = only_known(unit["subjects"], allowed_unit_subjects, "unit subjects")
                         for t in unit.get("texts") if isinstance(unit.get("texts"), list) else []:
                             drop_null(t, "speaker")
-                            if isinstance(t, dict) and "speaker" in t:
-                                need(t["speaker"] in known_subjects, "unknown speaker not in existingSubjects: " + str(t["speaker"])[:60])
+                            if isinstance(t, dict) and "speaker" in t and t["speaker"] not in known_subjects:
+                                note("unknown speaker dropped: " + str(t["speaker"])[:60])
+                                del t["speaker"]
                     return
                 known = roster(r)
                 if known and isinstance(units, list):
