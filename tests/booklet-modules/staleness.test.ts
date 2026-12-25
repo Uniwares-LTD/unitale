@@ -261,3 +261,20 @@ test("multi-target cast revision drops sibling targets from saved sources so non
     observedSources,
   );
 });
+
+test("reviseAll orders roster and descriptions before the manuscript when both are ready (#251)", () => {
+  const older = new Map([
+    ["book-manuscript", ["book-outline"]],
+    ["friend-1-description", ["book-outline"]],
+    ["book-roster", ["book-outline"]],
+  ]);
+  const kinds = new Map([
+    ["book-manuscript", "manuscript"],
+    ["friend-1-description", "description"],
+    ["book-roster", "roster"],
+  ]);
+  assert.match(
+    reviseAll(older, kinds),
+    /^Revise (friend-1-description|book-roster) first/,
+  );
+});

@@ -6,8 +6,11 @@ import {
   contextLimits,
   excerptOf,
   managerContext,
+  pinnedChangeLimit,
+  pinnedChangeTextMax,
   recordAnswers,
 } from "../../src/lib/server/booklets/exchange-v2";
+import { fitCheckpoint } from "../../src/lib/server/booklets/guard-v2";
 import { managerView } from "../../src/lib/server/booklets/manager-view-v2";
 
 // #64 P1b. The long fixture is the largest context staging's Manager read (journey
@@ -725,4 +728,43 @@ test("a fully accepted and reviewed book tells the Manager to call complete (#25
       managerView({ ...context, currentManifestRevisionId: "rev-manifest" }),
     false,
   );
+});
+
+test("pinned change answers stay bounded with long Persian replies and fit in the checkpoint", () => {
+  const longPersian =
+    "تغییر داستان به جنگل سبز و آرام با دو دوست صمیمی. ".repeat(60);
+  let answered: any[] = [];
+  for (let i = 0; i < 25; i++) {
+    answered = recordAnswers(
+      answered,
+      {
+        requestId: `chg-${i}`,
+        part: { type: "question", prompt: `Change ${i}?` },
+        change: { category: "story", subjects: [] },
+      },
+      { version: 1, kind: "answer", choices: [], text: longPersian },
+    );
+  }
+  assert.equal(answered.length, pinnedChangeLimit);
+  assert.equal(answered[0].requestId, "chg-19");
+  assert.equal(answered.at(-1).requestId, "chg-24");
+  for (const row of answered) {
+    assert.equal(row.change, true);
+    assert.ok(Array.from(row.text).length <= pinnedChangeTextMax);
+  }
+  // Also keeps up to 6 plain answers alongside the 6 pinned changes without overflowing 64 KiB.
+  for (let i = 0; i < 10; i++) {
+    answered = recordAnswers(
+      answered,
+      {
+        requestId: `plain-${i}`,
+        part: { type: "question", prompt: `Question ${i}?` },
+      },
+      { version: 1, kind: "answer", choices: [], text: longPersian },
+    );
+  }
+  assert.equal(answered.filter((r) => r.change === true).length, 6);
+  assert.equal(answered.filter((r) => r.change !== true).length, 6);
+  const fitted = fitCheckpoint(1, 1, { answered });
+  assert.ok(Buffer.byteLength(JSON.stringify(fitted), "utf8") < 64 * 1024);
 });

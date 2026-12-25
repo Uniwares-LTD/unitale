@@ -81,7 +81,7 @@ export const pageReferenceLimit = 4;
  * joined words ("ونور", and Nour; "للقمر", to the moon). */
 function subjectsNamed(
   spec: unknown,
-  candidates: { subject: Obj }[],
+  candidates: { subject: Obj; description?: Obj }[],
   kind: "character" | "location",
 ) {
   const plain = (value: string) =>
@@ -99,11 +99,10 @@ function subjectsNamed(
   collect(spec);
   const text = plain(texts.join("\n"));
   return candidates
-    .map(({ subject }) => subject)
     .filter(
-      (subject) =>
+      ({ subject, description }) =>
         subject.kind === kind &&
-        [subject.id, subject.label].some((name) => {
+        [subject.id, subject.label, description?.name].some((name) => {
           if (typeof name !== "string" || !plain(name).trim()) return false;
           const words = plain(name)
             .trim()
@@ -116,7 +115,7 @@ function subjectsNamed(
           ).test(text);
         }),
     )
-    .map((subject) => subject.id as string);
+    .map(({ subject }) => subject.id as string);
 }
 const imageModels = [
   "gpt-image-2",
@@ -215,9 +214,10 @@ function creatorAnswers(
 }
 
 /** What the creator chose and typed at earlier questions (the checkpoint's answered list,
- * already cut to 160 and 200 characters): the latest question replaces humanInteraction,
- * so a clarification answered before an approval reached no later specialist (staging
- * 2026-12-21). An entry kept without labels gives only its typed words. Oldest first. */
+ * cut to 160 for prompts/labels, 200 for plain replies, and 500 for pinned change replies):
+ * the latest question replaces humanInteraction, so a clarification answered before an
+ * approval reached no later specialist (staging 2026-12-21). An entry kept without labels
+ * gives only its typed words. Oldest first. */
 function earlierAnswers(
   answered: unknown,
   asked: unknown,
@@ -803,7 +803,30 @@ class Filler {
       )
         cited.push(artifact.id);
     };
-    if (service === "page-composer" && operation === "compose")
+    if (service === "page-composer" && operation === "compose") {
+      const manuscript = bookArtifact("manuscript");
+      const layout = bookArtifact("book-layout");
+      await this.load(
+        [
+          manuscript?.currentRevisionId,
+          layout?.currentRevisionId,
+          ...[...this.subjects.values()]
+            .filter((s) => s.kind === "character" || s.kind === "location")
+            .map(
+              (s) =>
+                (s.artifacts ?? []).find((a: Obj) => a.kind === "description")
+                  ?.currentRevisionId,
+            ),
+        ].filter((id): id is string => typeof id === "string"),
+      );
+      const layoutContent =
+        typeof layout?.currentRevisionId === "string"
+          ? this.read.get(layout.currentRevisionId)?.content
+          : undefined;
+      const msContent =
+        typeof manuscript?.currentRevisionId === "string"
+          ? this.read.get(manuscript.currentRevisionId)?.content
+          : undefined;
       for (const item of args.items as Obj[]) {
         const pageIds = Array.isArray(item.input.pageIds)
           ? item.input.pageIds
@@ -819,12 +842,55 @@ class Filler {
             `Use page subject IDs in compose pageIds (${pages.slice(0, 8).join(", ") || "none indexed"}): ${unknown.map(quote).join(", ") || "none given"}.`,
           );
         item.input.pageIds = pageIds;
-        ensure(bookArtifact("book-layout"));
+        ensure(layout);
+        ensure(bookArtifact("style"));
+        ensure(manuscript);
+        // Attach descriptions of subjects referenced by the requested pages' lettering.
+        const layoutPages = Array.isArray(layoutContent?.pages)
+          ? layoutContent.pages.filter((p: Obj) => pageIds.includes(p?.id))
+          : [];
+        const spans = layoutPages.flatMap((p: Obj) =>
+          (Array.isArray(p?.panels) ? p.panels : []).flatMap((panel: Obj) =>
+            Array.isArray(panel?.lettering) ? panel.lettering : [],
+          ),
+        );
+        const textIds = new Set(
+          spans
+            .map((span: Obj) => span?.textId)
+            .filter((id: unknown): id is string => typeof id === "string"),
+        );
+        const units = Array.isArray(msContent?.units)
+          ? msContent.units.filter(
+              (unit: Obj) =>
+                Array.isArray(unit?.texts) &&
+                unit.texts.some((t: Obj) => textIds.has(t?.id)),
+            )
+          : [];
+        const subjectIds = new Set<string>([
+          ...spans
+            .map((s: Obj) => s?.speaker)
+            .filter((v: unknown): v is string => typeof v === "string"),
+          ...units.flatMap((u: Obj) =>
+            Array.isArray(u?.subjects)
+              ? u.subjects.filter(
+                  (v: unknown): v is string => typeof v === "string",
+                )
+              : [],
+          ),
+        ]);
+        for (const subjectId of subjectIds)
+          ensure(
+            (this.subjects.get(subjectId)?.artifacts ?? []).find(
+              (a: Obj) => a.kind === "description",
+            ),
+          );
       }
+    }
     // Pagination plans the book's indexed page subjects, cover first, each with its role. The
     // indexed subjects replace a supplied list (as for the other stored values); a book with
     // no page subject indexed yet leaves the item as the Manager sent it.
     if (service === "page-composer" && operation === "paginate") {
+      ensure(bookArtifact("manuscript"));
       const pages = [...this.subjects.values()]
         .filter(
           (s) =>
@@ -841,6 +907,91 @@ class Filler {
       if (pages.length)
         for (const item of args.items as Obj[]) item.input.pages = pages;
     }
+    // Missing upstream sources left to the Manager (#251 audit item 8).
+    if (service === "story-planner" && operation === "outline")
+      ensure(bookArtifact("concept"));
+    if (
+      (service === "story-planner" &&
+        ["cast", "locations"].includes(operation)) ||
+      (service === "art-director" && operation === "style")
+    ) {
+      ensure(bookArtifact("concept"));
+      ensure(bookArtifact("outline"));
+    }
+    if (
+      service === "art-director" &&
+      ["sample_spec", "character_spec", "location_spec"].includes(operation)
+    )
+      ensure(bookArtifact("style"));
+    // Bug A (#251): manuscript:write strips description artifacts from sources (citing
+    // descriptions would create a mutual madeFromOlder cycle with reconcile_*). Pass
+    // all characters/locations (with label, and current description unless stale) in
+    // item.input.existingSubjects instead.
+    if (service === "manuscript" && operation === "write") {
+      const castSubjects = [...this.subjects.values()].filter(
+        (s) => s.kind === "character" || s.kind === "location",
+      );
+      const descIds = new Set(
+        castSubjects.flatMap((s) =>
+          (s.artifacts ?? [])
+            .filter((a: Obj) => a.kind === "description")
+            .map((a: Obj) => a.id as string),
+        ),
+      );
+      for (let i = cited.length - 1; i >= 0; i--) {
+        const entry = cited[i];
+        const artId =
+          typeof entry === "string"
+            ? entry
+            : isObj(entry)
+              ? entry.artifactId
+              : null;
+        if (typeof artId === "string" && descIds.has(artId)) cited.splice(i, 1);
+      }
+      await this.load(
+        castSubjects
+          .map(
+            (s) =>
+              (s.artifacts ?? []).find((a: Obj) => a.kind === "description")
+                ?.currentRevisionId,
+          )
+          .filter((id): id is string => typeof id === "string"),
+      );
+      const existing = castSubjects.map((subject) => {
+        const desc = (subject.artifacts ?? []).find(
+          (a: Obj) => a.kind === "description",
+        );
+        const row =
+          typeof desc?.currentRevisionId === "string"
+            ? this.read.get(desc.currentRevisionId)
+            : undefined;
+        const stale =
+          row !== undefined &&
+          madeFromOlder(this.store.production as never, row).length > 0;
+        const base: Obj = {
+          id: subject.id as string,
+          kind: subject.kind as string,
+          label: subject.label ?? null,
+        };
+        if (!stale && isObj(row?.content)) {
+          if (typeof row.content.name === "string")
+            base.name = row.content.name;
+          base.description = row.content;
+        }
+        return base;
+      });
+      if (existing.length)
+        for (const item of args.items as Obj[])
+          item.input = { ...item.input, existingSubjects: existing };
+    }
+    // Reconcile always reads the manuscript (#251 audit item 3). The subject's own
+    // description is added after the correction block below so a correction keeps the
+    // exact revision its confirmed finding was recorded on.
+    if (
+      service === "manuscript" &&
+      ["reconcile_characters", "reconcile_locations"].includes(operation)
+    )
+      ensure(bookArtifact("manuscript"));
     // A cast or locations made again is given the subjects the book already has, so they
     // keep their IDs (staging 2026-12-21, run e9826d88: a cast remade from the concept and
     // outline alone proposed new IDs, indexing them exceeded the capacity, and the Manager
@@ -979,6 +1130,21 @@ class Filler {
           cited.push({ artifactId: r.artifactId, revisionId: r.revisionId });
         }
     }
+    // Add each reconcile target's current description only if neither the Manager nor a
+    // correction's confirmed finding already cited a revision of it.
+    if (
+      service === "manuscript" &&
+      ["reconcile_characters", "reconcile_locations"].includes(operation)
+    )
+      for (const item of args.items as Obj[])
+        for (const id of named(item)) {
+          const subject = this.subjects.get(id);
+          ensure(
+            (subject?.artifacts ?? []).find(
+              (a: Obj) => a.kind === "description",
+            ),
+          );
+        }
     // A revision reads what it revises: the baseline travels as a source (staging
     // 2026-12-21, run bd58ed86: the style revision cited only the story, and the
     // art-director answered needs_input without the style it revises). It comes after a
@@ -1139,6 +1305,13 @@ class Filler {
       current(bookArtifact("style")),
       current(bookArtifact("book-layout")),
       ...candidates.map((c) => current(c.artifact)),
+      ...candidates.map((c) =>
+        current(
+          (c.subject.artifacts ?? []).find(
+            (a: Obj) => a.kind === "description",
+          ),
+        ),
+      ),
     ]);
     const content = (a: Obj | undefined) => {
       const revisionId = current(a);
@@ -1147,7 +1320,14 @@ class Filler {
     return {
       spec: content(spec),
       manuscript: content(manuscript),
-      candidates,
+      candidates: candidates.map((c) => ({
+        ...c,
+        description: content(
+          (c.subject.artifacts ?? []).find(
+            (a: Obj) => a.kind === "description",
+          ),
+        ),
+      })),
     };
   }
 
@@ -1155,9 +1335,12 @@ class Filler {
    * K10: a page is drawn beside the reference pictures of the subjects it shows. They are,
    * in this order and each once: the references the Manager cited, the speakers of the
    * page's lettering, on a cover the characters its specification names, the subjects of
-   * the manuscript units its lettering comes from, and on a cover the places named. A cover
-   * prints only a title and credits, so its text alone does not say who is on it (#251).
-   * The app adds its own only while the total stays at most `pageReferenceLimit`. Each reference is cited as a source, so the picture's
+   * the manuscript units its lettering comes from, on a story page the characters its
+   * specification names (ranked after unit subjects so they cannot displace them under
+   * `pageReferenceLimit`), and the places its specification names. A cover prints only a
+   * title and credits, and a wordless story page has no lettering, so spec-name matching
+   * lets both carry references (#251). The app adds its own only while the total stays at
+   * most `pageReferenceLimit`. Each reference is cited as a source, so the picture's
    * review sees it beside the page, and its original is added to `references`, which makes
    * the drawing an edit of them. A subject without a stored reference adds nothing.
    */
@@ -1168,7 +1351,7 @@ class Filler {
     read: {
       spec?: Obj;
       manuscript?: Obj;
-      candidates: { subject: Obj; artifact: Obj }[];
+      candidates: { subject: Obj; artifact: Obj; description?: Obj }[];
     },
     cover: boolean,
   ) {
@@ -1198,12 +1381,15 @@ class Filler {
       )
       .filter((found) => found?.artifact.kind === "reference")
       .map((found) => found!.subject.id as string);
+    // On story pages, text-unit subjects rank ahead of spec-name matches so a casual
+    // mention cannot displace someone actually in the lettering under the 4-ref cap.
     const subjects = [
       ...named,
       ...strings(spans.map((span) => span.speaker)),
       ...(cover ? subjectsNamed(read.spec, read.candidates, "character") : []),
       ...units.flatMap((unit) => strings(unit.subjects)),
-      ...(cover ? subjectsNamed(read.spec, read.candidates, "location") : []),
+      ...(!cover ? subjectsNamed(read.spec, read.candidates, "character") : []),
+      ...subjectsNamed(read.spec, read.candidates, "location"),
     ].filter((subjectId, i, all) => all.indexOf(subjectId) === i);
     const references: Obj[] = Array.isArray(args.references)
       ? [...args.references]

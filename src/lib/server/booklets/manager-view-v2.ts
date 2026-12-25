@@ -78,7 +78,18 @@ export function managerView(context: Obj): Obj {
     ...(typeof context.reviseNext === "string"
       ? { reviseNext: context.reviseNext }
       : older.size
-        ? { reviseNext: reviseAll(older) }
+        ? {
+            reviseNext: reviseAll(
+              older,
+              new Map(
+                index.flatMap((subject) =>
+                  (subject.artifacts ?? []).map(
+                    (artifact: Obj) => [artifact.id, artifact.kind] as const,
+                  ),
+                ),
+              ),
+            ),
+          }
         : {}),
     // What is saved but not accepted at its current revision: review and accept it before
     // complete (#251: the Manager read a null acceptanceReview as the manifest's and
