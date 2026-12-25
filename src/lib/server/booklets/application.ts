@@ -38,6 +38,7 @@ import {
   bookletHistoryKinds,
   bookletBusyMessage,
   libraryStatus,
+  bookStartLanguage,
 } from "../../../project/booklets/application-contract";
 import {
   checkReply,
@@ -1898,8 +1899,7 @@ export function bookletApplication(
           ? published.languages
           : null;
       if (!languages) throw unavailable();
-      const language =
-        languages.find((l) => l.tag === input.language) ?? languages[0];
+      const language = bookStartLanguage(languages, input.language);
       const first = input.idea.split(/\r?\n/)[0].trim();
       return this.start({
         action: "start",
