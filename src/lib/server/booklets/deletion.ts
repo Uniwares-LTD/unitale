@@ -20,6 +20,7 @@ export async function bookRuns(
   session?: ClientSession,
 ) {
   const projection = {
+    "run.logicalId": 1,
     status: 1,
     terminationEvidence: 1,
     operatorResolved: 1,
@@ -44,6 +45,10 @@ export async function bookRuns(
     .toArray();
   return [...runs, ...helpers];
 }
+
+/** Nothing of this Run can still happen: it succeeded, or it verifiably ended. */
+export const settled = (run: Parameters<typeof canStartNewAttempt>[0]) =>
+  run.status === "succeeded" || canStartNewAttempt(run);
 
 /**
  * Deleting one's own book (#325). Every read of a book already filters on
@@ -98,10 +103,7 @@ export function bookletDeletion(db: Db, actor: CreditActor) {
       versions.map((v) => v._id),
       session,
     );
-    if (
-      runs.some((run) => run.status !== "succeeded" && !canStartNewAttempt(run))
-    )
-      return true;
+    if (!runs.every(settled)) return true;
     const orders = await db
       .collection<{
         _id: string;

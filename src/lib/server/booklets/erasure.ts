@@ -1,7 +1,9 @@
 import "server-only";
 import type { Db, Document } from "mongodb";
 import { parseAssetConfig } from "../../config/assets";
-import { aiJobs, canStartNewAttempt } from "../ai/jobs";
+import { AppError } from "../../auth-policy";
+import { aiJobs } from "../ai/jobs";
+import { releaseOperationEvidence } from "../execution/measurements";
 import { releaseFileReference } from "../private-files";
 import { variantReferences } from "../runs/asset-variants";
 import { scheduleAssetDeletion, type ProductAsset } from "../runs/assets";
@@ -10,7 +12,7 @@ import {
   type PrivateObjectStore,
 } from "../runs/object-store";
 import type { BookletAsset } from "./media";
-import { bookRuns } from "./deletion";
+import { bookRuns, settled } from "./deletion";
 import { writeStepRecord } from "./step-limits";
 
 /**
@@ -79,6 +81,32 @@ async function erasePictures(
 }
 
 /**
+ * Lets the Runs' raw execution evidence expire on its own date (90 days by default). A hold
+ * keeps it past that date, and nothing else ends a booklet Run's hold. Evidence of an
+ * unknown outcome keeps its hold (R14).
+ */
+async function releaseEvidence(
+  db: Db,
+  uid: string,
+  runs: Awaited<ReturnType<typeof bookRuns>>,
+) {
+  const operations: string[] = await db
+    .collection("executionEvidence")
+    .distinct("operationId", {
+      uid,
+      runId: {
+        $in: runs.flatMap((run) => [run._id, run.run?.logicalId ?? run._id]),
+      },
+      "holds.0": { $exists: true },
+    });
+  for (const operation of operations)
+    await releaseOperationEvidence(db, uid, operation).catch((error) => {
+      if (!(error instanceof AppError && error.code === "EVIDENCE_UNRESOLVED"))
+        throw error;
+    });
+}
+
+/**
  * Removes what a Run of the book said, showed and stored, as the admin's history cleanup
  * does (`executeCleanup`). The Run's own row stays, emptied: it carries the charge. Its
  * picture files are queued for the worker's file deletion, which retries. A picture that
@@ -87,6 +115,8 @@ async function erasePictures(
 async function eraseRun(db: Db, uid: string, jobId: string, now: Date) {
   await db.client.withSession((session) =>
     session.withTransaction(async () => {
+      const run = await aiJobs(db).findOne({ _id: jobId, uid }, { session });
+      if (!run || !settled(run)) throw new Error("The Run changed.");
       await aiJobs(db).updateOne(
         { _id: jobId, uid },
         {
@@ -171,12 +201,18 @@ async function eraseBook(
   ).map((row) => row._id);
   const runs = await bookRuns(db, ownerId, versions);
   // R14: work that may still run, or whose outcome is unknown, keeps its evidence.
+  if (!runs.every(settled)) return false;
+  // A result still being saved reads the Run's stored result.
   if (
-    runs.some((run) => run.status !== "succeeded" && !canStartNewAttempt(run))
+    await db.collection("resultApplications").findOne({
+      jobId: { $in: runs.map((run) => run._id) },
+      status: { $in: ["pending", "applying"] },
+    })
   )
     return false;
 
   await erasePictures(db, ownerId, versions, store);
+  await releaseEvidence(db, ownerId, runs);
   for (const run of runs) await eraseRun(db, ownerId, run._id, now);
   const mine = { ownerId, productionId: { $in: versions } };
   const transfers = db.collection<Row>("bookletMcpTransfers");
@@ -222,7 +258,8 @@ async function eraseBook(
  * Erases the books whose recovery time has passed, oldest first, at most `limit` a sweep.
  * A book that fails or must wait stays hidden and is tried again; every step can repeat.
  * Kept, as R14 says: credits, orders, usage, audit and runtime records, and the raw
- * execution evidence, which has its own retention.
+ * execution evidence until its own date. Copies at Dify and the AI providers, and backups,
+ * are out of this app's reach.
  */
 export async function eraseExpiredBooks(
   db: Db,
@@ -246,8 +283,16 @@ export async function eraseExpiredBooks(
   for await (const book of books) {
     try {
       if (await eraseBook(db, book, now, store)) erased++;
-    } catch {
-      console.warn('{"event":"booklet-erase-failed","severity":"warn"}');
+    } catch (error) {
+      // The book's opaque ID, so an operator can find one that keeps failing.
+      console.warn(
+        JSON.stringify({
+          event: "booklet-erase-failed",
+          severity: "warn",
+          bookletId: book._id,
+          code: error instanceof AppError ? error.code : "ERASE_FAILED",
+        }),
+      );
     }
     if (erased >= limit) break;
   }

@@ -483,7 +483,8 @@ no generation calls.
   stored pictures and display copies, every record of its versions, its Runs' inputs,
   results, events, answers and pictures, then the versions and the book. A book with a Run
   that is not settled waits. Credits, orders, usage, the emptied Run rows and the raw
-  execution evidence (its own retention) stay. The server refuses a deleted book's pictures, but a browser that
+  execution evidence (until its own date; its hold is released) stay. Copies at Dify and
+  the AI providers, and backups, are not reached. The server refuses a deleted book's pictures, but a browser that
   already loaded one may show its private cached copy for up to a year. No field changed,
   so the JSON example and both diagrams are unaffected.
 - **Production** embeds the brief, frozen creative configuration, stage locks,

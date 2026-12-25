@@ -52,6 +52,11 @@ import { fsObjectStore } from "../../src/lib/server/runs/object-store";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  cleanupEvidence,
+  retainEvidence,
+} from "../../src/lib/server/execution/measurements";
+import { processOneAssetDeletion } from "../../src/lib/server/runs/cleanup";
 import { signalBooklet } from "../../src/lib/server/booklets/signals";
 import { stopBookletSignalWatch } from "../../src/lib/server/booklets/signal-watch";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1453,6 +1458,12 @@ test("booklet application facade", async (t) => {
             small: await put(word),
             run: await put(word),
             upload: await put(word),
+            copy: await put(word),
+          };
+          // A Run's file rows record what the file holds; its deletion checks that.
+          const facts = async (file: typeof files.run) => {
+            const { digest, bytes } = (await store.head(file))!;
+            return { digest, bytes };
           };
           for (const name of [
             "bookletRevisions",
@@ -1545,12 +1556,36 @@ test("booklet application facade", async (t) => {
             logicalId: word,
             status: "ready",
             object: files.run,
+            ...(await facts(files.run)),
+          });
+          // A second Run picture, already copied for its owner's own pages.
+          const copy = {
+            _id: `copy-${word}` as never,
+            uid: ownerId,
+            jobId: job._id,
+            logicalId: `copy-${word}`,
+            status: "ready",
+            object: files.copy,
+            ...(await facts(files.copy)),
+          };
+          await db.collection("runAssets").insertOne({ ...copy });
+          await db
+            .collection("productAssets")
+            .insertOne({ ...copy, state: "ready", references: [], fence: 0 });
+          await retainEvidence(db, ownerId, {
+            id: `evidence-${word}`,
+            runId: job.run.logicalId,
+            operationId: `operation-${word}`,
+            kind: "trace",
+            payload: { text: word },
+            secrets: [],
           });
           await db.collection("runAssetStages").insertOne({
             _id: `upload-${word}` as never,
             jobId: job._id,
             state: "uploading",
             ...files.upload,
+            ...(await facts(files.upload)),
             createdAt: new Date(),
           });
           return { files, job: job._id };
@@ -1608,6 +1643,15 @@ test("booklet application facade", async (t) => {
           assert.ok(
             await db.collection("bookletAssets").findOne({ productionId: id }),
           );
+          // A result that is still being saved keeps the Run's stored result.
+          const saving = db.collection("resultApplications");
+          await saving.insertOne({ jobId: gone.job, status: "pending" });
+          assert.equal(await erase(due), 0);
+          assert.ok(await production(id));
+          await saving.updateOne(
+            { jobId: gone.job },
+            { $set: { status: "applied" } },
+          );
           assert.equal(await erase(due), 1);
           assert.equal(await erase(due), 0);
 
@@ -1617,7 +1661,14 @@ test("booklet application facade", async (t) => {
             null,
           );
           // Only the Run's file rows are left, for the worker's file deletion.
-          assert.deepEqual(await holding("vanishing-word"), ["runAssetStages"]);
+          // The evidence rows name the word in their IDs; their text is encoded.
+          assert.deepEqual(await holding("vanishing-word"), [
+            "auditEvents",
+            "executionEvidence",
+            "executionOperations",
+            "productAssets",
+            "runAssetStages",
+          ]);
           assert.equal(await store.head(gone.files.original), null);
           assert.equal(await store.head(gone.files.small), null);
           const queued = await db
@@ -1626,7 +1677,45 @@ test("booklet application facade", async (t) => {
             .toArray();
           assert.deepEqual(
             queued.map((row) => row.key).sort(),
-            [gone.files.run.key, gone.files.upload.key].sort(),
+            [gone.files.run, gone.files.upload, gone.files.copy]
+              .map((file) => file.key)
+              .sort(),
+          );
+          // The worker's file deletion accepts every one of them.
+          const { ASSET_STORE, ASSET_FS_ROOT, APP_ENV } = process.env;
+          Object.assign(process.env, {
+            ASSET_STORE: "fs",
+            ASSET_FS_ROOT: root,
+            APP_ENV: "local",
+          });
+          try {
+            // Queued for the sweep's own time, which this test set in the future.
+            await db
+              .collection("runAssetStages")
+              .updateMany(
+                { state: "deleting" },
+                { $set: { nextDeleteAt: new Date(0) } },
+              );
+            while (await processOneAssetDeletion(db));
+          } finally {
+            for (const [name, value] of Object.entries({
+              ASSET_STORE,
+              ASSET_FS_ROOT,
+              APP_ENV,
+            }))
+              if (value === undefined) delete process.env[name];
+              else process.env[name] = value;
+          }
+          for (const file of Object.values(gone.files))
+            assert.equal(await store.head(file), null);
+          // The raw evidence goes on its own date; the other book's is still held.
+          assert.equal(await cleanupEvidence(db, new Date(Date.now())), 0);
+          await cleanupEvidence(db, new Date(Date.now() + 91 * 86400_000));
+          assert.deepEqual(
+            (await db.collection("executionEvidence").find().toArray()).map(
+              (row) => row.operationId,
+            ),
+            ["operation-staying-word"],
           );
           // Money, the order and the emptied Run stay.
           assert.deepEqual(await counts(), before);
