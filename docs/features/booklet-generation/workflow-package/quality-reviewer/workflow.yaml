@@ -365,6 +365,7 @@ workflow:
                 targets = data["targetIds"]
                 if len(targets) == 1:
                     # Collect only structural inner `id` values of the target's own content (never referenced foreign artifact/revision/text IDs).
+                    # A picture has no inner IDs: its panels, pages and texts are named by the specification and manuscript sent beside it.
                     inner = set()
                     def own_inner_ids(obj):
                         if isinstance(obj, dict):
@@ -377,7 +378,7 @@ workflow:
                                                 inner.add(entry["id"])
                                             own_inner_ids(entry)
                     for s in r.get("sources", []):
-                        if isinstance(s, dict) and s.get("artifactId") in targets:
+                        if isinstance(s, dict) and (r.get("operation") == "image" or s.get("artifactId") in targets):
                             own_inner_ids(s.get("content"))
                     for finding in content.get("findings") if isinstance(content.get("findings"), list) else []:
                         if isinstance(finding, dict):
@@ -838,6 +839,7 @@ workflow:
                 targets = data["targetIds"]
                 if len(targets) == 1:
                     # Collect only structural inner `id` values of the target's own content (never referenced foreign artifact/revision/text IDs).
+                    # A picture has no inner IDs: its panels, pages and texts are named by the specification and manuscript sent beside it.
                     inner = set()
                     def own_inner_ids(obj):
                         if isinstance(obj, dict):
@@ -850,7 +852,7 @@ workflow:
                                                 inner.add(entry["id"])
                                             own_inner_ids(entry)
                     for s in r.get("sources", []):
-                        if isinstance(s, dict) and s.get("artifactId") in targets:
+                        if isinstance(s, dict) and (r.get("operation") == "image" or s.get("artifactId") in targets):
                             own_inner_ids(s.get("content"))
                     for finding in content.get("findings") if isinstance(content.get("findings"), list) else []:
                         if isinstance(finding, dict):
@@ -1290,6 +1292,7 @@ workflow:
                 targets = data["targetIds"]
                 if len(targets) == 1:
                     # Collect only structural inner `id` values of the target's own content (never referenced foreign artifact/revision/text IDs).
+                    # A picture has no inner IDs: its panels, pages and texts are named by the specification and manuscript sent beside it.
                     inner = set()
                     def own_inner_ids(obj):
                         if isinstance(obj, dict):
@@ -1302,7 +1305,7 @@ workflow:
                                                 inner.add(entry["id"])
                                             own_inner_ids(entry)
                     for s in r.get("sources", []):
-                        if isinstance(s, dict) and s.get("artifactId") in targets:
+                        if isinstance(s, dict) and (r.get("operation") == "image" or s.get("artifactId") in targets):
                             own_inner_ids(s.get("content"))
                     for finding in content.get("findings") if isinstance(content.get("findings"), list) else []:
                         if isinstance(finding, dict):

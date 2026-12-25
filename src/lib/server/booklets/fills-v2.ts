@@ -819,6 +819,13 @@ class Filler {
     // an answer, delegation included, reaches the work that follows.
     if (["story-planner", "manuscript", "art-director"].includes(service))
       this.creatorFacts(args);
+    // A page is composed from descriptions an answer may have overtaken, and its reviewer is
+    // given the answers: the composer is given them too (#251 audit item 5).
+    if (service === "page-composer" && operation === "compose") {
+      delete args.constraints.creatorAnswers;
+      const { creatorAnswers } = creatorFacts(this.store.production);
+      if (creatorAnswers) args.constraints.creatorAnswers = creatorAnswers;
+    }
     const cited: unknown[] = Array.isArray(args.sources)
       ? [...args.sources]
       : [];
@@ -1012,11 +1019,11 @@ class Filler {
           kind: subject.kind as string,
           label: subject.label ?? null,
         };
-        if (!stale && isObj(row?.content)) {
-          if (typeof row.content.name === "string")
-            base.name = row.content.name;
-          base.description = row.content;
-        }
+        // A rename changes the description, never the label, so the name is sent even when
+        // the description is out of date: the label alone brings the old name back (#251).
+        if (typeof row?.content?.name === "string")
+          base.name = row.content.name;
+        if (!stale && isObj(row?.content)) base.description = row.content;
         return base;
       });
       if (existing.length)
@@ -1040,6 +1047,20 @@ class Filler {
       service === "story-planner" &&
       ["cast", "locations"].includes(operation)
     ) {
+      // After a story change the cast comes before the manuscript (reviseAll), so a manuscript
+      // still made from older work is left out: citing it had the dispatch ask for the
+      // manuscript first, against reviseNext (#251 audit item 4).
+      const manuscript = bookArtifact("manuscript");
+      if (manuscript && citesArtifact(manuscript.id)) {
+        await this.load([manuscript.currentRevisionId]);
+        const row = this.read.get(manuscript.currentRevisionId);
+        if (row && madeFromOlder(this.store.production as never, row).length)
+          for (let i = cited.length - 1; i >= 0; i--) {
+            const entry = cited[i];
+            if ((isObj(entry) ? entry.artifactId : entry) === manuscript.id)
+              cited.splice(i, 1);
+          }
+      }
       const kind = operation === "cast" ? "character" : "location";
       const existing = [...this.subjects.values()]
         .filter((s) => s.kind === kind)

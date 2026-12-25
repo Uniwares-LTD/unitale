@@ -658,6 +658,76 @@ test("a cast made again is given the book's subjects of its kind, so they keep t
   assert.equal(locations.items[0].input.existingSubjects, undefined);
 });
 
+test("a cast revised after a story change leaves out a manuscript still to be revised (#251)", async () => {
+  // reviseNext sends the cast before the manuscript; citing the old manuscript had the
+  // dispatch refuse the cast and ask for the manuscript first.
+  const content = { kind: "manuscript", units: [] };
+  const added = [
+    revision("rev-concept-2", "book-concept", "book", { kind: "concept" }),
+    {
+      ...revision("rev-ms-old", "book-manuscript", "book", content),
+      sources: [{ artifactId: "book-concept", revisionId: "rev-concept-1" }],
+    },
+    {
+      ...revision("rev-ms-new", "book-manuscript", "book", content),
+      sources: [{ artifactId: "book-concept", revisionId: "rev-concept-2" }],
+    },
+  ];
+  rows.push(...added);
+  const send = async (operation: string, manuscript: string, source: unknown) =>
+    (
+      await fillAction(
+        "service",
+        {
+          service: "story-planner",
+          callId: "c",
+          operation,
+          items: [{ targetId: "book" }],
+          sources: ["book-concept", source],
+        },
+        Object.assign(store(), {
+          production: {
+            ...production,
+            subjects: [
+              {
+                id: "book",
+                kind: "book",
+                artifacts: [
+                  {
+                    ...artifact("book-concept", "concept", "rev-concept-2"),
+                    acceptedRevisionId: "rev-concept-2",
+                  },
+                  {
+                    ...artifact("book-manuscript", "manuscript", manuscript),
+                    acceptedRevisionId: manuscript,
+                  },
+                  artifact("book-roster", "roster", "rev-style"),
+                ],
+              },
+            ],
+          },
+        }),
+      )
+    ).sources.map((s: any) => s.artifactId);
+  try {
+    for (const operation of ["cast", "locations"]) {
+      for (const source of [
+        "book-manuscript",
+        { artifactId: "book-manuscript" },
+      ])
+        assert.deepEqual(await send(operation, "rev-ms-old", source), [
+          "book-concept",
+        ]);
+      assert.deepEqual(await send(operation, "rev-ms-new", "book-manuscript"), [
+        "book-concept",
+        "book-manuscript",
+      ]);
+    }
+  } finally {
+    for (const row of added) rows.splice(rows.indexOf(row), 1);
+  }
+});
+
 test("a cast or locations revised through the book targets its existing subjects (#251)", async () => {
   // Staging run 3bf40527: the item named only the book, the planner returned the existing
   // characters' descriptions, and its pack failed four tries with "Revision escaped target".
@@ -2326,7 +2396,7 @@ test("manuscript:write receives existing descriptions as input (never sources) a
   const staleDescRev = {
     ...revision("rev-stale-desc", "char-stale-description", "stale-char", {
       ...description,
-      name: "Stale",
+      name: "Zara",
     }),
     sources: [{ artifactId: "book-outline", revisionId: "rev-outline-old" }],
   };
@@ -2389,10 +2459,11 @@ test("manuscript:write receives existing descriptions as input (never sources) a
       existing.find((s: any) => s.id === "new-char"),
       { id: "new-char", kind: "character", label: "Pip" },
     );
-    // A stale description keeps only its ID, kind, and label (no outdated body).
+    // A stale description sends no outdated body, but still the name: the label keeps the
+    // name from before a rename.
     assert.deepEqual(
       existing.find((s: any) => s.id === "stale-char"),
-      { id: "stale-char", kind: "character", label: "Stale" },
+      { id: "stale-char", kind: "character", label: "Stale", name: "Zara" },
     );
 
     const reconcile = await fillAction(
@@ -2934,6 +3005,22 @@ test("a specialist reads the creator's typed answers to earlier questions too, o
     },
     { question: "How old is she?", answer: "Six" },
   ]);
+  // So is the page composer, whose descriptions an answer may have overtaken (#251).
+  const composed = await fillAction(
+    "service",
+    {
+      service: "page-composer",
+      callId: "compose-after-answers",
+      operation: "compose",
+      items: [{ targetId: "page-1" }],
+      constraints: { creatorAnswers: [{ question: "Old", answer: "Old" }] },
+    },
+    s,
+  );
+  assert.deepEqual(
+    composed.constraints.creatorAnswers,
+    filled.constraints.creatorAnswers,
+  );
   // The reviewer judges against them too (staging 2026-12-21, run d6c185b9: a review
   // without them confirmed "the crew" as an unsupported reading, and the Manager paused).
   const review = await fillAction(

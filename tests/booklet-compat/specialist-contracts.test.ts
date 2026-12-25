@@ -2122,3 +2122,42 @@ test("unified Dify batch (#251): supersededFacts, existingSubjects check, title/
   );
   assert.match(qrContent.limitations.join(" "), /char-nour-description/);
 });
+
+test("a picture finding that names a panel of the page specification stays a finding on the picture (#251)", () => {
+  // The specification is a source beside the picture, so its panel IDs are not the target's own.
+  const r = sent(good.find((c) => c.operation === "image")!);
+  const targetId = r.items[0].input.targetIds[0];
+  r.sources.push({
+    artifactId: "page-3-spec",
+    revisionId: "rev-page-3-spec",
+    contentHash: "a".repeat(64),
+    content: { kind: "page-spec", panels: [{ id: "page-3-panel-2" }] },
+  });
+  const packed = pack(
+    "quality-reviewer",
+    r,
+    item([
+      {
+        kind: "assessment",
+        subjectId: targetId,
+        content: {
+          coverage: { targetIds: [targetId], referencePositions: [] },
+          disposition: "repair",
+          limitations: [],
+          findings: [
+            {
+              ...finding,
+              targetId: "page-3-panel-2",
+              classification: "confirmed",
+              evidenceIds: [],
+            },
+          ],
+        },
+      },
+    ]),
+  );
+  const picture = packed.items[0].proposals[0].content;
+  assert.equal(picture.disposition, "repair");
+  assert.equal(picture.findings[0].targetId, targetId);
+  assert.ok(picture.findings[0].evidenceIds.includes("page-3-panel-2"));
+});
