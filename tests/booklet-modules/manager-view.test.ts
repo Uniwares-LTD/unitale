@@ -6,6 +6,9 @@ import {
   contextLimits,
   excerptOf,
   managerContext,
+  answeredBytesMax,
+  answeredLimit,
+  answeredTotalLimit,
   pinnedChangeLimit,
   pinnedChangeTextMax,
   recordAnswers,
@@ -730,6 +733,71 @@ test("a fully accepted and reviewed book tells the Manager to call complete (#25
   );
 });
 
+test("a pinned change never outlives an answer given after it (#251)", () => {
+  const answer = (
+    list: any[],
+    requestId: string,
+    text: string,
+    change = false,
+  ) =>
+    recordAnswers(
+      list,
+      {
+        requestId,
+        part: { type: "question", prompt: requestId + "?" },
+        ...(change ? { change: { category: "story", subjects: [] } } : {}),
+      },
+      { version: 1, kind: "answer", choices: [], text },
+    );
+  const ids = (list: any[]) => list.map((r) => r.requestId);
+  let answered: any[] = answer([], "early", "For my daughter.");
+  answered = answer(answered, "beach", "Move it to the beach.", true);
+  answered = answer(answered, "forest", "No, a forest after all.");
+  for (let i = 0; i < 8; i++) answered = answer(answered, "plain-" + i, "Yes.");
+  // The older change and the newer answer that replaced it are both there, in order.
+  assert.deepEqual(ids(answered).slice(0, 3), ["beach", "forest", "plain-0"]);
+  // At the total, the change goes before the answer that replaced it.
+  for (let i = 8; i < 17; i++)
+    answered = answer(answered, "plain-" + i, "Yes.");
+  assert.equal(answered.length, answeredTotalLimit);
+  assert.equal(ids(answered)[0], "forest");
+  // With no change left, only the last plain answers stay.
+  answered = answer(answered, "last", "Yes.");
+  assert.equal(answered.length, 6);
+});
+
+test("kept answers stay within their size, and the newest six always stay (#251)", () => {
+  const prompt = "کدام پایان را برای داستان دوست دارید؟ ".repeat(8);
+  const text = "تغییر داستان به جنگل سبز و آرام با دو دوست صمیمی. ".repeat(60);
+  const size = (rows: any[]) => Buffer.byteLength(JSON.stringify(rows), "utf8");
+  let answered: any[] = [];
+  for (let i = 0; i < 24; i++) {
+    answered = recordAnswers(
+      answered,
+      {
+        requestId: `q-${i}`,
+        part: { type: "question", prompt },
+        ...(i < 6 ? { change: { category: "story", subjects: [] } } : {}),
+      },
+      { version: 1, kind: "answer", choices: [], text },
+    );
+    assert.ok(size(answered) <= answeredBytesMax);
+    assert.equal(answered.at(-1).requestId, `q-${i}`);
+    assert.ok(answered.length >= Math.min(i + 1, answeredLimit));
+    // Within the count limit of 18, it is the size that drops the oldest.
+    if (i === answeredTotalLimit - 1)
+      assert.ok(answered.length < answeredTotalLimit);
+    // Only the oldest go: what stays is an unbroken run up to the newest.
+    assert.deepEqual(
+      answered.map((r) => r.requestId),
+      Array.from(
+        { length: answered.length },
+        (_, n) => `q-${i - answered.length + 1 + n}`,
+      ),
+    );
+  }
+});
+
 test("pinned change answers stay bounded with long Persian replies and fit in the checkpoint", () => {
   const longPersian =
     "تغییر داستان به جنگل سبز و آرام با دو دوست صمیمی. ".repeat(60);
@@ -752,8 +820,8 @@ test("pinned change answers stay bounded with long Persian replies and fit in th
     assert.equal(row.change, true);
     assert.ok(Array.from(row.text).length <= pinnedChangeTextMax);
   }
-  // Also keeps up to 6 plain answers alongside the 6 pinned changes without overflowing 64 KiB.
-  for (let i = 0; i < 10; i++) {
+  // Plain answers given after the changes stay beside them, without overflowing 64 KiB.
+  for (let i = 0; i < 12; i++) {
     answered = recordAnswers(
       answered,
       {
@@ -764,7 +832,8 @@ test("pinned change answers stay bounded with long Persian replies and fit in th
     );
   }
   assert.equal(answered.filter((r) => r.change === true).length, 6);
-  assert.equal(answered.filter((r) => r.change !== true).length, 6);
+  assert.equal(answered.filter((r) => r.change !== true).length, 12);
+  assert.equal(answered.length, answeredTotalLimit);
   const fitted = fitCheckpoint(1, 1, { answered });
   assert.ok(Buffer.byteLength(JSON.stringify(fitted), "utf8") < 64 * 1024);
 });

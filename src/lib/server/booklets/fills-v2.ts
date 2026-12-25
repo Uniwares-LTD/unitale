@@ -1169,7 +1169,7 @@ class Filler {
    * name (#251, staging run 3bf40527: "Revision escaped target" four times). A subject the
    * registration or dispatch would refuse stays out, so it cannot refuse the whole revision:
    * one with no description indexed, one a correction has no finding on, or one the story
-   * lock holds (guardCreativeTargets: accepted, and not made from older work).
+   * lock holds (guardCreativeTargets: accepted at its current revision, #309).
    */
   private async reviseRoster(
     allItems: Obj[],
@@ -1214,8 +1214,7 @@ class Filler {
         const row = this.read.get(description.currentRevisionId);
         return (
           row &&
-          (description.currentRevisionId !== description.acceptedRevisionId ||
-            madeFromOlder(this.store.production as never, row).length > 0)
+          description.currentRevisionId !== description.acceptedRevisionId
         );
       });
     if (!existing.length) return;
