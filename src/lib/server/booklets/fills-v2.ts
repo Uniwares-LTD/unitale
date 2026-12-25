@@ -459,6 +459,44 @@ export function creatorFacts(production: Obj): Obj {
   };
 }
 
+/**
+ * The accepted manuscript revision when the story stage is locked and that accepted
+ * revision is still current (#251, Book C). Null when unlocked or not accepted.
+ */
+export function lockedManuscript(
+  production: Obj,
+): { artifactId: string; revisionId: string } | null {
+  if (!production.stageLocks?.story) return null;
+  const manuscript = (
+    Array.isArray(production.subjects) ? production.subjects : []
+  )
+    .flatMap((s: Obj) => (Array.isArray(s?.artifacts) ? s.artifacts : []))
+    .find((a: Obj) => a?.kind === "manuscript");
+  if (
+    typeof manuscript?.id === "string" &&
+    typeof manuscript.acceptedRevisionId === "string" &&
+    manuscript.acceptedRevisionId === manuscript.currentRevisionId
+  )
+    return {
+      artifactId: manuscript.id,
+      revisionId: manuscript.acceptedRevisionId,
+    };
+  return null;
+}
+
+/**
+ * Facts the reviewer judges against: `creatorFacts` plus `lockedText` when the story
+ * stage is locked over an accepted current manuscript (#251, Book C). Creative
+ * specialists keep `creatorFacts` alone.
+ */
+export function reviewFacts(production: Obj): Obj {
+  const locked = lockedManuscript(production);
+  return {
+    ...creatorFacts(production),
+    ...(locked ? { lockedText: locked } : {}),
+  };
+}
+
 class Filler {
   private readonly subjects: Map<string, Obj>;
   private readonly artifacts: Map<string, { artifact: Obj; subject: Obj }>;
@@ -622,7 +660,8 @@ class Filler {
       args.invocationId = "inv-" + args.callId.slice(0, 124);
     if (review) {
       await this.review(args, registration);
-      this.creatorFacts(args);
+      delete args.constraints.lockedText;
+      Object.assign(args.constraints, reviewFacts(this.store.production));
     } else await this.creative(args, registration);
     if (reviseNeedsChange && args.intent === "revise") {
       const refused = freeRevisionRefusal(this.store.production, registration);
@@ -1579,6 +1618,52 @@ class Filler {
       ? []
       : all.filter((id) => this.artifacts.has(id) && !citedIds.includes(id));
     args.sources = await this.cite([...missing, ...cited], "sources");
+    // #251, Book C: when the story lock holds an accepted current manuscript and a
+    // reviewed target cites it, include that exact revision in sources (even if the
+    // Manager also cited the target itself, named it by subject ID, or passed an older
+    // manuscript revision) so the reviewer's lockedText rule sees the words it compares.
+    const locked = request ? null : lockedManuscript(this.store.production);
+    if (locked) {
+      const resolved = args.sources as {
+        artifactId: string;
+        revisionId: string;
+        contentHash: string;
+      }[];
+      const hasLockedRev = resolved.some(
+        (s) =>
+          s.artifactId === locked.artifactId &&
+          s.revisionId === locked.revisionId,
+      );
+      if (!hasLockedRev) {
+        const targetRevIds = resolved
+          .filter(
+            (s) =>
+              all.includes(s.artifactId) ||
+              all.includes(this.artifacts.get(s.artifactId)?.subject.id),
+          )
+          .map((s) => s.revisionId);
+        await this.load(targetRevIds);
+        const citesLocked = targetRevIds.some((revId) =>
+          (this.read.get(revId)?.sources ?? []).some(
+            (source) =>
+              source.artifactId === locked.artifactId &&
+              source.revisionId === locked.revisionId,
+          ),
+        );
+        if (citesLocked) {
+          const [lockedTuple] = (await this.cite([locked], "sources")) as {
+            artifactId: string;
+            revisionId: string;
+            contentHash: string;
+          }[];
+          // Avoid duplicate artifactId when the Manager cited an older manuscript revision.
+          args.sources = [
+            ...resolved.filter((s) => s.artifactId !== locked.artifactId),
+            lockedTuple,
+          ];
+        }
+      }
+    }
     const sources = args.sources as {
       artifactId: string;
       revisionId: string;

@@ -1764,6 +1764,11 @@ test("the Quality Reviewer's prompt holds the blocking image problems (D15), the
       prompt("quality-reviewer"),
       id,
     );
+  assert.match(
+    text,
+    /constraints\.lockedText, when present, names an accepted manuscript revision/,
+  );
+  assert.match(text, /never covers lettering that differs from that revision/);
 });
 
 test("the two checks pack their own items, and the join returns one result in the request's order", () => {
