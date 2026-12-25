@@ -964,7 +964,7 @@ class Filler {
       ensure(bookArtifact("style"));
     // Bug A (#251): manuscript:write strips description artifacts from sources (citing
     // descriptions would create a mutual madeFromOlder cycle with reconcile_*). Pass
-    // all characters/locations (with label, and current description unless stale) in
+    // all characters/locations (with label, name, and current description unless stale) in
     // item.input.existingSubjects instead.
     if (service === "manuscript" && operation === "write") {
       const castSubjects = [...this.subjects.values()].filter(
@@ -1012,10 +1012,12 @@ class Filler {
           kind: subject.kind as string,
           label: subject.label ?? null,
         };
-        if (!stale && isObj(row?.content)) {
+        if (isObj(row?.content)) {
+          // A rename changes the description, never the label: the name is sent even when
+          // the description is stale, or the writer would go back to the first name (#251).
           if (typeof row.content.name === "string")
             base.name = row.content.name;
-          base.description = row.content;
+          if (!stale) base.description = row.content;
         }
         return base;
       });
