@@ -15,6 +15,17 @@ import {
 import { api, ApiError } from "@/lib/client/api";
 import { Notice } from "@/components/page-patterns";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { useGuardedNavigation, useLeaveGuard } from "@/components/leave-guard";
 import { ChoiceGroup } from "@/project/components/conversation/choice-group";
 import {
@@ -37,6 +48,7 @@ import {
 import {
   bookletChangesSchema,
   bookletConversationSchema,
+  bookletFinishResultSchema,
   bookletReplyResultSchema,
   bookletRunReferenceSchema,
   autoContinuing,
@@ -63,6 +75,7 @@ import {
 import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
 import { BookChangeDock } from "./change-dock";
+import { CheckpointNote, LockedHint } from "./change-notes";
 import { QuestionChangeQuote, useQuestionChange } from "./question-change";
 import { useRoundTiming } from "./round-timing";
 import {
@@ -117,6 +130,9 @@ export function BookConversation({
   const [data, setData] = useState(initial);
   const [sending, setSending] = useState(false);
   const [continuing, setContinuing] = useState(false);
+  // Finishing as is at the book-limit pause (owner decision 2026-12-22).
+  const [finishOpen, setFinishOpen] = useState(false);
+  const [finishing, setFinishing] = useState(false);
   // From a Continue press until the new Run's step line or a new question:
   // the page says at once that the book starts again (#64, question d). Holds
   // the number of turns at the press.
@@ -757,6 +773,28 @@ export function BookConversation({
       setContinuing(false);
     }
   }
+  async function finishBook() {
+    setFinishing(true);
+    posting.current = true;
+    try {
+      await api(
+        `/api/booklets/${encodeURIComponent(data.productionId)}`,
+        bookletFinishResultSchema,
+        {
+          method: "POST",
+          timeoutMs: 60000,
+          body: { action: "finish", key: crypto.randomUUID() },
+        },
+      );
+    } catch {
+      setDetailsFocus(null);
+      setDetailsOpen(true);
+    } finally {
+      posting.current = false;
+      await refresh();
+      setFinishing(false);
+    }
+  }
   async function checkPending() {
     const next = await refresh();
     setRetryAvailable(
@@ -1053,6 +1091,47 @@ export function BookConversation({
                     {t("m31fbef162594")}
                   </Button>
                 )}
+              {!expired &&
+                data.state === "in-progress" &&
+                data.pause === "book-limit" &&
+                data.canFinish && (
+                  // Finishing as is: the book ends with the pages it has (2026-12-22).
+                  <AlertDialog open={finishOpen} onOpenChange={setFinishOpen}>
+                    <AlertDialogTrigger asChild>
+                      <Button
+                        type="button"
+                        className="me-2 mt-2 min-h-11"
+                        disabled={finishing}
+                        aria-busy={finishing}
+                      >
+                        {t("mb4d88599c785")}
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>
+                          {t("mb4d88599c785")}
+                        </AlertDialogTitle>
+                        <AlertDialogDescription>
+                          {t("mbbbc4b92fbb2")}
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>
+                          {t("m19766ed6ccb2")}
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                          onClick={() => {
+                            setFinishOpen(false);
+                            void finishBook();
+                          }}
+                        >
+                          {t("m237bb4aba29e")}
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                )}
               <Button
                 asChild
                 variant="outline"
@@ -1161,6 +1240,7 @@ export function BookConversation({
             onSend={sendReply}
             changing={changing}
             change={open ? data.change : null}
+            locked={data.locked}
             late={expired && !working ? last : null}
             onSendLate={sendLate}
             refocusRef={refocusReply}
@@ -1218,7 +1298,7 @@ function keyFor(requestId: string) {
   return key;
 }
 
-function ReplyDock({
+export function ReplyDock({
   productionId,
   simulatedParts,
   language,
@@ -1233,6 +1313,7 @@ function ReplyDock({
   onSend,
   changing,
   change,
+  locked,
   late,
   onSendLate,
   refocusRef,
@@ -1253,6 +1334,8 @@ function ReplyDock({
   changing: ReturnType<typeof useQuestionChange>;
   // G21: what the open turn's proposed change revises, priced before it starts.
   change: BookletConversation["change"];
+  // The stages this book can no longer change (R06).
+  locked: BookletConversation["locked"];
   // The expired last question: Send continues the book with the typed text.
   late: Turn | null;
   onSendLate: (turn: Turn, text: string) => Promise<null | SendProblem>;
@@ -1594,6 +1677,7 @@ function ReplyDock({
             }}
           />
         )}
+      <CheckpointNote part={interaction} locked={locked} />
       {approval && (
         <p
           id="book-change-target"
@@ -1644,6 +1728,12 @@ function ReplyDock({
             setFocused(false);
         }}
       >
+        {/* Heard as it appears: the creator is already typing. */}
+        <div role="status">
+          {(turn || late) && draftText.trim() && (
+            <LockedHint id="book-locked" locked={locked} />
+          )}
+        </div>
         <Composer
           id="book-reply"
           size="dock"

@@ -98,6 +98,9 @@ export const bookletProductionCommandSchema = z.discriminatedUnion("action", [
     acceptedCredits: positive,
     change: z.string().trim().min(1).max(2000),
   }),
+  // Finishing as is (owner decision 2026-12-22): at the book-limit pause, the owner ends
+  // the book with its accepted pages; nothing runs and nothing is charged.
+  z.strictObject({ action: z.literal("finish"), key }),
   // The owner's typed reply to one conversation turn (checked against it).
   z.strictObject({
     action: z.literal("reply"),
@@ -157,11 +160,35 @@ export const bookletRunReferenceSchema = z.object({
   productionId: z.string(),
   runId: z.string(),
 });
+/** The stages that lock while a book is made (R06), in the order they lock. */
+export const bookletLockStages = ["story", "style", "references"] as const;
+const lockStage = z.enum(bookletLockStages);
+const itemCount = z.number().int().nonnegative();
+const changedWork = z.object({
+  story: z.boolean(),
+  style: z.boolean(),
+  references: itemCount,
+  pages: itemCount,
+});
+// What confirming a change does to the book (#309, point 4), from the app's saved work.
+// `redo` and `keep` count characters and places, and pages; `redraw` counts pictures.
+export const bookletChangeEffectSchema = z.object({
+  redo: changedWork,
+  redraw: z.object({
+    samples: itemCount,
+    references: itemCount,
+    pages: itemCount,
+  }),
+  keep: changedWork,
+  locksNext: lockStage.nullable(),
+});
 export const bookletRevisionQuoteSchema = z.object({
   quoteHash: z.string(),
   credits: z.number(),
   units: z.number(),
   availableCredits: z.number(),
+  // Null on a finished book, whose page edit says what stays itself.
+  effect: bookletChangeEffectSchema.nullable().default(null),
 });
 export const bookletRetryResultSchema = z.object({
   authorized: z.literal(true),
@@ -309,6 +336,8 @@ export type BookletPackageSummary = z.infer<typeof bookletPackageSummarySchema>;
 export type BookletPackagePage = z.infer<typeof bookletPackagePageSchema>;
 export type BookletRunReference = z.infer<typeof bookletRunReferenceSchema>;
 export type BookletRevisionQuote = z.infer<typeof bookletRevisionQuoteSchema>;
+export type BookletChangeEffect = z.infer<typeof bookletChangeEffectSchema>;
+export type BookletLockStage = (typeof bookletLockStages)[number];
 export type BookletRetryResult = z.infer<typeof bookletRetryResultSchema>;
 // BOOKLET_START_PENDING when the account already has its maximum of books in
 // progress; books waiting for the owner's review count. Retrying soon cannot
@@ -384,6 +413,9 @@ export const bookletConversationSchema = z.object({
   // The Run only ran out of steps and the server has not yet continued or refused it: the
   // page shows the book carrying on, not a pause (#64, K8).
   autoContinue: z.boolean().default(false),
+  // At the book-limit pause: the book can be finished as it is, with its accepted pages
+  // (owner decision 2026-12-22). False everywhere else.
+  canFinish: z.boolean().default(false),
   // The finished artifacts the creator would recognise, one chat line each.
   finished: z
     .array(
@@ -457,6 +489,8 @@ export const bookletConversationSchema = z.object({
     })
     .nullable()
     .default(null),
+  // The stages this book can no longer change (R06), so the reply box can say so.
+  locked: z.array(lockStage).default([]),
   turns: z.array(
     z.object({
       requestId: z.uuid(),
@@ -551,6 +585,10 @@ export const bookletReplyResultSchema = z.object({
   status: z.enum(["held", "submitting", "submitted"]),
 });
 export type BookletReplyResult = z.infer<typeof bookletReplyResultSchema>;
+export const bookletFinishResultSchema = z.object({
+  finished: z.literal(true),
+});
+export type BookletFinishResult = z.infer<typeof bookletFinishResultSchema>;
 // The book page's long poll (#64): the new stamp, or null after 25 s unchanged.
 // A woken poll also carries the conversation, so the page makes no second request.
 export const bookletChangesSchema = z.object({

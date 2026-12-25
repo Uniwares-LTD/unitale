@@ -18,6 +18,7 @@ import {
   type FillStore,
 } from "../../src/lib/server/booklets/fills-v2";
 import {
+  changeEffect,
   changeProblemReasons,
   proposalCategory,
   proposalScope,
@@ -367,6 +368,144 @@ test("decision 2: a revise of accepted work needs a confirmed change or a confir
       ...accepted,
       correction: { rootId: "x", family: "text", findingIds: ["f1"] },
     }),
+    null,
+  );
+});
+
+test("#309: a change's effect follows what was made from it, never a locked stage", async () => {
+  const lock = {
+    operationId: "o",
+    sourceRevisionIds: [],
+    lockedAt: new Date(),
+  };
+  const art = (id: string, kind: string, accepted = true) => ({
+    id,
+    kind,
+    currentRevisionId: `${id}-1`,
+    acceptedRevisionId: accepted ? `${id}-1` : null,
+  });
+  const subject = (id: string, kind: string, ...artifacts: object[]) => ({
+    id,
+    kind,
+    label: id,
+    artifacts,
+  });
+  const book = (locked: string[], drawn = true) => ({
+    _id: "p",
+    lifecycleState: "in-progress",
+    currentManifestRevisionId: null,
+    stageLocks: Object.fromEntries(
+      ["story", "style", "references"].map((s) => [
+        s,
+        locked.includes(s) ? lock : null,
+      ]),
+    ),
+    subjects: [
+      subject(
+        "book",
+        "book",
+        art("concept", "concept"),
+        art("manuscript", "manuscript"),
+        art("style", "style"),
+      ),
+      subject(
+        "sample",
+        "style-sample",
+        art("sample-spec", "image-spec"),
+        ...(drawn ? [art("sample-picture", "reference")] : []),
+      ),
+      subject(
+        "fox",
+        "character",
+        art("fox-description", "description"),
+        art("fox-picture", "reference"),
+      ),
+      subject("owl", "character", art("owl-description", "description")),
+      subject("page-1", "page", art("page-1-spec", "page-spec", false)),
+      subject("page-2", "page", {
+        ...art("page-2-spec", "page-spec"),
+        currentRevisionId: null,
+      }),
+    ],
+  });
+  const cites: Record<string, string[]> = {
+    manuscript: ["concept"],
+    style: ["concept"],
+    "sample-spec": ["style"],
+    "sample-picture": ["sample-spec"],
+    "fox-description": ["concept"],
+    "fox-picture": ["fox-description", "style"],
+    "page-1-spec": ["fox-picture"],
+  };
+  // Only this book's own revisions: `reused` ones came from an earlier version.
+  const db = (reused: string[] = []) => ({
+    collection: () => ({
+      find: (filter: any) => ({
+        toArray: async () => {
+          assert.deepEqual([filter.ownerId, filter.productionId], ["o", "p"]);
+          return Object.entries(cites)
+            .filter(
+              ([id]) =>
+                filter._id.$in.includes(`${id}-1`) && !reused.includes(id),
+            )
+            .map(([id, from]) => ({
+              _id: `${id}-1`,
+              sources: from.map((artifactId) => ({ artifactId })),
+            }));
+        },
+      }),
+    }),
+  });
+  const effect = (
+    p: object,
+    category: string,
+    subjects: string[] = [],
+    reused?: string[],
+  ) =>
+    changeEffect(db(reused) as any, "o", p as any, {
+      category: category as any,
+      subjects,
+    });
+
+  // The story: everything made from it, and what is not made from it stays.
+  assert.deepEqual(await effect(book([]), "story"), {
+    redo: { story: true, style: true, references: 1, pages: 1 },
+    redraw: { samples: 1, references: 1, pages: 0 },
+    keep: { story: false, style: false, references: 1, pages: 0 },
+    locksNext: "story",
+  });
+  // No picture drawn yet: none is drawn again.
+  assert.equal((await effect(book([], false), "story"))!.redraw.samples, 0);
+  // The style, with the story locked.
+  assert.deepEqual(await effect(book(["story"]), "style", ["sample"]), {
+    redo: { story: false, style: true, references: 1, pages: 1 },
+    redraw: { samples: 1, references: 1, pages: 0 },
+    keep: { story: true, style: false, references: 1, pages: 0 },
+    locksNext: "style",
+  });
+  // One ticked character: the other stays, and unfinished work is never promised.
+  const one = await effect(book(["story", "style"]), "reference", ["owl"]);
+  assert.deepEqual(one, {
+    redo: { story: false, style: false, references: 1, pages: 0 },
+    redraw: { samples: 0, references: 0, pages: 0 },
+    keep: { story: true, style: true, references: 1, pages: 0 },
+    locksNext: "references",
+  });
+  // A page: every other stage is locked, so nothing locks next.
+  const page = await effect(book(["story", "style", "references"]), "page", [
+    "page-1",
+  ]);
+  assert.deepEqual([page!.redo.pages, page!.locksNext], [1, null]);
+  assert.equal(page!.redo.references, 0);
+  // Work an earlier version made cites that version.
+  assert.equal(
+    (await effect(book([]), "story", [], ["fox-description", "fox-picture"]))!
+      .redo.references,
+    0,
+  );
+  // A finished book's page edit says what stays itself.
+  assert.equal(
+    await effect({ ...book([]), currentManifestRevisionId: "m" }, "page"),
     null,
   );
 });

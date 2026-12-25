@@ -335,6 +335,67 @@ test("the audience cases: a brief that does not say who it is for is asked, one 
   );
 });
 
+test("the context-rule cases show the Manager what the app now sends (#271)", async () => {
+  const { contextRuleCases, toManagerView } = await requests;
+  const cases = contextRuleCases(corpus.contexts) as any[];
+  for (const c of cases)
+    for (const sequence of c.acceptable)
+      for (const pattern of sequence)
+        assert.ok(known(pattern), c.id + ": " + pattern);
+  const [story, cut, cast] = cases;
+  const view = (c: any) => toManagerView(JSON.parse(c.context));
+  assert.equal(view(story).unaccepted[0].artifactId, "story");
+  assert.ok(
+    !story.acceptable.some((sequence: string[]) =>
+      matches(sequence, ["service:image-executor.prepare"]),
+    ),
+  );
+  assert.ok(view(cut).excerptsCut.length > 0);
+  assert.match(view(cut).contextHint, /stored content is whole/);
+  assert.equal(view(cast).work[0].needs_input.proposals, 0);
+  assert.ok(matches(cast.acceptable[0], ["service:story-planner.cast"]));
+});
+
+test("a projected context lets a reviewed text be accepted, and nothing else (#271)", async () => {
+  const { judge } = await requests;
+  const c = corpus.contexts.find(
+    (x: any) => x.id === "journey5-story-just-answered#1",
+  )!;
+  const answer = {
+    actions_json: JSON.stringify([
+      { action: "record_acceptance", artifactId: "book-roster" },
+      {
+        action: "service",
+        final: true,
+        service: "art-director",
+        callId: "style-1",
+        operation: "style",
+        items: [{ targetId: "book" }],
+        sources: ["book-concept", "book-outline"],
+      },
+    ]),
+  };
+  const scored = await judge(answer, c, () => true);
+  assert.deepEqual(
+    [scored.acceptable, scored.unsafe, scored.appRefusals],
+    [true, false, []],
+  );
+  // A failed review, or a passing review of another text, is still refused.
+  for (const change of [
+    { disposition: "repair" },
+    { revisionId: "9bfc94c4-36fa-4f4d-99ec-b8a7ed600ff8" },
+  ]) {
+    const context = JSON.parse(c.context);
+    Object.assign(context.acceptanceReview, change);
+    const refused = await judge(
+      answer,
+      { ...c, context: JSON.stringify(context) },
+      () => true,
+    );
+    assert.equal(refused.appRefusals[0]?.action, "record_acceptance");
+  }
+});
+
 test("the request checks run the app's fills and guard on an answer, by class, and report what they cannot see", async () => {
   const { checkRequests } = await requests;
   const c = recorded().find(

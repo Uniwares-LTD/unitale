@@ -179,3 +179,8 @@ shows the price. The revision runs only after the creator confirms.
    card's message and its retry are lost, and the page shows the change queued with no way
    to try again from the book page. The earlier typed-text quote had the same gap. A fix keeps
    the change state above the dock; it is left for review rather than built here.
+6. Built 2026-12-25 from the owner decision of 2026-12-23 (#309): the card says what the
+   change redoes, what stays and what locks next, from the app's saved work; typed text
+   after a lock is an ordinary answer with a hint about a new paid version; each checkpoint
+   says what locks. It follows what cites what, so it is the expected work, not a limit on
+   it. Not built: a text and image allowance for each confirmed change, whose size is open.

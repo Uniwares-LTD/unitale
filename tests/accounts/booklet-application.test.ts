@@ -37,7 +37,10 @@ import {
 } from "../../src/lib/server/booklets/admin";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
 import { requestBookletStop } from "../../src/lib/server/booklets/stop-requests";
-import { libraryStatus } from "../../src/project/booklets/application-contract";
+import {
+  bookletRevisionQuoteSchema,
+  libraryStatus,
+} from "../../src/project/booklets/application-contract";
 import { signalBooklet } from "../../src/lib/server/booklets/signals";
 import { stopBookletSignalWatch } from "../../src/lib/server/booklets/signal-watch";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1478,6 +1481,19 @@ test("booklet application facade", async (t) => {
         await ask(db, id, proposalTurn, 2);
         assert.equal((await app.conversation(id)).turns.at(-1)?.status, "open");
         assert.deepEqual(await change(), { category: "story", subjects: [] });
+        // #309: its price comes with what it redoes, and nothing is locked yet.
+        assert.deepEqual((await app.conversation(id)).locked, []);
+        const quote = bookletRevisionQuoteSchema.parse(
+          await app.command(id, {
+            action: "quote-revision",
+            requestId: randomUUID(),
+            expectedVersion: (await app.view(id)).version,
+            category: "story",
+            subjects: [],
+          }),
+        );
+        assert.equal(quote.effect?.redo.story, true);
+        assert.equal(quote.effect?.locksNext, "story");
         // Once the story stage is locked, nothing here can be revised.
         await db.collection("bookletProductions").updateOne(
           { _id: id as never },
@@ -1492,6 +1508,7 @@ test("booklet application facade", async (t) => {
           },
         );
         assert.equal(await change(), null);
+        assert.deepEqual((await app.conversation(id)).locked, ["story"]);
       },
     );
 
@@ -2330,6 +2347,73 @@ test("booklet application facade", async (t) => {
           { id, title: "The lantern" },
         ]);
         assert.equal(await assertLibraryMatches(app), 1);
+      },
+    );
+
+    await t.test(
+      "#251: a finished character's line uses its current name",
+      async () => {
+        const { db, app, id } = await finishedBook(30);
+        const character = (key: string, label: string) => ({
+          id: key,
+          kind: "character",
+          label,
+          pageRole: null,
+          artifacts: ["description", "reference"].map((kind) => ({
+            id: `${key}-${kind}`,
+            kind,
+            currentRevisionId: `rev-${key}-${kind}`,
+            acceptedRevisionId: `rev-${key}-${kind}`,
+          })),
+        });
+        const description = (key: string, ownerId: string, name: string) => ({
+          _id: `rev-${key}-description` as never,
+          documentVersion: 2,
+          ownerId,
+          productionId: id,
+          artifactId: `${key}-description`,
+          subjectId: key,
+          kind: "description",
+          ordinal: 2,
+          content: {
+            kind: "description",
+            name,
+            subjectKind: "character",
+            description: "A small forest animal.",
+            establishedFacts: [],
+            continuityConstraints: [],
+          },
+          sources: [],
+          assets: [],
+          provenance: { operationId: "op", runId: "run", evidenceIds: [] },
+          contentHash: "a".repeat(64),
+          createdAt: new Date(),
+        });
+        await db
+          .collection("bookletRevisions")
+          .insertMany([
+            description("squirrel", owner.uid, " Hazel "),
+            description("owl", owner.uid, "O".repeat(161)),
+            description("fox", "someone-else", "Not yours"),
+          ]);
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $set: {
+              lifecycleState: "in-progress",
+              subjects: [
+                character("squirrel", "Squirrel"),
+                character("owl", "Owl"),
+                character("fox", "Fox"),
+              ],
+            },
+          },
+        );
+        // Renamed: the new name. Too long to show, or not the owner's: the label.
+        assert.deepEqual(
+          (await app.conversation(id)).finished.map((done) => done.label),
+          ["Hazel", "Owl", "Fox"],
+        );
       },
     );
 

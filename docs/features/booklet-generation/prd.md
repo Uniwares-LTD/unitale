@@ -141,6 +141,15 @@ a question or accepted; the rest of the book then carries on under its package. 
 clarifying question that shows none of it keeps the change open. After assembly, a
 change covers only what it names until the book completes (staging 2026-12-21).
 
+Before the creator confirms, the price card also says what the change redoes, which
+pictures are drawn again, what stays and what locks next (owner decision 2026-12-23,
+#309). The app derives this from its saved work and locks; the Manager never writes it.
+While the creator types after a stage has locked, the reply box names the locked stages,
+says the text is sent as an ordinary answer, says a page can still be changed before or
+after the book is finished, and points to a new paid version for the locked work once it is
+finished. Each checkpoint says what continuing locks, and that making the rest without
+asking locks the story, style and characters.
+
 ### R07 — MCP security and operations
 
 One configured service credential covers the catalog; automatic scoped Run context
@@ -203,6 +212,12 @@ that claim a review happened. Unitale refuses an acceptance without a complete p
 review of that exact revision, and a completion without a whole-book review that covers
 the current manifest. What is reviewed, and what follows a failed review, stays Manager
 policy.
+
+Amended on 2026-12-22 (owner decision,
+[finishing as is](prelaunch-decisions.md#finishing-as-is-at-the-book-limit-pause)): at the
+book-limit pause the creator may finish the book on its accepted manifest, whose review of
+every page was required when it was accepted. That completion alone may include
+unreviewed current revisions of work the reader never shows, and it records them.
 
 Review criteria include missing/wrong/unreadable lettering, missing required story
 content, material character/location inconsistency and unusable layout. Manager

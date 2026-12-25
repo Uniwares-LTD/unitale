@@ -87,6 +87,12 @@ entry keeps the consented payload in account-scoped tab storage before submittin
 If the response is lost, the owner can retry the same request after reloading, using
 its original key and quote.
 
+A `quote-revision` result also has `effect` (#309): `redo` and `keep` (story, style, and
+counts of characters or places and of pages), `redraw` (counts of pictures) and
+`locksNext`, or null on a finished book. The conversation response has `locked`, the
+stages the book can no longer change. Both are read from saved work, for display only,
+and add nothing to the stored model.
+
 The production command `reply {key, requestId, reply}` submits a reply to a turn.
 `GET /api/booklets?section=default` returns the default package and available
 credits. `GET /api/booklets/{id}?section=conversation` returns the turns, their

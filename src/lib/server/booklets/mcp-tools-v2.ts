@@ -13,6 +13,7 @@ import { isLiveManagerJob, liveManagerStatuses } from "./live-run";
 import { bookletRepositoryV2 } from "./repository-v2";
 import { registerBookletWorkV2, bookletReferencesV2Schema } from "./work-v2";
 import {
+  askedForInput,
   workRegistrationV2Schema,
   artifactKindV2Schema,
   type ProductionV2,
@@ -112,6 +113,8 @@ function issuePaths(error: z.ZodError) {
 
 /** One context work row. A failed row carries the bounded reason it produced no result. */
 export function workFact(row: WorkV2 & { resultAvailable: boolean }) {
+  const asked =
+    row.status === "partial" ? askedForInput(row.resultPayload) : null;
   return {
     callId: row.callId,
     requestHash: row.requestHash,
@@ -135,6 +138,7 @@ export function workFact(row: WorkV2 & { resultAvailable: boolean }) {
     resultAvailable:
       row.resultAvailable && row.failureReason !== lostPicture.reason,
     ...(row.failureReason ? { failureReason: row.failureReason } : {}),
+    ...(asked ? { needs_input: asked } : {}),
     ...(row.status === "failed" && row.failureReason === lostPicture.reason
       ? {
           recovery:
@@ -542,6 +546,10 @@ export function createBookletMcpToolsV2(
                   correctionRootId: 1,
                   failureReason: 1,
                   resultObservation: 1,
+                  // Only what `askedForInput` reads, never a proposal's content.
+                  "resultPayload.items.status": 1,
+                  "resultPayload.items.limitations": 1,
+                  "resultPayload.items.proposals.kind": 1,
                   resultAvailable: {
                     $ne: [{ $type: "$resultPayload" }, "missing"],
                   },
@@ -624,6 +632,24 @@ export function createBookletMcpToolsV2(
               ),
           ),
         );
+        // Over the whole book: each saved artifact whose current revision is not accepted,
+        // so the Manager reviews and accepts it before complete. Without it the Manager read
+        // a null acceptanceReview as the manifest's and paused (#251, Book A).
+        const unaccepted = s.production.subjects
+          .flatMap((subject) => subject.artifacts)
+          .filter(
+            (artifact) =>
+              typeof artifact.currentRevisionId === "string" &&
+              artifact.currentRevisionId !== artifact.acceptedRevisionId,
+          )
+          .map((artifact) => ({
+            artifactId: artifact.id,
+            kind: artifact.kind,
+            reason:
+              artifact.acceptedRevisionId == null
+                ? "never-accepted"
+                : "newer-revision",
+          }));
         // Work already retried names its successor (staging 2026-12-21, run 87df544c: a
         // failed style whose retry came back needs_input was retried a second time, refused,
         // and the Manager paused). Its retryable flag stays: the prompt pauses on a failed
@@ -1192,6 +1218,12 @@ export function createBookletMcpToolsV2(
           index: indexFacts,
           indexComplete: indexFacts.length === s.production.subjects.length,
           ...(flagged.size ? { reviseNext: reviseAll(flagged) } : {}),
+          ...(unaccepted.length
+            ? {
+                unaccepted: unaccepted.slice(0, 16),
+                unacceptedOmitted: Math.max(0, unaccepted.length - 16),
+              }
+            : {}),
           indexOmitted: s.production.subjects
             .slice(indexFacts.length)
             .map((subject) => subject.id),
