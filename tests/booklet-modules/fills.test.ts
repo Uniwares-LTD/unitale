@@ -2396,7 +2396,7 @@ test("manuscript:write receives existing descriptions as input (never sources) a
   const staleDescRev = {
     ...revision("rev-stale-desc", "char-stale-description", "stale-char", {
       ...description,
-      name: "Zara",
+      name: "Mia",
     }),
     sources: [{ artifactId: "book-outline", revisionId: "rev-outline-old" }],
   };
@@ -2426,7 +2426,7 @@ test("manuscript:write receives existing descriptions as input (never sources) a
         {
           id: "stale-char",
           kind: "character",
-          label: "Stale",
+          label: "Maya",
           artifacts: [
             artifact("char-stale-description", "description", "rev-stale-desc"),
           ],
@@ -2459,11 +2459,11 @@ test("manuscript:write receives existing descriptions as input (never sources) a
       existing.find((s: any) => s.id === "new-char"),
       { id: "new-char", kind: "character", label: "Pip" },
     );
-    // A stale description sends no outdated body, but still the name: the label keeps the
-    // name from before a rename.
+    // A stale description leaves out its outdated body but keeps the character's current
+    // name: a rename (Maya to Mia) changes the description, never the label.
     assert.deepEqual(
       existing.find((s: any) => s.id === "stale-char"),
-      { id: "stale-char", kind: "character", label: "Stale", name: "Zara" },
+      { id: "stale-char", kind: "character", label: "Maya", name: "Mia" },
     );
 
     const reconcile = await fillAction(
