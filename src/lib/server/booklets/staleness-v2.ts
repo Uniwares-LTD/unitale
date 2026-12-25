@@ -233,3 +233,11 @@ export function completeNext(
     return null;
   return "Every part and the page list are accepted and fully reviewed: call complete now. Do not review the page list or call record_acceptance again.";
 }
+
+/**
+ * One-shot re-review hint for a page-spec whose last review returned `repair` before
+ * the reviewer was told the manuscript is locked (#251, Book C).
+ */
+export function reviewLockedPage(artifactId: string): string {
+  return `Review ${artifactId} again before correcting it: its last review did not know the manuscript is locked. Use quality-reviewer, operation specification, items [{"input":{"targetIds":["${artifactId}"]}}], with a new callId. If it passes, call record_acceptance. If it confirms a defect, correct that defect.`;
+}
