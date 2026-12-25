@@ -57,6 +57,7 @@ import {
   retainEvidence,
 } from "../../src/lib/server/execution/measurements";
 import { processOneAssetDeletion } from "../../src/lib/server/runs/cleanup";
+import { workEvidenceOperation } from "../../src/lib/server/booklets/observations-v2";
 import { signalBooklet } from "../../src/lib/server/booklets/signals";
 import { stopBookletSignalWatch } from "../../src/lib/server/booklets/signal-watch";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1580,6 +1581,25 @@ test("booklet application facade", async (t) => {
             payload: { text: word },
             secrets: [],
           });
+          // A paid call that never reported back, although its Run is settled.
+          const lost = { _id: `lost-${word}`, callId: `lost-call-${word}` };
+          await db.collection("bookletWork").insertOne({
+            ...lost,
+            _id: lost._id as never,
+            ownerId,
+            productionId: key,
+            actionKey: lost.callId,
+            retryOrdinal: 0,
+            status: "unknown",
+          });
+          await retainEvidence(db, ownerId, {
+            id: `lost-evidence-${word}`,
+            runId: String(job._id),
+            operationId: workEvidenceOperation(lost, String(job._id)),
+            kind: "trace",
+            payload: { text: word },
+            secrets: [],
+          });
           await db.collection("runAssetStages").insertOne({
             _id: `upload-${word}` as never,
             jobId: job._id,
@@ -1588,7 +1608,11 @@ test("booklet application facade", async (t) => {
             ...(await facts(files.upload)),
             createdAt: new Date(),
           });
-          return { files, job: job._id };
+          return {
+            files,
+            job: job._id,
+            lost: workEvidenceOperation(lost, String(job._id)),
+          };
         };
         const gone = await fill(id, "vanishing-word");
         const stays = await fill(other.productionId, "staying-word");
@@ -1652,6 +1676,38 @@ test("booklet application facade", async (t) => {
             { jobId: gone.job },
             { $set: { status: "applied" } },
           );
+          // Interrupted after the work rows went: the lost call's evidence stays held.
+          const cut = new Proxy(db, {
+            get(target, name) {
+              if (name !== "collection") {
+                const value = Reflect.get(target, name, target);
+                return typeof value === "function" ? value.bind(target) : value;
+              }
+              return (of: string) => {
+                const rows = target.collection(of);
+                if (of !== "bookletProductions") return rows;
+                return new Proxy(rows, {
+                  get(inner, method) {
+                    if (method === "deleteMany") return down;
+                    const value = Reflect.get(inner, method, inner);
+                    return typeof value === "function"
+                      ? value.bind(inner)
+                      : value;
+                  },
+                });
+              };
+            },
+          }) as Db;
+          assert.equal(
+            await eraseExpiredBooks(cut, new Date(due), { store }),
+            0,
+          );
+          assert.equal(
+            await db
+              .collection("bookletWork")
+              .countDocuments({ productionId: id }),
+            0,
+          );
           assert.equal(await erase(due), 1);
           assert.equal(await erase(due), 0);
 
@@ -1712,10 +1768,10 @@ test("booklet application facade", async (t) => {
           assert.equal(await cleanupEvidence(db, new Date(Date.now())), 0);
           await cleanupEvidence(db, new Date(Date.now() + 91 * 86400_000));
           assert.deepEqual(
-            (await db.collection("executionEvidence").find().toArray()).map(
-              (row) => row.operationId,
-            ),
-            ["operation-staying-word"],
+            (await db.collection("executionEvidence").find().toArray())
+              .map((row) => row.operationId)
+              .sort(),
+            [gone.lost, stays.lost, "operation-staying-word"].sort(),
           );
           // Money, the order and the emptied Run stay.
           assert.deepEqual(await counts(), before);

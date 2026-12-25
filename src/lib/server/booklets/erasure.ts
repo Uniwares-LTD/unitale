@@ -13,6 +13,7 @@ import {
 } from "../runs/object-store";
 import type { BookletAsset } from "./media";
 import { bookRuns, settled } from "./deletion";
+import { workEvidenceOperation } from "./observations-v2";
 import { writeStepRecord } from "./step-limits";
 
 /**
@@ -82,25 +83,51 @@ async function erasePictures(
 
 /**
  * Lets the Runs' raw execution evidence expire on its own date (90 days by default). A hold
- * keeps it past that date, and nothing else ends a booklet Run's hold. Evidence of an
- * unknown outcome keeps its hold (R14).
+ * keeps it past that date, and nothing else ends a booklet Run's hold. A paid call whose
+ * outcome is unknown keeps its evidence held (R14), until an operator reconciles it. That is
+ * marked on its operation first, because the work rows that say so are erased.
  */
 async function releaseEvidence(
   db: Db,
   uid: string,
+  versions: string[],
   runs: Awaited<ReturnType<typeof bookRuns>>,
 ) {
-  const operations: string[] = await db
-    .collection("executionEvidence")
-    .distinct("operationId", {
-      uid,
-      runId: {
-        $in: runs.flatMap((run) => [run._id, run.run?.logicalId ?? run._id]),
+  const open = await db
+    .collection<Row>("bookletWork")
+    .find(
+      {
+        ownerId: uid,
+        productionId: { $in: versions },
+        status: { $in: ["dispatching", "unknown"] },
       },
-      "holds.0": { $exists: true },
-    });
-  for (const operation of operations)
-    await releaseOperationEvidence(db, uid, operation).catch((error) => {
+      { projection: { callId: 1 } },
+    )
+    .toArray();
+  const operations = db.collection("executionOperations");
+  if (open.length)
+    await operations.updateMany(
+      {
+        uid,
+        operationId: {
+          $in: open.flatMap((row) => [
+            row.callId,
+            ...runs.map((run) => workEvidenceOperation(row, run._id)),
+          ]),
+        },
+        state: "active",
+      },
+      { $set: { state: "unresolved" } },
+    );
+  const settledOperations = operations.find({
+    uid,
+    runId: {
+      $in: runs.flatMap((run) => [run._id, run.run?.logicalId ?? run._id]),
+    },
+    state: "active",
+  });
+  for await (const { operationId } of settledOperations)
+    await releaseOperationEvidence(db, uid, operationId).catch((error) => {
       if (!(error instanceof AppError && error.code === "EVIDENCE_UNRESOLVED"))
         throw error;
     });
@@ -212,7 +239,7 @@ async function eraseBook(
     return false;
 
   await erasePictures(db, ownerId, versions, store);
-  await releaseEvidence(db, ownerId, runs);
+  await releaseEvidence(db, ownerId, versions, runs);
   for (const run of runs) await eraseRun(db, ownerId, run._id, now);
   const mine = { ownerId, productionId: { $in: versions } };
   const transfers = db.collection<Row>("bookletMcpTransfers");
