@@ -6,6 +6,7 @@ import {
   reviseAll,
   reviseFirst,
 } from "../../src/lib/server/booklets/staleness-v2";
+import { withoutSiblingSources } from "../../src/lib/server/booklets/repository-v2";
 
 // Staging 2026-12-21 (book 52d33945…): a story change revised and accepted the concept
 // and outline; the cast and text written from the old outline stayed, and completion
@@ -194,5 +195,64 @@ test("while older work remains, the refusal names one revision to send now", () 
   assert.match(
     reviseAll(many),
     /^Revise a first \(intent revise\): .* one per decision: b, c, d, e, f and more listed madeFromOlder\.$/,
+  );
+});
+
+test("multi-target cast revision drops sibling targets from saved sources so none turns stale (#355)", () => {
+  const targetIds = [
+    "book-roster",
+    "char-nour-description",
+    "sami-description",
+  ];
+  const observedSources = [
+    { artifactId: "book-concept", revisionId: "c2" },
+    { artifactId: "book-roster", revisionId: "r1" },
+    { artifactId: "char-nour-description", revisionId: "n1" },
+    { artifactId: "sami-description", revisionId: "s1" },
+  ];
+  // Save and accept roster + both descriptions from the same multi-target work.
+  const saved = {
+    subjects: [
+      {
+        artifacts: [
+          {
+            id: "book-concept",
+            currentRevisionId: "c2",
+            acceptedRevisionId: "c2",
+          },
+          {
+            id: "book-roster",
+            currentRevisionId: "r2",
+            acceptedRevisionId: "r2",
+          },
+          {
+            id: "char-nour-description",
+            currentRevisionId: "n2",
+            acceptedRevisionId: "n2",
+          },
+          {
+            id: "sami-description",
+            currentRevisionId: "s2",
+            acceptedRevisionId: "s2",
+          },
+        ],
+      },
+    ],
+  };
+  for (const id of targetIds) {
+    const kept = withoutSiblingSources(observedSources, id, targetIds);
+    assert.deepEqual(
+      madeFromOlder(saved, { artifactId: id, sources: kept }),
+      [],
+    );
+    assert.ok(kept.some((source) => source.artifactId === "book-concept"));
+    for (const sibling of targetIds)
+      if (sibling !== id)
+        assert.ok(!kept.some((source) => source.artifactId === sibling));
+  }
+  // Single-target work keeps all its sources unchanged.
+  assert.deepEqual(
+    withoutSiblingSources(observedSources, "book-roster", ["book-roster"]),
+    observedSources,
   );
 });
