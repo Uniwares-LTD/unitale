@@ -75,6 +75,49 @@ export const referenceCount = 16;
 export const defaultImageModel = "gpt-image-2.5-sunburst";
 /** K10: reference pictures a page is drawn beside, at most. */
 export const pageReferenceLimit = 4;
+
+/** The subjects of one kind whose name or ID stands as whole words in a specification's own
+ * text or keys. Accents and Arabic vowel marks are ignored, and an Arabic name may carry
+ * joined words ("ونور", and Nour; "للقمر", to the moon). */
+function subjectsNamed(
+  spec: unknown,
+  candidates: { subject: Obj }[],
+  kind: "character" | "location",
+) {
+  const plain = (value: string) =>
+    value.normalize("NFKD").replace(/\p{M}/gu, "");
+  const texts: string[] = [];
+  const collect = (value: unknown): void => {
+    if (typeof value === "string") texts.push(value);
+    else if (value && typeof value === "object")
+      for (const [key, inner] of Object.entries(value))
+        if (key !== "kind" && key !== "pageId") {
+          texts.push(key);
+          collect(inner);
+        }
+  };
+  collect(spec);
+  const text = plain(texts.join("\n"));
+  return candidates
+    .map(({ subject }) => subject)
+    .filter(
+      (subject) =>
+        subject.kind === kind &&
+        [subject.id, subject.label].some((name) => {
+          if (typeof name !== "string" || !plain(name).trim()) return false;
+          const words = plain(name)
+            .trim()
+            .replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")
+            .replace(/\s+/g, "\\s+")
+            .replace(/^ال/, "(?:ال|لل)");
+          return new RegExp(
+            `(?<![\\p{L}\\p{N}])[وف]?[بلك]?${words}(?![\\p{L}\\p{N}])`,
+            "iu",
+          ).test(text);
+        }),
+    )
+    .map((subject) => subject.id as string);
+}
 const imageModels = [
   "gpt-image-2",
   "gpt-image-2.5-flare",
@@ -831,6 +874,7 @@ class Filler {
             cited,
             ensure,
             await this.loadPage(subject, bookArtifact),
+            subject.pageRole === "cover",
           );
         }
       }
@@ -1007,7 +1051,9 @@ class Filler {
   /**
    * K10: a page is drawn beside the reference pictures of the subjects it shows. They are,
    * in this order and each once: the references the Manager cited, the speakers of the
-   * page's lettering, and the subjects of the manuscript units its lettering comes from.
+   * page's lettering, on a cover the characters its specification names, the subjects of
+   * the manuscript units its lettering comes from, and on a cover the places named. A cover
+   * prints only a title and credits, so its text alone does not say who is on it (#251).
    * The app adds its own only while the total stays at most `pageReferenceLimit`. Each reference is cited as a source, so the picture's
    * review sees it beside the page, and its original is added to `references`, which makes
    * the drawing an edit of them. A subject without a stored reference adds nothing.
@@ -1021,6 +1067,7 @@ class Filler {
       manuscript?: Obj;
       candidates: { subject: Obj; artifact: Obj }[];
     },
+    cover: boolean,
   ) {
     const strings = (value: unknown): string[] =>
       Array.isArray(value)
@@ -1051,7 +1098,9 @@ class Filler {
     const subjects = [
       ...named,
       ...strings(spans.map((span) => span.speaker)),
+      ...(cover ? subjectsNamed(read.spec, read.candidates, "character") : []),
       ...units.flatMap((unit) => strings(unit.subjects)),
+      ...(cover ? subjectsNamed(read.spec, read.candidates, "location") : []),
     ].filter((subjectId, i, all) => all.indexOf(subjectId) === i);
     const references: Obj[] = Array.isArray(args.references)
       ? [...args.references]

@@ -995,8 +995,10 @@ imported.
   is simulated at dispatch too, so a Fake picture runs no child; only its Generate marks
   the book fake. Since K10 a page's Prepare is drawn beside the reference pictures of the
   subjects it shows, from the stored records: the references the Manager cited, then the
-  speakers of the page's lettering, then the subjects of the manuscript units its
-  lettering comes from, each once. Each is cited as a source (so the page's image review
+  speakers of the page's lettering, then on a cover the characters its specification
+  names (by label or subject ID, as whole words, ignoring accents, Arabic vowel marks and
+  joined Arabic prepositions; since #251, because a cover prints only a title and credits), then the subjects of the manuscript units its lettering comes from,
+  then on a cover the places its specification names, each once. Each is cited as a source (so the page's image review
   attaches it beside the page) and its original is added to `references`, which makes the
   drawing an edit. The references the Manager sent or cited are its own: they are never
   left out and do not count towards the app's four; the app adds its own only while the
