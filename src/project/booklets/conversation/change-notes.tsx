@@ -76,7 +76,7 @@ export function LockedHint({
   if (!locked.length) return null;
   return (
     <p id={id} className="mb-2 text-supporting text-muted-foreground">
-      {t("m646a8dc4f331", {
+      {t("m980f8f5b71ad", {
         items: format.list(
           locked.map((stage) => names[stage]),
           { type: "unit" },

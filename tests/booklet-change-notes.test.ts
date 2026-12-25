@@ -99,7 +99,10 @@ test("typed text names the locked stages and the way to change them", () => {
   const shown = hint("en", ["story", "style"]);
   assert.match(shown, /in this book any more: Story, Style\./);
   assert.match(shown, /ordinary answer/);
-  assert.match(shown, /edit its pages, or start a new paid version/);
+  assert.match(
+    shown,
+    /ask to change a page, before or after the book is finished/,
+  );
   assert.match(hint("ar", ["story"]), /القصة.*نسخة جديدة مدفوعة/);
 });
 
