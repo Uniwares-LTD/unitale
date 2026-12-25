@@ -84,7 +84,7 @@ async function erasePictures(
 /**
  * Lets the Runs' raw execution evidence expire on its own date (90 days by default). A hold
  * keeps it past that date, and nothing else ends a booklet Run's hold. A paid call whose
- * outcome is unknown keeps its evidence held (R14), until an operator reconciles it. That is
+ * outcome is unknown keeps its evidence held (R14); no tool releases it yet. That is
  * marked on its operation first, because the work rows that say so are erased.
  */
 async function releaseEvidence(
