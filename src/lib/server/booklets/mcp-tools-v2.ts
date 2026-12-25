@@ -50,7 +50,8 @@ import {
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
-import { madeFromOlder, reviseAll } from "./staleness-v2";
+import { lockedManuscript } from "./fills-v2";
+import { madeFromOlder, reviewLockedPage, reviseAll } from "./staleness-v2";
 import {
   exchangeInserted,
   exchangeRead,
@@ -650,6 +651,84 @@ export function createBookletMcpToolsV2(
                 ? "never-accepted"
                 : "newer-revision",
           }));
+        // #251, Book C: when the story stage is locked over an accepted manuscript, offer
+        // one fresh re-review for an unaccepted page-spec whose newest complete review is
+        // `repair` with a confirmed finding and ran without `constraints.lockedText`.
+        let reviewNext: string | null = null;
+        const locked = lockedManuscript(
+          s.production as Record<string, unknown>,
+        );
+        if (locked) {
+          const pages = s.production.subjects
+            .flatMap((subject) => subject.artifacts)
+            .filter(
+              (artifact) =>
+                artifact.kind === "page-spec" &&
+                typeof artifact.currentRevisionId === "string" &&
+                artifact.currentRevisionId !== artifact.acceptedRevisionId,
+            );
+          for (const page of pages) {
+            const rev = await s.db
+              .collection<RevisionV2>("bookletRevisions")
+              .findOne({ ...owned, _id: page.currentRevisionId as string });
+            if (
+              !rev ||
+              !rev.sources.some(
+                (source) =>
+                  source.artifactId === locked.artifactId &&
+                  source.revisionId === locked.revisionId,
+              )
+            )
+              continue;
+            const latestAssessment = await s.db
+              .collection<AssessmentV2>("bookletAssessments")
+              .findOne(
+                {
+                  ...owned,
+                  productionId: s.production._id,
+                  complete: true,
+                  "assessment.mode": "specification",
+                  "assessment.targetHash": rev.contentHash,
+                  "assessment.coverage.targetIds": page.id,
+                },
+                { sort: { createdAt: -1, _id: -1 } },
+              );
+            if (
+              latestAssessment?.assessment.disposition !== "repair" ||
+              !latestAssessment.assessment.findings.some(
+                (finding) => finding.classification === "confirmed",
+              )
+            )
+              continue;
+            const alreadyWithLock = await s.db
+              .collection<WorkV2>("bookletWork")
+              .findOne(
+                {
+                  ...owned,
+                  productionId: s.production._id,
+                  service: "quality-reviewer",
+                  operation: "specification",
+                  status: {
+                    $in: [
+                      "succeeded",
+                      "partial",
+                      "registered",
+                      "dispatching",
+                      "unknown",
+                    ],
+                  },
+                  "requestPayload.items.input.targetHash": rev.contentHash,
+                  "requestPayload.constraints.lockedText.revisionId":
+                    locked.revisionId,
+                  "requestPayload.sources.revisionId": locked.revisionId,
+                },
+                { projection: { _id: 1 } },
+              );
+            if (alreadyWithLock) continue;
+            reviewNext = reviewLockedPage(page.id);
+            break;
+          }
+        }
         // Work already retried names its successor (staging 2026-12-21, run 87df544c: a
         // failed style whose retry came back needs_input was retried a second time, refused,
         // and the Manager paused). Its retryable flag stays: the prompt pauses on a failed
@@ -1218,6 +1297,7 @@ export function createBookletMcpToolsV2(
           index: indexFacts,
           indexComplete: indexFacts.length === s.production.subjects.length,
           ...(flagged.size ? { reviseNext: reviseAll(flagged) } : {}),
+          ...(reviewNext ? { reviewNext } : {}),
           ...(unaccepted.length
             ? {
                 unaccepted: unaccepted.slice(0, 16),

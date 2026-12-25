@@ -726,3 +726,46 @@ test("a fully accepted and reviewed book tells the Manager to call complete (#25
     false,
   );
 });
+
+test("reviewNext takes precedence over acceptNext and completeNext, but yields to reviseNext and acceptanceReview (#251, Book C)", () => {
+  const base: any = {
+    index: [
+      {
+        id: "book",
+        kind: "book",
+        artifacts: [
+          {
+            id: "book-manifest",
+            kind: "book-manifest",
+            currentRevisionId: "rev-manifest",
+            acceptedRevisionId: "rev-manifest",
+          },
+        ],
+      },
+    ],
+    unaccepted: [],
+    acceptanceReview: null,
+    manifestReview: {
+      manifestRevisionId: "rev-manifest",
+      required: { pages: 5, originals: 5, comparisons: 0 },
+      covered: { pages: 5, originals: 5, comparisons: 0 },
+    },
+    reviewNext:
+      "Review page-3-spec again before correcting it: its last review did not know the manuscript is locked.",
+  };
+  const view = managerView(base);
+  assert.equal(view.reviewNext, base.reviewNext);
+  assert.equal(view.acceptNext, undefined);
+  assert.equal(view.completeNext, undefined);
+  // Yields to reviseNext and acceptanceReview.
+  assert.equal(
+    managerView({ ...base, reviseNext: "Revise book-outline first" })
+      .reviewNext,
+    undefined,
+  );
+  assert.equal(
+    managerView({ ...base, acceptanceReview: { revisionId: "rev-p3" } })
+      .reviewNext,
+    undefined,
+  );
+});

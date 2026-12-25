@@ -76,8 +76,8 @@
     {
       "service": "quality-reviewer",
       "path": "quality-reviewer/workflow.yaml",
-      "sha256": "a0625e10d0ce7c189dd0278bb43350018d9d1ea3a4e1dcf27d4c132c16180a8c",
-      "bytes": 105191,
+      "sha256": "036c7349dc0376e1942e8a8af683ca49784e0639d7a1e255bf49843cdd5f1665",
+      "bytes": 108197,
       "publicationId": null,
       "workflowToolId": null
     }

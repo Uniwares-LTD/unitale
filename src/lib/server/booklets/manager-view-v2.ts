@@ -116,10 +116,19 @@ export function managerView(context: Obj): Obj {
   };
   // The unaccepted list alone did not stop a finished book from pausing (#251, Book A):
   // say what to review next, or to call complete once nothing unaccepted remains, unless
-  // a pass already waits or older work comes first.
+  // a pass already waits or older work comes first. A stuck page-spec whose last review
+  // did not know the manuscript is locked gets one re-review first (#251, Book C).
   const manifest = index
     .flatMap((subject) => subject.artifacts ?? [])
     .find((artifact: Obj) => artifact.kind === "book-manifest");
+  if (
+    !view.reviseNext &&
+    !view.acceptanceReview &&
+    typeof context.reviewNext === "string"
+  ) {
+    view.reviewNext = context.reviewNext;
+    return view;
+  }
   const next =
     view.reviseNext || view.acceptanceReview
       ? null
