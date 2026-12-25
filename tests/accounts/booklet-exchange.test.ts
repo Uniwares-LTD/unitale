@@ -1165,6 +1165,19 @@ test("booklet exchange", async (t) => {
           );
           const lifted = await writeAgain("lifted");
           assert.equal(lifted.refusal ?? null, null, brief(lifted));
+          // The Manager reads the raised limits too, or it would pause a paid change itself.
+          const told = await exchange({});
+          const { execution } = JSON.parse(told.context).production
+            .creativeConfig;
+          const own = (await db
+            .collection("bookletProductions")
+            .findOne({ _id: "production" as never }))!.creativeConfigSnapshot
+            .execution;
+          assert.deepEqual(execution, {
+            ...own,
+            maxTextCalls: own.maxTextCalls + 8,
+            maxImageCalls: own.maxImageCalls + 2,
+          });
           assert.equal(
             await db
               .collection("bookletWork")

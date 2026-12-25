@@ -46,3 +46,14 @@ export function callLimits(production: {
     ),
   };
 }
+
+/** The frozen creative settings with today's call limits, as the Manager reads them. */
+export function currentCreativeConfig<
+  T extends Parameters<typeof callLimits>[0],
+>(production: T): T["creativeConfigSnapshot"] {
+  const config = production.creativeConfigSnapshot;
+  return {
+    ...config,
+    execution: { ...config.execution, ...callLimits(production) },
+  };
+}

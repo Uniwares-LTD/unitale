@@ -6,6 +6,7 @@ import type { AiJob } from "../ai/jobs";
 import type { RegisteredTool, ToolContext } from "../mcp/tools";
 import { refusalReason } from "../mcp/refusal";
 import { canonical, fingerprint } from "../foundation/canonical";
+import { currentCreativeConfig } from "./change-allowance";
 import { bookletContext, bookletConflict } from "./context";
 import { bookletRepositoryV2, correctionRootOf } from "./repository-v2";
 import { signalBooklet } from "./signals";
@@ -3333,7 +3334,11 @@ export function bookletExchangeToolV2(deps: {
     return {
       production: {
         brief: production.brief ?? null,
-        creativeConfig: production.creativeConfigSnapshot ?? null,
+        creativeConfig: production.creativeConfigSnapshot
+          ? currentCreativeConfig(
+              production as Parameters<typeof currentCreativeConfig>[0],
+            )
+          : null,
         sourceProductionId: sourceId,
         ...(source ? { sourceSubjects: source.subjects ?? [] } : {}),
       },
