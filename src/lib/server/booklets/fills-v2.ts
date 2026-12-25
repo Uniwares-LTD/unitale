@@ -601,6 +601,19 @@ class Filler {
         : typeof item.targetId === "string"
           ? [item.targetId]
           : [];
+    if (
+      args.intent === "revise" &&
+      service === "story-planner" &&
+      ["cast", "locations"].includes(operation)
+    )
+      await this.reviseRoster(
+        (args.items as Obj[]).filter((item) =>
+          named(item).some((id) => this.subjects.get(id)?.kind === "book"),
+        ),
+        named,
+        operation === "cast" ? "character" : "location",
+        registration,
+      );
     if (service === "image-executor" && operation === "generate") {
       // Generate draws exactly what its preparation retained: named by the preparation's callId.
       const item = (args.items as Obj[])[0];
@@ -919,6 +932,68 @@ class Filler {
     args.sources = await this.cite(cited, "sources");
     if (service === "image-executor" && operation === "prepare")
       this.prepare(args);
+  }
+
+  /**
+   * A cast or locations revised through the book also targets the subjects it already has:
+   * the planner returns their descriptions, and its pack refuses a subject the item does not
+   * name (#251, staging run 3bf40527: "Revision escaped target" four times). A subject the
+   * registration or dispatch would refuse stays out, so it cannot refuse the whole revision:
+   * one with no description indexed, one a correction has no finding on, or one the story
+   * lock holds (guardCreativeTargets: accepted, and not made from older work).
+   */
+  private async reviseRoster(
+    items: Obj[],
+    named: (item: Obj) => string[],
+    kind: string,
+    registration: Obj,
+  ) {
+    if (!items.length) return;
+    let existing = [...this.subjects.values()].flatMap((subject) => {
+      const description = (subject.artifacts ?? []).find(
+        (a: Obj) => a.kind === "description",
+      );
+      return subject.kind === kind && description
+        ? [{ id: subject.id as string, description: description as Obj }]
+        : [];
+    });
+    if (isObj(registration.correction)) {
+      const ids = registration.correction.findingIds;
+      const found = new Set(
+        (Array.isArray(ids) && ids.length
+          ? await this.store.findings(ids)
+          : []
+        ).map((finding) => finding.targetId),
+      );
+      existing = existing.filter(
+        (s) => found.has(s.id) || found.has(s.description.id),
+      );
+    }
+    if (this.store.production.stageLocks?.story) {
+      await this.load(existing.map((s) => s.description.currentRevisionId));
+      existing = existing.filter(({ description }) => {
+        const row = this.read.get(description.currentRevisionId);
+        return (
+          row &&
+          (description.currentRevisionId !== description.acceptedRevisionId ||
+            madeFromOlder(this.store.production as never, row).length > 0)
+        );
+      });
+    }
+    if (!existing.length) return;
+    for (const item of items)
+      item.targetIds = [
+        ...new Set([...named(item), ...existing.map((s) => s.id)]),
+      ];
+    // Targets the Manager registered itself are not derived below: they must cover the
+    // added subjects too, or registration and saving refuse them.
+    if (Array.isArray(registration.targets) && registration.targets.length)
+      registration.targets = [
+        ...new Set([
+          ...registration.targets,
+          ...existing.map((s) => s.description.id),
+        ]),
+      ];
   }
 
   /** A picture's settings are the purchased ones; a page's lettering and canvas are its specification's. */

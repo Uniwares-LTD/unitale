@@ -609,6 +609,172 @@ test("a cast made again is given the book's subjects of its kind, so they keep t
   assert.equal(locations.items[0].input.existingSubjects, undefined);
 });
 
+test("a cast or locations revised through the book targets its existing subjects (#251)", async () => {
+  // Staging run 3bf40527: the item named only the book, the planner returned the existing
+  // characters' descriptions, and its pack failed four tries with "Revision escaped target".
+  const concept = {
+    kind: "concept",
+    title: "T",
+    premise: "P",
+    audience: "A",
+    tone: "W",
+    constraints: [],
+  };
+  const owl = { ...description, name: "Sami" };
+  const forest = { ...description, name: "Forest", subjectKind: "location" };
+  const roster = { kind: "roster", subjectIds: ["nour", "sami", "forest"] };
+  const added = [
+    revision("rev-roster", "book-roster", "book", roster),
+    {
+      ...revision("rev-sami", "sami-description", "sami", owl),
+      sources: [{ artifactId: "book-concept", revisionId: "rev-concept-1" }],
+    },
+    revision("rev-forest", "forest-description", "forest", forest),
+    revision("rev-concept-2", "book-concept", "book", concept),
+  ];
+  const accepted = (id: string, kind: string, revisionId: string) => ({
+    ...artifact(id, kind, revisionId),
+    acceptedRevisionId: revisionId,
+  });
+  const book = {
+    ...production,
+    subjects: [
+      {
+        id: "book",
+        kind: "book",
+        artifacts: [
+          accepted("book-concept", "concept", "rev-concept-2"),
+          artifact("book-roster", "roster", "rev-roster"),
+        ],
+      },
+      {
+        id: "nour",
+        kind: "character",
+        artifacts: [
+          accepted("char-nour-description", "description", "rev-description"),
+        ],
+      },
+      {
+        id: "sami",
+        kind: "character",
+        artifacts: [accepted("sami-description", "description", "rev-sami")],
+      },
+      // Its description is not indexed: registration would refuse it.
+      { id: "extra", kind: "character", artifacts: [] },
+      {
+        id: "forest",
+        kind: "location",
+        artifacts: [
+          accepted("forest-description", "description", "rev-forest"),
+        ],
+      },
+    ],
+  };
+  const send = (
+    operation: string,
+    item: any,
+    { intent = "revise", registration = {}, locked = false }: any = {},
+  ) =>
+    fillAction(
+      "service",
+      {
+        service: "story-planner",
+        callId: "c",
+        operation,
+        intent,
+        items: [{ feedback: "Set it in a forest.", ...item }],
+        registration,
+      },
+      Object.assign(store(), {
+        production: locked
+          ? { ...book, stageLocks: { story: { operationId: "p" } } }
+          : book,
+      }),
+    );
+  rows.push(...added);
+  reviews.push({
+    reviewed: [{ artifactId: "sami-description", revisionId: "rev-sami" }],
+    findings: [
+      {
+        id: "finding-sami",
+        classification: "confirmed",
+        targetId: "sami-description",
+      },
+    ],
+  });
+  try {
+    const cast = await send("cast", { targetId: "book" });
+    assert.deepEqual(cast.items[0].targetIds, ["book", "nour", "sami"]);
+    assert.deepEqual([...cast.registration.targets].sort(), [
+      "book-roster",
+      "char-nour-description",
+      "sami-description",
+    ]);
+    // The roster is still what the item revises, under the same item ID.
+    assert.equal(cast.items[0].baseline, "rev-roster");
+    assert.equal(cast.items[0].itemId, "book.cast");
+
+    const locations = await send("locations", { targetIds: ["book"] });
+    assert.deepEqual(locations.items[0].targetIds, ["book", "forest"]);
+    assert.deepEqual([...locations.registration.targets].sort(), [
+      "book-roster",
+      "forest-description",
+    ]);
+
+    // Named targets come first, once each.
+    const both = await send("cast", { targetIds: ["sami", "book"] });
+    assert.deepEqual(both.items[0].targetIds, ["sami", "book", "nour"]);
+
+    // Targets the Manager registered itself cover the added subjects too.
+    const registered = await send(
+      "cast",
+      { targetId: "book" },
+      { registration: { targets: ["book-roster"] } },
+    );
+    assert.deepEqual(registered.registration.targets, [
+      "book-roster",
+      "char-nour-description",
+      "sami-description",
+    ]);
+
+    // One character stays one character.
+    const one = await send("cast", { targetId: "nour" });
+    assert.equal(one.items[0].targetId, "nour");
+    assert.equal(one.items[0].targetIds, undefined);
+    assert.ok(!one.registration.targets.includes("sami-description"));
+
+    // New work is given the existing subjects as input only.
+    const create = await send(
+      "cast",
+      { targetId: "book" },
+      { intent: "create" },
+    );
+    assert.equal(create.items[0].targetIds, undefined);
+    assert.deepEqual(create.registration.targets, ["book-roster"]);
+    assert.deepEqual(
+      create.items[0].input.existingSubjects.map((s: any) => s.id),
+      ["nour", "sami", "extra"],
+    );
+
+    // The story lock holds nour (accepted, current sources), not sami (made from an
+    // earlier concept): dispatch would refuse the whole revision for nour.
+    const locked = await send("cast", { targetId: "book" }, { locked: true });
+    assert.deepEqual(locked.items[0].targetIds, ["book", "sami"]);
+    assert.ok(!locked.registration.targets.includes("char-nour-description"));
+
+    // A correction needs a finding for every target.
+    const corrected = await send(
+      "cast",
+      { targetId: "book" },
+      { registration: { correction: { findingIds: ["finding-sami"] } } },
+    );
+    assert.deepEqual(corrected.items[0].targetIds, ["book", "sami"]);
+  } finally {
+    reviews.pop();
+    for (const row of added) rows.splice(rows.indexOf(row as never), 1);
+  }
+});
+
 test("paginate takes its pages and roles from the indexed page subjects", async () => {
   const withCover = (): FillStore & { reads: string[][] } => {
     const s = store();
