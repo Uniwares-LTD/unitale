@@ -44,8 +44,8 @@
     {
       "service": "manuscript",
       "path": "manuscript/workflow.yaml",
-      "sha256": "001c87008a2043771282059eb599297455212e3e1577e1565a7d285d55b7f6b4",
-      "bytes": 35252,
+      "sha256": "d5734c07edad99b3ce7ee37d3e05b5b163ed274da482b75966a41ccf08d605bd",
+      "bytes": 35529,
       "publicationId": null,
       "workflowToolId": null
     },
