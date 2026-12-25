@@ -8,6 +8,7 @@ import {
   type Migration,
   type MigrationRecord,
 } from "./migrations";
+import { readLimit } from "./db-time";
 
 export function migrationManifest(
   project: string,
@@ -38,7 +39,7 @@ export async function migrationStatus(
   const ledger = (
     await db
       .collection<MigrationRecord>("migrations")
-      .find({}, { timeoutMS })
+      .find({}, readLimit(timeoutMS))
       .toArray()
   )
     .map((row) => ({

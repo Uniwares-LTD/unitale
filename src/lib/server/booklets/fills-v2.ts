@@ -2,7 +2,7 @@ import "server-only";
 import { fingerprint } from "../foundation/canonical";
 import { bookletOperationsV2 } from "./work-v2";
 import { correctionRootOf } from "./repository-v2";
-import { madeFromOlder } from "./staleness-v2";
+import { acceptNext, madeFromOlder } from "./staleness-v2";
 
 /**
  * What the exchange fills in before the guard checks a Manager action (#64, one-package
@@ -75,6 +75,49 @@ export const referenceCount = 16;
 export const defaultImageModel = "gpt-image-2.5-sunburst";
 /** K10: reference pictures a page is drawn beside, at most. */
 export const pageReferenceLimit = 4;
+
+/** The subjects of one kind whose name or ID stands as whole words in a specification's own
+ * text or keys. Accents and Arabic vowel marks are ignored, and an Arabic name may carry
+ * joined words ("ونور", and Nour; "للقمر", to the moon). */
+function subjectsNamed(
+  spec: unknown,
+  candidates: { subject: Obj }[],
+  kind: "character" | "location",
+) {
+  const plain = (value: string) =>
+    value.normalize("NFKD").replace(/\p{M}/gu, "");
+  const texts: string[] = [];
+  const collect = (value: unknown): void => {
+    if (typeof value === "string") texts.push(value);
+    else if (value && typeof value === "object")
+      for (const [key, inner] of Object.entries(value))
+        if (key !== "kind" && key !== "pageId") {
+          texts.push(key);
+          collect(inner);
+        }
+  };
+  collect(spec);
+  const text = plain(texts.join("\n"));
+  return candidates
+    .map(({ subject }) => subject)
+    .filter(
+      (subject) =>
+        subject.kind === kind &&
+        [subject.id, subject.label].some((name) => {
+          if (typeof name !== "string" || !plain(name).trim()) return false;
+          const words = plain(name)
+            .trim()
+            .replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")
+            .replace(/\s+/g, "\\s+")
+            .replace(/^ال/, "(?:ال|لل)");
+          return new RegExp(
+            `(?<![\\p{L}\\p{N}])[وف]?[بلك]?${words}(?![\\p{L}\\p{N}])`,
+            "iu",
+          ).test(text);
+        }),
+    )
+    .map((subject) => subject.id as string);
+}
 const imageModels = [
   "gpt-image-2",
   "gpt-image-2.5-flare",
@@ -117,8 +160,10 @@ export function chosenLabels(part: unknown, choices: unknown): string[] {
   );
 }
 
-/** The creator's answers to the latest questions, each with its question's prompt: only
- * question parts, so an approval or a style choice adds nothing; [] when unanswered. */
+/** The creator's answers to the latest questions, each with its question's prompt. An approval
+ * or a style choice adds only the words typed at it, as earlierAnswers does once a newer
+ * question replaces it: else an older answer outweighs the change just asked for (#271).
+ * [] when unanswered. */
 function creatorAnswers(
   asked: unknown,
 ): { question: string; answer: string }[] {
@@ -148,6 +193,15 @@ function creatorAnswers(
       part.type === "question" &&
       typeof part.prompt === "string",
   );
+  const part = asked.part;
+  if (!questions.length && isObj(part)) {
+    const about = part.prompt ?? part.subject;
+    return typeof about === "string" &&
+      typeof reply.text === "string" &&
+      reply.text.trim()
+      ? [{ question: about, answer: reply.text.slice(0, 2000) }]
+      : [];
+  }
   const replies =
     reply.kind === "answers" && Array.isArray(reply.items)
       ? reply.items.map((item) => (isObj(item) ? item.reply : null))
@@ -590,6 +644,17 @@ class Filler {
         : typeof item.targetId === "string"
           ? [item.targetId]
           : [];
+    if (
+      args.intent === "revise" &&
+      service === "story-planner" &&
+      ["cast", "locations"].includes(operation)
+    )
+      await this.reviseRoster(
+        args.items as Obj[],
+        named,
+        operation === "cast" ? "character" : "location",
+        registration,
+      );
     if (service === "image-executor" && operation === "generate") {
       // Generate draws exactly what its preparation retained: named by the preparation's callId.
       const item = (args.items as Obj[])[0];
@@ -788,7 +853,20 @@ class Filler {
       const kind = operation === "cast" ? "character" : "location";
       const existing = [...this.subjects.values()]
         .filter((s) => s.kind === kind)
-        .map((s) => ({ id: s.id as string, label: s.label ?? null }));
+        .map((s) => {
+          const base: Obj = { id: s.id as string, label: s.label ?? null };
+          if (args.intent === "revise") {
+            const description = (s.artifacts ?? []).find(
+              (a: Obj) => a.kind === "description",
+            );
+            const row =
+              typeof description?.currentRevisionId === "string"
+                ? this.read.get(description.currentRevisionId)
+                : undefined;
+            if (row?.content) base.description = row.content;
+          }
+          return base;
+        });
       if (existing.length)
         for (const item of args.items as Obj[])
           item.input = { ...item.input, existingSubjects: existing };
@@ -828,6 +906,7 @@ class Filler {
             cited,
             ensure,
             await this.loadPage(subject, bookArtifact),
+            subject.pageRole === "cover",
           );
         }
       }
@@ -918,6 +997,77 @@ class Filler {
       this.prepare(args);
   }
 
+  /**
+   * A cast or locations revised through the book also targets the subjects it already has:
+   * the planner returns their descriptions, and its pack refuses a subject the item does not
+   * name (#251, staging run 3bf40527: "Revision escaped target" four times). A subject the
+   * registration or dispatch would refuse stays out, so it cannot refuse the whole revision:
+   * one with no description indexed, one a correction has no finding on, or one the story
+   * lock holds (guardCreativeTargets: accepted, and not made from older work).
+   */
+  private async reviseRoster(
+    allItems: Obj[],
+    named: (item: Obj) => string[],
+    kind: string,
+    registration: Obj,
+  ) {
+    const items = allItems.filter((item) =>
+      named(item).some((id) => this.subjects.get(id)?.kind === "book"),
+    );
+    if (!items.length) return;
+    const siblingNamed = new Set(
+      allItems
+        .filter((item) => !items.includes(item))
+        .flatMap((item) => named(item)),
+    );
+    let existing = [...this.subjects.values()].flatMap((subject) => {
+      const description = (subject.artifacts ?? []).find(
+        (a: Obj) => a.kind === "description",
+      );
+      return subject.kind === kind &&
+        description &&
+        !siblingNamed.has(subject.id as string)
+        ? [{ id: subject.id as string, description: description as Obj }]
+        : [];
+    });
+    if (isObj(registration.correction)) {
+      const ids = registration.correction.findingIds;
+      const found = new Set(
+        (Array.isArray(ids) && ids.length
+          ? await this.store.findings(ids)
+          : []
+        ).map((finding) => finding.targetId),
+      );
+      existing = existing.filter(
+        (s) => found.has(s.id) || found.has(s.description.id),
+      );
+    }
+    await this.load(existing.map((s) => s.description.currentRevisionId));
+    if (this.store.production.stageLocks?.story)
+      existing = existing.filter(({ description }) => {
+        const row = this.read.get(description.currentRevisionId);
+        return (
+          row &&
+          (description.currentRevisionId !== description.acceptedRevisionId ||
+            madeFromOlder(this.store.production as never, row).length > 0)
+        );
+      });
+    if (!existing.length) return;
+    for (const item of items)
+      item.targetIds = [
+        ...new Set([...named(item), ...existing.map((s) => s.id)]),
+      ];
+    // Targets the Manager registered itself are not derived below: they must cover the
+    // added subjects too, or registration and saving refuse them.
+    if (Array.isArray(registration.targets) && registration.targets.length)
+      registration.targets = [
+        ...new Set([
+          ...registration.targets,
+          ...existing.map((s) => s.description.id),
+        ]),
+      ];
+  }
+
   /** A picture's settings are the purchased ones; a page's lettering and canvas are its specification's. */
   private prepare(args: Obj) {
     const item = (args.items as Obj[])[0];
@@ -1004,7 +1154,9 @@ class Filler {
   /**
    * K10: a page is drawn beside the reference pictures of the subjects it shows. They are,
    * in this order and each once: the references the Manager cited, the speakers of the
-   * page's lettering, and the subjects of the manuscript units its lettering comes from.
+   * page's lettering, on a cover the characters its specification names, the subjects of
+   * the manuscript units its lettering comes from, and on a cover the places named. A cover
+   * prints only a title and credits, so its text alone does not say who is on it (#251).
    * The app adds its own only while the total stays at most `pageReferenceLimit`. Each reference is cited as a source, so the picture's
    * review sees it beside the page, and its original is added to `references`, which makes
    * the drawing an edit of them. A subject without a stored reference adds nothing.
@@ -1018,6 +1170,7 @@ class Filler {
       manuscript?: Obj;
       candidates: { subject: Obj; artifact: Obj }[];
     },
+    cover: boolean,
   ) {
     const strings = (value: unknown): string[] =>
       Array.isArray(value)
@@ -1048,7 +1201,9 @@ class Filler {
     const subjects = [
       ...named,
       ...strings(spans.map((span) => span.speaker)),
+      ...(cover ? subjectsNamed(read.spec, read.candidates, "character") : []),
       ...units.flatMap((unit) => strings(unit.subjects)),
+      ...(cover ? subjectsNamed(read.spec, read.candidates, "location") : []),
     ].filter((subjectId, i, all) => all.indexOf(subjectId) === i);
     const references: Obj[] = Array.isArray(args.references)
       ? [...args.references]
@@ -1349,6 +1504,34 @@ class Filler {
     if (!manifest)
       throw new FillRefusal(
         "Index and save the book manifest first: a whole-book review reads it.",
+      );
+    const waiting = this.store.facts?.acceptanceReview?.revisionId;
+    const passed = [...this.artifacts.values()].find(
+      ({ artifact }) =>
+        waiting &&
+        artifact.kind !== "book-manifest" &&
+        artifact.currentRevisionId === waiting &&
+        artifact.acceptedRevisionId !== waiting,
+    );
+    const next = acceptNext(
+      manifest,
+      this.store.facts?.manifestReview,
+      [...this.artifacts.values()]
+        .filter(
+          ({ artifact }) =>
+            typeof artifact.currentRevisionId === "string" &&
+            artifact.currentRevisionId !== artifact.acceptedRevisionId,
+        )
+        .map(({ artifact }) => ({
+          artifactId: artifact.id,
+          kind: artifact.kind,
+        })),
+    );
+    if (next)
+      throw new FillRefusal(
+        passed
+          ? `Record_acceptance of ${passed.artifact.id} next: its review already passed (acceptanceReview). Do not review it or the page list again.`
+          : next,
       );
     const manifestId = this.current(manifest.id, "the book manifest");
     await this.load([manifestId]);

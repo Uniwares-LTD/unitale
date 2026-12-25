@@ -58,7 +58,7 @@ differs from the code, this document is the record.
   would lock its stage are refused with "Revise X first: it was made from an earlier Y…"; such work
   passes a locked stage and an earlier attempt, so it can be made again; completion names the
   artifact and its dependency, or the dependency still to accept. Prompt (inside 0.6.0): revise each artifact listing `madeFromOlder` (intent revise) before other work, and complete only with none listed; the fact alone did not move the Manager (0 of 3 replays). Replays of the book's real state: on Continue 4 of 7 revise the cast, 2 pause, 1 completes; after the named completion refusal 3 of 3 revise the cast or text (2 send both in one decision, which the exchange refuses as two steps). Design reviewed by a second model; PR #261 (accept story work before the first picture) overlaps and is to be rebased on
-  this.
+  this. Since #309 (owner decision 2026-12-23) accepted work in a locked stage is kept instead: it is not marked `madeFromOlder`, does not pass its lock, and completion accepts the older versions it cites; the model diagrams are unaffected.
 - **Older work ignored on Continue (staging 2026-12-21, run ae1686d7).** After that release the
   owner continued the book: the index listed `madeFromOlder` on the roster, manuscript, style and
   both descriptions, and the Manager sent a whole-book review instead (refused for its pages), sent
@@ -149,6 +149,30 @@ differs from the code, this document is the record.
   the artifact `page-3-page-spec` as its target (refused for want of a subject) and paused. The fill
   now moves an item's `registration` to the action (the action's own fields win) and maps an
   artifact named as a creative item's target to its subject.
+- **The creator's latest answer, and what the context now shows (#271, 2026-12-22 to 2026-12-23).** Book C's cast asked again after the creator answered "two" (run 3a141422):
+  the brief names seven friends and the package allows two. The four text specialists now let the
+  latest answer win over the brief, concept and outline for what its question asked, and the
+  Story Planner chooses the most central subjects itself when an answer gives only a number. On
+  that request the planner's draft went from 0 of 6 (first wording) to 6 of 6; the button's full
+  text worked 3 of 3 with either wording. The Manager prompt describes `unaccepted`,
+  `excerptsCut` and `contextHint`. Its first wording scored 77 of 92 with 7 unsafe answers, two
+  of them needless concept rewrites, so "the latest wins" now says it reopens no saved work. Ten
+  cases (the newly missed and the new ones) then ran three times on each prompt: published 19 of
+  30 acceptable, 1 unsafe; revised 23 of 30, 0 unsafe. Three of the revised answers first scored
+  unsafe because a projected context hides the review's hash and bindings: the check now puts stand-ins back
+  and the label accepts the reviewed roster. The final wording then ran once on all 92 cases: 83
+  acceptable, 4 unsafe, ledger 1,301 of 2,000. On the 80 cases shared with the round of
+  2026-12-21 it scored 74 against 69, with the same 2 unsafe (a stale concept revised again, and
+  completion with stale work, which the app refuses). The other 2 start the concept without
+  asking who the book is for when nobody said: the prompt has no rule for it, and the app does
+  not stop it. Decided 2026-12-23: the Manager asks for the age
+  ([ADR 0002](../../decisions/0002-child-safety-policy.md)). Not implemented yet.
+  The review found that `creatorAnswers` left out a change typed on an approval until a newer
+  question replaced it, so an older answer could win over a concept revised for that change; the
+  app now sends it at once (#331, released 2026-12-23 as `afeb0ebd`). The story planner,
+  manuscript, art director and quality reviewer were published after it; the owner then re-registered the Manager (`5fb98439`) and re-provisioned
+  (versions in the [deployment guide](../../deployment.md#current-staging-release)). Not yet
+  tried on a real book, and only the planner's answer rule has run on a live model.
 
 ## Decisions and documents changed to match the code
 
@@ -286,11 +310,17 @@ unless given.
   allowance for the category, the text is sent as a plain answer with no quote, and the server's reply
   action does not require one. The owner agreed (2026-12-20) that the Manager proposes such a change and
   the app prices it: [draft plan](priced-change-plan.md).
-- G22. **Open, low (QA flow review, 2026-12-20; tracked in #256).** The library shows "Paused" for a book the server is
+- G22. **Released, low (QA flow review, 2026-12-20; tracked in #256).** The library shows "Paused" for a book the server is
   about to continue by itself, because the library status ignores the pending auto-continue that the
-  book page honours.
-- G23. **Open, low (QA flow review, 2026-12-20; tracked in #256).** A change on a finished book that stops shows no pause
-  and no Continue on the book page; only Book details offers Continue.
+  book page honours. **Fixed 2026-12-20, released to staging
+  2026-12-23 (#262, `47094535`), not yet checked there:** the library and the book page read one
+  rule (`autoContinuing` in `application-contract.ts`), and the library reads the page state only for a
+  book whose newest Run carries a due auto-continue mark.
+- G23. **Released, low (QA flow review, 2026-12-20; tracked in #256).** A change on a finished book that stops shows no pause
+  and no Continue on the book page; only Book details offers Continue. **Fixed 2026-12-20,
+  released to staging 2026-12-23 (#262, `47094535`), not yet checked there:** a finished book that a change reopened counts as paused when nothing runs or asks, so
+  the book page shows the pause and Continue and hides the change box, and the library shows Paused with
+  a note to press Continue.
 - G24. **Open, low, plausible (QA flow review, 2026-12-20; tracked in #258).** Every read, each picture included, counts
   against the account's 120 reads a minute, so opening a long book, its reader and the library in quick
   succession could reach "Too many requests".

@@ -6,6 +6,7 @@ import { readAiModes } from "../../booklets/ai-modes";
 import { readManagerModel } from "../../booklets/manager-model";
 import { responsivenessReport } from "../../booklets/responsiveness";
 import { dateInput, define, iso, type DiagnosticContext } from "../context";
+import { readLimit } from "../../db-time";
 
 const invalid = (message: string) => new AppError("INVALID_INPUT", message);
 
@@ -66,7 +67,7 @@ export const bookletsInspect = define({
           "definition.domainAdapter.version": "2",
         },
         {
-          timeoutMS,
+          ...readLimit(timeoutMS),
           limit: 20,
           projection: {
             revision: 1,
@@ -90,7 +91,7 @@ export const bookletsInspect = define({
       .find(
         { orchestratorId: { $in: managers.map((m) => m._id) } },
         {
-          timeoutMS,
+          ...readLimit(timeoutMS),
           limit: 50,
           sort: { profileId: 1, profileRevision: -1 },
           projection: {
@@ -157,7 +158,7 @@ export const bookletsInspect = define({
       .findOne(
         { _id: input.productionId },
         {
-          timeoutMS,
+          ...readLimit(timeoutMS),
           projection: {
             ownerId: 1,
             orderId: 1,
@@ -199,7 +200,7 @@ export const bookletsInspect = define({
           }>("bookletWork")
           // The newest rows are listed; the status counts below cover every row.
           .find(workScope, {
-            timeoutMS,
+            ...readLimit(timeoutMS),
             sort: { createdAt: -1 },
             limit: LISTED_WORK,
             projection: {
@@ -238,7 +239,7 @@ export const bookletsInspect = define({
               { $sort: { rows: -1 } },
               { $limit: 200 },
             ],
-            { timeoutMS },
+            readLimit(timeoutMS),
           )
           .toArray(),
         db
@@ -252,7 +253,7 @@ export const bookletsInspect = define({
               "run.target.id": production._id,
             },
             {
-              timeoutMS,
+              ...readLimit(timeoutMS),
               sort: { createdAt: -1 },
               limit: MAX_RUNS + 1,
               projection: { status: 1, createdAt: 1 },
@@ -271,7 +272,7 @@ export const bookletsInspect = define({
           .findOne(
             { _id: production.orderId },
             {
-              timeoutMS,
+              ...readLimit(timeoutMS),
               projection: {
                 "value.state": 1,
                 "value.chargedCredits": 1,
@@ -289,7 +290,7 @@ export const bookletsInspect = define({
           .find(
             { orderId: production.orderId, uid },
             {
-              timeoutMS,
+              ...readLimit(timeoutMS),
               limit: 100,
               projection: { kind: 1, ledgerId: 1, refunded: 1 },
             },
@@ -301,7 +302,11 @@ export const bookletsInspect = define({
           )
           .find(
             { orderId: production.orderId, uid },
-            { timeoutMS, limit: 200, projection: { state: 1, outcome: 1 } },
+            {
+              ...readLimit(timeoutMS),
+              limit: 200,
+              projection: { state: 1, outcome: 1 },
+            },
           )
           .toArray(),
       ],
@@ -312,7 +317,7 @@ export const bookletsInspect = define({
     const [usage, nodeUsage, ledger] = await Promise.all([
       db
         .collection("aiUsage")
-        .countDocuments({ uid, jobId: { $in: jobIds } }, { timeoutMS }),
+        .countDocuments({ uid, jobId: { $in: jobIds } }, readLimit(timeoutMS)),
       db
         .collection<{ jobId: string; id: string }>("aiUsage")
         .find(
@@ -324,7 +329,7 @@ export const bookletsInspect = define({
               $in: work.flatMap((w) => w.resultObservation?.executionId ?? []),
             },
           },
-          { timeoutMS, projection: { jobId: 1, id: 1 } },
+          { ...readLimit(timeoutMS), projection: { jobId: 1, id: 1 } },
         )
         .toArray(),
       db.collection("creditLedger").countDocuments(
@@ -339,7 +344,7 @@ export const bookletsInspect = define({
             },
           ],
         },
-        { timeoutMS },
+        readLimit(timeoutMS),
       ),
     ]);
     const used = new Set(nodeUsage.map((u) => `${u.jobId}|${u.id}`));

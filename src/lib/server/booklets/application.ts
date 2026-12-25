@@ -87,6 +87,7 @@ import { accessPermitsSession, accountAccess } from "../store/access";
 import { readWallet } from "../store/credits";
 import { readDefaultBookletPackage } from "./settings";
 import {
+  autoContinueShowMs,
   bookletPageState,
   endedAtBookLimit,
   outcomeOf,
@@ -766,6 +767,46 @@ export function bookletApplication(
         ? content.title.trim()
         : stored;
     });
+  }
+
+  /**
+   * The current names of the characters and places whose picture is finished, by subject:
+   * a rename changes the description, never the subject's label (#251).
+   */
+  async function drawnNames(p: Awaited<ReturnType<typeof repo.getProduction>>) {
+    const subjectOf = new Map(
+      p.subjects
+        .filter((s) =>
+          s.artifacts.some(
+            (a) => a.kind === "reference" && a.acceptedRevisionId,
+          ),
+        )
+        .flatMap((s) =>
+          s.artifacts.flatMap((a) =>
+            a.kind === "description" && a.acceptedRevisionId
+              ? [[a.acceptedRevisionId, s.id] as const]
+              : [],
+          ),
+        ),
+    );
+    const names = new Map<string, string>();
+    if (p.lifecycleState !== "in-progress" || !subjectOf.size) return names;
+    const rows = await db
+      .collection<{ _id: string; content?: { name?: unknown } }>(
+        "bookletRevisions",
+      )
+      .find(
+        { _id: { $in: [...subjectOf.keys()] }, ownerId: actor.uid },
+        { projection: { "content.name": 1 } },
+      )
+      .toArray();
+    for (const row of rows) {
+      const name = row.content?.name;
+      // The page's contract allows 160 characters, as a label does.
+      if (typeof name === "string" && name.trim() && name.trim().length <= 160)
+        names.set(subjectOf.get(row._id)!, name.trim());
+    }
+    return names;
   }
 
   /** The first page's picture of each finished version, as the reader shows it. */
@@ -2154,6 +2195,8 @@ export function bookletApplication(
       const command = bookletProductionCommandSchema.parse(raw);
       // Fresh ownership and v2 shape before any Run, order or quote lookup.
       await repo.getProduction(productionId);
+      // Return with `await` in every case: a bare `return promise` runs `finally`, which
+      // wakes the page, before the write settles, and leaves a refusal unhandled.
       try {
         switch (command.action) {
           case "quote-revision": {
@@ -2202,7 +2245,8 @@ export function bookletApplication(
               if (lock) throw bookletConflict(lockMessage(lock));
             }
             // The step is saved (and paid) with the price quoted then: only its Run starts.
-            if (saved && command.question) return resumeFlow(productionId);
+            if (saved && command.question)
+              return await resumeFlow(productionId);
             let request = revisionRequest(command);
             let quoteHash = command.quoteHash;
             if (command.question && !saved) {
@@ -2246,7 +2290,7 @@ export function bookletApplication(
                 await clearChangeStop(productionId);
               throw error;
             }
-            return enqueue(productionId, runKey, workflowId, null);
+            return await enqueue(productionId, runKey, workflowId, null);
           }
           case "start-version": {
             // R06: locked story/style/references change only in a new paid
@@ -2335,14 +2379,14 @@ export function bookletApplication(
             };
           }
           case "continue":
-            return continueBooklet(productionId, command.key, {
+            return await continueBooklet(productionId, command.key, {
               lateReply: command.lateReply,
               grantRetry: true,
             });
           case "resume":
-            return resumeFlow(productionId);
+            return await resumeFlow(productionId);
           case "reply":
-            return reply(productionId, command);
+            return await reply(productionId, command);
           case "finish": {
             const p = await repo.getProduction(productionId);
             // On a finished book only a repeat of the same key succeeds (its receipt
@@ -2590,8 +2634,8 @@ export function bookletApplication(
         ),
       ]);
       const statusOf = new Map(jobs.map((j) => [j._id, j.status]));
-      owned.forEach((p, index) => {
-        const state = conversationState({
+      const states = owned.map((p) =>
+        conversationState({
           production: p,
           asked: asked
             .filter((a) => a.productionId === p._id)
@@ -2601,13 +2645,31 @@ export function bookletApplication(
           latest: latest.get(p._id) ?? null,
           late: late.get(p._id) ?? new Map(),
           now: Date.now(),
-        });
+        }),
+      );
+      // G22: the same auto-continue the book page honours. Read only for a book whose
+      // newest Run carries a due mark, so the library adds no read for any other book.
+      const autoContinue = await Promise.all(
+        owned.map(async (p, index) => {
+          const job = latest.get(p._id);
+          return !states[index].working &&
+            job?.autoContinue?.state === "due" &&
+            Date.now() - job.autoContinue.at.getTime() < autoContinueShowMs
+            ? (await bookletPageState(db, actor.uid, p, job, false))
+                .autoContinue
+            : false;
+        }),
+      );
+      owned.forEach((p, index) => {
+        const state = states[index];
         const completed = p.currentManifestRevisionId !== null;
         result.set(p._id, {
           title: titles[index],
           completed,
           status: libraryStatus({
             completed,
+            state: p.lifecycleState,
+            autoContinue: autoContinue[index],
             turns: state.turns,
             working: state.working,
             charge: state.charge,
@@ -2830,7 +2892,10 @@ export function bookletApplication(
         activity,
         ...progress,
         canFinish,
-        finished: finishedOf(p.subjects),
+        finished: finishedOf(p.subjects, {
+          styleLocked: Boolean(p.stageLocks.style),
+          names: await drawnNames(p),
+        }),
         pictures,
         change: await changeScope(p, turns.at(-1)),
         canvas: {

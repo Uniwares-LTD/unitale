@@ -12,6 +12,7 @@ import { project } from "../project";
 import { getConfig } from "./config";
 import { getDatabaseConfig } from "./database-config";
 import { migrationStatus } from "./migration-report";
+import { readLimit } from "./db-time";
 
 const manifestSchema = z.strictObject({
   version: z.literal(1),
@@ -87,7 +88,7 @@ export async function readDataOperations(
   const [rows, manifest] = await Promise.all([
     db
       .collection<Document & { _id: string }>("deploymentOperations")
-      .find(filter, { projection: { _id: 0 }, timeoutMS })
+      .find(filter, { projection: { _id: 0 }, ...readLimit(timeoutMS) })
       .sort({ observedAt: -1, operationId: -1 })
       .limit(planId ? 1 : 20)
       .toArray(),

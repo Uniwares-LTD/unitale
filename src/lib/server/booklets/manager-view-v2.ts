@@ -1,5 +1,5 @@
 import "server-only";
-import { reviseAll } from "./staleness-v2";
+import { acceptNext, completeNext, reviseAll } from "./staleness-v2";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- The context is the app's own untyped JSON, as the Manager reads it. */
 type Obj = Record<string, any>;
@@ -114,6 +114,28 @@ export function managerView(context: Obj): Obj {
     latest: strip(context.latest ?? null),
     imageSettings: context.imageSettings ?? null,
   };
+  // The unaccepted list alone did not stop a finished book from pausing (#251, Book A):
+  // say what to review next, or to call complete once nothing unaccepted remains, unless
+  // a pass already waits or older work comes first.
+  const manifest = index
+    .flatMap((subject) => subject.artifacts ?? [])
+    .find((artifact: Obj) => artifact.kind === "book-manifest");
+  const next =
+    view.reviseNext || view.acceptanceReview
+      ? null
+      : acceptNext(manifest, context.manifestReview, view.unaccepted ?? []);
+  if (next) view.acceptNext = next;
+  else if (!view.reviseNext && !view.acceptanceReview) {
+    const finish = completeNext(
+      manifest,
+      context.manifestReview,
+      view.unaccepted ?? [],
+      view.unacceptedOmitted,
+      context.currentManifestRevisionId,
+      Boolean(context.hasOpenChange),
+    );
+    if (finish) view.completeNext = finish;
+  }
   return view;
 }
 

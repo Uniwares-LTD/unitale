@@ -701,9 +701,10 @@ input made nothing and is stored as `partial`; its context `work[]` row carries
 Manager still knows it may send that work again after the creator's answer, when
 `latest.result` is gone (#251). The same request sent again unchanged is still refused, and the
 refusal says to ask the creator, not to read a result. Story, art and review
-requests are filled with the answer that arrives in the same exchange, so work sent again on an
+requests the Manager sends are filled with the answer that arrives in the same exchange (a review the app starts itself reads the stored answers, so it has that one from the next exchange), so work sent again on an
 answered question carries it in `constraints.creatorAnswers` and is new work. An answer given
-with a button is sent as the option's words, never its ID.
+with a button is sent as the option's words, never its ID. Words typed on an approval or a style choice are
+sent the same way, with its subject or prompt as the question (#271).
 A dispatch its Run never started is released the same way (#64): when the worker's
 readback finds the parent execution ended, the row never started and every node of its
 service in the trace recorded on another row, it reads once more, and on the second such
@@ -912,7 +913,7 @@ imported.
   have an accepted one) when
   there are any (`staleness-v2.ts`, staging 2026-12-21; while any is listed, a dispatch that
   neither targets such work nor reviews one artifact is refused naming the one revision to send
-  next, and `reviseNext`, built over the whole book, carries that same text before anything is chosen, run 23194c5f); `unaccepted` lists, over the whole book (16 shown, `unacceptedOmitted` counting the rest), each saved artifact whose current revision is not accepted, with `reason` `never-accepted` or `newer-revision`, so the Manager reviews and accepts it before `complete` (#251, Book A: a null `acceptanceReview` was read as the manifest's); a locked stage still lets such text work be reviewed, corrected and accepted even when saved before the lock (pictures pass only with a revision made since the lock), and refuses accepted work; omission lists (`indexOmitted`, `contentsOmitted`,
+  next, and `reviseNext`, built over the whole book, carries that same text before anything is chosen, run 23194c5f); `unaccepted` lists, over the whole book (16 shown, `unacceptedOmitted` counting the rest), each saved artifact whose current revision is not accepted, with `reason` `never-accepted` or `newer-revision`, so the Manager reviews and accepts it before `complete` (#251, Book A: a null `acceptanceReview` was read as the manifest's); once the manifest is accepted and its review covers the whole book, `acceptNext` names the one such artifact to review next, and another whole-book review is refused with that same text, or, when that artifact's passing review already waits in `acceptanceReview`, with the instruction to accept it; once every artifact and the manifest are accepted and fully reviewed with no open change, `completeNext` tells the Manager to call `complete` (Book A, 2026-12-23); a locked stage still lets such text work be reviewed, corrected and accepted even when saved before the lock (pictures pass only with a revision made since the lock), and refuses accepted work; a target whose own item only asked for input counts as not made, though a sibling item of the same call was; omission lists (`indexOmitted`, `contentsOmitted`,
   `workOmitted`, `assessmentsOmitted`, `correctionsOmitted`) replace the `*Complete`
   flags; a `standIn` `latest` after a refusal is marked. The app fills the identities the
   Manager used to copy (`fills-v2.ts`: sources and targets from an `artifactId`, item IDs,
@@ -995,8 +996,10 @@ imported.
   is simulated at dispatch too, so a Fake picture runs no child; only its Generate marks
   the book fake. Since K10 a page's Prepare is drawn beside the reference pictures of the
   subjects it shows, from the stored records: the references the Manager cited, then the
-  speakers of the page's lettering, then the subjects of the manuscript units its
-  lettering comes from, each once. Each is cited as a source (so the page's image review
+  speakers of the page's lettering, then on a cover the characters its specification
+  names (by label or subject ID, as whole words, ignoring accents, Arabic vowel marks and
+  joined Arabic prepositions; since #251, because a cover prints only a title and credits), then the subjects of the manuscript units its lettering comes from,
+  then on a cover the places its specification names, each once. Each is cited as a source (so the page's image review
   attaches it beside the page) and its original is added to `references`, which makes the
   drawing an edit. The references the Manager sent or cited are its own: they are never
   left out and do not count towards the app's four; the app adds its own only while the

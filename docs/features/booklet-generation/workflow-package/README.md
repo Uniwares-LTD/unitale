@@ -214,8 +214,9 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   never spans a stage lock or a creator checkpoint. Each picture is still its own Prepare,
   Generate, retention, save and review, so cost per picture is unchanged.
 - **Page references (K10).** For a page the app adds the layout and the reference pictures of
-  the subjects it shows (Manager-cited first, then the page's speakers, then the subjects of
-  the units it shows, at most four) to the preparation, cited as sources, while their
+  the subjects it shows (Manager-cited first, then the page's speakers, then on a cover the
+  characters its specification names (#251), then the subjects of the units it shows, then
+  on a cover the places named, at most four) to the preparation, cited as sources, while their
   originals fit the 8 MiB transfer; one left out is not cited, and the Manager's own are
   refused over 8 MiB rather than trimmed. The prompt's "the app adds" list says so.
 - **Batched text reviews (K9).** One reviewer call judges up to four text or specification
@@ -266,8 +267,9 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
 - **Earlier in 0.6.0 (K11).** Two corpus cases were added (four characters ready: one prepare of four; part-way through,
   `checkpoint.undrawn` of two: one prepare of two), and the two-pictures case now also accepts
   one prepare of both. The corpus records no page pictures, so characters stand in for pages.
-  A rerun of the corpus is 71 paid calls on one prompt (75 with the derived audience cases,
-  doubled for both prompts).
+  A rerun of the corpus was then 71 paid calls on one prompt; since 2026-12-22 it is 85, or 92
+  with `--cases all` (four audience and three context-rule cases), doubled for both prompts.
+  `--package FILE` replays another Manager YAML, such as the published one beside a revision.
 
 Release order for 0.6.0 (each step needs the owner's approval for that action). State 2026-12-20: all five steps are done (the app is released, last as commit `673d84ce`; the Quality Reviewer draft was replaced and published, workflow `749d30a5` to `5ced248f`; the Manager draft is synced; the owner re-registered the Manager and re-provisioned), and the paid replay of the 0.6.0 prompt was run:
 
@@ -322,6 +324,8 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   The three default creator checkpoints (story, style, characters; owner decision
   2026-12-19) and their "finish without more questions" option are prompt text too: the
   app requires no approval and stores no "skip checkpoints" flag.
+- **Every booklet is safe for children** ([ADR 0002](../../../decisions/0002-child-safety-policy.md)).
+  Check a prompt change against that policy. Its rules and the age question are not in the prompts yet.
 - **The model is never the source of a value the system already knows** (D3 to D5, D13).
   Cite by `artifactId`; the app fills revision IDs, hashes, item IDs, registration targets,
   review windows and a Generate's preparation from its `callId` before its checks. Don't
@@ -585,7 +589,7 @@ Implementation SHA-256 at that checkpoint (historical; not recomputed since):
 `b10028f3205c200e78bae889767cfdfafebc03ad1b51cb540e0cb0268a9cae70`.
 The 13-path algorithm described below covered native YAML, five fixtures and
 the compatibility test; application code and documentation are outside that digest.
-The seven YAML files totalled 253,664 bytes then and total 342,954 bytes now (the sum of
+The seven YAML files totalled 253,664 bytes then and total 356,081 bytes now (the sum of
 the `bytes` recorded in `manifest.json`, which a compatibility test checks).
 
 Checkpoint 10C.3 adds typed conversation turns to the Manager's existing native
