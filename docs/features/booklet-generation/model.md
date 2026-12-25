@@ -65,7 +65,8 @@ booklets) and its stop count is under `runs.stoppedStepRetries`. The JSON exampl
 these fields and the complete diagram includes them; see [stopped steps](../../runs.md#stopped-steps).
 
 K8 (2026-12-20) adds one optional field to the booklet Run's `aiJobs` row, written in the
-Run's settlement transaction when its outcome is `step_budget`:
+Run's settlement transaction when its outcome is `step_budget` or its workflow crashed
+without an outcome (#251):
 `autoContinue {state: "due" | "started" | "declined", at, tries?, reason?}`. `at` is when the
 Run ended, then when the mark was closed; `tries` counts attempts that could not start yet;
 `reason` names why the server declined (no content). A partial index on `autoContinue.at`

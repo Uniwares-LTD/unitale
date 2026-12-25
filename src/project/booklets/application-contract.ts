@@ -389,7 +389,7 @@ export const bookletConversationSchema = z.object({
   // The Manager's own words when it paused on purpose: model text, shown as data.
   // The server caps it at the same length (pauseReasonMax in page-state.ts).
   pauseReason: z.string().max(500).nullable().default(null),
-  // The Run only ran out of steps and the server has not yet continued or refused it: the
+  // The Run only ran out of steps, or crashed, and the server has not yet continued or refused it: the
   // page shows the book carrying on, not a pause (#64, K8).
   autoContinue: z.boolean().default(false),
   // At the book-limit pause: the book can be finished as it is, with its accepted pages

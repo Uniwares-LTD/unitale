@@ -112,8 +112,8 @@ export type AiJob = {
   cancelRequested: boolean;
   // Why the worker, not the creator, asked to stop the Run (#64, checkpoint 7).
   stopReason?: "step-limit";
-  // A booklet Run that ended at its own step budget is carried on by the server (#64,
-  // K8): `due` until a continue was started or refused; no content.
+  // A booklet Run that ended at its own step budget, or crashed (#251), is carried on by
+  // the server (#64, K8): `due` until a continue was started or refused; no content.
   autoContinue?: {
     state: "due" | "started" | "declined";
     at: Date;

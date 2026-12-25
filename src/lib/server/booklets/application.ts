@@ -89,12 +89,13 @@ import { readWallet } from "../store/credits";
 import { readDefaultBookletPackage } from "./settings";
 import {
   autoContinueShowMs,
+  autoContinueStreakAllows,
   bookletPageState,
   endedAtBookLimit,
-  outcomeOf,
+  endedEarly,
+  workflowCrashed,
   textAllowanceSpent,
   recentBookletRuns,
-  stepBudgetStreakAllows,
 } from "./page-state";
 import {
   finishedOf,
@@ -2415,14 +2416,14 @@ export function bookletApplication(
     },
 
     /**
-     * The server's own Continue of a Run that ended at its step budget, with the page
-     * closed or open (#64, K8, owner decision 2026-12-20). It is the creator's Continue
+     * The server's own Continue of a Run that ended at its step budget or crashed (#251),
+     * with the page closed or open (#64, K8, owner decision 2026-12-20). It is the creator's Continue
      * (`continueBooklet`, one operation) under the Run's own actor, started only where
      * that Continue starts plain work: it never charges and never needs fresh consent.
      * It declines, with a reason, when the book is not unfinished and live, an account,
-     * Run or change stop is flagged, the Run is not the newest or did not end at the step
-     * budget, 4 Runs in a row did, the Run produced no progress, a start is unfinished, or
-     * a question is open or expired.
+     * Run or change stop is flagged, the Run is not the newest or ended another way, 4 Runs
+     * in a row did (or 2 crashed), the Run produced no progress (a crash needs none), a
+     * start is unfinished, or a question is open or expired.
      * A repeat or a concurrent call uses the same key, so one Run starts.
      */
     async carryOn(
@@ -2458,13 +2459,10 @@ export function bookletApplication(
       if (p.stopRequested) return declined(`stop-${p.stopRequested.reason}`);
       const latest = await latestRun(productionId);
       if (!latest || latest._id !== stoppedJobId) return declined("superseded");
+      if (!canStartNewAttempt(latest) || !endedEarly(latest))
+        return declined("not-ended-early");
       if (
-        !canStartNewAttempt(latest) ||
-        outcomeOf(latest).code !== "step_budget"
-      )
-        return declined("not-step-budget");
-      if (
-        !stepBudgetStreakAllows(
+        !autoContinueStreakAllows(
           await recentBookletRuns(db, actor.uid, productionId),
         )
       )
@@ -2475,9 +2473,11 @@ export function bookletApplication(
       if (unbound !== null && unbound !== flowId)
         return declined("unfinished-start");
       // Progress: a specialist step that finished, or an acceptance, in the stopped Run.
-      // A Manager that only read and refused would burn paid Runs for nothing.
+      // A Manager that only read and refused would burn paid Runs for nothing. A crash can
+      // come before the first step, so it needs none: a second one in a row stops above.
       const mine = { ownerId: actor.uid, productionId, runId: latest._id };
       if (
+        !workflowCrashed(latest) &&
         !(await db.collection("bookletWork").findOne(
           {
             ...mine,
@@ -2491,6 +2491,18 @@ export function bookletApplication(
           .findOne(mine, { projection: { _id: 1 } }))
       )
         return declined("no-progress");
+      // A crash can leave a step sent but never started. The worker releases it as failed
+      // within a few readbacks; a Manager that starts sooner sees it unresolved and pauses.
+      if (
+        workflowCrashed(latest) &&
+        (await db
+          .collection("bookletWork")
+          .findOne(
+            { ...mine, status: "dispatching" },
+            { projection: { _id: 1 } },
+          ))
+      )
+        return declined("working", true);
       // The Runs setting is operations' off switch; checked before a flow is committed.
       if (!(await readSettings(db)).settings.runs.enabled)
         return declined("runs-disabled", true);
