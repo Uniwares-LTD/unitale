@@ -214,24 +214,29 @@ test("multi-target cast revision drops sibling targets from saved sources so non
   const saved = {
     subjects: [
       {
+        kind: "book",
         artifacts: [
           {
             id: "book-concept",
+            kind: "concept",
             currentRevisionId: "c2",
             acceptedRevisionId: "c2",
           },
           {
             id: "book-roster",
+            kind: "roster",
             currentRevisionId: "r2",
             acceptedRevisionId: "r2",
           },
           {
             id: "char-nour-description",
+            kind: "description",
             currentRevisionId: "n2",
             acceptedRevisionId: "n2",
           },
           {
             id: "sami-description",
+            kind: "description",
             currentRevisionId: "s2",
             acceptedRevisionId: "s2",
           },
