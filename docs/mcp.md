@@ -854,8 +854,8 @@ imported.
   its file is gone (the Run then pauses with `retention_failed`). An exchange that
   carries a decision after the creator's answer sets `humanInteraction.acted` on the
   checkpoint, so the context shows the answer as dealt with. The exchange also keeps the
-  creator's last 6 answers in `checkpoint.answered` (`{requestId, prompt, choices, labels?, text, id?}`, cut to
-  160 and 200 characters; `labels` are the chosen options' words, since #251; `id` is the question part's own ID, when it has one, since journey 5),
+  creator's last 6 plain answers plus up to 6 pinned change-starting answers in `checkpoint.answered` (`{requestId, prompt, choices, labels?, text, id?, change?}`, cut to
+  160 for prompts/labels, 200 for plain replies, and 500 for pinned change replies; `labels` are the chosen options' words, since #251; `id` is the question part's own ID, when it has one, since journey 5; `change: true` marks an answer that started a creator change so later plain questions do not evict it),
   recorded in the same write as the answer, so a later question does not erase them; the app only
   records them. A plain answer's entry also keeps the answered turn's hash (`turnHash`, a fingerprint
   of the filled turn parts) and the shown work's hash (`shownHash`, a fingerprint of the sorted
@@ -1001,9 +1001,10 @@ imported.
   the book fake. Since K10 a page's Prepare is drawn beside the reference pictures of the
   subjects it shows, from the stored records: the references the Manager cited, then the
   speakers of the page's lettering, then on a cover the characters its specification
-  names (by label or subject ID, as whole words, ignoring accents, Arabic vowel marks and
+  names (by label, subject ID, or description name, as whole words, ignoring accents, Arabic vowel marks and
   joined Arabic prepositions; since #251, because a cover prints only a title and credits), then the subjects of the manuscript units its lettering comes from,
-  then on a cover the places its specification names, each once. Each is cited as a source (so the page's image review
+  then on a story page the characters its specification names (ranked after unit subjects so they cannot displace them under the four-reference cap),
+  then the places its specification names, each once. Each is cited as a source (so the page's image review
   attaches it beside the page) and its original is added to `references`, which makes the
   drawing an edit. The references the Manager sent or cited are its own: they are never
   left out and do not count towards the app's four; the app adds its own only while the

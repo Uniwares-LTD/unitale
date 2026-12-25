@@ -992,7 +992,10 @@ test("compose and character specifications name stored subjects and revisions", 
     store(),
   );
   assert.equal(spec.items[0].input.descriptionRevisionId, "rev-description");
-  assert.deepEqual(spec.sources, [tuple("rev-description")]);
+  assert.deepEqual(spec.sources, [
+    tuple("rev-style"),
+    tuple("rev-description"),
+  ]);
   assert.deepEqual(spec.registration.targets, ["nour-image-spec"]);
 });
 
@@ -2307,8 +2310,248 @@ test("a cover is drawn beside the references of the characters its specification
   assert.deepEqual(await fill("مَهدى"), ["asset-char-nour"]);
   // One that names nobody keeps the title's unit, as before.
   assert.deepEqual(await fill("A quiet street."), ["asset-char-nour"]);
-  // A story page is unchanged: its text says who is on it.
-  assert.deepEqual(await fill("Hazel waves.", "story"), ["asset-char-nour"]);
+  // A story page naming a character in its specification also gets that reference (#251),
+  // ranked after the page's own text-unit subjects so it cannot displace them.
+  assert.deepEqual(await fill("Hazel waves.", "story"), [
+    "asset-char-nour",
+    "asset-char-hazel",
+  ]);
+});
+
+test("manuscript:write receives existing descriptions as input (never sources) and reconcile_characters adds manuscript", async () => {
+  const msRev = revision("rev-ms-a1", "book-manuscript", "book", {
+    kind: "manuscript",
+    units: [],
+  });
+  const staleDescRev = {
+    ...revision("rev-stale-desc", "char-stale-description", "stale-char", {
+      ...description,
+      name: "Stale",
+    }),
+    sources: [{ artifactId: "book-outline", revisionId: "rev-outline-old" }],
+  };
+  rows.push(msRev, staleDescRev);
+  try {
+    const prod = {
+      ...production,
+      subjects: [
+        ...production.subjects,
+        {
+          id: "book",
+          kind: "book",
+          artifacts: [
+            artifact("book-manuscript", "manuscript", "rev-ms-a1"),
+            {
+              ...artifact("book-outline", "outline", "rev-outline-new"),
+              acceptedRevisionId: "rev-outline-new",
+            },
+          ],
+        },
+        {
+          id: "new-char",
+          kind: "character",
+          label: "Pip",
+          artifacts: [],
+        },
+        {
+          id: "stale-char",
+          kind: "character",
+          label: "Stale",
+          artifacts: [
+            artifact("char-stale-description", "description", "rev-stale-desc"),
+          ],
+        },
+      ],
+    };
+    const write = await fillAction(
+      "service",
+      {
+        service: "manuscript",
+        callId: "ms-write-1",
+        operation: "write",
+        items: [{ targetId: "book" }],
+        // Even if the Manager cites a description, it is stripped from sources.
+        sources: ["char-nour-description"],
+      },
+      Object.assign(store(), { production: prod }),
+    );
+    assert.ok(
+      !write.sources.some((s: any) => s.artifactId === "char-nour-description"),
+    );
+    const existing = write.items[0].input.existingSubjects;
+    assert.ok(
+      existing.some(
+        (s: any) => s.id === "nour" && s.description?.name === "Nour",
+      ),
+    );
+    // A freshly added character without a description still reaches the writer with its label.
+    assert.deepEqual(
+      existing.find((s: any) => s.id === "new-char"),
+      { id: "new-char", kind: "character", label: "Pip" },
+    );
+    // A stale description keeps only its ID, kind, and label (no outdated body).
+    assert.deepEqual(
+      existing.find((s: any) => s.id === "stale-char"),
+      { id: "stale-char", kind: "character", label: "Stale" },
+    );
+
+    const reconcile = await fillAction(
+      "service",
+      {
+        service: "manuscript",
+        callId: "ms-rec-1",
+        operation: "reconcile_characters",
+        items: [{ targetIds: ["nour", "stale-char"] }],
+      },
+      Object.assign(store(), { production: prod }),
+    );
+    assert.ok(
+      reconcile.sources.some((s: any) => s.artifactId === "book-manuscript"),
+    );
+    assert.ok(
+      reconcile.sources.some(
+        (s: any) => s.artifactId === "char-nour-description",
+      ),
+    );
+    // Grouped reconcile items cite every target's description, not just the first (#251).
+    assert.ok(
+      reconcile.sources.some(
+        (s: any) => s.artifactId === "char-stale-description",
+      ),
+    );
+  } finally {
+    rows.splice(rows.indexOf(msRev), 1);
+    rows.splice(rows.indexOf(staleDescRev), 1);
+  }
+});
+
+test("reconcile_characters correction keeps the finding's baseline revision over current description", async () => {
+  const msRev = revision("rev-ms-rec", "book-manuscript", "book", {
+    kind: "manuscript",
+    units: [],
+  });
+  const d1 = revision("rev-desc-1", "char-nour-description", "nour", {
+    ...description,
+    name: "Nour v1",
+  });
+  const d2 = revision("rev-desc-2", "char-nour-description", "nour", {
+    ...description,
+    name: "Nour v2",
+  });
+  rows.push(msRev, d1, d2);
+  reviews.push({
+    reviewed: [
+      { artifactId: "char-nour-description", revisionId: "rev-desc-1" },
+    ],
+    findings: [
+      {
+        id: "finding-d1",
+        classification: "confirmed",
+        targetId: "char-nour-description",
+      },
+    ],
+  });
+  try {
+    const prod = {
+      ...production,
+      subjects: production.subjects.map((s) =>
+        s.id === "book"
+          ? {
+              ...s,
+              artifacts: [
+                ...s.artifacts,
+                artifact("book-manuscript", "manuscript", "rev-ms-rec"),
+              ],
+            }
+          : s.id === "nour"
+            ? {
+                ...s,
+                artifacts: [
+                  artifact(
+                    "char-nour-description",
+                    "description",
+                    "rev-desc-2",
+                  ),
+                  artifact("nour-image-spec", "image-spec"),
+                ],
+              }
+            : s,
+      ),
+    };
+    const reconcile = await fillAction(
+      "service",
+      {
+        service: "manuscript",
+        callId: "ms-rec-corr-1",
+        operation: "reconcile_characters",
+        items: [{ targetId: "nour" }],
+        registration: {
+          targets: ["char-nour-description"],
+          correction: { findingIds: ["finding-d1"] },
+        },
+      },
+      Object.assign(store(), { production: prod }),
+    );
+    const citedDesc = reconcile.sources.filter(
+      (s: any) => s.artifactId === "char-nour-description",
+    );
+    assert.deepEqual(
+      citedDesc.map((s: any) => s.revisionId),
+      ["rev-desc-1"],
+    );
+  } finally {
+    reviews.pop();
+    rows.splice(rows.indexOf(msRev), 1);
+    rows.splice(rows.indexOf(d1), 1);
+    rows.splice(rows.indexOf(d2), 1);
+  }
+});
+
+test("page-composer:compose adds style, manuscript, and lettering-referenced descriptions", async () => {
+  const msRev = revision("rev-ms-comp", "book-manuscript", "book", {
+    kind: "manuscript",
+    units: [
+      {
+        id: "u1",
+        subjects: ["nour"],
+        texts: [{ id: "t1", kind: "narration", text: "Hoot" }],
+      },
+    ],
+  });
+  rows.push(msRev);
+  try {
+    const prod = {
+      ...production,
+      subjects: production.subjects.map((s) =>
+        s.id === "book"
+          ? {
+              ...s,
+              artifacts: [
+                ...s.artifacts,
+                artifact("book-manuscript", "manuscript", "rev-ms-comp"),
+              ],
+            }
+          : s,
+      ),
+    };
+    const composed = await fillAction(
+      "service",
+      {
+        service: "page-composer",
+        callId: "comp-1",
+        operation: "compose",
+        items: [{ targetId: "page-1", input: { pageIds: ["page-1"] } }],
+      },
+      Object.assign(store(), { production: prod }),
+    );
+    const ids = composed.sources.map((s: any) => s.artifactId);
+    assert.ok(ids.includes("book-layout"));
+    assert.ok(ids.includes("book-style"));
+    assert.ok(ids.includes("book-manuscript"));
+    assert.ok(ids.includes("char-nour-description"));
+  } finally {
+    rows.splice(rows.indexOf(msRev), 1);
+  }
 });
 
 test("a page is drawn beside the references of the subjects it shows, at most four, in one read (K10)", async () => {

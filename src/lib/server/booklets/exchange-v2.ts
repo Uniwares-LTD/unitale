@@ -3991,6 +3991,9 @@ function guardPending(
 }
 /** The answers the checkpoint keeps (the latest few), so a later question does not erase them. */
 export const answeredLimit = 6;
+/** Maximum pinned change-starting answers and max characters per pinned text (prevents 64 KiB overflow). */
+export const pinnedChangeLimit = 6;
+export const pinnedChangeTextMax = 500;
 export type AnsweredRecord = {
   requestId: string;
   prompt: string;
@@ -4005,12 +4008,17 @@ export type AnsweredRecord = {
   turnHash?: string;
   /** The shown work's hash (`shownHashOf`), kept beside `turnHash`; also hidden. */
   shownHash?: string;
+  /** True for an answer that started a creator change; kept past `answeredLimit`. */
+  change?: boolean;
 };
 /**
  * Appends a question's answers to the checkpoint's list, one record per question: its prompt
  * (or an approval's subject) cut to 160 characters, the chosen IDs and their labels (cut to
- * 160), the typed text cut to 200, and the question's ID. The app only records what the creator answered; what it means
- * is the Manager's to read. An answer already recorded for this request is not recorded again.
+ * 160), the typed text cut to 200 (or `pinnedChangeTextMax` = 500 for an answer that started
+ * a creator change, marked `change: true` and capped separately at `pinnedChangeLimit` = 6 so
+ * later plain answers never push it out), and the question's ID. The app only records what
+ * the creator answered; what it means is the Manager's to read. An answer already recorded
+ * for this request is not recorded again.
  */
 export function recordAnswers(
   earlier: unknown,
@@ -4031,6 +4039,7 @@ export function recordAnswers(
     typeof interaction.turnHash === "string" &&
     interaction.change === undefined &&
     plainlyAnswered(reply);
+  const isChange = interaction.change !== undefined;
   const shown = (part: unknown) =>
     isObj(part) ? cut(part.prompt ?? part.subject, 160) : "";
   const entry = (part: unknown, r: unknown): AnsweredRecord | null => {
@@ -4052,7 +4061,8 @@ export function recordAnswers(
       ...(isObj(part) && part.type === "question" && choices.length
         ? { labels: chosenLabels(part, choices).map((v) => cut(v, 160)) }
         : {}),
-      text: cut(r.text, 200),
+      text: isChange ? cut(r.text, pinnedChangeTextMax) : cut(r.text, 200),
+      ...(isChange ? { change: true } : {}),
       ...(id ? { id } : {}),
       ...(repeatable
         ? {
@@ -4073,10 +4083,20 @@ export function recordAnswers(
           entry(questions[i], isObj(item) ? item.reply : null),
         )
       : [entry(interaction.part, reply)];
-  return [
+  const combined = [
     ...list,
     ...added.filter((r): r is AnsweredRecord => r !== null),
-  ].slice(-answeredLimit);
+  ];
+  // Keep at most the newest pinned change answers (each capped) plus the latest plain
+  // answers, so the checkpoint stays strictly bounded even with long Persian replies (#251).
+  const pinned = combined
+    .filter((r) => r.change === true)
+    .slice(-pinnedChangeLimit);
+  const recent = combined
+    .filter((r) => r.change !== true)
+    .slice(-answeredLimit);
+  const keep = new Set([...pinned, ...recent]);
+  return combined.filter((r) => keep.has(r));
 }
 /** The status and response of a human_response read, whether whole or in sections. */
 function answerOf(read: unknown): Obj | null {

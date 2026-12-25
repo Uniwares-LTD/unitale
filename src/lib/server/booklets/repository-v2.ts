@@ -2024,7 +2024,18 @@ export function bookletRepositoryV2(
               !review &&
               !row.targetIds.some((id) => book.has(id))
             )
-              throw bookletConflict(reviseAll(book));
+              throw bookletConflict(
+                reviseAll(
+                  book,
+                  new Map(
+                    p.subjects.flatMap((subject) =>
+                      subject.artifacts.map(
+                        (artifact) => [artifact.id, artifact.kind] as const,
+                      ),
+                    ),
+                  ),
+                ),
+              );
           }
           // Its Generate locks the story, which story work saved but not accepted
           // refuses (#251): refuse the preparation too, before it is spent. Checked after
