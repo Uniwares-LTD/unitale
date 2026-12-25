@@ -5634,9 +5634,28 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               /not found/i,
             );
             // Sent before the decision row exists: the reply is held on the question.
-            assert.deepEqual(await app.command(production._id, command), {
-              status: "held",
+            // The page is woken only once the reply is saved, or it would read the old state.
+            const collection = db.collection.bind(db);
+            const savedWhenWoken: boolean[] = [];
+            const watched = t.mock.method(db, "collection", (name: string) => {
+              const found = collection(name);
+              if (name === "bookletSignals") {
+                const update = found.updateOne.bind(found);
+                found.updateOne = async (...args) => {
+                  savedWhenWoken.push(
+                    !!(await collection("bookletRepositoryWrites").findOne({
+                      "reply.key": command.key,
+                    })),
+                  );
+                  return update(...args);
+                };
+              }
+              return found;
             });
+            const held = await app.command(production._id, command);
+            watched.mock.restore();
+            assert.deepEqual(held, { status: "held" });
+            assert.deepEqual(savedWhenWoken, [true]);
             assert.deepEqual(
               (await app.conversation(production._id)).turns.map((x) => [
                 x.status,
