@@ -12,12 +12,45 @@ type BookDocument = z.infer<typeof bookDocumentSchema>;
 /** PRD R14: the owner can bring a deleted book back for exactly this long. */
 export const recoveryMs = 30 * 86400_000;
 
+/** The booklet Runs of these versions and their helper Runs, with what settles them. */
+export async function bookRuns(
+  db: Db,
+  uid: string,
+  versions: string[],
+  session?: ClientSession,
+) {
+  const projection = {
+    status: 1,
+    terminationEvidence: 1,
+    operatorResolved: 1,
+    "execution.status": 1,
+  };
+  const runs = await aiJobs(db)
+    .find(
+      {
+        uid,
+        "run.target.adapter": "booklet",
+        "run.target.id": { $in: versions },
+      },
+      { session, projection },
+    )
+    .toArray();
+  // A persona responder's helper Run has no target; it belongs to its parent.
+  const helpers = await aiJobs(db)
+    .find(
+      { uid, "responder.parentId": { $in: runs.map((run) => run._id) } },
+      { session, projection },
+    )
+    .toArray();
+  return [...runs, ...helpers];
+}
+
 /**
  * Deleting one's own book (#325). Every read of a book already filters on
  * `deletion.deletedAt`, so setting it closes the library, the page, pictures and
  * downloads at once; a browser that already loaded a picture may still show its own
- * private copy (`picture-response.ts`). Nothing is erased, here or later: no job removes
- * the content after the recovery time yet. Credits, charges and Run history are records.
+ * private copy (`picture-response.ts`). Nothing is erased here: `erasure.ts` removes the
+ * content after the recovery time. Credits, charges and Run rows are records.
  */
 export function bookletDeletion(db: Db, actor: CreditActor) {
   const books = db.collection<BookDocument>("bookletBooks");
@@ -59,36 +92,14 @@ export function bookletDeletion(db: Db, actor: CreditActor) {
         { session, projection: { orderId: 1 } },
       )
       .toArray();
-    const projection = {
-      status: 1,
-      terminationEvidence: 1,
-      operatorResolved: 1,
-      "execution.status": 1,
-    };
-    const runs = await aiJobs(db)
-      .find(
-        {
-          uid: actor.uid,
-          "run.target.adapter": "booklet",
-          "run.target.id": { $in: versions.map((v) => v._id) },
-        },
-        { session, projection },
-      )
-      .toArray();
-    // A persona responder's helper Run has no target; it belongs to its parent.
-    const helpers = await aiJobs(db)
-      .find(
-        {
-          uid: actor.uid,
-          "responder.parentId": { $in: runs.map((run) => run._id) },
-        },
-        { session, projection },
-      )
-      .toArray();
+    const runs = await bookRuns(
+      db,
+      actor.uid,
+      versions.map((v) => v._id),
+      session,
+    );
     if (
-      [...runs, ...helpers].some(
-        (run) => run.status !== "succeeded" && !canStartNewAttempt(run),
-      )
+      runs.some((run) => run.status !== "succeeded" && !canStartNewAttempt(run))
     )
       return true;
     const orders = await db

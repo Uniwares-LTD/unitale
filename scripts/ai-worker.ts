@@ -35,6 +35,7 @@ import { processOneResultApplication } from "../src/lib/server/domain-results";
 import { responsivenessMaintenance } from "../src/lib/server/booklets/responsiveness";
 import { stepMaintenance } from "../src/lib/server/booklets/abandoned-calls";
 import { storageMaintenance } from "../src/lib/server/booklets/storage-cleanup";
+import { erasureMaintenance } from "../src/lib/server/booklets/erasure";
 import { autoContinueMaintenance } from "../src/lib/server/booklets/auto-continue";
 import { moduleEnabled } from "../src/lib/project";
 import type { StepLimits } from "../src/lib/contracts/settings";
@@ -181,6 +182,15 @@ async function maintenanceCycle(db: Db, recording: boolean) {
       (await storageMaintenance(db, new Date()).catch(() => {
         console.warn(
           '{"event":"storage-maintenance-failed","severity":"warn"}',
+        );
+        return false;
+      })) || worked;
+  // Deleted books past their 30 days (#325); advisory too.
+  if (moduleEnabled("booklets"))
+    worked =
+      (await erasureMaintenance(db, new Date()).catch(() => {
+        console.warn(
+          '{"event":"booklet-erasure-maintenance-failed","severity":"warn"}',
         );
         return false;
       })) || worked;

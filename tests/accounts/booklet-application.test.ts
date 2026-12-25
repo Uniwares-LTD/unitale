@@ -44,6 +44,14 @@ import {
 import { bookletsServerExtension } from "../../src/project/booklets/server";
 import { requestBookletStop } from "../../src/lib/server/booklets/stop-requests";
 import { libraryStatus } from "../../src/project/booklets/application-contract";
+import {
+  eraseExpiredBooks,
+  erasureMarginMs,
+} from "../../src/lib/server/booklets/erasure";
+import { fsObjectStore } from "../../src/lib/server/runs/object-store";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { signalBooklet } from "../../src/lib/server/booklets/signals";
 import { stopBookletSignalWatch } from "../../src/lib/server/booklets/signal-watch";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1413,6 +1421,228 @@ test("booklet application facade", async (t) => {
         assert.deepEqual(await app.deletedBooks(), []);
         for (const action of ["restore", "delete"])
           await assert.rejects(app.command(id, { action }), { status: 404 });
+      },
+    );
+    await t.test(
+      "#325: a deleted book's text and pictures are erased after 30 days, its accounting is kept",
+      async () => {
+        const root = await mkdtemp(join(tmpdir(), "erase-objects-"));
+        const store = fsObjectStore({ mode: "fs", root });
+        const { db, catalog, app, id } = await finishedBook(160);
+        const other = await app.start(start(catalog));
+        await settle(db, other.runId, "succeeded");
+        const put = async (text: string) => {
+          const bytes = Buffer.from(`${text}-${randomUUID()}`);
+          return store.put(
+            store.key(randomUUID()),
+            bytes,
+            "image/png",
+            createHash("sha256").update(bytes).digest("hex"),
+          );
+        };
+        const production = (key: string) =>
+          db.collection("bookletProductions").findOne({ _id: key as never });
+        // Words and pictures of one book, in every place a book keeps them.
+        const fill = async (key: string, word: string) => {
+          const { ownerId } = (await production(key))!;
+          const job = (await db
+            .collection("aiJobs")
+            .findOne({ "run.target.id": key }))!;
+          const files = {
+            original: await put(word),
+            small: await put(word),
+            run: await put(word),
+            upload: await put(word),
+          };
+          for (const name of [
+            "bookletRevisions",
+            "bookletRepositoryWrites",
+            "bookletWork",
+            "bookletAssessments",
+            "bookletAcceptances",
+            "bookletCallOrigins",
+            "bookletGenerations",
+            "bookletServiceWrites",
+            "bookletReviewRequests",
+            "bookletQualityReviews",
+            "bookletReuseAcceptances",
+            "bookletMcpTransferBudgets",
+            "bookletMcpTransfers",
+            "responsivenessRounds",
+          ])
+            await db.collection(name).insertOne({
+              _id: `${name}-${word}` as never,
+              ownerId,
+              productionId: key,
+              text: word,
+              // Fields of the unique indexes.
+              artifactId: word,
+              ordinal: 1,
+              callId: word,
+              actionKey: word,
+              retryOrdinal: 0,
+              scope: word,
+              key: word,
+              revisionId: word,
+              value: { target: { revisionId: word } },
+            });
+          // The first repository's receipts have no `productionId`.
+          for (const scope of [
+            `production:${key}`,
+            `book:${(await production(key))!.bookletId}`,
+          ])
+            await db.collection("bookletRepositoryWrites").insertOne({
+              _id: `${scope}-${word}` as never,
+              ownerId,
+              scope,
+              key: word,
+            });
+          await db.collection("bookletMcpTransferParts").insertOne({
+            transferId: `bookletMcpTransfers-${word}`,
+            index: 0,
+            text: word,
+          });
+          await db.collection("bookletAssets").insertOne({
+            _id: `asset-${word}` as never,
+            ownerId,
+            productionId: key,
+            state: "ready",
+            storage: { kind: "object", object: files.original },
+            variants: { 480: { mime: "image/webp", object: files.small } },
+          });
+          await db
+            .collection("bookletAssetBytes")
+            .insertOne({ assetId: `asset-${word}`, index: 0, text: word });
+          await db.collection("aiJobs").updateOne(
+            { _id: job._id },
+            {
+              $set: {
+                inputs: { text: word },
+                execution: { status: "succeeded", outputs: { text: word } },
+              },
+            },
+          );
+          for (const name of ["runEvents", "runDecisions"])
+            await db.collection(name).insertOne({
+              _id: `${name}-${word}` as never,
+              uid: ownerId,
+              jobId: job._id,
+              text: word,
+              key: word,
+              sequence: 9000,
+            });
+          await db
+            .collection("runResults")
+            .updateOne(
+              { _id: job._id },
+              { $set: { uid: ownerId, result: { text: word } } },
+              { upsert: true },
+            );
+          await db.collection("runAssets").insertOne({
+            _id: `run-${word}` as never,
+            uid: ownerId,
+            jobId: job._id,
+            logicalId: word,
+            status: "ready",
+            object: files.run,
+          });
+          await db.collection("runAssetStages").insertOne({
+            _id: `upload-${word}` as never,
+            jobId: job._id,
+            state: "uploading",
+            ...files.upload,
+            createdAt: new Date(),
+          });
+          return { files, job: job._id };
+        };
+        const gone = await fill(id, "vanishing-word");
+        const stays = await fill(other.productionId, "staying-word");
+        // Every collection that still holds a text.
+        const holding = async (text: string) => {
+          const names: string[] = [];
+          for (const { name } of await db.listCollections().toArray()) {
+            const rows = await db.collection(name).find().toArray();
+            if (JSON.stringify(rows).includes(text)) names.push(name);
+          }
+          return names.sort();
+        };
+        const kept = [
+          "consumptionCharges",
+          "consumptionOrders",
+          "creditLedger",
+          "creditReservations",
+          "aiJobs",
+        ];
+        const counts = () =>
+          Promise.all(kept.map((name) => db.collection(name).countDocuments()));
+        const before = await counts();
+        const untouched = await holding("staying-word");
+        try {
+          await app.command(id, { action: "delete" });
+          const { bookletId } = (await production(id))!;
+          const { deletion } = (await db
+            .collection("bookletBooks")
+            .findOne({ _id: bookletId }))!;
+          const deadline = deletion.recoverUntil.getTime();
+          const erase = (at: number, use: typeof store = store) =>
+            eraseExpiredBooks(db, new Date(at), { store: use });
+          // Not while it can come back, nor in the hour after.
+          assert.equal(await erase(deadline - 1), 0);
+          assert.equal(await erase(deadline + erasureMarginMs - 1), 0);
+          assert.ok(await production(id));
+          const due = deadline + erasureMarginMs;
+          // Work with an unknown outcome keeps its evidence.
+          const status = (value: string) =>
+            db
+              .collection("aiJobs")
+              .updateOne({ _id: gone.job }, { $set: { status: value } });
+          await status("unknown");
+          assert.equal(await erase(due), 0);
+          assert.ok((await holding("vanishing-word")).includes("runEvents"));
+          await status("succeeded");
+          // A storage failure loses no record of what is left; the next sweep finishes.
+          const down = async () => {
+            throw new Error("storage down");
+          };
+          assert.equal(await erase(due, { ...store, remove: down }), 0);
+          assert.ok(
+            await db.collection("bookletAssets").findOne({ productionId: id }),
+          );
+          assert.equal(await erase(due), 1);
+          assert.equal(await erase(due), 0);
+
+          assert.equal(await production(id), null);
+          assert.equal(
+            await db.collection("bookletBooks").findOne({ _id: bookletId }),
+            null,
+          );
+          // Only the Run's file rows are left, for the worker's file deletion.
+          assert.deepEqual(await holding("vanishing-word"), ["runAssetStages"]);
+          assert.equal(await store.head(gone.files.original), null);
+          assert.equal(await store.head(gone.files.small), null);
+          const queued = await db
+            .collection("runAssetStages")
+            .find({ state: "deleting" })
+            .toArray();
+          assert.deepEqual(
+            queued.map((row) => row.key).sort(),
+            [gone.files.run.key, gone.files.upload.key].sort(),
+          );
+          // Money, the order and the emptied Run stay.
+          assert.deepEqual(await counts(), before);
+          const run = (await db
+            .collection("aiJobs")
+            .findOne({ _id: gone.job }))!;
+          assert.deepEqual(run.inputs, {});
+          assert.ok(run.cleanedAt);
+          // The other book kept everything.
+          assert.deepEqual(await holding("staying-word"), untouched);
+          for (const file of Object.values(stays.files))
+            assert.ok(await store.head(file));
+          assert.ok(await production(other.productionId));
+        } finally {
+          await rm(root, { recursive: true, force: true });
+        }
       },
     );
     await t.test(
