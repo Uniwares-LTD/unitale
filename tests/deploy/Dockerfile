@@ -1,4 +1,4 @@
-FROM node:24.16.0-bookworm-slim
+FROM node:24.24.0-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 curl gnupg util-linux shellcheck restic && rm -rf /var/lib/apt/lists/*
 # Disposable recovery rehearsal tools, following MongoDB's Debian 12 repository.
 # https://www.mongodb.com/docs/v8.0/tutorial/install-mongodb-on-debian/

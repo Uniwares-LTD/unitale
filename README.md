@@ -279,7 +279,7 @@ collections. Keep encryption secrets stable to resume accepted attempts. See
 
 ## Local development
 
-Use Node.js **24.16.0**, pinned in `.nvmrc` and `.node-version`, and npm **12.0.1**. With your Node version manager, select the pinned version before installing.
+Use Node.js **24.24.0**, pinned in `.nvmrc` and `.node-version`, and npm **12.0.1**. With your Node version manager, select the pinned version before installing.
 
 ```sh
 npm ci
