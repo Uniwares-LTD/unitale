@@ -80,7 +80,13 @@ import {
   readImmutables,
   rememberImmutable,
 } from "./session-db";
-import { madeFromOlder, reviseAll, reviseFirst } from "./staleness-v2";
+import {
+  madeFromOlder,
+  reviseAll,
+  reviseFirst,
+  revisionCategoryOf,
+  stageLocked,
+} from "./staleness-v2";
 
 type CreateInput = Parameters<
   ReturnType<typeof bookletRepository>["createProduction"]
@@ -260,35 +266,6 @@ export function retryGrantable(
     row.correctionRootId ===
       correctionRootOf(p._id, row, p.revisionChargeId ?? "platform")
   );
-}
-
-/**
- * The R06 revision category a creative target belongs to, and the stage flags the
- * lock checks use: one rule for the charge scope and for ending it (requestHuman).
- */
-function revisionCategoryOf(
-  subject: Pick<ProductionV2["subjects"][number], "kind">,
-  artifact: Pick<ProductionV2["subjects"][number]["artifacts"][number], "kind">,
-) {
-  const story = [
-    "concept",
-    "outline",
-    "manuscript",
-    "roster",
-    "description",
-  ].includes(artifact.kind);
-  const style = artifact.kind === "style" || subject.kind === "style-sample";
-  const reference =
-    ["character", "location"].includes(subject.kind) &&
-    ["image-spec", "reference"].includes(artifact.kind);
-  const category = style
-    ? "style"
-    : reference
-      ? "reference"
-      : subject.kind === "page"
-        ? "page"
-        : "story";
-  return { story, style, reference, category };
 }
 
 /** Whether the checkpoint records a creator's change the app started (R06): data the
@@ -783,11 +760,9 @@ export function bookletRepositoryV2(
             : reference && p.stageLocks.references
               ? "reference"
               : null;
-      // Work made from an older version of other work is revised (or revalidated with
-      // current sources) in a locked stage too: the book cannot complete with it (2026-12-21).
-      if (locked && (await olderWork(p, [targetId], session)).has(targetId))
-        locked = null;
-      // So is a revision that work made since the lock, until it is accepted: a review
+      // Accepted work in a locked stage is kept, also when it was made from an older
+      // version of other work (#309, owner decision 2026-12-23).
+      // A revision made since the lock is still corrected until it is accepted: a review
       // of the revised cast found a defect, and its correction was refused as locked
       // (staging 2026-12-21, runs be7960dc and 2f79eaa2, paused twice).
       // #251 (Book A, moon-description): text work whose current revision is not the
@@ -1175,6 +1150,7 @@ export function bookletRepositoryV2(
    * Completion's dependency walk: every source the manifest depends on is accepted, the
    * layout matches the purchased structure and each page has its original. `asIs` also
    * takes unreviewed current revisions of work the reader never shows; it returns them.
+   * Accepted work in a locked stage is kept with the older versions it cites (#309).
    */
   async function completionWalk(
     p: ProductionV2,
@@ -1201,7 +1177,11 @@ export function bookletRepositoryV2(
     // Each dependency with the artifact that cites it, so a refusal names both.
     const pending = draft.sources
       .filter((source) => source.artifactId !== draft.artifactId)
-      .map((source) => ({ ...source, citedBy: draft.artifactId }));
+      .map((source) => ({
+        ...source,
+        citedBy: draft.artifactId,
+        citedByRevision: draft._id,
+      }));
     while (pending.length) {
       const source = pending.pop()!;
       const entry = entries.get(source.artifactId);
@@ -1215,16 +1195,31 @@ export function bookletRepositoryV2(
         !shownKinds.has(entry.artifact.kind);
       if (unreviewed && entry.artifact.acceptedRevisionId !== source.revisionId)
         unaccepted.add(source.artifactId);
+      // Accepted work in a locked stage is kept, so an older version it cites is taken,
+      // unless the cited work was never accepted.
+      const citing = entries.get(source.citedBy);
+      const citingKept =
+        !!citing &&
+        citing.artifact.acceptedRevisionId === source.citedByRevision &&
+        stageLocked(p.stageLocks, citing.subject, citing.artifact);
+      const kept =
+        citingKept &&
+        !!entry?.artifact.acceptedRevisionId &&
+        entry.artifact.currentRevisionId !== source.revisionId &&
+        entry.artifact.acceptedRevisionId !== source.revisionId;
       if (
         !unreviewed &&
+        !kept &&
         entry?.artifact.acceptedRevisionId !== source.revisionId
       )
         // Name the artifact and why, so the Manager can act on it (#251:
-        // an unnamed refusal led it to re-save the manifest and pause).
+        // an unnamed refusal led it to re-save the manifest and pause). The lock forbids
+        // revising kept work, so its never-accepted source is accepted instead.
         throw bookletConflict(
           !entry
             ? `Revise ${source.citedBy} first: it cites ${source.artifactId}, which this book does not have.`
-            : entry.artifact.currentRevisionId === source.revisionId
+            : entry.artifact.currentRevisionId === source.revisionId ||
+                (citingKept && !entry.artifact.acceptedRevisionId)
               ? `Review and accept ${source.artifactId} first: ${source.citedBy} was made from it and it is not accepted yet. Then complete again.`
               : reviseFirst(source.citedBy, [source.artifactId]),
         );
@@ -1251,7 +1246,9 @@ export function bookletRepositoryV2(
         throw bookletConflict(
           "Match the manifest dependency identity to its owned revision: it differs.",
         );
-      if (selected.has(row._id)) continue;
+      // A kept older version is history: never selected (an old layout or picture could be
+      // chosen below), and its own sources are not followed.
+      if (kept || selected.has(row._id)) continue;
       selected.set(row._id, row);
       // Same-artifact predecessor sources are historical lineage, not current dependencies.
       pending.push(
@@ -1260,6 +1257,7 @@ export function bookletRepositoryV2(
           .map((dependency) => ({
             ...dependency,
             citedBy: row.artifactId,
+            citedByRevision: row._id,
           })),
       );
     }
@@ -2156,7 +2154,7 @@ export function bookletRepositoryV2(
                     ? ["story", "style", "references"]
                     : ["story", "style"];
               // A stage locks only with none of its work made from an older version of
-              // other work: once locked, nothing would show it before completion.
+              // other work: once locked, it is kept as it is.
               const locking = stages.filter((stage) => !p.stageLocks[stage]);
               if (locking.length) {
                 const kinds = new Set(
@@ -2752,8 +2750,8 @@ export function bookletRepositoryV2(
             if (revision.kind !== "book-manifest")
               await guardCreativeTargets(p, [revision.artifactId], session, {
                 // A locked stage's current revision predates the lock, or was made
-                // since under guardCreativeTargets' exceptions (work made from older
-                // work, then its unaccepted revisions); a repeat acceptance stays refused.
+                // since under guardCreativeTargets' exception for unaccepted revisions; a
+                // repeat acceptance stays refused.
                 lockedStagesOpen:
                   artifact.currentRevisionId === revision._id &&
                   artifact.acceptedRevisionId !== revision._id,
