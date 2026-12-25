@@ -698,8 +698,12 @@ rows and the reconcile summary both carry `failureReason`. A specialist that onl
 input made nothing and is stored as `partial`; its context `work[]` row carries
 `needs_input: {proposals: 0, limitations}` (three reasons of at most 200 characters), so the
 Manager still knows it may send that work again after the creator's answer, when
-`latest.result` is gone (#251). The same request sent again unchanged is still refused, and the
-refusal says to ask the creator, not to read a result. Story, art and review
+`latest.result` is gone (#251). Any other `partial` row with items that made nothing names
+them in `unmade`: their `targetIds`, `status` and `limitations` (`needs_input`) or
+`failureReason` (`failed`), at most 200 characters each and about 600 together. A target
+leaves `unmade` once it has a newer version or a newer result. The same request sent again
+unchanged is still refused, and the refusal says to ask the creator, not to read a result.
+Story, art and review
 requests the Manager sends are filled with the answer that arrives in the same exchange (a review the app starts itself reads the stored answers, so it has that one from the next exchange), so work sent again on an
 answered question carries it in `constraints.creatorAnswers` and is new work. An answer given
 with a button is sent as the option's words, never its ID. Words typed on an approval or a style choice are

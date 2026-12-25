@@ -3081,9 +3081,16 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
       await db.collection("bookletCallOrigins").deleteMany({});
     };
     // The Manager sends specifications as final; the rule is the same either way.
-    for (const final of [false, true])
+    // A failed item is not sent again as new work, but a final step still keeps its sibling.
+    for (const [final, second] of [
+      [false, "needs_input"],
+      [true, "needs_input"],
+      [true, "failed"],
+    ] as const)
       await named(
-        "an item that only asked for input is sent again, though its sibling was made, final " +
+        "an item that made nothing (" +
+          second +
+          ") leaves its made sibling, and is sent again if it only asked, final " +
           final +
           " (#251)",
         async () => {
@@ -3097,7 +3104,8 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
             intent: "create",
             items: subjects.map((id) => ({
               itemId: "item-" + id,
-              targetId: id,
+              // Both ways the Manager names an item's subject.
+              ...(final ? { targetIds: [id] } : { targetId: id }),
               input: { instruction: "Specify a style sample.", ...input },
             })),
             sources: ["style"],
@@ -3153,13 +3161,21 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
                 // The first was made: sending it again is still a repeat.
                 [specs("again-1", ["sample-1"], { note: "Again." })],
                 // The second made nothing, so it is new work.
-                async () => {
-                  await fake(true);
-                  return [specs("again-2", ["sample-2"], { note: "At dusk." })];
-                },
+                ...(second === "needs_input"
+                  ? [
+                      async () => {
+                        await fake(true);
+                        return [
+                          specs("again-2", ["sample-2"], { note: "At dusk." }),
+                        ];
+                      },
+                    ]
+                  : []),
                 pause,
               ],
               children: {
+                // A final result that is saved goes on to its review.
+                "quality-reviewer": (request) => verdict(request, "pass"),
                 "art-director": (request) =>
                   pack("art-director", request, {
                     items: [
@@ -3181,7 +3197,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
                       },
                       {
                         itemId: "item-sample-2",
-                        status: "needs_input",
+                        status: second,
                         proposals: [],
                         limitations: ["Which time of day?"],
                       },
@@ -3203,7 +3219,43 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
             const resent = await db
               .collection("bookletWork")
               .findOne({ callId: "again-2" });
-            assert.equal(resent?.status, "succeeded");
+            assert.equal(
+              resent?.status,
+              second === "needs_input" ? "succeeded" : undefined,
+            );
+            // A final result keeps what was made, though a sibling item made nothing.
+            const kept = await db
+              .collection("bookletRevisions")
+              .countDocuments({ artifactId: "sample-1-spec" });
+            assert.equal(kept, final ? 1 : 0, JSON.stringify(refused));
+            // Every later context says why the second has no version, until its own newer
+            // result: after the save, the result that said so is no longer in it.
+            const unmade = [
+              {
+                targetIds: ["sample-2-spec"],
+                status: second,
+                ...(second === "failed"
+                  ? { failureReason: "Which time of day?" }
+                  : { limitations: ["Which time of day?"] }),
+              },
+            ];
+            let named = 0;
+            let settled = 0;
+            for (const reply of run.replies) {
+              if (!reply.context) continue;
+              const facts: any[] = JSON.parse(reply.context).work ?? [];
+              const row = facts.find((w) => w.callId === "both");
+              if (row?.status !== "partial") continue;
+              const answered = facts.some(
+                (w) => w.callId === "again-2" && w.status === "succeeded",
+              );
+              assert.deepEqual(row.unmade, answered ? undefined : unmade);
+              assert.equal(row.needs_input, undefined);
+              if (answered) settled++;
+              else named++;
+            }
+            assert.ok(named >= 2, "named in " + named + " contexts");
+            assert.equal(settled > 0, second === "needs_input");
           } finally {
             await fake(false);
           }
