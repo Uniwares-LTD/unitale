@@ -301,7 +301,8 @@ test("while work made from older work remains, the view names the revision to se
     next,
     new RegExp(`^Revise ${artifacts[0].id} first \\(intent revise\\)`),
   );
-  assert.match(next, /A locked stage allows this revision/);
+  assert.match(next, /Nothing else is built or reviewed until then/);
+  assert.doesNotMatch(next, /locked stage/);
   assert.match(
     next,
     new RegExp(
@@ -648,4 +649,80 @@ test("a finished book with one part not accepted says which part to review next 
     { unaccepted: [] },
   ])
     assert.equal(managerView({ ...context, ...change }).acceptNext, undefined);
+});
+
+test("a fully accepted and reviewed book tells the Manager to call complete (#251)", () => {
+  const context: any = {
+    index: [
+      {
+        id: "book",
+        kind: "book",
+        artifacts: [
+          {
+            id: "book-manifest",
+            kind: "book-manifest",
+            currentRevisionId: "rev-manifest",
+            acceptedRevisionId: "rev-manifest",
+          },
+        ],
+      },
+    ],
+    unaccepted: [],
+    unacceptedOmitted: 0,
+    acceptanceReview: null,
+    manifestReview: {
+      manifestRevisionId: "rev-manifest",
+      required: { pages: 5, originals: 5, comparisons: 0 },
+      covered: { pages: 5, originals: 5, comparisons: 0 },
+    },
+  };
+  assert.match(
+    managerView(context).completeNext,
+    /^Every part and the page list are accepted and fully reviewed: call complete now\./,
+  );
+  // Stays omitted while anything remains unaccepted, omitted, unreviewed, pending
+  // acceptance, or made from older work.
+  for (const change of [
+    { unacceptedOmitted: 1 },
+    {
+      unaccepted: [
+        {
+          artifactId: "moon-description",
+          kind: "description",
+          reason: "never-accepted",
+        },
+      ],
+    },
+    { manifestReview: { ...context.manifestReview, covered: { pages: 4 } } },
+    { acceptanceReview: { revisionId: "rev-moon" } },
+    { reviseNext: "Revise book-outline first" },
+    { currentManifestRevisionId: "rev-manifest" },
+    { hasOpenChange: true },
+    {
+      currentManifestRevisionId: "rev-older-manifest",
+      hasOpenChange: true,
+    },
+  ])
+    assert.equal(
+      managerView({ ...context, ...change }).completeNext,
+      undefined,
+    );
+  // Once no open change remains and a newer manifest is accepted, the hint returns.
+  assert.match(
+    managerView({
+      ...context,
+      currentManifestRevisionId: "rev-older-manifest",
+    }).completeNext,
+    /^Every part and the page list are accepted and fully reviewed: call complete now\./,
+  );
+  // The internal open-change flag never leaks into the Manager's view.
+  assert.equal(
+    "hasOpenChange" in managerView({ ...context, hasOpenChange: true }),
+    false,
+  );
+  assert.equal(
+    "currentManifestRevisionId" in
+      managerView({ ...context, currentManifestRevisionId: "rev-manifest" }),
+    false,
+  );
 });
