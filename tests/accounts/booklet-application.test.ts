@@ -30,6 +30,12 @@ import {
 import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
 import { enqueueBookletRun } from "../../src/lib/server/booklets/runs";
 import {
+  adminBookletList,
+  adminBookletPicture,
+  adminBookletView,
+  readOnlyDb,
+} from "../../src/lib/server/booklets/admin-books";
+import {
   bookletAdminView,
   updateBookletDefaultPackage,
   updateBookletRetryDefaults,
@@ -241,6 +247,108 @@ test("booklet application facade", async (t) => {
     await orchestrator(db, "booklet-v2");
     await policy(db, "booklet-v2");
     return { db, catalog, app: bookletApplication(db, owner, { types }) };
+  }
+  // Synthetic saved state (Manager writes are covered by MCP suites): a
+  // selected cover, a draft page and a staging picture.
+  async function seedPictures(db: Db, productionId: string) {
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+      "base64",
+    );
+    const sha256 = createHash("sha256").update(png).digest("hex");
+    const art = (
+      id: string,
+      kind: string,
+      current: string | null,
+      accepted: string | null,
+    ) => ({
+      id,
+      kind,
+      currentRevisionId: current,
+      acceptedRevisionId: accepted,
+    });
+    await db.collection("bookletProductions").updateOne(
+      { _id: productionId as never },
+      {
+        $set: {
+          subjects: [
+            {
+              id: "cover",
+              kind: "page",
+              label: "Cover",
+              pageRole: "cover",
+              artifacts: [
+                art("cover-image", "page-image", "rev-cover", "rev-cover"),
+              ],
+            },
+            {
+              id: "page-1",
+              kind: "page",
+              label: "Page 1",
+              pageRole: "story",
+              artifacts: [art("page-1-image", "page-image", "rev-draft", null)],
+            },
+          ],
+        },
+      },
+    );
+    await db.collection("bookletRevisions").insertMany([
+      {
+        _id: "rev-cover" as never,
+        ownerId: owner.uid,
+        productionId,
+        artifactId: "cover-image",
+        documentVersion: 2,
+        assets: [{ assetId: "asset-cover", sha256 }],
+      },
+      {
+        _id: "rev-draft" as never,
+        ownerId: owner.uid,
+        productionId,
+        artifactId: "page-1-image",
+        documentVersion: 2,
+        assets: [{ assetId: "asset-draft", sha256 }],
+      },
+    ]);
+    const asset = (id: string, state: string, production = productionId) => ({
+      _id: id as never,
+      documentVersion: 1,
+      ownerId: owner.uid,
+      productionId: production,
+      operationId: "op",
+      outputKey: id,
+      inputHash: sha256,
+      sha256,
+      bytes: png.length,
+      mime: "image/png",
+      width: 1,
+      height: 1,
+      state,
+      storage: { kind: "mongo" },
+      sourceRevisions: [],
+      originalAssetId: null,
+      attachments: [],
+      fence: 1,
+      createdAt: new Date(),
+    });
+    await db
+      .collection("bookletAssets")
+      .insertMany([
+        asset("asset-cover", "ready"),
+        asset("asset-draft", "ready"),
+        asset("asset-staging", "staging"),
+      ]);
+    await db.collection("bookletAssetBytes").insertMany(
+      ["asset-cover", "asset-draft", "asset-staging"].map((assetId) => ({
+        _id: (assetId + ":0") as never,
+        assetId,
+        index: 0,
+        sha256,
+        bytes: new Binary(png),
+      })),
+    );
+
+    return { png };
   }
   const start = (
     catalog: { id: string; revision: number; hash: string },
@@ -539,109 +647,7 @@ test("booklet application facade", async (t) => {
         const { db, catalog, app } = await fixture();
         const { productionId } = await app.start(start(catalog));
         const other = await app.start(start(catalog));
-        // Synthetic saved state (Manager writes are covered by MCP suites).
-        const png = Buffer.from(
-          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
-          "base64",
-        );
-        const sha256 = createHash("sha256").update(png).digest("hex");
-        const art = (
-          id: string,
-          kind: string,
-          current: string | null,
-          accepted: string | null,
-        ) => ({
-          id,
-          kind,
-          currentRevisionId: current,
-          acceptedRevisionId: accepted,
-        });
-        await db.collection("bookletProductions").updateOne(
-          { _id: productionId as never },
-          {
-            $set: {
-              subjects: [
-                {
-                  id: "cover",
-                  kind: "page",
-                  label: "Cover",
-                  pageRole: "cover",
-                  artifacts: [
-                    art("cover-image", "page-image", "rev-cover", "rev-cover"),
-                  ],
-                },
-                {
-                  id: "page-1",
-                  kind: "page",
-                  label: "Page 1",
-                  pageRole: "story",
-                  artifacts: [
-                    art("page-1-image", "page-image", "rev-draft", null),
-                  ],
-                },
-              ],
-            },
-          },
-        );
-        await db.collection("bookletRevisions").insertMany([
-          {
-            _id: "rev-cover" as never,
-            ownerId: owner.uid,
-            productionId,
-            artifactId: "cover-image",
-            documentVersion: 2,
-            assets: [{ assetId: "asset-cover", sha256 }],
-          },
-          {
-            _id: "rev-draft" as never,
-            ownerId: owner.uid,
-            productionId,
-            artifactId: "page-1-image",
-            documentVersion: 2,
-            assets: [{ assetId: "asset-draft", sha256 }],
-          },
-        ]);
-        const asset = (
-          id: string,
-          state: string,
-          production = productionId,
-        ) => ({
-          _id: id as never,
-          documentVersion: 1,
-          ownerId: owner.uid,
-          productionId: production,
-          operationId: "op",
-          outputKey: id,
-          inputHash: sha256,
-          sha256,
-          bytes: png.length,
-          mime: "image/png",
-          width: 1,
-          height: 1,
-          state,
-          storage: { kind: "mongo" },
-          sourceRevisions: [],
-          originalAssetId: null,
-          attachments: [],
-          fence: 1,
-          createdAt: new Date(),
-        });
-        await db
-          .collection("bookletAssets")
-          .insertMany([
-            asset("asset-cover", "ready"),
-            asset("asset-draft", "ready"),
-            asset("asset-staging", "staging"),
-          ]);
-        await db.collection("bookletAssetBytes").insertMany(
-          ["asset-cover", "asset-draft", "asset-staging"].map((assetId) => ({
-            _id: (assetId + ":0") as never,
-            assetId,
-            index: 0,
-            sha256,
-            bytes: new Binary(png),
-          })),
-        );
+        const { png } = await seedPictures(db, productionId);
 
         const view = await app.view(productionId);
         assert.deepEqual(Object.keys(view).sort(), [
@@ -703,6 +709,273 @@ test("booklet application facade", async (t) => {
         await assert.rejects(
           app.original(productionId, "missing"),
           /not found|not in this booklet/,
+        );
+      },
+    );
+
+    await t.test(
+      "#228 administrators read another user's booklet without changing it",
+      async () => {
+        const { db, catalog, app } = await fixture();
+        const { productionId } = await app.start(start(catalog));
+        const other = await app.start(start(catalog));
+        const { png } = await seedPictures(db, productionId);
+        const notFound = (error: unknown) =>
+          (error as { status?: number }).status === 404;
+        const forbidden = (error: unknown) =>
+          (error as { status?: number }).status === 403;
+        // Every record except the audit trail and the admin access tick.
+        const snapshot = async () => {
+          const names = (await db.listCollections().toArray())
+            .map((c) => c.name)
+            .filter((name) => !["auditEvents", "control"].includes(name))
+            .sort();
+          return JSON.stringify(
+            await Promise.all(
+              names.map(async (name) => [
+                name,
+                await db.collection(name).find().sort({ _id: 1 }).toArray(),
+              ]),
+            ),
+          );
+        };
+        const audits = () =>
+          db
+            .collection("auditEvents")
+            .find({ event: "booklet-admin-view" })
+            .sort({ timestamp: 1 })
+            .toArray();
+        const before = await snapshot();
+
+        const list = await adminBookletList(db, admin, { owner: owner.uid });
+        assert.deepEqual(
+          list.rows.map((row) => row.productionId).sort(),
+          [productionId, other.productionId].sort(),
+        );
+        assert.deepEqual(
+          (await adminBookletList(db, admin, { book: productionId })).rows.map(
+            (row) => [row.productionId, row.ownerId],
+          ),
+          [[productionId, owner.uid]],
+        );
+        const viewed = await adminBookletView(
+          db,
+          admin,
+          productionId,
+          " Ticket 42 ",
+        );
+        assert.equal(viewed.ownerId, owner.uid);
+        assert.equal(viewed.reason, "Ticket 42");
+        const picture = await adminBookletPicture(
+          db,
+          admin,
+          productionId,
+          "asset-cover",
+        );
+        assert.equal(picture.mime, "image/png");
+        assert.ok(picture.bytes.equals(png));
+        // Viewing wrote no booklet, work, Run, wallet, credit or account record.
+        assert.equal(await snapshot(), before);
+        const [event] = await audits();
+        assert.deepEqual(
+          {
+            ...event,
+            _id: typeof event._id,
+            timestamp: typeof event.timestamp,
+          },
+          {
+            _id: "string",
+            event: "booklet-admin-view",
+            actorUid: admin.uid,
+            targetUid: owner.uid,
+            productionId,
+            reason: "Ticket 42",
+            timestamp: "object",
+          },
+        );
+        // One row per opening; pictures add none. A blank reason is the default.
+        assert.equal(
+          (await adminBookletView(db, admin, productionId, "  ")).reason,
+          "Support review",
+        );
+        // Overlong reasons are truncated rather than silently replaced.
+        const longReason = "r".repeat(250);
+        assert.equal(
+          (await adminBookletView(db, admin, productionId, longReason)).reason,
+          "r".repeat(200),
+        );
+        assert.equal((await audits()).length, 3);
+
+        // Older production IDs find their live book and open that older version.
+        const olderProductionId = "f".repeat(64);
+        await db.collection("bookletProductions").insertOne({
+          _id: olderProductionId as never,
+          ownerId: owner.uid,
+          bookletId: (await db
+            .collection("bookletBooks")
+            .findOne({ currentProductionId: productionId }))!._id,
+        });
+        assert.deepEqual(
+          (
+            await adminBookletList(db, admin, { book: olderProductionId })
+          ).rows.map((row) => row.productionId),
+          [olderProductionId],
+        );
+        // A new version not paid for yet: the row opens what the owner still sees, and
+        // shows when the work last changed, not when the book was started.
+        const productions = db.collection("bookletProductions");
+        const changedAt = new Date("2030-01-02T03:04:05.000Z");
+        const { lifecycleState, sourceProductionId, updatedAt } =
+          (await productions.findOne({ _id: productionId as never }))!;
+        await productions.updateOne(
+          { _id: productionId as never },
+          {
+            $set: {
+              lifecycleState: "draft",
+              sourceProductionId: olderProductionId,
+              updatedAt: changedAt,
+            },
+          },
+        );
+        const drafted = (
+          await adminBookletList(db, admin, { owner: owner.uid })
+        ).rows.find((row) => row.productionId === olderProductionId);
+        assert.equal(drafted?.updatedAt, changedAt.toISOString());
+        // Searching for the unpaid version itself opens the same book.
+        assert.deepEqual(
+          (await adminBookletList(db, admin, { book: productionId })).rows.map(
+            (row) => row.productionId,
+          ),
+          [olderProductionId],
+        );
+        await productions.updateOne(
+          { _id: productionId as never },
+          { $set: { lifecycleState, sourceProductionId, updatedAt } },
+        );
+        await db
+          .collection("bookletProductions")
+          .deleteOne({ _id: olderProductionId as never });
+
+        // Non-administrators are refused and leave no audit row.
+        const member = { uid: stranger.uid, auth_time: 1 };
+        await assert.rejects(adminBookletList(db, member, {}), forbidden);
+        await assert.rejects(
+          adminBookletView(db, member, productionId, null),
+          forbidden,
+        );
+        await assert.rejects(
+          adminBookletPicture(db, member, productionId, "asset-cover"),
+          forbidden,
+        );
+        assert.equal((await audits()).length, 3);
+
+        // Missing or malformed IDs and unattached pictures are not found.
+        for (const id of ["0".repeat(64), "../books", ""])
+          await assert.rejects(adminBookletView(db, admin, id, null), notFound);
+        for (const [production, asset] of [
+          [productionId, "asset-staging"],
+          [productionId, "missing"],
+          [other.productionId, "asset-cover"],
+          ["0".repeat(64), "asset-cover"],
+        ])
+          await assert.rejects(
+            adminBookletPicture(db, admin, production, asset),
+            notFound,
+          );
+        assert.equal((await audits()).length, 3);
+        assert.equal(await snapshot(), before);
+
+        // A suspended owner's book still opens for review.
+        const access = db.collection("accountAccess");
+        const status = (value: string) =>
+          access.updateOne(
+            { _id: owner.uid as never },
+            { $set: { status: value } },
+          );
+        await status("suspended");
+        const suspended = await adminBookletView(db, admin, productionId, null);
+        await status("active");
+        // The administrator sees what the owner sees.
+        assert.deepEqual(
+          suspended.conversation,
+          await app.conversation(productionId),
+        );
+
+        // A deleted book is not found and records no opening.
+        const books = db.collection("bookletBooks");
+        const deleted = (value: Date | null) =>
+          books.updateOne(
+            { currentProductionId: productionId },
+            { $set: { "deletion.deletedAt": value } },
+          );
+        const opened = (await audits()).length;
+        await deleted(new Date());
+        await assert.rejects(
+          adminBookletView(db, admin, productionId, "Deleted"),
+          notFound,
+        );
+        await deleted(null);
+        assert.equal((await audits()).length, opened);
+
+        // The read-only view also refuses writes outside plain collection calls.
+        const guarded = readOnlyDb(db);
+        const refused = /Read-only booklet view refused/;
+        // Driver getters still work through the guard, and the client view is stable.
+        assert.equal(
+          guarded.collection("auditEvents").collectionName,
+          "auditEvents",
+        );
+        assert.equal(guarded.databaseName, db.databaseName);
+        assert.equal(guarded.client, guarded.client);
+        assert.throws(
+          () => guarded.createIndex("auditEvents", { x: 1 }),
+          refused,
+        );
+        assert.throws(() => guarded.runCursorCommand({ ping: 1 }), refused);
+        assert.throws(() => guarded.setProfilingLevel("all"), refused);
+        await assert.rejects(
+          async () =>
+            guarded.collection("auditEvents").aggregate([{ $merge: "x" }]),
+          refused,
+        );
+        assert.throws(() => guarded.aggregate([{ $out: "x" }]), refused);
+        assert.throws(() => guarded.aggregate([{ $merge: "x" }]), refused);
+        assert.throws(
+          () => guarded.collection("auditEvents").dropIndexes(),
+          refused,
+        );
+        assert.throws(
+          () => guarded.collection("auditEvents").initializeOrderedBulkOp(),
+          refused,
+        );
+        assert.throws(
+          () => guarded.collection("auditEvents").initializeUnorderedBulkOp(),
+          refused,
+        );
+        const cols = await guarded.collections();
+        assert.ok(cols.length > 0);
+        assert.throws(() => cols[0].dropIndexes(), refused);
+        assert.throws(() => guarded.client.db("other"), refused);
+        assert.throws(() => guarded.admin(), refused);
+        assert.throws(
+          () =>
+            (
+              guarded.collection("auditEvents") as unknown as {
+                client: () => void;
+              }
+            ).client(),
+          refused,
+        );
+        assert.throws(() => guarded.command({ ping: 1 }), refused);
+        assert.throws(() => guarded.dropDatabase(), refused);
+        // Plain reads still work.
+        const [count] = await guarded
+          .collection("auditEvents")
+          .aggregate<{ n: number }>([{ $count: "n" }])
+          .toArray();
+        assert.equal(
+          count.n,
+          await db.collection("auditEvents").countDocuments(),
         );
       },
     );

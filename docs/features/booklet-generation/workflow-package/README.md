@@ -214,8 +214,9 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   never spans a stage lock or a creator checkpoint. Each picture is still its own Prepare,
   Generate, retention, save and review, so cost per picture is unchanged.
 - **Page references (K10).** For a page the app adds the layout and the reference pictures of
-  the subjects it shows (Manager-cited first, then the page's speakers, then the subjects of
-  the units it shows, at most four) to the preparation, cited as sources, while their
+  the subjects it shows (Manager-cited first, then the page's speakers, then on a cover the
+  characters its specification names (#251), then the subjects of the units it shows, then
+  on a cover the places named, at most four) to the preparation, cited as sources, while their
   originals fit the 8 MiB transfer; one left out is not cited, and the Manager's own are
   refused over 8 MiB rather than trimmed. The prompt's "the app adds" list says so.
 - **Batched text reviews (K9).** One reviewer call judges up to four text or specification

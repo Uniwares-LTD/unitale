@@ -101,6 +101,7 @@ test("a proposal is the checkpoint's interaction, and a decline is answered unde
       requestId: "r1",
       prompt: "Set the story by the sea.",
       choices: ["decline"],
+      labels: ["decline"],
       text: "",
       id: "seaside",
       turnHash: turnHashOf(asked),
@@ -170,6 +171,37 @@ test("a proposal keeps every word that asked for it, for the Manager and the spe
       },
     ],
   );
+  // A later question replaces it: the pinned change still carries those words (#251), and
+  // a declined one still says so.
+  const later = (choice: string) =>
+    (
+      creatorFacts({
+        brief: {},
+        checkpoint: {
+          answered: recordAnswers(
+            [],
+            {
+              ...second.humanInteraction,
+              asked: "Make it night.",
+              ...(choice === "confirm"
+                ? { change: { category: "story", subjects: [] } }
+                : {}),
+            },
+            reply([choice], ""),
+          ),
+          humanInteraction: { requestId: "r9", part: question },
+        },
+      }) as any
+    ).creatorAnswers;
+  assert.deepEqual(later("confirm"), [
+    {
+      question: "Set the story by the sea.",
+      answer: "confirm; Make it night.",
+    },
+  ]);
+  assert.deepEqual(later("decline"), [
+    { question: "Set the story by the sea.", answer: "decline" },
+  ]);
   // A declined proposal's words do not follow the next one, nor a plain question.
   second.humanInteraction.response = reply(["decline"], "");
   assert.equal(ask(second, "r3").humanInteraction.asked, undefined);

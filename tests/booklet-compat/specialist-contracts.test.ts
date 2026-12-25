@@ -1428,11 +1428,18 @@ test("the page composer names only text IDs and offsets; code supplies the rest 
 test("composing copies each panel's id, noText and lettering from the cited layout", () => {
   const compose = good.find((c) => c.operation === "compose")!;
   const r = sent(compose);
+  // Reordered panels with valid layout IDs match by ID (never by position).
   const model = {
     pageId: "wrong",
     panels: [
       {
-        id: "x",
+        id: layout.pages[1].panels[1].id,
+        noText: true,
+        lettering: [],
+        action: "Second panel action.",
+      },
+      {
+        id: layout.pages[1].panels[0].id,
         noText: true,
         lettering: [{ textId: "text-2", start: 0, end: 1 }],
         action: "A wave.",
@@ -1456,13 +1463,63 @@ test("composing copies each panel's id, noText and lettering from the cited layo
   );
   assert.deepEqual(proposal.content.panels, [
     { ...layout.pages[1].panels[0], action: "A wave." },
-    layout.pages[1].panels[1],
+    { ...layout.pages[1].panels[1], action: "Second panel action." },
   ]);
   assert.match(
     packed.items[0].limitations.join(" "),
     /pageId wrong was replaced by the requested page-1/,
   );
   assert.ok(bookletContentV2Schema.safeParse(proposal.content).success);
+
+  // Unknown panel IDs fail the item instead of silently attaching to the wrong lettering (#251).
+  const badId = pack(
+    "page-composer",
+    r,
+    item([
+      {
+        kind: "page-spec",
+        subjectId: "page-1",
+        content: {
+          pageId: "page-1",
+          panels: [{ id: "x", noText: false, lettering: [], action: "Wrong." }],
+        },
+      },
+    ]),
+  );
+  assert.equal(badId.status, "failed");
+  assert.match(
+    badId.items[0].limitations.join(" "),
+    /unknown panel id not in layout: x/,
+  );
+
+  // Partial panel IDs also fail instead of falling back to position (#251).
+  const partialIds = pack(
+    "page-composer",
+    r,
+    item([
+      {
+        kind: "page-spec",
+        subjectId: "page-1",
+        content: {
+          pageId: "page-1",
+          panels: [
+            {
+              id: layout.pages[1].panels[1].id,
+              noText: false,
+              lettering: [],
+              action: "Panel 2.",
+            },
+            { noText: false, lettering: [], action: "Missing id." },
+          ],
+        },
+      },
+    ]),
+  );
+  assert.equal(partialIds.status, "failed");
+  assert.match(
+    partialIds.items[0].limitations.join(" "),
+    /every panel must carry a valid panel id/,
+  );
 });
 
 test("the reviewer's coverage comes from its request and unknown evidence IDs are dropped", () => {
@@ -1818,10 +1875,17 @@ test("the specialists that read the creator's answers let the latest one win ove
   // Staging Book C: the concept kept seven friends, the creator chose two, and the cast asked again.
   const rule =
     "Where one conflicts with constraints.brief, the concept or the outline, the latest answer wins for what its question asked; package counts and these rules still apply.";
-  for (const role of ["story-planner", "manuscript", "art-director"] as const) {
+  const artAndReviewRule =
+    "Where one conflicts with constraints.brief, the concept, the outline or the description, the latest answer wins for what its question asked; package counts and these rules still apply.";
+  for (const role of ["story-planner", "manuscript"] as const) {
     assert.ok(prompt(role).includes(rule), role);
     assert.match(prompt(role), /do not return needs_input for that conflict/);
   }
+  assert.ok(prompt("art-director").includes(artAndReviewRule), "art-director");
+  assert.match(
+    prompt("art-director"),
+    /do not return needs_input for that conflict/,
+  );
   // Book C again: "two" says how many, not which, and the cast still asked (replay 2026-12-22).
   assert.match(
     prompt("story-planner"),
@@ -1832,7 +1896,224 @@ test("the specialists that read the creator's answers let the latest one win ove
     .map((n: any) => n.data.prompt_template[0].text as string);
   assert.equal(reviews.length, 3);
   for (const text of reviews) {
-    assert.ok(text.includes(rule));
+    assert.ok(text.includes(artAndReviewRule));
     assert.match(text, /not defective for departing from them/);
+    assert.match(text, /constraints\.lockedText, when present/);
   }
+});
+
+test("unified Dify batch (#251): supersededFacts, existingSubjects check, title/credit order, and inner finding remap", () => {
+  // 1. Art Director drops supersededFacts when creatorAnswers or revise feedback exists, and ignores it otherwise.
+  const spec = good.find((c) => c.operation === "character_spec")!;
+  const adReq = sent(spec);
+  adReq.constraints = {
+    ...adReq.constraints,
+    creatorAnswers: [{ question: "Coat?", answer: "Blue jacket." }],
+  };
+  const adPacked = pack(
+    "art-director",
+    adReq,
+    item([
+      {
+        kind: "image-spec",
+        subjectId: "subject-1",
+        content: {
+          purpose: "Sheet.",
+          supersededFacts: ["Wears a green coat."],
+          requiredFeatures: ["Wears a green coat.", "Wears a blue jacket."],
+          style: { direction: "Invented." },
+        },
+      },
+    ]),
+  );
+  assert.equal(
+    adPacked.status,
+    "succeeded",
+    JSON.stringify(adPacked.items[0].limitations),
+  );
+  const adContent = adPacked.items[0].proposals[0].content;
+  assert.equal("supersededFacts" in adContent, false);
+  assert.ok(
+    !adContent.requiredFeatures.some((f: any) =>
+      String(typeof f === "string" ? f : f.statement).includes("green coat"),
+    ),
+  );
+  assert.ok(
+    adContent.requiredFeatures.some((f: any) =>
+      String(typeof f === "string" ? f : f.statement).includes("blue jacket"),
+    ),
+  );
+  // Without creatorAnswers or revise feedback, supersededFacts is ignored (key still stripped).
+  const unguardedReq = sent(spec);
+  const unguardedPacked = pack(
+    "art-director",
+    unguardedReq,
+    item([
+      {
+        kind: "image-spec",
+        subjectId: "subject-1",
+        content: {
+          purpose: "Sheet.",
+          supersededFacts: ["Wears a green coat."],
+          requiredFeatures: ["Wears a green coat."],
+          style: { direction: "Invented." },
+        },
+      },
+    ]),
+  );
+  assert.equal(unguardedPacked.status, "succeeded");
+  assert.equal(
+    "supersededFacts" in unguardedPacked.items[0].proposals[0].content,
+    false,
+  );
+  assert.match(
+    unguardedPacked.items[0].limitations.join(" "),
+    /supersededFacts ignored/,
+  );
+
+  // 2. Manuscript drops an unknown speaker or subject when existingSubjects is provided, allows book targetId, and splits mixed title/credit units.
+  const msReq = request("manuscript", "write", {
+    items: [
+      {
+        itemId: "item-1",
+        targetId: "book",
+        input: {
+          existingSubjects: [
+            { id: "char-ryan", kind: "character", label: "Ryan" },
+          ],
+        },
+      },
+    ],
+  });
+  const badMs = structuredClone(manuscript);
+  (badMs.units[0].texts[1] as any).speaker = "char-maya";
+  (badMs.units[0] as any).subjects = ["book", "char-ryan", "char-maya"];
+  const droppedMs = pack(
+    "manuscript",
+    msReq,
+    item([{ kind: "manuscript", subjectId: "book", content: badMs }]),
+  );
+  // One wrong name must not fail the whole story.
+  assert.equal(
+    droppedMs.status,
+    "succeeded",
+    JSON.stringify(droppedMs.items[0].limitations),
+  );
+  const droppedUnit = droppedMs.items[0].proposals[0].content.units[0];
+  assert.deepEqual(droppedUnit.subjects, ["book", "char-ryan"]);
+  assert.equal("speaker" in droppedUnit.texts[1], false);
+  assert.match(
+    droppedMs.items[0].limitations.join(" "),
+    /unknown unit subjects dropped: char-maya.*unknown speaker dropped: char-maya/,
+  );
+
+  const reorderedMs = {
+    kind: "manuscript",
+    units: [
+      {
+        id: "u-story",
+        subjects: ["book", "char-ryan"],
+        texts: [
+          { id: "t-story", kind: "narration", text: "Once upon a time." },
+        ],
+      },
+      {
+        id: "u-mixed",
+        subjects: ["char-ryan"],
+        texts: [
+          { id: "t-credit", kind: "credit", text: "By Ali" },
+          { id: "t-title", kind: "title", text: "The Kite" },
+          { id: "t-story-2", kind: "narration", text: "And off they flew." },
+        ],
+      },
+    ],
+  };
+  const okMs = pack(
+    "manuscript",
+    msReq,
+    item([{ kind: "manuscript", subjectId: "book", content: reorderedMs }]),
+  );
+  assert.equal(
+    okMs.status,
+    "succeeded",
+    JSON.stringify(okMs.items[0].limitations),
+  );
+  assert.equal(okMs.items[0].proposals[0].content.units[0].id, "cover-texts");
+  assert.deepEqual(
+    okMs.items[0].proposals[0].content.units[0].texts.map((t: any) => t.kind),
+    ["title", "credit"],
+  );
+  assert.match(
+    okMs.items[0].limitations.join(" "),
+    /title\/credit texts moved to the front/,
+  );
+
+  // 3. Quality Reviewer remaps inner panel IDs (confirmed & advisory) but never foreign referenced artifact/revision IDs.
+  const qrBase = good.find((c) => c.operation === "image")!;
+  const qrReq = sent(qrBase);
+  const targetId = qrReq.items[0].input.targetIds[0];
+  qrReq.sources.push({
+    artifactId: targetId,
+    revisionId: "rev-target-panels",
+    contentHash: "a".repeat(64),
+    content: {
+      kind: "page-spec",
+      descriptionRevisionId: "char-nour-description",
+      panels: [{ id: "panel-inner-1" }],
+    },
+  });
+  const qrPacked = pack(
+    "quality-reviewer",
+    qrReq,
+    item([
+      {
+        kind: "assessment",
+        subjectId: targetId,
+        content: {
+          coverage: { targetIds: [targetId], referencePositions: [] },
+          disposition: "repair",
+          limitations: [],
+          findings: [
+            {
+              ...finding,
+              id: "f-inner",
+              targetId: "panel-inner-1",
+              classification: "confirmed",
+              evidenceIds: [],
+            },
+            {
+              ...finding,
+              id: "f-inner-adv",
+              targetId: "panel-inner-1",
+              classification: "advisory",
+              evidenceIds: [],
+            },
+            {
+              ...finding,
+              id: "f-foreign",
+              targetId: "char-nour-description",
+              classification: "confirmed",
+              evidenceIds: [],
+            },
+          ],
+        },
+      },
+    ]),
+  );
+  assert.equal(qrPacked.status, "succeeded");
+  const qrContent = qrPacked.items[0].proposals[0].content;
+  assert.equal(qrContent.disposition, "repair");
+  const innerConfirmed = qrContent.findings.find(
+    (f: any) => f.id === "f-inner",
+  );
+  const innerAdv = qrContent.findings.find((f: any) => f.id === "f-inner-adv");
+  assert.equal(innerConfirmed.targetId, targetId);
+  assert.ok(innerConfirmed.evidenceIds.includes("panel-inner-1"));
+  assert.equal(innerAdv.targetId, targetId);
+  assert.ok(innerAdv.evidenceIds.includes("panel-inner-1"));
+  assert.equal(
+    qrContent.findings.some((f: any) => f.id === "f-foreign"),
+    false,
+  );
+  assert.match(qrContent.limitations.join(" "), /char-nour-description/);
 });

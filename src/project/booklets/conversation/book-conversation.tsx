@@ -339,6 +339,9 @@ export function BookConversation({
           src: tile.assetId
             ? assetUrl(tile.source ?? data.productionId, tile.assetId, 160)
             : null,
+          zoomSrc: tile.assetId
+            ? assetUrl(tile.source ?? data.productionId, tile.assetId, 1080)
+            : null,
           label:
             tile.state === "done"
               ? t("m0b30ab3bbf74", { index: index + 1 })
@@ -1038,7 +1041,10 @@ export function BookConversation({
                 expired
                   ? t("m28220663726d")
                   : data.state === "in-progress"
-                    ? pauseText(data.pause ?? "general")
+                    ? (data.pause ?? "general") === "general" &&
+                      data.pauseReason
+                      ? t("md86cb1d981e8")
+                      : pauseText(data.pause ?? "general")
                     : t("md49bc7868bc1")
               }
             >

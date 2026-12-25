@@ -12,21 +12,74 @@
  * dependency to accept, or to revise from when it is not the current revision either.
  * Only direct sources count: the guards refuse building on such work, so the next
  * layer shows once this one is revised.
+ * Work in a locked stage is kept as it is, so it is never flagged (#309, owner decision
+ * 2026-12-23); completion accepts the older versions that accepted work there cites.
  */
 
 export type CitedSource = { artifactId: string; revisionId: string };
 
 type Indexed = {
+  stageLocks?: StageLocks | null;
   subjects: {
+    kind: string;
     artifacts: {
       id: string;
+      kind: string;
       currentRevisionId?: string | null;
       acceptedRevisionId?: string | null;
     }[];
   }[];
 };
 
-/** The artifacts `revision` cites at an older revision, in citation order. */
+/**
+ * The R06 revision category a creative target belongs to, and the stage flags the
+ * lock checks use: one rule for the charge scope and for ending it (requestHuman).
+ */
+export function revisionCategoryOf(
+  subject: { kind: string },
+  artifact: { kind: string },
+) {
+  const story = [
+    "concept",
+    "outline",
+    "manuscript",
+    "roster",
+    "description",
+  ].includes(artifact.kind);
+  const style = artifact.kind === "style" || subject.kind === "style-sample";
+  const reference =
+    ["character", "location"].includes(subject.kind) &&
+    ["image-spec", "reference"].includes(artifact.kind);
+  const category = style
+    ? "style"
+    : reference
+      ? "reference"
+      : subject.kind === "page"
+        ? "page"
+        : "story";
+  return { story, style, reference, category };
+}
+
+type StageLocks = { story?: unknown; style?: unknown; references?: unknown };
+
+/** Whether the artifact's own stage is locked. Layouts, manifests and pages have none. */
+export function stageLocked(
+  stageLocks: StageLocks | null | undefined,
+  subject: { kind: string },
+  artifact: { kind: string },
+) {
+  const { story, style, reference } = revisionCategoryOf(subject, artifact);
+  return Boolean(
+    (story && stageLocks?.story) ||
+    (style && stageLocks?.style) ||
+    (reference && stageLocks?.references),
+  );
+}
+
+/**
+ * The artifacts `revision` cites at an older revision, in citation order; none when the
+ * stage of its own artifact is locked.
+ */
 export function madeFromOlder(
   production: Indexed,
   revision: { artifactId: string; sources?: CitedSource[] },
@@ -36,6 +89,12 @@ export function madeFromOlder(
       subject.artifacts.map((artifact) => [artifact.id, artifact] as const),
     ),
   );
+  const subject = production.subjects.find((s) =>
+    s.artifacts.some((a) => a.id === revision.artifactId),
+  );
+  const own = artifacts.get(revision.artifactId);
+  if (subject && own && stageLocked(production.stageLocks, subject, own))
+    return [];
   const older: string[] = [];
   for (const source of revision.sources ?? []) {
     if (source.artifactId === revision.artifactId) continue;
@@ -64,11 +123,23 @@ export function reviseFirst(artifactId: string, older: string[]) {
  * in book order, not made from other flagged work), then the rest. Naming them all at once
  * led the Manager to batch every revision in one decision (replay 2026-12-21).
  */
-export function reviseAll(older: Map<string, string[]>) {
+export function reviseAll(
+  older: Map<string, string[]>,
+  kinds?: ReadonlyMap<string, string>,
+) {
   const names = [...older.keys()];
-  const next =
-    names.find((id) => !older.get(id)!.some((from) => older.has(from))) ??
-    names[0];
+  const ready = names.filter(
+    (id) => !older.get(id)!.some((from) => older.has(from)),
+  );
+  // Revise roster and descriptions before the manuscript when both are ready (#251:
+  // keeps character/location names in sync ahead of rewriting the story).
+  const rank = (id: string) => {
+    const kind = kinds?.get(id);
+    if (kind === "roster" || kind === "description") return 0;
+    if (kind === "manuscript") return 2;
+    return 1;
+  };
+  const next = [...ready].sort((a, b) => rank(a) - rank(b))[0] ?? names[0];
   const rest = names.filter((id) => id !== next);
   const after = rest.length
     ? ` Still to revise after it, one per decision: ${rest.slice(0, 5).join(", ")}${rest.length > 5 ? " and more listed madeFromOlder" : ""}.`
@@ -77,7 +148,7 @@ export function reviseAll(older: Map<string, string[]>) {
     .get(next)!
     .map((id) => `an earlier ${id}`)
     .join(" and ");
-  return `Revise ${next} first (intent revise): it was made from ${from}. A locked stage allows this revision; nothing else is built or reviewed until then.${after}`;
+  return `Revise ${next} first (intent revise): it was made from ${from}. Nothing else is built or reviewed until then.${after}`;
 }
 
 type Reviewed = {
@@ -85,6 +156,24 @@ type Reviewed = {
   required?: Record<string, unknown>;
   covered?: Record<string, unknown>;
 };
+
+function manifestFullyReviewed(
+  manifest:
+    | { currentRevisionId?: unknown; acceptedRevisionId?: unknown }
+    | null
+    | undefined,
+  review: Reviewed | null | undefined,
+): boolean {
+  return (
+    typeof manifest?.currentRevisionId === "string" &&
+    manifest.acceptedRevisionId === manifest.currentRevisionId &&
+    review?.manifestRevisionId === manifest.currentRevisionId &&
+    Number(review.required?.pages) > 0 &&
+    ["pages", "originals", "comparisons"].every(
+      (k) => review.covered?.[k] === review.required?.[k],
+    )
+  );
+}
 
 /**
  * What to do once the page list is accepted and its review covers the whole book, while
@@ -100,16 +189,8 @@ export function acceptNext(
   review: Reviewed | null | undefined,
   unaccepted: { artifactId: string; kind: string }[],
 ): string | null {
-  const done =
-    typeof manifest?.currentRevisionId === "string" &&
-    manifest.acceptedRevisionId === manifest.currentRevisionId &&
-    review?.manifestRevisionId === manifest.currentRevisionId &&
-    Number(review.required?.pages) > 0 &&
-    ["pages", "originals", "comparisons"].every(
-      (k) => review.covered?.[k] === review.required?.[k],
-    );
   const [next, ...rest] = unaccepted;
-  if (!done || !next) return null;
+  if (!manifestFullyReviewed(manifest, review) || !next) return null;
   const operation = ["reference", "page-image"].includes(next.kind)
     ? "image"
     : ["image-spec", "book-layout", "page-spec"].includes(next.kind)
@@ -119,4 +200,36 @@ export function acceptNext(
     ? " Then the rest listed in unaccepted, one at a time."
     : "";
   return `Review ${next.artifactId} next, then record_acceptance of it: it is saved but not accepted, and the book cannot complete without it. Use quality-reviewer, operation ${operation}, items [{"input":{"targetIds":["${next.artifactId}"]}}]. A stage lock allows this. If that review already ran and confirmed findings, correct them first (intent revise). The page list is already accepted and fully reviewed: do not review it again.${after}`;
+}
+
+/**
+ * What to do once the page list and every saved artifact are accepted and the whole-book
+ * review covers every page, original and comparison: finish cleanly instead of pausing on
+ * a null acceptanceReview (#251, Book A, staging 2026-12-23: after accepting
+ * moon-description, the Manager saw acceptanceReview null and paused; the next Continue
+ * only called complete). Null whenever anything remains unaccepted or unreviewed.
+ */
+export function completeNext(
+  manifest:
+    | { currentRevisionId?: unknown; acceptedRevisionId?: unknown }
+    | null
+    | undefined,
+  review: Reviewed | null | undefined,
+  unaccepted: readonly unknown[],
+  unacceptedOmitted = 0,
+  currentManifestRevisionId: string | null | undefined = null,
+  hasOpenChange = false,
+): string | null {
+  if (
+    !manifestFullyReviewed(manifest, review) ||
+    unaccepted.length > 0 ||
+    unacceptedOmitted > 0 ||
+    // Never tell the Manager to complete while a creator change is open (first-time
+    // book, reopened book, or second change): completing could drop the change.
+    hasOpenChange ||
+    (currentManifestRevisionId != null &&
+      manifest?.acceptedRevisionId === currentManifestRevisionId)
+  )
+    return null;
+  return "Every part and the page list are accepted and fully reviewed: call complete now. Do not review the page list or call record_acceptance again.";
 }

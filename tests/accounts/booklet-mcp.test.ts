@@ -5634,9 +5634,28 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               /not found/i,
             );
             // Sent before the decision row exists: the reply is held on the question.
-            assert.deepEqual(await app.command(production._id, command), {
-              status: "held",
+            // The page is woken only once the reply is saved, or it would read the old state.
+            const collection = db.collection.bind(db);
+            const savedWhenWoken: boolean[] = [];
+            const watched = t.mock.method(db, "collection", (name: string) => {
+              const found = collection(name);
+              if (name === "bookletSignals") {
+                const update = found.updateOne.bind(found);
+                found.updateOne = async (...args) => {
+                  savedWhenWoken.push(
+                    !!(await collection("bookletRepositoryWrites").findOne({
+                      "reply.key": command.key,
+                    })),
+                  );
+                  return update(...args);
+                };
+              }
+              return found;
             });
+            const held = await app.command(production._id, command);
+            watched.mock.restore();
+            assert.deepEqual(held, { status: "held" });
+            assert.deepEqual(savedWhenWoken, [true]);
             assert.deepEqual(
               (await app.conversation(production._id)).turns.map((x) => [
                 x.status,
@@ -10027,6 +10046,109 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               ),
             );
             await setDependencyAcceptance(dependency.revisionId);
+            // #309 (owner decision 2026-12-23): the layout's manuscript was made from a
+            // concept that has a newer accepted version. In an open story stage completion
+            // refuses it; in a locked one the accepted manuscript is kept and the book
+            // completes. The older concept must still be the exact revision it cites.
+            assert.equal(dependency.artifactId, "story-v2");
+            const lockBefore = (await db
+              .collection("bookletProductions")
+              .findOne({ _id: production._id as never }))!.stageLocks.story;
+            const setConcept = (
+              revisionId: string,
+              story: unknown,
+              acceptedRevisionId: string | null = revisionId,
+            ) =>
+              db.collection("bookletProductions").updateOne(
+                { _id: production._id as never },
+                {
+                  $set: {
+                    "stageLocks.story": story,
+                    "subjects.$[s].artifacts.$[a].currentRevisionId":
+                      revisionId,
+                    "subjects.$[s].artifacts.$[a].acceptedRevisionId":
+                      acceptedRevisionId,
+                  },
+                },
+                {
+                  arrayFilters: [
+                    { "s.artifacts.id": "group-concept" },
+                    { "a.id": "group-concept" },
+                  ],
+                },
+              );
+            const olderConcept = (await db
+              .collection("bookletRevisions")
+              .findOne({ _id: "group-concept-revision" as never }))!;
+            await db.collection("bookletRevisions").insertOne({
+              ...olderConcept,
+              _id: "group-concept-newer" as never,
+              ordinal: 99,
+            });
+            const refusedCompletion = async (reason: RegExp) => {
+              const result = await invoke("complete", {
+                manifestRevisionId: final.revisionId,
+                fence: (await successful("context", {})).fence,
+              });
+              assert.equal(result.isError, true);
+              assert.match(result.content[0].text, reason);
+            };
+            await setConcept("group-concept-newer", null);
+            await refusedCompletion(
+              /Revise story-v2 first: it was made from an earlier group-concept\./,
+            );
+            const storyLock = {
+              operationId: "kept-story-lock",
+              lockedAt: new Date(),
+              sourceRevisionIds: [],
+            };
+            // A concept never accepted is not kept work, at the cited version or a newer
+            // one: completion asks for its acceptance, since the lock forbids revising the
+            // manuscript. Finishing as is lists the cited version while it is current, and
+            // refuses it once replaced.
+            const reviewConcept =
+              /Review and accept group-concept first: story-v2 was made from it and it is not accepted yet\./;
+            const finishCheck = () =>
+              bookletRepositoryV2(db, {
+                uid: "owner",
+                authTime: 1,
+              }).finishAsIs(production._id, {
+                key: "kept-finish-check",
+                check: true,
+              });
+            await setConcept("group-concept-revision", storyLock, null);
+            await refusedCompletion(reviewConcept);
+            assert.deepEqual(await finishCheck(), {
+              revisionId: final.revisionId,
+              unreviewed: ["group-concept"],
+            });
+            await setConcept("group-concept-newer", storyLock, null);
+            await refusedCompletion(reviewConcept);
+            await assert.rejects(finishCheck(), reviewConcept);
+            await setConcept("group-concept-newer", storyLock);
+            // The kept concept cites work this book does not have, which completion refuses
+            // if it selects the older version and follows its sources.
+            const setConceptSources = (sources: unknown[]) =>
+              db
+                .collection("bookletRevisions")
+                .updateOne({ _id: olderConcept._id }, { $set: { sources } });
+            await setConceptSources([
+              {
+                artifactId: "not-in-this-book",
+                revisionId: "not-in-this-book-revision",
+                contentHash: "0".repeat(64),
+              },
+            ]);
+            const setConceptHash = (contentHash: string) =>
+              db
+                .collection("bookletRevisions")
+                .updateOne(
+                  { _id: olderConcept._id },
+                  { $set: { contentHash } },
+                );
+            await setConceptHash("0".repeat(64));
+            await refusedCompletion(/Match the manifest dependency identity/);
+            await setConceptHash(olderConcept.contentHash);
             facts = await successful("context", {});
             const planned = guard();
             const intent = await successful(
@@ -10044,6 +10166,12 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             );
             const completed = await successful("complete", ready);
             assert.deepEqual(await successful("complete", ready), completed);
+            // The kept-work fixture ends here; later steps use the book as it was.
+            await setConceptSources(olderConcept.sources);
+            await setConcept("group-concept-revision", lockBefore);
+            await db
+              .collection("bookletRevisions")
+              .deleteOne({ _id: "group-concept-newer" as never });
             const current = await successful("context", {});
             assert.equal(current.state, "completed");
             assert.equal(current.usage.canDispatch, false);
@@ -10535,6 +10663,47 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               fence: 0,
             });
             assert.ok(indexed.fence > 0);
+            // Registered outside an exchange, the story steps are given the package's limits
+            // too (none allowed here), and a number the caller sent stays (#251).
+            for (const [operation, constraints, expected] of [
+              ["concept", undefined, [0, 0]],
+              ["outline", { maxCharacters: 7 }, [7, 0]],
+            ] as const) {
+              const callId = "connected-limits-" + operation;
+              const { childRequest } = await ok("begin_work", {
+                action: "register",
+                childRequest: {
+                  contractVersion: 2,
+                  invocationId: callId,
+                  callId,
+                  service: "story-planner",
+                  operation,
+                  intent: "create",
+                  items: [
+                    {
+                      itemId: callId + "-item",
+                      targetId: "connected-book-subject",
+                      input: { instruction: "Plan the book." },
+                    },
+                  ],
+                  sources: [],
+                  ...(constraints ? { constraints } : {}),
+                },
+                targets: ["connected-" + operation],
+                fence: (await ok("context", {})).fence,
+              });
+              assert.deepEqual(
+                [
+                  childRequest.constraints.maxCharacters,
+                  childRequest.constraints.maxLocations,
+                ],
+                expected,
+              );
+              // Never dispatched: the journey below registers its own work.
+              await db
+                .collection("bookletWork")
+                .deleteOne({ productionId, callId });
+            }
             let sequence = 0;
             type Source = {
               artifactId: string;

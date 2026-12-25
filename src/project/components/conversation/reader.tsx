@@ -51,6 +51,7 @@ export function ConversationReader({
   onRequestChanges,
   changeLocks,
   hasCover = true,
+  libraryLink = true,
 }: {
   title: string;
   heading: string;
@@ -72,6 +73,8 @@ export function ConversationReader({
   })[];
   direction: "ltr" | "rtl";
   hasCover?: boolean;
+  /** False where the reader is not the book's owner: "Your library" is not theirs. */
+  libraryLink?: boolean;
   autoOpen?: boolean;
   onRequestChanges?: (path: "pages" | "version") => void;
   /** Why each change path is closed now (#41); null or absent: open. */
@@ -425,11 +428,13 @@ export function ConversationReader({
               </Button>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <Button asChild variant="link" className="min-h-11 px-0">
-                <Link href="/books" onNavigate={guarded("/books")}>
-                  {t("m1ad84286274b")}
-                </Link>
-              </Button>
+              {libraryLink && (
+                <Button asChild variant="link" className="min-h-11 px-0">
+                  <Link href="/books" onNavigate={guarded("/books")}>
+                    {t("m1ad84286274b")}
+                  </Link>
+                </Button>
+              )}
               {/* The shown page's picture, named so nobody expects the whole
                   book; an open spread offers each of its two pages. */}
               <div className="flex flex-wrap gap-1">
