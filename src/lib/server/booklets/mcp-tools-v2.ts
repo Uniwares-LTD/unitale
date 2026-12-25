@@ -1335,7 +1335,20 @@ export function createBookletMcpToolsV2(
           sourcesComplete: sources.length === currentIds.length,
           index: indexFacts,
           indexComplete: indexFacts.length === s.production.subjects.length,
-          ...(flagged.size ? { reviseNext: reviseAll(flagged) } : {}),
+          ...(flagged.size
+            ? {
+                reviseNext: reviseAll(
+                  flagged,
+                  new Map(
+                    s.production.subjects.flatMap((subject) =>
+                      subject.artifacts.map(
+                        (artifact) => [artifact.id, artifact.kind] as const,
+                      ),
+                    ),
+                  ),
+                ),
+              }
+            : {}),
           ...(unaccepted.length
             ? {
                 unaccepted: unaccepted.slice(0, 16),

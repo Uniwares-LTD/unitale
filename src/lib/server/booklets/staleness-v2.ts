@@ -123,11 +123,23 @@ export function reviseFirst(artifactId: string, older: string[]) {
  * in book order, not made from other flagged work), then the rest. Naming them all at once
  * led the Manager to batch every revision in one decision (replay 2026-12-21).
  */
-export function reviseAll(older: Map<string, string[]>) {
+export function reviseAll(
+  older: Map<string, string[]>,
+  kinds?: ReadonlyMap<string, string>,
+) {
   const names = [...older.keys()];
-  const next =
-    names.find((id) => !older.get(id)!.some((from) => older.has(from))) ??
-    names[0];
+  const ready = names.filter(
+    (id) => !older.get(id)!.some((from) => older.has(from)),
+  );
+  // Revise roster and descriptions before the manuscript when both are ready (#251:
+  // keeps character/location names in sync ahead of rewriting the story).
+  const rank = (id: string) => {
+    const kind = kinds?.get(id);
+    if (kind === "roster" || kind === "description") return 0;
+    if (kind === "manuscript") return 2;
+    return 1;
+  };
+  const next = [...ready].sort((a, b) => rank(a) - rank(b))[0] ?? names[0];
   const rest = names.filter((id) => id !== next);
   const after = rest.length
     ? ` Still to revise after it, one per decision: ${rest.slice(0, 5).join(", ")}${rest.length > 5 ? " and more listed madeFromOlder" : ""}.`
