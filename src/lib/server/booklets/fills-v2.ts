@@ -607,9 +607,7 @@ class Filler {
       ["cast", "locations"].includes(operation)
     )
       await this.reviseRoster(
-        (args.items as Obj[]).filter((item) =>
-          named(item).some((id) => this.subjects.get(id)?.kind === "book"),
-        ),
+        args.items as Obj[],
         named,
         operation === "cast" ? "character" : "location",
         registration,
@@ -804,7 +802,20 @@ class Filler {
       const kind = operation === "cast" ? "character" : "location";
       const existing = [...this.subjects.values()]
         .filter((s) => s.kind === kind)
-        .map((s) => ({ id: s.id as string, label: s.label ?? null }));
+        .map((s) => {
+          const base: Obj = { id: s.id as string, label: s.label ?? null };
+          if (args.intent === "revise") {
+            const description = (s.artifacts ?? []).find(
+              (a: Obj) => a.kind === "description",
+            );
+            const row =
+              typeof description?.currentRevisionId === "string"
+                ? this.read.get(description.currentRevisionId)
+                : undefined;
+            if (row?.content) base.description = row.content;
+          }
+          return base;
+        });
       if (existing.length)
         for (const item of args.items as Obj[])
           item.input = { ...item.input, existingSubjects: existing };
@@ -943,17 +954,27 @@ class Filler {
    * lock holds (guardCreativeTargets: accepted, and not made from older work).
    */
   private async reviseRoster(
-    items: Obj[],
+    allItems: Obj[],
     named: (item: Obj) => string[],
     kind: string,
     registration: Obj,
   ) {
+    const items = allItems.filter((item) =>
+      named(item).some((id) => this.subjects.get(id)?.kind === "book"),
+    );
     if (!items.length) return;
+    const siblingNamed = new Set(
+      allItems
+        .filter((item) => !items.includes(item))
+        .flatMap((item) => named(item)),
+    );
     let existing = [...this.subjects.values()].flatMap((subject) => {
       const description = (subject.artifacts ?? []).find(
         (a: Obj) => a.kind === "description",
       );
-      return subject.kind === kind && description
+      return subject.kind === kind &&
+        description &&
+        !siblingNamed.has(subject.id as string)
         ? [{ id: subject.id as string, description: description as Obj }]
         : [];
     });
@@ -969,8 +990,8 @@ class Filler {
         (s) => found.has(s.id) || found.has(s.description.id),
       );
     }
-    if (this.store.production.stageLocks?.story) {
-      await this.load(existing.map((s) => s.description.currentRevisionId));
+    await this.load(existing.map((s) => s.description.currentRevisionId));
+    if (this.store.production.stageLocks?.story)
       existing = existing.filter(({ description }) => {
         const row = this.read.get(description.currentRevisionId);
         return (
@@ -979,7 +1000,6 @@ class Filler {
             madeFromOlder(this.store.production as never, row).length > 0)
         );
       });
-    }
     if (!existing.length) return;
     for (const item of items)
       item.targetIds = [

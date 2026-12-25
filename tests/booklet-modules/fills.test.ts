@@ -769,6 +769,38 @@ test("a cast or locations revised through the book targets its existing subjects
       { registration: { correction: { findingIds: ["finding-sami"] } } },
     );
     assert.deepEqual(corrected.items[0].targetIds, ["book", "sami"]);
+
+    // On revise, existingSubjects carries current descriptions as input (never cited
+    // as sources, so accepting sibling outputs never triggers madeFromOlder).
+    const withDesc = cast.items[0].input.existingSubjects.find(
+      (s: any) => s.id === "nour",
+    );
+    assert.ok(withDesc?.description);
+    assert.ok(
+      !cast.sources.some((s: any) => s.artifactId === "char-nour-description"),
+    );
+    assert.ok(
+      !cast.sources.some((s: any) => s.artifactId === "sami-description"),
+    );
+
+    // Sibling items naming a character keep it out of the book item's targets.
+    const split = await fillAction(
+      "service",
+      {
+        service: "story-planner",
+        callId: "cast-split",
+        operation: "cast",
+        intent: "revise",
+        items: [
+          { targetId: "book", feedback: "Move to a forest." },
+          { targetId: "nour", feedback: "Give Nour a scarf." },
+        ],
+      },
+      Object.assign(store(), { production: book }),
+    );
+    assert.ok(split.items[0].targetIds.includes("sami"));
+    assert.ok(!split.items[0].targetIds.includes("nour"));
+    assert.equal(split.items[1].targetId, "nour");
   } finally {
     reviews.pop();
     for (const row of added) rows.splice(rows.indexOf(row as never), 1);

@@ -209,6 +209,24 @@ function turnFallbackCards(turn: BookletTurn) {
 
 // Explicit v2 entry point. Reuse v1 admission validation for newly created records
 // inside the same transaction; no existing record is converted or exposed as v1.
+/**
+ * Drop sibling targets of the same multi-target revision from a saved revision's
+ * sources so accepting one output never marks another madeFromOlder (#355).
+ * An artifact keeps its own earlier revision as lineage.
+ */
+export function withoutSiblingSources<T extends { artifactId: string }>(
+  sources: T[],
+  artifactId: string,
+  targetIds: readonly string[],
+): T[] {
+  if (targetIds.length <= 1) return sources;
+  return sources.filter(
+    (source) =>
+      source.artifactId === artifactId ||
+      !targetIds.includes(source.artifactId),
+  );
+}
+
 /** A correction task's identity: the production, the work's service, operation and targets, and the funding. */
 export function correctionRootOf(
   productionId: string,
@@ -3349,6 +3367,16 @@ export function bookletRepositoryV2(
             )
               throw bookletConflict(
                 "Use matching retained creative work and funding: the revision requires them.",
+              );
+            // A multi-target revision (cast/locations revising the roster and sibling
+            // descriptions together) keeps value.sources matching observed.sources, but
+            // omits sibling targets from saved sources so accepting one output never
+            // marks another madeFromOlder (#355).
+            if (observed.targetIds.length > 1)
+              sources = withoutSiblingSources(
+                sources,
+                artifact.id,
+                observed.targetIds,
               );
             let proposals: {
               subjectId: string;
