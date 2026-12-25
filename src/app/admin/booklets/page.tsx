@@ -1,4 +1,6 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Button } from "@/components/ui/button";
 import { adminPageSession } from "@/lib/server/admin-view";
 import { database } from "@/lib/server/mongo";
 import { moduleEnabled } from "@/lib/project";
@@ -17,6 +19,13 @@ export default async function Page() {
       <PageHeader
         title="Booklets"
         description="Set AI test modes, choose the package for new conversations and manage retry defaults for new productions."
+        actions={
+          <Button asChild variant="outline">
+            <Link href="/admin/booklets/books" prefetch={false}>
+              Open a user&apos;s book
+            </Link>
+          </Button>
+        }
       />
       <AdminBooklets initial={initial} />
     </div>

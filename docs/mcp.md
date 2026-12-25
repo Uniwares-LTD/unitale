@@ -854,7 +854,7 @@ imported.
   its file is gone (the Run then pauses with `retention_failed`). An exchange that
   carries a decision after the creator's answer sets `humanInteraction.acted` on the
   checkpoint, so the context shows the answer as dealt with. The exchange also keeps the
-  creator's last 6 plain answers plus up to 6 pinned change-starting answers in `checkpoint.answered` (`{requestId, prompt, choices, labels?, text, id?, change?}`, cut to
+  creator's last 6 plain answers, up to 6 pinned change-starting answers and every answer given after the oldest of those (18 and 14 KiB in all, the oldest dropped first but never the newest 6, so a change never outlives a newer answer) in `checkpoint.answered` (`{requestId, prompt, choices, labels?, text, id?, change?}`, cut to
   160 for prompts/labels, 200 for plain replies, and 500 for pinned change replies; `labels` are the chosen options' words, since #251; `id` is the question part's own ID, when it has one, since journey 5; `change: true` marks an answer that started a creator change so later plain questions do not evict it),
   recorded in the same write as the answer, so a later question does not erase them; the app only
   records them. A plain answer's entry also keeps the answered turn's hash (`turnHash`, a fingerprint
