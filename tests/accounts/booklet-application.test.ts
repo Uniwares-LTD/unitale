@@ -37,7 +37,10 @@ import {
 } from "../../src/lib/server/booklets/admin";
 import { bookletsServerExtension } from "../../src/project/booklets/server";
 import { requestBookletStop } from "../../src/lib/server/booklets/stop-requests";
-import { libraryStatus } from "../../src/project/booklets/application-contract";
+import {
+  bookletRevisionQuoteSchema,
+  libraryStatus,
+} from "../../src/project/booklets/application-contract";
 import { signalBooklet } from "../../src/lib/server/booklets/signals";
 import { stopBookletSignalWatch } from "../../src/lib/server/booklets/signal-watch";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1478,6 +1481,19 @@ test("booklet application facade", async (t) => {
         await ask(db, id, proposalTurn, 2);
         assert.equal((await app.conversation(id)).turns.at(-1)?.status, "open");
         assert.deepEqual(await change(), { category: "story", subjects: [] });
+        // #309: its price comes with what it redoes, and nothing is locked yet.
+        assert.deepEqual((await app.conversation(id)).locked, []);
+        const quote = bookletRevisionQuoteSchema.parse(
+          await app.command(id, {
+            action: "quote-revision",
+            requestId: randomUUID(),
+            expectedVersion: (await app.view(id)).version,
+            category: "story",
+            subjects: [],
+          }),
+        );
+        assert.equal(quote.effect?.redo.story, true);
+        assert.equal(quote.effect?.locksNext, "story");
         // Once the story stage is locked, nothing here can be revised.
         await db.collection("bookletProductions").updateOne(
           { _id: id as never },
@@ -1492,6 +1508,7 @@ test("booklet application facade", async (t) => {
           },
         );
         assert.equal(await change(), null);
+        assert.deepEqual((await app.conversation(id)).locked, ["story"]);
       },
     );
 

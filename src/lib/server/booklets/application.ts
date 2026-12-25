@@ -49,6 +49,8 @@ import {
   bookletRevisionGates,
   proposalCategory,
   proposalScope,
+  changeEffect,
+  lockedStages,
 } from "./change-scope";
 import { humanRequestV2Schema, productionV2Schema } from "./documents-v2";
 import {
@@ -2167,6 +2169,7 @@ export function bookletApplication(
               // The balance beside the price, so a short wallet shows before Confirm.
               availableCredits: (await readWallet(db, actor.uid, { actor }))
                 .available,
+              effect: await changeEffect(db, actor.uid, p, command),
             };
           }
           case "start-revision": {
@@ -2850,6 +2853,7 @@ export function bookletApplication(
         }),
         pictures,
         change: await changeScope(p, turns.at(-1)),
+        locked: lockedStages(p),
         canvas: {
           width: p.creativeConfigSnapshot.canvas.width,
           height: p.creativeConfigSnapshot.canvas.height,

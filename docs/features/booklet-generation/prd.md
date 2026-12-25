@@ -141,6 +141,14 @@ a question or accepted; the rest of the book then carries on under its package. 
 clarifying question that shows none of it keeps the change open. After assembly, a
 change covers only what it names until the book completes (staging 2026-12-21).
 
+Before the creator confirms, the price card also says what the change redoes, which
+pictures are drawn again, what stays and what locks next (owner decision 2026-12-23,
+#309). The app derives this from its saved work and locks; the Manager never writes it.
+While the creator types after a stage has locked, the reply box names the locked stages,
+says the text is sent as an ordinary answer, and points to a page edit or a new paid
+version once the book is finished. Each checkpoint says what continuing locks, and that
+making the rest without asking locks the story, style and characters.
+
 ### R07 — MCP security and operations
 
 One configured service credential covers the catalog; automatic scoped Run context

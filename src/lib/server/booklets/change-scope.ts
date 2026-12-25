@@ -1,9 +1,14 @@
 import "server-only";
 import type { ClientSession, Db } from "mongodb";
 import type { ConsumptionTerms } from "../../contracts/commerce";
-import type { BookletView } from "../../../project/booklets/application-contract";
+import {
+  bookletLockStages,
+  type BookletChangeEffect,
+  type BookletLockStage,
+  type BookletView,
+} from "../../../project/booklets/application-contract";
 import { bookletStageLocked } from "./lifecycle";
-import type { ProductionV2 } from "./documents-v2";
+import type { ProductionV2, RevisionV2 } from "./documents-v2";
 
 type Production = Pick<
   ProductionV2,
@@ -91,6 +96,136 @@ export async function bookletRevisionGates(
   return gates;
 }
 
+/** The stages this book can no longer change (R06), in the order they lock. */
+export const lockedStages = (
+  p: Pick<Production, "stageLocks" | "lifecycleState">,
+): BookletLockStage[] =>
+  bookletLockStages.filter((stage) => bookletStageLocked(p, stage));
+
+type Subject = Production["subjects"][number];
+type Artifact = Subject["artifacts"][number];
+/** The category a change of this work has (R06); null for the book's layout and manifest. */
+function categoryOf(subject: Subject, artifact: Artifact) {
+  if (subject.kind === "style-sample" || artifact.kind === "style")
+    return "style";
+  if (subject.kind === "page") return "page";
+  if (subject.kind !== "book") return "reference";
+  return ["concept", "outline", "manuscript", "roster"].includes(artifact.kind)
+    ? "story"
+    : null;
+}
+
+/**
+ * #309, point 4: what confirming this change redoes, what stays and what locks next. The
+ * change's own work, then everything saved in this book that was made from it; locked
+ * stages are left out. It is the expected work, not a limit on the Manager. Work an earlier version made cites that version, so it counts
+ * only when the change names it. Display only; null on a finished book.
+ */
+export async function changeEffect(
+  db: Db,
+  ownerId: string,
+  p: Production & Pick<ProductionV2, "_id">,
+  scope: { category: ChangeCategory; subjects: readonly string[] },
+): Promise<BookletChangeEffect | null> {
+  if (p.currentManifestRevisionId !== null) return null;
+  const locked = lockedStages(p);
+  const saved = p.subjects.flatMap((subject) =>
+    subject.artifacts
+      .filter((artifact) => artifact.currentRevisionId)
+      .map((artifact) => ({
+        subject,
+        artifact,
+        category: categoryOf(subject, artifact),
+      })),
+  );
+  const open = saved.filter(
+    ({ category }) =>
+      !locked.some(
+        (stage) =>
+          stage === (category === "reference" ? "references" : category),
+      ),
+  );
+  const redone = new Set(
+    open
+      .filter(
+        ({ subject, category }) =>
+          category === scope.category &&
+          (category === "story" ||
+            category === "style" ||
+            scope.subjects.includes(subject.id)),
+      )
+      .map(({ artifact }) => artifact.id),
+  );
+  const rows = await db
+    .collection<RevisionV2>("bookletRevisions")
+    .find(
+      {
+        ownerId,
+        productionId: p._id,
+        _id: { $in: open.map((o) => String(o.artifact.currentRevisionId)) },
+      },
+      { projection: { "sources.artifactId": 1 } },
+    )
+    .toArray();
+  const sources = new Map(
+    rows.map((row) => [row._id, row.sources.map((s) => s.artifactId)]),
+  );
+  for (let size = -1; size !== redone.size;) {
+    size = redone.size;
+    for (const { artifact } of open)
+      if (
+        sources
+          .get(String(artifact.currentRevisionId))
+          ?.some((id) => redone.has(id))
+      )
+        redone.add(artifact.id);
+  }
+  const of = (category: ChangeCategory) =>
+    saved.filter((s) => s.category === category);
+  const isRedone = (s: (typeof saved)[number]) => redone.has(s.artifact.id);
+  const isPicture = ({ artifact }: (typeof saved)[number]) =>
+    artifact.kind === "reference" || artifact.kind === "page-image";
+  const subjects = (rows: typeof saved) =>
+    new Set(rows.map((s) => s.subject.id)).size;
+  // Finished work only: work still being checked may yet be corrected.
+  const kept = (category: ChangeCategory) => {
+    const touched = new Set(
+      of(category)
+        .filter((s) => isRedone(s) || !s.artifact.acceptedRevisionId)
+        .map((s) => s.subject.id),
+    );
+    return subjects(of(category).filter((s) => !touched.has(s.subject.id)));
+  };
+  const redrawn = (category: ChangeCategory) =>
+    subjects(of(category).filter((s) => isRedone(s) && isPicture(s)));
+  const redoneSubjects = (category: ChangeCategory) =>
+    subjects(of(category).filter(isRedone));
+  const style = of("style").filter((s) => s.artifact.kind === "style");
+  return {
+    redo: {
+      story: of("story").some(isRedone),
+      style: style.some(isRedone),
+      references: redoneSubjects("reference"),
+      pages: redoneSubjects("page"),
+    },
+    redraw: {
+      samples: redrawn("style"),
+      references: redrawn("reference"),
+      pages: redrawn("page"),
+    },
+    keep: {
+      story: kept("story") > 0,
+      style:
+        style.length > 0 &&
+        style.every((s) => !isRedone(s) && s.artifact.acceptedRevisionId),
+      references: kept("reference"),
+      pages: kept("page"),
+    },
+    locksNext:
+      bookletLockStages.find((stage) => !locked.includes(stage)) ?? null,
+  };
+}
+
 /**
  * G21: what a proposed change revises, from the artifact IDs it names. The category rules
  * are R06's: the book's story or style, a style sample, a page, or a character or place.
@@ -167,7 +302,7 @@ export const changeProblemReasons: Record<ChangeProblem, string> = {
   "change-finished":
     "The book is finished: tell the creator to edit its pages there instead (change-finished).",
   "change-locked":
-    "Tell the creator this work is locked and can't change now (change-locked).",
+    "Tell the creator this is locked in this book; a new version can change it (change-locked).",
   "change-not-offered":
     "Tell the creator their package can't change this work here (change-not-offered).",
   "change-target":

@@ -75,6 +75,7 @@ import {
 import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
 import { BookChangeDock } from "./change-dock";
+import { CheckpointNote, LockedHint } from "./change-notes";
 import { QuestionChangeQuote, useQuestionChange } from "./question-change";
 import { useRoundTiming } from "./round-timing";
 import {
@@ -1211,6 +1212,7 @@ export function BookConversation({
             setReviewDrafts={setReviewDrafts}
             onSend={sendReply}
             change={open ? data.change : null}
+            locked={data.locked}
             onChangeStarted={(reply) => {
               if (open) setShown({ requestId: open.requestId, reply });
               clearSubmittedDraft(reply);
@@ -1275,7 +1277,7 @@ function keyFor(requestId: string) {
   return key;
 }
 
-function ReplyDock({
+export function ReplyDock({
   productionId,
   simulatedParts,
   language,
@@ -1289,6 +1291,7 @@ function ReplyDock({
   setReviewDrafts,
   onSend,
   change,
+  locked,
   onChangeStarted,
   late,
   onSendLate,
@@ -1308,6 +1311,8 @@ function ReplyDock({
   onSend: (turn: Turn, reply: BookletReply) => Promise<null | SendProblem>;
   // G21: what the open turn's proposed change revises, priced before it starts.
   change: BookletConversation["change"];
+  // The stages this book can no longer change (R06).
+  locked: BookletConversation["locked"];
   onChangeStarted: (reply: BookletReply) => void;
   // The expired last question: Send continues the book with the typed text.
   late: Turn | null;
@@ -1651,6 +1656,7 @@ function ReplyDock({
             }}
           />
         )}
+      <CheckpointNote part={interaction} locked={locked} />
       {approval && (
         <p
           id="book-change-target"
@@ -1701,6 +1707,12 @@ function ReplyDock({
             setFocused(false);
         }}
       >
+        {/* Heard as it appears: the creator is already typing. */}
+        <div role="status">
+          {(turn || late) && draftText.trim() && (
+            <LockedHint id="book-locked" locked={locked} />
+          )}
+        </div>
         <Composer
           id="book-reply"
           size="dock"

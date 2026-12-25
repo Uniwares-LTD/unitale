@@ -19,10 +19,12 @@ import {
   bookletRevisionQuoteSchema,
   bookletRunReferenceSchema,
   bookletViewSchema,
+  type BookletChangeEffect,
   type BookletConversation,
   type BookletProductionCommand,
 } from "../application-contract";
 import type { BookletReply } from "../turn-contract";
+import { ChangeEffect } from "./change-notes";
 
 type Scope = NonNullable<BookletConversation["change"]>;
 type Asked = { requestId: string; key: string; reply: BookletReply };
@@ -47,6 +49,7 @@ export function useQuestionChange(
     quoteHash: string;
     credits: number;
     available: number;
+    effect: BookletChangeEffect | null;
   } | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -88,6 +91,7 @@ export function useQuestionChange(
         quoteHash: result.quoteHash,
         credits: result.credits,
         available: result.availableCredits,
+        effect: result.effect,
       });
     } catch {
       setQuote(null);
@@ -262,6 +266,11 @@ export function QuestionChangeQuote({
               </div>
             </FieldSet>
           )}
+          {/* With nothing ticked there is no change to describe. */}
+          {quote.effect &&
+            (quote.subjects.length > 0 || !state.choices.length) && (
+              <ChangeEffect effect={quote.effect} />
+            )}
           <p className="text-supporting text-muted-foreground">
             {quote.credits === 0
               ? t("mc286b09f35f1")
