@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync } from "node:fs";
 import { parseArgs } from "node:util";
-import projectRules from "./validation-project.mjs";
+import projectRules, { accountSuites } from "./validation-project.mjs";
 
 export const fullChecks = [
   "check:env",
@@ -170,6 +170,12 @@ export function select(files, present = () => true) {
   selected.delete("format:check");
   for (const suite of ["test", "test:accounts"])
     if (selected.has(suite)) selected.delete(suite + ":files");
+  // The complete account suite already runs these files; keep the paths that asked for them.
+  if (selected.has("test:accounts"))
+    for (const suite of accountSuites) {
+      for (const path of selected.get(suite) ?? []) add("test:accounts", path);
+      selected.delete(suite);
+    }
   return [...selected].map(([name, paths]) => ({ name, paths: [...paths] }));
 }
 

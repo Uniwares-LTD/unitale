@@ -353,7 +353,8 @@ Run `npm run validate:changed -- --base origin/main --head HEAD` in a clean
 checkout for commit-specific evidence. Omit `--head` to include staged,
 unstaged and untracked work. Use `--dry-run` to inspect which paths selected
 each check, including historical revision pairs. File-level tools check
-existing changed files. Shared or unclassified inputs select broader tests.
+existing changed files. Shared or unclassified inputs select broader tests. When the
+complete account suite is selected, the Booklet suites it already contains are left out.
 A manual UI item needs browser evidence for the changed interaction.
 For Unitale's theme or conversation components, verify English and Arabic
 rendering at phone and desktop widths in light and dark mode. For

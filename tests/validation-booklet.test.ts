@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { accountSuites } from "../scripts/validation-project.mjs";
 import { select } from "../scripts/validation-scope.mjs";
 
 const names = (file: string) => select([file]).map((check) => check.name);
@@ -32,4 +34,37 @@ test("Booklet persistence, schemas and account dependencies select their consume
   const creditChecks = names("src/lib/server/credits.ts");
   assert.ok(creditChecks.includes("test:accounts"));
   assert.ok(creditChecks.includes("test:booklet-modules"));
+});
+test("a complete account run is not followed by the Booklet suites it contains", () => {
+  const repository = "src/lib/server/booklets/repository-v2.ts";
+  // Without the complete run, a Booklet change still selects each of them.
+  for (const suite of accountSuites)
+    assert.ok(names(repository).includes(suite));
+  assert.ok(!names(repository).includes("test:accounts"));
+
+  const both = select([repository, "scripts/dify/sync.mjs"]);
+  const selected = both.map((check) => check.name);
+  assert.deepEqual(
+    selected.filter((name) => accountSuites.includes(name)),
+    [],
+  );
+  // The suites outside tests/accounts still run, and the path is still reported.
+  for (const suite of ["test:booklet-modules", "test:booklet-compat"])
+    assert.ok(selected.includes(suite));
+  assert.ok(
+    both
+      .find((check) => check.name === "test:accounts")
+      ?.paths.includes(repository),
+  );
+});
+test("every skipped Booklet suite runs only files of the account suite", () => {
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+  const complete = "tests/accounts/*.test.ts";
+  assert.ok(scripts["test:accounts"].endsWith(" " + complete));
+  const command = scripts["test:accounts"].slice(0, -complete.length);
+  for (const suite of accountSuites) {
+    assert.ok(scripts[suite].startsWith(command), suite);
+    for (const file of scripts[suite].slice(command.length).split(" "))
+      assert.match(file, /^tests\/accounts\/[^/*]+\.test\.ts$/, suite);
+  }
 });
