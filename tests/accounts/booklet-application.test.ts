@@ -1930,7 +1930,26 @@ test("booklet application facade", async (t) => {
         );
         // The change's charge is the one open scope; showing its work ends it.
         assert.deepEqual(p!.openRevisionChargeIds, [p!.revisionChargeId]);
+        // The change brings 8 text and 2 image calls for the one item it redoes, the
+        // story, beside the package's own frozen limits. A repeated start adds nothing.
+        const allowances = [
+          {
+            chargeId: p!.revisionChargeId,
+            items: 1,
+            textCalls: 8,
+            imageCalls: 2,
+          },
+        ];
+        assert.deepEqual(p!.changeAllowances, allowances);
         assert.deepEqual(await app.command(id, command), run);
+        const repeated = await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never });
+        assert.deepEqual(repeated!.changeAllowances, allowances);
+        assert.deepEqual(
+          repeated!.creativeConfigSnapshot,
+          p!.creativeConfigSnapshot,
+        );
       },
     );
 

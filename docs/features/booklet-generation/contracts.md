@@ -91,7 +91,9 @@ A `quote-revision` result also has `effect` (#309): `redo` and `keep` (story, st
 counts of characters or places and of pages), `redraw` (counts of pictures) and
 `locksNext`, or null on a finished book. The conversation response has `locked`, the
 stages the book can no longer change. Both are read from saved work, for display only,
-and add nothing to the stored model.
+and add nothing to the stored model. Starting the change counts the same redone work again
+for its call allowance, 8 text and 2 image calls per item (`changeAllowances`, see the
+[model](model.md)); neither command takes that count or returns it.
 
 The production command `reply {key, requestId, reply}` submits a reply to a turn.
 `GET /api/booklets?section=default` returns the default package and available

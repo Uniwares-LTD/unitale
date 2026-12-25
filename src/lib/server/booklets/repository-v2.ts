@@ -16,6 +16,7 @@ import {
   turnReferences,
   type BookletTurn,
 } from "../../../project/booklets/turn-contract";
+import { callLimits } from "./change-allowance";
 import { changeProblemReasons, proposalScope } from "./change-scope";
 import type { CreditActor } from "../store/credit-types";
 import { fingerprint } from "../foundation/canonical";
@@ -1969,7 +1970,7 @@ export function bookletRepositoryV2(
               counted?.costs ?? (await bookletNativeCostsV2(db, p, session));
             const bounds =
               counted?.execution ?? (await bookletRunBoundsV2(db, p, session));
-            const limits = p.creativeConfigSnapshot.execution;
+            const limits = callLimits(p);
             if (
               (row.category === "paidLlm" &&
                 usage.paidLlm >= limits.maxTextCalls) ||

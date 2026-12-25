@@ -1102,35 +1102,37 @@ test("booklet exchange", async (t) => {
             },
           );
           assert.ok((await exact()).textCalls < limit);
-          const capped = await exchange({
-            fence: await fenceNow(),
-            decision: {
-              reason: "Write again.",
-              actions: [
-                {
-                  action: "service",
-                  final: true,
-                  contractVersion: 2,
-                  invocationId: "invocation-capped",
-                  callId: "call-capped",
-                  service: "manuscript",
-                  operation: "write",
-                  intent: "create",
-                  items: [
-                    {
-                      itemId: "item-1",
-                      targetId: "book-subject",
-                      input: { instruction: "Write the story." },
-                    },
-                  ],
-                  sources: [],
-                  references: [],
-                  constraints: {},
-                  registration: { targets: ["capped-story"] },
-                },
-              ],
-            },
-          });
+          const writeAgain = async (name: string) =>
+            exchange({
+              fence: await fenceNow(),
+              decision: {
+                reason: "Write again.",
+                actions: [
+                  {
+                    action: "service",
+                    final: true,
+                    contractVersion: 2,
+                    invocationId: `invocation-${name}`,
+                    callId: `call-${name}`,
+                    service: "manuscript",
+                    operation: "write",
+                    intent: "create",
+                    items: [
+                      {
+                        itemId: "item-1",
+                        targetId: "book-subject",
+                        input: { instruction: "Write the story." },
+                      },
+                    ],
+                    sources: [],
+                    references: [],
+                    constraints: {},
+                    registration: { targets: ["capped-story"] },
+                  },
+                ],
+              },
+            });
+          const capped = await writeAgain("capped");
           assert.equal(capped.refusal?.action, "service", brief(capped));
           assert.match(capped.refusal!.reason, /ceiling is reached/);
           assert.equal(
@@ -1139,12 +1141,40 @@ test("booklet exchange", async (t) => {
               .countDocuments({ callId: "call-capped", status: "dispatching" }),
             0,
           );
+          // #309: a confirmed change's allowance lifts that same limit, so its work runs.
+          // The refused exchange's own refresh must land first, or it resets the counter.
+          await bookletUsageRefresh.settled();
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                "usage.textCalls": limit,
+                changeAllowances: [
+                  {
+                    chargeId: "charge-change",
+                    items: 1,
+                    textCalls: 8,
+                    imageCalls: 2,
+                  },
+                ],
+              },
+            },
+          );
+          const lifted = await writeAgain("lifted");
+          assert.equal(lifted.refusal ?? null, null, brief(lifted));
+          assert.equal(
+            await db
+              .collection("bookletWork")
+              .countDocuments({ callId: "call-lifted" }),
+            1,
+          );
           await bookletUsageRefresh.settled();
           assert.deepEqual(await counters(), await exact());
         } finally {
           await db.collection("bookletProductions").updateOne(
             { _id: "production" as never },
             {
+              $unset: { changeAllowances: "" },
               $pull: {
                 subjects: { id: { $in: ["drift", "lazy"] } },
               } as never,

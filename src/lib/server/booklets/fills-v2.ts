@@ -2,6 +2,7 @@ import "server-only";
 import { fingerprint } from "../foundation/canonical";
 import { bookletOperationsV2 } from "./work-v2";
 import { correctionRootOf } from "./repository-v2";
+import { callLimits } from "./change-allowance";
 import { acceptNext, madeFromOlder } from "./staleness-v2";
 
 /**
@@ -1502,10 +1503,12 @@ class Filler {
     args.references = references;
   }
 
-  /** How many pictures the purchase still allows, at least one. */
+  /** How many pictures the purchase and its confirmed changes still allow, at least one. */
   private imagesLeft() {
-    const limit =
-      this.store.production.creativeConfigSnapshot?.execution?.maxImageCalls;
+    const { production } = this.store;
+    const limit = production.creativeConfigSnapshot?.execution
+      ? callLimits(production as Parameters<typeof callLimits>[0]).maxImageCalls
+      : undefined;
     const used = this.store.facts?.usage?.workAttempts?.paidImage;
     return typeof limit === "number" && typeof used === "number"
       ? Math.max(1, limit - used)

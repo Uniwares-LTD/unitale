@@ -51,6 +51,7 @@ import {
 } from "../../../project/booklets/contracts";
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
+import { callLimits } from "./change-allowance";
 import { renderPlaceholder } from "./placeholder";
 import { madeFromOlder, reviseAll } from "./staleness-v2";
 import {
@@ -1266,8 +1267,7 @@ export function createBookletMcpToolsV2(
               jobs(),
             )));
         lap("bounds");
-        const textLimit =
-          s.production.creativeConfigSnapshot.execution.maxTextCalls;
+        const limits = callLimits(s.production);
         // The next AI step would be refused, so pause instead of reasoning about it.
         const modes = aiModes.modes;
         const blocked = (mode: "text" | "image") =>
@@ -1277,7 +1277,7 @@ export function createBookletMcpToolsV2(
           defaultMaxManagerTurns;
         const withinBounds =
           s.production.lifecycleState === "in-progress" &&
-          workAttempts.paidLlm < textLimit &&
+          workAttempts.paidLlm < limits.maxTextCalls &&
           !costs.overCeiling &&
           !execution.overLimit;
         const canDispatch = withinBounds && !blocked("text");
@@ -1291,8 +1291,7 @@ export function createBookletMcpToolsV2(
         const canDispatchImage =
           !blocked("image") &&
           s.production.lifecycleState === "in-progress" &&
-          workAttempts.paidImage <
-            s.production.creativeConfigSnapshot.execution.maxImageCalls &&
+          workAttempts.paidImage < limits.maxImageCalls &&
           !costs.overCeiling &&
           !execution.overLimit;
         const facts = {

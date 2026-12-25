@@ -22,7 +22,12 @@ import {
   changeProblemReasons,
   proposalCategory,
   proposalScope,
+  redoneItems,
 } from "../../src/lib/server/booklets/change-scope";
+import {
+  callLimits,
+  changeAllowance,
+} from "../../src/lib/server/booklets/change-allowance";
 
 // G21 (priced-change-plan.md, checkpoint 1): the Manager proposes a typed change as a
 // `change` part; the app checks, prices and records it.
@@ -539,5 +544,62 @@ test("#309: a change's effect follows what was made from it, never a locked stag
   assert.equal(
     await effect({ ...book([]), currentManifestRevisionId: "m" }, "page"),
     null,
+  );
+
+  // Its call allowance counts the same work, each thing once (story, style, sample, fox,
+  // page 1), however many documents and pictures are saved for it.
+  const items = (
+    p: object,
+    category: string,
+    subjects: string[] = [],
+    reused?: string[],
+  ) =>
+    redoneItems(db(reused) as any, "o", p as any, {
+      category: category as any,
+      subjects,
+    });
+  assert.equal(await items(book([]), "story"), 5);
+  assert.equal(
+    await items(book([]), "story", [], ["fox-description", "fox-picture"]),
+    3,
+  );
+  assert.equal(await items(book(["story"]), "style", ["sample"]), 4);
+  assert.equal(await items(book(["story", "style"]), "reference", ["owl"]), 1);
+  // Nothing saved for that page, or its stage is locked: nothing to redo.
+  assert.equal(await items(book([]), "page", ["page-2"]), 0);
+  assert.equal(await items(book(["story"]), "story"), 0);
+  // A finished book redoes only the pages the change names.
+  const finished = {
+    ...book(["story", "style", "references"]),
+    currentManifestRevisionId: "m",
+  };
+  assert.equal(await items(finished, "page", ["page-1"]), 1);
+});
+
+test("a change adds 8 text and 2 image calls per redone item to the book's limits", () => {
+  const creativeConfigSnapshot = {
+    execution: { maxTextCalls: 40, maxImageCalls: 10 },
+  };
+  assert.deepEqual(changeAllowance("c1", 3), {
+    chargeId: "c1",
+    items: 3,
+    textCalls: 24,
+    imageCalls: 6,
+  });
+  // A change confirmed before allowances were saved keeps the package's limits.
+  assert.deepEqual(callLimits({ creativeConfigSnapshot }), {
+    maxTextCalls: 40,
+    maxImageCalls: 10,
+  });
+  assert.deepEqual(
+    callLimits({
+      creativeConfigSnapshot,
+      changeAllowances: [
+        changeAllowance("c1", 3),
+        changeAllowance("c2", 1),
+        changeAllowance("c3", 0),
+      ],
+    }),
+    { maxTextCalls: 72, maxImageCalls: 18 },
   );
 });
