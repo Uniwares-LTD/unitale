@@ -502,13 +502,14 @@ Only a request check that asks for repair discards the picture, and only below t
 two discards a booklet; a blocked or inconclusive request check is recorded and goes back to
 the Manager without a discard.
 Registration also completes what a caller leaves out, unless the caller sent its own
-`requestHash`: `references` defaults to `[]` and `constraints` to `{}`; `cast` gets
-`maxCharacters`, `locations` gets `maxLocations` and `paginate` gets `canvas`, `direction`,
-`storyPages`, `includeCover` and `maxPanelsPerPage` from the stored creative configuration
-(supplied values win); `references[].bytes` come from the stored originals; and a review's
-`targets` default to its `items[].input.targetIds`. It refuses a `compose` without
-`items[].input.pageIds` and a `character_spec` or `location_spec` without
-`items[].input.descriptionRevisionId`, naming the missing input.
+`requestHash`: `references` defaults to `[]` and `constraints` to `{}`; `concept` and
+`outline` get `maxCharacters` and `maxLocations` (since #251, so the story plans no more
+than the book can hold), `cast` gets `maxCharacters`, `locations` gets `maxLocations` and
+`paginate` gets `canvas`, `direction`, `storyPages`, `includeCover` and `maxPanelsPerPage`
+from the stored creative configuration (supplied values win); `references[].bytes` come from
+the stored originals; and a review's `targets` default to its `items[].input.targetIds`. It
+refuses a `compose` without `items[].input.pageIds` and a `character_spec` or
+`location_spec` without `items[].input.descriptionRevisionId`, naming the missing input.
 Each accepts private `runContext` plus a bounded JSON-string `request` and returns
 an explicit `result` object. They require an owned native v2 Manager Run and its current
 prepaid workflow/job binding, use atomic version/fence checks and leave no lease across
@@ -698,8 +699,12 @@ rows and the reconcile summary both carry `failureReason`. A specialist that onl
 input made nothing and is stored as `partial`; its context `work[]` row carries
 `needs_input: {proposals: 0, limitations}` (three reasons of at most 200 characters), so the
 Manager still knows it may send that work again after the creator's answer, when
-`latest.result` is gone (#251). The same request sent again unchanged is still refused, and the
-refusal says to ask the creator, not to read a result. Story, art and review
+`latest.result` is gone (#251). Any other `partial` row with items that made nothing names
+them in `unmade`: their `targetIds`, `status` and `limitations` (`needs_input`) or
+`failureReason` (`failed`), at most 200 characters each and about 600 together. A target
+leaves `unmade` once it has a newer version or a newer result. The same request sent again
+unchanged is still refused, and the refusal says to ask the creator, not to read a result.
+Story, art and review
 requests the Manager sends are filled with the answer that arrives in the same exchange (a review the app starts itself reads the stored answers, so it has that one from the next exchange), so work sent again on an
 answered question carries it in `constraints.creatorAnswers` and is new work. An answer given
 with a button is sent as the option's words, never its ID. Words typed on an approval or a style choice are

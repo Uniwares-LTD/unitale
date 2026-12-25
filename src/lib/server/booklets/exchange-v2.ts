@@ -36,6 +36,7 @@ import { refreshBookletUsageV2 } from "./usage-v2";
 import { dbMeter } from "../mongo";
 import { id } from "./documents";
 import {
+  askedForInputAbout,
   onlyAskedForInput,
   type AssessmentV2,
   type RevisionV2,
@@ -1974,6 +1975,17 @@ export function bookletExchangeToolV2(deps: {
           for (const target of row.targetIds) {
             await refresh();
             if (!artifactOf(target)) continue;
+            // Its own item asked for input or failed, and made nothing: there is nothing to
+            // save for it, and a refused save would undo its siblings' (#251). Any other
+            // save that is refused, of an item that succeeded, is still reported.
+            const owner = s.production.subjects.find((subject) =>
+              subject.artifacts.some((artifact) => artifact.id === target),
+            );
+            if (
+              owner &&
+              askedForInputAbout(row, [owner.id], { orFailed: true })
+            )
+              continue;
             const saved = await run(
               "save_revision",
               { artifactId: target, content: { callId: row.callId } },
