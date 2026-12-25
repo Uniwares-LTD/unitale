@@ -301,7 +301,8 @@ test("while work made from older work remains, the view names the revision to se
     next,
     new RegExp(`^Revise ${artifacts[0].id} first \\(intent revise\\)`),
   );
-  assert.match(next, /A locked stage allows this revision/);
+  assert.match(next, /Nothing else is built or reviewed until then/);
+  assert.doesNotMatch(next, /locked stage/);
   assert.match(
     next,
     new RegExp(

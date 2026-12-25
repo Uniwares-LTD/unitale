@@ -12,21 +12,74 @@
  * dependency to accept, or to revise from when it is not the current revision either.
  * Only direct sources count: the guards refuse building on such work, so the next
  * layer shows once this one is revised.
+ * Work in a locked stage is kept as it is, so it is never flagged (#309, owner decision
+ * 2026-12-23); completion accepts the older versions that accepted work there cites.
  */
 
 export type CitedSource = { artifactId: string; revisionId: string };
 
 type Indexed = {
+  stageLocks?: StageLocks | null;
   subjects: {
+    kind: string;
     artifacts: {
       id: string;
+      kind: string;
       currentRevisionId?: string | null;
       acceptedRevisionId?: string | null;
     }[];
   }[];
 };
 
-/** The artifacts `revision` cites at an older revision, in citation order. */
+/**
+ * The R06 revision category a creative target belongs to, and the stage flags the
+ * lock checks use: one rule for the charge scope and for ending it (requestHuman).
+ */
+export function revisionCategoryOf(
+  subject: { kind: string },
+  artifact: { kind: string },
+) {
+  const story = [
+    "concept",
+    "outline",
+    "manuscript",
+    "roster",
+    "description",
+  ].includes(artifact.kind);
+  const style = artifact.kind === "style" || subject.kind === "style-sample";
+  const reference =
+    ["character", "location"].includes(subject.kind) &&
+    ["image-spec", "reference"].includes(artifact.kind);
+  const category = style
+    ? "style"
+    : reference
+      ? "reference"
+      : subject.kind === "page"
+        ? "page"
+        : "story";
+  return { story, style, reference, category };
+}
+
+type StageLocks = { story?: unknown; style?: unknown; references?: unknown };
+
+/** Whether the artifact's own stage is locked. Layouts, manifests and pages have none. */
+export function stageLocked(
+  stageLocks: StageLocks | null | undefined,
+  subject: { kind: string },
+  artifact: { kind: string },
+) {
+  const { story, style, reference } = revisionCategoryOf(subject, artifact);
+  return Boolean(
+    (story && stageLocks?.story) ||
+    (style && stageLocks?.style) ||
+    (reference && stageLocks?.references),
+  );
+}
+
+/**
+ * The artifacts `revision` cites at an older revision, in citation order; none when the
+ * stage of its own artifact is locked.
+ */
 export function madeFromOlder(
   production: Indexed,
   revision: { artifactId: string; sources?: CitedSource[] },
@@ -36,6 +89,12 @@ export function madeFromOlder(
       subject.artifacts.map((artifact) => [artifact.id, artifact] as const),
     ),
   );
+  const subject = production.subjects.find((s) =>
+    s.artifacts.some((a) => a.id === revision.artifactId),
+  );
+  const own = artifacts.get(revision.artifactId);
+  if (subject && own && stageLocked(production.stageLocks, subject, own))
+    return [];
   const older: string[] = [];
   for (const source of revision.sources ?? []) {
     if (source.artifactId === revision.artifactId) continue;
@@ -77,7 +136,7 @@ export function reviseAll(older: Map<string, string[]>) {
     .get(next)!
     .map((id) => `an earlier ${id}`)
     .join(" and ");
-  return `Revise ${next} first (intent revise): it was made from ${from}. A locked stage allows this revision; nothing else is built or reviewed until then.${after}`;
+  return `Revise ${next} first (intent revise): it was made from ${from}. Nothing else is built or reviewed until then.${after}`;
 }
 
 type Reviewed = {

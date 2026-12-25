@@ -2197,22 +2197,44 @@ test("the same journey works in all four modes through the real tools", async (t
           ["strong", null, "strong"],
         );
         assert.equal(await readManagerModel(db), "strong");
-        const change = { value: "fast", expectedVersion: opened.version };
+        const change = { value: "strong", expectedVersion: opened.version };
         await assert.rejects(
           updateManagerModel(db, { uid: owner, auth_time: 1 }, change),
           /Administrator access is required/,
         );
         for (const bad of [
           { ...change, value: "quick" },
+          // No faster model has passed the decision replay (#271).
+          { ...change, value: "fast" },
           { ...change, extra: 1 },
-          { value: "fast" },
+          { value: "strong" },
         ])
           await assert.rejects(
             updateManagerModel(db, admin, bad),
             /Check the submitted values/,
           );
         assert.equal(await audits(), 0);
-        const saved = await updateManagerModel(db, admin, change);
+        assert.equal((await view()).stored, null);
+        // A row saved as Fast before that is still read, and can be changed to Strong.
+        await db.collection("bookletSettings").insertOne({
+          _id: "manager-model" as never,
+          value: "fast",
+          updatedAt: new Date(),
+        });
+        const before = await view();
+        assert.deepEqual([before.value, before.storedState], ["fast", "valid"]);
+        assert.equal(await readManagerModel(db), "fast");
+        const toStrong = { ...change, expectedVersion: before.version };
+        // The setting and its audit row are saved together or not at all.
+        await db.command({
+          collMod: "auditEvents",
+          validator: { blocked: true },
+          validationLevel: "strict",
+        });
+        await assert.rejects(updateManagerModel(db, admin, toStrong));
+        await db.command({ collMod: "auditEvents", validator: {} });
+        assert.equal(await readManagerModel(db), "fast");
+        const saved = await updateManagerModel(db, admin, toStrong);
         assert.deepEqual(
           [
             saved.value,
@@ -2220,11 +2242,11 @@ test("the same journey works in all four modes through the real tools", async (t
             saved.history[0].previous,
             saved.history[0].next,
           ],
-          ["fast", admin.uid, null, "fast"],
+          ["strong", admin.uid, "fast", "strong"],
         );
-        assert.equal(await readManagerModel(db), "fast");
+        assert.equal(await readManagerModel(db), "strong");
         await assert.rejects(
-          updateManagerModel(db, admin, change),
+          updateManagerModel(db, admin, toStrong),
           /changed after you opened/,
         );
         await updateManagerModel(db, admin, {
@@ -2232,20 +2254,6 @@ test("the same journey works in all four modes through the real tools", async (t
           expectedVersion: saved.version,
         }); // No change, no audit.
         assert.equal(await audits(), 1);
-        // The setting and its audit row are saved together or not at all.
-        await db.command({
-          collMod: "auditEvents",
-          validator: { blocked: true },
-          validationLevel: "strict",
-        });
-        await assert.rejects(
-          updateManagerModel(db, admin, {
-            value: "strong",
-            expectedVersion: saved.version,
-          }),
-        );
-        await db.command({ collMod: "auditEvents", validator: {} });
-        assert.equal(await readManagerModel(db), "fast");
         // A malformed row reads as the shipped model and is repaired by the next save.
         await db
           .collection("bookletSettings")

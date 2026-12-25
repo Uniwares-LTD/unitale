@@ -6,6 +6,7 @@ import {
   reviseAll,
   reviseFirst,
 } from "../../src/lib/server/booklets/staleness-v2";
+import { withoutSiblingSources } from "../../src/lib/server/booklets/repository-v2";
 
 // Staging 2026-12-21 (book 52d33945…): a story change revised and accepted the concept
 // and outline; the cast and text written from the old outline stayed, and completion
@@ -13,24 +14,33 @@ import {
 const production = {
   subjects: [
     {
+      kind: "book",
       artifacts: [
         {
           id: "book-concept",
+          kind: "concept",
           currentRevisionId: "c2",
           acceptedRevisionId: "c2",
         },
         {
           id: "book-outline",
+          kind: "outline",
           currentRevisionId: "o2",
           acceptedRevisionId: "o2",
         },
         {
           id: "book-roster",
+          kind: "roster",
           currentRevisionId: "r1",
           acceptedRevisionId: "r1",
         },
         // A newer style saved but not accepted yet: work citing the accepted one is fine.
-        { id: "book-style", currentRevisionId: "s2", acceptedRevisionId: "s1" },
+        {
+          id: "book-style",
+          kind: "style",
+          currentRevisionId: "s2",
+          acceptedRevisionId: "s1",
+        },
       ],
     },
   ],
@@ -69,6 +79,64 @@ test("work citing another artifact at an older revision is made from older work"
     reviseFirst("book-manuscript", ["book-outline"]),
     /^Revise book-manuscript first: it was made from an earlier book-outline\. Then send this again\.$/,
   );
+});
+
+test("work in a locked stage is kept, work in an open stage is still flagged (#309)", () => {
+  const lock = { operationId: "first-picture" };
+  const sheet = (id: string, kind: string) => ({
+    id,
+    kind,
+    currentRevisionId: id + "-1",
+    acceptedRevisionId: id + "-1",
+  });
+  const book = {
+    subjects: [
+      ...production.subjects,
+      { kind: "character", artifacts: [sheet("mira-sheet", "reference")] },
+      { kind: "style-sample", artifacts: [sheet("sample", "reference")] },
+      { kind: "page", artifacts: [sheet("page-1-image", "page-image")] },
+    ],
+  };
+  const all = [
+    "book-roster",
+    "book-style",
+    "sample",
+    "mira-sheet",
+    "page-1-image",
+  ];
+  const flagged = (stageLocks?: Record<string, unknown> | null) =>
+    all.filter(
+      (artifactId) =>
+        madeFromOlder(
+          { ...book, stageLocks },
+          {
+            artifactId,
+            sources: [{ artifactId: "book-concept", revisionId: "c1" }],
+          },
+        ).length,
+    );
+  // Missing, empty or open locks: as before.
+  for (const open of [
+    undefined,
+    null,
+    {},
+    { story: null, style: null, references: null },
+  ])
+    assert.deepEqual(flagged(open), all);
+  assert.deepEqual(flagged({ story: lock, style: null, references: null }), [
+    "book-style",
+    "sample",
+    "mira-sheet",
+    "page-1-image",
+  ]);
+  assert.deepEqual(flagged({ story: lock, style: lock, references: null }), [
+    "mira-sheet",
+    "page-1-image",
+  ]);
+  // Pages have no lock of their own.
+  assert.deepEqual(flagged({ story: lock, style: lock, references: lock }), [
+    "page-1-image",
+  ]);
 });
 
 test("the Manager's index shows work made from older work only when there is some", () => {
@@ -117,7 +185,7 @@ test("while older work remains, the refusal names one revision to send now", () 
         ["book-style", ["book-concept"]],
       ]),
     ),
-    "Revise book-roster first (intent revise): it was made from an earlier book-concept and an earlier book-outline. A locked stage allows this revision; nothing else is built or reviewed until then. Still to revise after it, one per decision: book-manuscript, book-style.",
+    "Revise book-roster first (intent revise): it was made from an earlier book-concept and an earlier book-outline. Nothing else is built or reviewed until then. Still to revise after it, one per decision: book-manuscript, book-style.",
   );
   const many = new Map(
     ["a", "b", "c", "d", "e", "f", "g"].map(
@@ -127,5 +195,64 @@ test("while older work remains, the refusal names one revision to send now", () 
   assert.match(
     reviseAll(many),
     /^Revise a first \(intent revise\): .* one per decision: b, c, d, e, f and more listed madeFromOlder\.$/,
+  );
+});
+
+test("multi-target cast revision drops sibling targets from saved sources so none turns stale (#355)", () => {
+  const targetIds = [
+    "book-roster",
+    "char-nour-description",
+    "sami-description",
+  ];
+  const observedSources = [
+    { artifactId: "book-concept", revisionId: "c2" },
+    { artifactId: "book-roster", revisionId: "r1" },
+    { artifactId: "char-nour-description", revisionId: "n1" },
+    { artifactId: "sami-description", revisionId: "s1" },
+  ];
+  // Save and accept roster + both descriptions from the same multi-target work.
+  const saved = {
+    subjects: [
+      {
+        artifacts: [
+          {
+            id: "book-concept",
+            currentRevisionId: "c2",
+            acceptedRevisionId: "c2",
+          },
+          {
+            id: "book-roster",
+            currentRevisionId: "r2",
+            acceptedRevisionId: "r2",
+          },
+          {
+            id: "char-nour-description",
+            currentRevisionId: "n2",
+            acceptedRevisionId: "n2",
+          },
+          {
+            id: "sami-description",
+            currentRevisionId: "s2",
+            acceptedRevisionId: "s2",
+          },
+        ],
+      },
+    ],
+  };
+  for (const id of targetIds) {
+    const kept = withoutSiblingSources(observedSources, id, targetIds);
+    assert.deepEqual(
+      madeFromOlder(saved, { artifactId: id, sources: kept }),
+      [],
+    );
+    assert.ok(kept.some((source) => source.artifactId === "book-concept"));
+    for (const sibling of targetIds)
+      if (sibling !== id)
+        assert.ok(!kept.some((source) => source.artifactId === sibling));
+  }
+  // Single-target work keeps all its sources unchanged.
+  assert.deepEqual(
+    withoutSiblingSources(observedSources, "book-roster", ["book-roster"]),
+    observedSources,
   );
 });

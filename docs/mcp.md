@@ -912,7 +912,7 @@ imported.
   have an accepted one) when
   there are any (`staleness-v2.ts`, staging 2026-12-21; while any is listed, a dispatch that
   neither targets such work nor reviews one artifact is refused naming the one revision to send
-  next, and `reviseNext`, built over the whole book, carries that same text before anything is chosen, run 23194c5f); `unaccepted` lists, over the whole book (16 shown, `unacceptedOmitted` counting the rest), each saved artifact whose current revision is not accepted, with `reason` `never-accepted` or `newer-revision`, so the Manager reviews and accepts it before `complete` (#251, Book A: a null `acceptanceReview` was read as the manifest's); once the manifest is accepted and its review covers the whole book, `acceptNext` names the one such artifact to review next, and another whole-book review is refused with that same text, or, when that artifact's passing review already waits in `acceptanceReview`, with the instruction to accept it; once every artifact and the manifest are accepted and fully reviewed with no open change, `completeNext` tells the Manager to call `complete` (Book A, 2026-12-23); a locked stage still lets such text work be reviewed, corrected and accepted even when saved before the lock (pictures pass only with a revision made since the lock), and refuses accepted work; omission lists (`indexOmitted`, `contentsOmitted`,
+  next, and `reviseNext`, built over the whole book, carries that same text before anything is chosen, run 23194c5f); `unaccepted` lists, over the whole book (16 shown, `unacceptedOmitted` counting the rest), each saved artifact whose current revision is not accepted, with `reason` `never-accepted` or `newer-revision`, so the Manager reviews and accepts it before `complete` (#251, Book A: a null `acceptanceReview` was read as the manifest's); once the manifest is accepted and its review covers the whole book, `acceptNext` names the one such artifact to review next, and another whole-book review is refused with that same text, or, when that artifact's passing review already waits in `acceptanceReview`, with the instruction to accept it; once every artifact and the manifest are accepted and fully reviewed with no open change, `completeNext` tells the Manager to call `complete` (Book A, 2026-12-23); a locked stage still lets such text work be reviewed, corrected and accepted even when saved before the lock (pictures pass only with a revision made since the lock), and refuses accepted work; a target whose own item only asked for input counts as not made, though a sibling item of the same call was; omission lists (`indexOmitted`, `contentsOmitted`,
   `workOmitted`, `assessmentsOmitted`, `correctionsOmitted`) replace the `*Complete`
   flags; a `standIn` `latest` after a refusal is marked. The app fills the identities the
   Manager used to copy (`fills-v2.ts`: sources and targets from an `artifactId`, item IDs,
@@ -995,8 +995,10 @@ imported.
   is simulated at dispatch too, so a Fake picture runs no child; only its Generate marks
   the book fake. Since K10 a page's Prepare is drawn beside the reference pictures of the
   subjects it shows, from the stored records: the references the Manager cited, then the
-  speakers of the page's lettering, then the subjects of the manuscript units its
-  lettering comes from, each once. Each is cited as a source (so the page's image review
+  speakers of the page's lettering, then on a cover the characters its specification
+  names (by label or subject ID, as whole words, ignoring accents, Arabic vowel marks and
+  joined Arabic prepositions; since #251, because a cover prints only a title and credits), then the subjects of the manuscript units its lettering comes from,
+  then on a cover the places its specification names, each once. Each is cited as a source (so the page's image review
   attaches it beside the page) and its original is added to `references`, which makes the
   drawing an edit. The references the Manager sent or cited are its own: they are never
   left out and do not count towards the app's four; the app adds its own only while the
