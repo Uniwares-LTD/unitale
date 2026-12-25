@@ -759,11 +759,12 @@ test("a cast or locations revised through the book targets its existing subjects
       ["nour", "sami", "extra"],
     );
 
-    // The story lock holds nour (accepted, current sources), not sami (made from an
-    // earlier concept): dispatch would refuse the whole revision for nour.
+    // Under #309, the story lock keeps accepted work even when made from an earlier
+    // concept, so neither accepted nour nor accepted sami is added to targets.
     const locked = await send("cast", { targetId: "book" }, { locked: true });
-    assert.deepEqual(locked.items[0].targetIds, ["book", "sami"]);
+    assert.equal(locked.items[0].targetIds, undefined);
     assert.ok(!locked.registration.targets.includes("char-nour-description"));
+    assert.ok(!locked.registration.targets.includes("sami-description"));
 
     // A correction needs a finding for every target.
     const corrected = await send(

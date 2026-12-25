@@ -1238,6 +1238,20 @@ export function createBookletMcpToolsV2(
           ),
           manifestReview,
           acceptanceReview,
+          ...(s.production.currentManifestRevisionId
+            ? {
+                currentManifestRevisionId:
+                  s.production.currentManifestRevisionId,
+              }
+            : {}),
+          ...(s.production.revisionChargeId ||
+          s.production.openRevisionChargeIds?.length ||
+          (
+            (s.production.checkpoint as Record<string, unknown> | null)
+              ?.humanInteraction as Record<string, unknown> | undefined
+          )?.change
+            ? { hasOpenChange: true }
+            : {}),
           // Each dispatch rechecks the modes; this read never decides a source.
           ...(aiModeProtocol
             ? { aiModes: { protocol: aiModeProtocol, modes } }

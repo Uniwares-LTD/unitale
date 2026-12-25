@@ -145,6 +145,24 @@ type Reviewed = {
   covered?: Record<string, unknown>;
 };
 
+function manifestFullyReviewed(
+  manifest:
+    | { currentRevisionId?: unknown; acceptedRevisionId?: unknown }
+    | null
+    | undefined,
+  review: Reviewed | null | undefined,
+): boolean {
+  return (
+    typeof manifest?.currentRevisionId === "string" &&
+    manifest.acceptedRevisionId === manifest.currentRevisionId &&
+    review?.manifestRevisionId === manifest.currentRevisionId &&
+    Number(review.required?.pages) > 0 &&
+    ["pages", "originals", "comparisons"].every(
+      (k) => review.covered?.[k] === review.required?.[k],
+    )
+  );
+}
+
 /**
  * What to do once the page list is accepted and its review covers the whole book, while
  * saved work is still not accepted: review that work, not the book again (#251, Book A,
@@ -159,16 +177,8 @@ export function acceptNext(
   review: Reviewed | null | undefined,
   unaccepted: { artifactId: string; kind: string }[],
 ): string | null {
-  const done =
-    typeof manifest?.currentRevisionId === "string" &&
-    manifest.acceptedRevisionId === manifest.currentRevisionId &&
-    review?.manifestRevisionId === manifest.currentRevisionId &&
-    Number(review.required?.pages) > 0 &&
-    ["pages", "originals", "comparisons"].every(
-      (k) => review.covered?.[k] === review.required?.[k],
-    );
   const [next, ...rest] = unaccepted;
-  if (!done || !next) return null;
+  if (!manifestFullyReviewed(manifest, review) || !next) return null;
   const operation = ["reference", "page-image"].includes(next.kind)
     ? "image"
     : ["image-spec", "book-layout", "page-spec"].includes(next.kind)
@@ -178,4 +188,36 @@ export function acceptNext(
     ? " Then the rest listed in unaccepted, one at a time."
     : "";
   return `Review ${next.artifactId} next, then record_acceptance of it: it is saved but not accepted, and the book cannot complete without it. Use quality-reviewer, operation ${operation}, items [{"input":{"targetIds":["${next.artifactId}"]}}]. A stage lock allows this. If that review already ran and confirmed findings, correct them first (intent revise). The page list is already accepted and fully reviewed: do not review it again.${after}`;
+}
+
+/**
+ * What to do once the page list and every saved artifact are accepted and the whole-book
+ * review covers every page, original and comparison: finish cleanly instead of pausing on
+ * a null acceptanceReview (#251, Book A, staging 2026-12-23: after accepting
+ * moon-description, the Manager saw acceptanceReview null and paused; the next Continue
+ * only called complete). Null whenever anything remains unaccepted or unreviewed.
+ */
+export function completeNext(
+  manifest:
+    | { currentRevisionId?: unknown; acceptedRevisionId?: unknown }
+    | null
+    | undefined,
+  review: Reviewed | null | undefined,
+  unaccepted: readonly unknown[],
+  unacceptedOmitted = 0,
+  currentManifestRevisionId: string | null | undefined = null,
+  hasOpenChange = false,
+): string | null {
+  if (
+    !manifestFullyReviewed(manifest, review) ||
+    unaccepted.length > 0 ||
+    unacceptedOmitted > 0 ||
+    // Never tell the Manager to complete while a creator change is open (first-time
+    // book, reopened book, or second change): completing could drop the change.
+    hasOpenChange ||
+    (currentManifestRevisionId != null &&
+      manifest?.acceptedRevisionId === currentManifestRevisionId)
+  )
+    return null;
+  return "Every part and the page list are accepted and fully reviewed: call complete now. Do not review the page list or call record_acceptance again.";
 }
