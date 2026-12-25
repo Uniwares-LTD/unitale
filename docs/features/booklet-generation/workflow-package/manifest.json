@@ -60,8 +60,8 @@
     {
       "service": "page-composer",
       "path": "page-composer/workflow.yaml",
-      "sha256": "4b7998130c01764642d79645ba1eed22cd8a1c42f33fc88551bde5424910c46e",
-      "bytes": 43834,
+      "sha256": "ddda851b9c6f5ae999373ac3e58f731b7ffb7e4889e256d82d0ccf80712fcf15",
+      "bytes": 43815,
       "publicationId": null,
       "workflowToolId": null
     },
@@ -76,8 +76,8 @@
     {
       "service": "quality-reviewer",
       "path": "quality-reviewer/workflow.yaml",
-      "sha256": "59a568bf34c3cab4f0ac1d0b406b0208c071519bb77d2acda8f037381e9ee14f",
-      "bytes": 114833,
+      "sha256": "51f3cfb430f8e07a017518a22d873c7529c52ba055e7b7a0a5fcb15b326240cc",
+      "bytes": 116762,
       "publicationId": null,
       "workflowToolId": null
     }

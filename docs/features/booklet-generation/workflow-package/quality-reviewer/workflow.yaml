@@ -365,7 +365,6 @@ workflow:
                 targets = data["targetIds"]
                 if len(targets) == 1:
                     # Collect only structural inner `id` values of the target's own content (never referenced foreign artifact/revision/text IDs).
-                    # A picture has no inner IDs: its panels, pages and texts are named by the specification and manuscript sent beside it.
                     inner = set()
                     def own_inner_ids(obj):
                         if isinstance(obj, dict):
@@ -378,8 +377,15 @@ workflow:
                                                 inner.add(entry["id"])
                                             own_inner_ids(entry)
                     for s in r.get("sources", []):
-                        if isinstance(s, dict) and (r.get("operation") == "image" or s.get("artifactId") in targets):
+                        if isinstance(s, dict) and s.get("artifactId") in targets:
                             own_inner_ids(s.get("content"))
+                    # A picture has no inner IDs: the one page specification sent beside it names its page, panels and texts.
+                    # Never the layout or manuscript, which name other pages too.
+                    specs = [s["content"] for s in r.get("sources", []) if isinstance(s, dict) and isinstance(s.get("content"), dict) and s["content"].get("kind") == "page-spec"]
+                    if r.get("operation") == "image" and len(specs) == 1:
+                        own_inner_ids(specs[0])
+                        spans = [x for panel in specs[0].get("panels") or [] if isinstance(panel, dict) for x in panel.get("lettering") or [] if isinstance(x, dict)]
+                        inner.update(x for x in [specs[0].get("pageId")] + [span.get("textId") for span in spans] if isinstance(x, str) and x)
                     for finding in content.get("findings") if isinstance(content.get("findings"), list) else []:
                         if isinstance(finding, dict):
                             ft = finding.get("targetId")
@@ -839,7 +845,6 @@ workflow:
                 targets = data["targetIds"]
                 if len(targets) == 1:
                     # Collect only structural inner `id` values of the target's own content (never referenced foreign artifact/revision/text IDs).
-                    # A picture has no inner IDs: its panels, pages and texts are named by the specification and manuscript sent beside it.
                     inner = set()
                     def own_inner_ids(obj):
                         if isinstance(obj, dict):
@@ -852,8 +857,15 @@ workflow:
                                                 inner.add(entry["id"])
                                             own_inner_ids(entry)
                     for s in r.get("sources", []):
-                        if isinstance(s, dict) and (r.get("operation") == "image" or s.get("artifactId") in targets):
+                        if isinstance(s, dict) and s.get("artifactId") in targets:
                             own_inner_ids(s.get("content"))
+                    # A picture has no inner IDs: the one page specification sent beside it names its page, panels and texts.
+                    # Never the layout or manuscript, which name other pages too.
+                    specs = [s["content"] for s in r.get("sources", []) if isinstance(s, dict) and isinstance(s.get("content"), dict) and s["content"].get("kind") == "page-spec"]
+                    if r.get("operation") == "image" and len(specs) == 1:
+                        own_inner_ids(specs[0])
+                        spans = [x for panel in specs[0].get("panels") or [] if isinstance(panel, dict) for x in panel.get("lettering") or [] if isinstance(x, dict)]
+                        inner.update(x for x in [specs[0].get("pageId")] + [span.get("textId") for span in spans] if isinstance(x, str) and x)
                     for finding in content.get("findings") if isinstance(content.get("findings"), list) else []:
                         if isinstance(finding, dict):
                             ft = finding.get("targetId")
@@ -1292,7 +1304,6 @@ workflow:
                 targets = data["targetIds"]
                 if len(targets) == 1:
                     # Collect only structural inner `id` values of the target's own content (never referenced foreign artifact/revision/text IDs).
-                    # A picture has no inner IDs: its panels, pages and texts are named by the specification and manuscript sent beside it.
                     inner = set()
                     def own_inner_ids(obj):
                         if isinstance(obj, dict):
@@ -1305,8 +1316,15 @@ workflow:
                                                 inner.add(entry["id"])
                                             own_inner_ids(entry)
                     for s in r.get("sources", []):
-                        if isinstance(s, dict) and (r.get("operation") == "image" or s.get("artifactId") in targets):
+                        if isinstance(s, dict) and s.get("artifactId") in targets:
                             own_inner_ids(s.get("content"))
+                    # A picture has no inner IDs: the one page specification sent beside it names its page, panels and texts.
+                    # Never the layout or manuscript, which name other pages too.
+                    specs = [s["content"] for s in r.get("sources", []) if isinstance(s, dict) and isinstance(s.get("content"), dict) and s["content"].get("kind") == "page-spec"]
+                    if r.get("operation") == "image" and len(specs) == 1:
+                        own_inner_ids(specs[0])
+                        spans = [x for panel in specs[0].get("panels") or [] if isinstance(panel, dict) for x in panel.get("lettering") or [] if isinstance(x, dict)]
+                        inner.update(x for x in [specs[0].get("pageId")] + [span.get("textId") for span in spans] if isinstance(x, str) and x)
                     for finding in content.get("findings") if isinstance(content.get("findings"), list) else []:
                         if isinstance(finding, dict):
                             ft = finding.get("targetId")

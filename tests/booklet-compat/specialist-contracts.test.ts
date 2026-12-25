@@ -2123,41 +2123,69 @@ test("unified Dify batch (#251): supersededFacts, existingSubjects check, title/
   assert.match(qrContent.limitations.join(" "), /char-nour-description/);
 });
 
-test("a picture finding that names a panel of the page specification stays a finding on the picture (#251)", () => {
-  // The specification is a source beside the picture, so its panel IDs are not the target's own.
-  const r = sent(good.find((c) => c.operation === "image")!);
-  const targetId = r.items[0].input.targetIds[0];
-  r.sources.push({
-    artifactId: "page-3-spec",
-    revisionId: "rev-page-3-spec",
-    contentHash: "a".repeat(64),
-    content: { kind: "page-spec", panels: [{ id: "page-3-panel-2" }] },
-  });
-  const packed = pack(
-    "quality-reviewer",
-    r,
-    item([
-      {
-        kind: "assessment",
-        subjectId: targetId,
-        content: {
-          coverage: { targetIds: [targetId], referencePositions: [] },
-          disposition: "repair",
-          limitations: [],
-          findings: [
-            {
-              ...finding,
-              targetId: "page-3-panel-2",
-              classification: "confirmed",
-              evidenceIds: [],
-            },
-          ],
+test("a picture finding that names its own page, panel or text stays a finding on the picture (#251)", () => {
+  // The specification is a source beside the picture, so its IDs are not the target's own.
+  const review = (named: string, extra: unknown[] = []) => {
+    const r = sent(good.find((c) => c.operation === "image")!);
+    const targetId = r.items[0].input.targetIds[0];
+    const source = (artifactId: string, content: unknown) => ({
+      artifactId,
+      revisionId: `rev-${artifactId}`,
+      contentHash: "a".repeat(64),
+      content,
+    });
+    const page = (n: number) => ({
+      id: `page-${n}`,
+      panels: [{ id: `page-${n}-panel-2`, lettering: [] }],
+    });
+    r.sources.push(
+      source("page-3-spec", {
+        kind: "page-spec",
+        pageId: "page-3",
+        panels: [{ id: "page-3-panel-2", lettering: [{ textId: "text-2" }] }],
+      }),
+      source("layout", { kind: "book-layout", pages: [page(3), page(5)] }),
+      source("words", {
+        kind: "manuscript",
+        units: [{ id: "unit-9", texts: [{ id: "text-9" }] }],
+      }),
+      ...extra,
+    );
+    const packed = pack(
+      "quality-reviewer",
+      r,
+      item([
+        {
+          kind: "assessment",
+          subjectId: targetId,
+          content: {
+            coverage: { targetIds: [targetId], referencePositions: [] },
+            disposition: "repair",
+            limitations: [],
+            findings: [
+              {
+                ...finding,
+                targetId: named,
+                classification: "confirmed",
+                evidenceIds: [],
+              },
+            ],
+          },
         },
-      },
-    ]),
-  );
-  const picture = packed.items[0].proposals[0].content;
-  assert.equal(picture.disposition, "repair");
-  assert.equal(picture.findings[0].targetId, targetId);
-  assert.ok(picture.findings[0].evidenceIds.includes("page-3-panel-2"));
+      ]),
+    );
+    return { targetId, picture: packed.items[0].proposals[0].content };
+  };
+  for (const named of ["page-3", "page-3-panel-2", "text-2"]) {
+    const { targetId, picture } = review(named);
+    assert.equal(picture.disposition, "repair", named);
+    assert.equal(picture.findings[0].targetId, targetId);
+    assert.ok(picture.findings[0].evidenceIds.includes(named));
+  }
+  // Another page's fault never becomes a confirmed fault of this picture.
+  for (const named of ["page-5", "page-5-panel-2", "text-9"]) {
+    const { picture } = review(named);
+    assert.notEqual(picture.disposition, "repair", named);
+    assert.deepEqual(picture.findings, [], named);
+  }
 });
