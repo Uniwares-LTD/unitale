@@ -1880,16 +1880,20 @@ test("the specialists that read the creator's answers let the latest one win ove
   // Staging Book C: the concept kept seven friends, the creator chose two, and the cast asked again.
   const rule =
     "Where one conflicts with constraints.brief, the concept or the outline, the latest answer wins for what its question asked; package counts and these rules still apply.";
-  const artAndReviewRule =
+  const artRule =
     "Where one conflicts with constraints.brief, the concept, the outline or the description, the latest answer wins for what its question asked; package counts and these rules still apply.";
   for (const role of ["story-planner", "manuscript"] as const) {
     assert.ok(prompt(role).includes(rule), role);
     assert.match(prompt(role), /do not return needs_input for that conflict/);
   }
-  assert.ok(prompt("art-director").includes(artAndReviewRule), "art-director");
+  assert.ok(prompt("art-director").includes(artRule), "art-director");
   assert.match(
     prompt("art-director"),
     /do not return needs_input for that conflict/,
+  );
+  assert.match(
+    prompt("page-composer"),
+    /the concept, the outline, the manuscript's action or a description, the latest answer wins/,
   );
   // Book C again: "two" says how many, not which, and the cast still asked (replay 2026-12-22).
   assert.match(
@@ -1901,7 +1905,12 @@ test("the specialists that read the creator's answers let the latest one win ove
     .map((n: any) => n.data.prompt_template[0].text as string);
   assert.equal(reviews.length, 3);
   for (const text of reviews) {
-    assert.ok(text.includes(artAndReviewRule));
+    // The page writer may follow an answer over the manuscript's action: so must its reviewer.
+    assert.ok(
+      text.includes(
+        "the concept, the outline, the manuscript's action or the description, the latest answer wins",
+      ),
+    );
     assert.match(text, /not defective for departing from them/);
     assert.match(text, /constraints\.lockedText, when present/);
   }
@@ -2188,4 +2197,44 @@ test("a picture finding that names its own page, panel or text stays a finding o
     assert.notEqual(picture.disposition, "repair", named);
     assert.deepEqual(picture.findings, [], named);
   }
+});
+
+test("two page specifications beside a picture never decide whose fault a finding is (#251)", () => {
+  const r = sent(good.find((c) => c.operation === "image")!);
+  const targetId = r.items[0].input.targetIds[0];
+  for (const n of [3, 5])
+    r.sources.push({
+      artifactId: `page-${n}-spec`,
+      revisionId: `rev-page-${n}`,
+      contentHash: "a".repeat(64),
+      content: {
+        kind: "page-spec",
+        pageId: `page-${n}`,
+        panels: [{ id: `page-${n}-panel-2`, lettering: [] }],
+      },
+    });
+  const packed = pack(
+    "quality-reviewer",
+    r,
+    item([
+      {
+        kind: "assessment",
+        subjectId: targetId,
+        content: {
+          coverage: { targetIds: [targetId], referencePositions: [] },
+          disposition: "repair",
+          limitations: [],
+          findings: [
+            {
+              ...finding,
+              targetId: "page-5-panel-2",
+              classification: "confirmed",
+              evidenceIds: [],
+            },
+          ],
+        },
+      },
+    ]),
+  );
+  assert.deepEqual(packed.items[0].proposals[0].content.findings, []);
 });

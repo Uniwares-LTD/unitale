@@ -1518,6 +1518,33 @@ class Filler {
       : 1;
   }
 
+  /**
+   * The review's sources with the page specification each reviewed picture was drawn from:
+   * the reviewer matches a finding that names a panel or text to its picture by it, and
+   * must never do so by another page's (#251).
+   */
+  private async ownPages(args: Obj, targets: string[]) {
+    const sources = args.sources as Obj[];
+    const pictures = sources.filter(
+      (s) =>
+        targets.includes(s.artifactId) &&
+        this.artifacts.get(s.artifactId)?.artifact.kind === "page-image",
+    );
+    const pages = pictures
+      .flatMap((s) => this.read.get(s.revisionId)?.sources ?? [])
+      .filter((source) => {
+        const page = this.artifacts.get(source.artifactId)?.artifact;
+        return (
+          page?.kind === "page-spec" &&
+          page.currentRevisionId === source.revisionId &&
+          !sources.some((s) => s.artifactId === source.artifactId)
+        );
+      });
+    return pages.length
+      ? [...sources, ...(await this.cite(pages, "sources"))]
+      : sources;
+  }
+
   /** A review: its targets, sources, hash, originals and positions from what it reviews. */
   private async review(args: Obj, registration: Obj) {
     for (const item of args.items as Obj[])
@@ -1582,6 +1609,8 @@ class Filler {
       ? []
       : all.filter((id) => this.artifacts.has(id) && !citedIds.includes(id));
     args.sources = await this.cite([...missing, ...cited], "sources");
+    if (args.operation === "image")
+      args.sources = await this.ownPages(args, all);
     // #251, Book C: when the story lock holds an accepted current manuscript and a
     // reviewed target cites it, include that exact revision in sources (even if the
     // Manager also cited the target itself, named it by subject ID, or passed an older

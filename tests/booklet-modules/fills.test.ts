@@ -1647,6 +1647,72 @@ test("a picture's review attaches its cited reference pictures after its own, an
   }
 });
 
+test("a page picture's review always carries the page it was drawn from (#251)", async () => {
+  const drawn = {
+    kind: "page-image",
+    asset: { assetId: "asset-page-1", sha256: "e".repeat(64) },
+  };
+  const page = production.subjects.find((s) => s.id === "page-1")!;
+  const image = page.artifacts.find((a) => a.id === "page-1-image")!;
+  rows.push(
+    {
+      ...revision("rev-page-1-image", "page-1-image", "page-1", drawn, [
+        drawn.asset,
+      ]),
+      sources: [tuple("rev-page-spec"), tuple("rev-style")],
+    } as FillRevision,
+    revision("rev-page-2-spec", "page-2-spec", "page-2", {
+      ...pageSpec,
+      pageId: "page-2",
+    }),
+  );
+  image.currentRevisionId = "rev-page-1-image";
+  production.subjects.push({
+    id: "page-2",
+    kind: "page",
+    pageRole: "story",
+    artifacts: [artifact("page-2-spec", "page-spec", "rev-page-2-spec")],
+  });
+  const review = async (sources?: string[]) => {
+    const filled = await fillAction(
+      "service",
+      {
+        service: "quality-reviewer",
+        callId: "review-page-1",
+        operation: "image",
+        items: [{ input: { targetIds: ["page-1-image"] } }],
+        ...(sources ? { sources } : {}),
+      },
+      store(),
+    );
+    // The picture alone is reviewed, whatever travels beside it.
+    assert.equal(
+      filled.items[0].input.targetHash,
+      tuple("rev-page-1-image").contentHash,
+    );
+    assert.deepEqual(filled.items[0].input.referencePositions, [0]);
+    return filled.sources.map((s: any) => s.artifactId);
+  };
+  try {
+    assert.deepEqual(await review(), ["page-1-image", "page-1-spec"]);
+    // Already cited: once only.
+    assert.deepEqual(await review(["page-1-image", "page-1-spec"]), [
+      "page-1-image",
+      "page-1-spec",
+    ]);
+    // Another page alone would let the reviewer match a finding to the wrong picture.
+    assert.deepEqual(await review(["page-1-image", "page-2-spec"]), [
+      "page-1-image",
+      "page-2-spec",
+      "page-1-spec",
+    ]);
+  } finally {
+    production.subjects.pop();
+    image.currentRevisionId = null;
+    rows.splice(-2);
+  }
+});
+
 test("a picture's correction review compares both originals, the baseline's first", async () => {
   const older = {
     kind: "reference",
