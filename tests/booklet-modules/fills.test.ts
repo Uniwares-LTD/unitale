@@ -3513,3 +3513,171 @@ test("a chosen option reaches the specialists as the words the creator chose", (
     undefined,
   );
 });
+
+test("reviews carry lockedText only when the story lock holds an accepted current manuscript (#251, Book C)", async () => {
+  const { lockedManuscript, reviewFacts } =
+    await import("../../src/lib/server/booklets/fills-v2");
+  const withStory = (overrides: any = {}) => ({
+    ...production,
+    stageLocks: { story: { operationId: "lock-1" } },
+    subjects: [
+      ...production.subjects,
+      {
+        id: "book",
+        kind: "book",
+        artifacts: [
+          {
+            id: "book-manuscript",
+            kind: "manuscript",
+            currentRevisionId: "rev-ms-1",
+            acceptedRevisionId: "rev-ms-1",
+            ...overrides,
+          },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(lockedManuscript(withStory()), {
+    artifactId: "book-manuscript",
+    revisionId: "rev-ms-1",
+  });
+  assert.deepEqual(reviewFacts(withStory()).lockedText, {
+    artifactId: "book-manuscript",
+    revisionId: "rev-ms-1",
+  });
+  // Unlocked, unaccepted, or stale accepted manuscript carries no lockedText.
+  assert.equal(
+    lockedManuscript({ ...withStory(), stageLocks: { story: null } }),
+    null,
+  );
+  assert.equal(lockedManuscript(withStory({ acceptedRevisionId: null })), null);
+  assert.equal(
+    lockedManuscript(withStory({ currentRevisionId: "rev-ms-2" })),
+    null,
+  );
+  // A Manager-supplied lockedText is stripped when the story is unlocked.
+  const review = await fillAction(
+    "service",
+    {
+      service: "quality-reviewer",
+      callId: "r-lock",
+      operation: "text",
+      items: [{ input: { targetIds: ["char-nour-description"] } }],
+      constraints: {
+        lockedText: { artifactId: "forged", revisionId: "forged" },
+      },
+    },
+    store(),
+  );
+  assert.equal(review.constraints.lockedText, undefined);
+
+  // When the story lock holds an accepted current manuscript, a forged lockedText
+  // is replaced with the real one and the cited manuscript is added to sources.
+  const msOld = revision("rev-ms-0", "book-manuscript", "book", {
+    kind: "manuscript",
+    units: [],
+  });
+  const msRev = revision("rev-ms-1", "book-manuscript", "book", {
+    kind: "manuscript",
+    units: [],
+  });
+  const p3Rev = {
+    ...revision("rev-p3-1", "page-3-spec", "page-3", {
+      kind: "page-spec",
+      pageId: "page-3",
+      panels: [],
+    }),
+    sources: [{ artifactId: "book-manuscript", revisionId: "rev-ms-1" }],
+  };
+  rows.push(msOld, msRev, p3Rev);
+  try {
+    const lockedProd = {
+      ...production,
+      stageLocks: { story: { operationId: "lock-1" } },
+      subjects: [
+        ...production.subjects,
+        {
+          id: "book",
+          kind: "book",
+          artifacts: [
+            {
+              id: "book-manuscript",
+              kind: "manuscript",
+              currentRevisionId: "rev-ms-1",
+              acceptedRevisionId: "rev-ms-1",
+            },
+          ],
+        },
+        {
+          id: "page-3",
+          kind: "page",
+          pageRole: "story",
+          artifacts: [
+            {
+              id: "page-3-spec",
+              kind: "page-spec",
+              currentRevisionId: "rev-p3-1",
+              acceptedRevisionId: null,
+            },
+          ],
+        },
+      ],
+    };
+    const sendLocked = (extra: any = {}) =>
+      fillAction(
+        "service",
+        {
+          service: "quality-reviewer",
+          callId: "r-lock-2",
+          operation: "specification",
+          items: [{ input: { targetIds: ["page-3-spec"] } }],
+          constraints: {
+            lockedText: { artifactId: "forged", revisionId: "forged" },
+          },
+          ...extra,
+        },
+        Object.assign(store(), { production: lockedProd }),
+      );
+    const hasLockedMs = (r: any) =>
+      r.sources.filter((s: any) => s.artifactId === "book-manuscript")
+        .length === 1 &&
+      r.sources.some(
+        (s: any) =>
+          s.artifactId === "book-manuscript" && s.revisionId === "rev-ms-1",
+      );
+
+    const lockedReview = await sendLocked();
+    assert.deepEqual(lockedReview.constraints.lockedText, {
+      artifactId: "book-manuscript",
+      revisionId: "rev-ms-1",
+    });
+    assert.ok(hasLockedMs(lockedReview));
+    assert.equal(lockedReview.items[0].input.targetHash, p3Rev.contentHash);
+
+    // Also works when the target itself is cited in sources, named by subject ID, or
+    // accompanied by an older manuscript revision (replaced without duplicates).
+    assert.ok(hasLockedMs(await sendLocked({ sources: ["page-3-spec"] })));
+    assert.ok(
+      hasLockedMs(
+        await sendLocked({
+          items: [{ input: { targetIds: ["page-3"] } }],
+          sources: ["page-3-spec"],
+        }),
+      ),
+    );
+    assert.ok(
+      hasLockedMs(
+        await sendLocked({
+          sources: [
+            "page-3-spec",
+            { artifactId: "book-manuscript", revisionId: "rev-ms-0" },
+          ],
+        }),
+      ),
+    );
+  } finally {
+    rows.splice(rows.indexOf(msOld), 1);
+    rows.splice(rows.indexOf(msRev), 1);
+    rows.splice(rows.indexOf(p3Rev), 1);
+  }
+});
