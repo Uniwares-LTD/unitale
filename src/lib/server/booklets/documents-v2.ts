@@ -376,10 +376,12 @@ export function onlyAskedForInput(result: unknown) {
  * `targetIds` or a composition's `input.pageIds`. False when an item names none, when no
  * item names a given subject, or when any item returned a proposal for it: one item may
  * make several subjects (a composition its pages, a cast the book's roster). A proposal's
- * `subjectId` is what its saving matches too. */
+ * `subjectId` is what its saving matches too. With `orFailed`, an item that failed and
+ * proposed nothing counts as well: there is nothing to save for it either. */
 export function askedForInputAbout(
   work: { requestPayload?: unknown; resultPayload?: unknown },
   subjectIds: string[],
+  { orFailed = false } = {},
 ) {
   const requested = z
     .object({
@@ -430,7 +432,18 @@ export function askedForInputAbout(
     const items = returned.data.items.filter((item) =>
       itemIds.includes(item.itemId),
     );
-    return items.length === itemIds.length && onlyAskedForInput({ items });
+    return (
+      items.length === itemIds.length &&
+      onlyAskedForInput({
+        items: orFailed
+          ? items.map((item) =>
+              item.status === "failed"
+                ? { ...item, status: "needs_input" }
+                : item,
+            )
+          : items,
+      })
+    );
   });
 }
 

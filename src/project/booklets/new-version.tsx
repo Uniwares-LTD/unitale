@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ExternalLink } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
@@ -135,8 +135,11 @@ export function useNewVersion(productionId: string) {
 /** Price, balance and confirm for a priced new version. */
 export function NewVersionQuote({
   state,
+  onCancel,
 }: {
   state: ReturnType<typeof useNewVersion>;
+  /** Closes the price and moves focus on: the button goes away with it. */
+  onCancel: () => void;
 }) {
   const t = useTranslations("ui");
   const { quote, missing } = state;
@@ -164,6 +167,16 @@ export function NewVersionQuote({
           <p className="text-center text-supporting text-muted-foreground">
             {t("ma44e0f91a667")}
           </p>
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-(--control-touch-sm) w-full"
+            // A price still on its way would bring the closed quote back.
+            disabled={state.quoting}
+            onClick={onCancel}
+          >
+            {t("m19766ed6ccb2")}
+          </Button>
         </>
       ) : (
         <div className="flex flex-wrap gap-2">
@@ -179,7 +192,7 @@ export function NewVersionQuote({
             variant="outline"
             className="min-h-(--control-touch-sm)"
             disabled={state.starting}
-            onClick={() => state.setQuote(null)}
+            onClick={onCancel}
           >
             {t("m19766ed6ccb2")}
           </Button>
@@ -204,6 +217,7 @@ export function NewVersionForm({
   const t = useTranslations("ui");
   const state = useNewVersion(productionId);
   const [draft, setDraft] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
   const text = draft.trim();
   return (
     <section
@@ -221,11 +235,20 @@ export function NewVersionForm({
         {locked ?? t("m2c9e3a1c3aee")}
       </p>
       {state.problem && <Notice tone="error" title={state.problem} />}
-      {!locked && <NewVersionQuote state={state} />}
+      {!locked && (
+        <NewVersionQuote
+          state={state}
+          onCancel={() => {
+            state.setQuote(null);
+            field.current?.focus();
+          }}
+        />
+      )}
       {!(locked && closed) && (
         <Composer
           id="new-version-change"
           size="entry"
+          inputRef={field}
           value={draft}
           onChange={(value) => {
             setDraft(value);

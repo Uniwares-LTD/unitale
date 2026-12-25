@@ -100,6 +100,26 @@ saves a replacement through `PUT /api/admin/booklets` with
 under the current workflow policy. A stale selection or quote requires fresh
 consent for a new conversation. A saved order resumes with its accepted terms.
 
+`/admin/booklets/books` lists live books (newest 50, filtered by owner UID or book or
+production ID, including older production IDs of a live book, which then open that older
+version; a new version not paid for yet opens its source, as the owner sees). Opening one at
+`/admin/booklets/books/[productionId]` is read-only (#228): it first runs the owner's
+conversation reader on a database view that refuses writes on collections, `collections()`,
+`db.aggregate` (`$out`/`$merge`), bulk builders, `db.admin()`, `command`, `runCursorCommand`,
+`createIndex`, `setProfilingLevel`, `removeUser`, collection and database management calls and
+`db.client.db()` (plus `client`/`db`/`s` on guarded collections and `s` on the database, allowing
+only `db.client.startSession()` for snapshot reads; the guard catches mistakes in app
+code and is not a sandbox, because a started session still carries the raw client), and skips the wallet
+transaction, using an intentional read-only scope (`authTime:
+Number.MAX_SAFE_INTEGER`) after `requireAdmin` verifies the admin session. It then writes
+one `auditEvents` record (`event: "booklet-admin-view"`, `actorUid`, `targetUid` as the
+owner, `productionId`, `reason`, `timestamp`; blank reasons default to "Support review"
+and reasons longer than 200 characters are truncated rather than replaced). A missing or
+deleted book records nothing. The audit write goes through the admin access transaction, so
+it also advances the shared `control` access tick. Pictures come from
+`GET /api/admin/booklets/[productionId]/assets/[assetId]` and are not audited one by one.
+No owner session is created, and the stored booklet model is unchanged.
+
 ## Versioning
 
 Persist `schemaVersion: 1`; catalog/profile/policy revisions identify immutable
