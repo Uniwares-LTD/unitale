@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountSuites } from "../scripts/validation-project.mjs";
-import { select } from "../scripts/validation-scope.mjs";
+import { checkTimeout, select } from "../scripts/validation-scope.mjs";
 
 const names = (file: string) => select([file]).map((check) => check.name);
 test("theme and conversation edits route to rendering and keyboard review", () => {
@@ -67,4 +67,16 @@ test("every skipped Booklet suite runs only files of the account suite", () => {
     for (const file of scripts[suite].slice(command.length).split(" "))
       assert.match(file, /^tests\/accounts\/[^/*]+\.test\.ts$/, suite);
   }
+});
+test("account checks get a longer time limit, and one setting overrides every limit", () => {
+  for (const name of ["test:accounts", "test:accounts:files", ...accountSuites])
+    assert.equal(checkTimeout(name), 1200000, name);
+  for (const name of ["typecheck", "test", "test:booklet-compat"])
+    assert.equal(checkTimeout(name), 300000, name);
+  assert.equal(checkTimeout("test:accounts", "1500"), 1500);
+  for (const invalid of ["", "0", "-1", "1.5", "soon", "2147483648"])
+    assert.throws(
+      () => checkTimeout("test", invalid),
+      /Invalid VALIDATE_CHECK_TIMEOUT_MS/,
+    );
 });

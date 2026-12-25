@@ -24,6 +24,22 @@ export const fullChecks = [
   "check:shell",
 ];
 
+// The complete account suite takes 7 to 8 minutes on a laptop, and one Booklet suite up to 6.
+const accountChecks = new Set([
+  "test:accounts",
+  "test:accounts:files",
+  ...accountSuites,
+]);
+/** A check's time limit in milliseconds; `override` (VALIDATE_CHECK_TIMEOUT_MS) sets all. */
+export function checkTimeout(name, override) {
+  const timeout = Number(
+    override ?? (accountChecks.has(name) ? 1200000 : 300000),
+  );
+  if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2147483647)
+    throw Error("Invalid VALIDATE_CHECK_TIMEOUT_MS");
+  return timeout;
+}
+
 function git(...args) {
   return execFileSync("git", args, {
     encoding: "utf8",

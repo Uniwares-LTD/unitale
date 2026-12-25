@@ -370,8 +370,8 @@ and skips. `run.json` records the scope and completion state; `results.json`
 is an incremental snapshot. The full validator retains its advisory exit
 behavior and shared compatibility snapshot. Use the printed run directory
 when comparing concurrent or interrupted runs. The default per-check time
-limit is five minutes, allowing headroom over a 45-second local migration
-fixture run. Set `VALIDATE_CHECK_TIMEOUT_MS` for a slower machine.
+limit is five minutes, and twenty for checks that run account test files.
+Set `VALIDATE_CHECK_TIMEOUT_MS` to use one limit for every check.
 Account workers announce their files; timeouts list outstanding files.
 
 Hosted full quality runs are manual. Deployment-related PRs use the disposable
