@@ -48,7 +48,7 @@ export async function stageProductAssets(db: Db, uid: string, jobId: string) {
           },
         },
       ],
-      { maxTimeMS: 120000, timeoutMS: 125000 },
+      { maxTimeMS: 120000, signal: AbortSignal.timeout(125000) },
     )
     .toArray();
 }

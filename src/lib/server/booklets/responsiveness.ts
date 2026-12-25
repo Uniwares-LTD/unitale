@@ -7,6 +7,7 @@ import {
   roundTarget,
   type BookletRoundReport,
 } from "../../../project/booklets/responsiveness-contract";
+import { readLimit } from "../db-time";
 
 /**
  * Responsiveness rounds (#64): one timing summary per booklet round, built by the
@@ -338,16 +339,20 @@ export async function responsivenessReport(
     rounds(db)
       .find(
         { receivedAt: range, summary: { $type: "object" } },
-        { timeoutMS, sort: { receivedAt: 1 }, limit: MAX_READ + 1 },
+        {
+          ...readLimit(timeoutMS),
+          sort: { receivedAt: 1 },
+          limit: MAX_READ + 1,
+        },
       )
       .toArray(),
     rounds(db).countDocuments(
       { receivedAt: range, builtAt: { $exists: false } },
-      { timeoutMS },
+      readLimit(timeoutMS),
     ),
     rounds(db).countDocuments(
       { receivedAt: range, summary: null, builtAt: { $exists: true } },
-      { timeoutMS },
+      readLimit(timeoutMS),
     ),
     // Steps the worker or a cancellation stopped (#64, checkpoint 7).
     stoppedStepReport(db, from, to, timeoutMS),

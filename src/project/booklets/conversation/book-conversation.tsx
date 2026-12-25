@@ -1034,7 +1034,10 @@ export function BookConversation({
                 expired
                   ? t("m28220663726d")
                   : data.state === "in-progress"
-                    ? pauseText(data.pause ?? "general")
+                    ? (data.pause ?? "general") === "general" &&
+                      data.pauseReason
+                      ? t("md86cb1d981e8")
+                      : pauseText(data.pause ?? "general")
                     : t("md49bc7868bc1")
               }
             >

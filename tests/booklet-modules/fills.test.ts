@@ -613,6 +613,205 @@ test("a cast made again is given the book's subjects of its kind, so they keep t
   assert.equal(locations.items[0].input.existingSubjects, undefined);
 });
 
+test("a cast or locations revised through the book targets its existing subjects (#251)", async () => {
+  // Staging run 3bf40527: the item named only the book, the planner returned the existing
+  // characters' descriptions, and its pack failed four tries with "Revision escaped target".
+  const concept = {
+    kind: "concept",
+    title: "T",
+    premise: "P",
+    audience: "A",
+    tone: "W",
+    constraints: [],
+  };
+  const owl = { ...description, name: "Sami" };
+  const forest = { ...description, name: "Forest", subjectKind: "location" };
+  const roster = { kind: "roster", subjectIds: ["nour", "sami", "forest"] };
+  const added = [
+    revision("rev-roster", "book-roster", "book", roster),
+    {
+      ...revision("rev-sami", "sami-description", "sami", owl),
+      sources: [{ artifactId: "book-concept", revisionId: "rev-concept-1" }],
+    },
+    revision("rev-forest", "forest-description", "forest", forest),
+    revision("rev-concept-2", "book-concept", "book", concept),
+  ];
+  const accepted = (id: string, kind: string, revisionId: string) => ({
+    ...artifact(id, kind, revisionId),
+    acceptedRevisionId: revisionId,
+  });
+  const book = {
+    ...production,
+    subjects: [
+      {
+        id: "book",
+        kind: "book",
+        artifacts: [
+          accepted("book-concept", "concept", "rev-concept-2"),
+          artifact("book-roster", "roster", "rev-roster"),
+        ],
+      },
+      {
+        id: "nour",
+        kind: "character",
+        artifacts: [
+          accepted("char-nour-description", "description", "rev-description"),
+        ],
+      },
+      {
+        id: "sami",
+        kind: "character",
+        artifacts: [accepted("sami-description", "description", "rev-sami")],
+      },
+      // Its description is not indexed: registration would refuse it.
+      { id: "extra", kind: "character", artifacts: [] },
+      {
+        id: "forest",
+        kind: "location",
+        artifacts: [
+          accepted("forest-description", "description", "rev-forest"),
+        ],
+      },
+    ],
+  };
+  const send = (
+    operation: string,
+    item: any,
+    { intent = "revise", registration = {}, locked = false }: any = {},
+  ) =>
+    fillAction(
+      "service",
+      {
+        service: "story-planner",
+        callId: "c",
+        operation,
+        intent,
+        items: [{ feedback: "Set it in a forest.", ...item }],
+        registration,
+      },
+      Object.assign(store(), {
+        production: locked
+          ? { ...book, stageLocks: { story: { operationId: "p" } } }
+          : book,
+      }),
+    );
+  rows.push(...added);
+  reviews.push({
+    reviewed: [{ artifactId: "sami-description", revisionId: "rev-sami" }],
+    findings: [
+      {
+        id: "finding-sami",
+        classification: "confirmed",
+        targetId: "sami-description",
+      },
+    ],
+  });
+  try {
+    const cast = await send("cast", { targetId: "book" });
+    assert.deepEqual(cast.items[0].targetIds, ["book", "nour", "sami"]);
+    assert.deepEqual([...cast.registration.targets].sort(), [
+      "book-roster",
+      "char-nour-description",
+      "sami-description",
+    ]);
+    // The roster is still what the item revises, under the same item ID.
+    assert.equal(cast.items[0].baseline, "rev-roster");
+    assert.equal(cast.items[0].itemId, "book.cast");
+
+    const locations = await send("locations", { targetIds: ["book"] });
+    assert.deepEqual(locations.items[0].targetIds, ["book", "forest"]);
+    assert.deepEqual([...locations.registration.targets].sort(), [
+      "book-roster",
+      "forest-description",
+    ]);
+
+    // Named targets come first, once each.
+    const both = await send("cast", { targetIds: ["sami", "book"] });
+    assert.deepEqual(both.items[0].targetIds, ["sami", "book", "nour"]);
+
+    // Targets the Manager registered itself cover the added subjects too.
+    const registered = await send(
+      "cast",
+      { targetId: "book" },
+      { registration: { targets: ["book-roster"] } },
+    );
+    assert.deepEqual(registered.registration.targets, [
+      "book-roster",
+      "char-nour-description",
+      "sami-description",
+    ]);
+
+    // One character stays one character.
+    const one = await send("cast", { targetId: "nour" });
+    assert.equal(one.items[0].targetId, "nour");
+    assert.equal(one.items[0].targetIds, undefined);
+    assert.ok(!one.registration.targets.includes("sami-description"));
+
+    // New work is given the existing subjects as input only.
+    const create = await send(
+      "cast",
+      { targetId: "book" },
+      { intent: "create" },
+    );
+    assert.equal(create.items[0].targetIds, undefined);
+    assert.deepEqual(create.registration.targets, ["book-roster"]);
+    assert.deepEqual(
+      create.items[0].input.existingSubjects.map((s: any) => s.id),
+      ["nour", "sami", "extra"],
+    );
+
+    // Under #309, the story lock keeps accepted work even when made from an earlier
+    // concept, so neither accepted nour nor accepted sami is added to targets.
+    const locked = await send("cast", { targetId: "book" }, { locked: true });
+    assert.equal(locked.items[0].targetIds, undefined);
+    assert.ok(!locked.registration.targets.includes("char-nour-description"));
+    assert.ok(!locked.registration.targets.includes("sami-description"));
+
+    // A correction needs a finding for every target.
+    const corrected = await send(
+      "cast",
+      { targetId: "book" },
+      { registration: { correction: { findingIds: ["finding-sami"] } } },
+    );
+    assert.deepEqual(corrected.items[0].targetIds, ["book", "sami"]);
+
+    // On revise, existingSubjects carries current descriptions as input (never cited
+    // as sources, so accepting sibling outputs never triggers madeFromOlder).
+    const withDesc = cast.items[0].input.existingSubjects.find(
+      (s: any) => s.id === "nour",
+    );
+    assert.ok(withDesc?.description);
+    assert.ok(
+      !cast.sources.some((s: any) => s.artifactId === "char-nour-description"),
+    );
+    assert.ok(
+      !cast.sources.some((s: any) => s.artifactId === "sami-description"),
+    );
+
+    // Sibling items naming a character keep it out of the book item's targets.
+    const split = await fillAction(
+      "service",
+      {
+        service: "story-planner",
+        callId: "cast-split",
+        operation: "cast",
+        intent: "revise",
+        items: [
+          { targetId: "book", feedback: "Move to a forest." },
+          { targetId: "nour", feedback: "Give Nour a scarf." },
+        ],
+      },
+      Object.assign(store(), { production: book }),
+    );
+    assert.ok(split.items[0].targetIds.includes("sami"));
+    assert.ok(!split.items[0].targetIds.includes("nour"));
+    assert.equal(split.items[1].targetId, "nour");
+  } finally {
+    reviews.pop();
+    for (const row of added) rows.splice(rows.indexOf(row as never), 1);
+  }
+});
+
 test("paginate takes its pages and roles from the indexed page subjects", async () => {
   const withCover = (): FillStore & { reads: string[][] } => {
     const s = store();
@@ -1900,6 +2099,171 @@ test("G: a manifest's pages follow the layout's order with the cover first, and 
   } finally {
     rows.splice(rows.length - 4, 4);
   }
+});
+
+test("a cover is drawn beside the references of the characters its specification names (#251)", async () => {
+  // Staging 2026-12-22: a cover prints only the title, so it was given the characters of
+  // the title's unit alone, and one who joins the story later was drawn without a reference.
+  const people = [
+    { id: "char-nour", label: "Nour", kind: "character" },
+    { id: "char-ann", label: "Ann", kind: "character" },
+    { id: "harbour", label: "Old Harbour", kind: "location" },
+    { id: "char-hazel", label: "Hazel", kind: "character" },
+    { id: "char-huda", label: "هدى", kind: "character" },
+  ];
+  const asset = (id: string) => ({
+    assetId: "asset-" + id,
+    sha256: "e".repeat(64),
+  });
+  const title = {
+    textId: "title",
+    kind: "title",
+    text: "Home",
+    start: 0,
+    end: 4,
+  };
+  const manuscript = {
+    kind: "manuscript",
+    units: [
+      {
+        id: "u1",
+        subjects: ["char-nour"],
+        texts: [{ id: "title", kind: "title", text: "Home" }],
+      },
+      {
+        id: "u2",
+        subjects: ["char-hazel"],
+        texts: [{ id: "t2", kind: "narration", text: "Hazel arrives." }],
+      },
+    ],
+  };
+  const fill = async (
+    composition: string,
+    pageRole = "cover",
+    lettering: object[] = [title],
+    more: object = {},
+  ) => {
+    const spec = {
+      kind: "page-spec",
+      pageId: "page-c",
+      composition,
+      ...more,
+      panels: [{ id: "p1", lettering, noText: !lettering.length }],
+    };
+    const added = [
+      revision("rev-cover-spec", "page-c-spec", "page-c", spec),
+      revision("rev-cover-script", "book-manuscript", "book", manuscript),
+      ...people.map(({ id }) =>
+        revision(
+          "rev-ref-" + id,
+          id + "-reference",
+          id,
+          { kind: "reference", asset: asset(id) },
+          [asset(id)],
+        ),
+      ),
+    ];
+    rows.push(...added);
+    try {
+      const s = store();
+      const filled = await fillAction(
+        "service",
+        {
+          service: "image-executor",
+          callId: "c",
+          operation: "prepare",
+          items: [{ targetId: "page-c" }],
+        },
+        {
+          ...s,
+          production: {
+            ...production,
+            subjects: [
+              {
+                id: "book",
+                kind: "book",
+                artifacts: [
+                  artifact("book-style", "style", "rev-style"),
+                  artifact("book-layout", "book-layout", "rev-layout"),
+                  artifact("book-manuscript", "manuscript", "rev-cover-script"),
+                ],
+              },
+              ...people.map((subject) => ({
+                ...subject,
+                artifacts: [
+                  artifact(
+                    subject.id + "-reference",
+                    "reference",
+                    "rev-ref-" + subject.id,
+                  ),
+                ],
+              })),
+              {
+                id: "page-c",
+                kind: "page",
+                pageRole,
+                artifacts: [
+                  artifact("page-c-spec", "page-spec", "rev-cover-spec"),
+                  artifact("page-c-image", "page-image"),
+                ],
+              },
+            ],
+          },
+        },
+      );
+      assert.equal(s.reads.length, 1, "still one read");
+      const references = filled.references.map((r: any) => r.assetId);
+      // Every reference is cited, so the cover's review sees it.
+      assert.deepEqual(
+        filled.sources
+          .map((source: any) => source.artifactId)
+          .filter((id: string) => id.endsWith("-reference")),
+        references.map(
+          (id: string) => id.slice("asset-".length) + "-reference",
+        ),
+      );
+      return references;
+    } finally {
+      rows.splice(rows.length - added.length, added.length);
+    }
+  };
+  // Named characters come first, then the title's unit, then named places. "Ann" is not
+  // found inside "planned", and an ID, another case or another script is found too.
+  assert.deepEqual(
+    await fill("At the old\nharbour, HAZEL waves as planned.\nهدى beside her."),
+    ["asset-char-hazel", "asset-char-huda", "asset-char-nour", "asset-harbour"],
+  );
+  assert.deepEqual(await fill("char-hazel alone.", "cover", []), [
+    "asset-char-hazel",
+  ]);
+  // A named place never takes the slot of a character of the title's unit.
+  assert.deepEqual(await fill("Hazel, Ann وهدى at the Old Harbour."), [
+    "asset-char-ann",
+    "asset-char-hazel",
+    "asset-char-huda",
+    "asset-char-nour",
+  ]);
+  // The composer's own keys may list who is there by ID.
+  assert.deepEqual(
+    await fill("A quiet street.", "cover", [title], {
+      figures: [{ id: "char-hazel", pose: "waving" }],
+    }),
+    ["asset-char-hazel", "asset-char-nour"],
+  );
+  assert.deepEqual(
+    await fill("A quiet street.", "cover", [title], {
+      figures: { "char-hazel": "waving" },
+    }),
+    ["asset-char-hazel", "asset-char-nour"],
+  );
+  // Vowel marks and joined Arabic words do not hide a name, nor make one of another word.
+  for (const text of ["هُدى تلوّح.", "ولهدى ابتسامة."])
+    assert.deepEqual(await fill(text), ["asset-char-huda", "asset-char-nour"]);
+  assert.deepEqual(await fill("مَهدى"), ["asset-char-nour"]);
+  // One that names nobody keeps the title's unit, as before.
+  assert.deepEqual(await fill("A quiet street."), ["asset-char-nour"]);
+  // A story page is unchanged: its text says who is on it.
+  assert.deepEqual(await fill("Hazel waves.", "story"), ["asset-char-nour"]);
 });
 
 test("a page is drawn beside the references of the subjects it shows, at most four, in one read (K10)", async () => {

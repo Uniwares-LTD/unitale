@@ -1,6 +1,7 @@
 import "server-only";
 import type { Db } from "mongodb";
 import { sessionAppearanceSchema } from "../../contracts/profile";
+import { readLimit } from "../db-time";
 
 // The caller supplies a verified identity. Preferences never determine access.
 export async function signinAppearance(db: Db, uid: string) {
@@ -9,7 +10,7 @@ export async function signinAppearance(db: Db, uid: string) {
       { uid },
       {
         projection: { _id: 0, theme: 1, style: 1 },
-        timeoutMS: 1000,
+        ...readLimit(1000),
       },
     );
     const result = sessionAppearanceSchema.safeParse(saved);

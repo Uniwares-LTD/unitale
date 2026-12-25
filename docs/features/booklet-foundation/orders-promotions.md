@@ -124,7 +124,7 @@ model-callable payment verification or refund action is exposed.
 
 ```powershell
 npm.cmd run test:commerce
-node --conditions=react-server --import tsx --test tests/accounts/credits.test.ts tests/accounts/ai-jobs.test.ts
+node --conditions=react-server --require ./scripts/mongo-guard.mjs --import tsx --test tests/accounts/credits.test.ts tests/accounts/ai-jobs.test.ts
 ```
 
 Tests use disposable MongoDB and fake observations. Real payments, live provider

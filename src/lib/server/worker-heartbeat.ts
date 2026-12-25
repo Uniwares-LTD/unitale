@@ -5,6 +5,7 @@ import { readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Db } from "mongodb";
+import { writeWithin } from "./db-time";
 
 export type WorkerKind = "payment" | "ai";
 export type WorkerHeartbeat = {
@@ -62,12 +63,11 @@ export function workerHeartbeat(
       updatedAt: new Date(),
       ...(checks ? { checks } : {}),
     };
-    await db
-      .collection<WorkerHeartbeat>("workerHeartbeats")
-      .replaceOne({ _id: record._id }, record, {
-        upsert: true,
-        timeoutMS: 5000,
-      });
+    await writeWithin(5000, (limit) =>
+      db
+        .collection<WorkerHeartbeat>("workerHeartbeats")
+        .replaceOne({ _id: record._id }, record, { upsert: true, ...limit }),
+    );
     const path = heartbeatPath(kind);
     await writeFile(`${path}.tmp`, JSON.stringify(record), { mode: 0o600 });
     await rename(`${path}.tmp`, path);
