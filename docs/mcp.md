@@ -502,13 +502,14 @@ Only a request check that asks for repair discards the picture, and only below t
 two discards a booklet; a blocked or inconclusive request check is recorded and goes back to
 the Manager without a discard.
 Registration also completes what a caller leaves out, unless the caller sent its own
-`requestHash`: `references` defaults to `[]` and `constraints` to `{}`; `cast` gets
-`maxCharacters`, `locations` gets `maxLocations` and `paginate` gets `canvas`, `direction`,
-`storyPages`, `includeCover` and `maxPanelsPerPage` from the stored creative configuration
-(supplied values win); `references[].bytes` come from the stored originals; and a review's
-`targets` default to its `items[].input.targetIds`. It refuses a `compose` without
-`items[].input.pageIds` and a `character_spec` or `location_spec` without
-`items[].input.descriptionRevisionId`, naming the missing input.
+`requestHash`: `references` defaults to `[]` and `constraints` to `{}`; `concept` and
+`outline` get `maxCharacters` and `maxLocations` (since #251, so the story plans no more
+than the book can hold), `cast` gets `maxCharacters`, `locations` gets `maxLocations` and
+`paginate` gets `canvas`, `direction`, `storyPages`, `includeCover` and `maxPanelsPerPage`
+from the stored creative configuration (supplied values win); `references[].bytes` come from
+the stored originals; and a review's `targets` default to its `items[].input.targetIds`. It
+refuses a `compose` without `items[].input.pageIds` and a `character_spec` or
+`location_spec` without `items[].input.descriptionRevisionId`, naming the missing input.
 Each accepts private `runContext` plus a bounded JSON-string `request` and returns
 an explicit `result` object. They require an owned native v2 Manager Run and its current
 prepaid workflow/job binding, use atomic version/fence checks and leave no lease across
