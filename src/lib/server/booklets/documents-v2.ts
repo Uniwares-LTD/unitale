@@ -1,3 +1,4 @@
+import { fingerprint } from "../foundation/canonical";
 import "server-only";
 import { z } from "zod";
 import { uiPayloadSchema } from "../../contracts/runs";
@@ -367,6 +368,25 @@ export function onlyAskedForInput(result: unknown) {
           (item as { proposals: unknown[] }).proposals.length > 0
         ),
     )
+  );
+}
+
+/** Whether `previous` failed and the creator has answered something else since: the answers
+ * travel in the request, so its retry is a changed request, and a failed result has no
+ * finding to correct. The new request is a first attempt (#251, review of #369). One
+ * change of answers gives one new attempt with its own retries, inside the book's caps. */
+export function failedBeforeAnswers(
+  previous: { status: string; requestPayload?: unknown },
+  row: { requestPayload?: unknown },
+) {
+  const answers = (payload: unknown) =>
+    fingerprint(
+      (payload as { constraints?: { creatorAnswers?: unknown } } | undefined)
+        ?.constraints?.creatorAnswers ?? null,
+    );
+  return (
+    previous.status === "failed" &&
+    answers(previous.requestPayload) !== answers(row.requestPayload)
   );
 }
 
