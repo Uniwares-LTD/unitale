@@ -658,6 +658,76 @@ test("a cast made again is given the book's subjects of its kind, so they keep t
   assert.equal(locations.items[0].input.existingSubjects, undefined);
 });
 
+test("a cast revised after a story change leaves out a manuscript still to be revised (#251)", async () => {
+  // reviseNext sends the cast before the manuscript; citing the old manuscript had the
+  // dispatch refuse the cast and ask for the manuscript first.
+  const content = { kind: "manuscript", units: [] };
+  const added = [
+    revision("rev-concept-2", "book-concept", "book", { kind: "concept" }),
+    {
+      ...revision("rev-ms-old", "book-manuscript", "book", content),
+      sources: [{ artifactId: "book-concept", revisionId: "rev-concept-1" }],
+    },
+    {
+      ...revision("rev-ms-new", "book-manuscript", "book", content),
+      sources: [{ artifactId: "book-concept", revisionId: "rev-concept-2" }],
+    },
+  ];
+  rows.push(...added);
+  const send = async (operation: string, manuscript: string, source: unknown) =>
+    (
+      await fillAction(
+        "service",
+        {
+          service: "story-planner",
+          callId: "c",
+          operation,
+          items: [{ targetId: "book" }],
+          sources: ["book-concept", source],
+        },
+        Object.assign(store(), {
+          production: {
+            ...production,
+            subjects: [
+              {
+                id: "book",
+                kind: "book",
+                artifacts: [
+                  {
+                    ...artifact("book-concept", "concept", "rev-concept-2"),
+                    acceptedRevisionId: "rev-concept-2",
+                  },
+                  {
+                    ...artifact("book-manuscript", "manuscript", manuscript),
+                    acceptedRevisionId: manuscript,
+                  },
+                  artifact("book-roster", "roster", "rev-style"),
+                ],
+              },
+            ],
+          },
+        }),
+      )
+    ).sources.map((s: any) => s.artifactId);
+  try {
+    for (const operation of ["cast", "locations"]) {
+      for (const source of [
+        "book-manuscript",
+        { artifactId: "book-manuscript" },
+      ])
+        assert.deepEqual(await send(operation, "rev-ms-old", source), [
+          "book-concept",
+        ]);
+      assert.deepEqual(await send(operation, "rev-ms-new", "book-manuscript"), [
+        "book-concept",
+        "book-manuscript",
+      ]);
+    }
+  } finally {
+    for (const row of added) rows.splice(rows.indexOf(row), 1);
+  }
+});
+
 test("a cast or locations revised through the book targets its existing subjects (#251)", async () => {
   // Staging run 3bf40527: the item named only the book, the planner returned the existing
   // characters' descriptions, and its pack failed four tries with "Revision escaped target".
@@ -1574,6 +1644,72 @@ test("a picture's review attaches its cited reference pictures after its own, an
   } finally {
     subject.artifacts.pop();
     rows.pop();
+  }
+});
+
+test("a page picture's review always carries the page it was drawn from (#251)", async () => {
+  const drawn = {
+    kind: "page-image",
+    asset: { assetId: "asset-page-1", sha256: "e".repeat(64) },
+  };
+  const page = production.subjects.find((s) => s.id === "page-1")!;
+  const image = page.artifacts.find((a) => a.id === "page-1-image")!;
+  rows.push(
+    {
+      ...revision("rev-page-1-image", "page-1-image", "page-1", drawn, [
+        drawn.asset,
+      ]),
+      sources: [tuple("rev-page-spec"), tuple("rev-style")],
+    } as FillRevision,
+    revision("rev-page-2-spec", "page-2-spec", "page-2", {
+      ...pageSpec,
+      pageId: "page-2",
+    }),
+  );
+  image.currentRevisionId = "rev-page-1-image";
+  production.subjects.push({
+    id: "page-2",
+    kind: "page",
+    pageRole: "story",
+    artifacts: [artifact("page-2-spec", "page-spec", "rev-page-2-spec")],
+  });
+  const review = async (sources?: string[]) => {
+    const filled = await fillAction(
+      "service",
+      {
+        service: "quality-reviewer",
+        callId: "review-page-1",
+        operation: "image",
+        items: [{ input: { targetIds: ["page-1-image"] } }],
+        ...(sources ? { sources } : {}),
+      },
+      store(),
+    );
+    // The picture alone is reviewed, whatever travels beside it.
+    assert.equal(
+      filled.items[0].input.targetHash,
+      tuple("rev-page-1-image").contentHash,
+    );
+    assert.deepEqual(filled.items[0].input.referencePositions, [0]);
+    return filled.sources.map((s: any) => s.artifactId);
+  };
+  try {
+    assert.deepEqual(await review(), ["page-1-image", "page-1-spec"]);
+    // Already cited: once only.
+    assert.deepEqual(await review(["page-1-image", "page-1-spec"]), [
+      "page-1-image",
+      "page-1-spec",
+    ]);
+    // Another page alone would let the reviewer match a finding to the wrong picture.
+    assert.deepEqual(await review(["page-1-image", "page-2-spec"]), [
+      "page-1-image",
+      "page-2-spec",
+      "page-1-spec",
+    ]);
+  } finally {
+    production.subjects.pop();
+    image.currentRevisionId = null;
+    rows.splice(-2);
   }
 });
 
@@ -2935,6 +3071,22 @@ test("a specialist reads the creator's typed answers to earlier questions too, o
     },
     { question: "How old is she?", answer: "Six" },
   ]);
+  // So is the page composer, whose descriptions an answer may have overtaken (#251).
+  const composed = await fillAction(
+    "service",
+    {
+      service: "page-composer",
+      callId: "compose-after-answers",
+      operation: "compose",
+      items: [{ targetId: "page-1" }],
+      constraints: { creatorAnswers: [{ question: "Old", answer: "Old" }] },
+    },
+    s,
+  );
+  assert.deepEqual(
+    composed.constraints.creatorAnswers,
+    filled.constraints.creatorAnswers,
+  );
   // The reviewer judges against them too (staging 2026-12-21, run d6c185b9: a review
   // without them confirmed "the crew" as an unsupported reading, and the Manager paused).
   const review = await fillAction(
