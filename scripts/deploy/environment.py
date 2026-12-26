@@ -6,6 +6,7 @@ from pathlib import Path
 from ipaddress import ip_network
 from urllib.parse import urlsplit
 from release_settings import settings_for
+from asset_rule import assets_required, read_unique_json, unique_object  # noqa: F401 (re-exported)
 
 ROOT = Path(__file__).resolve().parents[2]
 SECRET_KEYS = {
@@ -19,7 +20,7 @@ def load(target, root=ROOT, require_connections=True):
     target = "production" if target == "prod" else target
     if target not in ("local", "staging", "production"):
         raise ValueError("Invalid environment selection")
-    config = json.loads((root / "deploy/environments" / (target + ".json")).read_text())
+    config = read_unique_json((root / "deploy/environments" / (target + ".json")).read_text())
     manifest = json.loads((root / "project.config.json").read_text())
     catalog = json.loads((root / "scripts/deploy/environment-catalog.json").read_text())
     if config.get("version") != 1 or config.get("environment") != target:
@@ -59,15 +60,16 @@ def load(target, root=ROOT, require_connections=True):
         return config
     if runtime.get("AUTH_MODE") != "firebase":
         raise ValueError("Live environments require Firebase")
-    # ADR 0001: bytes live in the object store; the app refuses the Mongo store outside local work.
-    if runtime.get("ASSET_STORE") != "s3":
+    # ADR 0001: bytes live in the object store; the app refuses the MongoDB store outside local work.
+    assets = assets_required(manifest)
+    if assets and runtime.get("ASSET_STORE") != "s3":
         raise ValueError("Live environments require ASSET_STORE=s3 in the tracked profile")
     route_mode = config["shared"].get("routeMode") or "registry"
     if route_mode not in ("registry", "owner-managed"):
         raise ValueError("Invalid route mode for this environment")
     owner_managed = route_mode == "owner-managed"
     required_sections = {
-        "runtime": ["APP_ORIGIN", "FIREBASE_PROJECT_ID", "ASSET_S3_ENDPOINT", "ASSET_S3_REGION", "ASSET_S3_BUCKET"],
+        "runtime": ["APP_ORIGIN", "FIREBASE_PROJECT_ID"] + (["ASSET_S3_ENDPOINT", "ASSET_S3_REGION", "ASSET_S3_BUCKET"] if assets else []),
         "deployment": ["imageRepository", "port", "ingressSubnet", "redisImage", "nginxImage", "adminImage"],
         "ssh": ["host", "user", "cloudflaredVersion", "cloudflaredSha256"],
         "google": ["projectId", "workloadIdentityProvider", "provisionerServiceAccount"],
