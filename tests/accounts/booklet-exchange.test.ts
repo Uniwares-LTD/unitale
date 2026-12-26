@@ -5608,7 +5608,9 @@ test("booklet exchange", async (t) => {
                     targetId: name + "-sample",
                     ...(pad(n) ? { input: { note: pad(n) } } : {}),
                   })),
-                  sources: [],
+                  // As the Manager sends them: every picture's specification in one list
+                  // (staging run 108df0e9).
+                  sources: targets.map((name) => name + "-spec"),
                 },
               ],
             },

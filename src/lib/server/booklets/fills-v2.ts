@@ -1106,6 +1106,23 @@ class Filler {
       const subject = item ? this.subjects.get(named(item)[0]) : undefined;
       if (subject) {
         item.input.imageKind = subject.kind;
+        // A picture is drawn from its own specification alone. A prepare of several pictures
+        // cites one for each, and every split picture kept them all: which one it draws was
+        // then unknown and it was refused (#251, staging run 108df0e9).
+        const others = new Set(
+          [...this.subjects.values()]
+            .filter((s) => s.id !== subject.id)
+            .flatMap((s) => s.artifacts ?? [])
+            .filter(
+              (a: Obj) => a.kind === "image-spec" || a.kind === "page-spec",
+            )
+            .map((a: Obj) => a.id),
+        );
+        for (let i = cited.length - 1; i >= 0; i--) {
+          const entry = cited[i];
+          if (others.has(isObj(entry) ? entry.artifactId : entry))
+            cited.splice(i, 1);
+        }
         ensure(
           (subject.artifacts ?? []).find(
             (a: Obj) => a.kind === "image-spec" || a.kind === "page-spec",
