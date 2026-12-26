@@ -30,10 +30,11 @@ test("notes are owned, bounded and migrated additively", async () => {
       (await listNotes(db, "owner")).rows.map((row) => row.title),
       ["A"],
     );
-    // Another account cannot see, change or delete the owner's note.
+    // Another account cannot see, change or delete the owner's note. Each attempt
+    // starts inside its own assertion, so no rejection is left unhandled.
     for (const attempt of [
-      updateNote(db, "other", mine.id, { title: "stolen", body: "" }),
-      deleteNote(db, "other", mine.id),
+      () => updateNote(db, "other", mine.id, { title: "stolen", body: "" }),
+      () => deleteNote(db, "other", mine.id),
     ])
       await assert.rejects(attempt, { code: "NOTE_NOT_FOUND", status: 404 });
     assert.equal(
