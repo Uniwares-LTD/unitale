@@ -2376,7 +2376,113 @@ test("booklet application facade", async (t) => {
         // The outline's approval targets the book's story.
         await ask(db, id, approvalTurn, 1);
         assert.equal((await app.conversation(id)).turns.at(-1)?.status, "open");
-        assert.deepEqual(await change(), { category: "story", subjects: [] });
+        assert.deepEqual(await change(), {
+          category: "story",
+          subjects: [],
+          soldOut: false,
+        });
+        // #251: with no included change left and none for sale, it says so at once.
+        const { orderId } = (await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never }))!;
+        const terms = (included: number, extraCredits: number | null) =>
+          db.collection("consumptionOrders").updateOne(
+            { _id: orderId },
+            {
+              $set: {
+                "value.terms.allowances.$[a].included": included,
+                "value.terms.allowances.$[a].extraCredits": extraCredits,
+              },
+            },
+            {
+              arrayFilters: [{ "a.category": { $in: ["story", "reference"] } }],
+            },
+          );
+        await terms(0, 5);
+        assert.equal((await change())?.soldOut, false, "it can be bought");
+        await terms(0, null);
+        assert.equal((await change())?.soldOut, true);
+        assert.ok(!("soldOut" in (await app.view(id)).gates[0]));
+        await terms(1, null);
+        assert.equal((await change())?.soldOut, false, "one is included");
+        // Each character has its own change: one used up still leaves the other.
+        const cast = ["olive", "rusty"];
+        await db.collection("bookletProductions").updateOne(
+          { _id: id as never },
+          {
+            $push: {
+              subjects: {
+                $each: cast.map((name) => ({
+                  id: name,
+                  kind: "character",
+                  label: name,
+                  pageRole: null,
+                  artifacts: [
+                    {
+                      id: name + "-ref",
+                      kind: "reference",
+                      currentRevisionId: "rev-" + name,
+                      acceptedRevisionId: null,
+                    },
+                  ],
+                })),
+              },
+            } as never,
+          },
+        );
+        await ask(
+          db,
+          id,
+          {
+            version: 1,
+            parts: [
+              ...cast.map((name) => ({
+                type: "character",
+                target: {
+                  artifactId: name + "-ref",
+                  revisionId: "rev-" + name,
+                  contentHash: "a".repeat(64),
+                },
+                name,
+                description: "A friend.",
+                assetId: null,
+              })),
+              {
+                type: "question",
+                id: "characters",
+                kind: "single",
+                prompt: "Do they look right?",
+                options: [
+                  { id: "continue", label: "Looks good, continue" },
+                  { id: "finish", label: "Make the rest" },
+                ],
+                freeText: true,
+              },
+            ],
+          },
+          2,
+        );
+        const spend = (subjectId: string) =>
+          db.collection("consumptionAllocations").insertOne({
+            _id: ("used-" + subjectId) as never,
+            orderId,
+            category: "reference",
+            subjectId,
+            funding: { kind: "included" },
+            revoked: false,
+          });
+        await spend("olive");
+        assert.deepEqual(await change(), {
+          category: "reference",
+          subjects: [
+            { id: "olive", label: "olive", soldOut: true },
+            { id: "rusty", label: "rusty", soldOut: false },
+          ],
+          soldOut: false,
+        });
+        await spend("rusty");
+        assert.equal((await change())?.soldOut, true);
+        await ask(db, id, approvalTurn, 3);
         // Once the story stage is locked, nothing here can be revised.
         await db.collection("bookletProductions").updateOne(
           { _id: id as never },

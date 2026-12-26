@@ -1328,6 +1328,8 @@ function ReplyDock({
   const [attempt, setAttempt] = useState<BookletReply | null>(null);
   const [focused, setFocused] = useState(false);
   const changing = useQuestionChange(productionId, change, onChangeStarted);
+  // A chosen option turns the typed text into its note, which needs no change.
+  const soldOut = changing.soldOut && !choices.length;
   // Questions asked together show one after another; the answers stay here,
   // with Back, until the last one is sent as one reply. Leaving sends nothing,
   // so it asks first while any answer is unsent (#64, question f); the typed
@@ -1623,7 +1625,21 @@ function ReplyDock({
           {t("mb3f9b4ef46c3")}
         </Button>
       )}
-      <QuestionChangeQuote state={changing} />
+      {soldOut === changing.soldOut && (
+        <QuestionChangeQuote
+          state={changing}
+          onDrop={() => {
+            updateDraft("");
+            // To the first answer, or Approve: the field would hide Approve.
+            const dock = field.current?.closest(
+              "[data-slot=conversation-dock]",
+            );
+            requestAnimationFrame(() =>
+              dock?.querySelector<HTMLElement>(dockControls)?.focus(),
+            );
+          }}
+        />
+      )}
       {problem && (
         <div className="flex flex-wrap items-center gap-2" role="alert">
           <p className="text-supporting text-destructive">
@@ -1656,9 +1672,9 @@ function ReplyDock({
           value={draftText}
           onChange={updateDraft}
           onSend={sendTyped}
-          canSend={canSend && !changing.quote && !changing.quoting}
+          canSend={canSend && !changing.quote && !soldOut && !changing.quoting}
           pending={sending || changing.quoting}
-          readOnly={unconfirmed || !!changing.quote}
+          readOnly={unconfirmed || !!changing.quote || soldOut}
           // Typing a change is its own mode: the field takes the emphasis.
           className={editing ? "border-2 border-primary" : undefined}
           disabled={!typingAllowed}

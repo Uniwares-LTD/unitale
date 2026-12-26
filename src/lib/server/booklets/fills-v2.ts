@@ -1042,6 +1042,32 @@ class Filler {
       ["reconcile_characters", "reconcile_locations"].includes(operation)
     )
       ensure(bookArtifact("manuscript"));
+    // After a story change the outline comes first, then the cast, then the manuscript
+    // (reviseAll). Later work still made from older work is left out: citing it had the
+    // dispatch ask for that work first, against reviseNext (#251 audit item 4).
+    if (
+      service === "story-planner" &&
+      ["outline", "cast", "locations"].includes(operation)
+    ) {
+      const later =
+        operation === "outline"
+          ? ["roster", "description", "manuscript"]
+          : ["manuscript"];
+      for (const artifact of [...this.subjects.values()].flatMap(
+        (s) => (s.artifacts ?? []) as Obj[],
+      )) {
+        if (!later.includes(artifact.kind) || !citesArtifact(artifact.id))
+          continue;
+        await this.load([artifact.currentRevisionId]);
+        const row = this.read.get(artifact.currentRevisionId);
+        if (row && madeFromOlder(this.store.production as never, row).length)
+          for (let i = cited.length - 1; i >= 0; i--) {
+            const entry = cited[i];
+            if ((isObj(entry) ? entry.artifactId : entry) === artifact.id)
+              cited.splice(i, 1);
+          }
+      }
+    }
     // A cast or locations made again is given the subjects the book already has, so they
     // keep their IDs (staging 2026-12-21, run e9826d88: a cast remade from the concept and
     // outline alone proposed new IDs, indexing them exceeded the capacity, and the Manager
@@ -1051,20 +1077,6 @@ class Filler {
       service === "story-planner" &&
       ["cast", "locations"].includes(operation)
     ) {
-      // After a story change the cast comes before the manuscript (reviseAll), so a manuscript
-      // still made from older work is left out: citing it had the dispatch ask for the
-      // manuscript first, against reviseNext (#251 audit item 4).
-      const manuscript = bookArtifact("manuscript");
-      if (manuscript && citesArtifact(manuscript.id)) {
-        await this.load([manuscript.currentRevisionId]);
-        const row = this.read.get(manuscript.currentRevisionId);
-        if (row && madeFromOlder(this.store.production as never, row).length)
-          for (let i = cited.length - 1; i >= 0; i--) {
-            const entry = cited[i];
-            if ((isObj(entry) ? entry.artifactId : entry) === manuscript.id)
-              cited.splice(i, 1);
-          }
-      }
       const kind = operation === "cast" ? "character" : "location";
       const existing = [...this.subjects.values()]
         .filter((s) => s.kind === kind)

@@ -278,3 +278,31 @@ test("reviseAll orders roster and descriptions before the manuscript when both a
     /^Revise (friend-1-description|book-roster) first/,
   );
 });
+
+test("reviseAll sends the outline before the roster and descriptions a changed concept leaves old (#251)", () => {
+  // Staging 2026-12-26 (run 8cf8575b): the roster was named first, but a cast reads the
+  // outline, so its dispatch asked for the outline and the book paused between the two.
+  const kinds = new Map([
+    ["book-roster", "roster"],
+    ["pim-description", "description"],
+    ["book-manuscript", "manuscript"],
+    ["book-style", "style"],
+    ["book-outline", "outline"],
+  ]);
+  const older = new Map(
+    [...kinds.keys()].map((id) => [id, ["book-concept"]] as const),
+  ) as unknown as Map<string, string[]>;
+  const sent: string[] = [];
+  while (older.size) {
+    const next = /^Revise (\S+) first/.exec(reviseAll(older, kinds))![1];
+    sent.push(next);
+    older.delete(next);
+  }
+  assert.deepEqual(sent, [
+    "book-outline",
+    "book-roster",
+    "pim-description",
+    "book-manuscript",
+    "book-style",
+  ]);
+});
