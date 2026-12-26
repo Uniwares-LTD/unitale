@@ -209,8 +209,22 @@ export function collectionEnabled(name: string) {
   return !owner || moduleEnabled(owner);
 }
 
-export const requiredModuleConfigurations = new Set(
-  project.modules
-    .filter(moduleEnabled)
-    .flatMap((id) => moduleDescriptors[id].configuration),
+// The configuration groups a module selection needs. `examples` mirrors the manifest flag.
+export function requiredConfigurationsFor(
+  modules: readonly ModuleId[],
+  examples = true,
+) {
+  const enabled = (id: ModuleId): boolean =>
+    modules.includes(id) &&
+    (id !== "artifacts" || examples) &&
+    moduleDescriptors[id].requires.every(enabled);
+  return new Set(
+    modules
+      .filter(enabled)
+      .flatMap((id) => moduleDescriptors[id].configuration),
+  );
+}
+export const requiredModuleConfigurations = requiredConfigurationsFor(
+  project.modules,
+  project.examples,
 );

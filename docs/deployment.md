@@ -2,7 +2,7 @@
 
 ## Current staging release
 
-The last code release on staging is commit `bd9121a688c0950d9aaea6f6271369beefb18c14` (image `ghcr.io/uniwares-ltd/unitale@sha256:5182248c0a5c639e78fce6abd83ee55840330751e69fd69af544d9a4d4c4f720`), released 2026-12-25 (run 51840904695): PR #366 (the story writer gets each character's current name and keeps it, unless the parent asks for a new one; main `67dd27b4`), through promotion PR #370; no migration, readiness ready. In Dify, Manuscript (`ac820511`) was published after it. The release before it was commit `fd0dcdde17b732152012b860c8f9268679ece50f` (image `ghcr.io/uniwares-ltd/unitale@sha256:398cd723cb79f1a93e0294f087ba70dff7651eeea4dcd17f8ee81d0dc82226e7`), released 2026-12-25 (run 51837072933): PR #358 (a page plan stopped over wording in a locked story gets one fresh review that knows the lock) with #367 (text only) (main `001ed8e2`), through promotion PR #368; no migration and no Dify publish, readiness ready. Before that, commit `f8b25ba02bda7e9193e4a71cd05f34dba55b8afc` (image `ghcr.io/uniwares-ltd/unitale@sha256:c9e058ce33bc42df0f9d10cabf14a5e1f77a48304742c5f9d876ae17429a3581`), released 2026-12-25 (run 51832074640): PRs #364 (unknown story names are dropped, the latest answer wins, and the Image Executor syncs from the package), #291 (large picture preview while the book draws), #233 (admins open a user's book read-only), #328 (the start card names the book's language, and Cancel works when credits are short) and #323 (guidance only) (main `1db48b95`), through promotion PR #365; no migration, readiness ready. In Dify, Manuscript (`567158c4`) and Image Executor (`ac81cafc`) were published after it; the Quality Reviewer and Manager drafts were replaced from the package and not published. Before that, commit `5350dfe50eaa3789c4beb662d66e266c6532033b` (image `ghcr.io/uniwares-ltd/unitale@sha256:d666196639ece1686a2cb20d7d5d86b4a1d0cb614cc7a115c51bc1749355d19f`), released 2026-12-25 (run 51812875434): PR #362 (specialist workflow changes and the app's matching picture prompt; main `5baf6c55`), through promotion PR #363; no migration. In Dify, Quality Reviewer, Manuscript, Art Director and Page Composer were published the same day; the Image Executor was not until the next release. Before that, commit `f8b53a09e9d413da0abe1d8909d314f4303841c0` (image `ghcr.io/uniwares-ltd/unitale@sha256:8e9f32aa98532f7e888fa8648cf0c746746ca85db647617f21f61d820da5e550`), released 2026-12-25 (run 51794566819): PR #360 (missing sources, revision order, kept answers and a retry rule; main `92eb5bc7`), through promotion PR #361; no migration. Before that, commit `32145515998760499e41322a052e436bbc578f9b` (image `ghcr.io/uniwares-ltd/unitale@sha256:f33dee343783e09a6f990447f50edf8a4cd3a8e30f304eae2fb4ad91be9918e3`), released 2026-12-25 (run 51788228229): PRs #342 (a finished item is saved when its sibling made nothing) and #333 (the story knows the book's character and place limits) (main `d497a7b0`), through promotion PR #359; no migration. Before that, commit `384b98ee8e086ba9e7b2e2b4047abc64ebba403a` (image `ghcr.io/uniwares-ltd/unitale@sha256:10f86679814162d0b08dcf79a3a64dc8dd253985390b0cf71590ea3df2b60da8`), released 2026-12-25 (run 51783358241): PRs #329, #334, #335, #345, #346, #354, #355 and #356 (main `aa6d4a4a`), through promotion PR #357; no migration. Before that, commit `8f0555a792149cf86ad0b71afe680a1ab8b5a390` (image `ghcr.io/uniwares-ltd/unitale@sha256:e647331aa8c041091330e31bda8ea151d7457797d0a8e6fc3d843f7a08e91c11`), released 2026-12-24 (run 51546771166): PR #349 (development-only package updates, with `semver` 7.8.6 and `tslib` 2.9.1 in the app; main `2a639966`) with #350, through promotion PR #351; no migration, no prompt change, readiness ready. The release before it was commit `a3d909e948b216170b3181fa933466e2185ecc75` (image `ghcr.io/uniwares-ltd/unitale@sha256:c6683cb61ffb5fb73fc7a188c9e76603fec7a73f7e097d66acbceeb041ee432e`), released 2026-12-24 (run 51532032940): PR #347 (runtime package updates: Next.js 16.4.6, MongoDB driver 7.9.1, Firebase 13.5.1 and zod 4.6.7; main `0b71a100`) with #340, #341 and #344, through promotion PR #348; no migration, no prompt change, readiness ready. Before that, commit `47094535afe49267f6145ba7151a80f00e8f7cb8` (image `ghcr.io/uniwares-ltd/unitale@sha256:fd857313cb241ed59c3bfb27447752676907ce6467dcdbe458bd5e9c445c6846`), released 2026-12-23 (run 51388242659): PRs #326 (a fully reviewed book is told which unaccepted part to review next), #319 (the progress list shows the style and renamed characters correctly), #324 (new-book page: an idea stays with its writer, double clicks are ignored, the price is announced) and #262 (the library and book page show the right paused or working status) (main `d403e5be`) with #336, #337 and #338, through promotion PR #339; no migration, no prompt change, readiness ready. Before that, commit `afeb0ebd3d49578bbef8ace18dc3a138a614a71f` (image `ghcr.io/uniwares-ltd/unitale@sha256:c99446f9759f68aa56ea73bdf98e3666dada51ffe055876e038cf691080cc3fe`), released 2026-12-23 (run 51355119123): PR #331 (a change typed on an approval reaches the next specialist at once; main `ae7bf1a8`) with #330 and #321, through promotion PR #332; no migration, readiness ready. The #330 prompts were published after it, the same day: story-planner `eb9d2859`, manuscript `5e250866`, art-director `4473c8a2`, quality-reviewer `78445b7f`; the owner then re-registered the Manager (`5fb98439`) and re-provisioned. Before that, commit `bcc1eea1dfb3b85bf281825c8ae5f1e5693352da` (image `sha256:38f6983ea96c269e16e8693deceeb278e4446fcb798c0d3dc0928a366ff387ad`, run 51075030061): PRs #310 (the creator's answer reaches the step that asked), #261 (the first picture waits until saved story work is accepted, and unaccepted text can be corrected after a lock) and #305 (a trimmed Manager context cuts the excerpts of the next pictures last) (main `04f79dff`) with #317 and #318, through promotion PR #320; no migration, no prompt change. Before that, commit `87c427b05a0b92505b8fe3ae697452210d7f439e` (image `sha256:3c192fdbd347728db45d6fd1bb770282ef1fd4141fc77a2c1c3462c94707558a`, run 51026655708, #315: a Manager pause after the book used all its text calls shows the book-limit message and Finish with what's done). Before that, commit `315bd1d733a88be573b75b2c7c1aa1489dc5e6a3` (image `sha256:25a9d8b252050a6b320b4678ac9a785893a8898b9d613607a42ebfcd18cbf86c`, run 51023040740, #312: finish with what's done at the book-limit pause). Before that, commit `97eafa413f1761ca2aeda704116caefc1ebae494` (image `sha256:cefedec81ed3a52dac8e1f42f1252c8e704b21b658596cbfc76fdf7e70c7264a`, run 50983080033, #306: item registration lifted to the action; artifact targets map to their subject). Before that, commit `a3c25e4ac575761a5ae77c6bb32646cd1e80f16a` (image `sha256:00fc7024c3d3d6b5a027e4981732b26fe7835a3c21e78ceadeda3301bb1b7e55`, run 50876923407, #302: the app decides retries, text-question defaults, specialists close unclosed content; specialists published). Before that, commit `e2599428e5b89fd63f20d70f59a72b310a95efb9` (image `sha256:0335147ff20445211af0bbfcbc3b4a3597aa9aa9ce87b166a35eee689757ebef`, run 50871438806, #298: work already retried names its retry). Before that, commit `82249fedde7b8680ac6169544cb02e582aa9ba67` (image `sha256:bcdabcd954fbece65a13a278b3d181eae20ffba3cf5f980110ed441a6c790596`, run 50860012967, #295: a revision cites the baseline it revises). Before that, commit `109073caaa797bf3191964f6bfb0513fe1f3396d` (image `sha256:b78b5c62fbbd88bd90cd28991c8974e9e0f3c7a766f3db8841f773356abfa0cd`, run 50840682182, #292: `reviseNext` and the Manager's lock rule; Manager draft synced and re-provisioned). Before that, commit `15d5092eb9a65f0693a8c7ca50979299ea48b029` (image `sha256:8777e16af5372823819bae42878fd50fe842580a7664a146762860045caa9de9`, run 50831580138, #288: a revision of stale work gets its reason). Before that, commit `cdffe20dabb93895c62064a2a2a01c133d766fc3` (image `sha256:6901894f9b0c6a71dd813d8322137d22a17a5e9138482ef2f8a26417f8bb8606`, run 50824378613, #285). Before that, `d228ba19bba29c58ddc80b2ddce3dd92f2907054` (image `sha256:d8ae11d0e35f4ae3c66b3ae163670d21512261ef1e4f824852e12626d3ce1109`, run 50809197930, PR #282: a remade cast keeps the book's subject IDs; story-planner published as `361881e6`).
+The last code release on staging is commit `382371bba4718c691fc724f3fe05a1192bf5174b` (image `ghcr.io/uniwares-ltd/unitale@sha256:23ce5866b4aa74a33e11d43890f0a275c1b34336f541c49f3e20d6e3b069c8c2`), released 2026-12-25 (run 51847382670): PR #372 (Node.js 24.24.0, five security releases after 24.16.0) with #371 (text only) (main `9a1f261b`), through promotion PR #373; no migration and no Dify publish, readiness ready, and the Check deployment workflow found web and both workers healthy (run 51848447413). The release before it was commit `bd9121a688c0950d9aaea6f6271369beefb18c14` (image `ghcr.io/uniwares-ltd/unitale@sha256:5182248c0a5c639e78fce6abd83ee55840330751e69fd69af544d9a4d4c4f720`), released 2026-12-25 (run 51840904695): PR #366 (the story writer gets each character's current name and keeps it, unless the parent asks for a new one; main `67dd27b4`), through promotion PR #370; no migration, readiness ready. In Dify, Manuscript (`ac820511`) was published after it. Before that, commit `fd0dcdde17b732152012b860c8f9268679ece50f` (image `ghcr.io/uniwares-ltd/unitale@sha256:398cd723cb79f1a93e0294f087ba70dff7651eeea4dcd17f8ee81d0dc82226e7`), released 2026-12-25 (run 51837072933): PR #358 (a page plan stopped over wording in a locked story gets one fresh review that knows the lock) with #367 (text only) (main `001ed8e2`), through promotion PR #368; no migration and no Dify publish, readiness ready. Before that, commit `f8b25ba02bda7e9193e4a71cd05f34dba55b8afc` (image `ghcr.io/uniwares-ltd/unitale@sha256:c9e058ce33bc42df0f9d10cabf14a5e1f77a48304742c5f9d876ae17429a3581`), released 2026-12-25 (run 51832074640): PRs #364 (unknown story names are dropped, the latest answer wins, and the Image Executor syncs from the package), #291 (large picture preview while the book draws), #233 (admins open a user's book read-only), #328 (the start card names the book's language, and Cancel works when credits are short) and #323 (guidance only) (main `1db48b95`), through promotion PR #365; no migration, readiness ready. In Dify, Manuscript (`567158c4`) and Image Executor (`ac81cafc`) were published after it; the Quality Reviewer and Manager drafts were replaced from the package and not published. Before that, commit `5350dfe50eaa3789c4beb662d66e266c6532033b` (image `ghcr.io/uniwares-ltd/unitale@sha256:d666196639ece1686a2cb20d7d5d86b4a1d0cb614cc7a115c51bc1749355d19f`), released 2026-12-25 (run 51812875434): PR #362 (specialist workflow changes and the app's matching picture prompt; main `5baf6c55`), through promotion PR #363; no migration. In Dify, Quality Reviewer, Manuscript, Art Director and Page Composer were published the same day; the Image Executor was not until the next release. Before that, commit `f8b53a09e9d413da0abe1d8909d314f4303841c0` (image `ghcr.io/uniwares-ltd/unitale@sha256:8e9f32aa98532f7e888fa8648cf0c746746ca85db647617f21f61d820da5e550`), released 2026-12-25 (run 51794566819): PR #360 (missing sources, revision order, kept answers and a retry rule; main `92eb5bc7`), through promotion PR #361; no migration. Before that, commit `32145515998760499e41322a052e436bbc578f9b` (image `ghcr.io/uniwares-ltd/unitale@sha256:f33dee343783e09a6f990447f50edf8a4cd3a8e30f304eae2fb4ad91be9918e3`), released 2026-12-25 (run 51788228229): PRs #342 (a finished item is saved when its sibling made nothing) and #333 (the story knows the book's character and place limits) (main `d497a7b0`), through promotion PR #359; no migration. Before that, commit `384b98ee8e086ba9e7b2e2b4047abc64ebba403a` (image `ghcr.io/uniwares-ltd/unitale@sha256:10f86679814162d0b08dcf79a3a64dc8dd253985390b0cf71590ea3df2b60da8`), released 2026-12-25 (run 51783358241): PRs #329, #334, #335, #345, #346, #354, #355 and #356 (main `aa6d4a4a`), through promotion PR #357; no migration. Before that, commit `8f0555a792149cf86ad0b71afe680a1ab8b5a390` (image `ghcr.io/uniwares-ltd/unitale@sha256:e647331aa8c041091330e31bda8ea151d7457797d0a8e6fc3d843f7a08e91c11`), released 2026-12-24 (run 51546771166): PR #349 (development-only package updates, with `semver` 7.8.6 and `tslib` 2.9.1 in the app; main `2a639966`) with #350, through promotion PR #351; no migration, no prompt change, readiness ready. The release before it was commit `a3d909e948b216170b3181fa933466e2185ecc75` (image `ghcr.io/uniwares-ltd/unitale@sha256:c6683cb61ffb5fb73fc7a188c9e76603fec7a73f7e097d66acbceeb041ee432e`), released 2026-12-24 (run 51532032940): PR #347 (runtime package updates: Next.js 16.4.6, MongoDB driver 7.9.1, Firebase 13.5.1 and zod 4.6.7; main `0b71a100`) with #340, #341 and #344, through promotion PR #348; no migration, no prompt change, readiness ready. Before that, commit `47094535afe49267f6145ba7151a80f00e8f7cb8` (image `ghcr.io/uniwares-ltd/unitale@sha256:fd857313cb241ed59c3bfb27447752676907ce6467dcdbe458bd5e9c445c6846`), released 2026-12-23 (run 51388242659): PRs #326 (a fully reviewed book is told which unaccepted part to review next), #319 (the progress list shows the style and renamed characters correctly), #324 (new-book page: an idea stays with its writer, double clicks are ignored, the price is announced) and #262 (the library and book page show the right paused or working status) (main `d403e5be`) with #336, #337 and #338, through promotion PR #339; no migration, no prompt change, readiness ready. Before that, commit `afeb0ebd3d49578bbef8ace18dc3a138a614a71f` (image `ghcr.io/uniwares-ltd/unitale@sha256:c99446f9759f68aa56ea73bdf98e3666dada51ffe055876e038cf691080cc3fe`), released 2026-12-23 (run 51355119123): PR #331 (a change typed on an approval reaches the next specialist at once; main `ae7bf1a8`) with #330 and #321, through promotion PR #332; no migration, readiness ready. The #330 prompts were published after it, the same day: story-planner `eb9d2859`, manuscript `5e250866`, art-director `4473c8a2`, quality-reviewer `78445b7f`; the owner then re-registered the Manager (`5fb98439`) and re-provisioned. Before that, commit `bcc1eea1dfb3b85bf281825c8ae5f1e5693352da` (image `sha256:38f6983ea96c269e16e8693deceeb278e4446fcb798c0d3dc0928a366ff387ad`, run 51075030061): PRs #310 (the creator's answer reaches the step that asked), #261 (the first picture waits until saved story work is accepted, and unaccepted text can be corrected after a lock) and #305 (a trimmed Manager context cuts the excerpts of the next pictures last) (main `04f79dff`) with #317 and #318, through promotion PR #320; no migration, no prompt change. Before that, commit `87c427b05a0b92505b8fe3ae697452210d7f439e` (image `sha256:3c192fdbd347728db45d6fd1bb770282ef1fd4141fc77a2c1c3462c94707558a`, run 51026655708, #315: a Manager pause after the book used all its text calls shows the book-limit message and Finish with what's done). Before that, commit `315bd1d733a88be573b75b2c7c1aa1489dc5e6a3` (image `sha256:25a9d8b252050a6b320b4678ac9a785893a8898b9d613607a42ebfcd18cbf86c`, run 51023040740, #312: finish with what's done at the book-limit pause). Before that, commit `97eafa413f1761ca2aeda704116caefc1ebae494` (image `sha256:cefedec81ed3a52dac8e1f42f1252c8e704b21b658596cbfc76fdf7e70c7264a`, run 50983080033, #306: item registration lifted to the action; artifact targets map to their subject). Before that, commit `a3c25e4ac575761a5ae77c6bb32646cd1e80f16a` (image `sha256:00fc7024c3d3d6b5a027e4981732b26fe7835a3c21e78ceadeda3301bb1b7e55`, run 50876923407, #302: the app decides retries, text-question defaults, specialists close unclosed content; specialists published). Before that, commit `e2599428e5b89fd63f20d70f59a72b310a95efb9` (image `sha256:0335147ff20445211af0bbfcbc3b4a3597aa9aa9ce87b166a35eee689757ebef`, run 50871438806, #298: work already retried names its retry). Before that, commit `82249fedde7b8680ac6169544cb02e582aa9ba67` (image `sha256:bcdabcd954fbece65a13a278b3d181eae20ffba3cf5f980110ed441a6c790596`, run 50860012967, #295: a revision cites the baseline it revises). Before that, commit `109073caaa797bf3191964f6bfb0513fe1f3396d` (image `sha256:b78b5c62fbbd88bd90cd28991c8974e9e0f3c7a766f3db8841f773356abfa0cd`, run 50840682182, #292: `reviseNext` and the Manager's lock rule; Manager draft synced and re-provisioned). Before that, commit `15d5092eb9a65f0693a8c7ca50979299ea48b029` (image `sha256:8777e16af5372823819bae42878fd50fe842580a7664a146762860045caa9de9`, run 50831580138, #288: a revision of stale work gets its reason). Before that, commit `cdffe20dabb93895c62064a2a2a01c133d766fc3` (image `sha256:6901894f9b0c6a71dd813d8322137d22a17a5e9138482ef2f8a26417f8bb8606`, run 50824378613, #285). Before that, `d228ba19bba29c58ddc80b2ddce3dd92f2907054` (image `sha256:d8ae11d0e35f4ae3c66b3ae163670d21512261ef1e4f824852e12626d3ce1109`, run 50809197930, PR #282: a remade cast keeps the book's subject IDs; story-planner published as `361881e6`).
 
 Staging follows promotions of `main`.
 Each promotion's Release workflow run records preflight, build/publication,
@@ -215,6 +215,26 @@ restore rehearsal remain pending. Production activation, Dify functional accepta
 shared-service consolidation remain explicit follow-ups. Never restore a database
 as an automatic response to failed deployment.
 
+### Environments without a recovery set-up
+
+The controlled migration route needs the environment's recovery set-up: the off-host
+backup destination, key recovery and the host's recovery file (Infrastructure owns its
+installation). Where it is missing, use the interim by-hand route below for a migration
+declared `releasePhase: before-release` (for example a reset that deletes data), which
+must still run in the release window. The read-only `migrations` report works without
+the set-up.
+
+The route needs the owner's approval of that one migration, named by its id. The approval
+covers nothing else: not other migrations, other data operations, restores or deployments.
+Steps: stop the writers, take a backup and verify it, run the candidate image's own
+`migration-runner.cjs` with the environment's `runtime.env`, and read `--status --json` and
+the `migrations` report back before and after. If a required backup cannot be made or
+verified, stop and report; do not run the migration. The runner skips ids already recorded
+in its ledger, so a repeated run applies only what is missing. Record the route and the
+follow-up to install the recovery set-up in that project's own deployment guide, per
+environment. It is an operator action, not a release outcome; image rollback restores no
+data, and a rollback after such a migration needs the owner's review of the recorded id.
+
 ## Restricted first-staging control path
 
 Infrastructure installs a reviewed Git archive under
@@ -318,7 +338,7 @@ merging the current tracked settings.
 
 Pictures, variants, product copies, private files and evidence images are stored in the
 object store, never in MongoDB ([ADR 0001](decisions/0001-binary-data-in-object-storage.md)).
-Outside `APP_ENV=local` the web app and the AI worker refuse to start when `ASSET_STORE`
+Outside `APP_ENV=local` the web app and both workers refuse to start when `ASSET_STORE`
 is `mongo` or unset (`src/lib/config/assets.ts`); the valid value is `s3` (`fs` is for
 local work and tests only and is refused elsewhere). What an operator sets:
 
@@ -342,7 +362,7 @@ profile is merged it needs only the two credentials, `ASSET_S3_ACCESS_KEY_ID` an
 is created if either is missing; after the merge it also needs `ASSET_STORE=s3`,
 `ASSET_S3_ENDPOINT`, `ASSET_S3_REGION` and `ASSET_S3_BUCKET` from the tracked profile, and
 refuses the candidate if one is missing. The refusal names the setting, never a value. The
-startup refusal covers the web app and the AI worker at boot; the payment worker and the
+startup refusal covers the web app, the AI worker and the payment worker at boot; the
 data-operation containers read the configuration on first use.
 
 Image-owned application flags are separate: the image build projects only
@@ -382,6 +402,65 @@ connections. Without it the initializer clears source SSH/provider/owner connect
 and derives fresh project names, databases/users, paths, workflow labels and suggested
 ports/subnets. Profiles allow only the documented public connection sections; they
 never carry credentials. Review host allocations even when using suggested values.
+
+### Binary data storage
+
+Bytes (pictures, variants, copies, private files, evidence images) belong in the object
+store, never in the database; the database keeps metadata, byte counts, digests and object
+references. The decision is [ADR 0001](decisions/0001-binary-data-in-object-storage.md);
+the Handbook's [binary data and queue stores](https://github.com/Uniwares-LTD/handbook/blob/main/docs/guidance/engineering.md#binary-data-and-queue-stores)
+holds the general rules.
+
+What the template does:
+
+- `parseAssetConfig` (`src/lib/config/assets.ts`) refuses the MongoDB byte store, whether
+  `ASSET_STORE=mongo` or unset, unless `APP_ENV` is `local` or unset. The error names the
+  setting and never a value. The web app (`src/instrumentation.ts`), the payment worker
+  and the AI worker call it at start and stop on a refusal; every use calls it again. Start-up
+  and `check-env` call it only when the project's enabled modules need the store
+  (`requiredModuleConfigurations` has `assets` or `runs`: the `files` module, or `runs` with
+  `credits`); a derived project without them needs no bucket and its workers start.
+- The Python deployment tooling cannot import that TypeScript set. It applies the same rule to
+  the `modules` list in `project.config.json` (`assets_required` in `scripts/deploy/asset_rule.py`, shared by every script;
+  `tests/fixtures/asset-module-rule.json` pins it to the TypeScript set for every module selection): with `files`, or `runs` and `credits`, it enforces everything below;
+  without them it asks for no bucket. A project extension that needs the store while keeping
+  both modules off must keep one of them on or enforce its own checks.
+  Local work and tests keep the credential-free MongoDB default. Unitale adds a file store
+  for local work only (`ASSET_STORE=fs` with an absolute `ASSET_FS_ROOT`).
+- Tracked staging and production profiles select `ASSET_STORE=s3` and carry the public
+  settings `ASSET_S3_ENDPOINT`, `ASSET_S3_REGION` and `ASSET_S3_BUCKET`. The staging
+  and production profiles name separate buckets and prefixes.
+  `scripts/deploy/environment.py` rejects a live profile that does not select `s3` or
+  leaves one of the three empty, naming the setting. The local profile stays on `mongo`.
+- The access key and secret (`ASSET_S3_ACCESS_KEY_ID`, `ASSET_S3_SECRET_ACCESS_KEY`) live
+  only in the host's private `runtime.env`. `scripts/deploy/config.py` runs twice in a
+  release: `config.py <config> <target> --host-only` before the profile merge requires only
+  those two on the host file, and `config.py <config> <target> <merged-file>` after
+  the merge requires `ASSET_STORE=s3`, the three public settings and an HTTPS endpoint
+  without credentials, path, query or fragment. A failure names the setting, never a value,
+  and happens before any container is started (the pre-merge check before the candidate
+  release directory is created), so the running release is untouched. `scripts/deploy/provision.py` stops before any provider change when either
+  credential is missing from the host file.
+- `prepare-host.py` and `staging-setup.py` (first-staging helpers) require `s3` for a project that uses the store. For a
+  new host (a host-input file exists), `staging-setup.py` reads the two credentials from protected files
+  `<project>/<environment>/<environment>-asset-s3-access-key-id.txt` and
+  `...-secret-access-key.txt` and passes them in the host input; an existing host keeps its
+  own `runtime.env`.
+- Existing data: the code reads legacy MongoDB bytes (`Run` image `base64` fields and
+  GridFS private-file parts) whatever the configured store, and deletes them with their
+  owner, so switching an environment to `s3` orphans nothing. New writes go to the object
+  store only. The template migrates no old data. Whether a given deployed environment
+  holds such data cannot be read from the repository; check its `runs` image fields and
+  `privateFileBytes.files` before the switch and record the result in that environment's
+  own record. Rolling back to an earlier image also keeps working, as that image reads `s3`
+  too.
+
+Owner steps before the first release after this change, per environment (staging and, when
+activated, production): create a private bucket and a credential scoped to its prefix; set
+`ASSET_S3_ENDPOINT`, `ASSET_S3_REGION` and `ASSET_S3_BUCKET` in the tracked profile through
+a reviewed change; place `ASSET_S3_ACCESS_KEY_ID` and `ASSET_S3_SECRET_ACCESS_KEY` in the
+host's private `runtime.env`. Until then the release stops at the profile check or the host
+check, naming the missing setting, and the running release continues to serve.
 
 ## Secrets and one-time access bootstrap
 
@@ -869,6 +948,12 @@ the shared admin key in routine workflows.
   Restore requires `npm run deploy:ops -- restore staging --backup-id SNAPSHOT --destination DATABASE`
   with an exact full restic snapshot and explicit database. Use the approved configured
   database or its `_rehearsal_NAME` destination; see Infrastructure's recovery procedure.
+  Backups need the host's root-private `recovery.json` and restic password file. The restic
+  password encrypts every backup: keep exactly one other copy, in the application owner's
+  password manager under a named entry (for example "APP ENVIRONMENT – backup repository
+  password"), record that name and holder in the app's deployment guide, and never ask for,
+  print or commit the value. Losing both copies makes every backup unreadable. Each
+  environment gets its own repository and password.
 
 DIGEST/SNAPSHOT are outputs of the preceding operation, not values inferred from a
 hostname. Commands reject missing identities. Source candidate artifacts are retained

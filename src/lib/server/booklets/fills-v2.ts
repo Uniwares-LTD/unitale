@@ -819,6 +819,13 @@ class Filler {
     // an answer, delegation included, reaches the work that follows.
     if (["story-planner", "manuscript", "art-director"].includes(service))
       this.creatorFacts(args);
+    // A page is composed from descriptions an answer may have overtaken, and its reviewer is
+    // given the answers: the composer is given them too (#251 audit item 5).
+    if (service === "page-composer" && operation === "compose") {
+      delete args.constraints.creatorAnswers;
+      const { creatorAnswers } = creatorFacts(this.store.production);
+      if (creatorAnswers) args.constraints.creatorAnswers = creatorAnswers;
+    }
     const cited: unknown[] = Array.isArray(args.sources)
       ? [...args.sources]
       : [];
@@ -1042,6 +1049,20 @@ class Filler {
       service === "story-planner" &&
       ["cast", "locations"].includes(operation)
     ) {
+      // After a story change the cast comes before the manuscript (reviseAll), so a manuscript
+      // still made from older work is left out: citing it had the dispatch ask for the
+      // manuscript first, against reviseNext (#251 audit item 4).
+      const manuscript = bookArtifact("manuscript");
+      if (manuscript && citesArtifact(manuscript.id)) {
+        await this.load([manuscript.currentRevisionId]);
+        const row = this.read.get(manuscript.currentRevisionId);
+        if (row && madeFromOlder(this.store.production as never, row).length)
+          for (let i = cited.length - 1; i >= 0; i--) {
+            const entry = cited[i];
+            if ((isObj(entry) ? entry.artifactId : entry) === manuscript.id)
+              cited.splice(i, 1);
+          }
+      }
       const kind = operation === "cast" ? "character" : "location";
       const existing = [...this.subjects.values()]
         .filter((s) => s.kind === kind)
@@ -1497,6 +1518,33 @@ class Filler {
       : 1;
   }
 
+  /**
+   * The review's sources with the page specification each reviewed picture was drawn from:
+   * the reviewer matches a finding that names a panel or text to its picture by it, and
+   * must never do so by another page's (#251).
+   */
+  private async ownPages(args: Obj, targets: string[]) {
+    const sources = args.sources as Obj[];
+    const pictures = sources.filter(
+      (s) =>
+        targets.includes(s.artifactId) &&
+        this.artifacts.get(s.artifactId)?.artifact.kind === "page-image",
+    );
+    const pages = pictures
+      .flatMap((s) => this.read.get(s.revisionId)?.sources ?? [])
+      .filter((source) => {
+        const page = this.artifacts.get(source.artifactId)?.artifact;
+        return (
+          page?.kind === "page-spec" &&
+          page.currentRevisionId === source.revisionId &&
+          !sources.some((s) => s.artifactId === source.artifactId)
+        );
+      });
+    return pages.length
+      ? [...sources, ...(await this.cite(pages, "sources"))]
+      : sources;
+  }
+
   /** A review: its targets, sources, hash, originals and positions from what it reviews. */
   private async review(args: Obj, registration: Obj) {
     for (const item of args.items as Obj[])
@@ -1561,6 +1609,8 @@ class Filler {
       ? []
       : all.filter((id) => this.artifacts.has(id) && !citedIds.includes(id));
     args.sources = await this.cite([...missing, ...cited], "sources");
+    if (args.operation === "image")
+      args.sources = await this.ownPages(args, all);
     // #251, Book C: when the story lock holds an accepted current manuscript and a
     // reviewed target cites it, include that exact revision in sources (even if the
     // Manager also cited the target itself, named it by subject ID, or passed an older

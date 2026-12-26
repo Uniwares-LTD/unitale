@@ -317,11 +317,21 @@ findings is new work; changed sources alone do not stop the redraw. A retry does
 spend its correction's allowance a second time. The redraw is one more picture call
 against the booklet's picture-call limit; the creator pays nothing more.
 
+A Run whose workflow crashed is continued the same way (#251): Dify reports it `failed` and
+it left no `booklet_result`, for example because one app call timed out. It needs no finished
+step, but a second crash in a row is not continued: the page shows the pause and Continue.
+Dify reports a rejected credential or a used-up provider quota the same way, so those cost
+one extra Run too. If the crashed Run had sent a step that never started, the new Run waits
+until the worker has released that step. An exchange call of the crashed Run that arrives
+after Continue is refused.
+A crash counts towards the 4 in a row below, and a Run stopped at a step limit, cancelled,
+or paused by the Manager or the app is never a crash.
+
 A Run that ends at its own step budget (`step_budget`) is not a failure. The server
 continues it without a press, with the page open or closed (owner decisions 2026-12-19
 and 2026-12-20: paid work is not wasted). When 4 Runs in a row have each ended at the step
-budget, nothing continues it and the creator presses Continue. The Run's settlement writes
-`autoContinue: due` on the job in its own transaction; the worker then runs the creator's
+budget or crashed, nothing continues it and the creator presses Continue. The Run's
+settlement writes `autoContinue: due` on the job in its own transaction; the worker then runs the creator's
 own Continue under the Run's actor once the attempt's writes have committed, and its
 maintenance cycle (every 20 s, 10 Runs, after a 15 s grace) continues a `due` Run the
 settling worker did not (a restart, an error). A start that cannot begin yet (the account's

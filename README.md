@@ -273,7 +273,7 @@ default. Each revision displays its own retained images and approval/source Run.
 Use `ASSET_STORE=s3` and the `ASSET_S3_*` settings for a private bucket; for local work
 only, `ASSET_STORE=fs` with an absolute `ASSET_FS_ROOT` stores files in a folder. Binary data
 belongs outside the database ([ADR 0001](docs/decisions/0001-binary-data-in-object-storage.md));
-The MongoDB byte store (`ASSET_STORE=mongo`, also what an unset value means) is for local work only: the web app and the AI worker refuse it when `APP_ENV` is not `local`, so staging and production must use `s3`. Run `npm run db:indexes` for the new
+The MongoDB byte store (`ASSET_STORE=mongo`, also what an unset value means) is for local work only: the web app and both workers refuse it when `APP_ENV` is not `local`, so staging and production must use `s3`. Run `npm run db:indexes` for the new
 collections. Keep encryption secrets stable to resume accepted attempts. See
 [Runs](docs/runs.md) and [MCP](docs/mcp.md) for ownership, billing and callback rules.
 
@@ -353,7 +353,8 @@ Run `npm run validate:changed -- --base origin/main --head HEAD` in a clean
 checkout for commit-specific evidence. Omit `--head` to include staged,
 unstaged and untracked work. Use `--dry-run` to inspect which paths selected
 each check, including historical revision pairs. File-level tools check
-existing changed files. Shared or unclassified inputs select broader tests.
+existing changed files. Shared or unclassified inputs select broader tests. When the
+complete account suite is selected, the Booklet suites it already contains are left out.
 A manual UI item needs browser evidence for the changed interaction.
 For Unitale's theme or conversation components, verify English and Arabic
 rendering at phone and desktop widths in light and dark mode. For
@@ -369,8 +370,8 @@ and skips. `run.json` records the scope and completion state; `results.json`
 is an incremental snapshot. The full validator retains its advisory exit
 behavior and shared compatibility snapshot. Use the printed run directory
 when comparing concurrent or interrupted runs. The default per-check time
-limit is five minutes, allowing headroom over a 45-second local migration
-fixture run. Set `VALIDATE_CHECK_TIMEOUT_MS` for a slower machine.
+limit is five minutes, and twenty for checks that run account test files.
+Set `VALIDATE_CHECK_TIMEOUT_MS` to use one limit for every check.
 Account workers announce their files; timeouts list outstanding files.
 
 Hosted full quality runs are manual. Deployment-related PRs use the disposable
