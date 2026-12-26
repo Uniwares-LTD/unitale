@@ -118,7 +118,7 @@ export function reviseFirst(artifactId: string, older: string[]) {
   return `Revise ${artifactId} first: it was made from ${from}. Then send this again.`;
 }
 
-/** Artifact kinds in the order they are made: each step reads only earlier ones. */
+/** Artifact kinds in the order they are made: the step that remakes one reads earlier ones. */
 const reviseOrder = [
   "concept",
   "outline",
@@ -165,7 +165,13 @@ export function reviseAll(
     .get(next)!
     .map((id) => `an earlier ${id}`)
     .join(" and ");
-  return `Revise ${next} first (intent revise): it was made from ${from}. Nothing else is built or reviewed until then.${after}`;
+  // A reconcile step reads the manuscript, so while that is old too it would be refused.
+  const how =
+    kinds?.get(next) === "description" &&
+    rest.some((id) => kinds?.get(id) === "manuscript")
+      ? ", with story-planner cast for a character or locations for a place"
+      : "";
+  return `Revise ${next} first (intent revise${how}): it was made from ${from}. Nothing else is built or reviewed until then.${after}`;
 }
 
 type Reviewed = {

@@ -743,7 +743,7 @@ test("after a changed concept, each step reviseNext names reads nothing still to
   const steps = {
     outline: ["story-planner", "outline", "book"],
     roster: ["story-planner", "cast", "book"],
-    description: ["story-planner", "cast", "nour"],
+    description: ["story-planner", "locations", "pond"],
     manuscript: ["manuscript", "write", "book"],
     style: ["art-director", "style", "book"],
   } as const;
@@ -754,13 +754,18 @@ test("after a changed concept, each step reviseNext names reads nothing still to
     ["book-style", "style"],
     ["book-outline", "outline"],
     ["char-nour-description", "description"],
+    ["pond-description", "description"],
   ]);
   const contents: Record<string, any> = { style, description };
   const made = (id: string, version: string, sources: any[]) => ({
     ...revision(
       `${id}-${version}`,
       id,
-      id === "char-nour-description" ? "nour" : "book",
+      id === "char-nour-description"
+        ? "nour"
+        : id === "pond-description"
+          ? "pond"
+          : "book",
       contents[kinds.get(id)!] ?? { kind: kinds.get(id) },
     ),
     sources,
@@ -808,6 +813,12 @@ test("after a changed concept, each step reviseNext names reads nothing still to
             label: "Nour",
             artifacts: [entry("char-nour-description")],
           },
+          {
+            id: "pond",
+            kind: "location",
+            label: "Pond",
+            artifacts: [entry("pond-description")],
+          },
         ],
       };
       const older = new Map<string, string[]>();
@@ -819,7 +830,11 @@ test("after a changed concept, each step reviseNext names reads nothing still to
         if (from.length) older.set(id, from);
       }
       if (!older.size) break;
-      const next = /^Revise (\S+) first/.exec(reviseAll(older, kinds))![1];
+      const asked = reviseAll(older, kinds);
+      const next = /^Revise (\S+) first/.exec(asked)![1];
+      // A reconcile step would read the old manuscript: the app names the step instead.
+      if (kinds.get(next) === "description")
+        assert.match(asked, /with story-planner cast .* or locations /);
       assert.ok(!sent.includes(next), `${next} is asked for once`);
       sent.push(next);
       const [service, operation, targetId] =
@@ -854,10 +869,11 @@ test("after a changed concept, each step reviseNext names reads nothing still to
   } finally {
     for (const row of added) rows.splice(rows.indexOf(row), 1);
   }
-  // The cast remakes the roster together with the descriptions.
+  // The cast remakes the roster together with the characters' descriptions.
   assert.deepEqual(sent, [
     "book-outline",
     "book-roster",
+    "pond-description",
     "book-manuscript",
     "book-style",
   ]);
