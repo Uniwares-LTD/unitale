@@ -736,6 +736,79 @@ test("a cast revised after a story change leaves out a manuscript still to be re
   }
 });
 
+test("an outline revised after a story change leaves out later work still to be revised (#251)", async () => {
+  // reviseNext sends the outline first; citing the old cast or text would have the dispatch
+  // ask for those first, and the book would pause between the two.
+  const stale = (id: string, artifactId: string, content: unknown) => ({
+    ...revision(id, artifactId, "book", content),
+    sources: [{ artifactId: "book-concept", revisionId: "rev-concept-1" }],
+  });
+  const added = [
+    revision("rev-concept-2", "book-concept", "book", { kind: "concept" }),
+    stale("rev-outline-old", "book-outline", { kind: "outline" }),
+    stale("rev-roster-old", "book-roster", { kind: "roster" }),
+    stale("rev-ms-old", "book-manuscript", { kind: "manuscript", units: [] }),
+    stale("rev-pond-old", "pond-description", description),
+  ];
+  rows.push(...added);
+  const saved = (id: string, kind: string, rev: string) => ({
+    ...artifact(id, kind, rev),
+    acceptedRevisionId: rev,
+  });
+  try {
+    const filled = await fillAction(
+      "service",
+      {
+        service: "story-planner",
+        callId: "c",
+        operation: "outline",
+        intent: "revise",
+        items: [{ targetId: "book" }],
+        sources: [
+          "book-concept",
+          "book-roster",
+          { artifactId: "book-manuscript" },
+          "pond-description",
+        ],
+      },
+      Object.assign(store(), {
+        production: {
+          ...production,
+          subjects: [
+            {
+              id: "book",
+              kind: "book",
+              artifacts: [
+                saved("book-concept", "concept", "rev-concept-2"),
+                saved("book-outline", "outline", "rev-outline-old"),
+                saved("book-roster", "roster", "rev-roster-old"),
+                saved("book-manuscript", "manuscript", "rev-ms-old"),
+              ],
+            },
+            {
+              id: "pond",
+              kind: "location",
+              label: "Pond",
+              artifacts: [
+                saved("pond-description", "description", "rev-pond-old"),
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    const targets: string[] = filled.registration.targets;
+    assert.deepEqual(
+      filled.sources
+        .map((source: any) => source.artifactId)
+        .filter((id: string) => !targets.includes(id)),
+      ["book-concept"],
+    );
+  } finally {
+    for (const row of added) rows.splice(rows.indexOf(row), 1);
+  }
+});
+
 test("after a changed concept, each step reviseNext names reads nothing still to be revised (#251)", async () => {
   // Staging 2026-12-26 (run 8cf8575b): the roster was named first, the cast cited the old
   // outline, and the dispatch asked for the outline instead: the book paused. This walks
