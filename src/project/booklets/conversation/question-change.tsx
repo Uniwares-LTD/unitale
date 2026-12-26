@@ -59,6 +59,7 @@ export function useQuestionChange(
   const choosable =
     scope?.category === "reference" && scope.subjects.length > 1;
   const subjects = (scope?.subjects ?? [])
+    .filter((subject) => !choosable || !subject.soldOut)
     .map((subject) => subject.id)
     .filter((id) => !choosable || !picked || picked.includes(id));
 
@@ -66,6 +67,8 @@ export function useQuestionChange(
     if (!scope || quoting) return;
     setAsked(next);
     setProblem(null);
+    // Nothing to price: no change is left for this part and none can be bought (#251).
+    if (scope.soldOut) return;
     setQuoting(true);
     try {
       // A fresh version for every quote; the server rechecks it and the scope.
@@ -81,9 +84,14 @@ export function useQuestionChange(
           subjects: chosen,
         },
       });
+      // With some of them out of changes, the one the text is about may be among those:
+      // none is ticked until the creator says which.
+      const undecided =
+        choosable && !picked && scope.subjects.some((s) => s.soldOut);
+      if (undecided) setPicked([]);
       setQuote({
         requestId,
-        subjects: chosen,
+        subjects: undecided ? [] : chosen,
         version: view.version,
         quoteHash: result.quoteHash,
         credits: result.credits,
@@ -171,6 +179,7 @@ export function useQuestionChange(
     asked,
     // The question moved on: its price is no longer offered.
     quote: scope ? quote : null,
+    soldOut: !!asked && !!scope?.soldOut,
     quoting,
     starting,
     problem,
@@ -185,8 +194,11 @@ export function useQuestionChange(
 
 export function QuestionChangeQuote({
   state,
+  onDrop,
 }: {
   state: ReturnType<typeof useQuestionChange>;
+  /** The creator goes on without the change: the typed text goes too. */
+  onDrop: () => void;
 }) {
   const t = useTranslations("ui");
   const { quote, problem } = state;
@@ -197,6 +209,22 @@ export function QuestionChangeQuote({
     changed: t("me90b5655e574"),
   };
   const missing = quote ? quote.credits - quote.available : 0;
+  if (state.soldOut)
+    return (
+      <div className="space-y-3" role="status">
+        <Notice title={t("m014dca5d9a09")} />
+        <Button
+          type="button"
+          className="min-h-(--control-touch-sm) w-full"
+          onClick={() => {
+            state.cancel();
+            onDrop();
+          }}
+        >
+          {t("m0c58a776bd06")}
+        </Button>
+      </div>
+    );
   if (!quote && !problem) return null;
   return (
     <div className="space-y-3" role="status">
@@ -218,7 +246,10 @@ export function QuestionChangeQuote({
                       id={`question-change-${subject.id}`}
                       checked={quote.subjects.includes(subject.id)}
                       disabled={
-                        state.starting || state.quoting || state.retrying
+                        subject.soldOut ||
+                        state.starting ||
+                        state.quoting ||
+                        state.retrying
                       }
                       onCheckedChange={(checked) =>
                         state.pick(subject.id, checked === true)
@@ -226,6 +257,11 @@ export function QuestionChangeQuote({
                     />
                     <FieldLabel htmlFor={`question-change-${subject.id}`}>
                       <bdi>{subject.label}</bdi>
+                      {subject.soldOut && (
+                        <span className="text-supporting text-muted-foreground">
+                          {t("m99139a3609c4")}
+                        </span>
+                      )}
                     </FieldLabel>
                   </Field>
                 ))}
