@@ -21,7 +21,7 @@ import {
 import {
   FillRefusal,
   chosenLabels,
-  creatorFacts,
+  reviewFacts,
   fillAction,
   withAppIndexes,
   type FillStore,
@@ -36,6 +36,7 @@ import { refreshBookletUsageV2 } from "./usage-v2";
 import { dbMeter } from "../mongo";
 import { id } from "./documents";
 import {
+  askedForInputAbout,
   onlyAskedForInput,
   type AssessmentV2,
   type RevisionV2,
@@ -1974,6 +1975,17 @@ export function bookletExchangeToolV2(deps: {
           for (const target of row.targetIds) {
             await refresh();
             if (!artifactOf(target)) continue;
+            // Its own item asked for input or failed, and made nothing: there is nothing to
+            // save for it, and a refused save would undo its siblings' (#251). Any other
+            // save that is refused, of an item that succeeded, is still reported.
+            const owner = s.production.subjects.find((subject) =>
+              subject.artifacts.some((artifact) => artifact.id === target),
+            );
+            if (
+              owner &&
+              askedForInputAbout(row, [owner.id], { orFailed: true })
+            )
+              continue;
             const saved = await run(
               "save_revision",
               { artifactId: target, content: { callId: row.callId } },
@@ -2340,7 +2352,7 @@ export function bookletExchangeToolV2(deps: {
           // A repeat review of the same version carries the attempt marker (commitment 2);
           // `checks` tells the reviewer to run its two branches.
           constraints: {
-            ...creatorFacts(s.production as Obj),
+            ...reviewFacts(s.production as Obj),
             ...(attempt > 1 ? { attempt } : {}),
             ...(two ? { checks: 2 } : {}),
           },
@@ -2473,7 +2485,7 @@ export function bookletExchangeToolV2(deps: {
           references: [],
           // A repeat review of a version carries the attempt marker (commitment 2).
           constraints: {
-            ...creatorFacts(s.production as Obj),
+            ...reviewFacts(s.production as Obj),
             ...(attempt > 1 ? { attempt } : {}),
           },
         };
@@ -3979,6 +3991,14 @@ function guardPending(
 }
 /** The answers the checkpoint keeps (the latest few), so a later question does not erase them. */
 export const answeredLimit = 6;
+/** Maximum pinned change-starting answers and max characters per pinned text (prevents 64 KiB overflow). */
+export const pinnedChangeLimit = 6;
+/** All kept answers together; past it the oldest go first, changes included. */
+export const answeredTotalLimit = 18;
+/** Their size as JSON (UTF-8), so long Persian answers leave the Manager's 24 KiB context room
+ * for the work itself. The newest `answeredLimit` always stay. */
+export const answeredBytesMax = 14 * 1024;
+export const pinnedChangeTextMax = 500;
 export type AnsweredRecord = {
   requestId: string;
   prompt: string;
@@ -3993,12 +4013,17 @@ export type AnsweredRecord = {
   turnHash?: string;
   /** The shown work's hash (`shownHashOf`), kept beside `turnHash`; also hidden. */
   shownHash?: string;
+  /** True for an answer that started a creator change; kept past `answeredLimit`, with every answer after it. */
+  change?: boolean;
 };
 /**
  * Appends a question's answers to the checkpoint's list, one record per question: its prompt
  * (or an approval's subject) cut to 160 characters, the chosen IDs and their labels (cut to
- * 160), the typed text cut to 200, and the question's ID. The app only records what the creator answered; what it means
- * is the Manager's to read. An answer already recorded for this request is not recorded again.
+ * 160), the typed text cut to 200 (or `pinnedChangeTextMax` = 500 for an answer that started
+ * a creator change, marked `change: true`; the last `pinnedChangeLimit` = 6 stay, together with
+ * every answer given after them, up to `answeredTotalLimit` and `answeredBytesMax` in all), and the question's ID. The app only records what
+ * the creator answered; what it means is the Manager's to read. An answer already recorded
+ * for this request is not recorded again.
  */
 export function recordAnswers(
   earlier: unknown,
@@ -4019,6 +4044,7 @@ export function recordAnswers(
     typeof interaction.turnHash === "string" &&
     interaction.change === undefined &&
     plainlyAnswered(reply);
+  const isChange = interaction.change !== undefined;
   const shown = (part: unknown) =>
     isObj(part) ? cut(part.prompt ?? part.subject, 160) : "";
   const entry = (part: unknown, r: unknown): AnsweredRecord | null => {
@@ -4040,7 +4066,8 @@ export function recordAnswers(
       ...(isObj(part) && part.type === "question" && choices.length
         ? { labels: chosenLabels(part, choices).map((v) => cut(v, 160)) }
         : {}),
-      text: cut(r.text, 200),
+      text: isChange ? cut(r.text, pinnedChangeTextMax) : cut(r.text, 200),
+      ...(isChange ? { change: true } : {}),
       ...(id ? { id } : {}),
       ...(repeatable
         ? {
@@ -4061,10 +4088,30 @@ export function recordAnswers(
           entry(questions[i], isObj(item) ? item.reply : null),
         )
       : [entry(interaction.part, reply)];
-  return [
+  const combined = [
     ...list,
     ...added.filter((r): r is AnsweredRecord => r !== null),
-  ].slice(-answeredLimit);
+  ];
+  // The latest answer wins for the specialists, so a change never outlives an answer given
+  // after it: both stay, or the older one goes first (#251). The total keeps the checkpoint
+  // bounded even with long Persian replies.
+  const pinned = combined
+    .filter((r) => r.change === true)
+    .slice(-pinnedChangeLimit);
+  const recent = combined
+    .filter((r) => r.change !== true)
+    .slice(-answeredLimit);
+  const oldest = pinned.length ? combined.indexOf(pinned[0]) : combined.length;
+  const keep = new Set([...pinned, ...recent]);
+  const kept = combined
+    .filter((r, i) => keep.has(r) || (r.change !== true && i > oldest))
+    .slice(-answeredTotalLimit);
+  while (
+    kept.length > answeredLimit &&
+    Buffer.byteLength(JSON.stringify(kept)) > answeredBytesMax
+  )
+    kept.shift();
+  return kept;
 }
 /** The status and response of a human_response read, whether whole or in sections. */
 function answerOf(read: unknown): Obj | null {

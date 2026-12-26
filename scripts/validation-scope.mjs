@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync } from "node:fs";
 import { parseArgs } from "node:util";
-import projectRules from "./validation-project.mjs";
+import projectRules, { accountSuites } from "./validation-project.mjs";
 
 export const fullChecks = [
   "check:env",
@@ -23,6 +23,22 @@ export const fullChecks = [
   "check:workflows",
   "check:shell",
 ];
+
+// The complete account suite takes 7 to 8 minutes on a laptop, and one Booklet suite up to 6.
+const accountChecks = new Set([
+  "test:accounts",
+  "test:accounts:files",
+  ...accountSuites,
+]);
+/** A check's time limit in milliseconds; `override` (VALIDATE_CHECK_TIMEOUT_MS) sets all. */
+export function checkTimeout(name, override) {
+  const timeout = Number(
+    override ?? (accountChecks.has(name) ? 1200000 : 300000),
+  );
+  if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2147483647)
+    throw Error("Invalid VALIDATE_CHECK_TIMEOUT_MS");
+  return timeout;
+}
 
 function git(...args) {
   return execFileSync("git", args, {
@@ -170,6 +186,12 @@ export function select(files, present = () => true) {
   selected.delete("format:check");
   for (const suite of ["test", "test:accounts"])
     if (selected.has(suite)) selected.delete(suite + ":files");
+  // The complete account suite already runs these files; keep the paths that asked for them.
+  if (selected.has("test:accounts"))
+    for (const suite of accountSuites) {
+      for (const path of selected.get(suite) ?? []) add("test:accounts", path);
+      selected.delete(suite);
+    }
   return [...selected].map(([name, paths]) => ({ name, paths: [...paths] }));
 }
 

@@ -1,5 +1,5 @@
 import "server-only";
-import { acceptNext, reviseAll } from "./staleness-v2";
+import { acceptNext, completeNext, reviseAll } from "./staleness-v2";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- The context is the app's own untyped JSON, as the Manager reads it. */
 type Obj = Record<string, any>;
@@ -78,7 +78,18 @@ export function managerView(context: Obj): Obj {
     ...(typeof context.reviseNext === "string"
       ? { reviseNext: context.reviseNext }
       : older.size
-        ? { reviseNext: reviseAll(older) }
+        ? {
+            reviseNext: reviseAll(
+              older,
+              new Map(
+                index.flatMap((subject) =>
+                  (subject.artifacts ?? []).map(
+                    (artifact: Obj) => [artifact.id, artifact.kind] as const,
+                  ),
+                ),
+              ),
+            ),
+          }
         : {}),
     // What is saved but not accepted at its current revision: review and accept it before
     // complete (#251: the Manager read a null acceptanceReview as the manifest's and
@@ -115,18 +126,36 @@ export function managerView(context: Obj): Obj {
     imageSettings: context.imageSettings ?? null,
   };
   // The unaccepted list alone did not stop a finished book from pausing (#251, Book A):
-  // say what to review next, unless a pass already waits or older work comes first.
+  // say what to review next, or to call complete once nothing unaccepted remains, unless
+  // a pass already waits or older work comes first. A stuck page-spec whose last review
+  // did not know the manuscript is locked gets one re-review first (#251, Book C).
+  const manifest = index
+    .flatMap((subject) => subject.artifacts ?? [])
+    .find((artifact: Obj) => artifact.kind === "book-manifest");
+  if (
+    !view.reviseNext &&
+    !view.acceptanceReview &&
+    typeof context.reviewNext === "string"
+  ) {
+    view.reviewNext = context.reviewNext;
+    return view;
+  }
   const next =
     view.reviseNext || view.acceptanceReview
       ? null
-      : acceptNext(
-          index
-            .flatMap((subject) => subject.artifacts ?? [])
-            .find((artifact: Obj) => artifact.kind === "book-manifest"),
-          context.manifestReview,
-          view.unaccepted ?? [],
-        );
+      : acceptNext(manifest, context.manifestReview, view.unaccepted ?? []);
   if (next) view.acceptNext = next;
+  else if (!view.reviseNext && !view.acceptanceReview) {
+    const finish = completeNext(
+      manifest,
+      context.manifestReview,
+      view.unaccepted ?? [],
+      view.unacceptedOmitted,
+      context.currentManifestRevisionId,
+      Boolean(context.hasOpenChange),
+    );
+    if (finish) view.completeNext = finish;
+  }
   return view;
 }
 

@@ -14,6 +14,7 @@ import type {
   DiagnosticContext,
 } from "./context";
 import { writeAccessRecord } from "./access-log";
+import { timeLimitReached } from "../db-time";
 
 export const REQUEST_LIMIT = 16 * 1024;
 export const RESPONSE_LIMIT = 512 * 1024;
@@ -219,8 +220,7 @@ export async function handleDiagnostics(
   } catch (failure) {
     clearTimeout(timer);
     controller.abort();
-    const timedOut =
-      failure instanceof Error && failure.name === "MongoOperationTimeoutError";
+    const timedOut = timeLimitReached(failure);
     return failed(
       failure instanceof AppError
         ? failure

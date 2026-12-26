@@ -10,7 +10,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { cleanHead, plan } from "./validation-scope.mjs";
+import { removeStale } from "./mongo-temp.mjs";
+import { checkTimeout, cleanHead, plan } from "./validation-scope.mjs";
 
 const scope = plan(process.argv.slice(2));
 if (scope.dryRun) {
@@ -19,9 +20,10 @@ if (scope.dryRun) {
 }
 const npm = process.env.npm_execpath;
 if (!npm) throw Error("Run this script through npm.");
-const timeout = Number(process.env.VALIDATE_CHECK_TIMEOUT_MS ?? 300000);
-if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2147483647)
-  throw Error("Invalid VALIDATE_CHECK_TIMEOUT_MS");
+const limit = (name) =>
+  checkTimeout(name, process.env.VALIDATE_CHECK_TIMEOUT_MS);
+// Refuse an invalid setting before any check runs.
+limit("");
 const id = randomUUID();
 const root = path.resolve("output/validation");
 const dir = path.join(root, "runs", id);
@@ -117,12 +119,13 @@ function stopTree(child) {
     if (e.code !== "ESRCH") throw e;
   }
 }
+const mongoGuard = path.resolve(import.meta.dirname, "mongo-guard.mjs");
 function commands(check) {
   if (check.name === "test:files" || check.name === "test:accounts:files")
     return [
       [
         ...(check.name === "test:accounts:files"
-          ? ["--conditions=react-server"]
+          ? ["--conditions=react-server", "--require", mongoGuard]
           : []),
         "--import",
         "tsx",
@@ -214,6 +217,7 @@ async function run(check, args) {
       capture("Outstanding account files: " + outstanding.join(", ") + "\n");
     }
   }
+  const timeout = limit(check.name);
   const timer = setTimeout(() => {
     timedOut = true;
     reportOutstanding();
@@ -240,6 +244,8 @@ async function run(check, args) {
   }
   process.off("SIGINT", interrupt);
   process.off("SIGTERM", interrupt);
+  // Stopping the tree also kills whatever would have deleted a test database.
+  if (timedOut || interrupted) removeStale(5000);
   if (interrupted) {
     persist();
     process.exit(interrupted === "SIGINT" ? 130 : 143);

@@ -279,7 +279,7 @@ collections. Keep encryption secrets stable to resume accepted attempts. See
 
 ## Local development
 
-Use Node.js **24.16.0**, pinned in `.nvmrc` and `.node-version`, and npm **12.0.1**. With your Node version manager, select the pinned version before installing.
+Use Node.js **24.24.0**, pinned in `.nvmrc` and `.node-version`, and npm **12.0.1**. With your Node version manager, select the pinned version before installing.
 
 ```sh
 npm ci
@@ -353,7 +353,8 @@ Run `npm run validate:changed -- --base origin/main --head HEAD` in a clean
 checkout for commit-specific evidence. Omit `--head` to include staged,
 unstaged and untracked work. Use `--dry-run` to inspect which paths selected
 each check, including historical revision pairs. File-level tools check
-existing changed files. Shared or unclassified inputs select broader tests.
+existing changed files. Shared or unclassified inputs select broader tests. When the
+complete account suite is selected, the Booklet suites it already contains are left out.
 A manual UI item needs browser evidence for the changed interaction.
 For Unitale's theme or conversation components, verify English and Arabic
 rendering at phone and desktop widths in light and dark mode. For
@@ -369,8 +370,8 @@ and skips. `run.json` records the scope and completion state; `results.json`
 is an incremental snapshot. The full validator retains its advisory exit
 behavior and shared compatibility snapshot. Use the printed run directory
 when comparing concurrent or interrupted runs. The default per-check time
-limit is five minutes, allowing headroom over a 45-second local migration
-fixture run. Set `VALIDATE_CHECK_TIMEOUT_MS` for a slower machine.
+limit is five minutes, and twenty for checks that run account test files.
+Set `VALIDATE_CHECK_TIMEOUT_MS` to use one limit for every check.
 Account workers announce their files; timeouts list outstanding files.
 
 Hosted full quality runs are manual. Deployment-related PRs use the disposable

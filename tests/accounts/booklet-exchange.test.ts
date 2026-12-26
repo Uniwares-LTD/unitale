@@ -57,16 +57,19 @@ import example from "../../docs/features/booklet-generation/model-document-examp
 // transaction. Every database command of a call counts, the Run's authorization and
 // the commit included.
 
-// Reviews carry the brief and the creator's answers (2026-12-21); assertions about the
-// other constraints leave them out.
+// Reviews carry the brief, the creator's answers (2026-12-21) and, once the story is
+// locked, its manuscript (#251, Book C); assertions about the other constraints leave
+// them out.
 const withoutFacts = (constraints: any) => {
   const {
     brief: _brief,
     creatorAnswers: _answers,
+    lockedText: _locked,
     ...rest
   } = constraints ?? {};
   void _brief;
   void _answers;
+  void _locked;
   return rest;
 };
 
@@ -8016,6 +8019,289 @@ test("booklet exchange", async (t) => {
           await productions.updateOne(
             { _id: "production" as never },
             { $set: { brief: storedBrief } },
+          );
+        }
+      },
+    );
+    await t.test(
+      "a page plan stopped over locked wording gets one fresh review that knows the lock, and is then accepted (#251, Book C)",
+      async () => {
+        await acceptStory();
+        const productions = db.collection("bookletProductions");
+        const revisions = db.collection("bookletRevisions");
+        const works = db.collection("bookletWork");
+        const assessments = db.collection("bookletAssessments");
+        const before = await production();
+        const idsOf = async (name: string) =>
+          (
+            await db
+              .collection(name)
+              .find({ productionId: "production" }, { projection: { _id: 1 } })
+              .toArray()
+          ).map((row) => row._id);
+        const worksKnown = await idsOf("bookletWork");
+        const assessmentsKnown = await idsOf("bookletAssessments");
+        const set = (fields: Record<string, unknown>) =>
+          productions.updateOne(
+            { _id: "production" as never },
+            { $set: fields },
+          );
+        const context = async () => {
+          const result = await call("booklet_context_v2", {});
+          assert.notEqual(result.isError, true, JSON.stringify(result));
+          return result.structuredContent.result;
+        };
+        const specArtifact = async () =>
+          (await production()).subjects
+            .flatMap((subject: any) => subject.artifacts)
+            .find((artifact: any) => artifact.id === "lock-page-spec");
+        const specId = "lock-page-spec-revision";
+        try {
+          const book = before.subjects.find(
+            (subject: any) => subject.id === "book-subject",
+          );
+          const story = book.artifacts.find(
+            (artifact: any) => artifact.id === "story",
+          );
+          const manuscript = (await revisions.findOne({
+            _id: story.currentRevisionId,
+          }))!;
+          const cited = {
+            artifactId: "story",
+            revisionId: String(manuscript._id),
+            contentHash: manuscript.contentHash as string,
+          };
+          const content = {
+            kind: "page-spec",
+            pageId: "lock-page",
+            panels: [{ id: "p1", noText: true, lettering: [] }],
+          };
+          const spec = revisionV2Schema.parse({
+            ...manuscript,
+            _id: specId,
+            artifactId: "lock-page-spec",
+            subjectId: "lock-page",
+            kind: "page-spec",
+            content,
+            sources: [cited],
+            assets: [],
+          }) as any;
+          spec.contentHash = fingerprint(spec.content);
+          await revisions.insertOne(spec);
+          // Only the manuscript and one unaccepted page plan made from it; not locked yet.
+          await set({
+            // The tests before this one spent the fixture's text calls.
+            "creativeConfigSnapshot.execution.maxTextCalls":
+              before.creativeConfigSnapshot.execution.maxTextCalls + 2,
+            "stageLocks.story": null,
+            "checkpoint.pending": null,
+            subjects: [
+              { ...book, artifacts: [story] },
+              {
+                id: "lock-page",
+                kind: "page",
+                label: "Page 3",
+                pageRole: "story",
+                artifacts: [
+                  {
+                    id: "lock-page-spec",
+                    kind: "page-spec",
+                    currentRevisionId: specId,
+                    acceptedRevisionId: null,
+                  },
+                ],
+              },
+            ],
+          });
+          // The review `reviewNext` asks for, as the Manager sends it.
+          const send = async (callId: string) => {
+            const sent = await exchange({
+              fence: await fenceNow(),
+              decision: {
+                reason: "Review the page plan.",
+                actions: [
+                  {
+                    action: "service",
+                    final: true,
+                    service: "quality-reviewer",
+                    operation: "specification",
+                    callId,
+                    items: [{ input: { targetIds: ["lock-page-spec"] } }],
+                  },
+                ],
+              },
+            });
+            assert.equal(sent.next, "child:quality-reviewer", brief(sent));
+            return { sent, request: JSON.parse(sent.request) };
+          };
+          const finish = async (
+            callId: string,
+            sent: any,
+            disposition: "pass" | "repair",
+            classification: "advisory" | "confirmed",
+          ) => {
+            await observe(
+              "child-quality-reviewer",
+              callId + "-execution",
+              pack("quality-reviewer", sent.request, {
+                items: [
+                  {
+                    itemId: JSON.parse(sent.request).items[0].itemId,
+                    status: "succeeded",
+                    proposals: [
+                      {
+                        kind: "assessment",
+                        subjectId: "lock-page-spec",
+                        content: {
+                          coverage: {
+                            targetIds: ["lock-page-spec"],
+                            referencePositions: [],
+                          },
+                          disposition,
+                          findings: [
+                            {
+                              id: callId + "-wording",
+                              classification,
+                              criterion: "wording",
+                              targetId: "lock-page-spec",
+                              expected: "The bell is introduced first",
+                              observed: "The bell is mentioned too early",
+                            },
+                          ],
+                          limitations: [],
+                        },
+                      },
+                    ],
+                  },
+                ],
+              }),
+            );
+            const reply = await exchange({
+              fence: sent.fence,
+              childResult: { callId },
+            });
+            assert.equal(reply.refusal, null, brief(reply));
+            return JSON.parse(reply.context);
+          };
+
+          // Unlocked: the review is told of no lock, and its repair stands.
+          const first = await send("lock-review-1");
+          assert.equal(first.request.constraints.lockedText, undefined);
+          assert.ok(
+            !first.request.sources.some((s: any) => s.artifactId === "story"),
+          );
+          const open = await finish(
+            "lock-review-1",
+            first.sent,
+            "repair",
+            "confirmed",
+          );
+          assert.equal(open.reviewNext, undefined);
+          assert.equal((await context()).reviewNext, undefined);
+
+          // The first picture locks the story: the Manager is told to review the plan again.
+          await set({
+            "stageLocks.story": {
+              operationId: "lock-picture",
+              lockedAt: new Date(),
+              sourceRevisionIds: [cited.revisionId],
+            },
+          });
+          assert.match(
+            (await context()).reviewNext,
+            /^Review lock-page-spec again before correcting it: /,
+          );
+          const told = await exchange({ fence: await fenceNow() });
+          assert.match(
+            JSON.parse(told.context).reviewNext,
+            /^Review lock-page-spec again before correcting it: /,
+          );
+
+          // That review names the locked manuscript and has its exact words beside the plan.
+          const second = await send("lock-review-2");
+          assert.deepEqual(second.request.constraints.lockedText, {
+            artifactId: cited.artifactId,
+            revisionId: cited.revisionId,
+          });
+          assert.deepEqual(
+            second.request.sources.filter((s: any) => s.artifactId === "story"),
+            [{ ...cited, content: manuscript.content }],
+          );
+          assert.equal(
+            second.request.items[0].input.targetHash,
+            spec.contentHash,
+          );
+          // Offered once: not while that review runs, nor after it.
+          assert.equal((await context()).reviewNext, undefined);
+          const passed = await finish(
+            "lock-review-2",
+            second.sent,
+            "pass",
+            "advisory",
+          );
+          assert.equal(passed.reviewNext, undefined);
+          assert.equal(passed.acceptanceReview?.revisionId, specId);
+
+          // The advisory wording finding does not hold the page back.
+          const accepted = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Accept the page plan.",
+              actions: [
+                {
+                  action: "record_acceptance",
+                  revisionId: specId,
+                  targetIds: ["lock-page-spec"],
+                  assetIds: [],
+                },
+              ],
+            },
+          });
+          assert.equal(accepted.refusal, null, brief(accepted));
+          assert.notEqual(accepted.next, "pause", brief(accepted));
+          assert.equal((await specArtifact()).acceptedRevisionId, specId);
+          assert.equal((await context()).reviewNext, undefined);
+
+          // Were the second review a repair too, it knew of the lock: no third is offered.
+          await set({
+            subjects: (await production()).subjects.map((subject: any) => ({
+              ...subject,
+              artifacts: subject.artifacts.map((artifact: any) =>
+                artifact.id === "lock-page-spec"
+                  ? { ...artifact, acceptedRevisionId: null }
+                  : artifact,
+              ),
+            })),
+          });
+          await assessments.updateOne(
+            { productionId: "production", callId: "lock-review-2" },
+            {
+              $set: {
+                "assessment.disposition": "repair",
+                "assessment.findings.0.classification": "confirmed",
+              },
+            },
+          );
+          assert.equal((await context()).reviewNext, undefined);
+        } finally {
+          await works.deleteMany({
+            productionId: "production",
+            _id: { $nin: worksKnown },
+          });
+          await assessments.deleteMany({
+            productionId: "production",
+            _id: { $nin: assessmentsKnown },
+          });
+          await revisions.deleteOne({ _id: specId as never });
+          await set({
+            subjects: before.subjects,
+            stageLocks: before.stageLocks,
+            creativeConfigSnapshot: before.creativeConfigSnapshot,
+            "checkpoint.pending": null,
+          });
+          await productions.updateOne(
+            { _id: "production" as never },
+            { $unset: { usage: "" } },
           );
         }
       },

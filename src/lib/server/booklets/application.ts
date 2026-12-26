@@ -38,6 +38,7 @@ import {
   bookletHistoryKinds,
   bookletBusyMessage,
   libraryStatus,
+  bookStartLanguage,
 } from "../../../project/booklets/application-contract";
 import {
   checkReply,
@@ -1898,8 +1899,7 @@ export function bookletApplication(
           ? published.languages
           : null;
       if (!languages) throw unavailable();
-      const language =
-        languages.find((l) => l.tag === input.language) ?? languages[0];
+      const language = bookStartLanguage(languages, input.language);
       const first = input.idea.split(/\r?\n/)[0].trim();
       return this.start({
         action: "start",
@@ -2195,6 +2195,8 @@ export function bookletApplication(
       const command = bookletProductionCommandSchema.parse(raw);
       // Fresh ownership and v2 shape before any Run, order or quote lookup.
       await repo.getProduction(productionId);
+      // Return with `await` in every case: a bare `return promise` runs `finally`, which
+      // wakes the page, before the write settles, and leaves a refusal unhandled.
       try {
         switch (command.action) {
           case "quote-revision": {
@@ -2243,7 +2245,8 @@ export function bookletApplication(
               if (lock) throw bookletConflict(lockMessage(lock));
             }
             // The step is saved (and paid) with the price quoted then: only its Run starts.
-            if (saved && command.question) return resumeFlow(productionId);
+            if (saved && command.question)
+              return await resumeFlow(productionId);
             let request = revisionRequest(command);
             let quoteHash = command.quoteHash;
             if (command.question && !saved) {
@@ -2287,7 +2290,7 @@ export function bookletApplication(
                 await clearChangeStop(productionId);
               throw error;
             }
-            return enqueue(productionId, runKey, workflowId, null);
+            return await enqueue(productionId, runKey, workflowId, null);
           }
           case "start-version": {
             // R06: locked story/style/references change only in a new paid
@@ -2376,14 +2379,14 @@ export function bookletApplication(
             };
           }
           case "continue":
-            return continueBooklet(productionId, command.key, {
+            return await continueBooklet(productionId, command.key, {
               lateReply: command.lateReply,
               grantRetry: true,
             });
           case "resume":
-            return resumeFlow(productionId);
+            return await resumeFlow(productionId);
           case "reply":
-            return reply(productionId, command);
+            return await reply(productionId, command);
           case "finish": {
             const p = await repo.getProduction(productionId);
             // On a finished book only a repeat of the same key succeeds (its receipt
