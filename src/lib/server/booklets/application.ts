@@ -1081,7 +1081,20 @@ export function bookletApplication(
               .map((s) => ({ id: s.id, label: s.label }))
           : found.map((f) => ({ id: f.id, label: f.label }));
     if (category !== "story" && !subjects.length) return null;
-    return { category, subjects };
+    // A change nobody can make or buy is said at once, not offered and then refused (#251).
+    // One left-out character or place still leaves the others; the rest go together.
+    const out = new Set(gate.soldOut);
+    const named = subjects.map((s) => ({ ...s, soldOut: out.has(s.id) }));
+    return {
+      category,
+      subjects: named,
+      soldOut:
+        out.has(null) ||
+        (named.length > 0 &&
+          (category === "reference"
+            ? named.every((s) => s.soldOut)
+            : named.some((s) => s.soldOut))),
+    };
   }
 
   /** R06 gates for Book details: open/locked per category and what the
@@ -1089,7 +1102,9 @@ export function bookletApplication(
    * start rechecks the same locks and allowances. */
   async function revisionGates(
     p: Awaited<ReturnType<typeof repo.getProduction>>,
-  ): Promise<BookletView["gates"]> {
+  ): Promise<
+    (BookletView["gates"][number] & { soldOut: (string | null)[] })[]
+  > {
     const order = await db
       .collection<{
         _id: string;
@@ -1119,7 +1134,7 @@ export function bookletApplication(
     const closed =
       p.lifecycleState === "closed" ||
       (p.expiresAt !== null && p.expiresAt <= new Date());
-    const gates: BookletView["gates"] = [];
+    const gates: Awaited<ReturnType<typeof revisionGates>> = [];
     for (const allowance of order.value.terms.allowances) {
       const category = allowance.category;
       if (!["story", "style", "reference", "page"].includes(category)) continue;
@@ -1139,6 +1154,21 @@ export function bookletApplication(
         return sum + Math.max(0, allowance.included - count);
       }, 0);
       gates.push({
+        // Subjects with no included change left, when none can be bought (#251).
+        soldOut:
+          allowance.extraCredits === null
+            ? subjects
+                .filter(
+                  (subject) =>
+                    used.filter(
+                      (u) =>
+                        u.category === category &&
+                        (allowance.unit === "request" ||
+                          u.subjectId === subject?.id),
+                    ).length >= allowance.included,
+                )
+                .map((subject) => subject?.id ?? null)
+            : [],
         category: category as BookletView["gates"][number]["category"],
         locked:
           closed ||
@@ -2000,7 +2030,14 @@ export function bookletApplication(
           ).length,
           total: config.storyPages + Number(config.includeCover),
         },
-        gates: await revisionGates(p),
+        gates: (await revisionGates(p)).map(
+          ({ category, locked, included, extraCredits }) => ({
+            category,
+            locked,
+            included,
+            extraCredits,
+          }),
+        ),
         newVersion: p.lifecycleState === "completed" && locks.version === null,
         locks,
         actions,

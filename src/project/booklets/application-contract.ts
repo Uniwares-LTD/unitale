@@ -474,7 +474,17 @@ export const bookletConversationSchema = z.object({
   change: z
     .object({
       category,
-      subjects: z.array(z.object({ id, label: z.string() })).max(100),
+      // soldOut: no included change is left for it and none can be bought.
+      subjects: z
+        .array(
+          z.object({
+            id,
+            label: z.string(),
+            soldOut: z.boolean().default(false),
+          }),
+        )
+        .max(100),
+      soldOut: z.boolean().default(false),
     })
     .nullable()
     .default(null),

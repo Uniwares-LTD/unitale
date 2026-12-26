@@ -1623,7 +1623,7 @@ function ReplyDock({
           {t("mb3f9b4ef46c3")}
         </Button>
       )}
-      <QuestionChangeQuote state={changing} />
+      <QuestionChangeQuote state={changing} onDrop={() => updateDraft("")} />
       {problem && (
         <div className="flex flex-wrap items-center gap-2" role="alert">
           <p className="text-supporting text-destructive">
@@ -1656,9 +1656,11 @@ function ReplyDock({
           value={draftText}
           onChange={updateDraft}
           onSend={sendTyped}
-          canSend={canSend && !changing.quote && !changing.quoting}
+          canSend={
+            canSend && !changing.quote && !changing.soldOut && !changing.quoting
+          }
           pending={sending || changing.quoting}
-          readOnly={unconfirmed || !!changing.quote}
+          readOnly={unconfirmed || !!changing.quote || changing.soldOut}
           // Typing a change is its own mode: the field takes the emphasis.
           className={editing ? "border-2 border-primary" : undefined}
           disabled={!typingAllowed}
