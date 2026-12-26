@@ -1,0 +1,567 @@
+{
+  "description": "Which core module sets need the private asset store. Read by tests/asset-config.test.ts and tests/deploy/test_config.py.",
+  "cases": [
+    {
+      "modules": [],
+      "assets": false
+    },
+    {
+      "modules": ["credits"],
+      "assets": false
+    },
+    {
+      "modules": ["payments"],
+      "assets": false
+    },
+    {
+      "modules": ["runs"],
+      "assets": false
+    },
+    {
+      "modules": ["mcp"],
+      "assets": false
+    },
+    {
+      "modules": ["files"],
+      "assets": true
+    },
+    {
+      "modules": ["notifications"],
+      "assets": false
+    },
+    {
+      "modules": ["artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "payments"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "runs"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "mcp"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "notifications"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "runs"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "mcp"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "notifications"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["runs", "mcp"],
+      "assets": false
+    },
+    {
+      "modules": ["runs", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["runs", "notifications"],
+      "assets": false
+    },
+    {
+      "modules": ["runs", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["mcp", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["mcp", "notifications"],
+      "assets": false
+    },
+    {
+      "modules": ["mcp", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["notifications", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "payments", "runs"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "mcp"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "payments", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "notifications"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "payments", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "runs", "mcp"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "runs", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "runs", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "runs", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "mcp", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "mcp", "notifications"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "mcp", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "notifications", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "runs", "mcp"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "runs", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "runs", "notifications"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "runs", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "mcp", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "mcp", "notifications"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "mcp", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "notifications", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["runs", "mcp", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["runs", "mcp", "notifications"],
+      "assets": false
+    },
+    {
+      "modules": ["runs", "mcp", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["runs", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["runs", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["runs", "notifications", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["mcp", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["mcp", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["mcp", "notifications", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["files", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "runs", "mcp"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "runs", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "runs", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "runs", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "mcp", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "mcp", "notifications"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "payments", "mcp", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "payments", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "notifications", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "runs", "mcp", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "runs", "mcp", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "runs", "mcp", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "runs", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "runs", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "runs", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "mcp", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "mcp", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "mcp", "notifications", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "files", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "runs", "mcp", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "runs", "mcp", "notifications"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "runs", "mcp", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "runs", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "runs", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "runs", "notifications", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "mcp", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "mcp", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "mcp", "notifications", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "files", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["runs", "mcp", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["runs", "mcp", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["runs", "mcp", "notifications", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["runs", "files", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["mcp", "files", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "runs", "mcp", "files"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "runs", "mcp", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "runs", "mcp", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "runs", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "runs", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "runs", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "mcp", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "mcp", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "mcp", "notifications", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["credits", "payments", "files", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "runs", "mcp", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "runs", "mcp", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "runs", "mcp", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "runs", "files", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "mcp", "files", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "runs", "mcp", "files", "notifications"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "runs", "mcp", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "runs", "mcp", "notifications", "artifacts"],
+      "assets": false
+    },
+    {
+      "modules": ["payments", "runs", "files", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["payments", "mcp", "files", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": ["runs", "mcp", "files", "notifications", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": [
+        "credits",
+        "payments",
+        "runs",
+        "mcp",
+        "files",
+        "notifications"
+      ],
+      "assets": true
+    },
+    {
+      "modules": ["credits", "payments", "runs", "mcp", "files", "artifacts"],
+      "assets": true
+    },
+    {
+      "modules": [
+        "credits",
+        "payments",
+        "runs",
+        "mcp",
+        "notifications",
+        "artifacts"
+      ],
+      "assets": true
+    },
+    {
+      "modules": [
+        "credits",
+        "payments",
+        "runs",
+        "files",
+        "notifications",
+        "artifacts"
+      ],
+      "assets": true
+    },
+    {
+      "modules": [
+        "credits",
+        "payments",
+        "mcp",
+        "files",
+        "notifications",
+        "artifacts"
+      ],
+      "assets": true
+    },
+    {
+      "modules": [
+        "credits",
+        "runs",
+        "mcp",
+        "files",
+        "notifications",
+        "artifacts"
+      ],
+      "assets": true
+    },
+    {
+      "modules": [
+        "payments",
+        "runs",
+        "mcp",
+        "files",
+        "notifications",
+        "artifacts"
+      ],
+      "assets": true
+    },
+    {
+      "modules": [
+        "credits",
+        "payments",
+        "runs",
+        "mcp",
+        "files",
+        "notifications",
+        "artifacts"
+      ],
+      "assets": true
+    }
+  ]
+}

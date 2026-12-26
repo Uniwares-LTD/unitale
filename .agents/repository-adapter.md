@@ -126,6 +126,20 @@ For booklet code, run the nearest suite while you work, for example
 `npm run test:booklet-mcp` or `npm run test:booklet-application`. Before the PR, run
 `npm run validate:changed`; add `-- --dry-run` to see its checks first. Passing suites do not prove
 staging behavior: list the staging check under "Not run" until it is done.
+Read the `report.md` of `validate:changed`, not only its exit code. The command also
+exits 0 when a check was skipped or still needs manual review.
+On a small computer, start with `npm run validate:changed -- --dry-run`. If it selects
+`test`, `test:accounts` or several files of either, do not start the full command: it runs
+those files in parallel and has no limit setting. Run each selected check alone, and the
+test files with `--test-concurrency=2`. A name that ends in `:files` is not an npm script:
+run Prettier, ESLint or the Node test runner on the listed paths. Report these as separate
+checks, not as a `validate:changed` run.
+Remove `MCP_*` variables from the shell before the account tests. Each parallel account
+test file can start its own MongoDB. On a small computer run them with
+`node --conditions=react-server --require ./scripts/mongo-guard.mjs --import tsx --test --test-concurrency=2 tests/accounts/*.test.ts`;
+Node ignores the limit after the file names. The `case-preparation`,
+`saved-artifact-template` and `story-panel` tests start `python`. Where only `python3`
+exists they fail with `ENOENT`: report missing setup, not a regression.
 Preserve proportional checks, no arbitrary retry limit and advisory quality policy
 when applying imported workflows.
 Handbook's [session and token economy](https://github.com/Uniwares-LTD/handbook/blob/main/docs/guidance/communication.md#session-and-token-economy)
@@ -135,6 +149,21 @@ four-minute limit and run in the background are `build`, `validate`,
 `validate:changed`, `test`, `test:accounts`, `test:booklet-compat`, `test:integration`,
 `test:ai`, `test:payments`, `test:deployment`, `test:initialized-projects` and a first
 local `mongod` start.
+
+### Prove a change to the template
+
+Every project receives a template change through `npm run template:update`, so a check of
+this app alone is not enough. In the template:
+
+- Test shared behavior without product names or product data. Keep it working when the
+  samples are removed.
+- `npm run test:initialized-projects` creates, installs and builds two projects. No other
+  check starts it, and it needs several GB of free disk. Run it when you change project
+  creation, dependencies or the build, or list it under "Not run". It does not test the
+  upgrade of an existing project.
+- Before you change an exported function, registry, script name or setting, search the
+  derived projects that you can access for its callers. Put any action they must take in
+  the upgrade notes.
 
 ## Reusable runtime contracts
 
@@ -159,6 +188,8 @@ Use the current JSON [template catalog](../src/lib/server/runs/templates/README.
 distinguishing it from historical YAML. MCP handlers remain server-only,
 permission-checked, bounded and independent of transport; service credentials
 never confer end-user ownership. Read [MCP guidance](../docs/mcp.md) for affected work.
+Code that lists records reads every page, or shows that the list is cut off. Test it
+with one record more than the limit.
 
 ## UI and browser verification
 
@@ -171,6 +202,8 @@ Reuse shadcn primitives through the CLI and semantic CSS theme variables.
 Build UI with the local `build-ui` skill. The design system owns interaction
 rules and type roles. Derived projects start from the
 [design extension guide](../docs/design-system-extension.md).
+When you redesign a screen, compare it with the old one: warnings, caveats, help text
+and unsaved input must still be there.
 
 Verify desktop and 390px public English/Arabic layouts, English/LTR admin with
 an Arabic public preference, and preference restoration when leaving admin.
