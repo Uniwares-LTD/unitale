@@ -3882,6 +3882,12 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
     assert.ok(prompt.includes(rule), rule);
   // The checkpoints keep their order: story, then style, then characters.
   assert.match(prompt, /\(1\) story:[^]*\(2\) style:[^]*\(3\) characters:/);
+  // The app refuses a whole-book review before the manifest is saved. The journey named the
+  // review first, so all five new books read on staging (19 to 25 December) lost a turn (#271).
+  assert.match(
+    prompt,
+    /Create journey: [^\n]*pages and cover, manifest, whole-book review\./,
+  );
   // The story checkpoint shows the concept, whose title and premise the app fills.
   assert.match(prompt, /\(1\) story:[^]*synopsis part targeting the concept/);
   // Every context field a rule uses is named in the reading list, which comes first, and
