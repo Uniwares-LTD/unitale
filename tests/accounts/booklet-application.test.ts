@@ -2434,7 +2434,7 @@ test("booklet application facade", async (t) => {
                   version: 1,
                   kind: "answer",
                   choices: ["two"],
-                  text: "Mira, a bearer of gifts, and Tom. Keep it basic.\nBasic black-and-white words only. Bearer abcdefghijklmnopqrst\nBasic dXNlcjpwYXNz",
+                  text: "Mira, a bearer of gifts, and Tom, cupbearer of the king. Keep it basic.\nBasic black-and-white words only. Bearer abcdefghijklmnopqrst\nBasic dXNlcjpwYXNz\nBearer correct-horse-battery-staple",
                 },
                 authTime: 1,
                 at: at(2),
@@ -2559,7 +2559,7 @@ test("booklet application facade", async (t) => {
         // The owner's ordinary words stay; a credential typed by mistake does not.
         assert.equal(
           of("Answer").detail,
-          "Keep two friends\nMira, a bearer of gifts, and Tom. Keep it basic.\nBasic black-and-white words only. [REDACTED]\n[REDACTED]",
+          "Keep two friends\nMira, a bearer of gifts, and Tom, cupbearer of the king. Keep it basic.\nBasic black-and-white words only. [REDACTED]\n[REDACTED]\n[REDACTED]",
         );
         assert.match(of("App refused: service").detail!, /cast-1 already ran/);
         assert.match(

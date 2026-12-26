@@ -65,13 +65,12 @@ const text = (value: unknown) =>
     ? bounded(String(redactEvidence(value.trim())))
     : null;
 // What the owner typed or read may say "basic" or "bearer" before an ordinary word ("a
-// bearer of gifts"): only what follows such a pair is checked for a credential. An
-// ordinary word is lower case after its first letter and not long, so a mixed-case, long
-// or numbered token stays hidden. App and provider text never gets this exception.
-const plainWord = "[A-Z]?[a-z]{1,15}";
-const plainWords = new RegExp(
-  `(\\b(?:[Bb]asic|[Bb]earer)\\s+(?=${plainWord}(?:-${plainWord})*[.,;:!?]*(?:[\\s)"'’”]|$)))`,
-);
+// bearer of gifts", "the cupbearer of the king"): only what follows such a pair is checked
+// for a credential. An ordinary word has at most 15 letters and hyphens, lower case after
+// the first, so a mixed-case, long or numbered token stays hidden. App and provider text
+// never gets this exception.
+const plainWords =
+  /((?:[Bb]asic|[Bb]earer)\s+(?=[A-Za-z][a-z-]{0,14}[.,;:!?]*(?:[\s)"'’”]|$)))/;
 const ownerText = (value: unknown) =>
   typeof value === "string" && value.trim()
     ? bounded(
