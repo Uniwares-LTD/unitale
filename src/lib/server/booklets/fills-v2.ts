@@ -640,6 +640,9 @@ class Filler {
 
   /** Creative work: targets, sources and inputs from the subjects the items name. */
   private async creative(args: Obj, registration: Obj) {
+    // Only the app says what the creator answered: a changed answer lets failed work be
+    // tried again (failedBeforeAnswers), so the Manager's own version is dropped.
+    delete args.constraints.creatorAnswers;
     const service = String(args.service);
     const operation = String(args.operation ?? "");
     const table = (bookletOperationsV2 as Obj)[service] as Obj | undefined;
@@ -817,9 +820,6 @@ class Filler {
     // the model never copies it (#64, P7 real journey 1: a concept with no brief came
     // back needs_input). The creator's answers to the latest questions travel with it, so
     // an answer, delegation included, reaches the work that follows.
-    // Only the app says what the creator answered: a changed answer lets failed work be
-    // tried again (failedBeforeAnswers), so the Manager's own version is dropped.
-    delete args.constraints.creatorAnswers;
     if (["story-planner", "manuscript", "art-director"].includes(service))
       this.creatorFacts(args);
     // A page is composed from descriptions an answer may have overtaken, and its reviewer is

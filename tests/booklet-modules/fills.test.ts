@@ -518,6 +518,7 @@ test("Generate draws its preparation, named by callId", async () => {
       items: [
         { targetId: "style-sample-1", input: { prepared: { callId: "prep" } } },
       ],
+      constraints: { creatorAnswers: [{ question: "Old", answer: "Old" }] },
     },
     generating,
   );
@@ -529,6 +530,8 @@ test("Generate draws its preparation, named by callId", async () => {
   assert.deepEqual(filled.items[0].input.prepared, prepared);
   assert.deepEqual(filled.sources, prepared.sources);
   assert.deepEqual(filled.registration.targets, ["style-sample-1-reference"]);
+  // An invented answer would let a lost picture be drawn, and paid for, again.
+  assert.equal(filled.constraints.creatorAnswers, undefined);
   await refused(
     fillAction(
       "service",
