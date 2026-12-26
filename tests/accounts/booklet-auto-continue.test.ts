@@ -655,6 +655,59 @@ test("booklet auto continue", async (t) => {
       },
     );
 
+    await t.test(
+      "a crash right after a story change keeps the change, starts one Run and charges nothing more (#251, review of #375)",
+      async () => {
+        const { db, catalog, app } = await fixture();
+        const started = await app.start(start(catalog));
+        const id = started.productionId;
+        await endRun(db, started.runId, "paused");
+        const wallets = () =>
+          db
+            .collection("creditWallets")
+            .find()
+            .project({ balance: 1, reserved: 1, debt: 1 })
+            .toArray();
+        // The first story change is included in the package; the second one is paid.
+        for (const credits of [0, 5]) {
+          const scope = {
+            requestId: randomUUID(),
+            expectedVersion: (await app.view(id)).version,
+            category: "story" as const,
+            subjects: [],
+          };
+          const quote = (await app.command(id, {
+            action: "quote-revision",
+            ...scope,
+          })) as { quoteHash: string; credits: number };
+          assert.equal(quote.credits, credits);
+          const revision = (await app.command(id, {
+            action: "start-revision",
+            ...scope,
+            quoteHash: quote.quoteHash,
+            acceptedCredits: quote.credits,
+          })) as { runId: string };
+          const changed = (await production(db, id))!;
+          assert.ok(changed.revisionChargeId);
+          const paid = await charges(db);
+          const ran = await jobs(db);
+          const crashed = await endRun(db, revision.runId, "crash", false);
+          // After the crash settled, before the server carries the book on.
+          const held = await wallets();
+          await continueSettled(db, crashed);
+          await continueSettled(db, crashed);
+          assert.equal(await jobs(db), ran + 1);
+          assert.equal(await charges(db), paid);
+          assert.deepEqual(await wallets(), held);
+          const kept = (await production(db, id))!;
+          assert.equal(kept.revisionChargeId, changed.revisionChargeId);
+          assert.deepEqual(kept.brief, changed.brief);
+          assert.equal((await app.conversation(id)).working, true);
+          await endRun(db, revision.runId, "paused");
+        }
+      },
+    );
+
     for (const how of ["paused", "crash"])
       await t.test(
         `a checkpoint call of the Run that ended never overwrites what Continue wrote (${how}, #258, #251)`,

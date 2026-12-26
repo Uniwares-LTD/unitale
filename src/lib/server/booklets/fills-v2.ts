@@ -640,6 +640,9 @@ class Filler {
 
   /** Creative work: targets, sources and inputs from the subjects the items name. */
   private async creative(args: Obj, registration: Obj) {
+    // Only the app says what the creator answered: a changed answer lets failed work be
+    // tried again (failedBeforeAnswers), so the Manager's own version is dropped.
+    delete args.constraints.creatorAnswers;
     const service = String(args.service);
     const operation = String(args.operation ?? "");
     const table = (bookletOperationsV2 as Obj)[service] as Obj | undefined;
@@ -822,7 +825,6 @@ class Filler {
     // A page is composed from descriptions an answer may have overtaken, and its reviewer is
     // given the answers: the composer is given them too (#251 audit item 5).
     if (service === "page-composer" && operation === "compose") {
-      delete args.constraints.creatorAnswers;
       const { creatorAnswers } = creatorFacts(this.store.production);
       if (creatorAnswers) args.constraints.creatorAnswers = creatorAnswers;
     }

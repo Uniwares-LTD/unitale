@@ -2349,6 +2349,120 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
+      "failed work is sent again after the creator answers something else",
+      async () => {
+        // Review of #369: the answers travel in the request, so the retry was a changed
+        // request, and it was refused for a finding that a failed result never has.
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", service: "manuscript" });
+        const fail = async (callId: string, execution: string, fence: any) => {
+          const sent = await exchange({
+            fence,
+            decision: { reason: "Write.", actions: [write(callId, true)] },
+          });
+          assert.equal(sent.next, "child:manuscript", brief(sent));
+          await observe(
+            "child-manuscript",
+            execution,
+            pack("manuscript", sent.request, {
+              status: "failed",
+              items: [
+                {
+                  itemId: "item-1",
+                  status: "failed",
+                  proposals: [],
+                  limitations: ["The text could not be written."],
+                },
+              ],
+            }),
+          );
+          return exchange({ fence: sent.fence, childResult: { callId } });
+        };
+        const failed = await fail(
+          "call-unwritten",
+          "unwritten-execution",
+          await fenceNow(),
+        );
+        assert.equal(
+          (await db
+            .collection("bookletWork")
+            .findOne({ productionId: "production", callId: "call-unwritten" }))!
+            .status,
+          "failed",
+        );
+        // With the same answers, a changed request is still refused.
+        const changed: any = write("call-unwritten-changed", true);
+        changed.items[0].input.instruction = "Write it another way.";
+        const refused = await exchange({
+          fence: failed.fence,
+          decision: { reason: "Write.", actions: [changed] },
+        });
+        assert.match(brief(refused), /Add correction metadata/);
+        const question = await exchange({
+          fence: refused.fence,
+          decision: {
+            reason: "Ask.",
+            actions: [
+              {
+                action: "request_human",
+                question: "Where does the story end?",
+                targets: [],
+                responseContract: { mode: "raw-v1" },
+                presentation: { version: 1, cards: [] },
+                turn: {
+                  version: 1,
+                  parts: [
+                    {
+                      type: "question",
+                      kind: "text",
+                      prompt: "Where does the story end?",
+                      options: [],
+                      freeText: true,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        });
+        assert.equal(question.next, "ask", brief(question));
+        await db.collection("runDecisions").insertOne({
+          _id: randomUUID() as never,
+          uid: "owner",
+          jobId: "run",
+          nodeId: "human",
+          status: "submitted",
+          answerSource: { type: "user" },
+          intent: {
+            action: "continue",
+            inputs: {
+              response: JSON.stringify({
+                version: 1,
+                kind: "answer",
+                choices: [],
+                text: "In the forest.",
+              }),
+            },
+          },
+          form: { form_content: question.form + "\n{{#$output.response#}}" },
+          createdAt: new Date(),
+        } as never);
+        const again = await exchange({
+          fence: question.fence,
+          humanResponse: {
+            requestId: question.outcomes[0].result.document.id,
+          },
+          decision: {
+            reason: "Write.",
+            actions: [write("call-unwritten-2", true)],
+          },
+        });
+        assert.equal(again.next, "child:manuscript", brief(again));
+        assert.match(again.request, /In the forest\./);
+      },
+    );
+    await t.test(
       "a result still missing is read back from the provider, then the Manager decides",
       async () => {
         const saved = { ...exchangeResultWait };
