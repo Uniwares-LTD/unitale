@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   autoContinuing,
   conversationPaused,
+  shownPause,
   replyBoxShown,
   type BookletConversation,
 } from "../src/project/booklets/application-contract";
@@ -26,6 +27,91 @@ test("library and page agree on when a book is paused", () => {
     conversationPaused({ ...base, working: true, turns: [turn("expired")] }),
     true,
     "an expired question pauses even while the job still runs",
+  );
+});
+
+test("the administrator's pause notice follows the owner's page", () => {
+  const book = {
+    ...base,
+    state: "in-progress",
+    charge: null,
+    autoContinue: false,
+    // The server also fills the message in for a Run that simply ended well.
+    pause: "general",
+    pauseReason: null,
+  } as BookletConversation;
+  assert.equal(
+    shownPause({ ...book, state: "completed", completed: true }),
+    null,
+    "a finished book",
+  );
+  assert.equal(
+    shownPause({ ...book, working: true, pause: null }),
+    null,
+    "a working book",
+  );
+  assert.equal(
+    shownPause({ ...book, turns: [turn("open")] }),
+    null,
+    "a book waiting for an answer",
+  );
+  assert.equal(
+    shownPause({ ...book, autoContinue: true }),
+    null,
+    "a book the server carries on by itself",
+  );
+  assert.deepEqual(
+    shownPause({
+      ...book,
+      pause: "step-refused",
+      pauseReason: "The cast result is not shown here.",
+    }),
+    { message: "step-refused", reason: "The cast result is not shown here." },
+    "a paused book keeps its message and reason",
+  );
+  // An expired question pauses the book whatever its Run does, without a Run message.
+  assert.deepEqual(
+    shownPause({
+      ...book,
+      working: true,
+      autoContinue: true,
+      pause: null,
+      pauseReason: "Not shown by the owner's page either.",
+      turns: [turn("expired")],
+    }),
+    { message: "expired", reason: null },
+  );
+  assert.deepEqual(shownPause({ ...book, state: "closed" }), {
+    message: "stopped",
+    reason: null,
+  });
+  // The owner's page puts a charge problem before everything else, also on a finished book.
+  const chargeFailed = { message: "charge-failed", reason: null };
+  assert.deepEqual(
+    shownPause({
+      ...book,
+      state: "completed",
+      completed: true,
+      charge: "failed",
+    }),
+    chargeFailed,
+  );
+  assert.deepEqual(
+    shownPause({
+      ...book,
+      charge: "failed",
+      pause: "step-too-long",
+      turns: [turn("expired")],
+    }),
+    chargeFailed,
+  );
+  assert.equal(
+    shownPause({ ...book, charge: "confirming", turns: [turn("expired")] }),
+    null,
+  );
+  assert.equal(
+    shownPause({ ...book, activity: "confirming", turns: [turn("expired")] }),
+    null,
   );
 });
 

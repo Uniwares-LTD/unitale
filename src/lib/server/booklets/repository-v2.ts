@@ -46,6 +46,7 @@ import {
   humanRequestInputV2Schema,
   humanRequestV2Schema,
   askedForInputAbout,
+  failedBeforeAnswers,
   onlyAskedForInput,
 } from "./documents-v2";
 import { bookletMedia, type BookletAsset } from "./media";
@@ -2070,7 +2071,8 @@ export function bookletRepositoryV2(
             // A step that failed without any result left nothing to correct: a changed
             // request for the same target is a first attempt, not a correction. A
             // returned failed result was produced and paid for, so it still needs
-            // correction metadata. Correction counters count only rows that carry
+            // correction metadata, unless the creator has answered something else since
+            // (`failedBeforeAnswers`). Correction counters count only rows that carry
             // correction metadata, so they are unaffected.
             const subjectIds = p.subjects
               .filter((s) =>
@@ -2086,6 +2088,7 @@ export function bookletRepositoryV2(
                       previous.status === "failed" &&
                       previous.resultPayload === undefined
                     ) &&
+                    !failedBeforeAnswers(previous, row, subjectIds) &&
                     !onlyAskedForInput(previous.resultPayload) &&
                     !askedForInputAbout(previous, subjectIds) &&
                     !discarded.has(previous.callId),

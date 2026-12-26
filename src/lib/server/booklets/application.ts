@@ -34,6 +34,7 @@ import {
   type BookletEntry,
   type BookletReplyResult,
   type BookletFinishResult,
+  type BookletDeletionResult,
   type BookletLibraryStatus,
   bookletHistoryKinds,
   bookletBusyMessage,
@@ -52,6 +53,7 @@ import {
 } from "../runs/service";
 import { AppError } from "../../auth-policy";
 import { bookletConflict, bookletMissing } from "./context";
+import { bookletDeletion } from "./deletion";
 import { creativeFieldsSchema, id } from "./documents";
 import { bookletRepository } from "./repository";
 import { bookletRepositoryV2, retryGrantable } from "./repository-v2";
@@ -344,6 +346,7 @@ export function bookletApplication(
   const base = bookletRepository(db, actor);
   const repo = bookletRepositoryV2(db, actor);
   const lifecycle = bookletLifecycleV2(db, actor);
+  const deletion = bookletDeletion(db, actor);
   const types = options.types;
   const loadDecisionForm =
     options.loadDecisionForm ??
@@ -2190,10 +2193,20 @@ export function bookletApplication(
       | BookletRetryResult
       | BookletReplyResult
       | BookletFinishResult
+      | BookletDeletionResult
     > {
       requireModule("booklets");
       pathId(productionId);
       const command = bookletProductionCommandSchema.parse(raw);
+      // #325: these two also answer for a book that is already deleted.
+      if (command.action === "delete" || command.action === "restore") {
+        const result = await (command.action === "delete"
+          ? deletion.remove(productionId)
+          : deletion.restore(productionId));
+        // Another open page of this book learns of it from its long poll.
+        await signalBooklet(db, productionId);
+        return result;
+      }
       // Fresh ownership and v2 shape before any Run, order or quote lookup.
       await repo.getProduction(productionId);
       // Return with `await` in every case: a bare `return promise` runs `finally`, which
@@ -2693,6 +2706,40 @@ export function bookletApplication(
         });
       });
       return result;
+    },
+
+    /** #325: the deleted books the owner can still bring back, by their shown titles. */
+    async deletedBooks() {
+      requireModule("booklets");
+      const books = await deletion.list();
+      const read = async (ids: (string | null)[]) =>
+        (
+          await db
+            .collection("bookletProductions")
+            .find({ _id: { $in: ids as never[] }, ownerId: actor.uid })
+            .toArray()
+        ).map((row) => productionV2Schema.parse(row));
+      const current = await read(books.map((b) => b.currentProductionId));
+      // As in `picker`: an unpaid new version stands for the version it came from, which
+      // has the story's title; a draft without one was never in the library.
+      const sourceIds = current.flatMap((p) =>
+        p.lifecycleState === "draft" ? (p.sourceProductionId ?? []) : [],
+      );
+      const sources = sourceIds.length ? await read(sourceIds) : [];
+      const rows = books.flatMap((book) => {
+        const latest = current.find((p) => p._id === book.currentProductionId);
+        const p =
+          latest?.lifecycleState === "draft"
+            ? sources.find((row) => row._id === latest.sourceProductionId)
+            : latest;
+        return p ? [{ p, stored: book.title, book }] : [];
+      });
+      const titles = await displayTitles(rows);
+      return rows.map(({ p, book }, index) => ({
+        id: p._id,
+        title: titles[index],
+        recoverUntil: book.deletion.recoverUntil!,
+      }));
     },
 
     /** The owned conversation: Manager turns with their authentic replies. */

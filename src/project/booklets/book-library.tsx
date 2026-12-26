@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getTranslations } from "next-intl/server";
+import { getFormatter, getTranslations } from "next-intl/server";
 import {
   BookOpen,
   CopyPlus,
@@ -12,16 +12,19 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DeleteBook, RestoreBook } from "./delete-book";
 import { TestBadge } from "./test-badge";
 import { ResultImage } from "@/components/media-fallback";
 import { StatusBadge } from "@/components/status-badge";
-import type {
-  BookletChangeLocks,
-  BookletLibraryStatus,
+import {
+  deleteBlock,
+  type BookletChangeLocks,
+  type BookletLibraryStatus,
 } from "./application-contract";
 
 export async function BookLibrary({
   books,
+  deleted,
   search,
   nextPages,
 }: {
@@ -37,11 +40,14 @@ export async function BookLibrary({
     /** Any part of the book was made without real AI. */
     simulated: boolean;
   }[];
+  /** Deleted books that can still be brought back (#325). */
+  deleted: { id: string; title: string; recoverUntil: Date }[];
   search: string;
   /** Page count for "More books"; null when everything is shown. */
   nextPages: number | null;
 }) {
   const t = await getTranslations("ui");
+  const format = await getFormatter();
   const more = new URLSearchParams({
     ...(search ? { search } : {}),
     ...(nextPages ? { pages: String(nextPages) } : {}),
@@ -51,7 +57,13 @@ export async function BookLibrary({
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="max-w-lg space-y-3">
           <p className="text-label text-muted-foreground">Unitale</p>
-          <h1 className="font-heading text-page-title">{t("m1ad84286274b")}</h1>
+          <h1
+            id="library-title"
+            tabIndex={-1}
+            className="font-heading text-page-title outline-none"
+          >
+            {t("m1ad84286274b")}
+          </h1>
           <p className="text-body text-muted-foreground">
             {t("m93d6c7a1115c")}
           </p>
@@ -158,12 +170,12 @@ export async function BookLibrary({
                   </p>
                 </div>
               </Link>
-              {book.completed && (
-                // R06: two distinct paths into Book details. Page edits keep
-                // the locked story; a new version is paid and keeps this book.
-                <div className="border-t border-border/60">
-                  <div className="flex flex-wrap">
-                    {(
+              <div className="border-t border-border/60">
+                <div className="flex flex-wrap">
+                  {/* R06: two distinct paths into Book details. Page edits keep
+                      the locked story; a new version is paid and keeps this book. */}
+                  {book.completed &&
+                    (
                       [
                         ["pages", Pencil, t("md5c7795879e8")],
                         ["version", CopyPlus, t("ma83d593f65b9")],
@@ -201,23 +213,27 @@ export async function BookLibrary({
                         </Link>
                       );
                     })}
-                  </div>
-                  {(book.locks.pages || book.locks.version) && (
-                    <p
-                      id={`book-lock-${book.id}`}
-                      className="px-4 pb-3 text-caption text-muted-foreground min-[600px]:px-5"
-                    >
-                      {book.locks.pages === "newer-version" ||
-                      book.locks.version === "newer-version"
-                        ? t("m4023863988ff")
-                        : book.status === "paused"
-                          ? // G23: a stopped change waits for the creator, not for work.
-                            t("mf177fc2506db")
-                          : t("mba170f4811a0")}
-                    </p>
-                  )}
+                  <DeleteBook
+                    id={book.id}
+                    title={book.title}
+                    blocked={deleteBlock(book.status)}
+                  />
                 </div>
-              )}
+                {book.completed && (book.locks.pages || book.locks.version) && (
+                  <p
+                    id={`book-lock-${book.id}`}
+                    className="px-4 pb-3 text-caption text-muted-foreground min-[600px]:px-5"
+                  >
+                    {book.locks.pages === "newer-version" ||
+                    book.locks.version === "newer-version"
+                      ? t("m4023863988ff")
+                      : book.status === "paused"
+                        ? // G23: a stopped change waits for the creator, not for work.
+                          t("mf177fc2506db")
+                        : t("mba170f4811a0")}
+                  </p>
+                )}
+              </div>
             </li>
           ))}
         </ul>
@@ -255,6 +271,38 @@ export async function BookLibrary({
             {t("mc309b48f250f")}
           </Link>
         </Button>
+      )}
+      {deleted.length > 0 && (
+        <section
+          aria-labelledby="recently-deleted"
+          className="space-y-4 border-t border-border/60 pt-8"
+        >
+          <h2 id="recently-deleted" className="font-heading text-section-title">
+            {t("m90a0c00f7933")}
+          </h2>
+          <ul className="divide-y divide-border/60">
+            {deleted.map((book) => (
+              <li
+                key={book.id}
+                className="flex flex-wrap items-center justify-between gap-3 py-3"
+              >
+                <div className="min-w-0 flex-1 basis-48">
+                  <p dir="auto" className="text-body [overflow-wrap:anywhere]">
+                    {book.title}
+                  </p>
+                  <p className="text-caption text-muted-foreground">
+                    {t("m910a4a2fff5f", {
+                      date: format.dateTime(book.recoverUntil, {
+                        dateStyle: "long",
+                      }),
+                    })}
+                  </p>
+                </div>
+                <RestoreBook id={book.id} title={book.title} />
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );

@@ -640,6 +640,9 @@ class Filler {
 
   /** Creative work: targets, sources and inputs from the subjects the items name. */
   private async creative(args: Obj, registration: Obj) {
+    // Only the app says what the creator answered: a changed answer lets failed work be
+    // tried again (failedBeforeAnswers), so the Manager's own version is dropped.
+    delete args.constraints.creatorAnswers;
     const service = String(args.service);
     const operation = String(args.operation ?? "");
     const table = (bookletOperationsV2 as Obj)[service] as Obj | undefined;
@@ -822,7 +825,6 @@ class Filler {
     // A page is composed from descriptions an answer may have overtaken, and its reviewer is
     // given the answers: the composer is given them too (#251 audit item 5).
     if (service === "page-composer" && operation === "compose") {
-      delete args.constraints.creatorAnswers;
       const { creatorAnswers } = creatorFacts(this.store.production);
       if (creatorAnswers) args.constraints.creatorAnswers = creatorAnswers;
     }
@@ -1106,6 +1108,23 @@ class Filler {
       const subject = item ? this.subjects.get(named(item)[0]) : undefined;
       if (subject) {
         item.input.imageKind = subject.kind;
+        // A picture is drawn from its own specification alone. A prepare of several pictures
+        // cites one for each, and every split picture kept them all: which one it draws was
+        // then unknown and it was refused (#251, staging run 108df0e9).
+        const others = new Set(
+          [...this.subjects.values()]
+            .filter((s) => s.id !== subject.id)
+            .flatMap((s) => s.artifacts ?? [])
+            .filter(
+              (a: Obj) => a.kind === "image-spec" || a.kind === "page-spec",
+            )
+            .map((a: Obj) => a.id),
+        );
+        for (let i = cited.length - 1; i >= 0; i--) {
+          const entry = cited[i];
+          if (others.has(isObj(entry) ? entry.artifactId : entry))
+            cited.splice(i, 1);
+        }
         ensure(
           (subject.artifacts ?? []).find(
             (a: Obj) => a.kind === "image-spec" || a.kind === "page-spec",

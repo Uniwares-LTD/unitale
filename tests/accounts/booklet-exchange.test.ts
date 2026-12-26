@@ -22,6 +22,8 @@ import {
   bookletUsageTotalsV2,
   storeUsageTotalsV2,
 } from "../../src/lib/server/booklets/usage-v2";
+import { adminBookletHistory } from "../../src/lib/server/booklets/admin-history";
+import { readOnlyDb } from "../../src/lib/server/booklets/admin-books";
 import { productionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { bookDocumentSchema } from "../../src/lib/server/booklets/documents";
@@ -2349,6 +2351,120 @@ test("booklet exchange", async (t) => {
       },
     );
     await t.test(
+      "failed work is sent again after the creator answers something else",
+      async () => {
+        // Review of #369: the answers travel in the request, so the retry was a changed
+        // request, and it was refused for a finding that a failed result never has.
+        await db
+          .collection("bookletWork")
+          .deleteMany({ productionId: "production", service: "manuscript" });
+        const fail = async (callId: string, execution: string, fence: any) => {
+          const sent = await exchange({
+            fence,
+            decision: { reason: "Write.", actions: [write(callId, true)] },
+          });
+          assert.equal(sent.next, "child:manuscript", brief(sent));
+          await observe(
+            "child-manuscript",
+            execution,
+            pack("manuscript", sent.request, {
+              status: "failed",
+              items: [
+                {
+                  itemId: "item-1",
+                  status: "failed",
+                  proposals: [],
+                  limitations: ["The text could not be written."],
+                },
+              ],
+            }),
+          );
+          return exchange({ fence: sent.fence, childResult: { callId } });
+        };
+        const failed = await fail(
+          "call-unwritten",
+          "unwritten-execution",
+          await fenceNow(),
+        );
+        assert.equal(
+          (await db
+            .collection("bookletWork")
+            .findOne({ productionId: "production", callId: "call-unwritten" }))!
+            .status,
+          "failed",
+        );
+        // With the same answers, a changed request is still refused.
+        const changed: any = write("call-unwritten-changed", true);
+        changed.items[0].input.instruction = "Write it another way.";
+        const refused = await exchange({
+          fence: failed.fence,
+          decision: { reason: "Write.", actions: [changed] },
+        });
+        assert.match(brief(refused), /Add correction metadata/);
+        const question = await exchange({
+          fence: refused.fence,
+          decision: {
+            reason: "Ask.",
+            actions: [
+              {
+                action: "request_human",
+                question: "Where does the story end?",
+                targets: [],
+                responseContract: { mode: "raw-v1" },
+                presentation: { version: 1, cards: [] },
+                turn: {
+                  version: 1,
+                  parts: [
+                    {
+                      type: "question",
+                      kind: "text",
+                      prompt: "Where does the story end?",
+                      options: [],
+                      freeText: true,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        });
+        assert.equal(question.next, "ask", brief(question));
+        await db.collection("runDecisions").insertOne({
+          _id: randomUUID() as never,
+          uid: "owner",
+          jobId: "run",
+          nodeId: "human",
+          status: "submitted",
+          answerSource: { type: "user" },
+          intent: {
+            action: "continue",
+            inputs: {
+              response: JSON.stringify({
+                version: 1,
+                kind: "answer",
+                choices: [],
+                text: "In the forest.",
+              }),
+            },
+          },
+          form: { form_content: question.form + "\n{{#$output.response#}}" },
+          createdAt: new Date(),
+        } as never);
+        const again = await exchange({
+          fence: question.fence,
+          humanResponse: {
+            requestId: question.outcomes[0].result.document.id,
+          },
+          decision: {
+            reason: "Write.",
+            actions: [write("call-unwritten-2", true)],
+          },
+        });
+        assert.equal(again.next, "child:manuscript", brief(again));
+        assert.match(again.request, /In the forest\./);
+      },
+    );
+    await t.test(
       "a result still missing is read back from the provider, then the Manager decides",
       async () => {
         const saved = { ...exchangeResultWait };
@@ -2943,6 +3059,35 @@ test("booklet exchange", async (t) => {
         assert.ok(
           JSON.parse(answered.context).checkpoint.humanInteraction.response ===
             "Yes, keep it.",
+        );
+      },
+    );
+    await t.test(
+      "#228 the administrator's history reads the records real exchanges leave",
+      async () => {
+        const { entries } = await adminBookletHistory(
+          readOnlyDb(db),
+          await production(),
+          null,
+        );
+        const refused = entries.filter((e) =>
+          e.title.startsWith("App refused: "),
+        );
+        // Every refusal the exchanges above stored says why and names its Run.
+        assert.ok(refused.length > 0, String(refused.length));
+        assert.ok(refused.every((e) => e.error && e.detail && e.ids.length));
+        const asked = entries.find((e) =>
+          e.detail?.includes("Is the story right?"),
+        );
+        assert.equal(asked?.kind, "shown");
+        assert.ok(
+          entries.some(
+            (e) => e.kind === "owner" && e.detail === "Yes, keep it.",
+          ),
+        );
+        assert.deepEqual(
+          entries.map((e) => e.at),
+          entries.map((e) => e.at).sort(),
         );
       },
     );
@@ -5608,7 +5753,9 @@ test("booklet exchange", async (t) => {
                     targetId: name + "-sample",
                     ...(pad(n) ? { input: { note: pad(n) } } : {}),
                   })),
-                  sources: [],
+                  // As the Manager sends them: every picture's specification in one list
+                  // (staging run 108df0e9).
+                  sources: targets.map((name) => name + "-spec"),
                 },
               ],
             },
