@@ -6006,17 +6006,18 @@ test("booklet exchange", async (t) => {
             }),
             3,
           );
-          // 6. More than four pictures in one decision are refused with what to do.
+          // 6. More than five pictures in one decision are refused with what to do.
           const many = await prepare("queue-many", [
             "q1",
             "q2",
             "q3",
-            "q1",
-            "q2",
+            "q4",
+            "q5",
+            "q6",
           ]);
           assert.match(
             String(many.refusal?.reason),
-            /^Refused service: Send at most 4 pictures in one prepare/,
+            /^Refused service: Send at most 5 pictures in one prepare/,
             brief(many),
           );
           // 7. A cancellation and an account stop between queued pictures take no step and

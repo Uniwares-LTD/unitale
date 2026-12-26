@@ -9,6 +9,7 @@ import { bootstrapSettings } from "../settings";
 import { baseSettingsSchema } from "../../contracts/settings";
 import { workV2Schema, type WorkV2 } from "./documents-v2";
 import { bookletConflict } from "./context";
+import { laneOf, laneRows } from "./lanes-v2";
 import {
   otherStopReason,
   recordChildStart,
@@ -104,7 +105,9 @@ export function bookletNodeObservedV2(node: {
   return node.nodeType === "llm"
     ? managerDecideNodes.includes(node.nodeId)
     : node.nodeType === "tool" &&
-        services.some((service) => node.nodeId === `child-${service}`);
+        services.some(
+          (service) => laneOf(node.nodeId).node === `child-${service}`,
+        );
 }
 
 /** Called only by the native worker observation hook, in its fenced transaction.
@@ -254,7 +257,7 @@ export async function observeBookletNodeV2(
   // Other nodes carry no outcome to record.
   if (node.nodeType !== "tool") return true;
   const service = services.find(
-    (service) => node.nodeId === `child-${service}`,
+    (service) => laneOf(node.nodeId).node === `child-${service}`,
   );
   if (!service) return true;
   // A specialist step started: its work row gets the start time for its limit.
@@ -495,7 +498,8 @@ async function recordChildFailure(
 ) {
   const records = db.collection<WorkV2>("bookletWork");
   // The failed step carries no call identity. The Manager dispatches one step at a
-  // time, so only an unambiguous unresolved row of this service and Run is its work.
+  // time, or one per lane (K12), so only an unambiguous unresolved row of this service,
+  // lane and Run is its work.
   const open = await records
     .find(
       {
@@ -503,6 +507,7 @@ async function recordChildFailure(
         productionId,
         runId: job._id,
         service,
+        ...laneRows(node.nodeId),
         status: { $in: ["dispatching", "unknown"] },
         ...(expectedCallId ? { callId: expectedCallId } : {}),
       },

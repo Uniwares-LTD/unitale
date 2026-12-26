@@ -1105,9 +1105,14 @@ test("the same journey works in all four modes through the real tools", async (t
         "utf8",
       ),
     );
+    // A picture lane (K12) runs the same specialist as the step alone.
+    for (const node of graph.nodes) {
+      const lane = /^(child-.+)-[1-5]$/.exec(node.id);
+      if (lane) node.data.provider_id = "configured-" + lane[1];
+    }
     const children = Object.fromEntries(
       graph.nodes
-        .filter((n) => n.id.startsWith("child-"))
+        .filter((n) => /^child-.*[a-z]$/.test(n.id))
         .map((node) => {
           node.data.provider_id = "configured-" + node.id;
           return [

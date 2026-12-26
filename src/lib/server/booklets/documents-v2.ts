@@ -267,6 +267,9 @@ export const workV2Schema = workRegistrationV2Schema.extend({
   dispatchedAt: z.date().optional(),
   nodeExecutionId: id.optional(),
   nodeStartedAt: z.date().optional(),
+  // K12: the Manager lane (`child-<service>-<lane>`) that ran this picture step; set
+  // where the row turns dispatching. Absent when the step ran alone.
+  lane: z.number().int().min(1).max(5).optional(),
   // The worker stopped this step at its limit; `end` is how the abandoned call ended.
   stop: z
     .strictObject({

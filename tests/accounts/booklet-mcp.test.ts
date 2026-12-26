@@ -119,6 +119,15 @@ test("suite bindings match the actual Manager child-tool nodes", () => {
     () => validateBookletSuiteV2(suite, { workflowId, graph: duplicate }),
     /workflow-tool binding/,
   );
+  // K12: a picture lane that runs another workflow is refused too.
+  const otherLane = structuredClone(graph);
+  otherLane.nodes.find(
+    (node) => node.id === "child-image-executor-3",
+  )!.data.provider_id = "foreign-tool";
+  assert.throws(
+    () => validateBookletSuiteV2(suite, { workflowId, graph: otherLane }),
+    /picture lane differs/,
+  );
   const missingProvider = {
     ...suite,
     providerPackages: suite.providerPackages.slice(0, 1),

@@ -3,7 +3,7 @@ kind: app
 app:
   name: "Unitale: Booklet Manager"
   mode: workflow
-  description: "Manager package 0.6.0: one app exchange per loop iteration; the app fills every identity the Manager cites. See the package README."
+  description: "Manager package 0.7.0: one app exchange per loop iteration; the app fills every identity the Manager cites. See the package README."
   icon: 📖
   icon_background: "#E8F2FF"
   use_icon_as_answer_icon: false
@@ -47,7 +47,7 @@ workflow:
           title: actions
           desc: ""
           selected: false
-          loop_count: 71
+          loop_count: 61
           start_node_id: turn
           logical_operator: and
           loop_variables:
@@ -66,7 +66,7 @@ workflow:
             - label: carry
               var_type: string
               value_type: constant
-              value: "{}"
+              value: '{"lanes":5}'
             - label: decision
               var_type: string
               value_type: constant
@@ -241,6 +241,66 @@ workflow:
                   varType: string
                   comparison_operator: is
                   value: child:quality-reviewer
+            - case_id: lanes-1
+              logical_operator: and
+              conditions:
+                - id: lanes-1
+                  variable_selector:
+                    - exchange
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: lanes-1
+            - case_id: lanes-2
+              logical_operator: and
+              conditions:
+                - id: lanes-2
+                  variable_selector:
+                    - exchange
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: lanes-2
+            - case_id: lanes-3
+              logical_operator: and
+              conditions:
+                - id: lanes-3
+                  variable_selector:
+                    - exchange
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: lanes-3
+            - case_id: lanes-4
+              logical_operator: and
+              conditions:
+                - id: lanes-4
+                  variable_selector:
+                    - exchange
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: lanes-4
+            - case_id: lanes-5
+              logical_operator: and
+              conditions:
+                - id: lanes-5
+                  variable_selector:
+                    - exchange
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: lanes-5
+            - case_id: again
+              logical_operator: and
+              conditions:
+                - id: again
+                  variable_selector:
+                    - exchange
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: again
             - case_id: ask
               logical_operator: and
               conditions:
@@ -381,7 +441,7 @@ workflow:
                 Create journey: concept, outline, cast and locations, manuscript, style, style samples, references, pagination, pages and cover, whole-book review, manifest.
                 Stage locks (context.stageLocks): a style-sample picture locks the story; any other reference picture also locks the style; a page picture also locks references. Draw every style sample before any reference picture, and every reference before any page picture. Locked work is refused: continue with open work, and pause when none remains. A lock never stops revising madeFromOlder work.
                 Final versions. A service action carries "final": true or false. Final means its result is the version to keep: when it returns, the app saves each proposal to its registration target, has the quality-reviewer review the saved revision, records the assessment and, on a complete pass, accepts it, all without another decision. Mark final true for concept, outline, manuscript, style, specifications, pagination, compositions, reconciliations and pictures. Mark final false only when you must act on the result before it can be saved: cast and locations work (index its subjects, then save_revision each description and the roster), and any review you send yourself. A failed or inconclusive review comes back to you with the review in context.
-                Pictures: choose image-executor prepare with final true, one item per picture (up to four) in drawing order, never across a stage lock or creator checkpoint (references and pages never share one). For each, the app runs its Generate, stores the original, saves and reviews it, then the next once it is accepted. checkpoint.undrawn lists only pictures whose Generate never ran or was refused: send them again. Never choose Generate yourself. A picture drawn but lost before it was stored (its work row carries recovery) is drawn again when you send the same prepare for its target again, with a new callId: send no retryOf, and reconcile or retain nothing.
+                Pictures: choose image-executor prepare with final true, one item per picture (up to five) in drawing order, never across a stage lock or creator checkpoint (references and pages never share one). For each, the app runs its Generate, stores the original, saves and reviews it, all side by side. checkpoint.undrawn lists only pictures whose Generate never ran or was refused: send them again. Never choose Generate yourself. A picture drawn but lost before it was stored (its work row carries recovery) is drawn again when you send the same prepare for its target again, with a new callId: send no retryOf, and reconcile or retain nothing.
                 After a non-final specialist succeeds: save_revision for each returned proposal, then review it with a quality-reviewer service action (final false) before acceptance or downstream use. The app records a review you send; record_acceptance once context.acceptanceReview names the revision.
                 Request corrections only for confirmed findings, on the smallest target; advisory or uncertain findings do not authorize regeneration. Three text and one image correction are allowed after the first attempt; reviews use none. Revise attempted work only for confirmed findings or a creator's change; a delegated choice applies to work not yet made. A creator's change request is revise work without registration.correction: each item names its target and feedback (their words). Never create a new root/candidate/call to reset an existing task's counter.
                 A failed work row shows failureReason: read it. When the row has retryable true and its retryOrdinal is below retryPolicy[category] (or retryAuthorized is true), choose the same service once more with registration.retryOf set to that callId and a fresh callId, keeping its inputs and fixing the request when failureReason names a request fault. Otherwise pause with that reason. A failed Generate is retried by the creator's Continue, never by you. Do not retry successful or partial siblings, except that a row with needs_input made nothing: ask the creator for any fact its limitations name that context lacks, then send it as new work with a fresh callId and no "intent":"revise". If the outcome of text work is unknown, reconcile_work first: never replay unknown paid work. A registered retry with dispatchReady false uses wait with its callId until retryNotBefore; the app resumes the wait itself, so do not ask the creator or repeat successful work.
@@ -567,7 +627,7 @@ workflow:
                 Create journey: concept, outline, cast and locations, manuscript, style, style samples, references, pagination, pages and cover, whole-book review, manifest.
                 Stage locks (context.stageLocks): a style-sample picture locks the story; any other reference picture also locks the style; a page picture also locks references. Draw every style sample before any reference picture, and every reference before any page picture. Locked work is refused: continue with open work, and pause when none remains. A lock never stops revising madeFromOlder work.
                 Final versions. A service action carries "final": true or false. Final means its result is the version to keep: when it returns, the app saves each proposal to its registration target, has the quality-reviewer review the saved revision, records the assessment and, on a complete pass, accepts it, all without another decision. Mark final true for concept, outline, manuscript, style, specifications, pagination, compositions, reconciliations and pictures. Mark final false only when you must act on the result before it can be saved: cast and locations work (index its subjects, then save_revision each description and the roster), and any review you send yourself. A failed or inconclusive review comes back to you with the review in context.
-                Pictures: choose image-executor prepare with final true, one item per picture (up to four) in drawing order, never across a stage lock or creator checkpoint (references and pages never share one). For each, the app runs its Generate, stores the original, saves and reviews it, then the next once it is accepted. checkpoint.undrawn lists only pictures whose Generate never ran or was refused: send them again. Never choose Generate yourself. A picture drawn but lost before it was stored (its work row carries recovery) is drawn again when you send the same prepare for its target again, with a new callId: send no retryOf, and reconcile or retain nothing.
+                Pictures: choose image-executor prepare with final true, one item per picture (up to five) in drawing order, never across a stage lock or creator checkpoint (references and pages never share one). For each, the app runs its Generate, stores the original, saves and reviews it, all side by side. checkpoint.undrawn lists only pictures whose Generate never ran or was refused: send them again. Never choose Generate yourself. A picture drawn but lost before it was stored (its work row carries recovery) is drawn again when you send the same prepare for its target again, with a new callId: send no retryOf, and reconcile or retain nothing.
                 After a non-final specialist succeeds: save_revision for each returned proposal, then review it with a quality-reviewer service action (final false) before acceptance or downstream use. The app records a review you send; record_acceptance once context.acceptanceReview names the revision.
                 Request corrections only for confirmed findings, on the smallest target; advisory or uncertain findings do not authorize regeneration. Three text and one image correction are allowed after the first attempt; reviews use none. Revise attempted work only for confirmed findings or a creator's change; a delegated choice applies to work not yet made. A creator's change request is revise work without registration.correction: each item names its target and feedback (their words). Never create a new root/candidate/call to reset an existing task's counter.
                 A failed work row shows failureReason: read it. When the row has retryable true and its retryOrdinal is below retryPolicy[category] (or retryAuthorized is true), choose the same service once more with registration.retryOf set to that callId and a fresh callId, keeping its inputs and fixing the request when failureReason names a request fault. Otherwise pause with that reason. A failed Generate is retried by the creator's Continue, never by you. Do not retry successful or partial siblings, except that a row with needs_input made nothing: ask the creator for any fact its limitations name that context lacks, then send it as new work with a fresh callId and no "intent":"revise". If the outcome of text work is unknown, reconcile_work first: never replay unknown paid work. A registered retry with dispatchReady false uses wait with its callId until retryNotBefore; the app resumes the wait itself, so do not ask the creator or repeat successful work.
@@ -1279,6 +1339,972 @@ workflow:
               value_selector:
                 - actions
                 - result
+      - id: lane-1
+        type: custom
+        position:
+          x: 370
+          y: 2000
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: lane-1
+          desc: "Reads the request and the originals of its own picture step (K12); writes nothing."
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: mcp
+          provider_id: BOOKLET_MCP_BINDING_REQUIRED
+          provider_name: BOOKLET_MCP_BINDING_REQUIRED
+          tool_name: booklet_exchange_v2
+          tool_label: booklet_exchange_v2
+          tool_parameters:
+            request:
+              type: mixed
+              value: '{"lane":1}'
+            runContext:
+              type: variable
+              value:
+                - start
+                - context
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: bind-1
+        type: custom
+        position:
+          x: 680
+          y: 2000
+        parentId: actions
+        extent: parent
+        data:
+          type: code
+          title: bind-1
+          desc: "As bind, for one lane. An unusable reply gives an empty request, which fails that lane alone."
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          code_language: python3
+          code: |
+            import json
+            def main(request=None, files=None):
+                try:
+                    r = json.loads(request)
+                    files = files or []
+                    refs = r.get("references", [])
+                    if len(files) != len(refs):
+                        return {"request": ""}
+                    for f, ref in zip(files, refs):
+                        ref["nativeFileId"] = f.get("related_id") or f["id"]
+                    return {"request": json.dumps(r, ensure_ascii=False, separators=(",", ":"))}
+                except Exception:
+                    return {"request": ""}
+          variables:
+            - variable: request
+              value_selector:
+                - lane-1
+                - request
+            - variable: files
+              value_selector:
+                - lane-1
+                - files
+          outputs:
+            request:
+              type: string
+              children: null
+      - id: pick-1
+        type: custom
+        position:
+          x: 990
+          y: 2000
+        parentId: actions
+        extent: parent
+        data:
+          type: if-else
+          title: pick-1
+          cases:
+            - case_id: child-image-executor
+              logical_operator: and
+              conditions:
+                - id: child:image-executor
+                  variable_selector:
+                    - lane-1
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:image-executor
+            - case_id: child-quality-reviewer
+              logical_operator: and
+              conditions:
+                - id: child:quality-reviewer
+                  variable_selector:
+                    - lane-1
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:quality-reviewer
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+      - id: child-image-executor-1
+        type: custom
+        position:
+          x: 1300
+          y: 2000
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: child-image-executor-1
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: workflow
+          provider_id: BOOKLET_IMAGE_EXECUTOR_TOOL_BINDING_REQUIRED
+          provider_name: BOOKLET_IMAGE_EXECUTOR_TOOL_BINDING_REQUIRED
+          tool_name: image_executor
+          tool_label: image_executor
+          tool_parameters:
+            request:
+              type: variable
+              value:
+                - bind-1
+                - request
+            references:
+              type: variable
+              value:
+                - lane-1
+                - files
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: child-quality-reviewer-1
+        type: custom
+        position:
+          x: 1610
+          y: 2000
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: child-quality-reviewer-1
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: workflow
+          provider_id: BOOKLET_QUALITY_REVIEWER_TOOL_BINDING_REQUIRED
+          provider_name: BOOKLET_QUALITY_REVIEWER_TOOL_BINDING_REQUIRED
+          tool_name: quality_reviewer
+          tool_label: quality_reviewer
+          tool_parameters:
+            request:
+              type: variable
+              value:
+                - bind-1
+                - request
+            references:
+              type: variable
+              value:
+                - lane-1
+                - files
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: lane-2
+        type: custom
+        position:
+          x: 370
+          y: 2210
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: lane-2
+          desc: "As lane-1."
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: mcp
+          provider_id: BOOKLET_MCP_BINDING_REQUIRED
+          provider_name: BOOKLET_MCP_BINDING_REQUIRED
+          tool_name: booklet_exchange_v2
+          tool_label: booklet_exchange_v2
+          tool_parameters:
+            request:
+              type: mixed
+              value: '{"lane":2}'
+            runContext:
+              type: variable
+              value:
+                - start
+                - context
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: bind-2
+        type: custom
+        position:
+          x: 680
+          y: 2210
+        parentId: actions
+        extent: parent
+        data:
+          type: code
+          title: bind-2
+          desc: "As bind-1."
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          code_language: python3
+          code: |
+            import json
+            def main(request=None, files=None):
+                try:
+                    r = json.loads(request)
+                    files = files or []
+                    refs = r.get("references", [])
+                    if len(files) != len(refs):
+                        return {"request": ""}
+                    for f, ref in zip(files, refs):
+                        ref["nativeFileId"] = f.get("related_id") or f["id"]
+                    return {"request": json.dumps(r, ensure_ascii=False, separators=(",", ":"))}
+                except Exception:
+                    return {"request": ""}
+          variables:
+            - variable: request
+              value_selector:
+                - lane-2
+                - request
+            - variable: files
+              value_selector:
+                - lane-2
+                - files
+          outputs:
+            request:
+              type: string
+              children: null
+      - id: pick-2
+        type: custom
+        position:
+          x: 990
+          y: 2210
+        parentId: actions
+        extent: parent
+        data:
+          type: if-else
+          title: pick-2
+          cases:
+            - case_id: child-image-executor
+              logical_operator: and
+              conditions:
+                - id: child:image-executor
+                  variable_selector:
+                    - lane-2
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:image-executor
+            - case_id: child-quality-reviewer
+              logical_operator: and
+              conditions:
+                - id: child:quality-reviewer
+                  variable_selector:
+                    - lane-2
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:quality-reviewer
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+      - id: child-image-executor-2
+        type: custom
+        position:
+          x: 1300
+          y: 2210
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: child-image-executor-2
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: workflow
+          provider_id: BOOKLET_IMAGE_EXECUTOR_TOOL_BINDING_REQUIRED
+          provider_name: BOOKLET_IMAGE_EXECUTOR_TOOL_BINDING_REQUIRED
+          tool_name: image_executor
+          tool_label: image_executor
+          tool_parameters:
+            request:
+              type: variable
+              value:
+                - bind-2
+                - request
+            references:
+              type: variable
+              value:
+                - lane-2
+                - files
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: child-quality-reviewer-2
+        type: custom
+        position:
+          x: 1610
+          y: 2210
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: child-quality-reviewer-2
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: workflow
+          provider_id: BOOKLET_QUALITY_REVIEWER_TOOL_BINDING_REQUIRED
+          provider_name: BOOKLET_QUALITY_REVIEWER_TOOL_BINDING_REQUIRED
+          tool_name: quality_reviewer
+          tool_label: quality_reviewer
+          tool_parameters:
+            request:
+              type: variable
+              value:
+                - bind-2
+                - request
+            references:
+              type: variable
+              value:
+                - lane-2
+                - files
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: lane-3
+        type: custom
+        position:
+          x: 370
+          y: 2420
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: lane-3
+          desc: "As lane-1."
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: mcp
+          provider_id: BOOKLET_MCP_BINDING_REQUIRED
+          provider_name: BOOKLET_MCP_BINDING_REQUIRED
+          tool_name: booklet_exchange_v2
+          tool_label: booklet_exchange_v2
+          tool_parameters:
+            request:
+              type: mixed
+              value: '{"lane":3}'
+            runContext:
+              type: variable
+              value:
+                - start
+                - context
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: bind-3
+        type: custom
+        position:
+          x: 680
+          y: 2420
+        parentId: actions
+        extent: parent
+        data:
+          type: code
+          title: bind-3
+          desc: "As bind-1."
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          code_language: python3
+          code: |
+            import json
+            def main(request=None, files=None):
+                try:
+                    r = json.loads(request)
+                    files = files or []
+                    refs = r.get("references", [])
+                    if len(files) != len(refs):
+                        return {"request": ""}
+                    for f, ref in zip(files, refs):
+                        ref["nativeFileId"] = f.get("related_id") or f["id"]
+                    return {"request": json.dumps(r, ensure_ascii=False, separators=(",", ":"))}
+                except Exception:
+                    return {"request": ""}
+          variables:
+            - variable: request
+              value_selector:
+                - lane-3
+                - request
+            - variable: files
+              value_selector:
+                - lane-3
+                - files
+          outputs:
+            request:
+              type: string
+              children: null
+      - id: pick-3
+        type: custom
+        position:
+          x: 990
+          y: 2420
+        parentId: actions
+        extent: parent
+        data:
+          type: if-else
+          title: pick-3
+          cases:
+            - case_id: child-image-executor
+              logical_operator: and
+              conditions:
+                - id: child:image-executor
+                  variable_selector:
+                    - lane-3
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:image-executor
+            - case_id: child-quality-reviewer
+              logical_operator: and
+              conditions:
+                - id: child:quality-reviewer
+                  variable_selector:
+                    - lane-3
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:quality-reviewer
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+      - id: child-image-executor-3
+        type: custom
+        position:
+          x: 1300
+          y: 2420
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: child-image-executor-3
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: workflow
+          provider_id: BOOKLET_IMAGE_EXECUTOR_TOOL_BINDING_REQUIRED
+          provider_name: BOOKLET_IMAGE_EXECUTOR_TOOL_BINDING_REQUIRED
+          tool_name: image_executor
+          tool_label: image_executor
+          tool_parameters:
+            request:
+              type: variable
+              value:
+                - bind-3
+                - request
+            references:
+              type: variable
+              value:
+                - lane-3
+                - files
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: child-quality-reviewer-3
+        type: custom
+        position:
+          x: 1610
+          y: 2420
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: child-quality-reviewer-3
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: workflow
+          provider_id: BOOKLET_QUALITY_REVIEWER_TOOL_BINDING_REQUIRED
+          provider_name: BOOKLET_QUALITY_REVIEWER_TOOL_BINDING_REQUIRED
+          tool_name: quality_reviewer
+          tool_label: quality_reviewer
+          tool_parameters:
+            request:
+              type: variable
+              value:
+                - bind-3
+                - request
+            references:
+              type: variable
+              value:
+                - lane-3
+                - files
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: lane-4
+        type: custom
+        position:
+          x: 370
+          y: 2630
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: lane-4
+          desc: "As lane-1."
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: mcp
+          provider_id: BOOKLET_MCP_BINDING_REQUIRED
+          provider_name: BOOKLET_MCP_BINDING_REQUIRED
+          tool_name: booklet_exchange_v2
+          tool_label: booklet_exchange_v2
+          tool_parameters:
+            request:
+              type: mixed
+              value: '{"lane":4}'
+            runContext:
+              type: variable
+              value:
+                - start
+                - context
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: bind-4
+        type: custom
+        position:
+          x: 680
+          y: 2630
+        parentId: actions
+        extent: parent
+        data:
+          type: code
+          title: bind-4
+          desc: "As bind-1."
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          code_language: python3
+          code: |
+            import json
+            def main(request=None, files=None):
+                try:
+                    r = json.loads(request)
+                    files = files or []
+                    refs = r.get("references", [])
+                    if len(files) != len(refs):
+                        return {"request": ""}
+                    for f, ref in zip(files, refs):
+                        ref["nativeFileId"] = f.get("related_id") or f["id"]
+                    return {"request": json.dumps(r, ensure_ascii=False, separators=(",", ":"))}
+                except Exception:
+                    return {"request": ""}
+          variables:
+            - variable: request
+              value_selector:
+                - lane-4
+                - request
+            - variable: files
+              value_selector:
+                - lane-4
+                - files
+          outputs:
+            request:
+              type: string
+              children: null
+      - id: pick-4
+        type: custom
+        position:
+          x: 990
+          y: 2630
+        parentId: actions
+        extent: parent
+        data:
+          type: if-else
+          title: pick-4
+          cases:
+            - case_id: child-image-executor
+              logical_operator: and
+              conditions:
+                - id: child:image-executor
+                  variable_selector:
+                    - lane-4
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:image-executor
+            - case_id: child-quality-reviewer
+              logical_operator: and
+              conditions:
+                - id: child:quality-reviewer
+                  variable_selector:
+                    - lane-4
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:quality-reviewer
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+      - id: child-image-executor-4
+        type: custom
+        position:
+          x: 1300
+          y: 2630
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: child-image-executor-4
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: workflow
+          provider_id: BOOKLET_IMAGE_EXECUTOR_TOOL_BINDING_REQUIRED
+          provider_name: BOOKLET_IMAGE_EXECUTOR_TOOL_BINDING_REQUIRED
+          tool_name: image_executor
+          tool_label: image_executor
+          tool_parameters:
+            request:
+              type: variable
+              value:
+                - bind-4
+                - request
+            references:
+              type: variable
+              value:
+                - lane-4
+                - files
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: child-quality-reviewer-4
+        type: custom
+        position:
+          x: 1610
+          y: 2630
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: child-quality-reviewer-4
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: workflow
+          provider_id: BOOKLET_QUALITY_REVIEWER_TOOL_BINDING_REQUIRED
+          provider_name: BOOKLET_QUALITY_REVIEWER_TOOL_BINDING_REQUIRED
+          tool_name: quality_reviewer
+          tool_label: quality_reviewer
+          tool_parameters:
+            request:
+              type: variable
+              value:
+                - bind-4
+                - request
+            references:
+              type: variable
+              value:
+                - lane-4
+                - files
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: lane-5
+        type: custom
+        position:
+          x: 370
+          y: 2840
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: lane-5
+          desc: "As lane-1."
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: mcp
+          provider_id: BOOKLET_MCP_BINDING_REQUIRED
+          provider_name: BOOKLET_MCP_BINDING_REQUIRED
+          tool_name: booklet_exchange_v2
+          tool_label: booklet_exchange_v2
+          tool_parameters:
+            request:
+              type: mixed
+              value: '{"lane":5}'
+            runContext:
+              type: variable
+              value:
+                - start
+                - context
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: bind-5
+        type: custom
+        position:
+          x: 680
+          y: 2840
+        parentId: actions
+        extent: parent
+        data:
+          type: code
+          title: bind-5
+          desc: "As bind-1."
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          code_language: python3
+          code: |
+            import json
+            def main(request=None, files=None):
+                try:
+                    r = json.loads(request)
+                    files = files or []
+                    refs = r.get("references", [])
+                    if len(files) != len(refs):
+                        return {"request": ""}
+                    for f, ref in zip(files, refs):
+                        ref["nativeFileId"] = f.get("related_id") or f["id"]
+                    return {"request": json.dumps(r, ensure_ascii=False, separators=(",", ":"))}
+                except Exception:
+                    return {"request": ""}
+          variables:
+            - variable: request
+              value_selector:
+                - lane-5
+                - request
+            - variable: files
+              value_selector:
+                - lane-5
+                - files
+          outputs:
+            request:
+              type: string
+              children: null
+      - id: pick-5
+        type: custom
+        position:
+          x: 990
+          y: 2840
+        parentId: actions
+        extent: parent
+        data:
+          type: if-else
+          title: pick-5
+          cases:
+            - case_id: child-image-executor
+              logical_operator: and
+              conditions:
+                - id: child:image-executor
+                  variable_selector:
+                    - lane-5
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:image-executor
+            - case_id: child-quality-reviewer
+              logical_operator: and
+              conditions:
+                - id: child:quality-reviewer
+                  variable_selector:
+                    - lane-5
+                    - next
+                  varType: string
+                  comparison_operator: is
+                  value: child:quality-reviewer
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+      - id: child-image-executor-5
+        type: custom
+        position:
+          x: 1300
+          y: 2840
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: child-image-executor-5
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: workflow
+          provider_id: BOOKLET_IMAGE_EXECUTOR_TOOL_BINDING_REQUIRED
+          provider_name: BOOKLET_IMAGE_EXECUTOR_TOOL_BINDING_REQUIRED
+          tool_name: image_executor
+          tool_label: image_executor
+          tool_parameters:
+            request:
+              type: variable
+              value:
+                - bind-5
+                - request
+            references:
+              type: variable
+              value:
+                - lane-5
+                - files
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: child-quality-reviewer-5
+        type: custom
+        position:
+          x: 1610
+          y: 2840
+        parentId: actions
+        extent: parent
+        data:
+          type: tool
+          title: child-quality-reviewer-5
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
+          provider_type: workflow
+          provider_id: BOOKLET_QUALITY_REVIEWER_TOOL_BINDING_REQUIRED
+          provider_name: BOOKLET_QUALITY_REVIEWER_TOOL_BINDING_REQUIRED
+          tool_name: quality_reviewer
+          tool_label: quality_reviewer
+          tool_parameters:
+            request:
+              type: variable
+              value:
+                - bind-5
+                - request
+            references:
+              type: variable
+              value:
+                - lane-5
+                - files
+          tool_configurations: {}
+          tool_node_version: "2"
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 0
+          error_strategy: fail-branch
+      - id: store-lanes
+        type: custom
+        position:
+          x: 1920
+          y: 2000
+        parentId: actions
+        extent: parent
+        data:
+          type: assigner
+          title: store-lanes
+          version: "2"
+          items:
+            - variable_selector:
+                - actions
+                - decision
+              input_type: constant
+              operation: over-write
+              value: ""
+            - variable_selector:
+                - actions
+                - reason
+              input_type: constant
+              operation: over-write
+              value: ""
+            - variable_selector:
+                - actions
+                - carry
+              input_type: variable
+              operation: over-write
+              value:
+                - exchange
+                - carry
+          desc: ""
+          selected: false
+          isInLoop: true
+          loop_id: actions
     edges:
       - id: start-source-actions
         type: custom
@@ -1297,6 +2323,402 @@ workflow:
         source: exchange
         target: route
         sourceHandle: source
+        targetHandle: target
+      - id: route-again-store-child
+        type: custom
+        source: route
+        target: store-child
+        sourceHandle: again
+        targetHandle: target
+      - id: route-lanes-1-lane-1
+        type: custom
+        source: route
+        target: lane-1
+        sourceHandle: lanes-1
+        targetHandle: target
+      - id: route-lanes-2-lane-1
+        type: custom
+        source: route
+        target: lane-1
+        sourceHandle: lanes-2
+        targetHandle: target
+      - id: route-lanes-2-lane-2
+        type: custom
+        source: route
+        target: lane-2
+        sourceHandle: lanes-2
+        targetHandle: target
+      - id: route-lanes-3-lane-1
+        type: custom
+        source: route
+        target: lane-1
+        sourceHandle: lanes-3
+        targetHandle: target
+      - id: route-lanes-3-lane-2
+        type: custom
+        source: route
+        target: lane-2
+        sourceHandle: lanes-3
+        targetHandle: target
+      - id: route-lanes-3-lane-3
+        type: custom
+        source: route
+        target: lane-3
+        sourceHandle: lanes-3
+        targetHandle: target
+      - id: route-lanes-4-lane-1
+        type: custom
+        source: route
+        target: lane-1
+        sourceHandle: lanes-4
+        targetHandle: target
+      - id: route-lanes-4-lane-2
+        type: custom
+        source: route
+        target: lane-2
+        sourceHandle: lanes-4
+        targetHandle: target
+      - id: route-lanes-4-lane-3
+        type: custom
+        source: route
+        target: lane-3
+        sourceHandle: lanes-4
+        targetHandle: target
+      - id: route-lanes-4-lane-4
+        type: custom
+        source: route
+        target: lane-4
+        sourceHandle: lanes-4
+        targetHandle: target
+      - id: route-lanes-5-lane-1
+        type: custom
+        source: route
+        target: lane-1
+        sourceHandle: lanes-5
+        targetHandle: target
+      - id: route-lanes-5-lane-2
+        type: custom
+        source: route
+        target: lane-2
+        sourceHandle: lanes-5
+        targetHandle: target
+      - id: route-lanes-5-lane-3
+        type: custom
+        source: route
+        target: lane-3
+        sourceHandle: lanes-5
+        targetHandle: target
+      - id: route-lanes-5-lane-4
+        type: custom
+        source: route
+        target: lane-4
+        sourceHandle: lanes-5
+        targetHandle: target
+      - id: route-lanes-5-lane-5
+        type: custom
+        source: route
+        target: lane-5
+        sourceHandle: lanes-5
+        targetHandle: target
+      - id: lane-1-source-bind-1
+        type: custom
+        source: lane-1
+        target: bind-1
+        sourceHandle: source
+        targetHandle: target
+      - id: lane-1-fail-branch-store-lanes
+        type: custom
+        source: lane-1
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: bind-1-source-pick-1
+        type: custom
+        source: bind-1
+        target: pick-1
+        sourceHandle: source
+        targetHandle: target
+      - id: pick-1-false-store-lanes
+        type: custom
+        source: pick-1
+        target: store-lanes
+        sourceHandle: "false"
+        targetHandle: target
+      - id: pick-1-child-image-executor-child-image-executor-1
+        type: custom
+        source: pick-1
+        target: child-image-executor-1
+        sourceHandle: child-image-executor
+        targetHandle: target
+      - id: child-image-executor-1-source-store-lanes
+        type: custom
+        source: child-image-executor-1
+        target: store-lanes
+        sourceHandle: source
+        targetHandle: target
+      - id: child-image-executor-1-fail-branch-store-lanes
+        type: custom
+        source: child-image-executor-1
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: pick-1-child-quality-reviewer-child-quality-reviewer-1
+        type: custom
+        source: pick-1
+        target: child-quality-reviewer-1
+        sourceHandle: child-quality-reviewer
+        targetHandle: target
+      - id: child-quality-reviewer-1-source-store-lanes
+        type: custom
+        source: child-quality-reviewer-1
+        target: store-lanes
+        sourceHandle: source
+        targetHandle: target
+      - id: child-quality-reviewer-1-fail-branch-store-lanes
+        type: custom
+        source: child-quality-reviewer-1
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: lane-2-source-bind-2
+        type: custom
+        source: lane-2
+        target: bind-2
+        sourceHandle: source
+        targetHandle: target
+      - id: lane-2-fail-branch-store-lanes
+        type: custom
+        source: lane-2
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: bind-2-source-pick-2
+        type: custom
+        source: bind-2
+        target: pick-2
+        sourceHandle: source
+        targetHandle: target
+      - id: pick-2-false-store-lanes
+        type: custom
+        source: pick-2
+        target: store-lanes
+        sourceHandle: "false"
+        targetHandle: target
+      - id: pick-2-child-image-executor-child-image-executor-2
+        type: custom
+        source: pick-2
+        target: child-image-executor-2
+        sourceHandle: child-image-executor
+        targetHandle: target
+      - id: child-image-executor-2-source-store-lanes
+        type: custom
+        source: child-image-executor-2
+        target: store-lanes
+        sourceHandle: source
+        targetHandle: target
+      - id: child-image-executor-2-fail-branch-store-lanes
+        type: custom
+        source: child-image-executor-2
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: pick-2-child-quality-reviewer-child-quality-reviewer-2
+        type: custom
+        source: pick-2
+        target: child-quality-reviewer-2
+        sourceHandle: child-quality-reviewer
+        targetHandle: target
+      - id: child-quality-reviewer-2-source-store-lanes
+        type: custom
+        source: child-quality-reviewer-2
+        target: store-lanes
+        sourceHandle: source
+        targetHandle: target
+      - id: child-quality-reviewer-2-fail-branch-store-lanes
+        type: custom
+        source: child-quality-reviewer-2
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: lane-3-source-bind-3
+        type: custom
+        source: lane-3
+        target: bind-3
+        sourceHandle: source
+        targetHandle: target
+      - id: lane-3-fail-branch-store-lanes
+        type: custom
+        source: lane-3
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: bind-3-source-pick-3
+        type: custom
+        source: bind-3
+        target: pick-3
+        sourceHandle: source
+        targetHandle: target
+      - id: pick-3-false-store-lanes
+        type: custom
+        source: pick-3
+        target: store-lanes
+        sourceHandle: "false"
+        targetHandle: target
+      - id: pick-3-child-image-executor-child-image-executor-3
+        type: custom
+        source: pick-3
+        target: child-image-executor-3
+        sourceHandle: child-image-executor
+        targetHandle: target
+      - id: child-image-executor-3-source-store-lanes
+        type: custom
+        source: child-image-executor-3
+        target: store-lanes
+        sourceHandle: source
+        targetHandle: target
+      - id: child-image-executor-3-fail-branch-store-lanes
+        type: custom
+        source: child-image-executor-3
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: pick-3-child-quality-reviewer-child-quality-reviewer-3
+        type: custom
+        source: pick-3
+        target: child-quality-reviewer-3
+        sourceHandle: child-quality-reviewer
+        targetHandle: target
+      - id: child-quality-reviewer-3-source-store-lanes
+        type: custom
+        source: child-quality-reviewer-3
+        target: store-lanes
+        sourceHandle: source
+        targetHandle: target
+      - id: child-quality-reviewer-3-fail-branch-store-lanes
+        type: custom
+        source: child-quality-reviewer-3
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: lane-4-source-bind-4
+        type: custom
+        source: lane-4
+        target: bind-4
+        sourceHandle: source
+        targetHandle: target
+      - id: lane-4-fail-branch-store-lanes
+        type: custom
+        source: lane-4
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: bind-4-source-pick-4
+        type: custom
+        source: bind-4
+        target: pick-4
+        sourceHandle: source
+        targetHandle: target
+      - id: pick-4-false-store-lanes
+        type: custom
+        source: pick-4
+        target: store-lanes
+        sourceHandle: "false"
+        targetHandle: target
+      - id: pick-4-child-image-executor-child-image-executor-4
+        type: custom
+        source: pick-4
+        target: child-image-executor-4
+        sourceHandle: child-image-executor
+        targetHandle: target
+      - id: child-image-executor-4-source-store-lanes
+        type: custom
+        source: child-image-executor-4
+        target: store-lanes
+        sourceHandle: source
+        targetHandle: target
+      - id: child-image-executor-4-fail-branch-store-lanes
+        type: custom
+        source: child-image-executor-4
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: pick-4-child-quality-reviewer-child-quality-reviewer-4
+        type: custom
+        source: pick-4
+        target: child-quality-reviewer-4
+        sourceHandle: child-quality-reviewer
+        targetHandle: target
+      - id: child-quality-reviewer-4-source-store-lanes
+        type: custom
+        source: child-quality-reviewer-4
+        target: store-lanes
+        sourceHandle: source
+        targetHandle: target
+      - id: child-quality-reviewer-4-fail-branch-store-lanes
+        type: custom
+        source: child-quality-reviewer-4
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: lane-5-source-bind-5
+        type: custom
+        source: lane-5
+        target: bind-5
+        sourceHandle: source
+        targetHandle: target
+      - id: lane-5-fail-branch-store-lanes
+        type: custom
+        source: lane-5
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: bind-5-source-pick-5
+        type: custom
+        source: bind-5
+        target: pick-5
+        sourceHandle: source
+        targetHandle: target
+      - id: pick-5-false-store-lanes
+        type: custom
+        source: pick-5
+        target: store-lanes
+        sourceHandle: "false"
+        targetHandle: target
+      - id: pick-5-child-image-executor-child-image-executor-5
+        type: custom
+        source: pick-5
+        target: child-image-executor-5
+        sourceHandle: child-image-executor
+        targetHandle: target
+      - id: child-image-executor-5-source-store-lanes
+        type: custom
+        source: child-image-executor-5
+        target: store-lanes
+        sourceHandle: source
+        targetHandle: target
+      - id: child-image-executor-5-fail-branch-store-lanes
+        type: custom
+        source: child-image-executor-5
+        target: store-lanes
+        sourceHandle: fail-branch
+        targetHandle: target
+      - id: pick-5-child-quality-reviewer-child-quality-reviewer-5
+        type: custom
+        source: pick-5
+        target: child-quality-reviewer-5
+        sourceHandle: child-quality-reviewer
+        targetHandle: target
+      - id: child-quality-reviewer-5-source-store-lanes
+        type: custom
+        source: child-quality-reviewer-5
+        target: store-lanes
+        sourceHandle: source
+        targetHandle: target
+      - id: child-quality-reviewer-5-fail-branch-store-lanes
+        type: custom
+        source: child-quality-reviewer-5
+        target: store-lanes
+        sourceHandle: fail-branch
         targetHandle: target
       - id: route-decide-decide
         type: custom

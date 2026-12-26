@@ -250,7 +250,7 @@ test("a fail-branch edge takes a failed node's path; without one the Run fails; 
   );
 });
 
-test("package 0.6.0 (the loop of 0.5.0): a stub exchange walks every edge of the loop, and each iteration's length stays inside loop_count", async () => {
+test("package 0.7.0: a stub exchange walks every edge of the loop, and each iteration's length stays inside loop_count", async () => {
   const { readFileSync } = await import("node:fs");
   const { parse } = await import("yaml");
   const graph = parse(
@@ -314,6 +314,8 @@ test("package 0.6.0 (the loop of 0.5.0): a stub exchange walks every edge of the
     outcome?: string;
     booklet?: string;
     code?: string;
+    /** What each lane's own exchange replies. */
+    lane?: string;
   }[] = [
     // A finish and a pause share the route's stop edge; the Run's outcome tells them apart.
     {
@@ -339,6 +341,26 @@ test("package 0.6.0 (the loop of 0.5.0): a stub exchange walks every edge of the
       booklet: "partial",
     },
     { replies: [...services.map((s) => reply("child:" + s)), reply("pause")] },
+    // K12: rounds of one to five picture lanes, drawn then checked, and a round with
+    // nothing to run. A lane that fails, or finds no step, ends alone.
+    ...["image-executor", "quality-reviewer"].map((service) => ({
+      replies: [
+        ...[1, 2, 3, 4, 5].map((n) => reply("lanes-" + n)),
+        reply("again"),
+        reply("pause"),
+      ],
+      lane: "child:" + service,
+    })),
+    ...["lane-", "child-image-executor-", "child-quality-reviewer-"].map(
+      (id) => ({
+        replies: [reply("lanes-5"), reply("pause")],
+        lane: "child:" + (id === "lane-" ? "image-executor" : id.slice(6, -1)),
+        fail: [1, 2, 3, 4, 5].map((n) => id + n),
+        outcome: "partial",
+        booklet: "partial",
+      }),
+    ),
+    { replies: [reply("lanes-5"), reply("pause")], lane: "pause" },
     {
       replies: [
         reply("ask"),
@@ -403,6 +425,10 @@ test("package 0.6.0 (the loop of 0.5.0): a stub exchange walks every edge of the
       async tool(n) {
         if (script.fail?.includes(n.id)) throw new Error("failed");
         if (n.toolName !== "booklet_exchange_v2") return { structured: {} };
+        if (n.id.startsWith("lane-")) {
+          assert.equal(n.params.request, `{"lane":${n.id.slice(5)}}`);
+          return { structured: reply(script.lane!) };
+        }
         sent.push(n.params);
         return { structured: script.replies.shift() };
       },
@@ -433,24 +459,20 @@ test("package 0.6.0 (the loop of 0.5.0): a stub exchange walks every edge of the
     // The first exchange sends the loop's initial carry and no decision (commitment 9).
     assert.deepEqual(
       [sent[0].request, sent[0].decision, sent[0].executionReady],
-      ["{}", "", "true"],
+      ['{"lanes":5}', "", "true"],
     );
-    let last: string | undefined;
-    for (const t of sim.trace) {
-      if (last) walked.add(last + ">" + t.node);
-      last = t.node + "@" + t.handle;
-    }
+    for (const t of sim.trace) walked.add(t.node + "@" + t.handle);
   }
   // Every edge inside the loop was taken by some run.
   const inLoop = new Set(
     graph.nodes.filter((n: any) => n.data.isInLoop).map((n: any) => n.id),
   );
-  // Keyed by the edge's handle too: one target reached by two cases needs both.
+  // Keyed by the edge's handle: one target reached by two cases needs both. The simulator
+  // follows every edge of the handle a node ends by.
   const missing = graph.edges
     .filter(
       (e: any) =>
-        inLoop.has(e.source) &&
-        !walked.has(e.source + "@" + e.sourceHandle + ">" + e.target),
+        inLoop.has(e.source) && !walked.has(e.source + "@" + e.sourceHandle),
     )
     .map((e: any) => e.source + ">" + e.target + "@" + e.sourceHandle);
   assert.deepEqual(missing, []);

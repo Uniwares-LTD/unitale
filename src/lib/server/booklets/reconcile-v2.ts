@@ -113,7 +113,7 @@ export async function reconcileBookletWorkV2(
     ? observed && managerDecideNodes.includes(observed)
       ? observed
       : "decide"
-    : `child-${before.service}`;
+    : `child-${before.service}` + (before.lane ? `-${before.lane}` : "");
   const summary = (
     row: typeof before,
     reason?: string,

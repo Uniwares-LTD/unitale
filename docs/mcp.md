@@ -1037,7 +1037,7 @@ imported.
   and every reference's current revision; the originals' read is shared by the fill and
   the registration, so it is one command per Prepare (before K10, one per original).
   The app does not choose a whole-book review's continuity pairs: that stays the
-  Manager's. Since K11 an image-executor prepare may carry one to four items, one picture of
+  Manager's. Since K11 an image-executor prepare may carry several items (one to five since K12), one picture of
   one subject each, in drawing order. The exchange splits them before any fill: the first is
   prepared and drawn now, the others wait in the checkpoint's `pictures`, bound to the Run:
   one shared copy of the prepare's other arguments and each waiting item, at most 16 KiB
@@ -1057,8 +1057,21 @@ imported.
   whose Generate never ran or was refused; a drawn one (its Generate registered) is the
   app's to keep, save, review or recover, like any picture. Undrawn targets not sent again
   stay listed; a prepare removes only the ones it draws, once its step passes the guard (a
-  prepare refused at its fill or guard leaves the list as it was). More than four items, two items for
+  prepare refused at its fill or guard leaves the list as it was). More than five items, two items for
   one subject or a subject sent twice is refused before anything runs.
+- **Pictures side by side (K12):** a request with `lanes` (1 to 5, the picture lanes the
+  Manager package has) lets the exchange dispatch a decision's pictures together. Each
+  dispatched step is parked in the checkpoint's `lanes` with its own `pending`, its work row
+  names its `lane`, and the reply is `lanes-<n>`. Each lane then calls the exchange with only
+  `{"lane":n}`, a read that returns its request and originals. The next exchange waits for
+  every result, stores the originals side by side and takes each result in by its own
+  transaction, passing ones first; their reviews go out as the next round. A picture that is
+  not accepted ends the waiting queue, not the other lanes. A pause is kept until every paid
+  result is in. When the time budget ends first, the reply is `again` or the next round, and
+  the rest is taken in then. A new Run takes in the lanes of the Run before. One without a
+  result is shown to the Manager and stays in its lane until a later Run or the Manager's
+  `reconcile_work` finds the result, which is then taken in like any other, once. A picture the store refuses (its size or format) leaves its lane:
+  the Run pauses with the cause and the next Run goes to the Manager. Without `lanes`, pictures are drawn one by one.
 - **Time budget:** the chain starts a step only when, judged by the longest leg between
   two chain starts so far, the exchange should still answer within 7 s of its start. A
   picture's Generate always starts, because its Prepare is already consumed. Otherwise it replies `decide`

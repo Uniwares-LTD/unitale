@@ -40,11 +40,18 @@ export function suiteFixture(managerWorkflowId: string = randomUUID()) {
   const graph = exported.workflow.graph as {
     nodes: { id: string; data: Record<string, unknown> }[];
   };
+  // A picture lane (K12) runs the same specialist as the step alone.
+  const lane = /^(child-.+)-[1-5]$/;
+  for (const node of graph.nodes) {
+    const own = lane.exec(node.id);
+    if (own) node.data.provider_id = "configured-" + own[1];
+  }
   const children = Object.fromEntries(
     graph.nodes
       .filter(
         (node) =>
           node.id.startsWith("child-") &&
+          !lane.test(node.id) &&
           node.data.provider_type === "workflow",
       )
       .map((node) => {

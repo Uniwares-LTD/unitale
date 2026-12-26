@@ -148,7 +148,7 @@ Carried by other issues:
   allowance scales with the items redone, starting from 2 pictures and 8 text calls per item.
 
 Not tracked by an issue (recorded in the [package review](features/booklet-generation/package-review.md)): the G5
-decision (worker picture storage, waits for `retain` timings), K12 (pictures drawn in parallel, not built), a test
+decision (worker picture storage, waits for `retain` timings), K12 (pictures side by side, built on a branch, not approved), a test
 for the character picker (K7), three of the 8 real journeys, and production set-up (storage keys, recovery).
 
 ## Staging fix: typed-change pauses (2026-12-21)

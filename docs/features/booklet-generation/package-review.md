@@ -19,7 +19,7 @@ differs from the code, this document is the record.
 - **Journey 5** ([record](journey-5.md); "The Fox and the Lantern", the fifth of the owner's 8 real journeys, 2026-12-20): before the fix the first part on 0.6.0 asked the story checkpoint five times and paused at the style checkpoint; after the release it was resumed at 14:10 and finished at 14:20:41 (one Manager run of 442 s, 40 exchanges, median 4.0 s). Evidence: `output/journeys/p7-real-5d/` and `output/journeys/p7-real-5d-view/` (git-ignored).
 - **Verified on journey 5:** G25, K10 and K11 on a real book, G18 in a browser (WebP at `w=1080`, 75 to 160 KB, `srcset`). **Not verified yet:** auto-continue at a step limit (not reached), the waiting-panel strip, the Cancel button on a short-credit quote, the cap of 16 for several references and the four-reference limit on the Manager's own references.
 - **Closed by the replay and journey 5:** C5, C6, C8, G8 and G18. **Published and replayed, not yet exercised on a real book:** C4, C7, G7 and G9 (QA #251 covers them).
-- **Open (G20 to G24 now tracked in their own issues, the rest without an issue):** G5, G10, G11, G16, G19 to G24; K7 (evidence from real journeys, see below); K12 (not built).
+- **Open (G20 to G24 now tracked in their own issues, the rest without an issue):** G5, G10, G11, G16, G19 to G24; K7 (evidence from real journeys, see below); K12 (built on a branch, not approved).
 - **After #64 closed (2026-12-20):** G21, G22 and G23 moved to #256; G20 and G24 to #258; the style gallery is #257;
   the flows not yet seen on a real book are part 6 of QA #251. The others stay recorded here without an issue.
   The first staging backup was taken through the approval route on 2026-12-20.
@@ -527,12 +527,21 @@ these entries are its amendment.
 - Gate: a paid corpus replay of 0.5.0 against 0.6.0 and a real book (journey 5) with four
   pages drawn from one decision.
 
-### K12 — Pictures drawn in parallel (not built)
+### K12 — Pictures drawn and reviewed side by side (built on a branch, not approved)
 
-**Status 2026-12-20:** open, not built.
+**Status 2026-12-26:** built as Manager 0.7.0 for #271, tested with fixtures only. The design
+needs the owner's approval; nothing is published. K12 was "not now" on 2026-12-20, waiting for
+picture storage in the worker, a Dify probe of parallel branches in a child, provider rate
+limits and measured image times.
 
-- Not built: needs picture storage in the worker, a Dify probe of parallel branches in a
-  child, provider rate limits and measured image times.
+- The branches are in the Manager's loop, not in a child, and each picture keeps its own
+  Prepare, Generate, retention, save and review, so the first two are not needed. A prepare
+  names one to five pictures. Up to five steps run at once, each in its own lane.
+- Still open: a probe of the lanes on the deployed Dify, the image provider's rate limit for
+  five calls at once, and a real book's times.
+- Trade-off: when one picture fails, the others of its round are already paid for. Drawn one
+  by one, the pictures after a failed one are not drawn. Cost per picture is unchanged.
+- The app opens lanes only for a Manager that says it has them, so 0.6.0 works as before.
 
 ## Where the reviews looked
 
