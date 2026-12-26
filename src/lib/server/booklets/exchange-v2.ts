@@ -37,6 +37,9 @@ import { dbMeter } from "../mongo";
 import { id } from "./documents";
 import {
   askedForInputAbout,
+  leftOutOfWhole,
+  namedBeyondRevision,
+  newSubjects,
   onlyAskedForInput,
   type AssessmentV2,
   type RevisionV2,
@@ -1403,7 +1406,13 @@ export function bookletExchangeToolV2(deps: {
         const { action: name, ...args } = item;
         const guardAction =
           name === "service" ? String(args.service ?? "") : name;
-        const final = name === "service" && args.final === true;
+        // A cast or locations is not final because its new subjects are indexed first. Made
+        // again it mostly has none, and what it left out can only be kept by the app (#251).
+        const final =
+          name === "service" &&
+          (args.final === true ||
+            (args.intent === "revise" &&
+              ["cast", "locations"].includes(String(args.operation))));
         let childArgs = name === "service" ? omit(args, ["final"]) : args;
         if (refusal || reply.next !== decides) {
           outcomes.push({ action: name, status: "skipped" });
@@ -1875,6 +1884,51 @@ export function bookletExchangeToolV2(deps: {
         // A specialist that only asked for input made nothing to save; its childResult
         // outcome hands the request to the Manager, not a refused save (#64, P7 real journey 1).
         if (onlyAskedForInput(row.resultPayload)) return;
+        // Saving one part beside one the checks refused changes the next request, so a repeat
+        // was never seen as one and was paid for again and again: the Manager decides (#251).
+        if (namedBeyondRevision(row.resultPayload)) return;
+        // A new character or place is indexed before its cast is saved, or the roster naming
+        // it is refused. The Manager does that for the first cast; for one made again it is
+        // told to revise the roster first, so the app does (#251).
+        const added = newSubjects(row, s.production.subjects);
+        const addedTargets: string[] = [];
+        if (added.size) {
+          const kind = row.operation === "cast" ? "character" : "location";
+          const known = s.production.subjects.filter((x) => x.kind === kind);
+          const limit =
+            p.creativeConfigSnapshot[
+              kind === "character" ? "maxCharacters" : "maxLocations"
+            ];
+          if (
+            known.length + added.size > limit ||
+            !known.some((x) =>
+              x.artifacts.some(
+                (a) => a.kind === "description" && a.currentRevisionId,
+              ),
+            )
+          )
+            return;
+          const artifacts = [...added.keys()].map((subjectId) => ({
+            subjectId,
+            artifactId: subjectId.slice(0, 116) + "-description",
+            kind: "description",
+          }));
+          await run(
+            "index",
+            {
+              subjects: [...added].map(([id, label]) => ({
+                id,
+                kind,
+                label,
+                pageRole: null,
+              })),
+              artifacts,
+            },
+            index,
+          );
+          addedTargets.push(...artifacts.map((a) => a.artifactId));
+          await refresh();
+        }
         const revisions: Obj[] = [];
         if (row.service === "image-executor") {
           const output = z
@@ -1972,7 +2026,7 @@ export function bookletExchangeToolV2(deps: {
             ...(isObj(prepared) ? { prepared } : {}),
           });
         } else
-          for (const target of row.targetIds) {
+          for (const target of [...row.targetIds, ...addedTargets]) {
             await refresh();
             if (!artifactOf(target)) continue;
             // Its own item asked for input or failed, and made nothing: there is nothing to
@@ -1984,6 +2038,14 @@ export function bookletExchangeToolV2(deps: {
             if (
               owner &&
               askedForInputAbout(row, [owner.id], { orFailed: true })
+            )
+              continue;
+            // Never described yet and left out: there is nothing to save or to keep.
+            if (
+              owner &&
+              owner.kind !== "book" &&
+              !artifactOf(target)?.currentRevisionId &&
+              leftOutOfWhole(row, owner.id)
             )
               continue;
             const saved = await run(
@@ -3741,6 +3803,27 @@ function fillStore(
           },
         },
       ) as never,
+    // Since the last one that succeeded: a fresh one that failed is sent afresh again.
+    escaped: async (operation) => {
+      const recent = await db
+        .collection<WorkV2>("bookletWork")
+        .find(
+          {
+            ...owner,
+            service: "story-planner",
+            operation,
+            status: { $in: ["succeeded", "partial", "failed"] },
+          },
+          { projection: { status: 1, resultPayload: 1 } },
+        )
+        .sort({ createdAt: -1 })
+        .limit(8)
+        .toArray();
+      const made = recent.findIndex((row) => row.status === "succeeded");
+      return (made < 0 ? recent : recent.slice(0, made)).some((row) =>
+        namedBeyondRevision(row.resultPayload),
+      );
+    },
     ownerId,
     asset: async (assetId) => {
       const row = await db.collection("bookletAssets").findOne(
