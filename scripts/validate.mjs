@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { removeStale } from "./mongo-temp.mjs";
-import { cleanHead, plan } from "./validation-scope.mjs";
+import { checkTimeout, cleanHead, plan } from "./validation-scope.mjs";
 
 const scope = plan(process.argv.slice(2));
 if (scope.dryRun) {
@@ -20,9 +20,10 @@ if (scope.dryRun) {
 }
 const npm = process.env.npm_execpath;
 if (!npm) throw Error("Run this script through npm.");
-const timeout = Number(process.env.VALIDATE_CHECK_TIMEOUT_MS ?? 300000);
-if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2147483647)
-  throw Error("Invalid VALIDATE_CHECK_TIMEOUT_MS");
+const limit = (name) =>
+  checkTimeout(name, process.env.VALIDATE_CHECK_TIMEOUT_MS);
+// Refuse an invalid setting before any check runs.
+limit("");
 const id = randomUUID();
 const root = path.resolve("output/validation");
 const dir = path.join(root, "runs", id);
@@ -216,6 +217,7 @@ async function run(check, args) {
       capture("Outstanding account files: " + outstanding.join(", ") + "\n");
     }
   }
+  const timeout = limit(check.name);
   const timer = setTimeout(() => {
     timedOut = true;
     reportOutstanding();

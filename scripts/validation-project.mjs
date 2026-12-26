@@ -1,12 +1,17 @@
-const modelChecks = [
-  "typecheck",
-  "check:docs",
-  "test",
+// These run only files from tests/accounts, so a complete test:accounts run covers them.
+export const accountSuites = [
   "test:booklet-repositories",
   "test:booklet-lifecycle-media",
   "test:booklet-application",
   "test:booklet-mcp",
   "test:booklet-foundation",
+];
+
+const modelChecks = [
+  "typecheck",
+  "check:docs",
+  "test",
+  ...accountSuites,
   "test:booklet-modules",
   "test:booklet-compat",
 ];
