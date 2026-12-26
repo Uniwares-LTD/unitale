@@ -48,7 +48,7 @@ export function copyStored<T>(value: T): T {
 const copy = copyStored;
 
 /** The read's options other than its session, which every read of the exchange shares. */
-function withoutSession(options: Document | undefined): Document {
+export function withoutSession(options: Document | undefined): Document {
   const rest = { ...options };
   delete rest.session;
   return rest;
@@ -76,16 +76,31 @@ function identity(filter: Document) {
 }
 
 /**
- * Whether `row` matches `filter`, for filters of plain equalities and `$in` lists of
- * plain values on top-level fields whose stored value is plain; `undefined` for any
- * other filter, which the database answers.
+ * Whether `row` matches `filter`, for filters of plain equalities, null and `$in` lists of
+ * plain values, on fields (dotted ones too) whose stored value is plain or missing;
+ * `undefined` for any other filter, which the database answers.
  */
-function matches(row: Document, filter: Document): boolean | undefined {
+export function matches(row: Document, filter: Document): boolean | undefined {
   let all = true;
   for (const [field, wanted] of Object.entries(filter)) {
-    if (field.startsWith("$") || field.includes(".")) return undefined;
-    const stored = row[field];
-    if (stored !== undefined && !plain(stored)) return undefined;
+    if (field.startsWith("$")) return undefined;
+    let stored: unknown = row;
+    for (const part of field.split(".")) {
+      if (stored === undefined || stored === null || plain(stored)) {
+        // Nothing is stored under a plain value or a missing one.
+        stored = undefined;
+        break;
+      }
+      // An array on the way matches by its items: the database answers it.
+      if (Object.getPrototypeOf(stored) !== Object.prototype) return undefined;
+      stored = (stored as Document)[part];
+    }
+    if (stored !== undefined && stored !== null && !plain(stored))
+      return undefined;
+    if (wanted === null) {
+      if (stored !== undefined && stored !== null) all = false;
+      continue;
+    }
     if (plain(wanted)) {
       if (stored !== wanted) all = false;
       continue;
@@ -99,6 +114,7 @@ function matches(row: Document, filter: Document): boolean | undefined {
     ) {
       if (
         stored === undefined ||
+        stored === null ||
         !(wanted as { $in: unknown[] }).$in.includes(stored)
       )
         all = false;
@@ -110,7 +126,7 @@ function matches(row: Document, filter: Document): boolean | undefined {
 }
 
 /** `row` under an inclusion projection of top-level fields; `undefined` for any other. */
-function project(
+export function project(
   row: Document,
   projection: Document | undefined,
 ): Document | undefined {

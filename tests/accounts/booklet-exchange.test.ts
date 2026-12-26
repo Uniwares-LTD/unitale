@@ -600,7 +600,11 @@ test("booklet exchange", async (t) => {
         await admin.command({
           configureFailPoint: "failCommand",
           mode: { times: 1 },
-          data: { failCommands: ["insert"], errorCode: 2, errorLabels: [] },
+          data: {
+            failCommands: ["insert", "bulkWrite"],
+            errorCode: 2,
+            errorLabels: [],
+          },
         });
         let aborted: string[] = [];
         try {
@@ -1453,7 +1457,8 @@ test("booklet exchange", async (t) => {
           }),
         );
         // A result already recorded: the production read before the transaction is reused for
-        // its facts; the transaction reads it once more (#64).
+        // its facts; the transaction reads it again with its other known rows, in one
+        // aggregate (issue 271).
         const reads: string[] = [];
         const counted = (event: CommandStartedEvent) => {
           if (
@@ -1470,7 +1475,7 @@ test("booklet exchange", async (t) => {
           childResult: { callId: "call-real" },
         });
         client.off("commandStarted", counted);
-        assert.equal(reads.length, 2, "production reads");
+        assert.equal(reads.length, 1, "production reads");
         t.diagnostic(
           JSON.stringify(
             reviewing.outcomes.map((o: any) => o.action + ":" + o.status),
@@ -7722,7 +7727,11 @@ test("booklet exchange", async (t) => {
         await admin.command({
           configureFailPoint: "failCommand",
           mode: { times: 1 },
-          data: { failCommands: ["insert"], errorCode: 2, errorLabels: [] },
+          data: {
+            failCommands: ["insert", "bulkWrite"],
+            errorCode: 2,
+            errorLabels: [],
+          },
         });
         try {
           const reply = await exchange({

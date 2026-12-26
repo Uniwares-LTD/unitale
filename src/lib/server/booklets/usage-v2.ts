@@ -702,5 +702,37 @@ export function refreshBookletUsageV2(
     });
   });
   refreshes.add(work);
+  const before = running.get(productionId);
+  const both = before ? Promise.all([before, work]) : work;
+  running.set(productionId, both);
   void work.finally(() => refreshes.delete(work));
+  void both.finally(() => {
+    if (running.get(productionId) === both) running.delete(productionId);
+  });
+}
+
+/** The refreshes still running in this process, by production. */
+const running = new Map<string, Promise<unknown>>();
+/** No longer than a transaction run twice would cost. */
+const refreshWaitMs = 1000;
+/**
+ * Waits for the production's running refresh. Its write lands on the row an exchange's
+ * transaction replaces: when they overlap, the database refuses the transaction at its
+ * last write and all of it runs again.
+ */
+export async function usageRefreshed(productionId: string) {
+  const work = running.get(productionId);
+  if (!work) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    work,
+    new Promise((resolve) => {
+      timer = setTimeout(() => {
+        // One that hangs is waited for once, not by every later exchange.
+        if (running.get(productionId) === work) running.delete(productionId);
+        resolve(undefined);
+      }, refreshWaitMs);
+    }),
+  ]);
+  clearTimeout(timer);
 }

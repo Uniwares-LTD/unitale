@@ -3014,9 +3014,10 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
               composed.replies.length,
           );
           t.diagnostic(commands.join(", "));
-          // The plan's P2 exit: below 101 (101 in the R2 profile).
+          // The plan's P2 exit was below 101; reading ahead and sending the new records
+          // together left 62 (issue 271).
           assert.ok(
-            commands.length < 101,
+            commands.length < 75,
             commands.length + " commands: " + commands.join(", "),
           );
           // 4. The five pictures: prepare, then the app generates, retains, saves and reviews each.
