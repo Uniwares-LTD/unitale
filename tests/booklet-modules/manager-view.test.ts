@@ -147,6 +147,36 @@ test("what the bounded facts left out is listed, not flagged", () => {
   );
 });
 
+test("the book's language is named in words, after the facts (#251)", () => {
+  const named = (tag?: string) => {
+    const context = long();
+    context.production = {
+      ...context.production,
+      brief: { ...context.production?.brief, language: { tag } },
+    };
+    return managerContext(context);
+  };
+  const english = named("en");
+  assert.equal(
+    JSON.parse(english).bookletLanguage,
+    "English. Write every question, label and reason for the creator in English.",
+  );
+  // In a context under the cap, only what to do next follows it.
+  const keys = Object.keys(JSON.parse(english));
+  assert.deepEqual(
+    keys
+      .slice(keys.indexOf("bookletLanguage") + 1)
+      .filter((key) => !/Next$/.test(key)),
+    [],
+  );
+  assert.match(
+    JSON.parse(named("ar")).bookletLanguage,
+    /^Arabic\. .* in Arabic\.$/,
+  );
+  assert.match(JSON.parse(named("not a tag")).bookletLanguage, /^not a tag\./);
+  assert.ok(!("bookletLanguage" in JSON.parse(named())));
+});
+
 test("a stand-in latest stays marked, and its result is sent without hashes", () => {
   const latest = {
     callId: "cast-1",
