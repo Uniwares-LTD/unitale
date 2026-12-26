@@ -928,7 +928,8 @@ imported.
   revision 29's facts, what `read_document` gave it: `production` (brief, configuration, a new version's
   `sourceSubjects`), `contents` (each artifact's current revision, 48 KiB in all, the
   rest named in `contentsOmitted`), `latest` (the latest work's result, up to 32 KiB)
-  and `imageSettings` (the latest picture request's settings). **Built in
+  and `imageSettings` (the latest picture request's settings). The view also names the book's
+  language in words (`bookletLanguage`), which the Manager writes to the creator in. **Built in
   `manager-view-v2.ts` (P1b, #64):** the Manager reads `managerView`, a projection of the
   facts the guard and the fills keep whole: no hash, binding, fence or document handle;
   each current revision once, in `sources`, in index order; the index shows `saved` and

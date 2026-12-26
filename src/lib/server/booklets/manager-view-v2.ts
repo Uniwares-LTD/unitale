@@ -124,6 +124,7 @@ export function managerView(context: Obj): Obj {
     // A proposal's own hashes are the app's to check; the Manager saves it by callId.
     latest: strip(context.latest ?? null),
     imageSettings: context.imageSettings ?? null,
+    ...languageView(context.production?.brief?.language?.tag),
   };
   // The unaccepted list alone did not stop a finished book from pausing (#251, Book A):
   // say what to review next, or to call complete once nothing unaccepted remains, unless
@@ -157,6 +158,25 @@ export function managerView(context: Obj): Obj {
     if (finish) view.completeNext = finish;
   }
   return view;
+}
+
+/**
+ * The book's language by name, near the end of what the Manager reads. Its prompt says
+ * "in the booklet language", and only the brief's short tag, thousands of characters
+ * earlier, said which: an English book was asked its first question in Spanish (staging
+ * 2026-12-26, run 322fef2d).
+ */
+function languageView(tag: unknown) {
+  if (typeof tag !== "string" || !tag) return {};
+  let name = tag;
+  try {
+    name = new Intl.DisplayNames(["en"], { type: "language" }).of(tag) ?? tag;
+  } catch {
+    // Not a language tag this server knows: its own text still names it.
+  }
+  return {
+    bookletLanguage: `${name}. Write every question, label and reason for the creator in ${name}.`,
+  };
 }
 
 function unacceptedView(context: Obj, index: Obj[]) {
