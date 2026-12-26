@@ -2462,7 +2462,7 @@ test("booklet application facade", async (t) => {
           },
           2,
         );
-        const use = (subjectId: string) =>
+        const spend = (subjectId: string) =>
           db.collection("consumptionAllocations").insertOne({
             _id: ("used-" + subjectId) as never,
             orderId,
@@ -2471,7 +2471,7 @@ test("booklet application facade", async (t) => {
             funding: { kind: "included" },
             revoked: false,
           });
-        await use("olive");
+        await spend("olive");
         assert.deepEqual(await change(), {
           category: "reference",
           subjects: [
@@ -2480,7 +2480,7 @@ test("booklet application facade", async (t) => {
           ],
           soldOut: false,
         });
-        await use("rusty");
+        await spend("rusty");
         assert.equal((await change())?.soldOut, true);
         await ask(db, id, approvalTurn, 3);
         // Once the story stage is locked, nothing here can be revised.

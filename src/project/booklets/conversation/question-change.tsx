@@ -84,9 +84,14 @@ export function useQuestionChange(
           subjects: chosen,
         },
       });
+      // With some of them out of changes, the one the text is about may be among those:
+      // none is ticked until the creator says which.
+      const undecided =
+        choosable && !picked && scope.subjects.some((s) => s.soldOut);
+      if (undecided) setPicked([]);
       setQuote({
         requestId,
-        subjects: chosen,
+        subjects: undecided ? [] : chosen,
         version: view.version,
         quoteHash: result.quoteHash,
         credits: result.credits,
