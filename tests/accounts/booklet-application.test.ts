@@ -35,6 +35,7 @@ import {
   adminBookletView,
   readOnlyDb,
 } from "../../src/lib/server/booklets/admin-books";
+import { adminBookletHistory } from "../../src/lib/server/booklets/admin-history";
 import {
   bookletAdminView,
   updateBookletDefaultPackage,
@@ -2390,6 +2391,369 @@ test("booklet application facade", async (t) => {
           },
         );
         assert.equal(await change(), null);
+      },
+    );
+
+    await t.test(
+      "#228 the administrator's history explains a stuck book on its own",
+      async () => {
+        const { db, catalog, app } = await fixture(100);
+        const { productionId: id, runId } = await app.start(start(catalog));
+        const other = await app.start(start(catalog));
+        const requestId = await ask(
+          db,
+          id,
+          {
+            version: 1,
+            parts: [
+              { type: "prose", text: "The package allows two characters." },
+              {
+                type: "question",
+                id: "cast",
+                kind: "single",
+                prompt: "What should I prioritize?",
+                options: [
+                  { id: "two", label: "Keep two friends" },
+                  { id: "seven", label: "Keep all seven" },
+                ],
+                freeText: true,
+              },
+            ],
+          },
+          1,
+        );
+        const at = (seconds: number) => new Date(Date.now() + seconds * 1000);
+        await db.collection("bookletRepositoryWrites").updateOne(
+          { "result.humanRequest.requestId": requestId },
+          {
+            $set: {
+              reply: {
+                key: "reply",
+                hash: "a".repeat(64),
+                response: {
+                  version: 1,
+                  kind: "answer",
+                  choices: ["two"],
+                  text: "Mira, a bearer of gifts, and Tom, cupbearer of the king. Keep it basic.\nBasic black-and-white words only. Bearer abcdefghijklmnopqrst\nBasic dXNlcjpwYXNz\nBearer correct-horse-battery-staple",
+                },
+                authTime: 1,
+                at: at(2),
+              },
+            },
+          },
+        );
+        const refusal = (productionId: string, run: string, reason: string) =>
+          db.collection("bookletRepositoryWrites").insertOne({
+            _id: fingerprint(["refusal", productionId]) as never,
+            ownerId: owner.uid,
+            productionId,
+            scope: "exchange-v2:" + productionId,
+            key: "5:" + run,
+            inputHash: "a".repeat(64),
+            result: {
+              next: "decide-strong",
+              outcomes: [{ action: "service", status: "refused" }],
+              refusal: { action: "service", reason },
+            },
+            createdAt: at(3),
+          });
+        await refusal(
+          id,
+          runId,
+          "Refused begin_work: cast-1 already ran. Bearer abc.def Basic lowercase https://x.test/a?token=hidden",
+        );
+        await refusal(
+          other.productionId,
+          other.runId,
+          "Another book's refusal",
+        );
+        await db.collection("runDecisions").insertOne({
+          _id: "history-decision" as never,
+          uid: owner.uid,
+          jobId: runId,
+          nodeId: "human",
+          token: "decision-token",
+          status: "pending",
+          error: "The answer was not accepted.",
+          createdAt: at(4),
+        });
+        await db.collection("runtimeLogs").insertOne({
+          _id: "history-log" as never,
+          event: "mcp-tool",
+          productionId: id,
+          toolName: "booklet_exchange_v2",
+          outcome: "timeout",
+          requestId: "request-1",
+          timestamp: at(5),
+        });
+        // The same call, recorded again when its work ended after the timeout.
+        await db.collection("runtimeLogs").insertOne({
+          _id: "history-log-late" as never,
+          event: "mcp-tool",
+          productionId: id,
+          toolName: "booklet_exchange_v2",
+          outcome: "late",
+          requestId: "request-1",
+          timestamp: at(5.5),
+        });
+        await settle(db, runId, "failed");
+        await db.collection("aiJobs").updateOne(
+          { _id: runId as never },
+          {
+            $set: {
+              updatedAt: at(6),
+              execution: {
+                status: "succeeded",
+                outputs: {
+                  booklet_result: JSON.stringify({
+                    status: "partial",
+                    code: "paused",
+                    reason: "The cast result is not shown here.",
+                  }),
+                },
+              },
+            },
+          },
+        );
+
+        const names = (await db.listCollections().toArray())
+          .map((c) => c.name)
+          .filter((name) => !["auditEvents", "control"].includes(name))
+          .sort();
+        const snapshot = async () =>
+          JSON.stringify(
+            await Promise.all(
+              names.map((name) =>
+                db.collection(name).find().sort({ _id: 1 }).toArray(),
+              ),
+            ),
+          );
+        const before = await snapshot();
+        const { history } = await adminBookletView(db, admin, id, null);
+        assert.equal(await snapshot(), before);
+
+        // What the owner typed, was shown and answered, then each failure, in order.
+        assert.deepEqual(
+          history.entries
+            .filter((e) => e.kind !== "credits")
+            .map((e) => [e.kind, e.title, e.error]),
+          [
+            ["owner", "Story idea", false],
+            ["run", "Work started", false],
+            ["shown", "Question", false],
+            ["owner", "Answer", false],
+            ["refusal", "App refused: service", true],
+            ["refusal", "An answer could not be delivered", true],
+            ["step", "Tool call failed: booklet_exchange_v2", true],
+            // The question's work changed, so the owner's page asks about that: no pause.
+            ["run", "Work ended: failed", true],
+          ],
+        );
+        const of = (title: string) =>
+          history.entries.find((e) => e.title === title)!;
+        assert.equal(of("Story idea").detail, brief.idea);
+        assert.equal(
+          of("Question").detail,
+          "The package allows two characters.\nWhat should I prioritize?\n• Keep two friends\n• Keep all seven",
+        );
+        // The owner's ordinary words stay; a credential typed by mistake does not.
+        assert.equal(
+          of("Answer").detail,
+          "Keep two friends\nMira, a bearer of gifts, and Tom, cupbearer of the king. Keep it basic.\nBasic black-and-white words only. [REDACTED]\n[REDACTED]\n[REDACTED]",
+        );
+        assert.match(of("App refused: service").detail!, /cast-1 already ran/);
+        assert.match(
+          of("Work ended: failed").detail!,
+          /The cast result is not shown here\./,
+        );
+        assert.equal(of("Work ended: failed").pause, null);
+        assert.ok(
+          of("App refused: service").ids.some((ref) => ref.value === runId),
+        );
+        assert.deepEqual(history.shortened, []);
+        // No credential, no decision token and no other book reaches the page.
+        assert.doesNotMatch(
+          JSON.stringify(history),
+          /abc\.def|lowercase|hidden|decision-token|Another book/,
+        );
+
+        // Only a real pause is called one, and only what the owner saw is quoted.
+        const jobs = db.collection("aiJobs");
+        const job = (await jobs.findOne({ _id: runId as never }))!;
+        const endOf = async (
+          set: object,
+          shown: "general" | "book-limit" | "charge-failed" | null = null,
+        ) => {
+          await jobs.replaceOne({ _id: runId as never }, { ...job, ...set });
+          const row = (await db
+            .collection("bookletProductions")
+            .findOne({ _id: id as never }))!;
+          const { entries } = await adminBookletHistory(
+            readOnlyDb(db),
+            row as never,
+            shown && { message: shown, reason: null },
+          );
+          const end = entries.find((e) => e.id === "end:" + runId);
+          return end && [end.title, end.pause, end.error];
+        };
+        const ran = (status: string, result?: object) => ({
+          status,
+          outputs: result ? { booklet_result: JSON.stringify(result) } : {},
+        });
+        // Between two polls the job is "unknown" while its Run still works.
+        assert.equal(
+          await endOf({
+            status: "unknown",
+            failure: "timeout",
+            execution: ran("running"),
+          }),
+          undefined,
+        );
+        // Finished well, with its charge still settling.
+        assert.deepEqual(
+          await endOf({
+            status: "unknown",
+            failure: "timeout",
+            execution: ran("succeeded"),
+          }),
+          ["Work ended: succeeded", null, false],
+        );
+        // The owner reads "confirming the charge" here, not a pause.
+        assert.deepEqual(
+          await endOf({
+            status: "unknown",
+            failure: null,
+            execution: ran("succeeded", { code: "paused" }),
+          }),
+          ["Work ended: succeeded", null, false],
+        );
+        const budget = ran("succeeded", { code: "step_budget" });
+        assert.deepEqual(
+          await endOf({
+            execution: budget,
+            autoContinue: { state: "started", at: at(6) },
+          }),
+          ["Work reached its step limit and continues by itself", null, false],
+        );
+        assert.deepEqual(
+          await endOf(
+            {
+              execution: budget,
+              autoContinue: { state: "declined", at: at(6) },
+            },
+            "general",
+          ),
+          ["Book paused", "general", true],
+        );
+        // A crashed Run the server carried on was no pause either (review of #311).
+        const crashed = { status: "failed", outputs: null };
+        assert.deepEqual(
+          await endOf({
+            execution: crashed,
+            autoContinue: { state: "started", at: at(6) },
+          }),
+          ["The workflow crashed and work continues by itself", null, false],
+        );
+        assert.deepEqual(
+          await endOf(
+            {
+              execution: crashed,
+              autoContinue: { state: "declined", at: at(6) },
+            },
+            "general",
+          ),
+          ["Book paused", "general", true],
+        );
+        // The newest Run quotes the owner's own page, also when the Run has no code.
+        assert.deepEqual(
+          await endOf(
+            { status: "cancelled", failure: null, execution: null },
+            "general",
+          ),
+          ["Book paused", "general", true],
+        );
+        assert.deepEqual(await endOf({}, "book-limit"), [
+          "Book paused",
+          "book-limit",
+          true,
+        ]);
+        // A finished book whose charge failed is not called paused.
+        assert.deepEqual(
+          await endOf(
+            { status: "completed", failure: null, execution: ran("succeeded") },
+            "charge-failed",
+          ),
+          ["The charge did not go through", "charge-failed", true],
+        );
+        // An older stopped Run: the book no longer knows why, so nothing is quoted.
+        await jobs.insertOne({
+          ...job,
+          _id: "history-later-run" as never,
+          status: "running",
+          execution: null,
+          createdAt: at(7),
+        });
+        assert.deepEqual(
+          await endOf({
+            execution: ran("succeeded", { code: "stop_requested" }),
+          }),
+          ["Book paused", null, true],
+        );
+        // A revision inside the allowance: free, at the time its Run started.
+        const { orderId } = (await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never }))!;
+        await db.collection("consumptionCharges").insertOne({
+          _id: "history-revision" as never,
+          uid: owner.uid,
+          orderId,
+          kind: "revision",
+          amount: 0,
+          refunded: 0,
+          ledgerId: null,
+        });
+        await db.collection("consumptionWorkflows").insertOne({
+          _id: "history-revision" as never,
+          uid: owner.uid,
+          orderId,
+          inputHash: "a".repeat(64),
+          state: "active",
+          jobId: "history-later-run",
+        });
+        const later = (await jobs.findOne({
+          _id: "history-later-run" as never,
+        }))!;
+        const free = (
+          await adminBookletView(db, admin, id, null)
+        ).history.entries.find((e) => e.id === "charge:history-revision");
+        assert.equal(free?.title, "Included revision, no charge");
+        assert.equal(free?.at, later.createdAt.toISOString());
+
+        // Past a source's limit the newest records are kept, and the page is told.
+        await db.collection("bookletWork").insertMany(
+          Array.from({ length: 301 }, (_, n) => ({
+            _id: "history-work-" + n,
+            ownerId: owner.uid,
+            productionId: id,
+            callId: "call-" + n,
+            actionKey: "history-" + n,
+            runId,
+            service: "story-planner",
+            operation: "cast",
+            targetIds: ["book"],
+            status: "failed",
+            retryOrdinal: 0,
+            retryable: false,
+            failureReason: "x".repeat(5000),
+            updatedAt: at(10 + n),
+          })) as never,
+        );
+        const long = (await adminBookletView(db, admin, id, null)).history;
+        const steps = long.entries.filter((e) => e.id.startsWith("step:"));
+        assert.deepEqual(long.shortened, ["Steps"]);
+        assert.equal(steps.length, 300);
+        assert.ok(!steps.some((e) => e.id === "step:history-work-0"));
+        assert.ok(steps.every((e) => e.detail!.length <= 4001));
       },
     );
 
