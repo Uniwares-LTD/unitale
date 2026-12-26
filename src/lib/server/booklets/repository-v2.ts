@@ -11,6 +11,7 @@ import {
 } from "../../../project/booklets/contracts-v2";
 import { assetIdentitySchema } from "../../../project/booklets/contracts";
 import {
+  galleryOptions,
   turnFence,
   turnReferences,
   type BookletTurn,
@@ -175,7 +176,11 @@ function turnFallbackCards(turn: BookletTurn) {
     if (part.type === "image") lines.push(part.alt);
     if (part.type === "approval")
       lines.push(`Approve ${part.subject}, or describe the changes you want.`);
-    if (part.type === "question" || part.type === "styles")
+    if (
+      part.type === "question" ||
+      part.type === "styles" ||
+      part.type === "gallery"
+    )
       // Questions asked together keep unique card IDs; a single question's stays "turn-question".
       cards.push({
         id: cards.length
@@ -185,10 +190,13 @@ function turnFallbackCards(turn: BookletTurn) {
           type: "question",
           version: 1,
           data: {
-            kind: part.type === "styles" ? "single" : part.kind,
+            kind: part.type === "question" ? part.kind : "single",
             title: part.prompt,
             explanation: "",
-            options: part.options.map((o) => ({ id: o.id, label: o.label })),
+            options: (part.type === "gallery"
+              ? galleryOptions
+              : part.options
+            ).map((o) => ({ id: o.id, label: o.label })),
           },
         },
       });

@@ -71,6 +71,7 @@ import {
   TurnParts,
   assetUrl,
   useBookArtworkLabels,
+  galleryOptions,
 } from "./turn-parts";
 import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
@@ -101,12 +102,15 @@ import { Check, Library } from "lucide-react";
 type Turn = BookletConversation["turns"][number];
 type Interaction = Extract<
   BookletTurn["parts"][number],
-  { type: "question" | "styles" | "approval" }
+  { type: "question" | "styles" | "gallery" | "approval" }
 >;
 const interactionOf = (turn: BookletTurn) =>
   turn.parts.find(
     (p): p is Interaction =>
-      p.type === "question" || p.type === "styles" || p.type === "approval",
+      p.type === "question" ||
+      p.type === "styles" ||
+      p.type === "gallery" ||
+      p.type === "approval",
   )!;
 // The agent's product name; a brand, not translated copy.
 const agentName = "Unitale";
@@ -250,7 +254,11 @@ export function BookConversation({
   const spoken = [
     ...prose,
     ...(revealTurn?.turn.parts.flatMap((part) =>
-      part.type === "question" || part.type === "styles" ? [part.prompt] : [],
+      part.type === "question" ||
+      part.type === "styles" ||
+      part.type === "gallery"
+        ? [part.prompt]
+        : [],
     ) ?? []),
   ].join(" ");
   const groupCount = prose.reduce(
@@ -854,7 +862,11 @@ export function BookConversation({
               return (
                 reply && (
                   <UserMessage author={t("m08b041935798")}>
-                    <ReplyText turn={turn.turn} reply={reply} />
+                    <ReplyText
+                      turn={turn.turn}
+                      reply={reply}
+                      language={data.language}
+                    />
                   </UserMessage>
                 )
               );
@@ -1358,7 +1370,8 @@ function ReplyDock({
   const typingAllowed =
     !interaction ||
     !!approval ||
-    (interaction.type === "question" && interaction.freeText);
+    (interaction.type === "question" && interaction.freeText) ||
+    interaction.type === "gallery";
   const answerable = (!!turn || !!late) && !working && !sending && !unconfirmed;
   const targetId = approval?.target.revisionId;
   const currentReview = targetId ? reviewDrafts[targetId] : undefined;
@@ -1576,19 +1589,23 @@ function ReplyDock({
           disabled={!answerable}
           artworkLabels={artwork}
           compact={keyboardOpen}
+          // A gallery's options follow the book's language (issue 257).
+          columns={interaction.type === "gallery" ? 3 : undefined}
           options={
-            interaction.type === "styles"
-              ? interaction.options.map((o) => ({
-                  id: o.id,
-                  label: o.label,
-                  image: { src: assetUrl(productionId, o.assetId) },
-                  badge:
-                    simulatedParts.includes(o.assetId) ||
-                    simulatedParts.includes(o.target.revisionId) ? (
-                      <TestBadge />
-                    ) : undefined,
-                }))
-              : interaction.options
+            interaction.type === "gallery"
+              ? galleryOptions(language)
+              : interaction.type === "styles"
+                ? interaction.options.map((o) => ({
+                    id: o.id,
+                    label: o.label,
+                    image: { src: assetUrl(productionId, o.assetId) },
+                    badge:
+                      simulatedParts.includes(o.assetId) ||
+                      simulatedParts.includes(o.target.revisionId) ? (
+                        <TestBadge />
+                      ) : undefined,
+                  }))
+                : interaction.options
           }
           onChoose={(id) => {
             // A tap only selects; Send commits, so a mistaken tap can change.

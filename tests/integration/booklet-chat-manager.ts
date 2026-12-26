@@ -38,6 +38,11 @@ import {
   type BookletReply,
   type BookletTurn,
 } from "../../src/project/booklets/turn-contract";
+import {
+  galleryDirector,
+  galleryDirectorCopy,
+  styleGallery,
+} from "../../src/project/booklets/style-gallery";
 
 const uri = process.argv[2] ?? "";
 if (!/^mongodb:\/\/(127\.0\.0\.1|localhost):\d+\//.test(uri))
@@ -53,6 +58,9 @@ const pace = Math.max(0, Number(process.env.UNITALE_FAKE_PACE_MS) || 0);
 const replyLength = process.env.UNITALE_FAKE_REPLY;
 // Asks audience, age and themes in one turn, answered with the stepper (#64).
 const batched = process.env.UNITALE_CHAT_BATCHED === "1";
+// Issue 257 demo: after the outline, ask with the style gallery, then show the one
+// hero sample with a continue-or-finish question instead of an approval.
+const gallery = process.env.UNITALE_STYLE_GALLERY === "1";
 const stages = [
   "story-planner",
   "art-director",
@@ -66,6 +74,7 @@ type Step =
   | "age"
   | "themes"
   | "story"
+  | "style"
   | "production"
   | "artwork"
   | "done";
@@ -307,6 +316,16 @@ async function tick(db: Db, selected?: AiJob) {
   const demo = illustratedDemo ? demoStory(p.brief.language.tag) : null;
   const ar = illustratedDemo && p.brief.language.tag === "ar";
   const copy = (en: string, arabic: string) => (ar ? arabic : en);
+  // The gallery's answers in the book's language (issue 257).
+  const styleNames: Record<string, string> = {
+    [galleryDirector]: copy(
+      galleryDirectorCopy.en.label,
+      galleryDirectorCopy.ar.label,
+    ),
+    ...Object.fromEntries(
+      styleGallery.map((s) => [s.id, copy(s.label.en, s.label.ar)]),
+    ),
+  };
   const audience = {
     child: copy("My child", "طفلي"),
     friend: copy("A friend's child", "طفل صديق"),
@@ -615,7 +634,30 @@ async function tick(db: Db, selected?: AiJob) {
         },
       ],
     };
-  } else if (state.step === "story") {
+  } else if (state.step === "story" && gallery) {
+    next = "style";
+    turn = {
+      version: 1,
+      parts: [
+        { type: "milestone", label: copy("Style", "الأسلوب") },
+        {
+          type: "prose",
+          text: copy(
+            "Now the look of your book. Pick a style, or let the art director choose.",
+            "الآن شكل كتابك. اختر أسلوبًا، أو دع المدير الفني يختار.",
+          ),
+        },
+        {
+          type: "gallery",
+          prompt: copy(
+            "Which style should the pictures have?",
+            "بأي أسلوب تُرسم الصور؟",
+          ),
+        },
+      ],
+    };
+  } else if (state.step === "story" || state.step === "style") {
+    if (state.step === "style") state.answers.style = answer(reply, styleNames);
     const callId = fingerprint([productionId, "local-artwork"]);
     await db.collection("bookletWork").updateOne(
       { callId, productionId, ownerId: p.ownerId },
@@ -637,14 +679,24 @@ async function tick(db: Db, selected?: AiJob) {
       .updateOne({ _id: current._id }, { $set: { status: "running" } });
     await states.updateOne(
       { _id: productionId },
-      { $set: { step: "production", requestId: null, producingSince: now } },
+      {
+        $set: {
+          step: "production",
+          requestId: null,
+          producingSince: now,
+          answers: state.answers,
+        },
+      },
     );
     // As the worker does after a work row changes (#64).
     await signalBooklet(db, productionId);
     return;
   } else if (
     state.step === "production" ||
-    (state.step === "artwork" && reply?.kind === "changes")
+    (state.step === "artwork" &&
+      (reply?.kind === "changes" ||
+        // The gallery demo's sample question: text alone asks for changes.
+        (gallery && reply?.kind === "answer" && !reply.choices.length)))
   ) {
     const elapsed = state.producingSince
       ? now.getTime() - state.producingSince.getTime()
@@ -693,7 +745,12 @@ async function tick(db: Db, selected?: AiJob) {
           kind: "page-image",
         }),
       );
-    const asset = await localAsset(db, p, pageId, reply?.kind === "changes");
+    const asset = await localAsset(
+      db,
+      p,
+      pageId,
+      reply?.kind === "changes" || reply?.kind === "answer",
+    );
     const artwork = await localRevision(
       db,
       p,
@@ -731,11 +788,42 @@ async function tick(db: Db, selected?: AiJob) {
           assetId: asset.assetId,
           alt: copy("The opening illustration", "الرسم الافتتاحي"),
         },
-        {
-          type: "approval",
-          target: artwork,
-          subject: copy("the opening illustration", "الرسم الافتتاحي"),
-        },
+        gallery
+          ? {
+              type: "question",
+              kind: "single",
+              // Names the chosen style, so the creator sees their choice was used.
+              prompt:
+                !state.answers.style ||
+                state.answers.style === styleNames[galleryDirector]
+                  ? copy(
+                      "The art director chose a style for your story. Here is a sample. Shall I go on?",
+                      "اختار المدير الفني أسلوبًا لقصتك. هذه عينة منه. هل أكمل؟",
+                    )
+                  : copy(
+                      `Here is your book in ${state.answers.style}. Shall I go on?`,
+                      `هذا كتابك بأسلوب ${state.answers.style}. هل أكمل؟`,
+                    ),
+              options: [
+                {
+                  id: "continue",
+                  label: copy("Looks good, continue", "تبدو جيدة، أكمل"),
+                },
+                {
+                  id: "finish",
+                  label: copy(
+                    "Make the rest without asking me",
+                    "أكمل الباقي دون سؤالي",
+                  ),
+                },
+              ],
+              freeText: true,
+            }
+          : {
+              type: "approval",
+              target: artwork,
+              subject: copy("the opening illustration", "الرسم الافتتاحي"),
+            },
       ],
     };
   } else {
@@ -767,14 +855,19 @@ async function tick(db: Db, selected?: AiJob) {
       ),
     };
   const question = turn.parts.find(
-    (part) => part.type === "question" || part.type === "approval",
+    (part) =>
+      part.type === "question" ||
+      part.type === "gallery" ||
+      part.type === "approval",
   );
   const human = await write(
     repo.requestHuman(productionId, {
       ...mutation(),
       runId: current._id,
       question:
-        question?.type === "question" ? question.prompt : "Review this version",
+        question?.type === "question" || question?.type === "gallery"
+          ? question.prompt
+          : "Review this version",
       targets,
       responseContract: { mode: "raw-v1" },
       presentation: { version: 1, cards: [] },

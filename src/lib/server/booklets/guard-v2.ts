@@ -597,7 +597,7 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
           ).length
         : 0;
     const questions = count(["question"]),
-      choices = count(["styles", "approval"]);
+      choices = count(["styles", "gallery", "approval"]);
     const fits = options.batchedQuestions
       ? (choices === 1 && questions === 0) ||
         (choices === 0 && questions >= 1 && questions <= 4)
@@ -610,6 +610,8 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
       !parts.every(isObj) ||
       !fits
     )
+      // `gallery` is accepted but not named here until the Manager's package offers it:
+      // a refusal must not teach a live Manager to send it.
       throw new GuardReject(
         options.batchedQuestions
           ? "Send turn {version:1, parts:[...]}: with exactly one styles or approval part, or 1 to 4 question parts."
@@ -1146,7 +1148,9 @@ export function consumeSuccess(
     // Keep the small interaction available while later reads replace lastResult.
     const interaction =
       (get(get(request, "turn") || {}, "parts", []) as Obj[]).find((part) =>
-        ["question", "styles", "approval"].includes(get(part, "type")),
+        ["question", "styles", "gallery", "approval"].includes(
+          get(part, "type"),
+        ),
       ) ?? null;
     // Questions asked together: the first stays `part`, as revision 29 keeps it; all are listed.
     const questions = (
@@ -1278,7 +1282,8 @@ export function repeatsAnsweredId(
   const parts: J[] = isObj(turn) && Array.isArray(turn.parts) ? turn.parts : [];
   if (
     parts.some(
-      (part) => isObj(part) && ["styles", "approval"].includes(part.type),
+      (part) =>
+        isObj(part) && ["styles", "gallery", "approval"].includes(part.type),
     )
   )
     return null;
@@ -1350,10 +1355,11 @@ export function repeatsAnswered(interaction: unknown, request: unknown) {
     : [interaction.part];
   const turn = get(request, "turn");
   const parts: J[] = isObj(turn) && Array.isArray(turn.parts) ? turn.parts : [];
-  // A styles or approval turn is a different interaction: never compared.
+  // A styles, gallery or approval turn is a different interaction: never compared.
   if (
     parts.some(
-      (part) => isObj(part) && ["styles", "approval"].includes(part.type),
+      (part) =>
+        isObj(part) && ["styles", "gallery", "approval"].includes(part.type),
     )
   )
     return false;

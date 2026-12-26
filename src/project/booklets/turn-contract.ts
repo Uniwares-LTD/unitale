@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { bookletSourceV2Schema } from "./contracts-v2";
+import { galleryDirector, styleGallery } from "./style-gallery";
 
 // Client-safe booklet conversation contract (version 1). An agent turn is the
 // typed presentation of one Manager Human Input request; a reply is the owner's
@@ -54,6 +55,12 @@ const styles = z.strictObject({
     .min(2)
     .max(6),
 });
+// Issue 257 (proposal): the Manager sends only the prompt; the app offers its own
+// style catalog (style-gallery.ts) plus "let the art director choose".
+const gallery = z.strictObject({
+  type: z.literal("gallery"),
+  prompt: body(500),
+});
 const image = z.strictObject({
   type: z.literal("image"),
   target,
@@ -76,12 +83,13 @@ export const bookletTurnPartSchema = z.discriminatedUnion("type", [
   subject("character"),
   subject("location"),
   styles,
+  gallery,
   image,
   approval,
   milestone,
 ]);
 export type BookletTurnPart = z.infer<typeof bookletTurnPartSchema>;
-const interactive = new Set(["question", "styles", "approval"]);
+const interactive = new Set(["question", "styles", "gallery", "approval"]);
 /** Questions asked together in one turn (owner decision, 2026-12-13). */
 export const maxTurnQuestions = 4;
 type Question = Extract<BookletTurnPart, { type: "question" }>;
@@ -97,10 +105,11 @@ export const bookletTurnSchema = z
   .superRefine((turn, ctx) => {
     const issue = (message: string) =>
       ctx.addIssue({ code: "custom", message });
-    // One reply answers one style choice or approval, or up to four independent questions.
+    // One reply answers one style choice, gallery or approval, or up to four independent questions.
     const asks = turnQuestions(turn);
     const choices = turn.parts.filter(
-      (p) => p.type === "styles" || p.type === "approval",
+      (p) =>
+        p.type === "styles" || p.type === "gallery" || p.type === "approval",
     ).length;
     if (
       choices
@@ -133,6 +142,12 @@ export const bookletTurnSchema = z
     }
   });
 export type BookletTurn = z.infer<typeof bookletTurnSchema>;
+
+/** The answers a gallery offers, with English labels (server cards, Manager). */
+export const galleryOptions = [
+  { id: galleryDirector, label: "Let the art director choose" },
+  ...styleGallery.map(({ id, label }) => ({ id, label: label.en })),
+];
 
 // Every exact revision a turn shows, with the media it shows for it. The server
 // binds these to the request targets and to the revisions' retained assets.
@@ -257,7 +272,7 @@ export function checkReply(
       p,
     ): p is Extract<
       BookletTurnPart,
-      { type: "question" | "styles" | "approval" }
+      { type: "question" | "styles" | "gallery" | "approval" }
     > => interactive.has(p.type),
   )!;
   if (part.type === "approval") {
@@ -272,14 +287,18 @@ export function checkReply(
   return problem ? { ok: false, reason: problem } : { ok: true, reply };
 }
 
-// Why one answer does not fit its question or style choice, or null.
+// Why one answer does not fit its question, style choice or gallery, or null.
+// A gallery takes one catalog id or the director, or a typed style instead.
 export function answerProblem(
-  part: Extract<BookletTurnPart, { type: "question" | "styles" }>,
+  part: Extract<BookletTurnPart, { type: "question" | "styles" | "gallery" }>,
   reply: z.infer<typeof answer>,
 ): ReplyProblem | null {
-  const kind = part.type === "styles" ? "single" : part.kind;
-  const freeText = part.type === "styles" ? false : part.freeText;
-  const offered = new Set(part.options.map((o) => o.id));
+  const kind = part.type === "question" ? part.kind : "single";
+  const freeText =
+    part.type === "question" ? part.freeText : part.type === "gallery";
+  const offered = new Set(
+    (part.type === "gallery" ? galleryOptions : part.options).map((o) => o.id),
+  );
   if (!unique(reply.choices) || reply.choices.some((c) => !offered.has(c)))
     return "offered-only";
   if (reply.text && !freeText) return "offered-only";
