@@ -30,22 +30,41 @@ export const autoContinueShowMs = 2 * 60_000;
 export const changeStartShowMs = 60_000;
 
 /**
- * The one rule behind automatic continuation, for the page and the server (#64, K8,
- * owner decision 2026-12-20): the newest Run ended at the step budget, and fewer than
- * `autoContinueRuns` Runs in a row did. `recent` is the booklet's newest Runs, newest first.
+ * Whether the workflow itself crashed: the provider reports it failed and the Manager left
+ * no outcome (#251, Dify runs 64ff4e90 and a19fc5e8: one app call timed out or failed, its
+ * reply was empty and the next node stopped the workflow). Every pause the Manager or the
+ * app chose carries an outcome with a code, so none of them counts.
  */
-export function stepBudgetStreakAllows(recent: Pick<AiJob, "execution">[]) {
+export function workflowCrashed(job: Pick<AiJob, "execution">) {
   return (
-    recent[0] !== undefined &&
-    outcomeOf(recent[0]).code === "step_budget" &&
-    (recent.length < autoContinueRuns ||
-      recent
-        .slice(0, autoContinueRuns)
-        .some((job) => outcomeOf(job).code !== "step_budget"))
+    job.execution?.status === "failed" &&
+    Object.keys(outcomeOf(job)).length === 0
   );
 }
 
-/** A booklet's newest Runs, newest first: what `stepBudgetStreakAllows` reads. */
+/** Whether a Run ended in a way the server may carry on from by itself. */
+export function endedEarly(job: Pick<AiJob, "execution">) {
+  return outcomeOf(job).code === "step_budget" || workflowCrashed(job);
+}
+
+/**
+ * The one rule behind automatic continuation, for the page and the server (#64, K8,
+ * owner decision 2026-12-20): the newest Run ended at the step budget or crashed, and fewer
+ * than `autoContinueRuns` Runs in a row did. A second crash in a row is not a blip: the
+ * creator continues it. `recent` is the booklet's newest Runs, newest first.
+ */
+export function autoContinueStreakAllows(recent: Pick<AiJob, "execution">[]) {
+  const [newest, before] = recent;
+  return (
+    newest !== undefined &&
+    endedEarly(newest) &&
+    !(workflowCrashed(newest) && before && workflowCrashed(before)) &&
+    (recent.length < autoContinueRuns ||
+      recent.slice(0, autoContinueRuns).some((job) => !endedEarly(job)))
+  );
+}
+
+/** A booklet's newest Runs, newest first: what `autoContinueStreakAllows` reads. */
 export function recentBookletRuns(db: Db, uid: string, productionId: string) {
   return aiJobs(db)
     .find(
@@ -58,7 +77,10 @@ export function recentBookletRuns(db: Db, uid: string, productionId: string) {
       {
         sort: { createdAt: -1, _id: -1 },
         limit: autoContinueRuns,
-        projection: { "execution.outputs.booklet_result": 1 },
+        projection: {
+          "execution.status": 1,
+          "execution.outputs.booklet_result": 1,
+        },
       },
     )
     .toArray();
@@ -195,19 +217,19 @@ export async function bookletPageState(
     typeof outcome.reason === "string"
       ? outcome.reason.trim().slice(0, pauseReasonMax) || null
       : null;
-  // A Run that only ran out of steps is carried on by the server, with the page open or
-  // not, while fewer than `autoContinueRuns` Runs in a row ended that way (owner decisions
+  // A Run that only ran out of steps, or whose workflow crashed, is carried on by the
+  // server, with the page open or not, while fewer than `autoContinueRuns` Runs in a row ended that way (owner decisions
   // 2026-12-19 and 2026-12-20). The page only shows that the book carries on, while the
   // server has neither started nor refused it (the Run's `autoContinue` mark is `due`);
   // a refusal, or the fourth Run in a row, shows the pause with its button.
   let autoContinue = false;
   if (
-    pause === "general" &&
-    outcome.code === "step_budget" &&
+    ((pause === "general" && outcome.code === "step_budget") ||
+      (pause === "provider-error" && workflowCrashed(latest))) &&
     latest.autoContinue?.state === "due" &&
     Date.now() - latest.autoContinue.at.getTime() < autoContinueShowMs
   )
-    autoContinue = stepBudgetStreakAllows(
+    autoContinue = autoContinueStreakAllows(
       await recentBookletRuns(db, uid, production._id),
     );
   // A confirmed change ends the Run waiting on its question, and the creator's own

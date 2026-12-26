@@ -65,7 +65,8 @@ booklets) and its stop count is under `runs.stoppedStepRetries`. The JSON exampl
 these fields and the complete diagram includes them; see [stopped steps](../../runs.md#stopped-steps).
 
 K8 (2026-12-20) adds one optional field to the booklet Run's `aiJobs` row, written in the
-Run's settlement transaction when its outcome is `step_budget`:
+Run's settlement transaction when its outcome is `step_budget` or its workflow crashed
+without an outcome (#251):
 `autoContinue {state: "due" | "started" | "declined", at, tries?, reason?}`. `at` is when the
 Run ended, then when the mark was closed; `tries` counts attempts that could not start yet;
 `reason` names why the server declined (no content). A partial index on `autoContinue.at`
@@ -473,7 +474,22 @@ no generation calls.
 ### Document boundaries
 
 - **Booklet** owns identity, owner, current-production pointer and nested deletion/
-  recovery metadata. Paid productions remain separate documents.
+  recovery metadata. Paid productions remain separate documents. The owner's delete
+  (#325, `deletion.ts`) sets `deletion.deletedAt` and `deletion.recoverUntil` (exactly 30
+  days later) in the account's wallet transaction, so it cannot overlap a paid start. It
+  covers every version, erases nothing, and is refused while any version has a Run that is
+  not settled (one waiting for the owner's answer included) or a paid step without its
+  Run, unless that step's order has expired. Restoring sets both back to null. An
+  hour after the 30 days the worker erases the book (`erasure.ts`, every ten minutes): its
+  stored pictures and display copies, every record of its versions, its Runs' inputs,
+  results, events, answers and pictures, then the versions and the book. A book with a Run
+  that is not settled waits. Credits, orders, usage, the emptied Run rows and the raw
+  execution evidence stay; the evidence goes on its own date, except that of a paid call
+  with an unknown outcome, which stays held (no tool releases it yet). A picture the
+  owner saved to a page of their own stays with that page. Copies at Dify and
+  the AI providers, and backups, are not reached. The server refuses a deleted book's pictures, but a browser that
+  already loaded one may show its private cached copy for up to a year. No field changed,
+  so the JSON example and both diagrams are unaffected.
 - **Production** embeds the brief, frozen creative configuration, stage locks,
   mutation lease and bounded `subjects[]`. Each subject contains `id`, `kind`,
   `label`, optional page role and `artifacts[]`. Each artifact entry contains its
@@ -633,7 +649,7 @@ new mutations; committed idempotent retries remain readable with authorization.
 | D07/D08 | Implemented exact human approvals, explicit reuse acceptance, generation locks and bounded repair admission; workflow scheduling remains T20 |
 | D09     | Implemented owned order association and frozen creative snapshot; no Unibase changes                                                         |
 | D10     | Implemented original-byte verification, durable retention/attachment and approved source routing                                             |
-| D11     | Implemented owner scope and rejection of deleted books; delete/recovery/cleanup services remain later work                                   |
+| D11     | Implemented owner scope, rejection of deleted books, owner delete with 30-day recovery, and erasing after it (#325)                          |
 | D12     | Implemented manifest checks and evidence-bound completion; MCP exposure remains T17                                                          |
 
 Same-production dependencies are the default. A new paid production can reference its declared source production only after a persisted exact-revision human reuse approval. Reused content is copied into an empty matching responsibility with the same stable subject identity; the source remains immutable. V1 aggregate character

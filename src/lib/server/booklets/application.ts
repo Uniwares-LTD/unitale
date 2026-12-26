@@ -34,6 +34,7 @@ import {
   type BookletEntry,
   type BookletReplyResult,
   type BookletFinishResult,
+  type BookletDeletionResult,
   type BookletLibraryStatus,
   bookletHistoryKinds,
   bookletBusyMessage,
@@ -52,6 +53,7 @@ import {
 } from "../runs/service";
 import { AppError } from "../../auth-policy";
 import { bookletConflict, bookletMissing } from "./context";
+import { bookletDeletion } from "./deletion";
 import { creativeFieldsSchema, id } from "./documents";
 import { bookletRepository } from "./repository";
 import { bookletRepositoryV2, retryGrantable } from "./repository-v2";
@@ -89,12 +91,13 @@ import { readWallet } from "../store/credits";
 import { readDefaultBookletPackage } from "./settings";
 import {
   autoContinueShowMs,
+  autoContinueStreakAllows,
   bookletPageState,
   endedAtBookLimit,
-  outcomeOf,
+  endedEarly,
+  workflowCrashed,
   textAllowanceSpent,
   recentBookletRuns,
-  stepBudgetStreakAllows,
 } from "./page-state";
 import {
   finishedOf,
@@ -343,6 +346,7 @@ export function bookletApplication(
   const base = bookletRepository(db, actor);
   const repo = bookletRepositoryV2(db, actor);
   const lifecycle = bookletLifecycleV2(db, actor);
+  const deletion = bookletDeletion(db, actor);
   const types = options.types;
   const loadDecisionForm =
     options.loadDecisionForm ??
@@ -2189,10 +2193,20 @@ export function bookletApplication(
       | BookletRetryResult
       | BookletReplyResult
       | BookletFinishResult
+      | BookletDeletionResult
     > {
       requireModule("booklets");
       pathId(productionId);
       const command = bookletProductionCommandSchema.parse(raw);
+      // #325: these two also answer for a book that is already deleted.
+      if (command.action === "delete" || command.action === "restore") {
+        const result = await (command.action === "delete"
+          ? deletion.remove(productionId)
+          : deletion.restore(productionId));
+        // Another open page of this book learns of it from its long poll.
+        await signalBooklet(db, productionId);
+        return result;
+      }
       // Fresh ownership and v2 shape before any Run, order or quote lookup.
       await repo.getProduction(productionId);
       // Return with `await` in every case: a bare `return promise` runs `finally`, which
@@ -2415,14 +2429,14 @@ export function bookletApplication(
     },
 
     /**
-     * The server's own Continue of a Run that ended at its step budget, with the page
-     * closed or open (#64, K8, owner decision 2026-12-20). It is the creator's Continue
+     * The server's own Continue of a Run that ended at its step budget or crashed (#251),
+     * with the page closed or open (#64, K8, owner decision 2026-12-20). It is the creator's Continue
      * (`continueBooklet`, one operation) under the Run's own actor, started only where
      * that Continue starts plain work: it never charges and never needs fresh consent.
      * It declines, with a reason, when the book is not unfinished and live, an account,
-     * Run or change stop is flagged, the Run is not the newest or did not end at the step
-     * budget, 4 Runs in a row did, the Run produced no progress, a start is unfinished, or
-     * a question is open or expired.
+     * Run or change stop is flagged, the Run is not the newest or ended another way, 4 Runs
+     * in a row did (or 2 crashed), the Run produced no progress (a crash needs none), a
+     * start is unfinished, or a question is open or expired.
      * A repeat or a concurrent call uses the same key, so one Run starts.
      */
     async carryOn(
@@ -2458,13 +2472,10 @@ export function bookletApplication(
       if (p.stopRequested) return declined(`stop-${p.stopRequested.reason}`);
       const latest = await latestRun(productionId);
       if (!latest || latest._id !== stoppedJobId) return declined("superseded");
+      if (!canStartNewAttempt(latest) || !endedEarly(latest))
+        return declined("not-ended-early");
       if (
-        !canStartNewAttempt(latest) ||
-        outcomeOf(latest).code !== "step_budget"
-      )
-        return declined("not-step-budget");
-      if (
-        !stepBudgetStreakAllows(
+        !autoContinueStreakAllows(
           await recentBookletRuns(db, actor.uid, productionId),
         )
       )
@@ -2475,9 +2486,11 @@ export function bookletApplication(
       if (unbound !== null && unbound !== flowId)
         return declined("unfinished-start");
       // Progress: a specialist step that finished, or an acceptance, in the stopped Run.
-      // A Manager that only read and refused would burn paid Runs for nothing.
+      // A Manager that only read and refused would burn paid Runs for nothing. A crash can
+      // come before the first step, so it needs none: a second one in a row stops above.
       const mine = { ownerId: actor.uid, productionId, runId: latest._id };
       if (
+        !workflowCrashed(latest) &&
         !(await db.collection("bookletWork").findOne(
           {
             ...mine,
@@ -2491,6 +2504,18 @@ export function bookletApplication(
           .findOne(mine, { projection: { _id: 1 } }))
       )
         return declined("no-progress");
+      // A crash can leave a step sent but never started. The worker releases it as failed
+      // within a few readbacks; a Manager that starts sooner sees it unresolved and pauses.
+      if (
+        workflowCrashed(latest) &&
+        (await db
+          .collection("bookletWork")
+          .findOne(
+            { ...mine, status: "dispatching" },
+            { projection: { _id: 1 } },
+          ))
+      )
+        return declined("working", true);
       // The Runs setting is operations' off switch; checked before a flow is committed.
       if (!(await readSettings(db)).settings.runs.enabled)
         return declined("runs-disabled", true);
@@ -2681,6 +2706,40 @@ export function bookletApplication(
         });
       });
       return result;
+    },
+
+    /** #325: the deleted books the owner can still bring back, by their shown titles. */
+    async deletedBooks() {
+      requireModule("booklets");
+      const books = await deletion.list();
+      const read = async (ids: (string | null)[]) =>
+        (
+          await db
+            .collection("bookletProductions")
+            .find({ _id: { $in: ids as never[] }, ownerId: actor.uid })
+            .toArray()
+        ).map((row) => productionV2Schema.parse(row));
+      const current = await read(books.map((b) => b.currentProductionId));
+      // As in `picker`: an unpaid new version stands for the version it came from, which
+      // has the story's title; a draft without one was never in the library.
+      const sourceIds = current.flatMap((p) =>
+        p.lifecycleState === "draft" ? (p.sourceProductionId ?? []) : [],
+      );
+      const sources = sourceIds.length ? await read(sourceIds) : [];
+      const rows = books.flatMap((book) => {
+        const latest = current.find((p) => p._id === book.currentProductionId);
+        const p =
+          latest?.lifecycleState === "draft"
+            ? sources.find((row) => row._id === latest.sourceProductionId)
+            : latest;
+        return p ? [{ p, stored: book.title, book }] : [];
+      });
+      const titles = await displayTitles(rows);
+      return rows.map(({ p, book }, index) => ({
+        id: p._id,
+        title: titles[index],
+        recoverUntil: book.deletion.recoverUntil!,
+      }));
     },
 
     /** The owned conversation: Manager turns with their authentic replies. */
