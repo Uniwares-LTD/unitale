@@ -165,13 +165,6 @@ class FakeHost(provisioning.Host):
     fail_indexes = False
     with_storage_credentials = True
 
-    def prepare(self):
-        super().prepare()
-        # Object-store credentials are placed on the host beforehand, never generated or committed.
-        runtime = self.directory / "runtime.env"
-        if self.with_storage_credentials and not runtime.exists():
-            provisioning.private_write(runtime, "ASSET_S3_ACCESS_KEY_ID=fixture-id\nASSET_S3_SECRET_ACCESS_KEY=fixture-secret\n")
-
     def preflight(self):
         pass
 

@@ -338,7 +338,7 @@ merging the current tracked settings.
 
 Pictures, variants, product copies, private files and evidence images are stored in the
 object store, never in MongoDB ([ADR 0001](decisions/0001-binary-data-in-object-storage.md)).
-Outside `APP_ENV=local` the web app and the AI worker refuse to start when `ASSET_STORE`
+Outside `APP_ENV=local` the web app and both workers refuse to start when `ASSET_STORE`
 is `mongo` or unset (`src/lib/config/assets.ts`); the valid value is `s3` (`fs` is for
 local work and tests only and is refused elsewhere). What an operator sets:
 
@@ -362,7 +362,7 @@ profile is merged it needs only the two credentials, `ASSET_S3_ACCESS_KEY_ID` an
 is created if either is missing; after the merge it also needs `ASSET_STORE=s3`,
 `ASSET_S3_ENDPOINT`, `ASSET_S3_REGION` and `ASSET_S3_BUCKET` from the tracked profile, and
 refuses the candidate if one is missing. The refusal names the setting, never a value. The
-startup refusal covers the web app and the AI worker at boot; the payment worker and the
+startup refusal covers the web app, the AI worker and the payment worker at boot; the
 data-operation containers read the configuration on first use.
 
 Image-owned application flags are separate: the image build projects only
