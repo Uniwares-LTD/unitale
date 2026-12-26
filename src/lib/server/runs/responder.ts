@@ -6,7 +6,12 @@ import { z } from "zod";
 import { publicRunInputs, rawResponseText } from "@/lib/contracts/runs";
 import { AppError } from "@/lib/auth-policy";
 import { calculateAiCharge } from "@/lib/ai-pricing";
-import { aiJobs, createAiJob, type AiJob } from "../ai/jobs";
+import {
+  aiJobs,
+  createAiJob,
+  decisionNotificationEvents,
+  type AiJob,
+} from "../ai/jobs";
 import { authorizeWorkerAccount } from "../worker-authorization";
 import { completionBinding } from "./persona-completion-settings";
 import {
@@ -278,7 +283,7 @@ export async function processOneAutomaticDecision(
             await enqueueNotification(
               db,
               parent.uid,
-              `decision-fallback:${decision._id}`,
+              decisionNotificationEvents(decision).fallback,
               "run-decision",
               { runId: parent.run.logicalId },
               session,
