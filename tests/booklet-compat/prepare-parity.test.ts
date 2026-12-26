@@ -447,6 +447,28 @@ test("app Prepare is stricter than the package for non-list panels (safe: regist
   assert.throws(() => prepareResult(registered(r)));
 });
 
+test("a page's request keeps quote marks out and follows the book's reading direction (#251)", () => {
+  const promptOf = (direction?: string, lettering?: any[]) => {
+    const r = build({ lettering });
+    if (direction) {
+      r.sources[2].content.direction = direction;
+      r.sources[2].contentHash = hash(r.sources[2].content);
+    }
+    const expected = packagePrepare(r);
+    assert.ok(expected !== null);
+    const actual = prepareResult(registered(r));
+    assert.equal(hash(actual), hash(JSON.parse(expected)));
+    return (actual.items as any[])[0].prepared.prompt as string;
+  };
+  assert.match(promptOf("rtl"), /top to bottom and right to left\. Only/);
+  for (const prompt of [promptOf("ltr"), promptOf()])
+    assert.match(
+      prompt,
+      /Add no quotation marks[^\n]*top to bottom and left to right\. Only dialogue goes in a speech bubble/,
+    );
+  assert.doesNotMatch(promptOf("ltr", []), /quotation marks/);
+});
+
 test("app Prepare equals the package's for matched reference labels and BOM-edged revise feedback (#251)", () => {
   const r = build({ lettering: [], mode: "edit", intent: "revise", refs: 1 });
   const ref = r.references[0];
