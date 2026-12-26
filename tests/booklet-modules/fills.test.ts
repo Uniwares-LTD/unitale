@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   askedForInput,
   askedForInputAbout,
+  failedBeforeAnswers,
 } from "../../src/lib/server/booklets/documents-v2";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import { recordAnswers } from "../../src/lib/server/booklets/exchange-v2";
@@ -3087,6 +3088,20 @@ test("a specialist reads the creator's typed answers to earlier questions too, o
     composed.constraints.creatorAnswers,
     filled.constraints.creatorAnswers,
   );
+  // Only the app says what was answered: the Manager's own version is dropped, or an
+  // invented answer would let failed work be tried again without end (review of #369).
+  const paginated = await fillAction(
+    "service",
+    {
+      service: "page-composer",
+      callId: "paginate-invented-answer",
+      operation: "paginate",
+      items: [{ targetId: "book" }],
+      constraints: { creatorAnswers: [{ question: "Old", answer: "Old" }] },
+    },
+    s,
+  );
+  assert.equal(paginated.constraints.creatorAnswers, undefined);
   // The reviewer judges against them too (staging 2026-12-21, run d6c185b9: a review
   // without them confirmed "the crew" as an unsupported reading, and the Manager paused).
   const review = await fillAction(
@@ -3389,6 +3404,50 @@ test("a subject a sibling item made is not counted as only asked about", () => {
   assert.equal(askedForInputAbout(apart, ["page-2"]), true);
   assert.equal(askedForInputAbout(apart, ["page-1"]), false);
   assert.equal(askedForInputAbout(apart, ["page-1", "page-2"]), false);
+});
+
+// Review of #369: a page that failed is tried again once the creator answered something
+// else, also when a sibling page of the same request was made.
+test("failed work is a first attempt again only after the creator's answers changed", () => {
+  const request = (answer?: string) => ({
+    constraints: answer
+      ? { creatorAnswers: [{ question: "Where?", answer }] }
+      : {},
+    items: [
+      { itemId: "a", targetId: "page-1", input: {} },
+      { itemId: "b", targetId: "page-2", input: {} },
+    ],
+  });
+  const work = (status: string, first: string) => ({
+    status,
+    requestPayload: request("Forest"),
+    resultPayload: {
+      items: [
+        {
+          itemId: "a",
+          status: first,
+          proposals:
+            first === "succeeded" ? [{ subjectId: "page-1", content: {} }] : [],
+        },
+        { itemId: "b", status: "failed", proposals: [] },
+      ],
+    },
+  });
+  const after = (
+    previous: ReturnType<typeof work>,
+    page: string,
+    answer?: string,
+  ) =>
+    failedBeforeAnswers(previous, { requestPayload: request(answer) }, [page]);
+  const failed = work("failed", "failed");
+  assert.equal(after(failed, "page-1", "Beach"), true);
+  assert.equal(after(failed, "page-1"), true);
+  assert.equal(after(failed, "page-1", "Forest"), false);
+  const beside = work("partial", "succeeded");
+  assert.equal(after(beside, "page-2", "Beach"), true);
+  assert.equal(after(beside, "page-2", "Forest"), false);
+  // The page that was made is still corrected, not made again.
+  assert.equal(after(beside, "page-1", "Beach"), false);
 });
 
 // The Manager's prompt teaches a composition as targetIds with pageIds; a stored item may

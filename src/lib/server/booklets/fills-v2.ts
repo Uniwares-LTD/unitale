@@ -817,12 +817,14 @@ class Filler {
     // the model never copies it (#64, P7 real journey 1: a concept with no brief came
     // back needs_input). The creator's answers to the latest questions travel with it, so
     // an answer, delegation included, reaches the work that follows.
+    // Only the app says what the creator answered: a changed answer lets failed work be
+    // tried again (failedBeforeAnswers), so the Manager's own version is dropped.
+    delete args.constraints.creatorAnswers;
     if (["story-planner", "manuscript", "art-director"].includes(service))
       this.creatorFacts(args);
     // A page is composed from descriptions an answer may have overtaken, and its reviewer is
     // given the answers: the composer is given them too (#251 audit item 5).
     if (service === "page-composer" && operation === "compose") {
-      delete args.constraints.creatorAnswers;
       const { creatorAnswers } = creatorFacts(this.store.production);
       if (creatorAnswers) args.constraints.creatorAnswers = creatorAnswers;
     }

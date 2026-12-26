@@ -2088,7 +2088,7 @@ export function bookletRepositoryV2(
                       previous.status === "failed" &&
                       previous.resultPayload === undefined
                     ) &&
-                    !failedBeforeAnswers(previous, row) &&
+                    !failedBeforeAnswers(previous, row, subjectIds) &&
                     !onlyAskedForInput(previous.resultPayload) &&
                     !askedForInputAbout(previous, subjectIds) &&
                     !discarded.has(previous.callId),

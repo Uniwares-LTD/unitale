@@ -1,6 +1,6 @@
-import { fingerprint } from "../foundation/canonical";
 import "server-only";
 import { z } from "zod";
+import { fingerprint } from "../foundation/canonical";
 import { uiPayloadSchema } from "../../contracts/runs";
 import {
   bookletContentV2Schema,
@@ -371,13 +371,19 @@ export function onlyAskedForInput(result: unknown) {
   );
 }
 
-/** Whether `previous` failed and the creator has answered something else since: the answers
- * travel in the request, so its retry is a changed request, and a failed result has no
- * finding to correct. The new request is a first attempt (#251, review of #369). One
- * change of answers gives one new attempt with its own retries, inside the book's caps. */
+/** Whether `previous` failed for `subjectIds` and the creator has answered something else
+ * since: the answers travel in the request, so its retry is a changed request, and a failed
+ * result has no finding to correct. The new request is a first attempt (#251, review of
+ * #369). A subject that failed beside one a sibling item made counts too. One change of
+ * answers gives one new attempt with its own retries, inside the book's caps. */
 export function failedBeforeAnswers(
-  previous: { status: string; requestPayload?: unknown },
+  previous: {
+    status: string;
+    requestPayload?: unknown;
+    resultPayload?: unknown;
+  },
   row: { requestPayload?: unknown },
+  subjectIds: string[],
 ) {
   const answers = (payload: unknown) =>
     fingerprint(
@@ -385,7 +391,8 @@ export function failedBeforeAnswers(
         ?.constraints?.creatorAnswers ?? null,
     );
   return (
-    previous.status === "failed" &&
+    (previous.status === "failed" ||
+      askedForInputAbout(previous, subjectIds, { orFailed: true })) &&
     answers(previous.requestPayload) !== answers(row.requestPayload)
   );
 }
