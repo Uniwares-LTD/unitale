@@ -300,6 +300,95 @@ test("AI worker: concurrency, wake-up, observations and shutdown", async (t) => 
     );
 
     await t.test(
+      "a waiting Run polled without a stream still submits a held reply and checks its steps",
+      async () => {
+        for (const item of [
+          { name: "waiting", streams: 0, stops: 0 },
+          { name: "held", streams: 1, stops: 0 },
+          { name: "limit", streams: 0, stops: 1 },
+          { name: "formless", streams: 1, stops: 0 },
+        ]) {
+          const db = await fixture();
+          const { id, runId } = await runningJob(db, item.name);
+          await aiJobs(db).updateOne(
+            { _id: id },
+            { $set: { status: "paused" } },
+          );
+          const decisions = db.collection<{
+            _id: string;
+            uid: string;
+            logicalId: string;
+            jobId: string;
+            status: string;
+            form?: object;
+            updatedAt?: Date;
+          }>("runDecisions");
+          await decisions.insertOne({
+            _id: "question",
+            uid: actor.uid,
+            logicalId: runRequest.run.logicalId,
+            jobId: id,
+            status: "pending",
+            ...(item.name === "formless" ? {} : { form: {} }),
+          });
+          const paused = {
+            kind: "ok" as const,
+            value: execution(runId, "paused"),
+          };
+          const offered: string[] = [];
+          let streams = 0,
+            stops = 0,
+            reads = 0,
+            checks = 0;
+          await processOneAiJob(db, {
+            ...base,
+            provider: () => ({
+              start: async () => {
+                throw new Error("Unexpected start");
+              },
+              retrieve: async () => {
+                reads++;
+                return paused;
+              },
+              form: async () => ({}),
+              stop: async () => {
+                stops++;
+                return { kind: "ok", value: undefined };
+              },
+              stream: async () => {
+                streams++;
+                return paused;
+              },
+            }),
+            storeForm: async () => undefined,
+            formStored: async (_job, decision) => {
+              offered.push(decision);
+              if (item.name === "held")
+                await decisions.updateOne(
+                  { _id: "question" },
+                  { $set: { status: "submitted", updatedAt: start } },
+                );
+            },
+            checkSteps: async () => {
+              checks++;
+              return item.name === "limit";
+            },
+          });
+          assert.equal(streams, item.streams, item.name);
+          assert.equal(stops, item.stops, item.name);
+          assert.ok(checks >= 1, item.name);
+          // A stopped Run is read again at once.
+          assert.equal(reads, 1 + item.stops, item.name);
+          assert.deepEqual(
+            offered,
+            item.name === "formless" ? [] : ["question"],
+            item.name,
+          );
+        }
+      },
+    );
+
+    await t.test(
       "the first stage is written at once; the next ones wait to be batched (#64 item 5)",
       async () => {
         const db = await fixture();

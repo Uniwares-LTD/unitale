@@ -74,6 +74,7 @@ export type Decision = {
   token: string;
   status: string;
   createdAt: Date;
+  updatedAt?: Date;
   form?: Form;
   intent?: {
     response?: z.infer<ReturnType<typeof z.json>>;
@@ -1222,7 +1223,7 @@ async function submitOnce(
       session.withTransaction(async () => {
         await collection.updateOne(
           { _id: id, "intent.hash": hash, status: "submitting" },
-          { $set: { status: "submitted" } },
+          { $set: { status: "submitted", updatedAt: new Date() } },
           { session },
         );
         await resolveNotifications(
