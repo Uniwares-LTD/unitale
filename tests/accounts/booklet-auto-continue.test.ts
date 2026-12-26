@@ -31,6 +31,7 @@ import {
 import { bookletsServerExtension } from "../../src/project/booklets/server";
 import { requestBookletStop } from "../../src/lib/server/booklets/stop-requests";
 import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
+import { createBookletMcpToolsV2 } from "../../src/lib/server/booklets/mcp-tools-v2";
 import { settlementDependencies } from "../../src/lib/server/ai/settlement";
 import { processOneAiJob } from "../../src/lib/server/ai/worker";
 import { createAiJob } from "../../src/lib/server/ai/jobs";
@@ -559,6 +560,103 @@ test("booklet auto continue", async (t) => {
           },
         );
         assert.equal(await jobs(open.db), 1);
+      },
+    );
+
+    await t.test(
+      "a checkpoint call of the Run that ended never overwrites what Continue wrote (#258)",
+      async () => {
+        const { db, catalog, app } = await fixture();
+        const started = await app.start(start(catalog));
+        const id = started.productionId;
+        const first = (await db.collection<Document>("aiJobs").findOne({}))!;
+        await db
+          .collection("consumptionWorkflows")
+          .updateOne(
+            { _id: first.consumption.workflowId },
+            { $set: { jobId: first._id } },
+          );
+        await db.collection("aiJobs").updateOne(
+          { _id: first._id },
+          {
+            $set: {
+              status: "running",
+              runId: "native-first",
+              execution: { status: "running" },
+            },
+          },
+        );
+        const running = (await aiJobs(db).findOne({
+          _id: first._id as unknown as string,
+        }))!;
+        // `between` runs once inside a call: after its Run was found live and the
+        // production was read, before anything is written.
+        let between: (() => Promise<void>) | undefined;
+        const raced = new Proxy(db, {
+          get(target, property) {
+            const value = Reflect.get(target, property, target);
+            if (typeof value !== "function") return value;
+            return (...args: unknown[]) => {
+              const found = value.apply(target, args);
+              if (property !== "collection" || !between) return found;
+              if (args[0] !== "bookletRepositoryWrites") return found;
+              const step = between;
+              between = undefined;
+              return {
+                findOne: async (...query: unknown[]) => {
+                  await step();
+                  return found.findOne(...query);
+                },
+              };
+            };
+          },
+        });
+        const checkpoint = createBookletMcpToolsV2(() => raced).find(
+          (tool) => tool.name === "booklet_checkpoint_v2",
+        )!;
+        const call = (expectedVersion: number, fence: number, state: object) =>
+          checkpoint.run(
+            {
+              runContext: "c".repeat(43),
+              request: JSON.stringify({ expectedVersion, fence, state }),
+            },
+            {
+              // Authorized while it was live, as a call already on its way was.
+              ownedRun: running,
+              clientId: "fixture",
+              signal: new AbortController().signal,
+            } as never,
+          );
+        // Live, the same call is accepted: the refusals below are not a malformed call.
+        await call(0, 0, { pending: { action: "pause", reason: "Waiting." } });
+        const before = (await production(db, id))!;
+        assert.deepEqual(
+          [before.checkpointVersion, before.fenceCounter],
+          [1, 1],
+        );
+
+        // The Run ends and the creator presses Continue while a late call is on its way.
+        const late = { pending: { action: "pause", reason: "Late." } };
+        let continued = undefined as Document | undefined;
+        between = async () => {
+          await endRun(db, started.runId, "paused", false);
+          await app.command(id, { action: "continue", key: randomUUID() });
+          continued = (await production(db, id))!;
+        };
+        await assert.rejects(call(1, 1, late), /the production changed/);
+        assert.ok(continued, "Continue ran inside the late call");
+        assert.equal(await jobs(db), 2);
+        // Continue edited the checkpoint and raised neither number, so the late call
+        // carried current ones: only the production's own version refused it.
+        assert.equal(continued.checkpoint.pending, null);
+        assert.deepEqual(
+          [continued.checkpointVersion, continued.fenceCounter],
+          [1, 1],
+        );
+        assert.ok(continued.version > before.version);
+        // A call that arrives afterwards: its Run is no longer live.
+        await assert.rejects(call(1, 1, late), /Booklet record not found/);
+        assert.deepEqual(await production(db, id), continued);
       },
     );
 

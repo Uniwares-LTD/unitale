@@ -214,6 +214,32 @@ export function prepareResult(request: unknown): Obj {
     "\nSpecification:\n" +
     canon(specification);
   prompt += "\nOrdered original identities:\n" + canon(refs.map(identity));
+  if (refs.length)
+    refs.forEach((ref, i) => {
+      const match = sourceList.find((source) => {
+        const content = get(source, "content");
+        const asset = isObj(content) ? get(content, "asset") : undefined;
+        return (
+          isObj(content) &&
+          get(content, "kind") === "reference" &&
+          isObj(asset) &&
+          get(asset, "assetId") === get(ref, "assetId") &&
+          get(asset, "sha256") === get(ref, "sha256")
+        );
+      });
+      const label =
+        isObj(match) && typeof get(match, "artifactId") === "string"
+          ? (get(match, "artifactId") as string)
+          : String(get(ref, "assetId"));
+      prompt += "\nAttached picture " + String(i) + " shows " + label + ".";
+    });
+  const feedback = get(item, "feedback");
+  const trimmedFeedback =
+    typeof feedback === "string"
+      ? feedback.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "")
+      : "";
+  if (get(request, "intent") === "revise" && trimmedFeedback)
+    prompt += "\nCorrect this:\n" + trimmedFeedback + "\n";
   prompt +=
     "\nRender only the following exact visible lettering, preserving Unicode and whitespace. No added labels or IDs.\n";
   const spans: unknown[] = Array.isArray(lettering)

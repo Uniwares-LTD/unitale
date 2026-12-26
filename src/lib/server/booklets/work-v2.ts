@@ -778,7 +778,13 @@ async function completeRequest(
   const complete = raw.requestHash !== undefined;
   if (!complete && record(child.constraints)) {
     const pack = p.creativeConfigSnapshot;
+    const roster = {
+      maxCharacters: pack.maxCharacters,
+      maxLocations: pack.maxLocations,
+    };
     const known: Record<string, Record<string, unknown>> = {
+      "story-planner:concept": roster,
+      "story-planner:outline": roster,
       "story-planner:cast": { maxCharacters: pack.maxCharacters },
       "story-planner:locations": { maxLocations: pack.maxLocations },
       "page-composer:paginate": {

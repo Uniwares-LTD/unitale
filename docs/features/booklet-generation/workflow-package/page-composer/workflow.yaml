@@ -388,19 +388,39 @@ workflow:
                     content["pageId"] = wanted[n]
                 if content.get("pageId") in scope:
                     p["subjectId"] = content["pageId"]
-                    # The panels are the layout's: id, noText and lettering are copied; the model adds its own keys.
+                    # The panels are the layout's: match by panel ID when any panel carries one so partial, reordered, or missing panels cannot mis-attach (#251).
                     baseline = scope[content["pageId"]]["panels"]
                     mine = content.get("panels") if isinstance(content.get("panels"), list) else []
-                    if len(mine) > len(baseline):
-                        note("panels beyond the layout page's " + str(len(baseline)) + " were dropped")
-                    panels = []
-                    for j, theirs in enumerate(baseline):
-                        panel = dict(mine[j]) if j < len(mine) and isinstance(mine[j], dict) else {}
-                        panel["id"] = theirs["id"]
-                        panel["noText"] = theirs["noText"]
-                        panel["lettering"] = [{k: v for k, v in span.items() if not (k == "speaker" and v is None)} for span in theirs["lettering"]]
-                        panels.append(panel)
-                    content["panels"] = panels
+                    base_ids = [b["id"] for b in baseline]
+                    has_any_id = any(isinstance(m, dict) and "id" in m and m.get("id") is not None for m in mine)
+                    if has_any_id:
+                        by_id = {}
+                        for m in mine:
+                            need(isinstance(m, dict) and isinstance(m.get("id"), str) and bool(m["id"]), "every panel must carry a valid panel id when panel ids are used")
+                            need(m["id"] in base_ids, "unknown panel id not in layout: " + m["id"][:40])
+                            need(m["id"] not in by_id, "duplicate panel id: " + m["id"][:40])
+                            by_id[m["id"]] = m
+                        missing = [pid for pid in base_ids if pid not in by_id]
+                        need(not missing, "missing layout panel(s): " + ", ".join(missing)[:100])
+                        panels = []
+                        for theirs in baseline:
+                            panel = dict(by_id[theirs["id"]])
+                            panel["id"] = theirs["id"]
+                            panel["noText"] = theirs["noText"]
+                            panel["lettering"] = [{k: v for k, v in span.items() if not (k == "speaker" and v is None)} for span in theirs["lettering"]]
+                            panels.append(panel)
+                        content["panels"] = panels
+                    else:
+                        if len(mine) > len(baseline):
+                            note("panels beyond the layout page's " + str(len(baseline)) + " were dropped")
+                        panels = []
+                        for j, theirs in enumerate(baseline):
+                            panel = dict(mine[j]) if j < len(mine) and isinstance(mine[j], dict) else {}
+                            panel["id"] = theirs["id"]
+                            panel["noText"] = theirs["noText"]
+                            panel["lettering"] = [{k: v for k, v in span.items() if not (k == "speaker" and v is None)} for span in theirs["lettering"]]
+                            panels.append(panel)
+                        content["panels"] = panels
             def pieces(text):
                 # Contiguous (start, end) paragraphs that cover the whole text: each runs through the line breaks after it,
                 # and breaks before the first line belong to it.

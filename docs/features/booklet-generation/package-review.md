@@ -58,7 +58,7 @@ differs from the code, this document is the record.
   would lock its stage are refused with "Revise X first: it was made from an earlier Y…"; such work
   passes a locked stage and an earlier attempt, so it can be made again; completion names the
   artifact and its dependency, or the dependency still to accept. Prompt (inside 0.6.0): revise each artifact listing `madeFromOlder` (intent revise) before other work, and complete only with none listed; the fact alone did not move the Manager (0 of 3 replays). Replays of the book's real state: on Continue 4 of 7 revise the cast, 2 pause, 1 completes; after the named completion refusal 3 of 3 revise the cast or text (2 send both in one decision, which the exchange refuses as two steps). Design reviewed by a second model; PR #261 (accept story work before the first picture) overlaps and is to be rebased on
-  this.
+  this. Since #309 (owner decision 2026-12-23) accepted work in a locked stage is kept instead: it is not marked `madeFromOlder`, does not pass its lock, and completion accepts the older versions it cites; the model diagrams are unaffected.
 - **Older work ignored on Continue (staging 2026-12-21, run ae1686d7).** After that release the
   owner continued the book: the index listed `madeFromOlder` on the roster, manuscript, style and
   both descriptions, and the Manager sent a whole-book review instead (refused for its pages), sent

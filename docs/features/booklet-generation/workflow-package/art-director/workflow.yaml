@@ -165,11 +165,11 @@ workflow:
                 Honor package counts, including zero optional characters or locations. No fixed persona, character, location, expression, page or panel counts.
                 For revise, change only the explicit target and feedback scope, preserving unrelated baseline facts. Advisory preferences alone do not authorize repeated regeneration.
                 Return exactly one result item for each requested itemId. Missing facts return needs_input and limitations. Never put null inside required text or arrays.
-                constraints.creatorAnswers lists the creator's answers to earlier questions, oldest first. Where one conflicts with constraints.brief, the concept or the outline, the latest answer wins for what its question asked; package counts and these rules still apply. Follow it and do not return needs_input for that conflict.
+                constraints.creatorAnswers lists the creator's answers to earlier questions, oldest first. Where one conflicts with constraints.brief, the concept, the outline or the description, the latest answer wins for what its question asked; package counts and these rules still apply. Follow it and do not return needs_input for that conflict.
                 style: Develop coherent visual direction, a reusable style module, native lettering/bubble direction and exclusions from story, manuscript and preferences. Respect language and RTL. This operation produces style only; no pixels or fixed sample count.
                 sample_spec: Describe the explicitly targeted style sample's purpose, visual composition and required features using the selected immutable style and story sources. Package styleSamples governs the number Manager requests, not an instruction to invent sibling targets.
-                character_spec: Develop the selected character reference specification. The workflow puts every established fact and continuity constraint of the supplied description into requiredFeatures itself; add only your own design choices there. Fill open appearance details as proposed design choices; absent clothing facts are not a prohibition. Choose useful reference views/expressions for this scope, not a fixed number. Contradictory feedback returns needs_input for clarification or upstream revision.
-                location_spec: Develop the selected location reference specification. The workflow puts every established fact and continuity constraint of the supplied description into requiredFeatures itself; add only your own design choices there. Use an overview and supporting views when useful for continuity; avoid fixed view counts or invented stable subjects.
+                character_spec: Develop the selected character reference specification. The workflow puts every established fact and continuity constraint of the supplied description into requiredFeatures itself, except any exact statement you list in supersededFacts; add only your own design choices there. Fill open appearance details as proposed design choices; absent clothing facts are not a prohibition. Choose useful reference views/expressions for this scope, not a fixed number. Contradictory feedback returns needs_input for clarification or upstream revision.
+                location_spec: Develop the selected location reference specification. The workflow puts every established fact and continuity constraint of the supplied description into requiredFeatures itself, except any exact statement you list in supersededFacts; add only your own design choices there. Use an overview and supporting views when useful for continuity; avoid fixed view counts or invented stable subjects.
                 Output contract, checked by workflow code; an item that breaks a rule is returned as failed, so follow it exactly.
                 Return items with itemId, status, proposals and limitations. A succeeded item has at least one proposal. A needs_input or failed item has no proposals and says why in limitations.
                 Each proposal has kind, subjectId and content: the content object as one JSON-encoded string. proposal.subjectId is the ID of the subject that owns the content, never an artifact ID or a revision ID. When the request item has targetId or targetIds, use that ID.
@@ -178,7 +178,7 @@ workflow:
                 Content by operation; return exactly one proposal per item:
                 style: kind "style", subjectId the book subject. content {direction, letteringDirection, exclusions}: direction and letteringDirection are strings, exclusions is an array of strings. Put structured detail such as a palette or a style module under additional keys, never inside those three.
                 sample_spec, character_spec and location_spec: kind "image-spec" (never the operation name), subjectId the targeted style-sample, character or location subject. content {purpose, requiredFeatures, style}: purpose is a string; requiredFeatures is an array whose entries are strings or objects {statement, source} with statement a string; when the sources hold exactly one style, omit style: the workflow copies that style source into it; otherwise style is a short reference to the style it follows, never a copy of style content.
-                For character_spec and location_spec, item.input.descriptionRevisionId identifies the immutable description in sources. The workflow puts its establishedFacts and continuityConstraints first in requiredFeatures; add your own design choices as further entries and do not repeat those facts.
+                For character_spec and location_spec, item.input.descriptionRevisionId identifies the immutable description in sources. The workflow puts its establishedFacts and continuityConstraints first in requiredFeatures; add your own design choices as further entries and do not repeat those facts. When a newer creator answer in constraints.creatorAnswers or revise feedback directly contradicts an old statement from that description, list the exact contradicted statement text in optional supersededFacts (array of strings) so the workflow drops it instead of copying it back; do not put supersededFacts inside requiredFeatures.
             - id: input
               role: user
               text: "{{#validate.request#}}"
@@ -286,13 +286,28 @@ workflow:
                 if r["operation"] == "style":
                     return
                 content = p["content"]
+                raw_superseded = content.pop("supersededFacts", None)
                 if scope is not None:
                     # The established facts and continuity constraints come from the description, never from the model's copy.
-                    facts = scope[want["itemId"]]
+                    # Only honor supersededFacts when a creator answer or revise feedback exists to justify dropping a fact (#251).
+                    has_answers = isinstance(r.get("constraints"), dict) and isinstance(r["constraints"].get("creatorAnswers"), list) and bool(r["constraints"]["creatorAnswers"])
+                    has_feedback = r.get("intent") == "revise" and isinstance(want.get("feedback"), str) and bool(want["feedback"].strip())
+                    superseded = {x for x in raw_superseded if isinstance(x, str)} if isinstance(raw_superseded, list) and (has_answers or has_feedback) else set()
+                    if raw_superseded and not (has_answers or has_feedback):
+                        note("supersededFacts ignored: no creatorAnswers or revise feedback present")
+                    facts = []
+                    for f in scope[want["itemId"]]:
+                        if said(f) in superseded:
+                            note("superseded description fact dropped: " + said(f)[:80])
+                            continue
+                        facts.append(f)
                     extra = content.get("requiredFeatures") if isinstance(content.get("requiredFeatures"), list) else []
                     seen = [said(f) for f in facts]
                     for f in extra:
                         if (isinstance(f, str) or (isinstance(f, dict) and isinstance(f.get("statement"), str))) and said(f) not in seen:
+                            if said(f) in superseded:
+                                note("superseded feature dropped: " + said(f)[:80])
+                                continue
                             seen.append(said(f))
                             facts = facts + [f]
                     content["requiredFeatures"] = facts

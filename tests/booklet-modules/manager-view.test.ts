@@ -6,8 +6,14 @@ import {
   contextLimits,
   excerptOf,
   managerContext,
+  answeredBytesMax,
+  answeredLimit,
+  answeredTotalLimit,
+  pinnedChangeLimit,
+  pinnedChangeTextMax,
   recordAnswers,
 } from "../../src/lib/server/booklets/exchange-v2";
+import { fitCheckpoint } from "../../src/lib/server/booklets/guard-v2";
 import { managerView } from "../../src/lib/server/booklets/manager-view-v2";
 
 // #64 P1b. The long fixture is the largest context staging's Manager read (journey
@@ -301,7 +307,8 @@ test("while work made from older work remains, the view names the revision to se
     next,
     new RegExp(`^Revise ${artifacts[0].id} first \\(intent revise\\)`),
   );
-  assert.match(next, /A locked stage allows this revision/);
+  assert.match(next, /Nothing else is built or reviewed until then/);
+  assert.doesNotMatch(next, /locked stage/);
   assert.match(
     next,
     new RegExp(
@@ -648,4 +655,228 @@ test("a finished book with one part not accepted says which part to review next 
     { unaccepted: [] },
   ])
     assert.equal(managerView({ ...context, ...change }).acceptNext, undefined);
+});
+
+test("a fully accepted and reviewed book tells the Manager to call complete (#251)", () => {
+  const context: any = {
+    index: [
+      {
+        id: "book",
+        kind: "book",
+        artifacts: [
+          {
+            id: "book-manifest",
+            kind: "book-manifest",
+            currentRevisionId: "rev-manifest",
+            acceptedRevisionId: "rev-manifest",
+          },
+        ],
+      },
+    ],
+    unaccepted: [],
+    unacceptedOmitted: 0,
+    acceptanceReview: null,
+    manifestReview: {
+      manifestRevisionId: "rev-manifest",
+      required: { pages: 5, originals: 5, comparisons: 0 },
+      covered: { pages: 5, originals: 5, comparisons: 0 },
+    },
+  };
+  assert.match(
+    managerView(context).completeNext,
+    /^Every part and the page list are accepted and fully reviewed: call complete now\./,
+  );
+  // Stays omitted while anything remains unaccepted, omitted, unreviewed, pending
+  // acceptance, or made from older work.
+  for (const change of [
+    { unacceptedOmitted: 1 },
+    {
+      unaccepted: [
+        {
+          artifactId: "moon-description",
+          kind: "description",
+          reason: "never-accepted",
+        },
+      ],
+    },
+    { manifestReview: { ...context.manifestReview, covered: { pages: 4 } } },
+    { acceptanceReview: { revisionId: "rev-moon" } },
+    { reviseNext: "Revise book-outline first" },
+    { currentManifestRevisionId: "rev-manifest" },
+    { hasOpenChange: true },
+    {
+      currentManifestRevisionId: "rev-older-manifest",
+      hasOpenChange: true,
+    },
+  ])
+    assert.equal(
+      managerView({ ...context, ...change }).completeNext,
+      undefined,
+    );
+  // Once no open change remains and a newer manifest is accepted, the hint returns.
+  assert.match(
+    managerView({
+      ...context,
+      currentManifestRevisionId: "rev-older-manifest",
+    }).completeNext,
+    /^Every part and the page list are accepted and fully reviewed: call complete now\./,
+  );
+  // The internal open-change flag never leaks into the Manager's view.
+  assert.equal(
+    "hasOpenChange" in managerView({ ...context, hasOpenChange: true }),
+    false,
+  );
+  assert.equal(
+    "currentManifestRevisionId" in
+      managerView({ ...context, currentManifestRevisionId: "rev-manifest" }),
+    false,
+  );
+});
+
+test("a pinned change never outlives an answer given after it (#251)", () => {
+  const answer = (
+    list: any[],
+    requestId: string,
+    text: string,
+    change = false,
+  ) =>
+    recordAnswers(
+      list,
+      {
+        requestId,
+        part: { type: "question", prompt: requestId + "?" },
+        ...(change ? { change: { category: "story", subjects: [] } } : {}),
+      },
+      { version: 1, kind: "answer", choices: [], text },
+    );
+  const ids = (list: any[]) => list.map((r) => r.requestId);
+  let answered: any[] = answer([], "early", "For my daughter.");
+  answered = answer(answered, "beach", "Move it to the beach.", true);
+  answered = answer(answered, "forest", "No, a forest after all.");
+  for (let i = 0; i < 8; i++) answered = answer(answered, "plain-" + i, "Yes.");
+  // The older change and the newer answer that replaced it are both there, in order.
+  assert.deepEqual(ids(answered).slice(0, 3), ["beach", "forest", "plain-0"]);
+  // At the total, the change goes before the answer that replaced it.
+  for (let i = 8; i < 17; i++)
+    answered = answer(answered, "plain-" + i, "Yes.");
+  assert.equal(answered.length, answeredTotalLimit);
+  assert.equal(ids(answered)[0], "forest");
+  // With no change left, only the last plain answers stay.
+  answered = answer(answered, "last", "Yes.");
+  assert.equal(answered.length, 6);
+});
+
+test("kept answers stay within their size, and the newest six always stay (#251)", () => {
+  const prompt = "کدام پایان را برای داستان دوست دارید؟ ".repeat(8);
+  const text = "تغییر داستان به جنگل سبز و آرام با دو دوست صمیمی. ".repeat(60);
+  const size = (rows: any[]) => Buffer.byteLength(JSON.stringify(rows), "utf8");
+  let answered: any[] = [];
+  for (let i = 0; i < 24; i++) {
+    answered = recordAnswers(
+      answered,
+      {
+        requestId: `q-${i}`,
+        part: { type: "question", prompt },
+        ...(i < 6 ? { change: { category: "story", subjects: [] } } : {}),
+      },
+      { version: 1, kind: "answer", choices: [], text },
+    );
+    assert.ok(size(answered) <= answeredBytesMax);
+    assert.equal(answered.at(-1).requestId, `q-${i}`);
+    assert.ok(answered.length >= Math.min(i + 1, answeredLimit));
+    // Within the count limit of 18, it is the size that drops the oldest.
+    if (i === answeredTotalLimit - 1)
+      assert.ok(answered.length < answeredTotalLimit);
+    // Only the oldest go: what stays is an unbroken run up to the newest.
+    assert.deepEqual(
+      answered.map((r) => r.requestId),
+      Array.from(
+        { length: answered.length },
+        (_, n) => `q-${i - answered.length + 1 + n}`,
+      ),
+    );
+  }
+});
+
+test("pinned change answers stay bounded with long Persian replies and fit in the checkpoint", () => {
+  const longPersian =
+    "تغییر داستان به جنگل سبز و آرام با دو دوست صمیمی. ".repeat(60);
+  let answered: any[] = [];
+  for (let i = 0; i < 25; i++) {
+    answered = recordAnswers(
+      answered,
+      {
+        requestId: `chg-${i}`,
+        part: { type: "question", prompt: `Change ${i}?` },
+        change: { category: "story", subjects: [] },
+      },
+      { version: 1, kind: "answer", choices: [], text: longPersian },
+    );
+  }
+  assert.equal(answered.length, pinnedChangeLimit);
+  assert.equal(answered[0].requestId, "chg-19");
+  assert.equal(answered.at(-1).requestId, "chg-24");
+  for (const row of answered) {
+    assert.equal(row.change, true);
+    assert.ok(Array.from(row.text).length <= pinnedChangeTextMax);
+  }
+  // Plain answers given after the changes stay beside them, without overflowing 64 KiB.
+  for (let i = 0; i < 12; i++) {
+    answered = recordAnswers(
+      answered,
+      {
+        requestId: `plain-${i}`,
+        part: { type: "question", prompt: `Question ${i}?` },
+      },
+      { version: 1, kind: "answer", choices: [], text: longPersian },
+    );
+  }
+  assert.equal(answered.filter((r) => r.change === true).length, 6);
+  assert.equal(answered.filter((r) => r.change !== true).length, 12);
+  assert.equal(answered.length, answeredTotalLimit);
+  const fitted = fitCheckpoint(1, 1, { answered });
+  assert.ok(Buffer.byteLength(JSON.stringify(fitted), "utf8") < 64 * 1024);
+});
+
+test("reviewNext takes precedence over acceptNext and completeNext, but yields to reviseNext and acceptanceReview (#251, Book C)", () => {
+  const base: any = {
+    index: [
+      {
+        id: "book",
+        kind: "book",
+        artifacts: [
+          {
+            id: "book-manifest",
+            kind: "book-manifest",
+            currentRevisionId: "rev-manifest",
+            acceptedRevisionId: "rev-manifest",
+          },
+        ],
+      },
+    ],
+    unaccepted: [],
+    acceptanceReview: null,
+    manifestReview: {
+      manifestRevisionId: "rev-manifest",
+      required: { pages: 5, originals: 5, comparisons: 0 },
+      covered: { pages: 5, originals: 5, comparisons: 0 },
+    },
+    reviewNext:
+      "Review page-3-spec again before correcting it: its last review did not know the manuscript is locked.",
+  };
+  const view = managerView(base);
+  assert.equal(view.reviewNext, base.reviewNext);
+  assert.equal(view.acceptNext, undefined);
+  assert.equal(view.completeNext, undefined);
+  // Yields to reviseNext and acceptanceReview.
+  assert.equal(
+    managerView({ ...base, reviseNext: "Revise book-outline first" })
+      .reviewNext,
+    undefined,
+  );
+  assert.equal(
+    managerView({ ...base, acceptanceReview: { revisionId: "rev-p3" } })
+      .reviewNext,
+    undefined,
+  );
 });

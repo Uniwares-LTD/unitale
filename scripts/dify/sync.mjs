@@ -116,6 +116,21 @@ export async function syncDraft({
       bindings.set(slot, value);
       node.data[key] = value;
     }
+  // A built-in tool's account is chosen in Dify and is not in the package (the Image
+  // Executor's two picture nodes). Take it from the published version, which works, and
+  // refuse to send a node that would lose it.
+  const running = new Map(
+    (published?.graph.nodes ?? []).map((n) => [n.id, n.data]),
+  );
+  for (const node of graph.nodes) {
+    if (node.data.type !== "tool" || node.data.provider_type !== "builtin")
+      continue;
+    const account =
+      running.get(node.id)?.credential_id ?? live.get(node.id)?.credential_id;
+    if (typeof account !== "string" || !account)
+      stop(`Node "${node.id}" has no credential in staging.`);
+    node.data.credential_id = account;
+  }
   if (canonical(graph).includes("_BINDING_REQUIRED"))
     stop("A placeholder is left.");
   for (const n of graph.nodes)

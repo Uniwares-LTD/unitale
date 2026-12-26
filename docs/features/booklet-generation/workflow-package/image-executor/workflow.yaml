@@ -149,6 +149,12 @@ workflow:
                     prompt = "Illustrate the supplied specification. Metadata IDs are not visible lettering.\n"
                     prompt += "Immutable style:\n" + canonical(data["style"]) + "\nSpecification:\n" + canonical(data["specification"])
                     prompt += "\nOrdered original identities:\n" + canonical([identity(ref) for ref in refs])
+                    if refs:
+                        for i, ref in enumerate(refs):
+                            label = next((s["artifactId"] for s in r.get("sources", []) if isinstance(s.get("content"), dict) and s["content"].get("kind") == "reference" and isinstance(s["content"].get("asset"), dict) and s["content"]["asset"].get("assetId") == ref["assetId"] and s["content"]["asset"].get("sha256") == ref["sha256"]), ref["assetId"])
+                            prompt += "\nAttached picture " + str(i) + " shows " + label + "."
+                    if r.get("intent") == "revise" and isinstance(item.get("feedback"), str) and item["feedback"].strip(" \t\n\r"):
+                        prompt += "\nCorrect this:\n" + item["feedback"].strip(" \t\n\r") + "\n"
                     lettering = data.get("lettering", [])
                     prompt += "\nRender only the following exact visible lettering, preserving Unicode and whitespace. No added labels or IDs.\n"
                     for text in lettering:

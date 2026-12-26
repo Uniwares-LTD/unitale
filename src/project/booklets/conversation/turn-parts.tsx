@@ -19,13 +19,15 @@ import type {
 import { turnChange, turnQuestions } from "../turn-contract";
 
 // A width asks for a stored smaller copy (strips, covers); none is the original.
+// The admin read-only view passes its own route base (#228).
 export const assetUrl = (
   productionId: string,
   assetId: string,
   width?: PictureWidth,
+  base = "/api/booklets",
 ) =>
   sizedPictureUrl(
-    `/api/booklets/${encodeURIComponent(productionId)}/assets/${encodeURIComponent(assetId)}`,
+    `${base}/${encodeURIComponent(productionId)}/assets/${encodeURIComponent(assetId)}`,
     width,
   );
 
@@ -54,8 +56,11 @@ export function TurnParts({
   revealCount,
   lang,
   simulatedParts,
+  assetBase,
 }: {
   productionId: string;
+  /** Picture route base; the owner's route when absent. */
+  assetBase?: string;
   /** The book's picture size: a picture keeps its place before it loads. */
   canvas?: { width: number; height: number } | null;
   turn: BookletTurn;
@@ -85,6 +90,7 @@ export function TurnParts({
       <Part
         key={index}
         productionId={productionId}
+        assetBase={assetBase}
         canvas={canvas}
         part={part}
         artwork={artwork}
@@ -107,12 +113,14 @@ export function TurnParts({
 
 function Part({
   productionId,
+  assetBase,
   canvas,
   part,
   artwork,
   simulated,
 }: {
   productionId: string;
+  assetBase?: string;
   canvas?: { width: number; height: number } | null;
   part: BookletTurnPart;
   artwork: ArtworkLabels;
@@ -177,7 +185,12 @@ function Part({
             {part.assetId && (
               <ArtworkViewer
                 image={{
-                  src: assetUrl(productionId, part.assetId),
+                  src: assetUrl(
+                    productionId,
+                    part.assetId,
+                    undefined,
+                    assetBase,
+                  ),
                   alt: part.name,
                   width: 320,
                   height: 320,
@@ -203,7 +216,7 @@ function Part({
           {badge}
           <ArtworkViewer
             image={{
-              src: assetUrl(productionId, part.assetId),
+              src: assetUrl(productionId, part.assetId, undefined, assetBase),
               alt: part.alt,
               width: canvas?.width ?? 640,
               height: canvas?.height ?? 640,

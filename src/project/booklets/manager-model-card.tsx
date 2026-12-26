@@ -51,7 +51,7 @@ const savedView: z.ZodType<ManagerModelAdminView> = z.object({
 const label = (value: Model | null) =>
   value === "fast" ? "Fast" : value === "strong" ? "Strong" : "None";
 const help: Record<Model, string> = {
-  fast: "The faster model that passed the decision replay. A refused decision is always retried on the strong model.",
+  fast: "Disabled until a faster model passes the decision replay. None has passed yet.",
   strong: "The model every decision used before this setting existed.",
 };
 
@@ -191,6 +191,8 @@ export function ManagerModelCard({
                   <RadioGroupItem
                     id={`manager-model-${option}`}
                     value={option}
+                    // A saved Fast still shows, and can be changed to Strong.
+                    disabled={option === "fast"}
                   />
                   {label(option)}
                 </FieldLabel>

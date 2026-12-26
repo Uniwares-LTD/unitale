@@ -127,6 +127,10 @@ Extra paid revisions obey the same locks. Shared-style changes quote all affecte
 samples. Consume once per request, never per retry. Clarifications and automatic
 repairs do not consume customer revisions. Page edits preserve locked sources.
 Lock transactionally before downstream authorization; failure/unknown does not unlock.
+Accepted work in a locked stage is kept: a newer version of work it was made from neither
+forces nor allows its revision, and the book completes with it (#309, owner decision 2026-12-23).
+Deferred to a follow-up PR (#309, Part 6): stopping a correction, made after the lock, of
+an unaccepted style or image spec from redoing open pages.
 
 A change the creator types at an open question (a checkpoint, or "request changes" on an
 approval) is a revision of what that question shows, under these same gates (owner

@@ -118,6 +118,14 @@ Before changing the booklet Manager, a specialist, their prompts or the MCP tool
 call, read the package's
 [authoring rules](../docs/features/booklet-generation/workflow-package/README.md#authoring-rules-from-staging-acceptance);
 they record each failure seen on staging and the rule that prevents it.
+A fix for a failure seen on staging adds a test, replay or corpus case that reproduces it.
+The PR says that the case fails without the fix, or why no case is possible.
+A change that writes new fields, record types or protocol versions states what the
+previous release does with that data after a rollback.
+For booklet code, run the nearest suite while you work, for example
+`npm run test:booklet-mcp` or `npm run test:booklet-application`. Before the PR, run
+`npm run validate:changed`; add `-- --dry-run` to see its checks first. Passing suites do not prove
+staging behavior: list the staging check under "Not run" until it is done.
 Preserve proportional checks, no arbitrary retry limit and advisory quality policy
 when applying imported workflows.
 Handbook's [session and token economy](https://github.com/Uniwares-LTD/handbook/blob/main/docs/guidance/communication.md#session-and-token-economy)

@@ -446,3 +446,26 @@ test("app Prepare is stricter than the package for non-list panels (safe: regist
   assert.notEqual(packagePrepare(r), null, "the package accepts it");
   assert.throws(() => prepareResult(registered(r)));
 });
+
+test("app Prepare equals the package's for matched reference labels and BOM-edged revise feedback (#251)", () => {
+  const r = build({ lettering: [], mode: "edit", intent: "revise", refs: 1 });
+  const ref = r.references[0];
+  r.items[0].feedback = "\ufeff Fix Mia's hat. \u0085";
+  const refContent = {
+    kind: "reference",
+    asset: { assetId: ref.assetId, sha256: ref.sha256 },
+  };
+  r.sources.push({
+    artifactId: "char-nour-reference",
+    revisionId: "rev-nour-ref",
+    contentHash: hash(refContent),
+    content: refContent,
+  });
+  const expected = packagePrepare(r);
+  assert.ok(expected !== null);
+  const actual = prepareResult(registered(r));
+  assert.equal(hash(actual), hash(JSON.parse(expected)));
+  const promptText = (actual.items as any[])[0].prepared.prompt as string;
+  assert.match(promptText, /Attached picture 0 shows char-nour-reference\./);
+  assert.match(promptText, /Correct this:\n\ufeff Fix Mia's hat\. \u0085\n/);
+});

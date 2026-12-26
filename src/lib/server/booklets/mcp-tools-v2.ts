@@ -14,6 +14,7 @@ import { bookletRepositoryV2 } from "./repository-v2";
 import { registerBookletWorkV2, bookletReferencesV2Schema } from "./work-v2";
 import {
   askedForInput,
+  askedForInputAbout,
   workRegistrationV2Schema,
   artifactKindV2Schema,
   type ProductionV2,
@@ -28,6 +29,7 @@ import { bookletTransfers, transferSchema } from "./mcp-transfers";
 import { bookletMedia, lostPicture } from "./media";
 import { downloadProviderImage } from "../runs/provider-images";
 import { parseDifyConfig } from "../../config/dify";
+import { boundedFailureReason } from "./observations-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readBookletSuiteV2 } from "./suite-v2";
 import { retainEvidence } from "../execution/measurements";
@@ -50,7 +52,8 @@ import {
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
-import { madeFromOlder, reviseAll } from "./staleness-v2";
+import { lockedManuscript } from "./fills-v2";
+import { madeFromOlder, reviewLockedPage, reviseAll } from "./staleness-v2";
 import {
   exchangeInserted,
   exchangeRead,
@@ -155,6 +158,96 @@ export function workFact(row: WorkV2 & { resultAvailable: boolean }) {
       reviewerBinding: string;
     },
   };
+}
+
+/**
+ * The items of a mixed result that made nothing, for the Manager's work row (#251): once a
+ * sibling's version is saved, the result itself leaves the context and the row only says
+ * `partial`. Null when there are none. It names what the exchange's chain leaves unsaved
+ * (`askedForInputAbout`), until the target gets a newer version or a newer result of its
+ * own. A result whose every item only asked keeps `needs_input` instead.
+ */
+export function unmadeItems(
+  row: WorkV2,
+  subjects: ProductionV2["subjects"],
+  newer: Pick<WorkV2, "service" | "status" | "targetIds">[],
+  savedAt: ReadonlyMap<string, Date>,
+) {
+  if (row.status !== "partial" || askedForInput(row.resultPayload)) return null;
+  const open = row.targetIds.flatMap((targetId) => {
+    const owner = subjects.find((subject) =>
+      subject.artifacts.some((artifact) => artifact.id === targetId),
+    );
+    const saved = savedAt.get(targetId);
+    return owner &&
+      !(saved && saved > row.createdAt) &&
+      // A review of the target is not a result of making it.
+      !newer.some(
+        (work) =>
+          work.service !== "quality-reviewer" &&
+          ["succeeded", "partial", "failed"].includes(work.status) &&
+          work.targetIds.includes(targetId),
+      ) &&
+      askedForInputAbout(row, [owner.id], { orFailed: true })
+      ? [{ targetId, subjectId: owner.id }]
+      : [];
+  });
+  if (!open.length) return null;
+  // Both were parsed by `askedForInputAbout`.
+  const requested = (
+    row.requestPayload as unknown as {
+      items: {
+        itemId: string;
+        targetId?: string;
+        targetIds?: string[];
+        input?: { pageIds?: string[] };
+      }[];
+    }
+  ).items;
+  const returned = (
+    row.resultPayload as unknown as {
+      items: { itemId: string; status: string; limitations?: unknown }[];
+    }
+  ).items;
+  const unmade = requested.flatMap((item) => {
+    const named = [
+      item.targetId,
+      ...(item.targetIds ?? []),
+      ...(item.input?.pageIds ?? []),
+    ];
+    const targetIds = open
+      .filter((target) => named.includes(target.subjectId))
+      .map((target) => target.targetId);
+    const result = returned.find((entry) => entry.itemId === item.itemId);
+    return targetIds.length && result ? [{ targetIds, result }] : [];
+  });
+  // Shared, so many items cannot push other work out of the bounded facts.
+  const limit = Math.min(200, Math.floor(600 / unmade.length));
+  const short = (text: string) =>
+    text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+  return unmade.map(({ targetIds, result }) => {
+    const reasons = (
+      Array.isArray(result.limitations) ? result.limitations : []
+    ).filter((value): value is string => typeof value === "string");
+    return result.status === "failed"
+      ? {
+          targetIds,
+          status: "failed",
+          // The specialists' packs put their notes first and the broken rule last.
+          failureReason: short(
+            boundedFailureReason(
+              reasons.at(-1) ?? "The specialist returned a failed result.",
+            ),
+          ),
+        }
+      : {
+          targetIds,
+          status: "needs_input",
+          limitations: reasons.length
+            ? [short(reasons.slice(0, 3).join(" "))]
+            : [],
+        };
+  });
 }
 
 export function createBookletMcpToolsV2(
@@ -514,6 +607,7 @@ export function createBookletMcpToolsV2(
                       _id: 1,
                       artifactId: 1,
                       contentHash: 1,
+                      createdAt: 1,
                       "sources.artifactId": 1,
                       "sources.revisionId": 1,
                     },
@@ -546,10 +640,18 @@ export function createBookletMcpToolsV2(
                   correctionRootId: 1,
                   failureReason: 1,
                   resultObservation: 1,
-                  // Only what `askedForInput` reads, never a proposal's content.
+                  createdAt: 1,
+                  // Only what `askedForInput` and `unmadeItems` read: page IDs are
+                  // all of an item's input, and a proposal's content is never read.
+                  "requestPayload.items.itemId": 1,
+                  "requestPayload.items.targetId": 1,
+                  "requestPayload.items.targetIds": 1,
+                  "requestPayload.items.input.pageIds": 1,
+                  "resultPayload.items.itemId": 1,
                   "resultPayload.items.status": 1,
                   "resultPayload.items.limitations": 1,
                   "resultPayload.items.proposals.kind": 1,
+                  "resultPayload.items.proposals.subjectId": 1,
                   resultAvailable: {
                     $ne: [{ $type: "$resultPayload" }, "missing"],
                   },
@@ -650,6 +752,84 @@ export function createBookletMcpToolsV2(
                 ? "never-accepted"
                 : "newer-revision",
           }));
+        // #251, Book C: when the story stage is locked over an accepted manuscript, offer
+        // one fresh re-review for an unaccepted page-spec whose newest complete review is
+        // `repair` with a confirmed finding and ran without `constraints.lockedText`.
+        let reviewNext: string | null = null;
+        const locked = lockedManuscript(
+          s.production as Record<string, unknown>,
+        );
+        if (locked) {
+          const pages = s.production.subjects
+            .flatMap((subject) => subject.artifacts)
+            .filter(
+              (artifact) =>
+                artifact.kind === "page-spec" &&
+                typeof artifact.currentRevisionId === "string" &&
+                artifact.currentRevisionId !== artifact.acceptedRevisionId,
+            );
+          for (const page of pages) {
+            const rev = await s.db
+              .collection<RevisionV2>("bookletRevisions")
+              .findOne({ ...owned, _id: page.currentRevisionId as string });
+            if (
+              !rev ||
+              !rev.sources.some(
+                (source) =>
+                  source.artifactId === locked.artifactId &&
+                  source.revisionId === locked.revisionId,
+              )
+            )
+              continue;
+            const latestAssessment = await s.db
+              .collection<AssessmentV2>("bookletAssessments")
+              .findOne(
+                {
+                  ...owned,
+                  productionId: s.production._id,
+                  complete: true,
+                  "assessment.mode": "specification",
+                  "assessment.targetHash": rev.contentHash,
+                  "assessment.coverage.targetIds": page.id,
+                },
+                { sort: { createdAt: -1, _id: -1 } },
+              );
+            if (
+              latestAssessment?.assessment.disposition !== "repair" ||
+              !latestAssessment.assessment.findings.some(
+                (finding) => finding.classification === "confirmed",
+              )
+            )
+              continue;
+            const alreadyWithLock = await s.db
+              .collection<WorkV2>("bookletWork")
+              .findOne(
+                {
+                  ...owned,
+                  productionId: s.production._id,
+                  service: "quality-reviewer",
+                  operation: "specification",
+                  status: {
+                    $in: [
+                      "succeeded",
+                      "partial",
+                      "registered",
+                      "dispatching",
+                      "unknown",
+                    ],
+                  },
+                  "requestPayload.items.input.targetHash": rev.contentHash,
+                  "requestPayload.constraints.lockedText.revisionId":
+                    locked.revisionId,
+                  "requestPayload.sources.revisionId": locked.revisionId,
+                },
+                { projection: { _id: 1 } },
+              );
+            if (alreadyWithLock) continue;
+            reviewNext = reviewLockedPage(page.id);
+            break;
+          }
+        }
         // Work already retried names its successor (staging 2026-12-21, run 87df544c: a
         // failed style whose retry came back needs_input was retried a second time, refused,
         // and the Manager paused). Its retryable flag stays: the prompt pauses on a failed
@@ -659,9 +839,26 @@ export function createBookletMcpToolsV2(
             .filter((row) => row.retryOf)
             .map((row) => [row.retryOf as string, row.callId] as const),
         );
+        const savedAt = new Map(
+          revisions.map((row) => [
+            String(row.artifactId),
+            row.createdAt as Date,
+          ]),
+        );
+        const factOf = (row: WorkV2 & { resultAvailable: boolean }) => {
+          // Newest first: the rows before this one are newer. A row outside the list is older.
+          const at = work.findIndex((other) => other.callId === row.callId);
+          const unmade = unmadeItems(
+            row,
+            s.production.subjects,
+            at < 0 ? work : work.slice(0, at),
+            savedAt,
+          );
+          return { ...workFact(row), ...(unmade ? { unmade } : {}) };
+        };
         const workFacts = bounded(
           work.map((row) => {
-            const fact = workFact(row);
+            const fact = factOf(row);
             const successor = retriedAs.get(row.callId);
             return successor ? { ...fact, retriedAs: successor } : fact;
           }),
@@ -702,7 +899,7 @@ export function createBookletMcpToolsV2(
             s.production._id,
             pendingCallId,
           );
-          const focused = workFact({
+          const focused = factOf({
             ...retained,
             resultAvailable: retained.resultPayload !== undefined,
           });
@@ -1217,7 +1414,21 @@ export function createBookletMcpToolsV2(
           sourcesComplete: sources.length === currentIds.length,
           index: indexFacts,
           indexComplete: indexFacts.length === s.production.subjects.length,
-          ...(flagged.size ? { reviseNext: reviseAll(flagged) } : {}),
+          ...(flagged.size
+            ? {
+                reviseNext: reviseAll(
+                  flagged,
+                  new Map(
+                    s.production.subjects.flatMap((subject) =>
+                      subject.artifacts.map(
+                        (artifact) => [artifact.id, artifact.kind] as const,
+                      ),
+                    ),
+                  ),
+                ),
+              }
+            : {}),
+          ...(reviewNext ? { reviewNext } : {}),
           ...(unaccepted.length
             ? {
                 unaccepted: unaccepted.slice(0, 16),
@@ -1238,6 +1449,20 @@ export function createBookletMcpToolsV2(
           ),
           manifestReview,
           acceptanceReview,
+          ...(s.production.currentManifestRevisionId
+            ? {
+                currentManifestRevisionId:
+                  s.production.currentManifestRevisionId,
+              }
+            : {}),
+          ...(s.production.revisionChargeId ||
+          s.production.openRevisionChargeIds?.length ||
+          (
+            (s.production.checkpoint as Record<string, unknown> | null)
+              ?.humanInteraction as Record<string, unknown> | undefined
+          )?.change
+            ? { hasOpenChange: true }
+            : {}),
           // Each dispatch rechecks the modes; this read never decides a source.
           ...(aiModeProtocol
             ? { aiModes: { protocol: aiModeProtocol, modes } }

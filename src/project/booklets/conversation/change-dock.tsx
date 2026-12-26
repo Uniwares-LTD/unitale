@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
 import { Notice, SubmitButton } from "@/components/page-patterns";
@@ -71,6 +71,7 @@ export function BookChangeDock({
   const [problem, setProblem] = useState<Problem | null>(null);
   // An unknown start outcome keeps its exact command for a same-key retry.
   const [unsent, setUnsent] = useState<BookletProductionCommand | null>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
   const text = draft.trim();
   const missing = quote ? quote.credits - quote.available : 0;
 
@@ -209,6 +210,15 @@ export function BookChangeDock({
     version.setQuote(null);
   };
 
+  // Cancel goes away with the price, so the keyboard goes back to the change.
+  function cancel() {
+    setQuote(null);
+    setUnsent(null);
+    setProblem(null);
+    version.setQuote(null);
+    field.current?.focus();
+  }
+
   return (
     <ConversationDock>
       <div
@@ -283,7 +293,9 @@ export function BookChangeDock({
         </FieldSet>
       )}
       {shownProblem && <Notice tone="error" title={shownProblem} />}
-      {!editing && !locked && <NewVersionQuote state={version} />}
+      {!editing && !locked && (
+        <NewVersionQuote state={version} onCancel={cancel} />
+      )}
       {editing && quote ? (
         <div className="space-y-3" role="status">
           <p className="text-body font-medium">
@@ -306,6 +318,16 @@ export function BookChangeDock({
               <p className="text-center text-supporting text-muted-foreground">
                 {t("ma44e0f91a667")}
               </p>
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-(--control-touch-sm) w-full"
+                // A price still on its way would bring the closed quote back.
+                disabled={quoting}
+                onClick={cancel}
+              >
+                {t("m19766ed6ccb2")}
+              </Button>
             </>
           ) : (
             <div className="flex flex-wrap gap-2">
@@ -333,11 +355,7 @@ export function BookChangeDock({
                 variant="outline"
                 className="min-h-(--control-touch-sm)"
                 disabled={starting}
-                onClick={() => {
-                  setQuote(null);
-                  setUnsent(null);
-                  setProblem(null);
-                }}
+                onClick={cancel}
               >
                 {t("m19766ed6ccb2")}
               </Button>
@@ -349,6 +367,7 @@ export function BookChangeDock({
         <Composer
           id="book-change"
           size="dock"
+          inputRef={field}
           value={draft}
           onChange={(value) => {
             setDraft(value);

@@ -53,7 +53,7 @@ async function UnitaleHome({ appName, hasSession }: ProjectHomeProps) {
                   </Link>
                 </Button>
                 <Button variant="outline" asChild className="h-11">
-                  <Link href="/books">{translate("mde63e03a3514")}</Link>
+                  <Link href="/books">{translate("m1ad84286274b")}</Link>
                 </Button>
               </div>
             )
