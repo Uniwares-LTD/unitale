@@ -1,4 +1,5 @@
 """Validate fixed Unibase host inputs without evaluating env files as shell code."""
+import importlib.util
 import json
 import re
 import sys
@@ -6,6 +7,12 @@ from ipaddress import ip_network
 from pathlib import Path
 from urllib.parse import urlsplit, unquote
 from uuid import UUID
+
+
+_spec = importlib.util.spec_from_file_location("asset_rule", Path(__file__).with_name("asset_rule.py"))
+asset_rule = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(asset_rule)
+MANIFEST = Path(__file__).resolve().parents[2] / "project.config.json"
 
 
 class SettingError(ValueError):
@@ -56,7 +63,7 @@ def validate_mcp(env, catalog):
 
 
 def validate(root, target, runtime_file=None, host_only=False):
-    manifest = json.loads((Path(__file__).resolve().parents[2] / "project.config.json").read_text())
+    manifest = json.loads(MANIFEST.read_text())
     slug = manifest["slug"]
     if not re.fullmatch(r"[a-z][a-z0-9-]{2,39}", slug):
         raise ValueError("Invalid project identity")
@@ -129,17 +136,22 @@ def validate(root, target, runtime_file=None, host_only=False):
     # Deployment allowlist mirrors src/lib/design-styles.ts.
     if env.get("APP_STYLE", "classic") not in ("classic", "glass", "soft-blue"):
         raise ValueError("Invalid APP_STYLE")
-    # Staging and production keep bytes in the object store only (ADR 0001). The release
-    # script validates the host's own file BEFORE the tracked profile is merged in (host_only),
-    # when only the private credentials must already be there; the public settings
-    # (ASSET_STORE, endpoint, region, bucket) come from the profile and are checked on the
-    # merged file. Names are reported, never values.
-    if not host_only and env.get("ASSET_STORE") != "s3":
+    # Projects with the files or credit-backed runs module keep bytes in the object store only
+    # (ADR 0001); others need no bucket. The release script validates the host's own file BEFORE
+    # the tracked profile is merged in (host_only), when only the two private credentials must
+    # already be there; the public settings (ASSET_STORE, endpoint, region, bucket) come from
+    # the profile and are checked on the merged file. Names are reported, never values.
+    # One rule (asset_rule.py), loaded by path because this script runs standalone on the host.
+    try:
+        assets = asset_rule.assets_required(manifest)
+    except ValueError as error:
+        raise SettingError(str(error))
+    if assets and not host_only and env.get("ASSET_STORE") != "s3":
         raise SettingError("ASSET_STORE must be s3 for a deployed environment")
-    for required in ("ASSET_S3_ACCESS_KEY_ID", "ASSET_S3_SECRET_ACCESS_KEY"):
+    for required in (("ASSET_S3_ACCESS_KEY_ID", "ASSET_S3_SECRET_ACCESS_KEY") if assets else ()):
         if not env.get(required):
             raise SettingError("Missing private asset storage setting " + required)
-    if not host_only:
+    if assets and not host_only:
         for required in ("ASSET_S3_ENDPOINT", "ASSET_S3_REGION", "ASSET_S3_BUCKET"):
             if not env.get(required):
                 raise SettingError("Missing asset storage setting " + required)
@@ -205,8 +217,13 @@ def validate(root, target, runtime_file=None, host_only=False):
 
 if __name__ == "__main__":
     try:
-        print("\n".join(validate(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]) if len(sys.argv) == 4 else None,
-                                 host_only=len(sys.argv) != 4)))
+        # Usage: config.py <config-dir> <target> [--host-only | <merged-runtime-file>]
+        arguments = [value for value in sys.argv[1:] if value != "--host-only"]
+        host_only = len(arguments) != len(sys.argv) - 1
+        if len(arguments) not in (2, 3) or (host_only and len(arguments) != 2):
+            raise ValueError("Usage")
+        print("\n".join(validate(Path(arguments[0]), arguments[1], Path(arguments[2]) if len(arguments) == 3 else None,
+                                 host_only=host_only)))
     except SettingError as error:
         sys.exit("Invalid Unibase deployment configuration (values suppressed)\n" + str(error))
     except Exception:

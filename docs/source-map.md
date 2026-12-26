@@ -283,9 +283,15 @@ the admin boundary; public-page catalogs remain in `messages/`.
 
 [README](../README.md) owns setup; [architecture](architecture.md) owns current behavior;
 [implementation plan](implementation-plan.md) owns accepted milestones and remaining acceptance.
-[Deployment](deployment.md) owns application operations; the [first staging runbook](staging-first-deployment.md)
-orders #21's one-time installation across operator gates and agent phases; [agent tooling](agent-tooling.md)
-owns integration procedures and provenance; the [repository adapter](../.agents/repository-adapter.md)
+[Deployment](deployment.md) owns application operations, including
+[binary data storage](deployment.md#binary-data-storage), [Redis memory](deployment.md#redis-memory)
+and [environments without a recovery set-up](deployment.md#environments-without-a-recovery-set-up).
+[ADR 0001](decisions/0001-binary-data-in-object-storage.md) owns the byte-storage decision.
+[MCP guidance](mcp.md#workflow-prompts-and-tool-contracts) owns the template's workflow prompt rules.
+[First staging runbook](staging-first-deployment.md) orders #21's one-time installation across
+operator gates and agent phases.
+[Agent tooling](agent-tooling.md) owns integration procedures and provenance.
+The [repository adapter](../.agents/repository-adapter.md)
 owns local constraints and Handbook exceptions. Root [instructions](../AGENTS.md)
 own task-start routing and short decision-point reminders; this map owns navigation.
 The [reusable data operations plan](features/deployment-data-operations/implementation-plan.md)

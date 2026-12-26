@@ -31,6 +31,10 @@ type Notification = Omit<Intent, "state" | "nextAt" | "lease"> & {
   read: boolean;
 };
 const defaults: Preferences = { runs: true, credits: true, account: true };
+const notificationId = (uid: string, event: string) =>
+  createHash("sha256")
+    .update(JSON.stringify([uid, event]))
+    .digest("hex");
 const inbox = (db: Db) => db.collection<Notification>("notifications");
 const outbox = (db: Db) => db.collection<Intent>("notificationOutbox");
 const preferences = (db: Db) =>
@@ -90,9 +94,7 @@ export async function enqueueNotification(
   if (!moduleEnabled("notifications")) return;
   notificationTemplateSchema.parse(template);
   notificationParamsSchema.parse(params);
-  const id = createHash("sha256")
-    .update(JSON.stringify([uid, event]))
-    .digest("hex");
+  const id = notificationId(uid, event);
   await outbox(db).updateOne(
     { _id: id },
     {
@@ -107,6 +109,27 @@ export async function enqueueNotification(
       },
     },
     { upsert: true, session },
+  );
+}
+/** Mark handled events read and stop undelivered ones from arriving later. */
+export async function resolveNotifications(
+  db: Db,
+  uid: string,
+  events: string[],
+  session?: ClientSession,
+) {
+  const _id = { $in: events.map((event) => notificationId(uid, event)) };
+  // Outbox first: a delivery in progress either commits before this write or
+  // retries and finds its intent done, so the inbox update cannot miss its row.
+  await outbox(db).updateMany(
+    { _id, uid, state: "pending" },
+    { $set: { state: "done" }, $unset: { lease: "" } },
+    { session },
+  );
+  await inbox(db).updateMany(
+    { _id, uid, read: false },
+    { $set: { read: true } },
+    { session },
   );
 }
 export async function processOneNotification(db: Db) {

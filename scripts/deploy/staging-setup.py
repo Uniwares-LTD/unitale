@@ -15,7 +15,7 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
-from environment import load
+from environment import load, assets_required
 
 
 def digest(value):
@@ -105,9 +105,10 @@ def inspect(root, project, revision, directory, environment="staging"):
         raise ValueError('Staging HTTPS origin required')
     if runtime.get('PAYMENTS_MODE', 'disabled') != 'disabled':
         raise ValueError('This milestone requires payments disabled')
-    if runtime.get('ASSET_STORE') != 's3':
-        raise ValueError('This milestone requires ASSET_STORE=s3 in the environment profile (object storage; the Mongo byte store is for local work only)')
-    for setting in ('ASSET_S3_ENDPOINT', 'ASSET_S3_REGION', 'ASSET_S3_BUCKET'):
+    assets = assets_required(read_json(root / 'project.config.json'))
+    if assets and runtime.get('ASSET_STORE') != 's3':
+        raise ValueError('This milestone requires ASSET_STORE=s3 in the environment profile (object storage; the MongoDB byte store is for local work only)')
+    for setting in (('ASSET_S3_ENDPOINT', 'ASSET_S3_REGION', 'ASSET_S3_BUCKET') if assets else ()):
         if not runtime.get(setting):
             raise ValueError('Environment profile is missing ' + setting)
     required = {
@@ -182,9 +183,14 @@ def inspect(root, project, revision, directory, environment="staging"):
             ai[variable] = value
     found['ai'] = ai
     # Object-store credentials: one protected file each, beside the other per-app inputs.
+    # Required only on the new-host path, that is when this tool turns a host-input file into
+    # the new host's input and the project needs the store; an existing host keeps its own runtime.env.
     storage = {}
+    new_host = (directory / f'{project}-{environment}-host-input.json').is_file()
     for field, filename in (('accessKeyId', f'{environment}-asset-s3-access-key-id.txt'),
                             ('secretAccessKey', f'{environment}-asset-s3-secret-access-key.txt')):
+        if not (assets and new_host):
+            continue
         path = directory / project / environment / filename
         if not path.is_file():
             missing.append(project + '/' + environment + '/' + filename)
@@ -248,7 +254,8 @@ def apply(plan, found, directory, expected):
         if set(host_input) != {'firebase', 'mongodbUri', 'firebaseApiKey', 'firebaseAppId'}:
             raise ValueError('Unexpected original host-input fields')
         host_input['redisPassword'] = (target / f'{environment}-redis-password.txt').read_text().strip()
-        host_input['assetStorage'] = found['assetStorage']
+        if found.get('assetStorage'):
+            host_input['assetStorage'] = found['assetStorage']
         if found.get('ai'):
             host_input['ai'] = found['ai']
         prepared = target / (project + '-'+environment+'-host-input' + ('-ai' if found.get('ai') else '') + '.json')
