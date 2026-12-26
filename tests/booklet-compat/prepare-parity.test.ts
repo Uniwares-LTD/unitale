@@ -460,11 +460,11 @@ test("a page's request keeps quote marks out and follows the book's reading dire
     assert.equal(hash(actual), hash(JSON.parse(expected)));
     return (actual.items as any[])[0].prepared.prompt as string;
   };
-  assert.match(promptOf("rtl"), /top to bottom and right to left\. Only/);
+  assert.match(promptOf("rtl"), /top to bottom and right to left, and/);
   for (const prompt of [promptOf("ltr"), promptOf()])
     assert.match(
       prompt,
-      /Add no quotation marks[^\n]*top to bottom and left to right\. Only dialogue goes in a speech bubble/,
+      /Add no quotation marks[^\n]*top to bottom and left to right, and put only dialogue in a bubble/,
     );
   assert.doesNotMatch(promptOf("ltr", []), /quotation marks/);
 });

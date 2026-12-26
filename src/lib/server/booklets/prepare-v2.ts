@@ -256,7 +256,7 @@ export function prepareResult(request: unknown): Obj {
   // Book 1 got quote marks its text never had, and bubbles that read in the wrong order.
   else
     prompt +=
-      "Add no quotation marks the exact text lacks. Place the texts so they read in the order given, top to bottom and " +
+      "Add no quotation marks the exact text lacks. Unless the specification or a correction above asks otherwise, place speech bubbles and captions so they read in the order given, top to bottom and " +
       (contents.some(
         (content) =>
           get(content, "kind") === "book-layout" &&
@@ -264,7 +264,7 @@ export function prepareResult(request: unknown): Obj {
       )
         ? "right to left"
         : "left to right") +
-      ". Only dialogue goes in a speech bubble, its tail pointing to its speaker.\n";
+      ", and put only dialogue in a bubble whose tail points to its speaker.\n";
   const prepared: Obj = {
     callId: request.callId,
     imageKind,
