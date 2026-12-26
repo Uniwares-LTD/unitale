@@ -64,7 +64,7 @@ export const bookletDomainV2: DomainAdapter = {
     if (job.run?.target?.kind === "booklet-production")
       await signalBooklet(db, job.run.target.id);
   },
-  // A Run that ended at its step budget carries on without the creator (#64, K8).
+  // A Run that ended at its step budget, or crashed, carries on without the creator (#64, K8).
   settling: (db, job, result, session) =>
     markAutoContinue(db, job, result, session),
   settled: (db, job) => continueSettled(db, job),

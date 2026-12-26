@@ -249,6 +249,7 @@ test("booklet auto continue", async (t) => {
 
   // Ends the booklet's newest Run the way the worker settles one: failed with verified
   // termination and the Manager's outcome, with the mark the settlement writes.
+  // The code "crash" is a workflow the provider reports failed, with no outcome.
   async function endRun(db: Db, runId: string, code: string, progress = true) {
     const job = await settle(db, runId, "failed");
     // The Run's specialist step that finished: the signal that it made progress.
@@ -264,16 +265,19 @@ test("booklet auto continue", async (t) => {
         retryOrdinal: 0,
         status: "succeeded",
       });
-    const execution = {
-      status: "succeeded",
-      outputs: {
-        booklet_result: JSON.stringify({
-          status: "partial",
-          code,
-          reason: "Out of steps.",
-        }),
-      },
-    };
+    const execution =
+      code === "crash"
+        ? { status: "failed", outputs: null }
+        : {
+            status: "succeeded",
+            outputs: {
+              booklet_result: JSON.stringify({
+                status: "partial",
+                code,
+                reason: "Out of steps.",
+              }),
+            },
+          };
     await db.collection("aiJobs").updateOne(
       { _id: job._id },
       {
@@ -422,6 +426,94 @@ test("booklet auto continue", async (t) => {
     );
 
     await t.test(
+      "a Run whose workflow crashed is continued once without a charge; a second crash in a row waits for the creator (#251, Dify run 64ff4e90)",
+      async () => {
+        const { db, catalog, app } = await fixture();
+        const started = await app.start(start(catalog));
+        // It crashed before any step finished, as when the first app call timed out.
+        const crashed = await endRun(db, started.runId, "crash", false);
+        assert.equal(crashed.autoContinue?.state, "due");
+        const shown = await app.conversation(started.productionId);
+        assert.equal(shown.autoContinue, true);
+        await continueSettled(db, crashed);
+        await continueSettled(db, crashed);
+        assert.equal(await jobs(db), 2);
+        assert.equal(await charges(db), 1);
+        const second = await endRun(db, started.runId, "crash");
+        await continueSettled(db, second);
+        assert.equal(await jobs(db), 2);
+        assert.equal(
+          (await aiJobs(db).findOne({ _id: second._id }))!.autoContinue?.reason,
+          "limit",
+        );
+        const paused = await app.conversation(started.productionId);
+        assert.equal(paused.autoContinue, false);
+        assert.equal(paused.pause, "provider-error");
+        // The creator's own Continue still works. Step budgets and crashes together
+        // still stop at four in a row.
+        await app.command(started.productionId, {
+          action: "continue",
+          key: randomUUID(),
+        });
+        const budget = await endRun(db, started.runId, "step_budget");
+        await continueSettled(db, budget);
+        assert.equal(await jobs(db), 4);
+        const fourth = await endRun(db, started.runId, "crash");
+        await continueSettled(db, fourth);
+        assert.equal(await jobs(db), 4);
+        assert.equal(
+          (await aiJobs(db).findOne({ _id: fourth._id }))!.autoContinue?.reason,
+          "limit",
+        );
+
+        // A step the crashed Run sent but never started is released first (Dify runs
+        // 77f25280, cc506968 and 64ff4e90 crashed while sending one).
+        const sent = await fixture();
+        const sending = await sent.app.start(start(sent.catalog));
+        const row = (await sent.db.collection("aiJobs").findOne({}))!;
+        await sent.db.collection("bookletWork").insertOne({
+          _id: "sent" as never,
+          ownerId: owner.uid,
+          productionId: sending.productionId,
+          runId: row._id,
+          service: "quality-reviewer",
+          callId: "review-1",
+          actionKey: "review-1",
+          retryOrdinal: 0,
+          status: "dispatching",
+        });
+        const waiting = await endRun(sent.db, sending.runId, "crash", false);
+        await continueSettled(sent.db, waiting);
+        assert.equal(await jobs(sent.db), 1);
+        assert.equal(
+          (await aiJobs(sent.db).findOne({ _id: waiting._id }))!.autoContinue
+            ?.state,
+          "due",
+        );
+        await sent.db
+          .collection("bookletWork")
+          .updateOne({ _id: "sent" as never }, { $set: { status: "failed" } });
+        await autoContinueMaintenance(
+          sent.db,
+          new Date(Date.now() + AUTO_CONTINUE_GRACE_MS + 1_000),
+        );
+        assert.equal(await jobs(sent.db), 2);
+
+        // A stop the creator asked for is never undone by a crash.
+        const stopped = await fixture();
+        const run = await stopped.app.start(start(stopped.catalog));
+        await stopped.db
+          .collection("aiJobs")
+          .updateOne(
+            { "run.logicalId": run.runId },
+            { $set: { cancelRequested: true } },
+          );
+        const ended = await endRun(stopped.db, run.runId, "crash");
+        assert.equal(ended.autoContinue, undefined);
+      },
+    );
+
+    await t.test(
       "a stop flag, a failed or paused Run, and an unfinished or expired book are not continued",
       async () => {
         for (const [name, flag] of [
@@ -460,7 +552,7 @@ test("booklet auto continue", async (t) => {
           });
           assert.equal(await jobs(db), 2, name);
         }
-        // A Run that failed, or paused on purpose, is never marked, so never continued.
+        // A Run that paused on purpose, or stopped for its own reason, is never marked.
         for (const code of [
           "paused",
           "usage_gate",
@@ -476,7 +568,7 @@ test("booklet auto continue", async (t) => {
           assert.equal(await carryOnBooklet(db, ended._id), false, code);
           assert.deepEqual(await app.carryOn(started.productionId, ended._id), {
             started: false,
-            reason: "not-step-budget",
+            reason: "not-ended-early",
           });
           assert.equal(await jobs(db), 1, code);
         }
@@ -563,102 +655,112 @@ test("booklet auto continue", async (t) => {
       },
     );
 
-    await t.test(
-      "a checkpoint call of the Run that ended never overwrites what Continue wrote (#258)",
-      async () => {
-        const { db, catalog, app } = await fixture();
-        const started = await app.start(start(catalog));
-        const id = started.productionId;
-        const first = (await db.collection<Document>("aiJobs").findOne({}))!;
-        await db
-          .collection("consumptionWorkflows")
-          .updateOne(
-            { _id: first.consumption.workflowId },
-            { $set: { jobId: first._id } },
-          );
-        await db.collection("aiJobs").updateOne(
-          { _id: first._id },
-          {
-            $set: {
-              status: "running",
-              runId: "native-first",
-              execution: { status: "running" },
+    for (const how of ["paused", "crash"])
+      await t.test(
+        `a checkpoint call of the Run that ended never overwrites what Continue wrote (${how}, #258, #251)`,
+        async () => {
+          const { db, catalog, app } = await fixture();
+          const started = await app.start(start(catalog));
+          const id = started.productionId;
+          const first = (await db.collection<Document>("aiJobs").findOne({}))!;
+          await db
+            .collection("consumptionWorkflows")
+            .updateOne(
+              { _id: first.consumption.workflowId },
+              { $set: { jobId: first._id } },
+            );
+          await db.collection("aiJobs").updateOne(
+            { _id: first._id },
+            {
+              $set: {
+                status: "running",
+                runId: "native-first",
+                execution: { status: "running" },
+              },
             },
-          },
-        );
-        const running = (await aiJobs(db).findOne({
-          _id: first._id as unknown as string,
-        }))!;
-        // `between` runs once inside a call: after its Run was found live and the
-        // production was read, before anything is written.
-        let between: (() => Promise<void>) | undefined;
-        const raced = new Proxy(db, {
-          get(target, property) {
-            const value = Reflect.get(target, property, target);
-            if (typeof value !== "function") return value;
-            return (...args: unknown[]) => {
-              const found = value.apply(target, args);
-              if (property !== "collection" || !between) return found;
-              if (args[0] !== "bookletRepositoryWrites") return found;
-              const step = between;
-              between = undefined;
-              return {
-                findOne: async (...query: unknown[]) => {
-                  await step();
-                  return found.findOne(...query);
-                },
+          );
+          const running = (await aiJobs(db).findOne({
+            _id: first._id as unknown as string,
+          }))!;
+          // `between` runs once inside a call: after its Run was found live and the
+          // production was read, before anything is written.
+          let between: (() => Promise<void>) | undefined;
+          const raced = new Proxy(db, {
+            get(target, property) {
+              const value = Reflect.get(target, property, target);
+              if (typeof value !== "function") return value;
+              return (...args: unknown[]) => {
+                const found = value.apply(target, args);
+                if (property !== "collection" || !between) return found;
+                if (args[0] !== "bookletRepositoryWrites") return found;
+                const step = between;
+                between = undefined;
+                return {
+                  findOne: async (...query: unknown[]) => {
+                    await step();
+                    return found.findOne(...query);
+                  },
+                };
               };
-            };
-          },
-        });
-        const checkpoint = createBookletMcpToolsV2(() => raced).find(
-          (tool) => tool.name === "booklet_checkpoint_v2",
-        )!;
-        const call = (expectedVersion: number, fence: number, state: object) =>
-          checkpoint.run(
-            {
-              runContext: "c".repeat(43),
-              request: JSON.stringify({ expectedVersion, fence, state }),
             },
-            {
-              // Authorized while it was live, as a call already on its way was.
-              ownedRun: running,
-              clientId: "fixture",
-              signal: new AbortController().signal,
-            } as never,
+          });
+          const checkpoint = createBookletMcpToolsV2(() => raced).find(
+            (tool) => tool.name === "booklet_checkpoint_v2",
+          )!;
+          const call = (
+            expectedVersion: number,
+            fence: number,
+            state: object,
+          ) =>
+            checkpoint.run(
+              {
+                runContext: "c".repeat(43),
+                request: JSON.stringify({ expectedVersion, fence, state }),
+              },
+              {
+                // Authorized while it was live, as a call already on its way was.
+                ownedRun: running,
+                clientId: "fixture",
+                signal: new AbortController().signal,
+              } as never,
+            );
+          // Live, the same call is accepted: the refusals below are not a malformed call.
+          await call(0, 0, {
+            pending: { action: "pause", reason: "Waiting." },
+          });
+          const before = (await production(db, id))!;
+          assert.deepEqual(
+            [before.checkpointVersion, before.fenceCounter],
+            [1, 1],
           );
-        // Live, the same call is accepted: the refusals below are not a malformed call.
-        await call(0, 0, { pending: { action: "pause", reason: "Waiting." } });
-        const before = (await production(db, id))!;
-        assert.deepEqual(
-          [before.checkpointVersion, before.fenceCounter],
-          [1, 1],
-        );
 
-        // The Run ends and the creator presses Continue while a late call is on its way.
-        const late = { pending: { action: "pause", reason: "Late." } };
-        let continued = undefined as Document | undefined;
-        between = async () => {
-          await endRun(db, started.runId, "paused", false);
-          await app.command(id, { action: "continue", key: randomUUID() });
-          continued = (await production(db, id))!;
-        };
-        await assert.rejects(call(1, 1, late), /the production changed/);
-        assert.ok(continued, "Continue ran inside the late call");
-        assert.equal(await jobs(db), 2);
-        // Continue edited the checkpoint and raised neither number, so the late call
-        // carried current ones: only the production's own version refused it.
-        assert.equal(continued.checkpoint.pending, null);
-        assert.deepEqual(
-          [continued.checkpointVersion, continued.fenceCounter],
-          [1, 1],
-        );
-        assert.ok(continued.version > before.version);
-        // A call that arrives afterwards: its Run is no longer live.
-        await assert.rejects(call(1, 1, late), /Booklet record not found/);
-        assert.deepEqual(await production(db, id), continued);
-      },
-    );
+          // The Run ends and the creator presses Continue while a late call is on its way.
+          const late = { pending: { action: "pause", reason: "Late." } };
+          let continued = undefined as Document | undefined;
+          between = async () => {
+            const ended = await endRun(db, started.runId, how, false);
+            // The server carries a crashed Run on by itself, right after it settled.
+            if (how === "crash") await continueSettled(db, ended);
+            else
+              await app.command(id, { action: "continue", key: randomUUID() });
+            continued = (await production(db, id))!;
+          };
+          await assert.rejects(call(1, 1, late), /the production changed/);
+          assert.ok(continued, "Continue ran inside the late call");
+          assert.equal(await jobs(db), 2);
+          // Continue edited the checkpoint and raised neither number, so the late call
+          // carried current ones: only the production's own version refused it.
+          assert.equal(continued.checkpoint.pending, null);
+          assert.deepEqual(
+            [continued.checkpointVersion, continued.fenceCounter],
+            [1, 1],
+          );
+          assert.ok(continued.version > before.version);
+          // A call that arrives afterwards: its Run is no longer live.
+          await assert.rejects(call(1, 1, late), /Booklet record not found/);
+          assert.deepEqual(await production(db, id), continued);
+        },
+      );
 
     await t.test(
       "concurrent triggers, and the creator's press at the same time, start one Run",
@@ -1010,71 +1112,126 @@ test("booklet auto continue", async (t) => {
       },
     );
 
-    await t.test(
-      "the worker loop: settlement writes the mark, settled continues once, other jobs are untouched",
-      async () => {
-        const { db, catalog, app } = await fixture();
-        const started = await app.start(start(catalog));
-        const queued = (await db
-          .collection("aiJobs")
-          .findOne({ "run.logicalId": started.runId }))!;
-        // The Run's finished step, so the stop made progress.
-        await db.collection("bookletWork").insertOne({
-          _id: "w" as never,
-          ownerId: owner.uid,
-          productionId: started.productionId,
-          runId: queued._id,
-          service: "story-planner",
-          callId: randomUUID(),
-          actionKey: randomUUID(),
-          retryOrdinal: 0,
-          status: "succeeded",
-        });
-        const runId = "00000000-0000-4000-8000-0000000000a1";
-        const taskId = "00000000-0000-4000-8000-0000000000a2";
-        const done = (outputs: Record<string, string>): ProviderExecution => ({
-          runId,
-          workflowId: "00000000-0000-4000-8000-0000000000a3",
-          status: "succeeded",
-          outputs,
-          usage: {
-            scope: "execution",
-            id: runId,
-            inputTokens: null,
-            outputTokens: null,
-            totalTokens: 1,
-            cost: null,
-            elapsedMs: 1,
-          },
-        });
-        const finish = (outputs: Record<string, string>): WorkflowProvider => ({
-          async start(_input, observe) {
-            await observe({ type: "identity", runId, taskId });
-            return { kind: "ok", value: done(outputs) };
-          },
-          async retrieve() {
-            throw new Error("Unexpected retrieve");
-          },
-          async stop() {
-            return { kind: "ok", value: undefined };
-          },
-        });
-        let settled = 0;
-        const real = settlementDependencies(db);
-        const deps = (outputs: Record<string, string>) => ({
-          provider: () => finish(outputs),
-          authorize: async () => true,
-          validateOutput: () => true,
-          terminalOutput: async () => "failed" as const,
-          ...real,
-          settled: async (
-            job: Parameters<NonNullable<typeof real.settled>>[0],
-          ) => {
-            settled++;
-            await real.settled!(job);
-          },
-        });
-        assert.equal(
+    type Outputs = Record<string, string> | null;
+    for (const end of ["step_budget", "crash"])
+      await t.test(
+        `the worker loop (${end}): settlement writes the mark, settled continues once, other jobs are untouched`,
+        async () => {
+          const { db, catalog, app } = await fixture();
+          const started = await app.start(start(catalog));
+          const queued = (await db
+            .collection("aiJobs")
+            .findOne({ "run.logicalId": started.runId }))!;
+          // The Run's finished step, so the stop made progress.
+          await db.collection("bookletWork").insertOne({
+            _id: "w" as never,
+            ownerId: owner.uid,
+            productionId: started.productionId,
+            runId: queued._id,
+            service: "story-planner",
+            callId: randomUUID(),
+            actionKey: randomUUID(),
+            retryOrdinal: 0,
+            status: "succeeded",
+          });
+          const runId = "00000000-0000-4000-8000-0000000000a1";
+          const taskId = "00000000-0000-4000-8000-0000000000a2";
+          // No outputs: the workflow crashed, as Dify reports one (#251).
+          const done = (outputs: Outputs): ProviderExecution => ({
+            runId,
+            workflowId: "00000000-0000-4000-8000-0000000000a3",
+            status: outputs ? "succeeded" : "failed",
+            outputs,
+            usage: {
+              scope: "execution",
+              id: runId,
+              inputTokens: null,
+              outputTokens: null,
+              totalTokens: 1,
+              cost: null,
+              elapsedMs: 1,
+            },
+          });
+          const finish = (outputs: Outputs): WorkflowProvider => ({
+            async start(_input, observe) {
+              await observe({ type: "identity", runId, taskId });
+              return { kind: "ok", value: done(outputs) };
+            },
+            async retrieve() {
+              throw new Error("Unexpected retrieve");
+            },
+            async stop() {
+              return { kind: "ok", value: undefined };
+            },
+          });
+          let settled = 0;
+          const real = settlementDependencies(db);
+          const deps = (outputs: Outputs) => ({
+            provider: () => finish(outputs),
+            authorize: async () => true,
+            validateOutput: () => true,
+            terminalOutput: async () => "failed" as const,
+            ...real,
+            settled: async (
+              job: Parameters<NonNullable<typeof real.settled>>[0],
+            ) => {
+              settled++;
+              await real.settled!(job);
+            },
+          });
+          assert.equal(
+            await processOneAiJob(
+              db,
+              deps(
+                end === "crash"
+                  ? null
+                  : {
+                      booklet_result: JSON.stringify({
+                        status: "partial",
+                        code: "step_budget",
+                      }),
+                    },
+              ),
+            ),
+            true,
+          );
+          const after = (await aiJobs(db).findOne({
+            _id: queued._id as unknown as string,
+          }))!;
+          assert.equal(after.status, "failed");
+          assert.equal(after.autoContinue?.state, "started");
+          assert.equal(settled, 1);
+          assert.equal(await jobs(db), 2);
+          assert.equal(await charges(db), 1);
+
+          // A job that is not a booklet's is untouched.
+          const other = await createAiJob(db, owner, "plain", {
+            capability: "example",
+            capabilityVersion: "1",
+            binding: {
+              name: "example",
+              revision: "1",
+              kind: "workflow" as const,
+              mode: "fake" as const,
+              fingerprint: "fake-1",
+            },
+            inputs: { text: "hello" },
+            source: null,
+            credits: 1,
+          });
+          await db
+            .collection("aiJobs")
+            .updateOne(
+              { _id: queued._id },
+              { $set: { nextAttemptAt: new Date(Date.now() + 3_600_000) } },
+            );
+          await db.collection("aiJobs").updateMany(
+            {
+              _id: { $nin: [other._id] } as never,
+              status: { $nin: ["failed", "succeeded"] },
+            },
+            { $set: { nextAttemptAt: new Date(Date.now() + 3_600_000) } },
+          );
           await processOneAiJob(
             db,
             deps({
@@ -1083,60 +1240,12 @@ test("booklet auto continue", async (t) => {
                 code: "step_budget",
               }),
             }),
-          ),
-          true,
-        );
-        const after = (await aiJobs(db).findOne({
-          _id: queued._id as unknown as string,
-        }))!;
-        assert.equal(after.status, "failed");
-        assert.equal(after.autoContinue?.state, "started");
-        assert.equal(settled, 1);
-        assert.equal(await jobs(db), 2);
-        assert.equal(await charges(db), 1);
-
-        // A job that is not a booklet's is untouched.
-        const other = await createAiJob(db, owner, "plain", {
-          capability: "example",
-          capabilityVersion: "1",
-          binding: {
-            name: "example",
-            revision: "1",
-            kind: "workflow" as const,
-            mode: "fake" as const,
-            fingerprint: "fake-1",
-          },
-          inputs: { text: "hello" },
-          source: null,
-          credits: 1,
-        });
-        await db
-          .collection("aiJobs")
-          .updateOne(
-            { _id: queued._id },
-            { $set: { nextAttemptAt: new Date(Date.now() + 3_600_000) } },
           );
-        await db.collection("aiJobs").updateMany(
-          {
-            _id: { $nin: [other._id] } as never,
-            status: { $nin: ["failed", "succeeded"] },
-          },
-          { $set: { nextAttemptAt: new Date(Date.now() + 3_600_000) } },
-        );
-        await processOneAiJob(
-          db,
-          deps({
-            booklet_result: JSON.stringify({
-              status: "partial",
-              code: "step_budget",
-            }),
-          }),
-        );
-        const plain = (await aiJobs(db).findOne({ _id: other._id }))!;
-        assert.equal(plain.autoContinue, undefined);
-        assert.equal(await jobs(db), 3);
-      },
-    );
+          const plain = (await aiJobs(db).findOne({ _id: other._id }))!;
+          assert.equal(plain.autoContinue, undefined);
+          assert.equal(await jobs(db), 3);
+        },
+      );
   } finally {
     await client.close();
     await stopReplSet(mongo);
