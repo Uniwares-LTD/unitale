@@ -46,6 +46,9 @@ import {
   humanRequestInputV2Schema,
   humanRequestV2Schema,
   askedForInputAbout,
+  keptContent,
+  leftOutOfWhole,
+  namedBeyondRevision,
   failedBeforeAnswers,
   onlyAskedForInput,
 } from "./documents-v2";
@@ -2079,6 +2082,37 @@ export function bookletRepositoryV2(
                 s.artifacts.some((a) => row.targetIds.includes(a.id)),
               )
               .map((s) => s.id);
+            // A subject indexed but never described, asked for by itself for the first time.
+            const asked = p.subjects.filter(
+              (s) =>
+                s.kind !== "book" &&
+                s.artifacts.some((a) => row.targetIds.includes(a.id)),
+            );
+            const wholeBook = z
+              .object({
+                items: z.array(
+                  z.object({
+                    targetId: z.string().optional(),
+                    targetIds: z.array(z.string()).optional(),
+                  }),
+                ),
+              })
+              .safeParse(row.requestPayload)
+              .data?.items.some((item) =>
+                [item.targetId, ...(item.targetIds ?? [])].some((id) =>
+                  p.subjects.some((s) => s.id === id && s.kind === "book"),
+                ),
+              );
+            const neverMade = asked
+              .filter(
+                (s) =>
+                  asked.length === 1 &&
+                  !wholeBook &&
+                  s.artifacts.some(
+                    (a) => row.targetIds.includes(a.id) && !a.currentRevisionId,
+                  ),
+              )
+              .map((s) => s.id);
             const attempted = row.correction
               ? undefined
               : history.find(
@@ -2091,6 +2125,14 @@ export function bookletRepositoryV2(
                     !failedBeforeAnswers(previous, row, subjectIds) &&
                     !onlyAskedForInput(previous.resultPayload) &&
                     !askedForInputAbout(previous, subjectIds) &&
+                    // The same work made afresh, so that it may name the new subject.
+                    !(
+                      namedBeyondRevision(previous.resultPayload) &&
+                      z
+                        .object({ intent: z.literal("create") })
+                        .safeParse(row.requestPayload).success
+                    ) &&
+                    !neverMade.some((id) => leftOutOfWhole(previous, id)) &&
                     !discarded.has(previous.callId),
                 );
             // Work already made and accepted is done: say so first, so the Manager goes
@@ -3475,6 +3517,40 @@ export function bookletRepositoryV2(
               proposals = envelope.items
                 .filter((item) => item.status === "succeeded")
                 .flatMap((item) => item.proposals);
+              if (
+                artifact.currentRevisionId &&
+                ["cast", "locations"].includes(observed.operation)
+              ) {
+                const kept = keptContent(
+                  observed,
+                  envelope.items.flatMap((item) => item.proposals),
+                  { subjectId: subject.id, kind: artifact.kind },
+                  (
+                    await revisions.findOne(
+                      {
+                        _id: artifact.currentRevisionId,
+                        ownerId: actor.uid,
+                        productionId: p._id,
+                      },
+                      { session },
+                    )
+                  )?.content,
+                  p.subjects,
+                );
+                if (
+                  kept &&
+                  !proposals.some(
+                    (proposal) =>
+                      proposal.subjectId === subject.id &&
+                      proposal.kind === artifact.kind,
+                  )
+                )
+                  proposals.push({
+                    subjectId: subject.id,
+                    kind: artifact.kind,
+                    content: kept,
+                  });
+              }
             }
             const matching = proposals.filter(
               (proposal) =>
@@ -3560,6 +3636,24 @@ export function bookletRepositoryV2(
                 ordinal: priorWrite.ordinal,
               };
             if (content.kind === "roster") {
+              // It may list the whole book's: only its own kind is taken, and the other
+              // kind is kept as it is below.
+              content = {
+                ...content,
+                subjectIds: content.subjectIds.filter(
+                  (subjectId) =>
+                    !p.subjects.some(
+                      (s) =>
+                        s.id === subjectId &&
+                        ["character", "location"].includes(s.kind) &&
+                        s.kind !== rosterKind,
+                    ) &&
+                    // Made again, a name it lists but nobody has or described is left out.
+                    (!artifact.currentRevisionId ||
+                      p.subjects.some((s) => s.id === subjectId) ||
+                      proposals.some((x) => x.subjectId === subjectId)),
+                ),
+              };
               if (
                 !rosterKind ||
                 observed.service !== "story-planner" ||
