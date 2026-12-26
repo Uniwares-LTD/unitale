@@ -1630,7 +1630,13 @@ function ReplyDock({
           state={changing}
           onDrop={() => {
             updateDraft("");
-            field.current?.focus();
+            // To the first answer, or Approve: the field would hide Approve.
+            const dock = field.current?.closest(
+              "[data-slot=conversation-dock]",
+            );
+            requestAnimationFrame(() =>
+              dock?.querySelector<HTMLElement>(dockControls)?.focus(),
+            );
           }}
         />
       )}
