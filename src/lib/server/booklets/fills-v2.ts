@@ -66,6 +66,8 @@ export type FillStore = {
    * the registration's 8 MiB trim is the only bound.
    */
   sizes?(assetIds: string[]): Promise<Map<string, number>>;
+  /** Whether a cast or locations was refused for naming a new subject, and none made since. */
+  escaped?(operation: string): Promise<boolean>;
 };
 /** K10: the originals a picture is drawn beside travel in one transfer of at most this. */
 export const referenceBytes = 8 * 1024 * 1024;
@@ -609,7 +611,60 @@ class Filler {
       await this.review(args, registration);
       delete args.constraints.lockedText;
       Object.assign(args.constraints, reviewFacts(this.store.production));
-    } else await this.creative(args, registration);
+    } else {
+      await this.creative(args, registration);
+      // A changed story may need a new character or place, which the planner's checks refuse
+      // in a revision ("Revision escaped target", four times in staging run 3bf40527). The
+      // next try is a cast made afresh, which may name one; it still reads the current
+      // descriptions and the feedback, and keeps the existing IDs (#251).
+      if (
+        args.intent === "revise" &&
+        service === "story-planner" &&
+        ["cast", "locations"].includes(String(args.operation)) &&
+        !isObj(registration.correction) &&
+        (await this.store.escaped?.(String(args.operation)))
+      ) {
+        args.intent = "create";
+        // A cast made afresh returns one roster for each item, so it is one item.
+        const items = args.items as Obj[];
+        const all = [
+          ...new Set([
+            ...[...this.subjects.values()]
+              .filter((s) => s.kind === "book")
+              .map((s) => s.id),
+            ...items.flatMap((item) => item.targetIds ?? [item.targetId]),
+          ]),
+        ].filter((id) => typeof id === "string");
+        const feedback = [
+          ...new Set(items.map((item) => item.feedback).filter(Boolean)),
+        ].join(" ");
+        args.items = [
+          {
+            input: Object.assign({}, ...items.map((item) => item.input)),
+            targetIds: all,
+            ...(feedback ? { feedback } : {}),
+          },
+        ];
+        // A full cast takes no new one: the newcomer replaces one under its ID.
+        const kind = args.operation === "cast" ? "character" : "location";
+        const known = [...this.subjects.values()].filter(
+          (s) => s.kind === kind,
+        );
+        if (
+          known.length >=
+          this.store.production.creativeConfigSnapshot[
+            kind === "character" ? "maxCharacters" : "maxLocations"
+          ]
+        )
+          for (const item of args.items as Obj[])
+            item.feedback =
+              `${item.feedback ?? ""} The book holds no more than these: ${known
+                .map((s) => s.id)
+                .join(
+                  ", ",
+                )}. Add no new ID. Describe a new ${kind} under the ID of the one it replaces.`.trim();
+      }
+    }
     // Stable item IDs from each item's subject and operation, unless the Manager named one.
     const used = new Set<string>();
     args.items.forEach((item: Obj, position: number) => {
@@ -731,6 +786,34 @@ class Filler {
       }
     }
     if (!Array.isArray(registration.targets) || !registration.targets.length) {
+      // A correction of a character or place sent for the book is that subject's own.
+      const fixing = isObj(registration.correction)
+        ? registration.correction.findingIds
+        : null;
+      if (
+        ["cast", "locations"].includes(operation) &&
+        Array.isArray(fixing) &&
+        fixing.length
+      ) {
+        const found = (await this.store.findings(fixing)).map(
+          (f) => f.targetId,
+        );
+        const ids = [...this.subjects.values()]
+          .filter((s) =>
+            (s.artifacts ?? []).some((a: Obj) => found.includes(a.id)),
+          )
+          .map((s) => s.id as string);
+        if (
+          ids.length === 1 &&
+          this.subjects.get(ids[0])?.kind !== "book" &&
+          (args.items as Obj[]).length === 1 &&
+          this.subjects.get(named((args.items as Obj[])[0])[0])?.kind === "book"
+        ) {
+          const item = (args.items as Obj[])[0];
+          delete item.targetIds;
+          item.targetId = ids[0];
+        }
+      }
       const targets: string[] = [];
       for (const item of args.items as Obj[])
         for (const subjectId of named(item)) {
@@ -744,13 +827,26 @@ class Filler {
             )
               targets.push(artifact.id);
         }
-      // Cast and locations write the book's roster as well as the new subjects.
-      if (["cast", "locations"].includes(operation))
+      // Cast and locations write the book's roster as well as the new subjects. A correction
+      // writes it only for a finding on it: every target of a correction needs its own.
+      if (["cast", "locations"].includes(operation)) {
+        const ids = isObj(registration.correction)
+          ? registration.correction.findingIds
+          : null;
+        const found =
+          Array.isArray(ids) && ids.length
+            ? (await this.store.findings(ids)).map((f) => f.targetId)
+            : null;
         for (const subject of this.subjects.values())
           if (subject.kind === "book")
-            for (const artifact of subject.artifacts ?? [])
-              if (artifact.kind === "roster" && !targets.includes(artifact.id))
-                targets.push(artifact.id);
+            for (const { id, kind } of subject.artifacts ?? []) {
+              if (kind !== "roster") continue;
+              const at = targets.indexOf(id);
+              if (!found || found.includes(id)) {
+                if (at < 0) targets.push(id);
+              } else if (at >= 0 && targets.length > 1) targets.splice(at, 1);
+            }
+      }
       if (!targets.length)
         throw new FillRefusal(
           `Index the artifact ${operation} writes, then name its subject: no target (${Object.entries(

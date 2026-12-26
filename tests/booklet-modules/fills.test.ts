@@ -5,6 +5,8 @@ import {
   askedForInput,
   askedForInputAbout,
   failedBeforeAnswers,
+  keptContent,
+  newSubjects,
 } from "../../src/lib/server/booklets/documents-v2";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import { recordAnswers } from "../../src/lib/server/booklets/exchange-v2";
@@ -1112,7 +1114,11 @@ test("a cast or locations revised through the book targets its existing subjects
       { targetId: "book" },
       { registration: { correction: { findingIds: ["finding-sami"] } } },
     );
-    assert.deepEqual(corrected.items[0].targetIds, ["book", "sami"]);
+    // Sent for the book, it is still that character's: the roster has no finding.
+    assert.equal(corrected.items[0].targetId, "sami");
+    assert.equal(corrected.items[0].targetIds, undefined);
+    assert.equal(corrected.items[0].baseline, "rev-sami");
+    assert.deepEqual(corrected.registration.targets, ["sami-description"]);
 
     // On revise, existingSubjects carries current descriptions as input (never cited
     // as sources, so accepting sibling outputs never triggers madeFromOlder).
@@ -4113,5 +4119,155 @@ test("reviews carry lockedText only when the story lock holds an accepted curren
     rows.splice(rows.indexOf(msOld), 1);
     rows.splice(rows.indexOf(msRev), 1);
     rows.splice(rows.indexOf(p3Rev), 1);
+  }
+});
+
+test("a cast made again keeps what it left out, and only then (#251)", () => {
+  const subjects = [
+    { id: "book", kind: "book" },
+    { id: "nour", kind: "character" },
+    { id: "sami", kind: "character" },
+    { id: "pond", kind: "location" },
+  ];
+  const roster = { kind: "roster", subjectIds: ["nour", "pond"] };
+  const work = (over: object = {}) => ({
+    operation: "cast",
+    status: "succeeded",
+    requestPayload: {
+      items: [{ itemId: "all", targetIds: ["book", "nour", "sami"] }],
+    },
+    ...over,
+  });
+  const keep = (
+    w: ReturnType<typeof work>,
+    proposals: { kind: string; subjectId: string }[],
+    subjectId = "nour",
+    current: object = description,
+  ) =>
+    keptContent(
+      w,
+      proposals,
+      { subjectId, kind: (current as any).kind },
+      current,
+      subjects,
+    );
+  assert.deepEqual(keep(work(), []), description);
+  // The roster keeps its own kind, and a subject described for the first time joins it.
+  assert.deepEqual(
+    keep(work(), [{ kind: "description", subjectId: "sami" }], "book", roster),
+    { kind: "roster", subjectIds: ["nour", "sami"] },
+  );
+  // A roster the planner did send is never replaced.
+  assert.equal(
+    keep(work(), [{ kind: "roster", subjectId: "book" }], "book", roster),
+    null,
+  );
+  // A place is not the cast's, and other work keeps nothing.
+  assert.equal(keep(work({ operation: "locations" }), []), null);
+  assert.equal(keep(work({ operation: "outline" }), []), null);
+  assert.equal(keep(work({ status: "failed" }), []), null);
+  // A change asked of one character by itself is never dropped silently.
+  assert.equal(
+    keep(
+      work({
+        requestPayload: { items: [{ itemId: "one", targetId: "nour" }] },
+      }),
+      [],
+    ),
+    null,
+  );
+  // One item asked a question: its character is not kept, its sibling is.
+  const partial = work({
+    status: "partial",
+    requestPayload: {
+      items: [
+        { itemId: "a", targetIds: ["book", "nour"] },
+        { itemId: "b", targetIds: ["book", "sami"] },
+      ],
+    },
+    resultPayload: {
+      items: [
+        { itemId: "a", status: "succeeded", proposals: [], limitations: [] },
+        {
+          itemId: "b",
+          status: "needs_input",
+          proposals: [],
+          limitations: ["Who is Sami?"],
+        },
+      ],
+    },
+  });
+  assert.deepEqual(keep(partial, []), description);
+  assert.equal(keep(partial, [], "sami"), null);
+});
+
+test("a cast's new subjects are found with their names (#251)", () => {
+  const found = (operation: string, proposals: object[]) => [
+    ...newSubjects({ operation, resultPayload: { items: [{ proposals }] } }, [
+      { id: "book" },
+      { id: "nour" },
+    ]),
+  ];
+  const roster = (...subjectIds: string[]) => ({
+    subjectId: "book",
+    content: { subjectIds },
+  });
+  const dog = { subjectId: "dog", content: { name: "Rex" } };
+  assert.deepEqual(found("cast", [roster("nour")]), []);
+  assert.deepEqual(found("cast", [roster("nour", "dog"), dog]), [
+    ["dog", "Rex"],
+  ]);
+  assert.deepEqual(found("cast", [dog, roster("nour", "dog")]), [
+    ["dog", "Rex"],
+  ]);
+  // Only listed, it may be a place: nothing is indexed for it.
+  assert.deepEqual(found("cast", [roster("dog")]), []);
+  assert.deepEqual(found("outline", [dog]), []);
+});
+
+test("a cast refused for a new name is made afresh next, a correction never (#251)", async () => {
+  const send = async (escaped: boolean, over: object = {}) =>
+    fillAction(
+      "service",
+      {
+        service: "story-planner",
+        callId: "again",
+        operation: "cast",
+        intent: "revise",
+        items: [
+          {
+            targetId: "book",
+            baseline: "rev-description",
+            feedback: "Add a dog.",
+          },
+        ],
+        ...over,
+      },
+      { ...store(), escaped: async () => escaped },
+    );
+  assert.equal((await send(false)).intent, "revise");
+  assert.equal((await send(true)).intent, "create");
+  reviews.push({
+    reviewed: [
+      { artifactId: "char-nour-description", revisionId: "rev-description" },
+    ],
+    findings: [
+      {
+        id: "finding-nour",
+        classification: "confirmed",
+        targetId: "char-nour-description",
+      },
+    ],
+  });
+  try {
+    const fix = await send(true, {
+      items: [{ targetId: "nour", feedback: "An owl, not a cat." }],
+      registration: { correction: { findingIds: ["finding-nour"] } },
+    });
+    assert.equal(fix.intent, "revise");
+    // Registration wants a finding on every target, so the roster is not one here.
+    assert.deepEqual(fix.registration.targets, ["char-nour-description"]);
+  } finally {
+    reviews.pop();
   }
 });

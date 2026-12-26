@@ -221,8 +221,11 @@ This is local service verification, not provider execution.
 
 Planner cast/location roster proposals are deltas for their respective subject kinds.
 The revision writer preserves the other kind's current IDs and records the preceding
-roster revision as a source when merging. Unregistered or wrong-kind subjects and a
-stale explicitly selected roster source fail. The raw child delta remains unchanged in
+roster revision as a source when merging. Subjects of the other kind in a delta are
+ignored; unregistered subjects and a stale explicitly selected roster source fail. When a
+cast or locations is made again after a story change, a roster or description it leaves
+out keeps its content in a new revision made from the current sources, and the app indexes
+a new subject it names (#251). The raw child delta remains unchanged in
 work retention; the saved revision/hash describe the combined roster. Initial roster
 work may publish its observed descriptions after their stable subjects are indexed.
 These are guarded writes using existing fields; the JSON example and both diagrams

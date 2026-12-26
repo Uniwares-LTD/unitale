@@ -15,6 +15,7 @@ import { registerBookletWorkV2, bookletReferencesV2Schema } from "./work-v2";
 import {
   askedForInput,
   askedForInputAbout,
+  keptContent,
   workRegistrationV2Schema,
   artifactKindV2Schema,
   type ProductionV2,
@@ -2297,6 +2298,32 @@ export function createBookletMcpToolsV2(
                 proposal.subjectId === subject?.id &&
                 proposal.kind === artifact?.kind,
             );
+            if (!candidates.length && subject && artifact?.currentRevisionId) {
+              const current = await s.db
+                .collection<{ _id: string; content: unknown }>(
+                  "bookletRevisions",
+                )
+                .findOne({
+                  _id: artifact.currentRevisionId,
+                  ownerId: s.actor.uid,
+                  productionId: s.production._id,
+                });
+              const kept = keptContent(
+                producers[0],
+                result.items.flatMap((item) => item.proposals),
+                { subjectId: subject.id, kind: artifact.kind },
+                current?.content,
+                s.production.subjects,
+              );
+              if (kept)
+                candidates = [
+                  {
+                    subjectId: subject.id,
+                    kind: artifact.kind,
+                    content: kept,
+                  },
+                ];
+            }
           }
           if (candidates.length > 1)
             throw bookletConflict(
