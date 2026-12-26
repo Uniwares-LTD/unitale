@@ -106,7 +106,8 @@ and the adapter; the table does not require unrelated suites for every task.
   and `src/lib/server/booklets/admin.ts`.
   Issue 228's read-only administrator view of a user's book is
   `src/app/admin/booklets/books` (list and book), its picture route under
-  `src/app/api/admin/booklets/[productionId]`, `src/lib/server/booklets/admin-books.ts`
+  `src/app/api/admin/booklets/[productionId]`, `src/lib/server/booklets/admin-books.ts`,
+  its history `src/lib/server/booklets/admin-history.ts`
   and `src/project/booklets/admin-book-view.tsx`, tested by `npm run test:booklet-application`.
   Issue 59's AI test modes (local only) are in the same folder: `ai-modes.ts` (the
   setting), `call-origins.ts` (each call's source), `fake-results.ts` and

@@ -22,6 +22,8 @@ import {
   bookletUsageTotalsV2,
   storeUsageTotalsV2,
 } from "../../src/lib/server/booklets/usage-v2";
+import { adminBookletHistory } from "../../src/lib/server/booklets/admin-history";
+import { readOnlyDb } from "../../src/lib/server/booklets/admin-books";
 import { productionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { bookDocumentSchema } from "../../src/lib/server/booklets/documents";
@@ -3057,6 +3059,35 @@ test("booklet exchange", async (t) => {
         assert.ok(
           JSON.parse(answered.context).checkpoint.humanInteraction.response ===
             "Yes, keep it.",
+        );
+      },
+    );
+    await t.test(
+      "#228 the administrator's history reads the records real exchanges leave",
+      async () => {
+        const { entries } = await adminBookletHistory(
+          readOnlyDb(db),
+          await production(),
+          null,
+        );
+        const refused = entries.filter((e) =>
+          e.title.startsWith("App refused: "),
+        );
+        // Every refusal the exchanges above stored says why and names its Run.
+        assert.ok(refused.length > 0, String(refused.length));
+        assert.ok(refused.every((e) => e.error && e.detail && e.ids.length));
+        const asked = entries.find((e) =>
+          e.detail?.includes("Is the story right?"),
+        );
+        assert.equal(asked?.kind, "shown");
+        assert.ok(
+          entries.some(
+            (e) => e.kind === "owner" && e.detail === "Yes, keep it.",
+          ),
+        );
+        assert.deepEqual(
+          entries.map((e) => e.at),
+          entries.map((e) => e.at).sort(),
         );
       },
     );
