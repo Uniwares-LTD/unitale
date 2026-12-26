@@ -273,7 +273,7 @@ default. Each revision displays its own retained images and approval/source Run.
 Use `ASSET_STORE=s3` and the `ASSET_S3_*` settings for a private bucket; for local work
 only, `ASSET_STORE=fs` with an absolute `ASSET_FS_ROOT` stores files in a folder. Binary data
 belongs outside the database ([ADR 0001](docs/decisions/0001-binary-data-in-object-storage.md));
-The MongoDB byte store (`ASSET_STORE=mongo`, also what an unset value means) is for local work only: the web app and the AI worker refuse it when `APP_ENV` is not `local`, so staging and production must use `s3`. Run `npm run db:indexes` for the new
+The MongoDB byte store (`ASSET_STORE=mongo`, also what an unset value means) is for local work only: the web app and both workers refuse it when `APP_ENV` is not `local`, so staging and production must use `s3`. Run `npm run db:indexes` for the new
 collections. Keep encryption secrets stable to resume accepted attempts. See
 [Runs](docs/runs.md) and [MCP](docs/mcp.md) for ownership, billing and callback rules.
 
