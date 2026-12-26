@@ -1886,7 +1886,12 @@ export function bookletExchangeToolV2(deps: {
         if (onlyAskedForInput(row.resultPayload)) return;
         // Saving one part beside one the checks refused changes the next request, so a repeat
         // was never seen as one and was paid for again and again: the Manager decides (#251).
-        if (namedBeyondRevision(row.resultPayload)) return;
+        // Only here: elsewhere the good parts are saved, as before.
+        if (
+          ["cast", "locations"].includes(row.operation) &&
+          namedBeyondRevision(row.resultPayload)
+        )
+          return;
         // A new character or place is indexed before its cast is saved, or the roster naming
         // it is refused. The Manager does that for the first cast; for one made again it is
         // told to revise the roster first, so the app does (#251).
