@@ -11,6 +11,7 @@ import { managerRev29Path } from "./guard-compare";
 import { parseResult } from "../../src/lib/contracts/runs";
 import { inspectDifyWorkflow } from "../../src/lib/server/runs/dify-capabilities";
 import { humanRequestInputV2Schema } from "../../src/lib/server/booklets/documents-v2";
+import { pictureLanes } from "../../src/lib/server/booklets/exchange-v2";
 import {
   checkReply,
   encodeReply,
@@ -555,7 +556,13 @@ test("seven readable native candidates preserve private bindings and disable nod
           Math.max(
             -Infinity,
             ...graph.edges
-              .filter((e: any) => e.source === id && inLoop.has(e.target))
+              .filter(
+                (e: any) =>
+                  e.source === id &&
+                  inLoop.has(e.target) &&
+                  // K12's rounds are counted on their own below.
+                  !String(e.sourceHandle).startsWith("lanes-"),
+              )
               .map((e: any) => longest(e.target, [...seen, id])),
           );
   const perIteration = longest("turn");
@@ -563,9 +570,24 @@ test("seven readable native candidates preserve private bindings and disable nod
     .loop_count;
   // The Ask branch: turn, exchange, route, human, model, decide, store.
   assert.equal(perIteration, 7);
-  // The plan: the smaller of staging's LOOP_NODE_MAX_COUNT (100) and 499 over the longest iteration.
-  assert.equal(turns, Math.min(100, Math.floor(499 / perIteration)));
-  assert.ok(perIteration * turns <= 499);
+  // K12: a round of n picture lanes runs 4 + 4n nodes. What it spends beyond a turn comes from an
+  // allowance the app keeps per Run, so the loop bound leaves room for all of it.
+  for (let lanes = 1; lanes <= pictureLanes.count; lanes++) {
+    const targets = graph.edges
+      .filter(
+        (e: any) => e.source === "route" && e.sourceHandle === `lanes-${lanes}`,
+      )
+      .map((e: any) => e.target);
+    assert.deepEqual(
+      targets,
+      Array.from({ length: lanes }, (_, n) => `lane-${n + 1}`),
+    );
+    for (const lane of targets) assert.equal(longest(lane), 5);
+  }
+  assert.equal(
+    turns,
+    Math.min(100, Math.floor((499 - pictureLanes.extraNodes) / perIteration)),
+  );
 });
 
 test("native retry wait binds only a registered call and leaves retry authority in the application", () => {
@@ -3481,7 +3503,7 @@ test("the Manager offers only actions it can perform, by reference, and refreshe
   );
 });
 
-test("package 0.6.0's loop (unchanged since 0.5.0): one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
+test("package 0.7.0's loop: one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
   const graph = apps.manager.workflow.graph;
   const node = (id: string) => graph.nodes.find((n: any) => n.id === id)?.data;
   const to = (source: string, handle = "source") =>
@@ -3489,6 +3511,10 @@ test("package 0.6.0's loop (unchanged since 0.5.0): one exchange per iteration, 
       .filter((e: any) => e.source === source && e.sourceHandle === handle)
       .map((e: any) => e.target)
       .sort();
+  const laneNumbers = Array.from(
+    { length: pictureLanes.count },
+    (_, n) => n + 1,
+  );
   const loop = node("actions");
   // Revision 29's `finish` worded the outcomes the constants below carry.
   const stepBudget = run("manager", "finish", {
@@ -3506,18 +3532,19 @@ test("package 0.6.0's loop (unchanged since 0.5.0): one exchange per iteration, 
       // What a Run that ran out of steps returns: the step_budget outcome, as the app words it.
       ["view", "string", stepBudget.result],
       ["result", "string", stepBudget.booklet_result],
-      ["carry", "string", "{}"],
+      // K12: the first exchange is told how many picture lanes this package has.
+      ["carry", "string", '{"lanes":5}'],
       ["decision", "string", ""],
       ["reason", "string", ""],
     ],
   );
-  // The only code node binds a child's originals to Dify's files, which the app cannot
+  // The code nodes bind a child's originals to Dify's files, which the app cannot
   // name; the app words the outcome (item 7), the loop keeps the last reply's.
   assert.deepEqual(
     graph.nodes
       .filter((n: any) => n.data.type === "code")
       .map((n: any) => n.id),
-    ["bind"],
+    ["bind", ...laneNumbers.map((n) => `bind-${n}`)],
   );
   assert.deepEqual(to("actions"), ["end"]);
   assert.deepEqual(
@@ -3552,6 +3579,8 @@ test("package 0.6.0's loop (unchanged since 0.5.0): one exchange per iteration, 
     "child:page-composer",
     "child:image-executor",
     "child:quality-reviewer",
+    ...laneNumbers.map((n) => `lanes-${n}`),
+    "again",
     "ask",
     "wait",
     "pause",
@@ -3573,6 +3602,8 @@ test("package 0.6.0's loop (unchanged since 0.5.0): one exchange per iteration, 
     ["decide"],
     ["decide-strong"],
     ...nexts.slice(2, 8).map(() => ["bind"]),
+    ...laneNumbers.map((n) => laneNumbers.slice(0, n).map((m) => `lane-${m}`)),
+    ["store-child"],
     ["human"],
     ["retry-wait"],
     ["stop"],
@@ -3693,7 +3724,53 @@ test("package 0.6.0's loop (unchanged since 0.5.0): one exchange per iteration, 
       [["store-child"], ["specialist-failed"]],
     );
   }
-  for (const store of ["store-child", "store-wait"])
+  // K12: a lane reads its own request and originals, runs one specialist and joins the
+  // others; whatever fails in it ends that lane alone, and the exchange tells it apart.
+  for (const n of laneNumbers) {
+    const lane = node(`lane-${n}`);
+    assert.equal(lane.tool_name, "booklet_exchange_v2");
+    assert.equal(lane.provider_id, exchange.provider_id);
+    assert.deepEqual(lane.tool_parameters, {
+      request: { type: "mixed", value: `{"lane":${n}}` },
+      runContext: { type: "variable", value: ["start", "context"] },
+    });
+    assert.deepEqual(
+      [to(`lane-${n}`), to(`lane-${n}`, "fail-branch"), to(`bind-${n}`)],
+      [[`bind-${n}`], ["store-lanes"], [`pick-${n}`]],
+    );
+    const lost = run("manager", `bind-${n}`, {
+      request: JSON.stringify({ references: [{ assetId: "a" }] }),
+      files: [],
+    });
+    assert.equal(lost.request, "");
+    assert.deepEqual(
+      JSON.parse(
+        run("manager", `bind-${n}`, {
+          request: JSON.stringify({ references: [{ assetId: "a" }] }),
+          files: [{ related_id: "file-a" }],
+        }).request,
+      ).references[0].nativeFileId,
+      "file-a",
+    );
+    assert.deepEqual(to(`pick-${n}`, "false"), ["store-lanes"]);
+    for (const service of ["image-executor", "quality-reviewer"]) {
+      const id = `child-${service}-${n}`;
+      assert.deepEqual(to(`pick-${n}`, "child-" + service), [id]);
+      const { title, tool_parameters, ...rest } = node(id);
+      const alone = node("child-" + service);
+      assert.deepEqual({ ...alone, ...rest }, alone);
+      assert.equal(title, id);
+      assert.deepEqual(tool_parameters, {
+        request: { type: "variable", value: [`bind-${n}`, "request"] },
+        references: { type: "variable", value: [`lane-${n}`, "files"] },
+      });
+      assert.deepEqual(
+        [to(id), to(id, "fail-branch")],
+        [["store-lanes"], ["store-lanes"]],
+      );
+    }
+  }
+  for (const store of ["store-child", "store-lanes", "store-wait"])
     assert.deepEqual(items(store), [
       ["decision", "constant", ""],
       ["reason", "constant", ""],
@@ -3753,6 +3830,7 @@ test("package 0.6.0's loop (unchanged since 0.5.0): one exchange per iteration, 
     "store",
     "store-strong",
     "store-child",
+    "store-lanes",
     "store-wait",
   ])
     assert.deepEqual(to(end), []);
@@ -3769,7 +3847,7 @@ test("package 0.6.0's loop (unchanged since 0.5.0): one exchange per iteration, 
   assert.deepEqual(inspected.privateTools, ["booklet_exchange_v2"]);
 });
 
-test("package 0.6.0's prompt: one template per action, the fixed tables, the context's shape, and the app's action list", () => {
+test("package 0.7.0's prompt: one template per action, the fixed tables, the context's shape, and the app's action list", () => {
   const nodes = apps.manager.workflow.graph.nodes;
   const prompt = nodes.find((n: any) => n.id === "decide").data
     .prompt_template[0].text as string;
@@ -3809,9 +3887,9 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
     "Return actions_json, a JSON list of 1 to 8 action objects",
     "A service, request_human, wait or pause action ends the decision: put at most one of them, and only last.",
     'A service action carries "final": true or false.',
-    "Pictures: choose image-executor prepare with final true, one item per picture (up to four) in drawing order",
+    "Pictures: choose image-executor prepare with final true, one item per picture (up to five) in drawing order",
     "never across a stage lock or creator checkpoint (references and pages never share one)",
-    "then the next once it is accepted. checkpoint.undrawn lists only pictures whose Generate never ran or was refused: send them again.",
+    "saves and reviews it, all side by side. checkpoint.undrawn lists only pictures whose Generate never ran or was refused: send them again.",
     "A turn holds either exactly one styles or approval part, or 1 to 4 question parts.",
     "Ask at most 4 together, and never together with an approval or a style choice",
     '{version:1,kind:"answers",items:[{partId,reply}]}',
@@ -3985,8 +4063,8 @@ test("manifest.json's sha256 and bytes are those of each workflow file", () => {
   const manifest = JSON.parse(
     readFileSync(resolve(root, "manifest.json"), "utf8"),
   );
-  // K11 changed the Manager's actions: the package is 0.6.0 (0.5.0 is frozen as a fixture).
-  assert.equal(manifest.packageVersion, "0.6.0");
+  // K12 changed the Manager's graph: the package is 0.7.0.
+  assert.equal(manifest.packageVersion, "0.7.0");
   for (const workflow of manifest.workflows) {
     const bytes = readFileSync(resolve(root, workflow.path));
     assert.equal(

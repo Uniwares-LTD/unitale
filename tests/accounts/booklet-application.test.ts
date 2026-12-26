@@ -1105,6 +1105,36 @@ test("booklet application facade", async (t) => {
             named("call-10"),
             true,
           ],
+          ...(["run", "earlier"] as const).map(
+            (runId): (typeof cases)[number] => [
+              runId === "run"
+                ? "a picture whose neighbours in its round finished after it (K12)"
+                : "a picture of an earlier Run, with newer pictures since (K12)",
+              [
+                row({
+                  callId: "call-lane",
+                  service: "image-executor",
+                  operation: "generate",
+                  category: "paidImage",
+                  retryOrdinal: 0,
+                  lane: 2,
+                  runId,
+                }),
+                row({
+                  callId: "call-neighbour",
+                  actionKey: "neighbour",
+                  service: "quality-reviewer",
+                  operation: "review",
+                  status: "succeeded",
+                  lane: 1,
+                  runId: "run",
+                  updatedAt: new Date(Date.now() + 60_000),
+                }),
+              ],
+              named("call-lane"),
+              runId === "run",
+            ],
+          ),
         ];
         for (const [name, rows, checkpoint, expected] of cases) {
           await db.collection("bookletWork").deleteMany({ ownerId: owner.uid });

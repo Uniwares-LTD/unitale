@@ -939,19 +939,38 @@ export function bookletApplication(
       lastResult?: { document?: { id?: unknown }; callId?: unknown };
       journal?: { ref?: unknown }[];
     } | null;
-    const newest = await db
-      .collection<{ callId: string; failureReason?: string }>("bookletWork")
-      .findOne(
-        {
-          ownerId: actor.uid,
-          productionId: p._id,
-          service: { $ne: "manager" },
-        },
-        {
-          sort: { updatedAt: -1 },
-          projection: { callId: 1, failureReason: 1 },
-        },
-      );
+    const works = db.collection<{
+      callId: string;
+      failureReason?: string;
+      lane?: number;
+      runId?: string;
+    }>("bookletWork");
+    // K12: pictures drawn or checked beside the failed one in the same Run may have
+    // finished after it; they do not make its failure an old one.
+    const failed = await works.findOne(
+      { ownerId: actor.uid, productionId: p._id, callId },
+      { projection: { lane: 1, runId: 1 } },
+    );
+    const newest = await works.findOne(
+      {
+        ownerId: actor.uid,
+        productionId: p._id,
+        service: { $ne: "manager" },
+        ...(failed?.lane
+          ? {
+              $or: [
+                { callId },
+                { lane: { $exists: false } },
+                { runId: { $ne: failed.runId } },
+              ],
+            }
+          : {}),
+      },
+      {
+        sort: { updatedAt: -1 },
+        projection: { callId: 1, failureReason: 1 },
+      },
+    );
     if (newest?.callId !== callId) return false;
     // A drawn picture lost before it was stored: the app paused for it, whatever the
     // Manager's checkpoint says.

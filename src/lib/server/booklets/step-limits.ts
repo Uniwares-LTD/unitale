@@ -11,6 +11,7 @@ import { workflowFailure } from "../ai/provider-errors";
 import type { ProviderNodeObservation } from "../ai/types";
 import { readLimit } from "../db-time";
 import { workV2Schema, type WorkV2 } from "./documents-v2";
+import { laneRows } from "./lanes-v2";
 
 // Step limits (#64, checkpoint 7, D19). Dify has no time limit on a tool node, so
 // the worker times each specialist call from Dify's own node start time, stored on
@@ -98,6 +99,7 @@ export async function recordChildStart(
       {
         ...scope,
         service,
+        ...laneRows(node.nodeId),
         status: { $in: open },
         ...(expectedCallId ? { callId: expectedCallId } : {}),
       },

@@ -54,8 +54,13 @@ tests that run its Code nodes read them from there. The
   `specialist-failed` stops. The `model` if-else node after `human` routes the next
   decision to `decide` or `decide-strong` from the previous exchange's `exchange.model`
   (`fast` goes to `decide`, anything else to `decide-strong`); `route` also reaches either
-  directly. `loop_count` is 71: the smaller of 100 (staging's
-  `LOOP_NODE_MAX_COUNT`) and 499 divided by the longest iteration's 7 nodes.
+  directly. `loop_count` is 61: the smaller of 100 (staging's `LOOP_NODE_MAX_COUNT`) and
+  499, less the 68 nodes kept for picture lanes, divided by the longest turn's 7 nodes.
+- **Picture lanes (K12).** On `lanes-<n>` the route starts `lane-1` to `lane-<n>` together.
+  Each reads its own request and originals (`booklet_exchange_v2` with `{"lane":n}`, which
+  writes nothing), binds the files (`bind-<n>`), picks the specialist (`pick-<n>`) and runs
+  `child-image-executor-<n>` or `child-quality-reviewer-<n>`; all meet in `store-lanes`. A
+  failure ends its own lane only. `again` goes straight to the next exchange.
 - **The app authors the loop's state.** The exchange takes the carried request, the
   decision and its reason, `executionReady` and the Run context, and replies with the
   next branch, the context for a decision, `carry` (the next request) and `result` (the
@@ -194,6 +199,21 @@ passed for all seven disabled candidates. Local application integration and
 retry/reconciliation verification are complete through
 [checkpoint 11](../implementation-plan.md#11---integrated-verification-and-handoff).
 
+## Manager package 0.7.0 (#271, package review K12; not approved, not published)
+
+`packageVersion` is `0.7.0` because the Manager's graph changed; the exchange's actions did not.
+
+- **Pictures side by side.** The loop's first `carry` is `{"lanes":5}`, which tells the app
+  how many lanes this package has. The app then dispatches a decision's pictures together, up
+  to five, and their reviews together. Without `lanes` (0.6.0 and before) it draws one by one.
+- **Limits.** One to five pictures per prepare. A round of n lanes runs 4 + 4n nodes. The app
+  counts what rounds spend beyond a 7-node turn, at most 68 nodes per Run (four full rounds), then draws one by one.
+- **Prompt.** The picture rule says five and "all side by side"; nothing else changed.
+
+Release order, each step with the owner's approval: the app first (it serves both packages),
+then the Manager draft, its registration and re-provisioning, as for 0.6.0. Rollback:
+re-register 0.6.0.
+
 ## Manager package 0.6.0 (#64, package review K9-K11; live on staging)
 
 `packageVersion` is `0.6.0`, bumped once for K11 because the Manager's action list changed
@@ -289,9 +309,9 @@ The retained upstream patch and isolated-build proposal are optional historical 
 
 Local capacities: child JSON 256 KiB; original 8 MiB; one to sixteen explicit creative
 items per call; one scoped image call with multiple output slots; whole-book windows
-of one to four pages; one to four pictures per image-executor prepare, drawn one after
-another (0.6.0); text reviews batched up to four items and 224 KiB; up to four reference
-pictures added to a page's preparation, trimmed to 8 MiB in all; Manager 0.4.0 to 0.6.0 at most 71 loop iterations per Run (then Continue;
+of one to four pages; one to five pictures per image-executor prepare, drawn side by
+side (0.7.0; one after another in 0.6.0); text reviews batched up to four items and 224 KiB; up to four reference
+pictures added to a page's preparation, trimmed to 8 MiB in all; Manager 0.7.0 at most 61 loop iterations per Run, 0.4.0 to 0.6.0 at most 71 (then Continue;
 revision 29: 20 turns, `step_budget`);
 checkpoint 64 KiB and context 128 KiB. These
 bounds fail explicitly without truncation. Grouping and capacity are initial workflow
@@ -357,8 +377,9 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   every child checks it. Package 0.4.0 dropped revision 29's `bind-originals` step, and
   the first real picture review failed with "Original identity missing" (#64, P7 real
   journey 2). A count mismatch is an integrity fault and ends the Run.
-- **Keep the loop inside Dify's 500 node executions.** Packages 0.4.0 and 0.5.0 loop at most
-  71 iterations of at most 7 nodes (revision 29: 20 turns of at most 24). A test in
+- **Keep the loop inside Dify's 500 node executions.** Package 0.7.0 loops at most 61 times,
+  7 nodes a turn, and leaves 68 nodes for picture lanes (`pictureLanes.extraNodes` in
+  `exchange-v2.ts`); 0.4.0 to 0.6.0 looped 71 times (revision 29: 20 turns of at most 24). A test in
   `tests/booklet-compat/native-package.test.ts` recomputes this from the graph, so
   adjust `loop_count` when an iteration gains nodes.
 - **Runs last longer than two minutes.** The AI worker follows a Dify run in bounded
@@ -474,9 +495,9 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   to earlier work whatever its callId, so the marker allows one repeat and no more. For a
   rare answer, replay the same request many times to get a rate before and after the
   change.
-- **A picture rule counts pictures, not decisions** (K11). A prepare may carry one to four
-  pictures; the app draws them one after another and, when one is not accepted, shows the rest
-  as `checkpoint.undrawn`. Don't make the Manager choose Generate, retention or the next
+- **A picture rule counts pictures, not decisions** (K11). A prepare may carry one to five
+  pictures; the app draws them side by side (K12) and shows any it never drew as
+  `checkpoint.undrawn`. Don't make the Manager choose Generate, retention or the next
   picture: the app does each, and a rule that names one of them again would be refused.
 - **Refresh `sha256` and `bytes` together in `manifest.json`** after any change to a
   `workflow.yaml`. The test "manifest.json's sha256 and bytes are those of each workflow file" in

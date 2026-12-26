@@ -16,6 +16,8 @@ import { bookletMcpToolsV2 } from "../../src/lib/server/booklets/mcp-tools-v2";
 import {
   documentBytes,
   exchangeResultWait,
+  exchangeBudget,
+  pictureLanes,
 } from "../../src/lib/server/booklets/exchange-v2";
 import { productionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
@@ -458,6 +460,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
       nodeId: string,
       executionId: string,
       result: unknown,
+      error: string | null = null,
     ) => {
       const job = (await db
         .collection<AiJob>("aiJobs")
@@ -473,13 +476,16 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
               id: executionId,
               nodeId,
               nodeType: "tool",
-              status: "succeeded",
+              status: error === null ? "succeeded" : "failed",
               retryIndex: null,
               iterationId: null,
               loopId: null,
-              outputs: { json: [{ result: JSON.stringify(result) }] },
+              outputs:
+                error === null
+                  ? { json: [{ result: JSON.stringify(result) }] }
+                  : null,
               outputsTruncated: false,
-              error: null,
+              error,
               executionMetadata: null,
             },
             session,
@@ -509,6 +515,8 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         object[] | ((prompt: string) => object[] | Promise<object[]>)
       )[];
       children?: Record<string, (request: string) => unknown>;
+      /** K12: the Run dies as this exchange is called, counted from 1. */
+      diesAt?: number;
       answers?: (
         | string
         | "timeout"
@@ -525,9 +533,12 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
       const journeyName = currentJourney;
       const prompts: { node: string; text: string }[] = [];
       let executions = 0;
+      let exchanges = 0;
       const handlers: Handlers = {
         async tool(node) {
           if (node.toolName === "booklet_exchange_v2") {
+            if (node.id === "exchange" && ++exchanges === script.diesAt)
+              throw new Error("The Run died");
             const result = await rawCall(
               {
                 request: node.params.request,
@@ -544,16 +555,21 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
               .map((_, i) => ({ id: "file-" + i, related_id: "file-" + i }));
             return { structured: result.structuredContent, files };
           }
-          const service = node.id.slice("child-".length);
+          const service = node.id.slice("child-".length).replace(/-[1-5]$/, "");
           const respond = script.children?.[service];
           if (!respond) throw new Error("No scripted result for " + service);
           const request = String(node.params.request);
-          await observeAs(
-            jobId,
-            node.id,
-            "execution-" + ++executions,
-            await respond(request),
-          );
+          const execution = "execution-" + ++executions;
+          let result: unknown;
+          try {
+            result = await respond(request);
+          } catch (error) {
+            // Dify reports a failed child by its node alone, then takes the fail branch.
+            await observeAs(jobId, node.id, execution, null, String(error));
+            throw error;
+          }
+          if (result !== undefined)
+            await observeAs(jobId, node.id, execution, result);
           return { structured: {} };
         },
         async llm(node) {
@@ -938,6 +954,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         assert.equal(continued.replies[0].next, "decide");
         assert.deepEqual(JSON.parse(continued.replies[0].carry), {
           fence: continued.replies[0].fence,
+          lanes: 5,
         });
       },
     );
@@ -2690,6 +2707,374 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         assert.equal(refused.replies[1].next, "decide-strong");
       },
     );
+    /**
+     * K12: the book's five pictures drawn and checked side by side through the Manager's own
+     * graph, with real (not Fake) children, on copies of one saved state: all pass; one
+     * check and one drawing fail; the Run dies mid-round; an exchange has no time left.
+     */
+    async function picturesTogether(
+      pages: string[],
+      call: (
+        callId: string,
+        service: string,
+        operation: string,
+        items: object[],
+        sources: string[],
+      ) => object,
+      imageValidate: string,
+    ) {
+      await fake(false);
+      const saved = new Map<string, any[]>();
+      for (const { name } of await db.listCollections().toArray())
+        saved.set(name, await db.collection(name).find().toArray());
+      const restore = async () => {
+        for (const { name } of await db.listCollections().toArray()) {
+          const rows = saved.get(name) ?? [];
+          await db.collection(name).deleteMany({});
+          if (rows.length) await db.collection(name).insertMany(rows);
+        }
+      };
+      const canvas = (await production()).creativeConfigSnapshot.canvas;
+      const original = await sharp({
+        create: { ...canvas, channels: 3, background: "green" },
+      })
+        .png()
+        .toBuffer();
+      /** What the picture service returns instead of a picture in the asked size. */
+      let picture: Buffer | null = null;
+      const generated = parseYaml(
+        readFileSync(
+          "docs/features/booklet-generation/workflow-package/image-executor/workflow.yaml",
+          "utf8",
+        ),
+      ).workflow.graph.nodes.find((n: any) => n.id === "generate-result").data
+        .code;
+      const previous = {
+        fetch: globalThis.fetch,
+        mode: process.env.DIFY_MODE,
+        base: process.env.DIFY_BASE_URL,
+        budget: exchangeBudget.ms,
+        timeout: limits.timeoutMs,
+      };
+      globalThis.fetch = (async (url: any, options?: RequestInit) =>
+        String(url).startsWith("https://offline.invalid/files/tools/")
+          ? new Response(new Uint8Array(picture ?? original), {
+              headers: { "content-type": "image/png" },
+            })
+          : previous.fetch(url, options)) as typeof fetch;
+      process.env.DIFY_MODE = "live";
+      process.env.DIFY_BASE_URL = "https://offline.invalid/v1";
+      const pageOf = (request: string) => {
+        const item = JSON.parse(request).items[0];
+        const text = JSON.stringify([item.itemId, item.targetId, item.input]);
+        const found = pages.filter((id) => text.includes(id));
+        assert.equal(found.length, 1, text.slice(0, 600));
+        return found[0];
+      };
+      /** Children that count how many run at once; `faults` names the pages that go wrong. */
+      const children = (
+        faults: Record<string, "repair" | "error" | "silent"> = {},
+      ) => {
+        const seen = { now: 0, most: 0, draws: [] as string[] };
+        const together = async <T>(work: () => T) => {
+          seen.most = Math.max(seen.most, ++seen.now);
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          seen.now--;
+          return work();
+        };
+        const respond = {
+          "image-executor": (request: string) => {
+            if (JSON.parse(request).operation === "prepare")
+              return JSON.parse(
+                runCode(imageValidate, { request }, 30000).result,
+              );
+            const page = pageOf(request);
+            seen.draws.push(page);
+            return together(() => {
+              if (faults[page] === "error") throw new Error("Image refused");
+              if (faults[page] === "silent") return undefined;
+              const related = randomUUID();
+              return JSON.parse(
+                runCode(
+                  generated,
+                  {
+                    request,
+                    files: [
+                      {
+                        id: "original",
+                        type: "image",
+                        transfer_method: "tool_file",
+                        related_id: related,
+                        url: `https://offline.invalid/files/tools/${related}.png?timestamp=1&nonce=fixture&sign=fixture`,
+                      },
+                    ],
+                  },
+                  30000,
+                ).result,
+              );
+            });
+          },
+          "quality-reviewer": (request: string) =>
+            together(() =>
+              faults[pageOf(request)] === "repair"
+                ? verdict(request, "repair")
+                : pictureVerdict(request),
+            ),
+        };
+        return { seen, respond };
+      };
+      const prepare = (callId: string, ids: string[]) => [
+        call(
+          callId,
+          "image-executor",
+          "prepare",
+          ids.map((id) => ({ targetId: id })),
+          [],
+        ),
+      ];
+      const accepted = async () => {
+        const { subjects } = await production();
+        return pages.filter((id) =>
+          subjects
+            .find((s: any) => s.id === id)
+            .artifacts.some(
+              (a: any) => a.kind === "page-image" && a.acceptedRevisionId,
+            ),
+        );
+      };
+      const rows = () =>
+        db
+          .collection("bookletWork")
+          .find({
+            service: { $in: ["image-executor", "quality-reviewer"] },
+            lane: { $exists: true },
+          })
+          .toArray();
+      const nexts = (run: Awaited<ReturnType<typeof journey>>) =>
+        run.replies
+          .map((r) => r.next as string)
+          .filter((next) => !next.startsWith("child:"));
+      try {
+        // The exchange's seven seconds and the tool's ten are for a server; a busy
+        // machine that runs the tests may be slower.
+        limits.timeoutMs = 60_000;
+        exchangeBudget.ms = 120_000;
+
+        // 1. Five pictures: one round draws them, one checks them, and all are accepted.
+        const all = children();
+        const passed = await journey({
+          decisions: [prepare("together", pages), pause],
+          children: all.respond,
+        });
+        assert.deepEqual(
+          [nexts(passed).slice(0, 3), nexts(passed).length, all.seen.most],
+          [["decide", "lanes-5", "lanes-5"], 5, 5],
+          JSON.stringify(passed.replies.map((r) => [r.next, r.reason])),
+        );
+        assert.deepEqual(await accepted(), pages);
+        assert.deepEqual(all.seen.draws.toSorted(), pages);
+        const lanes = await rows();
+        assert.deepEqual(
+          ["image-executor", "quality-reviewer"].map((service) =>
+            lanes
+              .filter((row) => row.service === service)
+              .map((row) => row.lane)
+              .toSorted(),
+          ),
+          [
+            [1, 2, 3, 4, 5],
+            [1, 2, 3, 4, 5],
+          ],
+        );
+        assert.equal((await production()).checkpoint.lanes, undefined);
+        assert.equal((await production()).checkpoint.undrawn, undefined);
+
+        // 2. One drawing fails and one check asks for a repair: the other three stand, and
+        // the Manager is told of the trouble, not of the last picture that passed.
+        await restore();
+        const some = children({ "page-4": "error", "page-2": "repair" });
+        let told = "";
+        const mixed = await journey({
+          decisions: [
+            prepare("mixed", pages),
+            (prompt) => ((told = prompt), pause),
+          ],
+          children: some.respond,
+        });
+        assert.deepEqual(nexts(mixed).slice(0, 3), [
+          "decide",
+          "lanes-5",
+          "lanes-4",
+        ]);
+        assert.deepEqual(await accepted(), ["page-1", "page-3", "page-5"]);
+        assert.equal(some.seen.draws.length, 5);
+        assert.match(told, /repair/);
+        const drawings = (await rows()).filter(
+          (row) => row.service === "image-executor",
+        );
+        assert.deepEqual(
+          drawings
+            .filter((row) => row.status !== "succeeded")
+            .map((row) => [row.lane, row.status]),
+          [[4, "failed"]],
+        );
+        assert.equal((await production()).checkpoint.lanes, undefined);
+
+        // 3. The Run dies after the drawings, one of which never reported. The next Run
+        // takes the four in and checks them; no picture is drawn, or paid for, twice.
+        await restore();
+        const dying = children({ "page-3": "silent" });
+        await assert.rejects(
+          journey({
+            decisions: [prepare("dying", pages)],
+            children: dying.respond,
+            diesAt: 3,
+          }),
+          /The Run died/,
+        );
+        assert.equal((await production()).checkpoint.lanes.items.length, 5);
+        const later = children();
+        const resumed = await journey({
+          decisions: [pause, pause],
+          children: later.respond,
+        });
+        assert.deepEqual(
+          await accepted(),
+          ["page-1", "page-2", "page-4", "page-5"],
+          JSON.stringify(resumed.replies.map((r) => [r.next, r.reason])),
+        );
+        assert.deepEqual(later.seen.draws, []);
+        const lost = (await rows()).filter(
+          (row) =>
+            row.service === "image-executor" && row.status !== "succeeded",
+        );
+        assert.equal(lost.length, 1);
+        assert.ok(["dispatching", "unknown"].includes(lost[0].status));
+        // The one that never reported stays in its lane; its result may still come.
+        assert.deepEqual(
+          (await production()).checkpoint.lanes.items.map((item: any) => [
+            item.pending.callId,
+            item.open,
+            item.kept,
+          ]),
+          [[lost[0].callId, false, true]],
+        );
+        // It comes late: the next Run saves, checks and accepts it without a drawing.
+        const waiting = (await production()).checkpoint.lanes;
+        await observeAs(
+          lost[0].runId,
+          "child-image-executor-" + lost[0].lane,
+          "execution-late",
+          await children().respond["image-executor"](
+            JSON.stringify(lost[0].requestPayload),
+          ),
+        );
+        const caught = children();
+        await journey({
+          decisions: [pause, pause],
+          children: caught.respond,
+        });
+        assert.deepEqual(await accepted(), pages);
+        assert.deepEqual(caught.seen.draws, []);
+        assert.equal((await production()).checkpoint.lanes, undefined);
+        // Taken in a second time (the Manager had saved it itself), it buys no new check.
+        const bought = await db.collection("bookletWork").countDocuments({
+          service: "quality-reviewer",
+        });
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { "checkpoint.lanes": waiting } },
+          );
+        await journey({
+          decisions: [pause, pause],
+          children: children().respond,
+        });
+        assert.equal(
+          await db
+            .collection("bookletWork")
+            .countDocuments({ service: "quality-reviewer" }),
+          bought,
+        );
+        assert.equal((await production()).checkpoint.lanes, undefined);
+
+        // 4. No time at all in any exchange: each takes in what it can and goes round
+        // again, and every picture is still drawn once and accepted.
+        await restore();
+        exchangeBudget.ms = 0;
+        const slow = children();
+        const hurried = await journey({
+          decisions: [prepare("hurried", pages), pause, pause],
+          children: slow.respond,
+        });
+        assert.deepEqual(
+          await accepted(),
+          pages,
+          JSON.stringify(hurried.replies.map((r) => [r.next, r.reason])),
+        );
+        assert.deepEqual(slow.seen.draws.toSorted(), pages);
+        assert.ok(nexts(hurried).includes("again"));
+
+        // 5. Room for one round only: it draws all five, and the checks then run one by
+        // one. No step runs alone beside an open lane, and nothing is drawn twice.
+        await restore();
+        exchangeBudget.ms = 120_000;
+        const { extraNodes } = pictureLanes;
+        try {
+          pictureLanes.extraNodes = 17;
+          const few = children();
+          const spent = await journey({
+            decisions: [prepare("spent", pages), pause, pause],
+            children: few.respond,
+          });
+          const trail = JSON.stringify(spent.replies.map((r) => r.next));
+          assert.deepEqual(await accepted(), pages, trail);
+          assert.deepEqual(few.seen.draws.toSorted(), pages);
+          assert.equal(
+            spent.replies.filter((r) => String(r.next).startsWith("lanes-"))
+              .length,
+            1,
+            trail,
+          );
+          assert.equal((await production()).checkpoint.pictures, undefined);
+        } finally {
+          pictureLanes.extraNodes = extraNodes;
+        }
+
+        // 6. The store refuses the drawn pictures (another size): the Run pauses with the
+        // cause, and the next Run reaches the Manager instead of refusing them again.
+        await restore();
+        picture = await sharp({
+          create: { width: 64, height: 64, channels: 3, background: "red" },
+        })
+          .png()
+          .toBuffer();
+        const wrong = await journey({
+          decisions: [prepare("wrong", pages)],
+          children: children().respond,
+        });
+        picture = null;
+        assert.equal(wrong.replies.at(-1)!.next, "pause");
+        assert.match(String(wrong.replies.at(-1)!.reason), /could not be kept/);
+        const after = await journey({
+          decisions: [pause],
+          children: children().respond,
+        });
+        assert.equal(after.replies[0].next, "decide");
+        assert.equal((await production()).checkpoint.lanes, undefined);
+      } finally {
+        exchangeBudget.ms = previous.budget;
+        limits.timeoutMs = previous.timeout;
+        globalThis.fetch = previous.fetch;
+        if (previous.mode === undefined) delete process.env.DIFY_MODE;
+        else process.env.DIFY_MODE = previous.mode;
+        if (previous.base === undefined) delete process.env.DIFY_BASE_URL;
+        else process.env.DIFY_BASE_URL = previous.base;
+        await restore();
+        await fake(true);
+      }
+    }
     // The whole book (#64 P6): a Fake walk from the brief to completion through the real
     // exchange and the current Manager graph, in the 0.5.0 shapes the prompt teaches: an
     // artifact is cited by its ID, a picture is saved by its callId, the manifest names
@@ -3019,6 +3404,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
             commands.length < 101,
             commands.length + " commands: " + commands.join(", "),
           );
+          await picturesTogether(pages, call, imageValidate);
           // 4. The five pictures: prepare, then the app generates, retains, saves and reviews each.
           noRefusals(
             await journey({

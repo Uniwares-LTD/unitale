@@ -326,12 +326,14 @@ it. A success removes only that action's refusals. A checkpoint without these ke
 accepted. When the checkpoint would exceed 64 KiB, `lastRead` and then `journal` are dropped.
 
 The loop (revision 29) runs at most 20 turns. The longest turn executes 24 nodes. Packages
-0.4.0 and 0.5.0 run at most 71 iterations of at most 7 nodes. Either way a Run ends with
+0.4.0 to 0.6.0 run at most 71 iterations of at most 7 nodes; 0.7.0 runs 61 and keeps 68
+nodes for picture lanes (K12). Either way a Run ends with
 `status: partial` and code `step_budget` before Dify's limit of 500 node executions.
 Every stop carries a code: `paused`, `loop_guard`, `app_refused`, `usage_gate`,
 `step_budget`, `uncertain` or `child_failed`. `finish` shows fixed text per code, and
 for the four pause codes the bounded pause message. A failed specialist node routes to
-`specialist-failed`; new Manager nodes must not be named `child-*`, because the suite
+`specialist-failed`; new Manager nodes must not be named `child-*` (a picture
+lane's `child-<service>-<n>` runs that same specialist), because the suite
 schema reads that prefix as a specialist role. `after-context` requests
 `{"aiModeProtocol":1,"brief":true}`, which returns only identity, state, checkpoint, fence
 and pending work. The model is no longer offered `transfer`, `sources` or

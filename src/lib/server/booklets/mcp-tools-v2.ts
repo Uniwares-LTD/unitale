@@ -1565,7 +1565,7 @@ export function createBookletMcpToolsV2(
           executionLocator: z.union([
             z.strictObject({
               runId: id,
-              nodeId: z.literal("child-quality-reviewer"),
+              nodeId: z.string().regex(/^child-quality-reviewer(?:-[1-5])?$/),
               executionId: id,
             }),
             // A simulated review has no native execution, only its own call.
@@ -1641,7 +1641,7 @@ export function createBookletMcpToolsV2(
               ? { simulatedCallId: reviewed.callId }
               : {
                   runId: observation!.runId,
-                  nodeId: "child-quality-reviewer",
+                  nodeId: observation!.nodeId,
                   executionId: observation!.executionId,
                 },
             fence: byCall.data.fence,

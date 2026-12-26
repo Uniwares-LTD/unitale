@@ -69,6 +69,10 @@ function suiteFixture() {
     roles.map((role) => {
       const node = graph.nodes.find((n) => n.id === `child-${role}`)!;
       node.data.provider_id = randomUUID();
+      // K12: the picture lanes run the same specialist.
+      for (const lane of graph.nodes)
+        if (new RegExp(`^child-${role}-[1-5]$`).test(lane.id))
+          lane.data.provider_id = node.data.provider_id;
       return [
         role,
         {

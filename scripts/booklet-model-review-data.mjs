@@ -108,6 +108,7 @@ export const documents = [
       "retryNotBefore? (Date; confirmed failure/registered retry eligibility)",
       "failureReason? (string ≤300; redacted reason a failed specialist step gave no result)",
       "dispatchedAt? / nodeExecutionId? / nodeStartedAt? (step timing; Dates)",
+      "lane? (1-5; picture step run beside others)",
       "stop? {reason: step-limit, stoppedAt, limitSeconds,",
       "  end? {at, outcome, childRunId?, durationMs?, tokens?, endedAfterRetry?}}",
       "targetIds[] / sources[] / retryOf? / retryOrdinal",

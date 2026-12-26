@@ -54,6 +54,7 @@ the regenerated core diagram remains abbreviated and unchanged.
 Issue #64's step limits (checkpoint 7) add optional work fields: `dispatchedAt` (set
 where a row turns `dispatching`), `nodeExecutionId` and `nodeStartedAt` (from the
 specialist node's start, so a worker restart keeps the timer), and
+`lane` (1 to 5, the Manager lane that ran a picture step beside others, K12), and
 `stop {reason: "step-limit", stoppedAt, limitSeconds, end?}`, written with the row's
 failure when the worker stops a step at its limit. `end {at, outcome, childRunId?,
 durationMs?, tokens?, endedAfterRetry?}` is the abandoned-call lookup's result. A step's
@@ -598,7 +599,9 @@ counters in the opaque checkpoint as revision 29's `consume` node does, and adds
 `final` and `review` to `pending` for the review chain. A prepare of several pictures
 (K11) keeps the ones not yet drawn as `pictures` (`runId`, `current`, `drawn`, `shared`,
 `queue`) in the same checkpoint, and when the queue ends early it leaves the targets never
-drawn as `undrawn`. These are
+drawn as `undrawn`. Pictures side by side (K12) are kept as `lanes` (`items`, each with its
+`lane`, whether it is `open`, and its own `pending`; `held`, a pause, and `refused`, a refusal,
+both kept until every result is in) and `laneUse` (`runId`, `nodes`). These are
 existing fields with new values, so the JSON example and both diagrams are unchanged.
 
 V2 `requestHuman` receipts additionally retain `result.humanRequest`: request ID,
