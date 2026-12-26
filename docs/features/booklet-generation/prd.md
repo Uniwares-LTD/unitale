@@ -134,14 +134,25 @@ an unaccepted style or image spec from redoing open pages.
 
 A change the creator types at an open question (a checkpoint, or "request changes" on an
 approval) is a revision of what that question shows, under these same gates (owner
-decision 2026-12-19). The book page prices it first: the package's included change, or
-credits. Only the creator's confirmation sends the reply; the waiting Run then ends and
-the revision starts, with the reply as the question's answer. A question that shows
-nothing revisable, or whose stage is locked, takes typed text as an ordinary answer.
+decision 2026-12-19). Since G21 (#256) the book page sends all typed text to the
+Manager, and a typed change is priced once the Manager proposes it: the app derives the
+category and subjects from the proposal's saved targets and prices it under these gates
+(the package's included change, or credits). Only the creator's confirmation of that price
+starts the revision; the waiting Run then ends, with the confirmation as the proposal's
+answer. Declining, and text the Manager judges an ordinary answer, consume nothing.
 Before the book is assembled, such a change ends when its changed work is shown again at
 a question or accepted; the rest of the book then carries on under its package. A
 clarifying question that shows none of it keeps the change open. After assembly, a
 change covers only what it names until the book completes (staging 2026-12-21).
+
+Before the creator confirms, the price card also says what the change redoes, which
+pictures are drawn again, what stays and what locks next (owner decision 2026-12-23,
+#309). The app derives this from its saved work and locks; the Manager never writes it.
+While the creator types after a stage has locked, the reply box names the locked stages,
+says the text is sent as an ordinary answer, says a page can still be changed before or
+after the book is finished, and points to a new paid version for the locked work once it is
+finished. Each checkpoint says what continuing locks, and that making the rest without
+asking locks the story, style and characters.
 
 ### R07 — MCP security and operations
 

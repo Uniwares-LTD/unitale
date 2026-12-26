@@ -114,11 +114,13 @@ the creator's `response` once answered, and `acted: true` once an exchange carri
 decision after the answer that was not refused, and `change` (`{category, subjects}`) when the
 creator typed a change at that question and the app started it, and `turnHash`, the
 fingerprint of the asked turn's filled parts, and `shownHash`, the fingerprint of the sorted
-revision IDs those parts show. A new question overwrites it.
+revision IDs those parts show. A proposed change also keeps `asked`, the creator's own words
+that led to it (at most 4,000 characters). A new question overwrites it.
 `checkpoint.answered` keeps the last 6 plain answers, up to 6 pinned change-starting
 answers and every answer given after the oldest of those, 18 and 14 KiB in all with the oldest dropped first (never the newest 6) (`{requestId, prompt, choices, labels?, text, id?, turnHash?, shownHash?, change?}`:
 the chosen options' words, the question's own ID, `change: true` for answers that started a
-creator change with text cut to 500 characters instead of 200, and the turn and shown-work
+creator change with text cut to 500 characters instead of 200 (for a confirmed proposal,
+its `asked` words), and the turn and shown-work
 hashes for a plain answer only), recorded where each answer is recorded; both live in the
 opaque checkpoint JSON, so no schema changes.
 
@@ -239,7 +241,8 @@ records that dispatching parent. Previously dispatched work remains non-replayab
 Dispatch usage/lock checks and trusted native outcome retention are locally verified
 in 09; hidden provider SDK attempts and incomplete costs remain accepted unknowns.
 Observed Manager reasoning rows keep `category: "paidLlm"` but count as Manager turns:
-`execution.maxTextCalls` bounds specialist text calls only, and the optional
+`execution.maxTextCalls`, plus what each confirmed change added (`changeAllowances`), bounds
+specialist text calls only, and the optional
 `execution.maxManagerTurns` in the package and production snapshot bounds Manager turns
 (200 when unset, so packages and snapshots frozen before it keep their hashes; #64).
 No stored row changes. The JSON example and both diagrams include this optional field.
@@ -601,7 +604,13 @@ this optional receipt result.
 A conversational request (checkpoint 10-chat-version) also retains `turn`, a
 version-1 booklet turn from `src/project/booklets/turn-contract.ts`, or `null` for
 earlier requests. It holds Manager-ordered parts: prose, one question, style choice or
-approval, artifact cards, images and an optional milestone. Every shown revision must
+approval, artifact cards, images and an optional milestone. A turn may instead hold one
+proposed change (G21, issue #256): `{type:"change", id, targets, summary}`, where
+`targets` are saved artifact IDs and the repository binds their current revisions as
+request targets. The app derives the change's category and subjects from those targets
+and prices it; the part stores no price, category or subject list. It is a value inside
+the existing `turn` object, so no collection, field or index changes and the JSON example
+and both diagrams are unaffected. Every shown revision must
 be a request target, and every shown image must be an asset retained by that exact
 revision. The repository derives generic fallback cards from the turn and appends the
 turn as one fenced `booklet-turn` block, so the exact form matched by `human_response`
@@ -697,7 +706,8 @@ revisions or the selected manifest. MCP and automatic recovery wiring remain
 subsequent work; no orchestrator is activated here.
 
 The admission slice itself changed no document field, relationship, index or migration;
-the change scope below (2026-12-21) adds one optional field.
+the change scope below (2026-12-21) and the change's call allowance (2026-12-25) each add one
+optional field.
 
 Production's nullable `revisionChargeId` retains the originating revision charge
 across continuation workflows: it is the funding identity of the work that follows. It
@@ -715,7 +725,26 @@ under its package, and a book whose creator asked for no more questions is not h
 a checkpoint. A question that shows none of it (a clarification) leaves the scope open. After assembly, a change replaces the list and
 it is never ended early. A missing list reads as `[revisionChargeId]`, so an older
 production keeps its scope until its change is shown again. No migration or index; a
-release before this field cannot read a production that carries it. Text and image writes resolve non-revoked allocations through
+release before this field cannot read a production that carries it.
+
+A confirmed change also brings its own text and image calls (#309, owner decision
+2026-12-25): **8 text and 2 image calls for each redone item**, both numbers in
+`changeAllowancePerItem` (`change-allowance.ts`). Revision admission counts the items in its
+own transaction from the book's saved work, never from the Manager or the page: the story, the
+style, each style sample, each character or place and each page count once, for the change's own
+work and everything made from it, without locked stages; on a finished book, only the pages the
+change names. Work not yet saved counts nothing. It appends
+`{chargeId, items, textCalls, imageCalls}` to the optional v2 `changeAllowances`, so an entry
+keeps the numbers it was given, and a repeated start adds none. Every check of
+`execution.maxTextCalls` and `execution.maxImageCalls` reads them through `callLimits`, which adds
+these entries to the frozen snapshot; the snapshot itself never changes. Calls are counted over
+the book's whole life, so an entry stays after its change ends or is refunded, and a change that
+needs more than its own calls uses what the book has left. The spending ceiling, workflow steps,
+elapsed time and Manager turns are not raised. A production without the list has only its
+package's limits, as before. No migration or index; a release before this field cannot read a
+production that carries it.
+
+Text and image writes resolve non-revoked allocations through
 this identity while still requiring the current active Run. Continuing does not
 create allocations or charges and cannot reset an image allocation's repair budget.
 

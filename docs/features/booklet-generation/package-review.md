@@ -309,7 +309,9 @@ unless given.
   selected, inside a batched set of questions, after the question expired, or where the order has no
   allowance for the category, the text is sent as a plain answer with no quote, and the server's reply
   action does not require one. The owner agreed (2026-12-20) that the Manager proposes such a change and
-  the app prices it: [draft plan](priced-change-plan.md).
+  the app prices it: [plan](priced-change-plan.md). **Implemented locally, not released (2026-12-20):**
+  checkpoints 1, 2 and 4 and the local part of 3 (prompt, pins, corpus). The paid replay, the Dify sync,
+  the decision 2 switch and the staging journey remain.
 - G22. **Released, low (QA flow review, 2026-12-20; tracked in #256).** The library shows "Paused" for a book the server is
   about to continue by itself, because the library status ignores the pending auto-continue that the
   book page honours. **Fixed 2026-12-20, released to staging

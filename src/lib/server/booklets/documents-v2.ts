@@ -67,6 +67,19 @@ export const productionV2Schema = productionDocumentSchema
       .array(z.string().min(1).max(128))
       .max(8)
       .optional(),
+    // What each confirmed change added to the book's text and image call limits (#309,
+    // change-allowance.ts), written by revision admission with the items it counted then.
+    // Missing on a production no change started on since: only its package's limits.
+    changeAllowances: z
+      .array(
+        z.strictObject({
+          chargeId: id,
+          items: count,
+          textCalls: count,
+          imageCalls: count,
+        }),
+      )
+      .optional(),
     // D21 (#64 R3): the usage totals an exchange checks its limits against, instead of
     // aggregating the usage records on every call. Text, image and non-paid call
     // counts rise in the same write as their dispatch. All of them are read again

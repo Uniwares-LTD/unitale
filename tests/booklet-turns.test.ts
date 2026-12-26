@@ -7,6 +7,7 @@ import {
   heldChangeReply,
   readTurn,
   replyTextLimit,
+  turnChange,
   turnReferences,
   type BookletTurn,
 } from "../src/project/booklets/turn-contract";
@@ -385,4 +386,60 @@ test("a turn asks up to four independent questions, and one reply answers each i
     ),
     null,
   );
+});
+
+// G21: the Manager proposes a change; the app adds Confirm and Decline.
+test("a proposed change is answered alone, with confirm, decline or typed text", () => {
+  const change = {
+    type: "change" as const,
+    id: "seaside",
+    targets: ["book-concept"],
+    summary: "Set the story by the sea.",
+  };
+  const turn = bookletTurnSchema.parse({
+    version: 1,
+    parts: [{ type: "prose", text: "You asked for this." }, change],
+  });
+  assert.equal(turnChange(turn)?.id, "seaside");
+  // It shows nothing itself: its targets are bound as request targets.
+  assert.deepEqual(turnReferences(turn), []);
+  for (const parts of [
+    [change, question("text")],
+    [change, { ...change, id: "other" }],
+    [change, { type: "approval", target, subject: "the story" }],
+    [{ ...change, targets: ["a", "a"] }],
+    [{ ...change, targets: [] }],
+    // The Manager never writes options, a price or a category.
+    [{ ...change, options: [{ id: "confirm", label: "Yes" }] }],
+    [{ ...change, category: "story" }],
+  ])
+    assert.equal(
+      bookletTurnSchema.safeParse({ version: 1, parts }).success,
+      false,
+      JSON.stringify(parts),
+    );
+  const answer = (choices: string[], text = "") => ({
+    version: 1,
+    kind: "answer",
+    choices,
+    text,
+  });
+  for (const ok of [
+    answer(["confirm"]),
+    answer(["decline"]),
+    answer([], "Make it the beach, not the harbour."),
+  ])
+    assert.equal(checkReply(turn, ok).ok, true, JSON.stringify(ok));
+  assert.deepEqual(checkReply(turn, answer(["maybe"])), {
+    ok: false,
+    reason: "offered-only",
+  });
+  assert.deepEqual(checkReply(turn, answer(["confirm", "decline"])), {
+    ok: false,
+    reason: "choose-one",
+  });
+  assert.deepEqual(checkReply(turn, { version: 1, kind: "approve", target }), {
+    ok: false,
+    reason: "answer-question",
+  });
 });

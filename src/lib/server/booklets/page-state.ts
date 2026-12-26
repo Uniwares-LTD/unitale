@@ -1,6 +1,7 @@
 import "server-only";
 import type { Db } from "mongodb";
 import { aiJobs, type AiJob } from "../ai/jobs";
+import { callLimits } from "./change-allowance";
 import {
   pauseMessageFor,
   stepOf,
@@ -80,7 +81,8 @@ export async function bookletPageState(
     _id: string;
     stopRequested?: { at?: Date; reason: "account" | "run" | "change" };
     usage?: { textCalls: number };
-    creativeConfigSnapshot?: { execution: { maxTextCalls: number } };
+    creativeConfigSnapshot?: Limits["creativeConfigSnapshot"];
+    changeAllowances?: Limits["changeAllowances"];
     subjects: {
       id: string;
       kind: string;
@@ -224,16 +226,20 @@ export async function bookletPageState(
   return { step: null, service, pauseReason: reason, pause, autoContinue };
 }
 
-/** Whether the book has used all its text calls, by its usage totals (D21). */
+type Limits = Parameters<typeof callLimits>[0];
+
+/** Whether the book has used all its text calls, its changes' included, by its usage totals (D21). */
 export function textAllowanceSpent(production: {
   usage?: { textCalls: number };
-  creativeConfigSnapshot?: { execution: { maxTextCalls: number } };
+  creativeConfigSnapshot?: Limits["creativeConfigSnapshot"];
+  changeAllowances?: Limits["changeAllowances"];
 }) {
-  const limit = production.creativeConfigSnapshot?.execution.maxTextCalls;
+  const { usage, creativeConfigSnapshot, changeAllowances } = production;
   return (
-    !!production.usage &&
-    limit !== undefined &&
-    production.usage.textCalls >= limit
+    !!usage &&
+    !!creativeConfigSnapshot &&
+    usage.textCalls >=
+      callLimits({ creativeConfigSnapshot, changeAllowances }).maxTextCalls
   );
 }
 

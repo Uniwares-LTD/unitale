@@ -42,8 +42,17 @@ import {
 } from "../../../project/booklets/application-contract";
 import {
   checkReply,
+  turnChange,
   turnReferences,
+  type BookletReply,
 } from "../../../project/booklets/turn-contract";
+import {
+  bookletRevisionGates,
+  proposalCategory,
+  proposalScope,
+  changeEffect,
+  lockedStages,
+} from "./change-scope";
 import { humanRequestV2Schema, productionV2Schema } from "./documents-v2";
 import {
   decisionView,
@@ -1029,122 +1038,25 @@ export function bookletApplication(
   }
 
   /**
-   * R06 at a question: what a change typed at the open turn would revise, read from the
-   * artifacts the turn shows. One category, open and in the order's terms, or nothing:
-   * the text is then an ordinary answer.
+   * G21: what the open turn's proposed change revises, priced from its targets. Null when
+   * the open turn proposes nothing, or nothing the app can price now (the Manager was
+   * refused such a proposal when it asked).
    */
   async function changeScope(
     p: Awaited<ReturnType<typeof repo.getProduction>>,
     last: BookletConversation["turns"][number] | undefined,
   ): Promise<BookletConversation["change"]> {
-    // Before the book is assembled: afterwards a page changes through the page edit.
-    if (
-      !last ||
-      last.status !== "open" ||
-      p.lifecycleState !== "in-progress" ||
-      p.currentManifestRevisionId !== null
-    )
-      return null;
-    const shown = new Set(
-      turnReferences(last.turn).map(({ target }) => target.artifactId),
-    );
-    if (!shown.size) return null;
-    const found = p.subjects.flatMap((subject) => {
-      const artifact = subject.artifacts.find((a) => shown.has(a.id));
-      if (!artifact) return [];
-      const category =
-        subject.kind === "book"
-          ? artifact.kind === "style"
-            ? "style"
-            : "story"
-          : subject.kind === "style-sample"
-            ? "style"
-            : subject.kind === "page"
-              ? "page"
-              : "reference";
-      return [{ category, id: subject.id, label: subject.label } as const];
-    });
-    const category = found[0]?.category;
-    if (!category || found.some((f) => f.category !== category)) return null;
-    const gate = (await revisionGates(p)).find((g) => g.category === category);
-    if (!gate || gate.locked) return null;
-    const subjects =
-      category === "story"
-        ? []
-        : category === "style"
-          ? p.subjects
-              .filter((s) => s.kind === "style-sample")
-              .map((s) => ({ id: s.id, label: s.label }))
-          : found.map((f) => ({ id: f.id, label: f.label }));
-    if (category !== "story" && !subjects.length) return null;
-    return { category, subjects };
+    const proposal = last?.status === "open" ? turnChange(last.turn) : null;
+    if (!proposal || p.lifecycleState !== "in-progress") return null;
+    const scope = await proposalScope(db, actor.uid, p, proposal.targets);
+    return typeof scope === "string" ? null : scope;
   }
 
   /** R06 gates for Book details: open/locked per category and what the
    * order's frozen package still includes. Display only; every quote and
    * start rechecks the same locks and allowances. */
-  async function revisionGates(
-    p: Awaited<ReturnType<typeof repo.getProduction>>,
-  ): Promise<BookletView["gates"]> {
-    const order = await db
-      .collection<{
-        _id: string;
-        value: { terms: ConsumptionTerms };
-        locks: string[];
-      }>("consumptionOrders")
-      .findOne({ _id: p.orderId, "value.ownerId": actor.uid });
-    if (!order) return [];
-    const used = await db
-      .collection<{ category: string; subjectId: string | null }>(
-        "consumptionAllocations",
-      )
-      .find(
-        {
-          orderId: order._id,
-          "funding.kind": "included",
-          revoked: false,
-        },
-        { projection: { category: 1, subjectId: 1 } },
-      )
-      .toArray();
-    const kinds: Record<string, readonly string[]> = {
-      style: ["style-sample"],
-      reference: ["character", "location"],
-      page: ["page"],
-    };
-    const closed =
-      p.lifecycleState === "closed" ||
-      (p.expiresAt !== null && p.expiresAt <= new Date());
-    const gates: BookletView["gates"] = [];
-    for (const allowance of order.value.terms.allowances) {
-      const category = allowance.category;
-      if (!["story", "style", "reference", "page"].includes(category)) continue;
-      const stage = (
-        category === "reference" ? "references" : category
-      ) as Parameters<typeof bookletStageLocked>[1];
-      // Per-subject allowances before any subject exists: one item's worth.
-      const found = p.subjects.filter((s) => kinds[category]?.includes(s.kind));
-      const subjects =
-        allowance.unit === "subject" && found.length ? found : [null];
-      const included = subjects.reduce((sum, subject) => {
-        const count = used.filter(
-          (u) =>
-            u.category === category &&
-            (subject === null || u.subjectId === subject.id),
-        ).length;
-        return sum + Math.max(0, allowance.included - count);
-      }, 0);
-      gates.push({
-        category: category as BookletView["gates"][number]["category"],
-        locked:
-          closed ||
-          order.locks.includes(category) ||
-          bookletStageLocked(p, stage),
-        included,
-        extraCredits: allowance.extraCredits,
-      });
-    }
-    return gates;
+  function revisionGates(p: Awaited<ReturnType<typeof repo.getProduction>>) {
+    return bookletRevisionGates(db, actor.uid, p);
   }
 
   /** Resumable: book → queued order → v2 production → paid start → Run.
@@ -1519,7 +1431,13 @@ export function bookletApplication(
             (await receipts().findOne({ _id: asked.receiptId }))?.reply,
           )
         : null;
-      if (!held?.success || held.data.key !== question.key)
+      // The page uses one key per question, so the reply itself must match too: a typed
+      // answer held under that key is not a confirmation of the price.
+      if (
+        !held?.success ||
+        held.data.key !== question.key ||
+        held.data.hash !== fingerprint(question.reply)
+      )
         throw bookletConflict(
           "This question has closed. Continue the booklet, then ask for the change.",
         );
@@ -1549,7 +1467,7 @@ export function bookletApplication(
       }
     }
     try {
-      await reply(productionId, { action: "reply", ...question });
+      await reply(productionId, { action: "reply", ...question }, true);
     } catch (error) {
       // The reply did not go: the Run still waits, and must not stop on its next answer.
       await clearChangeStop(productionId);
@@ -1562,6 +1480,43 @@ export function bookletApplication(
     throw pending(
       "Your change is saved. It starts when the current step ends. Try again.",
     );
+  }
+
+  /**
+   * G21: a revision starts at a question only as the creator's confirmation of the change
+   * the Manager proposed there, in the scope the app derives from its targets (a subset of
+   * the characters or places it names, when the creator picks some).
+   */
+  async function confirmedProposal(
+    productionId: string,
+    command: Extract<
+      z.infer<typeof bookletProductionCommandSchema>,
+      { action: "start-revision" }
+    >,
+  ) {
+    const question = command.question!;
+    const [asked] = await humanRequestsOf([productionId], question.requestId);
+    const turn = asked?.asked.human.turn;
+    const proposal = turn ? turnChange(turn) : null;
+    if (!proposal || !confirms(question.reply))
+      throw bookletConflict(
+        "Send your text as an answer: only a proposed change starts at a question.",
+      );
+    const scope = proposalCategory(
+      await repo.getProduction(productionId),
+      proposal.targets,
+    );
+    if (
+      scope === "change-target" ||
+      scope.category !== command.category ||
+      command.subjects.some(
+        (id) => !scope.subjects.some((subject) => subject.id === id),
+      ) ||
+      (scope.category !== "story" && !command.subjects.length)
+    )
+      throw bookletConflict(
+        "This change differs from the one proposed. Review it again.",
+      );
   }
 
   /** A late reply answers only the last question, and only once it expired. */
@@ -2216,6 +2171,7 @@ export function bookletApplication(
               // The balance beside the price, so a short wallet shows before Confirm.
               availableCredits: (await readWallet(db, actor.uid, { actor }))
                 .available,
+              effect: await changeEffect(db, actor.uid, p, command),
             };
           }
           case "start-revision": {
@@ -2250,6 +2206,8 @@ export function bookletApplication(
             let request = revisionRequest(command);
             let quoteHash = command.quoteHash;
             if (command.question && !saved) {
+              // G21: at a question only a confirmed proposal starts a revision, in its scope.
+              await confirmedProposal(productionId, command);
               // The waiting Run ends on the creator's reply; the price they accepted is
               // then quoted again on the book as that Run left it.
               await endForChange(productionId, command.question);
@@ -2898,6 +2856,7 @@ export function bookletApplication(
         }),
         pictures,
         change: await changeScope(p, turns.at(-1)),
+        locked: lockedStages(p),
         canvas: {
           width: p.creativeConfigSnapshot.canvas.width,
           height: p.creativeConfigSnapshot.canvas.height,
@@ -3064,6 +3023,8 @@ export function bookletApplication(
       z.infer<typeof bookletProductionCommandSchema>,
       { action: "reply" }
     >,
+    /** The priced start of a proposed change sends its confirmation (G21). */
+    startingChange = false,
   ): Promise<BookletReplyResult> {
     const p = await repo.getProduction(productionId);
     const [asked] = await humanRequestsOf([productionId], command.requestId);
@@ -3074,6 +3035,11 @@ export function bookletApplication(
     const checked = checkReply(human.turn!, command.reply);
     if (!checked.ok)
       throw new AppError("BOOKLET_REPLY_INVALID", checked.reason, 400);
+    // A confirmation starts a paid revision, so it comes only from the priced start.
+    if (!startingChange && turnChange(human.turn!) && confirms(checked.reply))
+      throw bookletConflict(
+        "Confirm the change from its price, or decline it.",
+      );
     const job = await aiJobs(db).findOne({ _id: human.runId, uid: actor.uid });
     const unavailable = () =>
       new AppError("DECISION_UNAVAILABLE", "This question is not open.", 409);
@@ -3147,6 +3113,11 @@ export function bookletApplication(
     }
     return { status };
   }
+}
+
+/** A reply that confirms a proposed change (G21). */
+function confirms(reply: BookletReply) {
+  return reply.kind === "answer" && reply.choices.includes("confirm");
 }
 
 // Optional Manager inputs (paragraph text) that carry a reply typed after its

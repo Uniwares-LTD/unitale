@@ -11,10 +11,13 @@ import {
 } from "../../../project/booklets/contracts-v2";
 import { assetIdentitySchema } from "../../../project/booklets/contracts";
 import {
+  turnChange,
   turnFence,
   turnReferences,
   type BookletTurn,
 } from "../../../project/booklets/turn-contract";
+import { callLimits } from "./change-allowance";
+import { changeProblemReasons, proposalScope } from "./change-scope";
 import type { CreditActor } from "../store/credit-types";
 import { fingerprint } from "../foundation/canonical";
 import { bookletRepository } from "./repository";
@@ -175,6 +178,10 @@ function turnFallbackCards(turn: BookletTurn) {
     if (part.type === "image") lines.push(part.alt);
     if (part.type === "approval")
       lines.push(`Approve ${part.subject}, or describe the changes you want.`);
+    if (part.type === "change")
+      lines.push(
+        `Proposed change: ${part.summary} Confirm it on the book page.`,
+      );
     if (part.type === "question" || part.type === "styles")
       // Questions asked together keep unique card IDs; a single question's stays "turn-question".
       cards.push({
@@ -1963,7 +1970,7 @@ export function bookletRepositoryV2(
               counted?.costs ?? (await bookletNativeCostsV2(db, p, session));
             const bounds =
               counted?.execution ?? (await bookletRunBoundsV2(db, p, session));
-            const limits = p.creativeConfigSnapshot.execution;
+            const limits = callLimits(p);
             if (
               (row.category === "paidLlm" &&
                 usage.paidLlm >= limits.maxTextCalls) ||
@@ -2644,29 +2651,52 @@ export function bookletRepositoryV2(
                 throw bookletConflict(
                   "Include every request target and its retained images in the turn parts: some are missing.",
                 );
+            // G21: a proposed change is asked only when the app can price it now. Its
+            // targets are request targets (current, saved revisions), checked above.
+            const proposal = turnChange(value.turn);
+            if (proposal) {
+              if (
+                proposal.targets.some(
+                  (artifactId) =>
+                    !value.targets.some((t) => t.artifactId === artifactId),
+                )
+              )
+                throw bookletConflict(changeProblemReasons["change-target"]);
+              const scope = await proposalScope(
+                db,
+                actor.uid,
+                p,
+                proposal.targets,
+                session,
+              );
+              if (typeof scope === "string")
+                throw bookletConflict(changeProblemReasons[scope]);
+            }
           }
           // A creator's change made before the book is assembled ends when its work is
           // shown again or accepted: the rest of the book then carries on (staging
           // 2026-12-21: the scope never ended, so the style sample, references and pages
           // were refused for good). A question that shows none of it (a clarification)
-          // keeps it open.
-          await endChangeScope(
-            p,
-            new Set(
-              value.targets.flatMap((target) => {
-                const subject = p.subjects.find((s) =>
-                  s.artifacts.some((a) => a.id === target.artifactId),
-                );
-                const artifact = subject?.artifacts.find(
-                  (a) => a.id === target.artifactId,
-                );
-                return subject && artifact
-                  ? [revisionCategoryOf(subject, artifact).category]
-                  : [];
-              }),
-            ),
-            session,
-          );
+          // keeps it open. So does a proposed change (G21): its card shows the work only to
+          // price another change, so a change still being made goes on.
+          if (!(value.turn && turnChange(value.turn)))
+            await endChangeScope(
+              p,
+              new Set(
+                value.targets.flatMap((target) => {
+                  const subject = p.subjects.find((s) =>
+                    s.artifacts.some((a) => a.id === target.artifactId),
+                  );
+                  const artifact = subject?.artifacts.find(
+                    (a) => a.id === target.artifactId,
+                  );
+                  return subject && artifact
+                    ? [revisionCategoryOf(subject, artifact).category]
+                    : [];
+                }),
+              ),
+              session,
+            );
           const requestId = randomUUID();
           const presentation = uiPayloadSchema.parse({
             version: 1,

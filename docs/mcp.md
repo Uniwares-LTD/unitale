@@ -882,6 +882,8 @@ imported.
   revision IDs the filled parts show), which the Manager's view hides. A change the creator typed at a question is recorded
   by `startRevision` as `humanInteraction.change` (`{category, subjects}`) in the production
   save it already makes; the Manager reads it as the fact that the app started that change.
+  A proposed change keeps the creator's words that led to it as `humanInteraction.asked`, since the
+  proposal replaces the question they were typed at and `answered` keeps 200 characters.
   A decision has 1 to 8 actions: `save_revision`, `index`, `request_human`,
   `record_acceptance`, `complete`, `service` (register and dispatch together, with
   `final`), `reconcile_work`, `wait` and `pause` (since K11 the app retains every
