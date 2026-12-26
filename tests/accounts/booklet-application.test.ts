@@ -2434,7 +2434,7 @@ test("booklet application facade", async (t) => {
                   version: 1,
                   kind: "answer",
                   choices: ["two"],
-                  text: "Mira and Tom.",
+                  text: "Mira, a bearer of gifts, and Tom. Keep it basic.\nBasic black-and-white words only. Bearer abcdefghijklmnopqrst\nBasic dXNlcjpwYXNz",
                 },
                 authTime: 1,
                 at: at(2),
@@ -2460,7 +2460,7 @@ test("booklet application facade", async (t) => {
         await refusal(
           id,
           runId,
-          "Refused begin_work: cast-1 already ran. Bearer abc.def https://x.test/a?token=hidden",
+          "Refused begin_work: cast-1 already ran. Bearer abc.def Basic lowercase https://x.test/a?token=hidden",
         );
         await refusal(
           other.productionId,
@@ -2485,6 +2485,16 @@ test("booklet application facade", async (t) => {
           outcome: "timeout",
           requestId: "request-1",
           timestamp: at(5),
+        });
+        // The same call, recorded again when its work ended after the timeout.
+        await db.collection("runtimeLogs").insertOne({
+          _id: "history-log-late" as never,
+          event: "mcp-tool",
+          productionId: id,
+          toolName: "booklet_exchange_v2",
+          outcome: "late",
+          requestId: "request-1",
+          timestamp: at(5.5),
         });
         await settle(db, runId, "failed");
         await db.collection("aiJobs").updateOne(
@@ -2546,7 +2556,11 @@ test("booklet application facade", async (t) => {
           of("Question").detail,
           "The package allows two characters.\nWhat should I prioritize?\n• Keep two friends\n• Keep all seven",
         );
-        assert.equal(of("Answer").detail, "Keep two friends\nMira and Tom.");
+        // The owner's ordinary words stay; a credential typed by mistake does not.
+        assert.equal(
+          of("Answer").detail,
+          "Keep two friends\nMira, a bearer of gifts, and Tom. Keep it basic.\nBasic black-and-white words only. [REDACTED]\n[REDACTED]",
+        );
         assert.match(of("App refused: service").detail!, /cast-1 already ran/);
         assert.match(
           of("Work ended: failed").detail!,
@@ -2560,7 +2574,7 @@ test("booklet application facade", async (t) => {
         // No credential, no decision token and no other book reaches the page.
         assert.doesNotMatch(
           JSON.stringify(history),
-          /abc\.def|hidden|decision-token|Another book/,
+          /abc\.def|lowercase|hidden|decision-token|Another book/,
         );
 
         // Only a real pause is called one, and only what the owner saw is quoted.
@@ -2625,6 +2639,25 @@ test("booklet application facade", async (t) => {
           await endOf(
             {
               execution: budget,
+              autoContinue: { state: "declined", at: at(6) },
+            },
+            "general",
+          ),
+          ["Book paused", "general", true],
+        );
+        // A crashed Run the server carried on was no pause either (review of #311).
+        const crashed = { status: "failed", outputs: null };
+        assert.deepEqual(
+          await endOf({
+            execution: crashed,
+            autoContinue: { state: "started", at: at(6) },
+          }),
+          ["The workflow crashed and work continues by itself", null, false],
+        );
+        assert.deepEqual(
+          await endOf(
+            {
+              execution: crashed,
               autoContinue: { state: "declined", at: at(6) },
             },
             "general",

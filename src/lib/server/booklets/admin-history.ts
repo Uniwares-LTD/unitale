@@ -18,8 +18,10 @@ import { humanRequestV2Schema } from "./documents-v2";
 import { chargeFailures } from "./conversation-state";
 import {
   autoContinueShowMs,
+  endedEarly,
   outcomeOf,
   usageReasonFromOutcome,
+  workflowCrashed,
 } from "./page-state";
 
 // The administrator's debug history of one booklet (#228): what the owner typed and
@@ -56,11 +58,30 @@ const endedExecutions = ["succeeded", "failed", "stopped", "partial-succeeded"];
 // of a Run that is still working.
 const stuck = ["needs-review", "settlement-blocked"];
 
-const text = (value: unknown) => {
-  if (typeof value !== "string" || !value.trim()) return null;
-  const safe = String(redactEvidence(value.trim()));
-  return safe.length > detailMax ? `${safe.slice(0, detailMax)}…` : safe;
-};
+const bounded = (safe: string) =>
+  safe.length > detailMax ? `${safe.slice(0, detailMax)}…` : safe;
+const text = (value: unknown) =>
+  typeof value === "string" && value.trim()
+    ? bounded(String(redactEvidence(value.trim())))
+    : null;
+// What the owner typed or read may say "basic" or "bearer" before an ordinary word ("a
+// bearer of gifts"): only what follows such a pair is checked for a credential. An
+// ordinary word is lower case after its first letter and not long, so a mixed-case, long
+// or numbered token stays hidden. App and provider text never gets this exception.
+const plainWord = "[A-Z]?[a-z]{1,15}";
+const plainWords = new RegExp(
+  `(\\b(?:[Bb]asic|[Bb]earer)\\s+(?=${plainWord}(?:-${plainWord})*[.,;:!?]*(?:[\\s)"'’”]|$)))`,
+);
+const ownerText = (value: unknown) =>
+  typeof value === "string" && value.trim()
+    ? bounded(
+        value
+          .trim()
+          .split(plainWords)
+          .map((part, n) => (n % 2 ? part : String(redactEvidence(part))))
+          .join(""),
+      )
+    : null;
 const lines = (...values: (string | null | undefined | false)[]) =>
   text(values.filter(Boolean).join("\n"));
 const ids = (values: Record<string, string | null | undefined>) =>
@@ -285,7 +306,8 @@ export async function adminBookletHistory(
         {
           productionId,
           event: "mcp-tool",
-          outcome: { $type: "string", $ne: "succeeded" },
+          // A `late` record repeats a call its timeout already recorded.
+          outcome: { $type: "string", $nin: ["succeeded", "late"] },
         },
         { sort: { timestamp: -1 }, limit: sourceLimit + 1 },
       )
@@ -415,7 +437,7 @@ export async function adminBookletHistory(
   const refs = (jobId: string) => runRefs.get(jobId) ?? ids({ Attempt: jobId });
 
   add("idea", production.createdAt, "owner", "Story idea", {
-    detail: text(production.brief?.idea),
+    detail: ownerText(production.brief?.idea),
     ids: ids({ Book: productionId, Owner: ownerId }),
   });
 
@@ -431,7 +453,7 @@ export async function adminBookletHistory(
     const { turn, requestId, runId, formContent } = human.data;
     const question = ids({ Question: requestId });
     add(`question:${row._id}`, row.createdAt, "shown", "Question", {
-      detail: text(turnText(turn)),
+      detail: ownerText(turnText(turn)),
       ids: [...question, ...refs(runId)],
     });
     // The held reply has its own time. An answer without one (made before replies
@@ -447,8 +469,8 @@ export async function adminBookletHistory(
     );
     // An answer kept only as the form's raw text is shown as that text.
     const answered = reply.success
-      ? text(replyText(turn, reply.data))
-      : text(native?.intent?.inputs?.response);
+      ? ownerText(replyText(turn, reply.data))
+      : ownerText(native?.intent?.inputs?.response);
     if (answered)
       add(
         `reply:${row._id}`,
@@ -486,7 +508,7 @@ export async function adminBookletHistory(
 
   let previousStop: string | null = null;
   for (const [index, job] of runs.entries()) {
-    const late = text(job.inputs?.late_reply);
+    const late = ownerText(job.inputs?.late_reply);
     if (late)
       add(
         `late:${job._id}`,
@@ -517,9 +539,10 @@ export async function adminBookletHistory(
       settling && !chargeFailures.includes(job.failure ?? "")
         ? null
         : job.failure;
-    // The server carries on a Run that only ran out of steps: the owner saw work, no pause.
+    // The server carries on a Run that ran out of steps or crashed: the owner saw work,
+    // no pause.
     const carriedOn =
-      code === "step_budget" &&
+      endedEarly(job) &&
       (job.autoContinue?.state === "started" ||
         (job.autoContinue?.state === "due" &&
           Date.now() - job.autoContinue.at.getTime() < autoContinueShowMs));
@@ -574,7 +597,9 @@ export async function adminBookletHistory(
           ? "The charge did not go through"
           : "Book paused"
         : carriedOn
-          ? "Work reached its step limit and continues by itself"
+          ? workflowCrashed(job)
+            ? "The workflow crashed and work continues by itself"
+            : "Work reached its step limit and continues by itself"
           : unconfirmed
             ? "Work has no confirmed result"
             : `Work ended: ${settling ? job.execution!.status : job.status}`,
