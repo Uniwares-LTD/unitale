@@ -8,6 +8,10 @@ import {
 } from "../../src/lib/server/booklets/documents-v2";
 import { fingerprint } from "../../src/lib/server/foundation/canonical";
 import { recordAnswers } from "../../src/lib/server/booklets/exchange-v2";
+import {
+  madeFromOlder,
+  reviseAll,
+} from "../../src/lib/server/booklets/staleness-v2";
 import { unmadeItems } from "../../src/lib/server/booklets/mcp-tools-v2";
 import {
   FillRefusal,
@@ -730,6 +734,133 @@ test("a cast revised after a story change leaves out a manuscript still to be re
   } finally {
     for (const row of added) rows.splice(rows.indexOf(row), 1);
   }
+});
+
+test("after a changed concept, each step reviseNext names reads nothing still to be revised (#251)", async () => {
+  // Staging 2026-12-26 (run 8cf8575b): the roster was named first, the cast cited the old
+  // outline, and the dispatch asked for the outline instead: the book paused. This walks
+  // the whole chain with the sources the app fills in, as the dispatch then checks them.
+  const steps = {
+    outline: ["story-planner", "outline", "book"],
+    roster: ["story-planner", "cast", "book"],
+    description: ["story-planner", "cast", "nour"],
+    manuscript: ["manuscript", "write", "book"],
+    style: ["art-director", "style", "book"],
+  } as const;
+  const kinds = new Map([
+    ["book-concept", "concept"],
+    ["book-roster", "roster"],
+    ["book-manuscript", "manuscript"],
+    ["book-style", "style"],
+    ["book-outline", "outline"],
+    ["char-nour-description", "description"],
+  ]);
+  const contents: Record<string, any> = { style, description };
+  const made = (id: string, version: string, sources: any[]) => ({
+    ...revision(
+      `${id}-${version}`,
+      id,
+      id === "char-nour-description" ? "nour" : "book",
+      contents[kinds.get(id)!] ?? { kind: kinds.get(id) },
+    ),
+    sources,
+  });
+  const at = (id: string, version: string) => ({
+    artifactId: id,
+    revisionId: `${id}-${version}`,
+  });
+  // The first version of everything, then a new concept.
+  const added: any[] = [...kinds.keys()].map((id) =>
+    made(
+      id,
+      "old",
+      id === "book-concept"
+        ? []
+        : [
+            at("book-concept", "old"),
+            ...(id === "book-outline" ? [] : [at("book-outline", "old")]),
+          ],
+    ),
+  );
+  added.push(made("book-concept", "new", []));
+  rows.push(...added);
+  const current = new Map(
+    [...kinds.keys()].map((id) => [
+      id,
+      `${id}-${id === "book-concept" ? "new" : "old"}`,
+    ]),
+  );
+  const sent: string[] = [];
+  try {
+    for (;;) {
+      const entry = (id: string) => ({
+        ...artifact(id, kinds.get(id)!, current.get(id)!),
+        acceptedRevisionId: current.get(id)!,
+      });
+      const book = [...kinds.keys()].filter((id) => id.startsWith("book-"));
+      const now = {
+        ...production,
+        subjects: [
+          { id: "book", kind: "book", artifacts: book.map(entry) },
+          {
+            id: "nour",
+            kind: "character",
+            label: "Nour",
+            artifacts: [entry("char-nour-description")],
+          },
+        ],
+      };
+      const older = new Map<string, string[]>();
+      for (const [id, revisionId] of current) {
+        const from = madeFromOlder(
+          now as never,
+          rows.find((row) => row._id === revisionId) as never,
+        );
+        if (from.length) older.set(id, from);
+      }
+      if (!older.size) break;
+      const next = /^Revise (\S+) first/.exec(reviseAll(older, kinds))![1];
+      assert.ok(!sent.includes(next), `${next} is asked for once`);
+      sent.push(next);
+      const [service, operation, targetId] =
+        steps[kinds.get(next) as keyof typeof steps];
+      const filled = await fillAction(
+        "service",
+        {
+          service,
+          callId: "c",
+          operation,
+          intent: "revise",
+          items: [{ targetId }],
+        },
+        Object.assign(store(), { production: now }),
+      );
+      const targets: string[] = filled.registration.targets;
+      const cited = filled.sources.filter(
+        (source: any) => !targets.includes(source.artifactId),
+      );
+      for (const source of cited)
+        assert.ok(
+          !older.has(source.artifactId),
+          `${next} reads ${source.artifactId}, which is still to be revised`,
+        );
+      for (const id of targets) {
+        const row = made(id, "new", cited);
+        added.push(row);
+        rows.push(row);
+        current.set(id, row._id);
+      }
+    }
+  } finally {
+    for (const row of added) rows.splice(rows.indexOf(row), 1);
+  }
+  // The cast remakes the roster together with the descriptions.
+  assert.deepEqual(sent, [
+    "book-outline",
+    "book-roster",
+    "book-manuscript",
+    "book-style",
+  ]);
 });
 
 test("a cast or locations revised through the book targets its existing subjects (#251)", async () => {
