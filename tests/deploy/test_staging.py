@@ -95,6 +95,17 @@ class StagingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'ASSET_STORE=s3'):
                 prepare.materialize(config,{**base,'assetStorage':{'accessKeyId':'a','secretAccessKey':'b'}},root/'candidate','r'*43)
 
+    def test_initial_preparation_needs_no_bucket_without_the_modules_that_use_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); config=environment_fixture(root)
+            (root/'project.config.json').write_text(json.dumps({**json.loads((root/'project.config.json').read_text()),'modules':['mcp']}))
+            config['runtime']['ASSET_STORE']='mongo'
+            base={'firebase':{},'firebaseApiKey':'public','firebaseAppId':'public','mongodbUri':'synthetic'}
+            (root/'candidate').mkdir()
+            with patch.object(prepare,'ROOT',root), patch.object(prepare,'validate'):
+                prepare.materialize(config,dict(base),root/'candidate','r'*43)
+            self.assertNotIn('ASSET_S3_ACCESS_KEY_ID',(root/'candidate/staging/runtime.env').read_text())
+
     def test_initial_ai_requires_allowlisted_secrets_and_retained_encryption_key(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary); config=environment_fixture(root)

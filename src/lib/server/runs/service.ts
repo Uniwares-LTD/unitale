@@ -32,12 +32,14 @@ import { accountAccess } from "../store/access";
 async function requireAdmin() {
   return (await import("../admin")).requireAdmin();
 }
+import { resolveNotifications } from "../notifications";
 import { readSettings } from "../settings";
 import { readWallet } from "../store/credits";
 import {
   aiJobs,
   createAiJob,
   canStartNewAttempt,
+  decisionNotificationEvents,
   fingerprint,
   type AiJob,
 } from "../ai/jobs";
@@ -1214,9 +1216,22 @@ async function submitOnce(
     await (
       await providerForRun(job, db)
     ).submit!(decision.token, providerUser(actor.uid), parsed.action, inputs);
-    await collection.updateOne(
-      { _id: id, "intent.hash": hash, status: "submitting" },
-      { $set: { status: "submitted" } },
+    // One transaction: if clearing fails the answer becomes "unknown", and the
+    // provider's confirmation then settles both.
+    await db.client.withSession((session) =>
+      session.withTransaction(async () => {
+        await collection.updateOne(
+          { _id: id, "intent.hash": hash, status: "submitting" },
+          { $set: { status: "submitted" } },
+          { session },
+        );
+        await resolveNotifications(
+          db,
+          actor.uid,
+          Object.values(decisionNotificationEvents(decision)),
+          session,
+        );
+      }),
     );
   } catch {
     await collection.updateOne(

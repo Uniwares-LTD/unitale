@@ -7,6 +7,7 @@ import json
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -164,6 +165,13 @@ class FakeHost(provisioning.Host):
     fail_indexes = False
     with_storage_credentials = True
 
+    def prepare(self):
+        super().prepare()
+        # Object-store credentials are placed on the host beforehand, never generated or committed.
+        runtime = self.directory / "runtime.env"
+        if self.with_storage_credentials and not runtime.exists():
+            provisioning.private_write(runtime, "ASSET_S3_ACCESS_KEY_ID=fixture-id\nASSET_S3_SECRET_ACCESS_KEY=fixture-secret\n")
+
     def preflight(self):
         pass
 
@@ -219,6 +227,27 @@ class ProvisionTests(unittest.TestCase):
                 environment.load("staging", self.root)
         path.write_text(json.dumps(original))
         environment.load("staging", self.root)
+
+    def test_profile_with_a_repeated_key_is_rejected_naming_the_key(self):
+        path = self.root / "deploy/environments/staging.json"
+        original = path.read_text()
+        path.write_text(original.replace('"ASSET_STORE": "s3"', '"ASSET_STORE": "s3", "ASSET_STORE": "mongo"', 1))
+        with self.assertRaisesRegex(ValueError, "Duplicate key in tracked configuration: ASSET_STORE"):
+            environment.load("staging", self.root)
+        path.write_text(original)
+        environment.load("staging", self.root)
+
+    def test_a_project_without_the_asset_modules_needs_no_bucket(self):
+        (self.root / "project.config.json").write_text(json.dumps({**json.loads((self.root / "project.config.json").read_text()), "modules": ["mcp"]}))
+        path = self.root / "deploy/environments/staging.json"
+        config = json.loads(path.read_text())
+        config["runtime"].update(ASSET_STORE="mongo", ASSET_S3_ENDPOINT=None, ASSET_S3_REGION=None, ASSET_S3_BUCKET=None)
+        path.write_text(json.dumps(config))
+        environment.load("staging", self.root)
+        self.host.with_storage_credentials = False
+        import config as deploy_config
+        with unittest.mock.patch.object(deploy_config, "MANIFEST", self.root / "project.config.json"):
+            self.run_provision()
 
     def test_tracked_live_profiles_select_separate_object_stores_without_credentials(self):
         profiles = {target: json.loads((REPO / f"deploy/environments/{target}.json").read_text())["runtime"]
