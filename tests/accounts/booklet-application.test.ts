@@ -45,6 +45,20 @@ import {
 import { bookletsServerExtension } from "../../src/project/booklets/server";
 import { requestBookletStop } from "../../src/lib/server/booklets/stop-requests";
 import { libraryStatus } from "../../src/project/booklets/application-contract";
+import {
+  eraseExpiredBooks,
+  erasureMarginMs,
+} from "../../src/lib/server/booklets/erasure";
+import { fsObjectStore } from "../../src/lib/server/runs/object-store";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  cleanupEvidence,
+  retainEvidence,
+} from "../../src/lib/server/execution/measurements";
+import { processOneAssetDeletion } from "../../src/lib/server/runs/cleanup";
+import { workEvidenceOperation } from "../../src/lib/server/booklets/observations-v2";
 import { signalBooklet } from "../../src/lib/server/booklets/signals";
 import { stopBookletSignalWatch } from "../../src/lib/server/booklets/signal-watch";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1333,6 +1347,624 @@ test("booklet application facade", async (t) => {
       return { db, catalog, app, id };
     }
 
+    const thirtyDays = 30 * 86400_000;
+    await t.test(
+      "#325: the owner deletes a finished book, and it is gone everywhere at once",
+      async () => {
+        const { db, app, id } = await finishedBook(80);
+        const kept = ["consumptionCharges", "creditLedger", "aiJobs"];
+        const counts = () =>
+          Promise.all(kept.map((name) => db.collection(name).countDocuments()));
+        const before = await counts();
+        const deleted = await app.command(id, { action: "delete" });
+        assert.ok("recoverUntil" in deleted && deleted.recoverUntil);
+        const book = await db.collection("bookletBooks").findOne({});
+        // The data model's rule: both dates together, exactly 30 days apart.
+        assert.equal(
+          book!.deletion.recoverUntil - book!.deletion.deletedAt,
+          thirtyDays,
+        );
+        assert.deepEqual((await app.picker()).rows, []);
+        assert.equal((await app.library([id])).size, 0);
+        for (const read of [
+          () => app.view(id),
+          () => app.conversation(id),
+          () => app.changes(id, ""),
+          () => app.history(id, { kind: "versions" }),
+          () => app.original(id, "any"),
+          () => app.picture(id, "any", 480),
+          () => app.command(id, { action: "continue", key: randomUUID() }),
+          () => app.versionEntry(id),
+        ])
+          await assert.rejects(read(), { status: 404 });
+        // A second press changes nothing, the deadline included.
+        assert.deepEqual(await app.command(id, { action: "delete" }), deleted);
+        // Money and Run history stay.
+        assert.deepEqual(await counts(), before);
+      },
+    );
+    await t.test(
+      "#325: only the owner can delete, see or bring back a deleted book",
+      async () => {
+        const { db, app, id } = await finishedBook(80);
+        const other = bookletApplication(db, stranger, { types });
+        await assert.rejects(other.command(id, { action: "delete" }), {
+          status: 404,
+        });
+        assert.equal((await app.picker()).rows.length, 1);
+        await app.command(id, { action: "delete" });
+        await assert.rejects(other.command(id, { action: "restore" }), {
+          status: 404,
+        });
+        assert.deepEqual(await other.deletedBooks(), []);
+        const [row] = await app.deletedBooks();
+        assert.equal(row.id, id);
+        assert.equal(row.title, "The lantern");
+        assert.deepEqual(await app.command(id, { action: "restore" }), {
+          recoverUntil: null,
+        });
+        // Bringing it back twice is harmless.
+        await app.command(id, { action: "restore" });
+        assert.deepEqual(await app.deletedBooks(), []);
+        assert.equal((await app.picker()).rows.length, 1);
+        assert.equal((await app.conversation(id)).title, "The lantern");
+      },
+    );
+    await t.test(
+      "#325: after 30 days a deleted book cannot be brought back",
+      async () => {
+        const { db, app, id } = await finishedBook(80);
+        await app.command(id, { action: "delete" });
+        const past = new Date(Date.now() - 1000);
+        await db.collection("bookletBooks").updateOne(
+          {},
+          {
+            $set: {
+              "deletion.deletedAt": new Date(past.getTime() - thirtyDays),
+              "deletion.recoverUntil": past,
+            },
+          },
+        );
+        assert.deepEqual(await app.deletedBooks(), []);
+        for (const action of ["restore", "delete"])
+          await assert.rejects(app.command(id, { action }), { status: 404 });
+      },
+    );
+    await t.test(
+      "#325: a deleted book's text and pictures are erased after 30 days, its accounting is kept",
+      async () => {
+        const root = await mkdtemp(join(tmpdir(), "erase-objects-"));
+        const store = fsObjectStore({ mode: "fs", root });
+        const { db, catalog, app, id } = await finishedBook(160);
+        const other = await app.start(start(catalog));
+        await settle(db, other.runId, "succeeded");
+        const put = async (text: string) => {
+          const bytes = Buffer.from(`${text}-${randomUUID()}`);
+          return store.put(
+            store.key(randomUUID()),
+            bytes,
+            "image/png",
+            createHash("sha256").update(bytes).digest("hex"),
+          );
+        };
+        const production = (key: string) =>
+          db.collection("bookletProductions").findOne({ _id: key as never });
+        // Words and pictures of one book, in every place a book keeps them.
+        const fill = async (key: string, word: string) => {
+          const { ownerId } = (await production(key))!;
+          const job = (await db
+            .collection("aiJobs")
+            .findOne({ "run.target.id": key }))!;
+          const files = {
+            original: await put(word),
+            small: await put(word),
+            run: await put(word),
+            upload: await put(word),
+            copy: await put(word),
+          };
+          // A Run's file rows record what the file holds; its deletion checks that.
+          const facts = async (file: typeof files.run) => {
+            const { digest, bytes } = (await store.head(file))!;
+            return { digest, bytes };
+          };
+          for (const name of [
+            "bookletRevisions",
+            "bookletRepositoryWrites",
+            "bookletWork",
+            "bookletAssessments",
+            "bookletAcceptances",
+            "bookletCallOrigins",
+            "bookletGenerations",
+            "bookletServiceWrites",
+            "bookletReviewRequests",
+            "bookletQualityReviews",
+            "bookletReuseAcceptances",
+            "bookletMcpTransferBudgets",
+            "bookletMcpTransfers",
+            "responsivenessRounds",
+          ])
+            await db.collection(name).insertOne({
+              _id: `${name}-${word}` as never,
+              ownerId,
+              productionId: key,
+              text: word,
+              // Fields of the unique indexes.
+              artifactId: word,
+              ordinal: 1,
+              callId: word,
+              actionKey: word,
+              retryOrdinal: 0,
+              scope: word,
+              key: word,
+              revisionId: word,
+              value: { target: { revisionId: word } },
+            });
+          // The first repository's receipts have no `productionId`.
+          for (const scope of [
+            `production:${key}`,
+            `book:${(await production(key))!.bookletId}`,
+          ])
+            await db.collection("bookletRepositoryWrites").insertOne({
+              _id: `${scope}-${word}` as never,
+              ownerId,
+              scope,
+              key: word,
+            });
+          await db.collection("bookletMcpTransferParts").insertOne({
+            transferId: `bookletMcpTransfers-${word}`,
+            index: 0,
+            text: word,
+          });
+          await db.collection("bookletAssets").insertOne({
+            _id: `asset-${word}` as never,
+            ownerId,
+            productionId: key,
+            state: "ready",
+            storage: { kind: "object", object: files.original },
+            variants: { 480: { mime: "image/webp", object: files.small } },
+          });
+          await db
+            .collection("bookletAssetBytes")
+            .insertOne({ assetId: `asset-${word}`, index: 0, text: word });
+          await db.collection("aiJobs").updateOne(
+            { _id: job._id },
+            {
+              $set: {
+                inputs: { text: word },
+                execution: { status: "succeeded", outputs: { text: word } },
+              },
+            },
+          );
+          for (const name of ["runEvents", "runDecisions"])
+            await db.collection(name).insertOne({
+              _id: `${name}-${word}` as never,
+              uid: ownerId,
+              jobId: job._id,
+              text: word,
+              key: word,
+              sequence: 9000,
+            });
+          await db
+            .collection("runResults")
+            .updateOne(
+              { _id: job._id },
+              { $set: { uid: ownerId, result: { text: word } } },
+              { upsert: true },
+            );
+          await db.collection("runAssets").insertOne({
+            _id: `run-${word}` as never,
+            uid: ownerId,
+            jobId: job._id,
+            logicalId: word,
+            status: "ready",
+            object: files.run,
+            ...(await facts(files.run)),
+          });
+          // A second Run picture, already copied for its owner's own pages.
+          const copy = {
+            _id: `copy-${word}` as never,
+            uid: ownerId,
+            jobId: job._id,
+            logicalId: `copy-${word}`,
+            status: "ready",
+            object: files.copy,
+            ...(await facts(files.copy)),
+          };
+          await db.collection("runAssets").insertOne({ ...copy });
+          await db
+            .collection("productAssets")
+            .insertOne({ ...copy, state: "ready", references: [], fence: 0 });
+          await retainEvidence(db, ownerId, {
+            id: `evidence-${word}`,
+            runId: job.run.logicalId,
+            operationId: `operation-${word}`,
+            kind: "trace",
+            payload: { text: word },
+            secrets: [],
+          });
+          // A paid call that never reported back, although its Run is settled.
+          const lost = { _id: `lost-${word}`, callId: `lost-call-${word}` };
+          await db.collection("bookletWork").insertOne({
+            ...lost,
+            _id: lost._id as never,
+            ownerId,
+            productionId: key,
+            actionKey: lost.callId,
+            retryOrdinal: 0,
+            status: "unknown",
+          });
+          await retainEvidence(db, ownerId, {
+            id: `lost-evidence-${word}`,
+            runId: String(job._id),
+            operationId: workEvidenceOperation(lost, String(job._id)),
+            kind: "trace",
+            payload: { text: word },
+            secrets: [],
+          });
+          await db.collection("runAssetStages").insertOne({
+            _id: `upload-${word}` as never,
+            jobId: job._id,
+            state: "uploading",
+            ...files.upload,
+            ...(await facts(files.upload)),
+            createdAt: new Date(),
+          });
+          return {
+            files,
+            job: job._id,
+            lost: workEvidenceOperation(lost, String(job._id)),
+          };
+        };
+        const gone = await fill(id, "vanishing-word");
+        const stays = await fill(other.productionId, "staying-word");
+        // Every collection that still holds a text.
+        const holding = async (text: string) => {
+          const names: string[] = [];
+          for (const { name } of await db.listCollections().toArray()) {
+            const rows = await db.collection(name).find().toArray();
+            if (JSON.stringify(rows).includes(text)) names.push(name);
+          }
+          return names.sort();
+        };
+        const kept = [
+          "consumptionCharges",
+          "consumptionOrders",
+          "creditLedger",
+          "creditReservations",
+          "aiJobs",
+        ];
+        const counts = () =>
+          Promise.all(kept.map((name) => db.collection(name).countDocuments()));
+        const before = await counts();
+        const untouched = await holding("staying-word");
+        try {
+          await app.command(id, { action: "delete" });
+          const { bookletId } = (await production(id))!;
+          const { deletion } = (await db
+            .collection("bookletBooks")
+            .findOne({ _id: bookletId }))!;
+          const deadline = deletion.recoverUntil.getTime();
+          const erase = (at: number, use: typeof store = store) =>
+            eraseExpiredBooks(db, new Date(at), { store: use });
+          // Not while it can come back, nor in the hour after.
+          assert.equal(await erase(deadline - 1), 0);
+          assert.equal(await erase(deadline + erasureMarginMs - 1), 0);
+          assert.ok(await production(id));
+          const due = deadline + erasureMarginMs;
+          // Work with an unknown outcome keeps its evidence.
+          const status = (value: string) =>
+            db
+              .collection("aiJobs")
+              .updateOne({ _id: gone.job }, { $set: { status: value } });
+          await status("unknown");
+          assert.equal(await erase(due), 0);
+          assert.ok((await holding("vanishing-word")).includes("runEvents"));
+          await status("succeeded");
+          // A storage failure loses no record of what is left; the next sweep finishes.
+          const down = async () => {
+            throw new Error("storage down");
+          };
+          assert.equal(await erase(due, { ...store, remove: down }), 0);
+          assert.ok(
+            await db.collection("bookletAssets").findOne({ productionId: id }),
+          );
+          // A result that is still being saved keeps the Run's stored result.
+          const saving = db.collection("resultApplications");
+          await saving.insertOne({ jobId: gone.job, status: "pending" });
+          assert.equal(await erase(due), 0);
+          assert.ok(await production(id));
+          await saving.updateOne(
+            { jobId: gone.job },
+            { $set: { status: "applied" } },
+          );
+          // Interrupted after the work rows went: the lost call's evidence stays held.
+          const cut = new Proxy(db, {
+            get(target, name) {
+              if (name !== "collection") {
+                const value = Reflect.get(target, name, target);
+                return typeof value === "function" ? value.bind(target) : value;
+              }
+              return (of: string) => {
+                const rows = target.collection(of);
+                if (of !== "bookletProductions") return rows;
+                return new Proxy(rows, {
+                  get(inner, method) {
+                    if (method === "deleteMany") return down;
+                    const value = Reflect.get(inner, method, inner);
+                    return typeof value === "function"
+                      ? value.bind(inner)
+                      : value;
+                  },
+                });
+              };
+            },
+          }) as Db;
+          assert.equal(
+            await eraseExpiredBooks(cut, new Date(due), { store }),
+            0,
+          );
+          assert.equal(
+            await db
+              .collection("bookletWork")
+              .countDocuments({ productionId: id }),
+            0,
+          );
+          assert.equal(await erase(due), 1);
+          assert.equal(await erase(due), 0);
+
+          assert.equal(await production(id), null);
+          assert.equal(
+            await db.collection("bookletBooks").findOne({ _id: bookletId }),
+            null,
+          );
+          // Only the Run's file rows are left, for the worker's file deletion.
+          // The evidence rows name the word in their IDs; their text is encoded.
+          assert.deepEqual(await holding("vanishing-word"), [
+            "auditEvents",
+            "executionEvidence",
+            "executionOperations",
+            "productAssets",
+            "runAssetStages",
+          ]);
+          assert.equal(await store.head(gone.files.original), null);
+          assert.equal(await store.head(gone.files.small), null);
+          const queued = await db
+            .collection("runAssetStages")
+            .find({ state: "deleting" })
+            .toArray();
+          assert.deepEqual(
+            queued.map((row) => row.key).sort(),
+            [gone.files.run, gone.files.upload, gone.files.copy]
+              .map((file) => file.key)
+              .sort(),
+          );
+          // The worker's file deletion accepts every one of them.
+          const { ASSET_STORE, ASSET_FS_ROOT, APP_ENV } = process.env;
+          Object.assign(process.env, {
+            ASSET_STORE: "fs",
+            ASSET_FS_ROOT: root,
+            APP_ENV: "local",
+          });
+          try {
+            // Queued for the sweep's own time, which this test set in the future.
+            await db
+              .collection("runAssetStages")
+              .updateMany(
+                { state: "deleting" },
+                { $set: { nextDeleteAt: new Date(0) } },
+              );
+            while (await processOneAssetDeletion(db));
+          } finally {
+            for (const [name, value] of Object.entries({
+              ASSET_STORE,
+              ASSET_FS_ROOT,
+              APP_ENV,
+            }))
+              if (value === undefined) delete process.env[name];
+              else process.env[name] = value;
+          }
+          for (const file of Object.values(gone.files))
+            assert.equal(await store.head(file), null);
+          // The raw evidence goes on its own date; the other book's is still held.
+          assert.equal(await cleanupEvidence(db, new Date(Date.now())), 0);
+          await cleanupEvidence(db, new Date(Date.now() + 91 * 86400_000));
+          assert.deepEqual(
+            (await db.collection("executionEvidence").find().toArray())
+              .map((row) => row.operationId)
+              .sort(),
+            [gone.lost, stays.lost, "operation-staying-word"].sort(),
+          );
+          // Money, the order and the emptied Run stay.
+          assert.deepEqual(await counts(), before);
+          const run = (await db
+            .collection("aiJobs")
+            .findOne({ _id: gone.job }))!;
+          assert.deepEqual(run.inputs, {});
+          assert.ok(run.cleanedAt);
+          // The other book kept everything.
+          assert.deepEqual(await holding("staying-word"), untouched);
+          for (const file of Object.values(stays.files))
+            assert.ok(await store.head(file));
+          assert.ok(await production(other.productionId));
+        } finally {
+          await rm(root, { recursive: true, force: true });
+        }
+      },
+    );
+    await t.test(
+      "#325: a book with work running, unconfirmed or paid but not started is not deleted",
+      async () => {
+        const { db, app, id } = await finishedBook(80);
+        const job = (await db.collection("aiJobs").findOne({}))!;
+        const refused = async (why: string) => {
+          await assert.rejects(
+            app.command(id, { action: "delete" }),
+            { code: "BOOKLET_CONFLICT" },
+            why,
+          );
+          assert.equal((await app.picker()).rows.length, 1, why);
+        };
+        const set = (fields: object) =>
+          db.collection("aiJobs").updateOne({ _id: job._id }, { $set: fields });
+        for (const status of [
+          "queued",
+          "dispatching",
+          "running",
+          "paused",
+          "unknown",
+          "needs-review",
+          "settlement-blocked",
+        ]) {
+          await set({ status });
+          await refused(status);
+        }
+        await set({ status: "failed", terminationEvidence: "unverified" });
+        await refused("failed with an unknown outcome");
+        await set({ status: "failed", terminationEvidence: "provider-failed" });
+        // A helper Run of a finished Run still works for this book.
+        await db.collection("aiJobs").insertOne({
+          _id: "helper" as never,
+          uid: owner.uid,
+          status: "running",
+          responder: { parentId: job._id },
+        });
+        await refused("helper");
+        await db.collection("aiJobs").deleteOne({ _id: "helper" as never });
+        // The paid step was saved, but its Run never started.
+        const flow = { _id: job.consumption.workflowId };
+        await db
+          .collection("consumptionOrders")
+          .updateOne({}, { $set: { activeWorkflow: flow._id } });
+        await db
+          .collection("consumptionWorkflows")
+          .updateOne(flow, { $set: { jobId: null } });
+        await set({ "consumption.workflowId": "another" });
+        await refused("paid, not started");
+        // Once its order has expired that step can never start, so it no longer counts.
+        await db
+          .collection("consumptionOrders")
+          .updateOne(
+            {},
+            { $set: { "value.expiresAt": new Date(0).toISOString() } },
+          );
+        await app.command(id, { action: "delete" });
+        assert.deepEqual((await app.picker()).rows, []);
+      },
+    );
+    await t.test(
+      "#325: a deleted book with an unpaid new version keeps its story's title",
+      async () => {
+        const { db, catalog, app, id } = await finishedBook(80);
+        const productions = db.collection("bookletProductions");
+        const next = (await app.command(id, {
+          action: "start-version",
+          key: randomUUID(),
+          catalogId: catalog.id,
+          revision: catalog.revision,
+          quoteHash: catalog.hash,
+          acceptedCredits: 20,
+          change: "Make it rain.",
+        })) as { productionId: string; runId: string };
+        // The finished version has an approved story title.
+        const concept = {
+          id: "concept",
+          kind: "concept",
+          currentRevisionId: "rev-concept",
+          acceptedRevisionId: "rev-concept",
+        };
+        await productions.updateOne(
+          { _id: id as never },
+          {
+            $push: {
+              subjects: {
+                id: "book",
+                kind: "book",
+                label: "Book",
+                pageRole: null,
+                artifacts: [concept],
+              },
+            } as never,
+          },
+        );
+        await db.collection("bookletRevisions").insertOne({
+          _id: "rev-concept" as never,
+          ownerId: owner.uid,
+          content: { kind: "concept", title: "The Glowing Harbour" },
+        });
+        // The new version as it is before its paid start.
+        await settle(db, next.runId, "succeeded");
+        await productions.updateOne(
+          { _id: next.productionId as never },
+          { $set: { lifecycleState: "draft" } },
+        );
+        const [shown] = (await app.picker()).rows;
+        assert.equal(shown.id, id);
+        const { title } = (await app.library([id])).get(id)!;
+        assert.equal(title, "The Glowing Harbour");
+        await app.command(id, { action: "delete" });
+        assert.deepEqual(
+          (await app.deletedBooks()).map((row) => [row.id, row.title]),
+          [[id, title]],
+        );
+      },
+    );
+    await t.test(
+      "#325: two deletes at the same moment delete once, with one deadline",
+      async () => {
+        const { db, app, id } = await finishedBook(80);
+        const books = db.collection("bookletBooks");
+        const before = (await books.findOne({}))!.version;
+        const [first, second] = await Promise.all([
+          app.command(id, { action: "delete" }),
+          app.command(id, { action: "delete" }),
+        ]);
+        assert.ok("recoverUntil" in first && first.recoverUntil);
+        assert.deepEqual(second, first);
+        const book = (await books.findOne({}))!;
+        assert.equal(book.version, before + 1);
+        assert.equal(
+          book.deletion.recoverUntil.toISOString(),
+          first.recoverUntil,
+        );
+      },
+    );
+    await t.test(
+      "#325: a delete and a new start at the same moment never both win",
+      async () => {
+        // Later each time, so the delete meets a different step of the start.
+        for (const wait of [0, 10, 25, 50, 100]) {
+          const { db, catalog, app, id } = await finishedBook(80);
+          const [removed, started] = await Promise.allSettled([
+            delay(wait).then(() => app.command(id, { action: "delete" })),
+            app.command(id, {
+              action: "start-version",
+              key: randomUUID(),
+              catalogId: catalog.id,
+              revision: catalog.revision,
+              quoteHash: catalog.hash,
+              acceptedCredits: 20,
+              change: "Make it rain.",
+            }),
+          ]);
+          const book = await db.collection("bookletBooks").findOne({});
+          const running = await db
+            .collection("aiJobs")
+            .countDocuments({ status: "queued" });
+          assert.equal(
+            !!book!.deletion.deletedAt,
+            removed.status === "fulfilled",
+          );
+          assert.ok(
+            !(book!.deletion.deletedAt && running),
+            "a deleted book has no Run",
+          );
+          assert.ok(
+            removed.status === "fulfilled" || started.status === "fulfilled",
+          );
+        }
+      },
+    );
+
     await t.test(
       "#64: a finished Run shows before settlement, then each charge failure",
       async () => {
@@ -1708,6 +2340,26 @@ test("booklet application facade", async (t) => {
       text,
     });
 
+    await t.test(
+      "#325: a book waiting for an answer is not deleted until its Run has ended",
+      async () => {
+        const { db, catalog, app } = await fixture(100);
+        const { productionId: id, runId } = await app.start(start(catalog));
+        await showBook(db, id);
+        await ask(db, id, textTurn);
+        await db
+          .collection("aiJobs")
+          .updateOne({ "run.target.id": id }, { $set: { status: "paused" } });
+        assert.equal((await app.library([id])).get(id)?.status, "needs-answer");
+        await assert.rejects(app.command(id, { action: "delete" }), {
+          code: "BOOKLET_CONFLICT",
+        });
+        assert.equal((await app.picker()).rows.length, 1);
+        await settle(db, runId, "succeeded");
+        await app.command(id, { action: "delete" });
+        assert.deepEqual((await app.picker()).rows, []);
+      },
+    );
     await t.test(
       "R06 at a question: the conversation names what a typed change would revise",
       async () => {
