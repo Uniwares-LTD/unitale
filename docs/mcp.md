@@ -317,6 +317,26 @@ request (#64). Other failures and timeouts carry no reason. The handler logs the
 ID and outcome but not the cause; for those, reproduce the call in a test or read the
 owning Run's record.
 
+### Workflow prompts and tool contracts
+
+This section is guidance for derived projects that author LLM workflows; the template ships
+no prompt-size test or decision replay corpus. Principles are in the Handbook's
+[workflow prompts and tool contracts](https://github.com/Uniwares-LTD/handbook/blob/main/docs/guidance/engineering.md#workflow-prompts-and-tool-contracts).
+For Dify and these tools:
+
+- State every argument shape, allowed value and identifier rule a tool validates in the
+  prompt of the node that calls it, and change the prompt in the same change as the tool
+  schema. Test that the prompt states it, and that its action list equals the registry's.
+- Dify reports an MCP tool error as a successful node with an empty `data` array, so the
+  workflow must detect a refusal. Refusal messages start with what to do, carry no request
+  values, and a reply without the result wrapper is never success.
+- Keep the application the source of identifiers, hashes and derived fields; do not make
+  the model send a value the server can compute or look up from IDs it already holds.
+- Pin the prompt's size cap and required phrases in tests, and replay a recorded decision
+  corpus before publishing a changed prompt. A replay calls the provider: it needs the
+  owner's approval and stays outside the application's Run accounting.
+- Never repeat paid provider work: a retry or recovery reuses the stored result.
+
 ## Operations, verification and troubleshooting
 
 `npm run test:mcp` uses the official client over a local HTTP fixture, synthetic

@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 from ipaddress import ip_network
-from environment import ROOT, load
+from environment import ROOT, load, assets_required
 from provision import Host, host_config, private_write
 from config import validate
 
@@ -28,11 +28,14 @@ def trusted_existing(path):
 
 
 def materialize(config, credentials, destination, redis_password):
-    if set(credentials) - {'redisPassword', 'ai'} != {'firebase', 'mongodbUri', 'firebaseApiKey', 'firebaseAppId', 'assetStorage'}:
-        raise ValueError('Expected firebase, mongodbUri, firebaseApiKey, firebaseAppId and assetStorage')
-    storage = credentials['assetStorage']
-    if not isinstance(storage, dict) or set(storage) != {'accessKeyId', 'secretAccessKey'} or any(not isinstance(v, str) or not v.strip() for v in storage.values()):
-        raise ValueError('assetStorage must hold accessKeyId and secretAccessKey')
+    assets = assets_required(json.loads((ROOT / 'project.config.json').read_text()))
+    expected = {'firebase', 'mongodbUri', 'firebaseApiKey', 'firebaseAppId'} | ({'assetStorage'} if assets else set())
+    if set(credentials) - {'redisPassword', 'ai', 'assetStorage'} != expected - {'assetStorage'} or (assets and 'assetStorage' not in credentials):
+        raise ValueError('Expected firebase, mongodbUri, firebaseApiKey, firebaseAppId' + (' and assetStorage' if assets else ''))
+    storage = credentials.get('assetStorage')
+    if assets or storage is not None:
+        if not isinstance(storage, dict) or set(storage) != {'accessKeyId', 'secretAccessKey'} or any(not isinstance(v, str) or not v.strip() for v in storage.values()):
+            raise ValueError('assetStorage must hold accessKeyId and secretAccessKey')
     if 'redisPassword' in credentials and (not isinstance(credentials['redisPassword'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{43,256}', credentials['redisPassword']) or credentials['redisPassword'] != redis_password):
         raise ValueError('Prepared Redis credential differs or has invalid format')
     runtime = {k: v for k, v in config['runtime'].items() if v is not None}
@@ -47,15 +50,15 @@ def materialize(config, credentials, destination, redis_password):
         if not isinstance(value, str) or not value:
             raise ValueError('Missing AI credential')
     runtime.update(ai)
-    runtime.update(ASSET_S3_ACCESS_KEY_ID=credentials['assetStorage']['accessKeyId'],
-                   ASSET_S3_SECRET_ACCESS_KEY=credentials['assetStorage']['secretAccessKey'])
+    if storage is not None:
+        runtime.update(ASSET_S3_ACCESS_KEY_ID=storage['accessKeyId'], ASSET_S3_SECRET_ACCESS_KEY=storage['secretAccessKey'])
     for value in runtime.values():
         if not isinstance(value, str) or any(c in value for c in '\r\n\0'):
             raise ValueError('Invalid runtime value')
     if runtime.get('PAYMENTS_MODE', 'disabled') != 'disabled':
         raise ValueError('Initial staging requires payments disabled')
-    if runtime.get('ASSET_STORE') != 's3':
-        raise ValueError('Initial staging requires ASSET_STORE=s3 (object storage; the Mongo byte store is for local work only)')
+    if assets and runtime.get('ASSET_STORE') != 's3':
+        raise ValueError('Initial staging requires ASSET_STORE=s3 (object storage; the MongoDB byte store is for local work only)')
     if runtime.get('DIFY_MODE', 'disabled') == 'live' or runtime.get('MCP_ENABLED', 'false') == 'true':
         if not re.fullmatch(r'[a-fA-F0-9]{64}', ai.get('DIFY_CREDENTIAL_ENCRYPTION_KEY', '')):
             raise ValueError('AI activation requires a retained explicit encryption key')

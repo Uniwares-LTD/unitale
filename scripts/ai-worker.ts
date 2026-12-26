@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseConfig } from "../src/lib/config/schema";
 import { parseDatabaseConfig } from "../src/lib/config/database";
 import { parseAssetConfig } from "../src/lib/config/assets";
+import { requiredModuleConfigurations } from "../src/lib/project";
 import { readSettings } from "../src/lib/server/settings";
 import { providerForRun, tracingForRun } from "../src/lib/server/runs/provider";
 import { prepareRunInputs } from "../src/lib/server/runs/service";
@@ -209,6 +210,13 @@ async function maintenanceCycle(db: Db, recording: boolean) {
 async function main() {
   const mode = process.env.DIFY_MODE ?? "disabled";
   const base = parseConfig(process.env);
+  // Refuse to start on a byte-store setting that the app would reject (ADR 0001), for
+  // projects whose modules use the store (the condition check-env.ts uses).
+  if (
+    requiredModuleConfigurations.has("assets") ||
+    requiredModuleConfigurations.has("runs")
+  )
+    parseAssetConfig(process.env);
   const databaseConfig = parseDatabaseConfig(
     process.env,
     base.server.environment,
