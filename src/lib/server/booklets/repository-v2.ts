@@ -741,6 +741,57 @@ export function bookletRepositoryV2(
       ),
     );
   }
+  /** The attempt that already made this work for the creator's current change: every
+   * target was saved after that attempt began and is accepted. */
+  async function changeAlreadyMade(
+    p: ProductionV2,
+    row: WorkV2,
+    session: ClientSession,
+  ) {
+    if (
+      row.correction ||
+      !p.revisionChargeId ||
+      p.currentManifestRevisionId !== null ||
+      !changeRecorded(p)
+    )
+      return;
+    const targets = p.subjects
+      .flatMap((s) => s.artifacts)
+      .filter((a) => row.targetIds.includes(a.id));
+    const accepted = targets.flatMap((a) =>
+      a.acceptedRevisionId && a.acceptedRevisionId === a.currentRevisionId
+        ? [a.acceptedRevisionId]
+        : [],
+    );
+    if (!accepted.length || accepted.length !== targets.length) return;
+    const saved = await revisions
+      .find(
+        { _id: { $in: accepted }, ownerId: actor.uid, productionId: p._id },
+        { session, projection: { createdAt: 1, revalidatedFrom: 1 } },
+      )
+      .toArray();
+    // A revalidated revision keeps older content under a new date: nothing was made.
+    if (
+      saved.length !== accepted.length ||
+      saved.some((revision) => revision.revalidatedFrom)
+    )
+      return;
+    const history = await correctionHistory(
+      p,
+      row,
+      p.revisionChargeId,
+      session,
+    );
+    return history.find(
+      (previous) =>
+        previous.status === "succeeded" &&
+        !onlyAskedForInput(previous.resultPayload) &&
+        row.targetIds.every((id) => previous.targetIds.includes(id)) &&
+        saved.every((revision) => revision.createdAt > previous.createdAt),
+    );
+  }
+  const changeMade = (callId: string) =>
+    `Go on with the creator's change: ${callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`;
   async function guardCreativeTargets(
     p: ProductionV2,
     targetIds: string[],
@@ -751,10 +802,13 @@ export function bookletRepositoryV2(
     {
       lockedStagesOpen = false,
       textCorrection = false,
+      dispatch,
     }: {
       lockedStagesOpen?: boolean;
       // A text dispatch or text revision (never a picture), for #251's rescue below.
       textCorrection?: boolean;
+      // The work being dispatched, so a change already made is answered as done.
+      dispatch?: WorkV2;
     } = {},
   ) {
     let scope = await scopeAllocations(p, session);
@@ -815,10 +869,18 @@ export function bookletRepositoryV2(
           if (lock && made && made.createdAt > lock.lockedAt) locked = null;
         }
       }
-      if (locked)
+      if (locked) {
+        // Said before the lock, which the Manager cannot fix: a creator's change sent
+        // again after its stage locked paused the book until it could not go on
+        // (#251, staging 2026-12-27).
+        const made =
+          dispatch && (await changeAlreadyMade(p, dispatch, session));
         throw bookletConflict(
-          `Choose a target in an open stage: the ${locked} stage is locked.`,
+          made
+            ? changeMade(made.callId)
+            : `Choose a target in an open stage: the ${locked} stage is locked.`,
         );
+      }
       if (!scope.length) continue;
       const inScope = () => {
         const allocated = scope.flatMap((charge) =>
@@ -1992,6 +2054,7 @@ export function bookletRepositoryV2(
           )
             await guardCreativeTargets(p, row.targetIds, session, {
               textCorrection: row.service !== "image-executor",
+              dispatch: row,
             });
           // While work made from an older version of other work remains, only its own
           // revision (and the reviews that judge it) is dispatched: everything else is
@@ -2173,7 +2236,7 @@ export function bookletRepositoryV2(
             if (attempted && !remake && done)
               throw bookletConflict(
                 p.currentManifestRevisionId === null && changeRecorded(p)
-                  ? `Go on with the creator's change: ${attempted.callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`
+                  ? changeMade(attempted.callId)
                   : `Go on with the next step: ${attempted.callId} already made this work and it is accepted. Send it again only with registration.correction {family, findingIds} naming a confirmed finding.`,
               );
             if (attempted && !remake)
