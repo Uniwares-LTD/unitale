@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
 import { Notice, SubmitButton } from "@/components/page-patterns";
@@ -49,6 +49,8 @@ export function useQuestionChange(
     available: number;
   } | null>(null);
   const [quoting, setQuoting] = useState(false);
+  // A price that arrives after Cancel is not shown: it would lock the text again (#251).
+  const pricing = useRef(0);
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   // An unknown start outcome keeps its exact command for a same-key retry.
@@ -70,6 +72,7 @@ export function useQuestionChange(
     // Nothing to price: no change is left for this part and none can be bought (#251).
     if (scope.soldOut) return;
     setQuoting(true);
+    const turn = ++pricing.current;
     try {
       // A fresh version for every quote; the server rechecks it and the scope.
       const view = await api(path, bookletViewSchema);
@@ -84,6 +87,7 @@ export function useQuestionChange(
           subjects: chosen,
         },
       });
+      if (turn !== pricing.current) return;
       // With some of them out of changes, the one the text is about may be among those:
       // none is ticked until the creator says which.
       const undecided =
@@ -98,10 +102,11 @@ export function useQuestionChange(
         available: result.availableCredits,
       });
     } catch {
+      if (turn !== pricing.current) return;
       setQuote(null);
       setProblem("failed");
     } finally {
-      setQuoting(false);
+      if (turn === pricing.current) setQuoting(false);
     }
   }
 
@@ -167,6 +172,8 @@ export function useQuestionChange(
   }
 
   function cancel() {
+    pricing.current++;
+    setQuoting(false);
     setPicked(null);
     setQuote(null);
     setAsked(null);

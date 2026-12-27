@@ -102,13 +102,18 @@ test("used-up corrections of several items never add up to a pause (#251)", () =
   assert.equal(next("Refused begin_work: Send a callId.").action, "pause");
 });
 
-test("another refusal in between never hides the eighth used-up one (#251)", () => {
+test("other refusals never hide the eighth used-up one (#251)", () => {
   type Checkpoint = ReturnType<typeof consumeRefusal>["state"];
   // Other work is saved in between, so the eight-idle-steps pause never comes first.
-  const refuse = (checkpoint: Checkpoint, n: number, rejected: string) => ({
+  const refuse = (
+    checkpoint: Checkpoint,
+    n: number,
+    rejected: string,
+    action = "art-director",
+  ) => ({
     ...consumeRefusal(
       checkpoint,
-      "art-director",
+      action,
       { callId: `call-${n}` },
       { requestHash: `hash-${n}` },
       { rejected },
@@ -130,13 +135,20 @@ test("another refusal in between never hides the eighth used-up one (#251)", () 
   const usedUp =
     "Ask the creator what to do with this item: its correction allowance is used up; do not correct it again.";
   let checkpoint: Checkpoint = {};
-  for (let n = 1; n <= 7; n++) checkpoint = refuse(checkpoint, n, usedUp);
-  checkpoint = refuse(checkpoint, 100, "Send a callId.");
+  // Between them, another specialist's used-up corrections and a plain mistake.
+  for (let n = 1; n <= 7; n++) {
+    checkpoint = refuse(checkpoint, n, usedUp);
+    checkpoint = refuse(checkpoint, 100 + n, usedUp, "page-composer");
+  }
+  checkpoint = refuse(checkpoint, 200, "Send a callId.");
   assert.notEqual(next(checkpoint), "pause");
   checkpoint = refuse(checkpoint, 8, usedUp);
   assert.equal(next(checkpoint), "pause");
-  // The list stays bounded.
-  for (let n = 9; n < 60; n++)
-    checkpoint = refuse(checkpoint, n, n % 2 ? usedUp : "Send a callId.");
-  assert.ok(checkpoint.refusals.length <= 15);
+  // One right after the eighth does not hide it either.
+  checkpoint = refuse(checkpoint, 201, "Send a callId.", "begin_work");
+  assert.equal(next(checkpoint), "pause");
+  // Plain mistakes still keep only the last ones.
+  for (let n = 300; n < 340; n++)
+    checkpoint = refuse(checkpoint, n, "Send a callId.", "begin_work");
+  assert.equal(checkpoint.refusals.length, 15 + 8);
 });
