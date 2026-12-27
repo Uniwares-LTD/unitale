@@ -3588,6 +3588,16 @@ export function bookletExchangeToolV2(deps: {
 const pictureKinds: readonly string[] = ["reference", "page-image"];
 
 /**
+ * #251: a picture's excerpt up to the end of its asset ID. The Manager cites that ID to show
+ * the picture to the creator, and nothing else in its context holds it.
+ */
+function pictureStart(kind: unknown, excerpt: unknown) {
+  return pictureKinds.includes(String(kind))
+    ? (/^.*?"assetId":"[^"]+"/.exec(String(excerpt ?? ""))?.[0] ?? null)
+    : null;
+}
+
+/**
  * #251: the order in which excerpts are cut, least needed first. Needed: the artifacts of a
  * subject whose picture is still to draw or accept (its description and specification), of
  * a subject named in the checkpoint's `undrawn` or `pending`, and any artifact saved but not
@@ -3643,7 +3653,8 @@ export function excerptCutOrder(view: Obj): string[] {
  * under `contextLimits.total` bytes (before
  * escaping): over it, excerpts are cut to 256 bytes one at a time in `excerptCutOrder`
  * until it fits (#251: a cut excerpt of the pictures about to be drawn paused Book B), then
- * dropped, then an unsaved `latest.result` is named instead of sent. A cut is made only
+ * dropped (a picture keeps its asset ID while that fits, see `pictureStart`), then an
+ * unsaved `latest.result` is named instead of sent. A cut is made only
  * when it saves more than listing it costs, and a context that cutting every excerpt
  * would fit is never dropped. `excerptsCut` names the artifacts whose excerpt was cut or
  * dropped (when the list fits), and `contextHint` is one fixed sentence about it. The
@@ -3737,16 +3748,18 @@ export function managerContext(input: Obj) {
     context = fits(listed(every, all)) ? listed(every, all) : every;
   }
   if (!fits(context)) {
-    again(
-      {
-        contents: map((entry) =>
-          Object.fromEntries(
-            Object.entries(entry).filter(([key]) => key !== "excerpt"),
-          ),
-        ),
-      },
-      "excerpts-dropped",
-    );
+    const drop = (pictures: boolean) =>
+      again(
+        {
+          contents: map(({ excerpt, ...entry }) => {
+            const start = pictures ? pictureStart(entry.kind, excerpt) : null;
+            return start ? { ...entry, excerpt: start } : entry;
+          }),
+        },
+        "excerpts-dropped",
+      );
+    drop(true);
+    if (!fits(plain(context))) drop(false);
     const dropped = plain(context);
     const ids = Object.keys(contents).filter(
       (id) => String((contents[id] as Obj).excerpt ?? "") !== "",

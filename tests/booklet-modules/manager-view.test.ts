@@ -502,6 +502,50 @@ test("over the cap, the pictures about to be drawn keep their excerpts and the c
   assert.doesNotMatch(context.contextHint, /book-concept|page-/);
 });
 
+test("dropped excerpts leave each picture its asset ID, so it can still be shown (#251)", () => {
+  // Staging, 2026-12-27: a book with four characters lost every excerpt, and the Manager
+  // paused because it had no asset ID to show the redrawn character with.
+  const input = bookB();
+  const pictures = ["char-a-reference", "char-b-reference", "page-1-image"];
+  const assetIds = pictures.map((_, n) => String(n).repeat(64));
+  pictures.forEach((id, n) => {
+    const kind = id.endsWith("image") ? "page-image" : "reference";
+    const json = JSON.stringify({
+      kind,
+      asset: { assetId: assetIds[n], sha256: "f".repeat(64) },
+    });
+    input.contents[id] = {
+      kind,
+      revisionId: "r-" + id,
+      bytes: Buffer.byteLength(json),
+      excerpt: json,
+    };
+  });
+  const pad = (bytes: number) => {
+    const work = [...input.work, { callId: "pad", note: "p".repeat(bytes) }];
+    return JSON.parse(managerContext({ ...input, work }));
+  };
+  const context = pad(9_000);
+  assert.deepEqual(context.contextTrimmed, [
+    "excerpts-cut",
+    "excerpts-dropped",
+  ]);
+  assert.ok(size(context) <= contextLimits.total);
+  for (const [id, entry] of Object.entries(context.contents) as any[]) {
+    const n = pictures.indexOf(id);
+    if (n < 0) assert.ok(!("excerpt" in entry), id);
+    else {
+      assert.ok(entry.excerpt.endsWith(`"assetId":"${assetIds[n]}"`), id);
+      assert.ok(input.contents[id].excerpt.startsWith(entry.excerpt), id);
+    }
+  }
+  // When even the asset IDs do not fit without the cut list, they are dropped too, as before.
+  const full = pad(9_000 + contextLimits.total - size(context) + 850);
+  assert.ok(size(full) <= contextLimits.total);
+  assert.equal(full.contextOverCap, undefined);
+  for (const id of pictures) assert.ok(!("excerpt" in full.contents[id]), id);
+});
+
 test("a subject named in undrawn keeps its excerpts though its picture is accepted (#251)", () => {
   const input = bookB();
   for (const subject of input.index.filter((s: any) => s.kind === "character"))

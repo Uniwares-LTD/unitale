@@ -954,7 +954,8 @@ imported.
   producer; an unsaved result is sent as before. The context stays under 24 KiB of JSON
   before escaping: over it, excerpts are cut to 256 bytes one at a time until it fits,
   settled artifacts first and the subjects whose picture is still to draw or accept last
-  (#251), then dropped, then an unsaved `latest.result` is replaced by `resultOmitted`;
+  (#251), then dropped (a picture keeps its asset ID while that fits), then an unsaved
+  `latest.result` is replaced by `resultOmitted`;
   `contextTrimmed` names each step, `excerptsCut` the artifacts whose excerpt was cut or
   dropped, and `contextHint` is one fixed sentence about that list. A cut is made only when it
   saves more than listing it costs, and a context that cutting every excerpt fits is never
