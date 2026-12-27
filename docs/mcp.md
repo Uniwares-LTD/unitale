@@ -948,7 +948,8 @@ imported.
   subject indexed the item stays as sent), then runs its checks; a refusal starts with what resolves it, in
   100 characters. The paragraphs below describe the same context in 0.4.0's terms where
   they differ: `contents` holds, per artifact, `{kind, revisionId, bytes, excerpt}`
-  (the size of the revision's JSON, and its first 1 KiB cut on a character); the full
+  (the size of the revision's JSON, and its first 1 KiB cut on a character); a picture
+  carries `assetId` instead of `excerpt`, and no limit drops it (#251); the full
   text is read with `read_document` (`{kind: "revision", id}`). `latest` keeps only
   `{callId, service, operation, status, saved: true}` once a revision names that work as its
   producer; an unsaved result is sent as before. The context stays under 24 KiB of JSON
